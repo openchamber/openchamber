@@ -33,6 +33,8 @@ export function fadeMask(edges: ScrollEdges, size: number, orientation: ScrollSh
   return `linear-gradient(${direction}, ${start}, ${end})`;
 }
 
+export type FadeSurfaceClass = `from-${string}`;
+
 export type ScrollShadowProps = {
   orientation?: ScrollShadowOrientation;
   offset?: number;
@@ -40,7 +42,7 @@ export type ScrollShadowProps = {
   isEnabled?: boolean;
   hideTopShadow?: boolean;
   hideBottomShadow?: boolean;
-  surfaceClass?: string;
+  surfaceClass?: FadeSurfaceClass;
   contentOffset?: number;
   onVisibilityChange?: (state: ScrollShadowVisibility) => void;
   onScroll?: (event: ScrollEvent) => void;

@@ -128,7 +128,7 @@ type WorkingDetail = {
 type Working = {
   headerName?: string | null;
   groups: Panel["groups"];
-  panel: Omit<Panel, "groups" | "rowsBefore" | "rowsAfter">;
+  panel: Omit<Panel, "scrollSurface" | "groups" | "rowsBefore" | "rowsAfter">;
   rowsFor?: (groups: Panel["groups"], empty: JSX.Element) => {
     before?: ReadonlyMap<string, readonly { key: string; node: JSX.Element }[]>;
     after?: readonly { key: string; node: JSX.Element }[];

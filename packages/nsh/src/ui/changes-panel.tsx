@@ -22,6 +22,7 @@ import { createFileTreeSideways } from "./file-tree-sideways";
 import { whileShown } from "./live-props";
 import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import type { FadeSurfaceClass } from "./scroll-shadow";
 import { TooltipContent, TooltipView } from "./tooltip";
 
 type ChangedFile = GitStatus["files"][number];
@@ -59,7 +60,7 @@ export type ChangesPanelProps = {
   revertingPaths: ReadonlySet<string>;
   isRevertingAll?: boolean;
   headerBackgroundClassName?: string;
-  scrollSurface?: string;
+  scrollSurface?: FadeSurfaceClass;
   onVisiblePathsChange?: (paths: string[]) => void;
   onRevertAll?: (paths: string[]) => Promise<void> | void;
   onRevertDirectory?: (paths: string[], group: ChangesGroupConfig) => Promise<void> | void;

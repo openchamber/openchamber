@@ -255,7 +255,6 @@ export function NewWorktreeBranchPicker(props: NewWorktreeBranchPickerProps) {
                 testID={id("scroll")}
                 outerClass="flex-1 -me-[6px]"
                 useScrollShadow
-                scrollShadowSurfaceClass="bg-surface-elevated"
                 ref={(ref) => { mobileScroll = ref; }}
                 onScroll={growAtEnd}
               >

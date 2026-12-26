@@ -309,7 +309,7 @@ export function DefaultsSettings(props: DefaultsSettingsProps) {
               </SettingsFieldRow>
               <Text testID={part("usage-note")} class={SETTINGS_HELPER_CLASS}>
                 {t("settings.openchamber.defaults.usageLimits.accountSwitching")}{" "}
-                <SettingsInlineLink textClass="" onClick={() => snapshot(useUIStore).requestSettingsJump("providers")}>
+                <SettingsInlineLink onClick={() => snapshot(useUIStore).requestSettingsJump("providers")}>
                   {t("settings.openchamber.defaults.usageLimits.openProviders")}
                 </SettingsInlineLink>
               </Text>

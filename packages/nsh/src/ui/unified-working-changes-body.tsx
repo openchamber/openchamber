@@ -532,7 +532,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
             onRevertDirectory={(paths: string[], group: ChangesGroupConfig) => props.onRevertDirectory(group.repository ?? props.scopeDirectory, paths)}
             memoryKey={`changes:${props.runtimeKey ?? ""}:${props.scopeDirectory}`} memoryReady
             selectedKey={wideKey()} alwaysTree nestedInRepositories={hasListing()}
-            headerBackgroundClassName="bg-background" scrollSurface="var(--background)"
+            headerBackgroundClassName="bg-background" scrollSurface="from-background"
           />
         </View>
         <View class="shrink-0 border-t border-edge-muted bg-background px-3">{props.commitSlot}</View>

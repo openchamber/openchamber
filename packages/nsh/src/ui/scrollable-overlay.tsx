@@ -4,7 +4,7 @@ import { Scrollbar } from "nsh/base";
 
 import { alwaysShowScrollbars } from "./overlay-scrollbar/overlay-scrollbar";
 import { ScrollShadow } from "./scroll-shadow";
-import type { ScrollShadowVisibility } from "./scroll-shadow";
+import type { FadeSurfaceClass, ScrollShadowVisibility } from "./scroll-shadow";
 
 const memory = new Map<string, number>();
 export const forgetScroll = (memoryKey: string): void => { memory.delete(memoryKey); };
@@ -18,7 +18,7 @@ export type ScrollableOverlayProps = {
   fillContainer?: boolean;
   useScrollShadow?: boolean;
   scrollShadowSize?: number;
-  scrollShadowSurfaceClass?: string;
+  scrollShadowSurfaceClass?: FadeSurfaceClass;
   hideTopScrollShadow?: boolean;
   hideBottomScrollShadow?: boolean;
   hideDelayMs?: number;

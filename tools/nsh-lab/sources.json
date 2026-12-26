@@ -1368,6 +1368,10 @@
       "executable": false,
       "sha256": "796134537614a67022c9bd3b28ae350320318f47b9d2b883912557e471def18e"
     },
+    "loop/scenarios/changes-panel-rows.mjs": {
+      "executable": false,
+      "sha256": "bd96ca81da0dece3d38ad3bb9bf079058612b01457a936260dde5c286b49f116"
+    },
     "loop/scenarios/chat-width.mjs": {
       "executable": false,
       "sha256": "2c60e5dd790aa6c4cf22b57dfb5dc681bdc00768fc1a416138e820dfab8a11f0"
@@ -1612,13 +1616,25 @@
       "executable": false,
       "sha256": "8aa4501f741a6bf94091afc7b1851fde8d5e69d6e9ea733c2913d87a8d943392"
     },
+    "loop/scenarios/phone-attach.mjs": {
+      "executable": false,
+      "sha256": "c6c0816b5552c950930e9f5fdb7acf26508b0065501275f316b17a409b0d9bd3"
+    },
     "loop/scenarios/phone-drawers.mjs": {
       "executable": false,
       "sha256": "44c13a6fc893a07137dba6ff6b1f3cbc7f451788f3baa243b06bc6c8f111e502"
     },
+    "loop/scenarios/phone-long-branches.mjs": {
+      "executable": false,
+      "sha256": "2a52da96bd043eb9ffa834ff3fbcfd7eff01e28ed930c4203f51e1886ec3d9ea"
+    },
     "loop/scenarios/phone-more.mjs": {
       "executable": false,
       "sha256": "b4626a54487765c8d95f84b6b2bee7264f4afe273dc398274b138696ad6208f6"
+    },
+    "loop/scenarios/phone-review-form.mjs": {
+      "executable": false,
+      "sha256": "2b06dee19e182023c004089da762208eb48b6d2f58ace05809066bf4d98f2e12"
     },
     "loop/scenarios/phone-select.mjs": {
       "executable": false,
@@ -1680,6 +1696,10 @@
       "executable": false,
       "sha256": "6af05b50b030dcd9d1adbedf939c253dd9e00b238fc477476cc2f684ccac04ea"
     },
+    "loop/scenarios/sections-trigger.mjs": {
+      "executable": false,
+      "sha256": "3d0b16b8abd9ff7bfcadd846f034e436911f3219e7efd966b57de9ecabb8042f"
+    },
     "loop/scenarios/select-control-keys.mjs": {
       "executable": false,
       "sha256": "425dc9ea9a2ec7a17a4a55c03877648ed43429dd6c118627f9e83d49d54b4034"
@@ -1711,6 +1731,10 @@
     "loop/scenarios/settings-controls.mjs": {
       "executable": false,
       "sha256": "fedbb34070bd9c0f75aa4fc0ad45f0fa013f13256579aadc55549a2809c94596"
+    },
+    "loop/scenarios/settings-inline-links.mjs": {
+      "executable": false,
+      "sha256": "0c455288cd13ffc611274ed92b203ed842908919f7e4134bb21b7372c988bf2e"
     },
     "loop/scenarios/shell-long-command.mjs": {
       "executable": false,

@@ -65,7 +65,7 @@ export function PermissionDefaultModeField(props: PermissionDefaultModeFieldProp
   const withLink = (text: string, link: string, onPress: () => void): JSX.Element => (
     <Text>
       {text}{" "}
-      <SettingsInlineLink focusable={false} textClass="" onClick={onPress}>{link}</SettingsInlineLink>
+      <SettingsInlineLink focusable={false} onClick={onPress}>{link}</SettingsInlineLink>
     </Text>
   );
 
