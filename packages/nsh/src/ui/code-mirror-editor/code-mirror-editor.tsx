@@ -11,10 +11,16 @@ const DEFAULT_EDITOR_LINE_HEIGHT = 24;
 const DEFAULT_EDITOR_FONT_SIZE = 13;
 const MARK_HEIGHT_PER_FONT_SIZE = 1.17;
 const CONTENT_PADDING = 4;
-const SEARCH_CLASSES = {
+const EDITOR_CLASSES = {
   searchMatch: "rounded-[2px] border border-interactive-border bg-interactive-selection",
   currentSearchMatch: "border-interactive-border-focus",
+  occurrence: "rounded-[2px] bg-surface-foreground/9",
+  currentOccurrence: "border border-interactive-border bg-transparent",
+  stickyScopes: "border-b border-border/70 bg-syntax-background",
+  stickyScopeNumber: "bg-syntax-background text-muted-foreground",
 } satisfies NonNullable<EditorProps["classes"]>;
+
+const NO_SCOPES: NonNullable<EditorProps["stickyScopes"]> = [];
 
 type CommentFieldFocus = (field: ViewRef | null) => void;
 export type BlockWidgetDef = { afterLine: number; id: string; height: number; content: (onCommentFocus: CommentFieldFocus) => JSX.Element };
@@ -65,6 +71,10 @@ type Props = {
   foldGutterWidth?: EditorProps["foldGutterWidth"];
   indentGuides?: boolean;
   autoClose?: boolean;
+  highlightOccurrences?: boolean;
+  stickyScopes?: EditorProps["stickyScopes"];
+  altBlockSelection?: boolean;
+  bracketColors?: { matching: string; unmatched: string };
   onDefinitionRequest?: EditorProps["onDefinitionRequest"];
   classes?: EditorProps["classes"];
   styles?: EditorProps["styles"];
@@ -114,10 +124,15 @@ export function CodeMirrorEditor(props: Props) {
   const fontSize = () => props.fontSize ?? DEFAULT_EDITOR_FONT_SIZE;
   const styles = (): EditorProps["styles"] => {
     const height = Math.round(fontSize() * MARK_HEIGHT_PER_FONT_SIZE);
-    const searchMatch = { height, marginTop: (lineHeight() - height) / 2 };
+    const mark = { height, marginTop: (lineHeight() - height) / 2 };
+    const brackets = props.bracketColors && {
+      matchingBracket: { ...mark, borderWidth: 0, backgroundColor: props.bracketColors.matching },
+      unmatchedBracket: { ...mark, backgroundColor: props.bracketColors.unmatched },
+    };
+    const marked = { ...props.styles, searchMatch: mark, occurrence: mark, ...brackets };
     const space = find.space();
-    if (!space) return { ...props.styles, searchMatch };
-    return { ...props.styles, searchMatch, content: { ...props.styles?.content, paddingVertical: undefined, paddingTop: space, paddingBottom: CONTENT_PADDING } };
+    if (!space) return marked;
+    return { ...marked, content: { ...props.styles?.content, paddingVertical: undefined, paddingTop: space, paddingBottom: CONTENT_PADDING } };
   };
   return (
     <View class={`${props.detached ? "hidden" : "relative flex-1"} min-h-0 ${props.class ?? ""}`}
@@ -134,7 +149,9 @@ export function CodeMirrorEditor(props: Props) {
         fileChangeGutter={props.fileChangeGutter}
         folding={props.folding ?? false} foldGutterWidth={props.foldGutterWidth}
         indentGuides={props.indentGuides ?? false} autoClose={props.autoClose ?? false}
-        classes={{ ...SEARCH_CLASSES, ...props.classes }} styles={styles()}
+        highlightOccurrences={props.highlightOccurrences ?? false} stickyScopes={props.stickyScopes ?? NO_SCOPES}
+        altBlockSelection={props.altBlockSelection ?? false}
+        classes={{ ...EDITOR_CLASSES, ...props.classes }} styles={styles()}
         activeLine={false} softWrap={props.softWrap} tabSize={2} hardTabs={false} scrollBeyondLastLine={keyboardReveal.extraRows()}
         decorations={marks()}
         diagnostics={props.diagnostics} onDefinitionRequest={props.onDefinitionRequest}

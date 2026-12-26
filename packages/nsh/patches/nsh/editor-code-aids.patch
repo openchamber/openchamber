@@ -1,0 +1,1446 @@
+diff --git a/crates/nsh-base/src/editor/controller.rs b/crates/nsh-base/src/editor/controller.rs
+index b980cb7..7621c93 100644
+--- a/crates/nsh-base/src/editor/controller.rs
++++ b/crates/nsh-base/src/editor/controller.rs
+@@ -136,6 +136,11 @@ pub(crate) struct Ed {
+     pub(crate) text_content_width: Signal<Points>,
+     /// Where the rows' box is in the vertical scroll view's content.
+     pub(crate) rows_top: Signal<Points>,
++    /// Where the line numbers start in the gutter (its padding).
++    pub(crate) gutter_left: Signal<Points>,
++    /// Alt is held over the text with `altBlockSelection`: a drag selects
++    /// a block.
++    pub(crate) block_pointer: Signal<bool>,
+     /// The editor has the keyboard focus.
+     pub(crate) focused: Signal<bool>,
+     /// The carets show (they blink while the editor has the focus).
+@@ -144,6 +149,8 @@ pub(crate) struct Ed {
+     pub(crate) sink_value: Signal<String>,
+     sink: Rc<RefCell<Sink>>,
+     drag: Rc<Cell<Option<Drag>>>,
++    /// The selections a block drag adds to.
++    block_beside: Rc<RefCell<Vec<Selection>>>,
+     line_number_drag: Rc<Cell<Option<LineNumberDrag>>>,
+     /// The last text copied from carets (whole lines), to paste it as
+     /// lines again.
+@@ -229,11 +236,14 @@ impl Ed {
+             text_width: signal(px(0.0)),
+             text_content_width: signal(px(0.0)),
+             rows_top: signal(px(0.0)),
++            gutter_left: signal(px(0.0)),
++            block_pointer: signal(false),
+             focused: signal(false),
+             blink: signal(true),
+             sink_value: signal(String::new()),
+             sink: Rc::default(),
+             drag: Rc::default(),
++            block_beside: Rc::default(),
+             line_copy: Rc::default(),
+             highlighting: Rc::default(),
+             pending_reveal: Rc::default(),
+@@ -1190,7 +1200,8 @@ impl Ed {
+         clicks: u32,
+     ) {
+         self.focus();
+-        let selection = {
++        let beside;
++        {
+             let mut st = self.st.borrow_mut();
+             let offset = st.offset_at(at);
+             let word_chars = st.language.word_chars;
+@@ -1211,14 +1222,49 @@ impl Ed {
+                 }
+                 _ => Selection::caret(offset),
+             };
+-            let added = modifiers.alt;
++            let alt_blocks = self.props.alt_block_selection.get_untracked();
++            let mod_key = if apple_keys() {
++                modifiers.cmd
++            } else {
++                modifiers.ctrl
++            };
++            let added = if alt_blocks { mod_key } else { modifiers.alt };
+             // Alt+Shift drags a block; Linux also takes Control+Alt, as
+             // GPUI Kit does, where window managers keep Alt drags.
+             let block = modifiers.alt
+                 && clicks <= 1
+-                && (modifiers.shift || (modifiers.ctrl && matches!(os(), Os::Linux)));
++                && (alt_blocks
++                    || modifiers.shift
++                    || (modifiers.ctrl && matches!(os(), Os::Linux)));
++            let taken = (alt_blocks && added && !block && !modifiers.shift && clicks <= 1)
++                .then(|| {
++                    let mut all = st.selections.all().to_vec();
++                    let at = all
++                        .iter()
++                        .position(|s| s.start() <= offset && offset <= s.end())?;
++                    (all.len() > 1).then(|| {
++                        all.remove(at);
++                        all
++                    })
++                })
++                .flatten();
++            if let Some(rest) = taken {
++                let last = rest.len() - 1;
++                st.selections = Selections::new(rest, last);
++                st.buffer.break_undo_group();
++                drop(st);
++                self.after(Outcome::Moved);
++                return;
++            }
++            beside = (block && alt_blocks && added).then(|| st.selections.all().to_vec());
+             if block {
+                 st.selections = Selections::single(Selection::caret(offset));
++                if let Some(beside) = &beside {
++                    let mut all = beside.clone();
++                    all.push(Selection::caret(offset));
++                    let last = all.len() - 1;
++                    st.selections = Selections::new(all, last);
++                }
+             } else if modifiers.shift && clicks <= 1 {
+                 let primary = st.selections.primary();
+                 let mut all = st.selections.all().to_vec();
+@@ -1242,9 +1288,8 @@ impl Ed {
+                 scroll: self.scroll_offset(),
+                 block: block.then_some(at),
+             }));
+-            st.selections.primary()
+-        };
+-        let _ = selection;
++        }
++        *self.block_beside.borrow_mut() = beside.unwrap_or_default();
+         self.after(Outcome::Moved);
+     }
+ 
+@@ -1261,7 +1306,14 @@ impl Ed {
+             {
+                 let mut st = self.st.borrow_mut();
+                 let block = st.block_selection(from, at);
+-                st.selections = block;
++                let beside = self.block_beside.borrow();
++                st.selections = if beside.is_empty() {
++                    block
++                } else {
++                    let primary = beside.len() + block.primary_index();
++                    let all = beside.iter().chain(block.all()).copied().collect();
++                    Selections::new(all, primary)
++                };
+             }
+             self.bump_selection();
+             self.report_selections();
+@@ -1338,6 +1390,18 @@ impl Ed {
+         self.cx.emit(EditorEvent::LineNumberPress(line as u32));
+     }
+ 
++    /// A press on the change lane at `y` of the gutter's rows.
++    pub(crate) fn change_gutter_press(&self, y: Points) {
++        let line = {
++            let st = self.st.borrow();
++            if y < px(0.0) || y >= st.display.rows_height() || st.display.in_block_room(y) {
++                return;
++            }
++            st.display.row(st.display.row_at_y(y)).line
++        };
++        self.cx.emit(EditorEvent::ChangeGutterPress(line as u32));
++    }
++
+     /// A visible line number under `y` in the gutter's rows.
+     pub(crate) fn line_number_at(&self, y: Points) -> Option<u32> {
+         let st = self.st.borrow();
+@@ -1927,13 +1991,20 @@ impl Ed {
+ 
+     /// The display rows to make: those in view and a few around them.
+     pub(crate) fn visible_rows(&self) -> std::ops::Range<usize> {
++        let in_view = self.rows_in_view();
++        let count = self.st.borrow().display.row_count();
++        self.rows_window.rows(in_view, count)
++    }
++
++    /// The display rows in view.
++    pub(crate) fn rows_in_view(&self) -> std::ops::Range<usize> {
+         let st = self.st.borrow();
+         let lh = st.line_height().0.max(1.0);
+         let count = st.display.row_count();
+         let y = (self.scroll_y.get() - self.rows_top.get()).0.max(0.0);
+         let height = self.viewport.get().height.0.max(lh * 40.0);
+-        let (first, last) = if st.display.rows_height().0 <= 0.0 {
+-            (0, 0)
++        if st.display.rows_height().0 <= 0.0 {
++            0..0
+         } else {
+             // The row the bottom edge is in shows (with the blocks above
+             // it), unless its slot starts there; a bottom past the last
+@@ -1949,10 +2020,8 @@ impl Ed {
+                 true => last,
+                 false => st.display.row_at_y(Points(y)).min(last),
+             };
+-            (first, last)
+-        };
+-        drop(st);
+-        self.rows_window.rows(first..last, count)
++            first..last
++        }
+     }
+ 
+     // Highlighting.
+diff --git a/crates/nsh-base/src/editor/definition.rs b/crates/nsh-base/src/editor/definition.rs
+index 80ebb8e..6eb1e4e 100644
+--- a/crates/nsh-base/src/editor/definition.rs
++++ b/crates/nsh-base/src/editor/definition.rs
+@@ -19,7 +19,7 @@
+ 
+ use std::{cell::RefCell, ops::Range, rc::Rc};
+ 
+-use nsh_core::{element::Os, keymap::Modifiers, prelude::*};
++use nsh_core::{keymap::Modifiers, prelude::*};
+ 
+ use super::{
+     EditorBounds, EditorEvent, EditorPart, EditorPosition, EditorRange,
+@@ -119,7 +119,7 @@ impl Definition {
+ /// Whether `modifiers` hold Mod alone of Mod and Alt (Command on Apple
+ /// platforms, Control elsewhere, as the keymap's `mod`); Alt adds carets.
+ pub(crate) fn mod_held(modifiers: Modifiers) -> bool {
+-    mod_of(modifiers, matches!(os(), Os::Ios | Os::MacOs))
++    mod_of(modifiers, apple_keys())
+ }
+ 
+ /// [`mod_held`] on Apple platforms (`apple`) or the others.
+diff --git a/crates/nsh-base/src/editor/hooks.rs b/crates/nsh-base/src/editor/hooks.rs
+index fb68dce..b43030f 100644
+--- a/crates/nsh-base/src/editor/hooks.rs
++++ b/crates/nsh-base/src/editor/hooks.rs
+@@ -440,6 +440,10 @@ impl Ed {
+             hover.pointer = Some(pointer);
+             hover.shown.clone()
+         };
++        let block = e.modifiers.alt && self.props.alt_block_selection.get_untracked();
++        if self.block_pointer.get_untracked() != block {
++            self.block_pointer.set(block);
++        }
+         self.definition_hover(e.position, e.modifiers);
+         if let Some(shown) = shown {
+             let hit = hit(&self.st.borrow(), e.position);
+@@ -513,6 +517,9 @@ impl Ed {
+     /// The mouse left the rows.
+     pub(crate) fn hover_out(&self) {
+         self.hooks.hover.borrow_mut().pointer = None;
++        if self.block_pointer.get_untracked() {
++            self.block_pointer.set(false);
++        }
+         self.hide_definition_link();
+         self.end_hover();
+     }
+diff --git a/crates/nsh-base/src/editor/mod.rs b/crates/nsh-base/src/editor/mod.rs
+index 18b637b..d25b476 100644
+--- a/crates/nsh-base/src/editor/mod.rs
++++ b/crates/nsh-base/src/editor/mod.rs
+@@ -33,11 +33,13 @@ pub(crate) mod layout;
+ pub(crate) mod line_break;
+ mod line_numbers;
+ mod movement;
++mod occurrences;
+ mod parts;
+ mod search;
+ mod select;
+ mod snippet;
+ pub(crate) mod state;
++mod sticky;
+ mod touch;
+ mod types;
+ mod view;
+@@ -223,6 +225,28 @@ pub struct EditorProps {
+     /// ranges), instead of by indentation; carried through edits until the
+     /// app sets new ones. An empty list: nothing folds.
+     pub fold_ranges: Prop<Option<Vec<EditorFoldRange>>>,
++    /// Highlights the other places of the selected text (2 to 200
++    /// characters) or, without a selection, of the word at the caret (the
++    /// `occurrence` and `currentOccurrence` parts).
++    #[prop(default)]
++    pub highlight_occurrences: Prop<bool>,
++    /// Scopes of the text (functions, classes), each from its first line
++    /// to its last: the first lines of up to three around the top of the
++    /// view stay over the text as it scrolls. A press on one puts the
++    /// caret there and scrolls it to the top.
++    #[prop(default)]
++    pub sticky_scopes: Prop<Vec<EditorFoldRange>>,
++    /// The pointer's modifiers as CodeMirror has them: an Alt-drag selects
++    /// a block (with Mod, beside the selections), and a Mod-click adds a
++    /// caret or takes one away. By default Alt+Shift drags a block and an
++    /// Alt-click adds a caret.
++    #[prop(default)]
++    pub alt_block_selection: Prop<bool>,
++    /// The change lane (`fileChangeGutter`) takes presses
++    /// (`changeGutterPress`), and its marks show the hand. Off, they only
++    /// mark.
++    #[prop(default)]
++    pub change_gutter_presses: Prop<bool>,
+     /// The built-in syntax highlighting (default true). Off, the language
+     /// still decides comments, brackets and indentation, and the app's
+     /// decorations (their `token`s) color the text alone.
+@@ -266,6 +290,10 @@ pub enum EditorEvent {
+     /// A line number was pressed (a breakpoint's place): the line, from 0.
+     #[args(line)]
+     LineNumberPress(u32),
++    /// The change lane was pressed (`changeGutterPresses`): the line,
++    /// from 0.
++    #[args(line)]
++    ChangeGutterPress(u32),
+     /// The gutter selection started, moved, ended or cleared. It does not
+     /// change the editor's caret or text selection.
+     #[args(range, phase)]
+diff --git a/crates/nsh-base/src/editor/movement.rs b/crates/nsh-base/src/editor/movement.rs
+index cfb7146..cae6a8d 100644
+--- a/crates/nsh-base/src/editor/movement.rs
++++ b/crates/nsh-base/src/editor/movement.rs
+@@ -16,6 +16,8 @@ use super::{buffer::Buffer, types::RowLayout};
+ 
+ /// How many chars a bracket search reads before giving up.
+ const BRACKET_SCAN_LIMIT: usize = 100_000;
++/// The same from a bracket in a string or a comment.
++const TEXT_BRACKET_SCAN_LIMIT: usize = 10_000;
+ 
+ /// The offset after the grapheme at `offset` (the text's end at its end).
+ pub(crate) fn next_grapheme(buffer: &Buffer, offset: usize) -> usize {
+@@ -338,6 +340,92 @@ pub(crate) fn matching_bracket(
+     None
+ }
+ 
++/// What a bracket stands in. Only brackets in the same pair up.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum BracketPlace {
++    Code,
++    String,
++    Comment,
++}
++
++/// What to mark at the caret.
++#[derive(Debug, PartialEq, Eq)]
++pub(crate) enum BracketMark {
++    /// A bracket and its partner: their offsets, the opening one first.
++    Pair(usize, usize),
++    /// A bracket with no partner in the text.
++    Alone(usize),
++}
++
++/// The bracket beside `offset` to mark, the one before it first, as in
++/// CodeMirror. `place` says what the bracket at an offset stands in, `None`
++/// where the highlighter has not been: such a bracket counts as code, but
++/// then no bracket is called alone. Nor is one where the search stopped at
++/// its limit.
++pub(crate) fn bracket_mark(
++    buffer: &Buffer,
++    offset: usize,
++    pairs: &[(char, char)],
++    place: impl Fn(usize) -> Option<BracketPlace>,
++) -> Option<BracketMark> {
++    let offset = buffer.clip(offset);
++    let before = buffer
++        .char_before(offset)
++        .map(|c| (c, offset - c.len_utf8()));
++    let after = buffer.char_at(offset).map(|c| (c, offset));
++    before.into_iter().chain(after).find_map(|(c, start)| {
++        let &(open, close) = pairs.iter().find(|&&(open, close)| c == open || c == close)?;
++        let mut certain = true;
++        let mut place_of = |at: usize| {
++            place(at).unwrap_or_else(|| {
++                certain = false;
++                BracketPlace::Code
++            })
++        };
++        let own = place_of(start);
++        let limit = match own {
++            BracketPlace::Code => BRACKET_SCAN_LIMIT,
++            BracketPlace::String | BracketPlace::Comment => TEXT_BRACKET_SCAN_LIMIT,
++        };
++        let forward = c == open;
++        let mut depth = 0usize;
++        let mut searched = 0usize;
++        let mut step = |other: char, at: usize| {
++            searched += 1;
++            if (other != open && other != close) || place_of(at) != own {
++                return false;
++            }
++            if other == c {
++                depth += 1;
++            } else if depth == 0 {
++                return true;
++            } else {
++                depth -= 1;
++            }
++            false
++        };
++        let partner = if forward {
++            let mut next = start + c.len_utf8();
++            buffer.chars_at(next).take(limit).find_map(|other| {
++                let at = next;
++                next += other.len_utf8();
++                step(other, at).then_some(at)
++            })
++        } else {
++            let mut at = start;
++            buffer.chars_before(start).take(limit).find_map(|other| {
++                at -= other.len_utf8();
++                step(other, at).then_some(at)
++            })
++        };
++        match partner {
++            Some(at) if forward => Some(BracketMark::Pair(start, at)),
++            Some(at) => Some(BracketMark::Pair(at, start)),
++            None => (certain && searched < limit).then_some(BracketMark::Alone(start)),
++        }
++    })
++}
++
+ /// The offset of the `close` matching an `open` that ends at `from`.
+ fn find_close(buffer: &Buffer, from: usize, open: char, close: char) -> Option<usize> {
+     let mut depth = 0usize;
+@@ -864,6 +952,49 @@ mod tests {
+         assert_eq!(matching_bracket(&wide, 5, PAIRS), Some((0, 4)));
+     }
+ 
++    #[test]
++    fn the_bracket_to_mark_at_the_caret() {
++        let mark = |text: &str, offset: usize| {
++            bracket_mark(&Buffer::new(text), offset, PAIRS, |_| Some(BracketPlace::Code))
++        };
++        assert_eq!(mark("((a)", 0), Some(BracketMark::Alone(0)));
++        assert_eq!(mark("((a)", 4), Some(BracketMark::Pair(1, 3)));
++        assert_eq!(mark("a) (", 2), Some(BracketMark::Alone(1)));
++        assert_eq!(mark("][", 1), Some(BracketMark::Alone(0)));
++        assert_eq!(mark("ab", 1), None);
++        // The one before the caret decides.
++        assert_eq!(mark("(a)(", 3), Some(BracketMark::Pair(0, 2)));
++        // The partner can be past where the search stops.
++        assert_eq!(mark(&format!("({}", " ".repeat(BRACKET_SCAN_LIMIT)), 0), None);
++    }
++
++    #[test]
++    fn a_bracket_pairs_only_with_its_own_kind() {
++        // `f("(")` and `g(")")`: the second bracket of each is in a string.
++        let text = "f(\"(\") g(\")\")";
++        let place = |at: usize| {
++            Some(if at == 3 || at == 10 {
++                BracketPlace::String
++            } else {
++                BracketPlace::Code
++            })
++        };
++        let mark = |offset| bracket_mark(&Buffer::new(text), offset, PAIRS, place);
++        assert_eq!(mark(2), Some(BracketMark::Pair(1, 5)));
++        assert_eq!(mark(6), Some(BracketMark::Pair(1, 5)));
++        assert_eq!(mark(9), Some(BracketMark::Pair(8, 12)));
++        assert_eq!(mark(13), Some(BracketMark::Pair(8, 12)));
++        assert_eq!(mark(4), Some(BracketMark::Pair(3, 10)));
++    }
++
++    #[test]
++    fn a_bracket_is_not_alone_where_the_highlighter_has_not_been() {
++        let buffer = Buffer::new("((a)");
++        let place = |at: usize| (at < 3).then_some(BracketPlace::Code);
++        assert_eq!(bracket_mark(&buffer, 0, PAIRS, place), None);
++        assert_eq!(bracket_mark(&buffer, 2, PAIRS, place), Some(BracketMark::Pair(1, 3)));
++    }
++
+     #[test]
+     fn brackets_enclosing_a_range() {
+         let buffer = Buffer::new("{ a(b, [c]) d }");
+diff --git a/crates/nsh-base/src/editor/occurrences.rs b/crates/nsh-base/src/editor/occurrences.rs
+new file mode 100644
+index 0000000..51c88c5
+--- /dev/null
++++ b/crates/nsh-base/src/editor/occurrences.rs
+@@ -0,0 +1,170 @@
++//! The other places of the selected text, or of the word at the caret
++//! (`highlightOccurrences`), as CodeMirror's `highlightSelectionMatches`
++//! finds them: in the rows in view, in the same case, a word only as a
++//! whole word.
++
++use std::ops::Range;
++
++use nsh_core::prelude::*;
++
++use super::{
++    buffer::Buffer,
++    movement,
++    state::State,
++    types::Selection,
++};
++
++/// How many places in view are still worth showing: past them nothing shows.
++const LIMIT: usize = 100;
++/// The shortest and the longest selection looked for, in characters.
++const SELECTED: std::ops::RangeInclusive<usize> = 2..=200;
++
++/// The places in the ranges `within` of what `selection` selects, or of the
++/// word at it, each with whether it is the caret's own word. None where
++/// `in_view` has too many.
++fn occurrences(
++    buffer: &Buffer,
++    selection: Selection,
++    within: &[Range<usize>],
++    in_view: Range<usize>,
++    word_chars: &str,
++) -> Vec<(Range<usize>, bool)> {
++    let is_word = |c: char| c.is_alphanumeric() || c == '_' || word_chars.contains(c);
++    let whole_word = selection.is_empty();
++    let target = if whole_word {
++        movement::word_range(buffer, selection.head, word_chars)
++    } else {
++        selection.range()
++    };
++    if target.is_empty() || target.len() > SELECTED.end() * 4 {
++        return Vec::new();
++    }
++    let needle = buffer.slice(target);
++    let found = if whole_word {
++        needle.chars().all(is_word)
++    } else {
++        SELECTED.contains(&needle.chars().count())
++    };
++    if !found {
++        return Vec::new();
++    }
++    let mut out = Vec::new();
++    let mut seen = 0;
++    for part in within {
++        let text = buffer.slice(part.clone());
++        for (at, _) in text.match_indices(&needle) {
++            let range = part.start + at..part.start + at + needle.len();
++            let own = range.start <= selection.start() && range.end >= selection.end();
++            if whole_word {
++                let before = buffer.char_before(range.start).is_some_and(is_word);
++                let after = buffer.char_at(range.end).is_some_and(is_word);
++                if before || after {
++                    continue;
++                }
++            } else if range.start < selection.end() && range.end > selection.start() {
++                continue;
++            }
++            seen += usize::from(range.start < in_view.end && range.end > in_view.start);
++            out.push((range, whole_word && own));
++            if seen > LIMIT {
++                return Vec::new();
++            }
++        }
++    }
++    out
++}
++
++impl State {
++    /// The text `rows` show, in ranges as long as they go on: a fold ends
++    /// one.
++    fn shown_ranges(&self, rows: Range<usize>) -> Vec<Range<usize>> {
++        let mut out: Vec<Range<usize>> = Vec::new();
++        for row in rows.start..rows.end.min(self.display.row_count()) {
++            let range = self.display.row(row).range.clone();
++            match out.last_mut() {
++                // The line break between two rows is in neither.
++                Some(last) if range.start <= last.end + 1 => last.end = range.end,
++                _ => out.push(range),
++            }
++        }
++        out
++    }
++
++    /// The rectangles on `rows` of the places of what is selected, each
++    /// with whether it is the caret's own word.
++    pub(crate) fn occurrence_rects(
++        &self,
++        rows: Range<usize>,
++        in_view: Range<usize>,
++    ) -> Vec<(Bounds<Points>, bool)> {
++        if self.selections.len() > 1 {
++            return Vec::new();
++        }
++        let shown = self.shown_ranges(rows.clone());
++        let seen = self.rows_offsets(in_view);
++        let primary = self.selections.primary();
++        let word_chars = self.language.word_chars;
++        occurrences(&self.buffer, primary, &shown, seen.0..seen.1, word_chars)
++            .into_iter()
++            .flat_map(|(range, own)| {
++                self.range_rects(range, rows.clone(), false)
++                    .into_iter()
++                    .map(move |rect| (rect, own))
++            })
++            .collect()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn places(text: &str, anchor: usize, head: usize) -> Vec<(usize, usize, bool)> {
++        let whole = 0..text.len();
++        let buffer = Buffer::new(text);
++        occurrences(&buffer, Selection::new(anchor, head), &[whole.clone()], whole, "")
++            .into_iter()
++            .map(|(r, own)| (r.start, r.end, own))
++            .collect()
++    }
++
++    #[test]
++    fn a_caret_finds_its_word_as_a_whole_word() {
++        assert_eq!(
++            places("foo food foo", 1, 1),
++            [(0, 3, true), (9, 12, false)]
++        );
++        // After the word, as before it; none between blanks.
++        assert_eq!(places("a  a", 1, 1), [(0, 1, true), (3, 4, false)]);
++        assert_eq!(places("a  a", 2, 2), []);
++        assert_eq!(places("( (", 0, 0), []);
++    }
++
++    #[test]
++    fn a_selection_finds_its_text_anywhere_but_where_it_is() {
++        assert_eq!(places("foo food", 0, 3), [(4, 7, false)]);
++        assert_eq!(places("foo Foo", 0, 3), []);
++        assert_eq!(places("a a", 0, 1), []);
++    }
++
++    #[test]
++    fn too_many_places_show_none() {
++        assert_eq!(places(&"ab ".repeat(100), 0, 0).len(), 100);
++        assert_eq!(places(&"ab ".repeat(101), 0, 0), []);
++        // Those made beside the view do not count.
++        let buffer = Buffer::new(&"ab ".repeat(101));
++        let caret = Selection::caret(0);
++        let found = occurrences(&buffer, caret, &[0..buffer.len()], 0..30, "");
++        assert_eq!(found.len(), 101);
++    }
++
++    #[test]
++    fn text_between_the_ranges_is_not_searched() {
++        let text = "ab ".repeat(300);
++        let buffer = Buffer::new(&text);
++        let caret = Selection::caret(0);
++        let found = occurrences(&buffer, caret, &[0..6, 894..900], 0..text.len(), "");
++        let places: Vec<_> = found.into_iter().map(|(r, _)| r.start).collect();
++        assert_eq!(places, [0, 3, 894, 897]);
++    }
++}
+diff --git a/crates/nsh-base/src/editor/parts.rs b/crates/nsh-base/src/editor/parts.rs
+index ec4b9fe..41e5a16 100644
+--- a/crates/nsh-base/src/editor/parts.rs
++++ b/crates/nsh-base/src/editor/parts.rs
+@@ -88,9 +88,24 @@ parts! {
+     search_match => SearchMatch,
+     /// The match the primary selection is on, after `searchMatch`.
+     current_search_match => CurrentSearchMatch,
++    /// The other places of the selected text, or of the word at the caret
++    /// (`highlightOccurrences`; a faint fill).
++    occurrence => Occurrence,
++    /// The word at the caret itself, after `occurrence`.
++    current_occurrence => CurrentOccurrence,
+     /// The bracket matching the one at the caret, and that one (a
+     /// border).
+     matching_bracket => MatchingBracket,
++    /// A bracket at the caret with no partner, in place of
++    /// `matchingBracket` (no look of its own).
++    unmatched_bracket => UnmatchedBracket,
++    /// The first lines of the scopes the top of the view is in
++    /// (`stickyScopes`), kept over the text (on the theme's background).
++    sticky_scopes => StickyScopes,
++    /// Every line of `stickyScopes`.
++    sticky_scope_line => StickyScopeLine,
++    /// The number of a line of `stickyScopes`, as wide as the gutter.
++    sticky_scope_number => StickyScopeNumber,
+     /// The guides of indentation (a 1 point line per level).
+     indent_guide => IndentGuide,
+     /// What a folded line shows after its text (`…`).
+diff --git a/crates/nsh-base/src/editor/state.rs b/crates/nsh-base/src/editor/state.rs
+index a2bbfcf..556b7cd 100644
+--- a/crates/nsh-base/src/editor/state.rs
++++ b/crates/nsh-base/src/editor/state.rs
+@@ -25,10 +25,11 @@ use super::{
+     fold_set,
+     highlight::{Highlighter, LineEdit, Syntax},
+     language::LanguageConfig,
+-    movement, search,
++    movement::{self, BracketMark, BracketPlace},
++    search,
+     types::{RowLayout, Selection, Selections},
+ };
+-use crate::syntax::Token;
++use crate::syntax::{CodeSyntax, CodeText, Token, code_syntax};
+ 
+ /// How many matches a search counts at most.
+ pub(crate) const MATCH_LIMIT: usize = 10_000;
+@@ -1920,24 +1921,58 @@ impl State {
+         out
+     }
+ 
+-    /// The bracket at the primary caret and its partner: their
+-    /// rectangles.
+-    pub(crate) fn bracket_rects(&self, rows: Range<usize>) -> Vec<Rect> {
++    /// What the bracket at `offset` stands in; `None` where the highlighter
++    /// has not been yet.
++    fn bracket_place(
++        &self,
++        offset: usize,
++        app: Option<&dyn CodeSyntax>,
++    ) -> Option<BracketPlace> {
++        let Some(highlighter) = &self.highlighter else {
++            return self.syntax.is_plain().then_some(BracketPlace::Code);
++        };
++        let line = self.buffer.line_of(offset);
++        let at = offset - self.buffer.line_start(line);
++        let tokens = highlighter.tokens(line)?;
++        let after = tokens.partition_point(|(range, _)| range.end <= at);
++        let token = tokens.get(after).filter(|(range, _)| range.start <= at);
++        let text = match token.map(|(_, token)| *token) {
++            Some(Token::String) => Some(CodeText::String),
++            Some(Token::Comment) => Some(CodeText::Comment),
++            Some(Token::App(kind) | Token::AppMarkdownLink(Some(kind))) => {
++                app.and_then(|app| app.text(kind))
++            }
++            _ => None,
++        };
++        Some(match text {
++            Some(CodeText::String) => BracketPlace::String,
++            Some(CodeText::Comment) => BracketPlace::Comment,
++            None => BracketPlace::Code,
++        })
++    }
++
++    /// The bracket at the primary caret and its partner, or the bracket
++    /// alone: their rectangles, and whether they are a pair.
++    pub(crate) fn bracket_rects(&self, rows: Range<usize>) -> (Vec<Rect>, bool) {
+         let primary = self.selections.primary();
+-        if !primary.is_empty() {
+-            return Vec::new();
+-        }
+-        let Some((open, close)) =
+-            movement::matching_bracket(&self.buffer, primary.head, self.language.brackets)
+-        else {
+-            return Vec::new();
++        let mark = primary.is_empty().then(|| {
++            let app = code_syntax();
++            let place = |at| self.bracket_place(at, app.as_deref());
++            movement::bracket_mark(&self.buffer, primary.head, self.language.brackets, place)
++        });
++        let (places, pair) = match mark.flatten() {
++            Some(BracketMark::Pair(open, close)) => (vec![open, close], true),
++            Some(BracketMark::Alone(at)) => (vec![at], false),
++            None => (Vec::new(), true),
+         };
+-        let mut out = Vec::new();
+-        for at in [open, close] {
+-            let end = movement::next_grapheme(&self.buffer, at);
+-            out.extend(self.range_rects(at..end, rows.clone(), false));
+-        }
+-        out
++        let rects = places
++            .into_iter()
++            .flat_map(|at| {
++                let end = movement::next_grapheme(&self.buffer, at);
++                self.range_rects(at..end, rows.clone(), false)
++            })
++            .collect();
++        (rects, pair)
+     }
+ 
+     /// The indent guides on `rows`: their x and the rows they span (one
+@@ -2038,7 +2073,7 @@ impl State {
+     }
+ 
+     /// The text offsets rows `rows` cover.
+-    fn rows_offsets(&self, rows: Range<usize>) -> (usize, usize) {
++    pub(crate) fn rows_offsets(&self, rows: Range<usize>) -> (usize, usize) {
+         let count = self.display.row_count();
+         if count == 0 {
+             return (0, 0);
+@@ -2162,6 +2197,28 @@ mod bench {
+         )
+     }
+ 
++    /// Brackets in strings and comments do not count for those in code.
++    #[test]
++    fn a_bracket_in_a_string_or_comment_leaves_the_code_alone() {
++        let text = "fn a() {\n    split(\"(\"); // :)\n    log(\")\");\n    lost(1;\n}\n";
++        let mut st = state(text);
++        Highlighter::load();
++        let mut h = Highlighter::with(&st.syntax).unwrap();
++        h.reset(&st.buffer);
++        h.highlight(st.buffer.rope(), 5, Duration::from_secs(10));
++        st.highlighter = Some(h);
++        let mut marked = |after: &str| {
++            let caret = text.find(after).unwrap() + after.len();
++            st.selections = Selections::single(Selection::caret(caret));
++            let (rects, pair) = st.bracket_rects(0..st.display.row_count());
++            (rects.len(), pair)
++        };
++        assert_eq!(marked("split("), (2, true));
++        assert_eq!(marked("split(\"(\")"), (2, true));
++        assert_eq!(marked("log(\")\")"), (2, true));
++        assert_eq!(marked("lost("), (1, false));
++    }
++
+     fn time<R>(label: &str, f: impl FnOnce() -> R) -> R {
+         let start = Instant::now();
+         let r = f();
+diff --git a/crates/nsh-base/src/editor/sticky.rs b/crates/nsh-base/src/editor/sticky.rs
+new file mode 100644
+index 0000000..fa7628f
+--- /dev/null
++++ b/crates/nsh-base/src/editor/sticky.rs
+@@ -0,0 +1,254 @@
++//! The first lines of the scopes the top of the view is in
++//! (`stickyScopes`), kept over the text as it scrolls.
++
++use nsh_core::{
++    element::{Cursor, EventKind, EventPayload},
++    prelude::*,
++};
++
++use super::{
++    EditorFoldRange, EditorPart,
++    controller::Ed,
++    movement,
++    types::{Selection, Selections},
++    view::{number_width, part, strip_width},
++};
++use crate::theme;
++
++/// How many lines stay at most: the innermost ones.
++const MAX_LINES: usize = 3;
++/// What a press on a line leaves above it.
++const MARGIN: f32 = 5.0;
++
++/// The first lines, outermost first, of the scopes around `line` that
++/// start before it.
++fn enclosing(scopes: &[EditorFoldRange], line: usize) -> Vec<usize> {
++    let mut lines: Vec<usize> = scopes
++        .iter()
++        .filter(|s| (s.start_line as usize) < line && s.end_line as usize >= line)
++        .map(|s| s.start_line as usize)
++        .collect();
++    lines.sort_unstable();
++    lines.dedup();
++    lines.split_off(lines.len().saturating_sub(MAX_LINES))
++}
++
++/// `text` with its tabs as the spaces they show as.
++fn expand_tabs(text: &str, tab_size: usize) -> String {
++    let mut out = String::with_capacity(text.len());
++    let mut column = 0;
++    for c in text.chars() {
++        if c == '\t' {
++            let width = tab_size - column % tab_size;
++            out.extend(std::iter::repeat_n(' ', width));
++            column += width;
++        } else {
++            out.push(c);
++            column += 1;
++        }
++    }
++    out
++}
++
++impl Ed {
++    /// The lines to keep over the text where it is scrolled: those of the
++    /// scopes around the first line they leave in view.
++    fn sticky_lines(&self) -> Vec<(usize, String)> {
++        self.text_rev.get();
++        let top = self.scroll_y.get() - self.rows_top.get();
++        self.props.sticky_scopes.with(|scopes| {
++            if scopes.is_empty() || top <= px(0.0) {
++                return Vec::new();
++            }
++            let st = self.st.borrow();
++            let at = |y: Points| enclosing(scopes, st.display.row(st.display.row_at_y(y)).line);
++            let first = at(top);
++            if first.is_empty() {
++                return Vec::new();
++            }
++            let count = st.buffer.line_count();
++            let tab = st.options.tab_size.max(1) as usize;
++            at(top + st.line_height() * first.len() as f32)
++                .into_iter()
++                .filter(|&line| line < count)
++                .map(|line| (line, expand_tabs(&st.buffer.line_text(line), tab)))
++                .collect()
++        })
++    }
++
++    /// Puts the caret on the first character of `line` and the line at the
++    /// top of the view.
++    fn go_to_scope(&self, line: usize) {
++        let top = {
++            let mut st = self.st.borrow_mut();
++            if line >= st.buffer.line_count() {
++                return;
++            }
++            let at = movement::first_non_blank(&st.buffer, line);
++            st.selections = Selections::single(Selection::caret(at));
++            st.reveal(at);
++            let row = st.display.line_row(line);
++            st.display.row_top(row)
++        };
++        self.after(super::commands::Outcome::Moved);
++        let y = self.rows_top.get_untracked() + top - px(MARGIN);
++        self.set_scroll_offset(Point::new(px(0.0), y));
++        self.focus();
++    }
++}
++
++/// The lines kept over the top of the text.
++pub(crate) fn header(ed: Ed) -> impl IntoElement {
++    let props = ed.props;
++    let lines = {
++        let ed = ed.clone();
++        computed(move || ed.sticky_lines())
++    };
++    let (number, strip) = (number_width(&ed), strip_width(&ed));
++    when(
++        move || lines.with(|l| !l.is_empty()),
++        move || {
++            // Where the gutter ends: the text's start in the editor, its
++            // sideways scroll and the content's padding taken off.
++            let gutter = {
++                let ed = ed.clone();
++                computed(move || {
++                    let text = ed.in_editor(Point::new(px(0.0), px(0.0))).x;
++                    text + ed.scroll_x.get() - ed.rows_left.get()
++                })
++            };
++            let height = {
++                let ed = ed.clone();
++                computed(move || {
++                    ed.text_rev.get();
++                    ed.st.borrow().line_height()
++                })
++            };
++            let numbers_at = {
++                let ed = ed.clone();
++                move || {
++                    let strip = if props.file_change_gutter.get() {
++                        px(0.0)
++                    } else {
++                        strip.get()
++                    };
++                    ed.gutter_left.get() + strip
++                }
++            };
++            let press_ed = ed.clone();
++            part(
++                view()
++                    .absolute()
++                    .top_0()
++                    .left_0()
++                    .right_0()
++                    .overflow_hidden()
++                    .bg(move || theme().background),
++                props,
++                EditorPart::StickyScopes,
++            )
++            .child(dynamic(move || {
++                lines
++                    .get()
++                    .into_iter()
++                    .map(|(line, content)| {
++                        let ed = press_ed.clone();
++                        let numbers_at = numbers_at.clone();
++                        let code = text(content)
++                            .absolute()
++                            .top_0()
++                            .left(move || {
++                                let scrolled = ed.scroll_x.get();
++                                Length::from(gutter.get().max(px(0.0)) + ed.rows_left.get() - scrolled)
++                            })
++                            .line_height(move || nsh_core::LineHeight::from(height.get()))
++                            .number_of_lines(1u32)
++                            .text_overflow(nsh_core::EllipsizeMode::Clip)
++                            .pointer_events(PointerEvents::None);
++                        let numbers = part(
++                            view()
++                                .absolute()
++                                .top_0()
++                                .bottom_0()
++                                .left_0()
++                                .w(move || Length::from(gutter.get().max(px(0.0))))
++                                .bg(move || theme().background)
++                                .text_color(move || theme().muted_foreground)
++                                .pointer_events(PointerEvents::None),
++                            props,
++                            EditorPart::StickyScopeNumber,
++                        )
++                        .child(when(
++                            move || props.line_numbers.get(),
++                            move || {
++                                let numbers_at = numbers_at.clone();
++                                let padding = if props.line_number_min_width.get().is_some() {
++                                    super::view::LINE_NUMBER_PADDING
++                                } else {
++                                    px(0.0)
++                                };
++                                text((line + 1).to_string())
++                                    .absolute()
++                                    .top_0()
++                                    .left(move || Length::from(numbers_at()))
++                                    .w(move || Length::from(number.get()))
++                                    .px(padding)
++                                    .line_height(move || nsh_core::LineHeight::from(height.get()))
++                                    .text_right()
++                            },
++                        ));
++                        let go = press_ed.clone();
++                        part(
++                            view()
++                                .relative()
++                                .h(move || Length::from(height.get()))
++                                .overflow_hidden()
++                                .cursor(Cursor::Pointer)
++                                .focusable(false)
++                                // Not as the button goes down: the jump takes this
++                                // line away, and a browser then gives the focus to
++                                // what is under the pointer.
++                                .on(EventKind::Press, move |p: &EventPayload| {
++                                    if matches!(p, EventPayload::Press(_)) {
++                                        go.go_to_scope(line);
++                                    }
++                                }),
++                            props,
++                            EditorPart::StickyScopeLine,
++                        )
++                        .child(code)
++                        .child(numbers)
++                    })
++                    .collect::<Vec<_>>()
++            }))
++        },
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_innermost_scopes_around_a_line_stay() {
++        let scopes = [
++            EditorFoldRange::new(0, 20),
++            EditorFoldRange::new(2, 10),
++            EditorFoldRange::new(2, 4),
++            EditorFoldRange::new(3, 9),
++            EditorFoldRange::new(5, 8),
++        ];
++        assert_eq!(enclosing(&scopes, 0), Vec::<usize>::new());
++        assert_eq!(enclosing(&scopes, 2), [0]);
++        assert_eq!(enclosing(&scopes, 3), [0, 2]);
++        assert_eq!(enclosing(&scopes, 6), [2, 3, 5]);
++        assert_eq!(enclosing(&scopes, 10), [0, 2]);
++        assert_eq!(enclosing(&scopes, 21), Vec::<usize>::new());
++    }
++
++    #[test]
++    fn tabs_show_as_spaces_to_the_next_stop() {
++        assert_eq!(expand_tabs("\ta\tb", 4), "    a   b");
++        assert_eq!(expand_tabs("ab", 4), "ab");
++    }
++}
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index b369c55..1ec2a61 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -38,7 +38,7 @@ use crate::{
+ pub(crate) const CARET_WIDTH: f32 = 2.0;
+ /// The thickness of a diagnostic's underline, as GPUI Kit draws it.
+ const MARK_HEIGHT: f32 = 1.0;
+-const LINE_NUMBER_PADDING: Points = px(8.0);
++pub(crate) const LINE_NUMBER_PADDING: Points = px(8.0);
+ 
+ /// Search matches' background (amber), and the current match's.
+ const MATCH: AdaptiveColor = AdaptiveColor::rgb(0xfbbf24, 0xd97706);
+@@ -143,6 +143,7 @@ pub(crate) fn render(ed: Ed) -> impl IntoElement {
+                         .child(text_area(ed.clone())),
+                 ),
+         )
++        .child(super::sticky::header(ed.clone()))
+         .child(overview_ruler(ed.clone()))
+         .child(super::completion::menu(ed.clone()))
+         .child(sink(ed))
+@@ -168,47 +169,60 @@ struct GutterPointer {
+     pressed: Signal<Option<usize>>,
+ }
+ 
++/// The width of the change lane (`fileChangeGutter`).
++const CHANGE_LANE: Points = px(6.0);
++
++/// The width of the gutter's strip of decorations' marks.
++pub(crate) fn strip_width(ed: &Ed) -> Memo<Points> {
++    let ed = ed.clone();
++    let props = ed.props;
++    computed(move || {
++        if props.file_change_gutter.get() {
++            return CHANGE_LANE;
++        }
++        ed.marks_rev.get();
++        if ed.st.borrow().has_gutter_marks() {
++            props.gutter_decorations_width.get()
++        } else {
++            px(0.0)
++        }
++    })
++}
++
++/// The width of the line numbers. A memo: every row reads it, and an edit
++/// would measure the digit again for each.
++pub(crate) fn number_width(ed: &Ed) -> Memo<Points> {
++    let ed = ed.clone();
++    let props = ed.props;
++    computed(move || {
++        ed.text_rev.get();
++        if !props.line_numbers.get() {
++            return px(0.0);
++        }
++        let st = ed.st.borrow();
++        let digits = st.buffer.line_count().max(1).ilog10() as usize + 1;
++        let zero = super::controller::text_width(&st.font.css(), "0");
++        // Whole points: the text engines of AppKit, UIKit and Win32 round
++        // a measured width up, so a number laid out in the exact width
++        // of its digits is a fraction too wide and shows as "…".
++        let natural = (zero * digits.max(2) as f32).ceil();
++        match props.line_number_min_width.get() {
++            Some(min) => (natural + LINE_NUMBER_PADDING * 2.0).max(min),
++            None => natural,
++        }
++    })
++}
++
+ /// The gutter: line numbers and fold markers of the rows in view.
+ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+     let props = ed.props;
+-    // The strip of decorations' marks.
+     let strip_width = {
+-        let ed = ed.clone();
+-        let width = computed(move || {
+-            if props.file_change_gutter.get() {
+-                return px(6.0);
+-            }
+-            ed.marks_rev.get();
+-            if ed.st.borrow().has_gutter_marks() {
+-                props.gutter_decorations_width.get()
+-            } else {
+-                px(0.0)
+-            }
+-        });
++        let width = strip_width(&ed);
+         move || width.get()
+     };
+     let shown = move || props.line_numbers.get() || props.folding.get() || strip_width() > px(0.0);
+-    // Memos: every row reads them, and an edit would measure the digit
+-    // again for each.
+     let number_width = {
+-        let ed = ed.clone();
+-        let width = computed(move || {
+-            ed.text_rev.get();
+-            if !props.line_numbers.get() {
+-                return px(0.0);
+-            }
+-            let st = ed.st.borrow();
+-            let digits = st.buffer.line_count().max(1).ilog10() as usize + 1;
+-            let zero = super::controller::text_width(&st.font.css(), "0");
+-            // Whole points: the text engines of AppKit, UIKit and Win32 round
+-            // a measured width up, so a number laid out in the exact width
+-            // of its digits is a fraction too wide and shows as "…".
+-            let natural = (zero * digits.max(2) as f32).ceil();
+-            match props.line_number_min_width.get() {
+-                Some(min) => (natural + LINE_NUMBER_PADDING * 2.0).max(min),
+-                None => natural,
+-            }
+-        });
++        let width = number_width(&ed);
+         move || width.get()
+     };
+     let fold_size = {
+@@ -234,6 +248,7 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+     when(shown, move || {
+         let height = height.clone();
+         let row_ed = ed.clone();
++        let change_ed = ed.clone();
+         let paint_ed = ed.clone();
+         let press_ed = ed.clone();
+         let claim_ed = ed.clone();
+@@ -243,6 +258,8 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+         let hit = element_ref();
+         let desktop = is_desktop();
+         let number_mouse = signal(false);
++        let number_width_in_press = number_width;
++        let left_ed = ed.clone();
+         let in_number_lane = move |at: Point<Points>| {
+             let start = if props.file_change_gutter.get() { px(0.0) } else { strip_width() };
+             let x = at.x - start;
+@@ -276,6 +293,7 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+             .h(move || Length::from(height()))
+             .focusable(false)
+             .element_ref(&hit)
++            .on_layout(move |b: &Bounds<Points>| left_ed.gutter_left.set(b.origin.x))
+             .on_touch(move |e: &TouchEvent| {
+                 if e.phase == TouchPhase::Start {
+                     number_mouse.set(
+@@ -322,6 +340,15 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+             })
+             .on(EventKind::Press, move |p: &EventPayload| {
+                 let EventPayload::Press(e) = p else { return };
++                let lane = e.position.x - number_width_in_press();
++                if props.file_change_gutter.get_untracked()
++                    && props.change_gutter_presses.get_untracked()
++                    && lane >= px(0.0)
++                    && lane < CHANGE_LANE
++                {
++                    press_ed.change_gutter_press(e.position.y);
++                    return;
++                }
+                 if !in_number_lane(e.position) {
+                     return;
+                 }
+@@ -361,6 +388,11 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+                     )
+                 },
+             ))
++            .child(each(
++                rows,
++                |slot: &(usize, usize)| slot.0,
++                move |slot, _| change_hit(change_ed.clone(), slot, number_width),
++            ))
+             .child(painted);
+         part(
+             view().flex_none().pl(px(12.0)).pr(px(4.0)).min_h(move || {
+@@ -403,6 +435,9 @@ fn gutter_marks(
+             let mark = m.get_untracked();
+             let strip_width = strip_width.clone();
+             let mark_left = mark_left.clone();
++            if props.file_change_gutter.get_untracked() && mark.place != GutterPlace::Row {
++                return deleted_lines_mark(ed.clone(), mark, mark_left).into_element();
++            }
+             let el = view()
+                 .absolute()
+                 .left(move || Length::from(mark_left()))
+@@ -425,10 +460,50 @@ fn gutter_marks(
+                     .as_ref()
+                     .map(|g| (g.class.clone(), g.style.clone()))
+             })
++            .into_element()
+         },
+     )
+ }
+ 
++/// How tall the change lane's mark between two lines is.
++const DELETED_MARK: f32 = 6.0;
++
++/// The change lane's mark where lines were deleted: a triangle pointing at
++/// the text, astride the rows' edge. It is the right half of a square on
++/// its corner, stretched to 5 by 6 points.
++fn deleted_lines_mark(
++    ed: Ed,
++    mark: GutterMark,
++    left: impl Fn() -> Points + 'static,
++) -> impl IntoElement {
++    let half = DELETED_MARK / 2.0;
++    let side = DELETED_MARK * std::f32::consts::FRAC_1_SQRT_2;
++    let clip = view()
++        .absolute()
++        .left(move || Length::from(left()))
++        .w(px(half))
++        .h(px(DELETED_MARK))
++        .overflow_hidden()
++        .scale_x(5.0 / half)
++        .pointer_events(PointerEvents::None);
++    let clip = match mark.place {
++        GutterPlace::Bottom => clip.bottom(px(-half)),
++        _ => clip.top(px(-half)),
++    };
++    let square = view()
++        .absolute()
++        .left(px(-side / 2.0))
++        .top(px((DELETED_MARK - side) / 2.0))
++        .size(px(side))
++        .rotate(nsh_core::geometry::radians(std::f32::consts::FRAC_PI_4))
++        .bg(move || theme().foreground);
++    clip.child(decoration_mark(square, ed, mark.item, |d| {
++        d.gutter
++            .as_ref()
++            .map(|g| (g.class.clone(), g.style.clone()))
++    }))
++}
++
+ /// The class and style the app gave a decoration's mark.
+ type MarkLook = (Option<SharedString>, Option<Style>);
+ 
+@@ -639,6 +714,54 @@ fn fold_hit(
+     )
+ }
+ 
++/// The hand over the change lane's marks of the display row in `slot`; the
++/// gutter takes the press.
++fn change_hit(
++    ed: Ed,
++    slot: ReadSignal<(usize, usize)>,
++    number_width: impl Fn() -> Points + Clone + 'static,
++) -> impl IntoElement {
++    let props = ed.props;
++    let marked = {
++        let ed = ed.clone();
++        computed(move || {
++            ed.text_rev.get();
++            ed.marks_rev.get();
++            if !props.file_change_gutter.get() || !props.change_gutter_presses.get() {
++                return None;
++            }
++            let marks = ed.st.borrow().gutter_marks(slot.get().1);
++            let whole = marks.iter().find(|m| m.place == GutterPlace::Row);
++            whole.or(marks.first()).map(|m| m.place)
++        })
++    };
++    when(
++        move || marked.get().is_some(),
++        move || {
++            let number_width = number_width.clone();
++            let place = {
++                let ed = ed.clone();
++                computed(move || {
++                    let (top, height) = row_box(&ed, slot.get().1);
++                    let half = px(DELETED_MARK / 2.0);
++                    match marked.get() {
++                        Some(GutterPlace::Top) => (top - half, px(DELETED_MARK)),
++                        Some(GutterPlace::Bottom) => (top + height - half, px(DELETED_MARK)),
++                        _ => (top, height),
++                    }
++                })
++            };
++            view()
++                .absolute()
++                .left(move || Length::from(number_width()))
++                .w(CHANGE_LANE)
++                .top(move || Length::from(place.get().0))
++                .h(move || Length::from(place.get().1))
++                .cursor(Cursor::Pointer)
++        },
++    )
++}
++
+ /// The gutter of the display row in `slot`.
+ fn gutter_row(
+     ed: Ed,
+@@ -1019,6 +1142,13 @@ fn rows_box(ed: Ed, layer: Layer) -> impl IntoElement {
+                     move || link.get().is_some()
+                 },
+                 |s| s.cursor(Cursor::Pointer),
++            )
++            .style_when(
++                {
++                    let block = ed.block_pointer;
++                    move || block.get()
++                },
++                |s| s.cursor(Cursor::Crosshair),
+             ),
+         Layer::Paint => el,
+     };
+@@ -1136,6 +1266,7 @@ fn rows_box(ed: Ed, layer: Layer) -> impl IntoElement {
+     }
+     el.child(rulers(ed.clone()))
+         .child(indent_guides(ed.clone()))
++        .child(occurrence_rects(ed.clone()))
+         .child(match_rects(ed.clone()))
+         .child(selection_rects(ed.clone()))
+         .child(bracket_rects(ed.clone()))
+@@ -1318,6 +1449,38 @@ fn match_rects(ed: Ed) -> impl IntoElement {
+     })
+ }
+ 
++/// The other places in view of the selected text, or of the word at the
++/// caret.
++fn occurrence_rects(ed: Ed) -> impl IntoElement {
++    let props = ed.props;
++    dynamic(move || {
++        if !props.highlight_occurrences.get() {
++            return Vec::new();
++        }
++        ed.text_rev.get();
++        ed.sel_rev.get();
++        ed.composing.with(|_| ());
++        let rows = ed.visible_rows();
++        let in_view = ed.rows_in_view();
++        let rects = ed.st.borrow().occurrence_rects(rows, in_view);
++        rects
++            .into_iter()
++            .map(|(b, own)| {
++                let el = rect(b).bg(move || theme().foreground.opacity(0.09));
++                if own {
++                    parts(
++                        el,
++                        props,
++                        &[EditorPart::Occurrence, EditorPart::CurrentOccurrence],
++                    )
++                } else {
++                    part(el, props, EditorPart::Occurrence)
++                }
++            })
++            .collect::<Vec<_>>()
++    })
++}
++
+ /// The selections in view.
+ fn selection_rects(ed: Ed) -> impl IntoElement {
+     let props = ed.props;
+@@ -1346,15 +1509,19 @@ fn bracket_rects(ed: Ed) -> impl IntoElement {
+     dynamic(move || {
+         ed.text_rev.get();
+         ed.sel_rev.get();
++        ed.hl_rev.get();
+         ed.composing.with(|_| ());
+         if !ed.focused.get() {
+             return Vec::new();
+         }
+         let rows = ed.visible_rows();
+-        let rects = ed.st.borrow().bracket_rects(rows);
++        let (rects, pair) = ed.st.borrow().bracket_rects(rows);
+         rects
+             .into_iter()
+             .map(|b| {
++                if !pair {
++                    return part(rect(b), props, EditorPart::UnmatchedBracket);
++                }
+                 part(
+                     rect(b)
+                         .border_1()
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index aca9c37..2996f35 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -88,7 +88,7 @@ mod updater_prompt;
+ #[doc(hidden)]
+ pub use crate::emoji_picker::EMOJI_DATA;
+ /// An app's syntax highlighting of code blocks, diffs and editors.
+-pub use crate::syntax::{CodeLanguage, CodeSyntax, set_code_syntax};
++pub use crate::syntax::{CodeLanguage, CodeSyntax, CodeText, set_code_syntax};
+ 
+ /// The KaTeX fonts `TextView` draws formulas with, in one file,
+ /// zstd-compressed (about 230 kB of 500 kB; license in
+diff --git a/crates/nsh-base/src/syntax.rs b/crates/nsh-base/src/syntax.rs
+index f613ba0..e0d0a27 100644
+--- a/crates/nsh-base/src/syntax.rs
++++ b/crates/nsh-base/src/syntax.rs
+@@ -156,6 +156,20 @@ pub trait CodeSyntax: Send + Sync + 'static {
+     fn markdown_editor_link_style(&self, kind: Option<u8>) -> StyleRefinement {
+         kind.map(|kind| self.style(kind)).unwrap_or_default()
+     }
++
++    /// Whether the token kind `kind` is text inside code: an `Editor` pairs
++    /// a bracket there only with others in the same.
++    fn text(&self, kind: u8) -> Option<CodeText> {
++        let _ = kind;
++        None
++    }
++}
++
++/// Text inside code ([`CodeSyntax::text`]).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum CodeText {
++    String,
++    Comment,
+ }
+ 
+ /// What names the language of code an app highlights ([`CodeSyntax`]).

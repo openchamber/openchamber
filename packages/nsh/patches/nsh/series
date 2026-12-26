@@ -219,3 +219,4 @@ terminal-reflow.patch
 text-view-task-text.patch
 text-view-list-numerals.patch
 text-view-code-header.patch
+editor-code-aids.patch

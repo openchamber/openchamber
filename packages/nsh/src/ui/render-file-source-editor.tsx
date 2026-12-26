@@ -14,6 +14,7 @@ import type { useFileEditor, useFileEditorExtensions } from "../ported/component
 import type { useFileMobileKeyboard } from "../ported/components/views/files/view/useFileMobileKeyboard";
 import { cx } from "./class-names";
 import type { BlockWidgetDef } from "./code-mirror-editor/code-mirror-editor";
+import { createStickyScopes } from "./code-mirror-editor/sticky-scopes";
 import { DocumentSymbolsPanel } from "./document-symbols-panel";
 import type { DocumentSymbol } from "./document-symbols-panel";
 import { FilePositionEditor } from "./file-position-editor";
@@ -51,6 +52,7 @@ const SOURCE_EDITOR_STYLES = {
   gutter: { paddingLeft: 0, paddingRight: 2 },
   content: { paddingLeft: 4, paddingRight: 2, paddingVertical: 4 },
 } satisfies NonNullable<EditorProps["styles"]>;
+const CODE_MIRROR_BRACKET_COLORS = { matching: "#328c8252", unmatched: "#bb555544" };
 
 function DetachableEditorMarker(props: { mark?: () => () => void }) {
   effect(() => props.mark?.());
@@ -70,6 +72,10 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
   const fontSize = () => options().fontSize ?? 12;
   const filePositionKey = untracked(() => a().fileDocument.filePositionKey);
   let own: EditorRef | null = null;
+  const stickyScopes = createStickyScopes({
+    path: () => a().isMobile ? null : a().fileDocument.loadedFilePath,
+    text: () => a().draft.draftContent,
+  });
   const symbols = signal<DocumentSymbol[] | null>(null);
   let reading = 0;
   const readSymbols = async (text: string, path: string | null) => {
@@ -141,6 +147,10 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
           autoClose={options().autoClose}
           indentGuides={options().indentGuides}
           folding={options().folding}
+          highlightOccurrences
+          stickyScopes={stickyScopes()}
+          altBlockSelection={!a().isMobile}
+          bracketColors={CODE_MIRROR_BRACKET_COLORS}
           decorations={options().decorations}
           diagnostics={options().diagnostics}
           onDefinitionRequest={options().onDefinitionRequest}

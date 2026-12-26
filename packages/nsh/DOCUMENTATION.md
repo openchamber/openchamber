@@ -1356,6 +1356,12 @@ finds matches in TypeScript, with JavaScript's regular expressions as in React:
 the count, stepping and Select all come from there. The native `search` prop
 only marks the matches, with Rust's syntax, so a pattern Rust lacks, such as a
 lookahead, is counted and stepped through without marks.
+The functions and classes whose first lines stay over the text (`sticky-scopes.ts`,
+`scope-parser.ts`) come from CodeMirror's parsers with React's declaration rules,
+because the engine's highlighter keeps no syntax tree. A parser loads with the first
+file of its language, runs in 5 ms slices and reads only the changed part again. A
+text over a million characters is not parsed. The engine draws them and marks the
+other places of a selected word ([`editor-code-aids.patch`](patches/nsh/editor-code-aids.md)).
 Moving a file inside the tree is a pointer gesture on the pressed row
 (`file-tree-move-gesture.ts`): past React's 8-point click slop the row takes the
 pointer, the tree's rows are measured once, and the release lands through the

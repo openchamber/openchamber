@@ -67,6 +67,21 @@ fn languages_get_reacts_tokens() {
 }
 
 #[test]
+fn an_editor_learns_which_brackets_are_text() {
+    use nsh_base::{CodeSyntax, CodeText};
+    let code = "split(\"(\"); // :)\n";
+    let tokens = tokens("ts", code);
+    let text_at = |at: usize| {
+        let (_, kind) = tokens.iter().find(|(range, _)| range.contains(&at)).expect("a token");
+        Syntax.text(*kind)
+    };
+    assert_eq!(text_at(5), None);
+    assert_eq!(text_at(7), Some(CodeText::String));
+    assert_eq!(text_at(9), None);
+    assert_eq!(text_at(15), Some(CodeText::Comment));
+}
+
+#[test]
 fn unknown_languages_are_plain_text() {
     assert_eq!(language_id("no-such-language"), language_id("text"));
     assert_eq!(language_id("ansi"), language_id("text"));

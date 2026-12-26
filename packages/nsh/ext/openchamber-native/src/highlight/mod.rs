@@ -292,6 +292,14 @@ impl nsh_base::CodeSyntax for Syntax {
         }
         style
     }
+
+    fn text(&self, kind: u8) -> Option<nsh_base::CodeText> {
+        match TOKEN_TYPES.get(kind as usize)?.split('.').next()? {
+            "string" => Some(nsh_base::CodeText::String),
+            "comment" => Some(nsh_base::CodeText::Comment),
+            _ => None,
+        }
+    }
 }
 
 /// `code` in spans styled by its tokens: a text's children.
