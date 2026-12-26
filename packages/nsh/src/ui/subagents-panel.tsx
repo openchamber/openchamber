@@ -8,6 +8,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../lib/i18n";
 import { memo, select } from "../state/bind";
 import { Button } from "./button";
+import { chatColumnPadding } from "./chat-column-padding";
 import { cx } from "./class-names";
 import { FormCard } from "./form-card";
 import { Icon } from "./icon";
@@ -51,6 +52,7 @@ function Details(props: {
   testID?: string;
 }) {
   const taskOpen = signal(false);
+  const requestsWidth = signal(0);
   const part = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
   const task = () => props.details?.task;
   const forms = () => props.details?.forms ?? [];
@@ -59,12 +61,16 @@ function Details(props: {
 
   return (
     <>
-      {forms().length || permissions().length ? (
-        <View testID={part("requests")} class="mb-1.5 ms-[25px] gap-2">
-          {forms().map((form) => <FormCard {...props.details?.formPropsFor?.(form)} testID={part(`form-${form.id}`)} form={form} directory={props.directory ?? undefined} />)}
-          {permissions().map((permission) => <PermissionCard {...props.details?.permissionPropsFor?.(permission)} testID={part(`permission-${permission.id}`)} permission={permission} />)}
+      <If when={forms().length > 0 || permissions().length > 0}>
+        <View testID={part("requests")} class="mb-1.5 ms-[25px] gap-2" onLayout={({ bounds }) => requestsWidth.set(bounds.size.width)} style={{ paddingHorizontal: chatColumnPadding(requestsWidth()) }}>
+          <Each of={forms()} key={(form) => form.id}>
+            {(form) => <FormCard {...props.details?.formPropsFor?.(form())} testID={part(`form-${form().id}`)} form={form()} directory={props.directory ?? undefined} />}
+          </Each>
+          <Each of={permissions()} key={(permission) => permission.id}>
+            {(permission) => <PermissionCard {...props.details?.permissionPropsFor?.(permission())} testID={part(`permission-${permission().id}`)} permission={permission()} />}
+          </Each>
         </View>
-      ) : null}
+      </If>
       <View testID={part("details")} class="mb-1.5 ms-[25px] gap-2.5 rounded-lg bg-oc-tile px-3 py-2.5">
         <View class="gap-1">
           <Text role="header" class={`${MICRO} font-medium text-muted-foreground`}>{t("subagents.panel.report")}</Text>

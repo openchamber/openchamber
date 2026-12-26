@@ -16,6 +16,7 @@ import { cx } from "./class-names";
 import { HighlightedCode } from "./highlighted-code";
 import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges, Input } from "./input/input";
+import { answerPermissionKeys } from "./permission-keys";
 import { getPermissionToolPresentation, getToolDisplayName } from "./permission-tool-presentation";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { META_TEXT } from "./tool-row-text";
@@ -47,6 +48,7 @@ export type PermissionActionsProps = {
   denyReason?: string;
   onDenyReasonChange?: (value: string) => void;
   onNoteFocusChange?: (focused: boolean) => void;
+  onButtonFocusChange?: (focused: boolean) => void;
   variant: "inline" | "dock";
   offline?: boolean;
   canSave?: boolean;
@@ -400,6 +402,11 @@ export function PermissionActions(props: PermissionActionsProps) {
     note?.blur();
     props.onRespond(response);
   };
+  const buttonFocus = {
+    onFocus: () => props.onButtonFocusChange?.(true),
+    onBlur: () => props.onButtonFocusChange?.(false),
+  };
+  cleanup(buttonFocus.onBlur);
   return () => {
     const takesNote = props.onDenyReasonChange !== undefined;
     const noteButton = takesNote && !showNote() ? (
@@ -411,7 +418,9 @@ export function PermissionActions(props: PermissionActionsProps) {
         accessibilityLabel={t("chat.uiBlock.note.add")}
         tooltip={<Text>{t("chat.uiBlock.note.add")}</Text>}
         disabled={props.isResponding || props.offline === true}
+        {...buttonFocus}
         onPress={() => {
+          buttonFocus.onBlur();
           takesFocus = true;
           noteOpened.set(true);
         }}
@@ -449,7 +458,7 @@ export function PermissionActions(props: PermissionActionsProps) {
       return (
         <View testID={props.testID} class="flex-row flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
           {noteInput}
-          <Button testID={part(props.testID, "deny")} variant="ghost" size="xs" disabled={disabled} onPress={() => respond("reject")} class="text-status-error hover:text-foreground">
+          <Button testID={part(props.testID, "deny")} variant="ghost" size="xs" disabled={disabled} {...buttonFocus} onPress={() => respond("reject")} class="text-status-error hover:text-foreground">
             <Icon name="close" class="size-3.5" />
             <Text>{t("chat.permissionCard.deny")}</Text>
             {hint("permission_deny", "deny")}
@@ -459,14 +468,14 @@ export function PermissionActions(props: PermissionActionsProps) {
           <View class="min-w-0 flex-1" />
           {canSave ? (
             <View tooltip={always.full ? <Text>{always.full}</Text> : undefined}>
-              <Button testID={part(props.testID, "always")} variant="outline" size="xs" disabled={disabled} onPress={() => respond("always")}>
+              <Button testID={part(props.testID, "always")} variant="outline" size="xs" disabled={disabled} {...buttonFocus} onPress={() => respond("always")}>
                 <Icon name="time" class="size-3.5" />
                 <View class="max-w-[180px]"><Text class="truncate">{always.label}</Text></View>
                 {!hasSave ? hint("permission_allow_always", "always") : null}
               </Button>
             </View>
           ) : null}
-          <Button testID={part(props.testID, "once")} size="xs" disabled={disabled} onPress={() => respond("once")}>
+          <Button testID={part(props.testID, "once")} size="xs" disabled={disabled} {...buttonFocus} onPress={() => respond("once")}>
             <Icon name={props.isResponding ? "loader-4" : "check"} class="size-3.5" />
             <Text>{t("chat.permissionCard.allowOnce")}</Text>
             {hint("permission_allow_once", "once")}
@@ -481,6 +490,7 @@ export function PermissionActions(props: PermissionActionsProps) {
         role="button"
         accessibilityState={{ disabled }}
         disabled={disabled}
+        {...buttonFocus}
         onPress={() => respond(response)}
         tooltip={tooltip ? <Text>{tooltip}</Text> : undefined}
         class={cx(INLINE_ROW, tone)}
@@ -528,6 +538,12 @@ export function PermissionCard(props: PermissionCardProps) {
       props.onResponse?.(reply, note);
     },
   };
+  const respond = (reply: PermissionReply) => response().respond(reply, reply === "reject" ? denyReason().trim() || undefined : undefined);
+  const keys = answerPermissionKeys({
+    permission: () => (props.actions?.shortcutHints && !response().hasResponded ? props.permission : undefined),
+    unavailable: () => props.actions?.offline === true || response().isResponding,
+    respond: (_permission, reply) => respond(reply),
+  });
   return () => {
     if (response().hasResponded) return null;
     const tool = getPermissionToolPresentation(props.permission);
@@ -555,9 +571,10 @@ export function PermissionCard(props: PermissionCardProps) {
               permission={props.permission}
               {...props.actions}
               isResponding={response().isResponding}
-              onRespond={(reply) => response().respond(reply, reply === "reject" ? denyReason().trim() || undefined : undefined)}
+              onRespond={respond}
               denyReason={denyReason()}
               onDenyReasonChange={(value) => denyReason.set(value)}
+              {...keys}
               variant="inline"
               testID={part(props.testID, "actions")}
             />

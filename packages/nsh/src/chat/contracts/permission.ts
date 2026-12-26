@@ -2,6 +2,7 @@ import { platform } from "nsh";
 import { Data } from "openchamber-native";
 import { describeSavePatterns, canSavePermission } from "@/components/chat/permissionSummary";
 import { formatPathForDisplay } from "@/lib/directoryDisplay";
+import type { PermissionRequest } from "@/lib/opencode/model";
 import { formatShortcutOnPlatform } from "@/lib/shortcuts/combo";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { useUIStore } from "@/stores/useUIStore";
@@ -9,6 +10,7 @@ import { filesystemHome } from "../../sources/filesystem-home";
 import { t } from "../../lib/i18n";
 import { chatActionUnavailable } from "../../app/connection/action-availability";
 import { select } from "../../state/bind";
+import type { PermissionShortcutHints } from "../../ui/permission-card";
 
 export type PermissionReply = "once" | "always" | "reject";
 export type PermissionActionsState = {
@@ -30,6 +32,14 @@ export function livePermissionShortcuts() {
     once: shortcut("permission_allow_once"), reject: shortcut("permission_deny"),
     always: describeSavePatterns(action, [...save]).length ? "" : shortcut("permission_allow_always"),
   } satisfies Record<PermissionReply, string>);
+}
+
+export function livePermissionHints() {
+  const shortcutsOf = livePermissionShortcuts();
+  return (permission: PermissionRequest): PermissionShortcutHints => {
+    const { once, always, reject } = shortcutsOf(permission.action, permission.save ?? []);
+    return { permission_allow_once: once, permission_allow_always: always, permission_deny: reject };
+  };
 }
 
 export function livePermissionActions() {

@@ -27,6 +27,13 @@ const byId = (a: FormRequest, b: FormRequest) => a.id < b.id ? -1 : a.id > b.id 
 const drafts = { scope: formDraftScope, load: loadFormDraft, save: saveFormDraft, drop: dropFormDraft };
 let runtime = "";
 
+export const formFailureOf: NonNullable<FormDockProps["failureOf"]> = (error, operation, recovered) => {
+  if (!recovered && isFormRequestNotFoundError(error)) return { kind: "missing" };
+  const agent = operation === "reply" && agentUnavailableFrom(error);
+  const title = agent ? t("chat.chatInput.toast.agentUnavailable", { agent }) : connectionLostMessage(error, translateUi);
+  return title ? { kind: "toast", title } : null;
+};
+
 type Dock = Omit<FormDockProps, "sessionId" | "directory" | "hidden">;
 
 // A child may have a pending model or effort selection of its own. Never apply the parent's footer to it.
@@ -224,12 +231,7 @@ export function liveForms(session: () => string | null, location: () => string, 
     get forms() { return forms(); }, get recovered() { return recovered(); },
     get runtimeKey() { return scope().key; }, get offline() { return chatActionUnavailable(); },
     replyToForm: settle, cancelForm: (id, formId) => settle(id, formId),
-    failureOf: (error, operation, recovered) => {
-      if (!recovered && isFormRequestNotFoundError(error)) return { kind: "missing" };
-      const agent = operation === "reply" && agentUnavailableFrom(error);
-      const title = agent ? t("chat.chatInput.toast.agentUnavailable", { agent }) : connectionLostMessage(error, translateUi);
-      return title ? { kind: "toast", title } : null;
-    },
+    failureOf: formFailureOf,
     cancelRecoveredForm: noteLocalFormCancelled,
     sendRecoveredFormAnswer: async (question, text) => {
       const owner = scope();

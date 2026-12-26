@@ -1648,6 +1648,10 @@
       "executable": false,
       "sha256": "d2af6c19d1b5b57dc2fdb2503932f852a68fc631f841003622b04ce27b86ce00"
     },
+    "loop/scenarios/subagent-permission.mjs": {
+      "executable": false,
+      "sha256": "f662994c893bda5cb6b9cde258c398181a55f92b4f87b8f1df53987da84590dc"
+    },
     "loop/scenarios/switch.mjs": {
       "executable": false,
       "sha256": "8a0671fa157a6931dce2c2e697ecdd7421afff8b7904662f8ee52e1d45a48566"

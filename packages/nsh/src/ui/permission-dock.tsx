@@ -2,7 +2,6 @@ import { effect, signal, Text, untracked, View, windowSize } from "nsh";
 
 import type { PermissionReply, PermissionRequest } from "@/types/permission";
 import { canSavePermission, describeSavePatterns } from "@/components/chat/permissionSummary";
-import { shortcutRegistry } from "@/lib/shortcuts";
 import { t } from "../lib/i18n";
 import { memo } from "../state/bind";
 import { cx } from "./class-names";
@@ -11,6 +10,7 @@ import type { FloatingPanelClearance } from "./composer-floating-panel";
 import { Icon } from "./icon";
 import { PermissionActions, PermissionRequestContent, type PermissionShortcutHints } from "./permission-card";
 import { permissionContentOf } from "./permission-content";
+import { answerPermissionKeys } from "./permission-keys";
 import { getPermissionToolPresentation } from "./permission-tool-presentation";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { META_TEXT } from "./tool-row-text";
@@ -39,7 +39,6 @@ export function PermissionDock(props: PermissionDockProps) {
   const collapsed = signal(false);
   const responding = signal<ReadonlySet<string>>(new Set());
   const denyReason = signal("");
-  const noteFocused = signal(false);
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
   effect(() => {
@@ -78,25 +77,14 @@ export function PermissionDock(props: PermissionDockProps) {
       responding.set(next);
     }
   };
-  const handleShortcut = (reply: PermissionReply) => {
-    const permission = current();
-    if (props.hidden || props.offline || !permission || !props.respond || responding().has(permission.id)) return false;
-    if (reply === "always" && !canSavePermission(permission.save)) return false;
-    void respond(permission, reply);
-    return true;
-  };
-  const answersKeys = memo(() => Boolean(props.shortcutHints) && !props.hidden && !props.offline && !noteFocused() && Boolean(current()));
-  const savesKeys = memo(() => answersKeys() && canSavePermission(current()?.save));
-  effect(() => {
-    if (!answersKeys()) return;
-    const once = shortcutRegistry.register("permission_allow_once", () => handleShortcut("once"));
-    const deny = shortcutRegistry.register("permission_deny", () => handleShortcut("reject"));
-    return () => { once(); deny(); };
+  let known: ReadonlySet<string> = new Set();
+  const keys = answerPermissionKeys({
+    permission: () => (props.shortcutHints && props.respond && !props.hidden ? current() : undefined),
+    unavailable: () => props.offline === true || responding().has(current()?.id ?? ""),
+    arrivedNow: () => !known.has(current()?.id ?? ""),
+    respond: (permission, reply) => void respond(permission, reply),
   });
-  effect(() => {
-    if (!savesKeys()) return;
-    return shortcutRegistry.register("permission_allow_always", () => handleShortcut("always"));
-  });
+  effect(() => { known = new Set(permissions().map(({ id }) => id)); });
 
   const bodyMaxHeight = () => {
     const viewportCap = windowSize().height * 0.5;
@@ -197,7 +185,7 @@ export function PermissionDock(props: PermissionDockProps) {
                       onRespond={(response: PermissionReply) => void respond(permission(), response)}
                       denyReason={denyReason()}
                       onDenyReasonChange={(value) => denyReason.set(value)}
-                      onNoteFocusChange={(focused) => noteFocused.set(focused)}
+                      {...keys}
                       offline={props.offline}
                       canSave={canSavePermission(permission().save ?? [])}
                       savePatterns={describeSavePatterns(permission().action, permission().save ?? []).map((pattern) => props.displayPath?.(pattern) ?? pattern)}

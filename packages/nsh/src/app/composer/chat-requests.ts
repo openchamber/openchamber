@@ -11,7 +11,7 @@ import type { RecoveredQuestion } from "@/sync/recoverable-questions";
 import { watchRequestReveal } from "@/sync/request-reveal";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { livePermissionActions, livePermissionShortcuts, pendingPermissions } from "../../chat/contracts/permission";
+import { livePermissionActions, livePermissionHints, pendingPermissions } from "../../chat/contracts/permission";
 import { select } from "../../state/bind";
 import { getRuntimeKey } from "../../state/runtime-switch";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
@@ -59,7 +59,7 @@ export function createChatRequests(input: ChatRequestsInput): ChatRequests {
     onClearanceChange: (clearance) => input.onClearanceChange?.("form", clearance),
   });
   const permissionActions = livePermissionActions();
-  const shortcutsOf = livePermissionShortcuts();
+  const shortcutHints = livePermissionHints();
   const ownAsks = () => pendingPermissions().items.filter((ask) => ask.session === input.sessionId());
   const permissions = computed(() => [...ownAsks().map(permissionRequestOf), ...childPermissions()]);
   const sourceCommand = liveSourceCommands(permissions, input.directory);
@@ -92,10 +92,7 @@ export function createChatRequests(input: ChatRequestsInput): ChatRequests {
       isFromSubagent: (id) => id !== input.sessionId(),
       subscribeReveal: watchRequestReveal,
       onClearanceChange: (clearance) => input.onClearanceChange?.("permission", clearance),
-      shortcutHints: (permission) => {
-        const { once, always, reject } = shortcutsOf(permission.action, permission.save ?? []);
-        return { permission_allow_once: once, permission_allow_always: always, permission_deny: reject };
-      },
+      shortcutHints,
       respond,
       sourceCommand,
       displayPath: (path) => formatPathForDisplay(path, filesystemHome()?.home),

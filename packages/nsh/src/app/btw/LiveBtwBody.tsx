@@ -7,11 +7,11 @@ import type { LastMessageState } from "@/components/chat/sessionErrorNoticeState
 import { t } from "../../lib/i18n";
 import { Transcript } from "../../chat/Transcript";
 import type { TranscriptStore } from "../../stores/transcript";
+import { chatColumnPadding } from "../../ui/chat-column-padding";
 import { FormCard } from "../../ui/form-card";
 import { Icon } from "../../ui/icon";
 import { PauseClock } from "../../ui/pause-clock";
 import { PermissionCard } from "../../ui/permission-card";
-import { rem } from "../../ui/root-size";
 import { SessionErrorNotice } from "../../ui/session-error-notice";
 import { fadeMask, scrollEdges, type ScrollEdges, type ScrollGeometry } from "../../ui/scroll-shadow";
 import { Spinner } from "../../ui/spinner";
@@ -84,9 +84,7 @@ export function BtwMessages(props: {
     edges.set(geometry.content <= maxHeight() ? { before: false, after: false } : scrollEdges(geometry, 0));
   };
   const width = signal(0);
-  const columnPadding = () => windowSize().width >= 1024
-    ? Math.min(rem(1.5), Math.max(rem(1), width() * 0.03))
-    : Math.min(rem(1), Math.max(rem(0.75), windowSize().width * 0.025));
+  const columnPadding = () => chatColumnPadding(width());
   const maxHeight = () => Math.min(BODY_MAX, Math.round(windowSize().height * BODY_SHARE_OF_WINDOW));
   const height = () => {
     const content = contentHeight();

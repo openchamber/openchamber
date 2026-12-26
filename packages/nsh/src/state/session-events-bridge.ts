@@ -4,6 +4,7 @@ import type { SessionEventNotice, SessionsByDirectory } from "openchamber-native
 
 import { opencodeClient } from "@/lib/opencode/client";
 import type { SyncEvent } from "@/lib/opencode/events";
+import type { HostSessionStatusSnapshot } from "@/lib/opencode/session-status";
 import { upstreamKeyOf } from "@/lib/locations/directoryKey";
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -29,6 +30,7 @@ import { streamReconnects } from "./connection-bridge";
 import { sessionRecord } from "./session-records";
 import { noticeEvents } from "./session-event-notices";
 import { recoverRequestsAfterGap } from "./session-request-recovery";
+import { seedUnlistedSessionRequests } from "./session-request-seed";
 import { announceRequest } from "./session-request-toasts";
 
 const linkedParents = new Map<string, string>();
@@ -123,6 +125,24 @@ export const parentOfSession = (sessionId: string): string | undefined => (
   useGlobalSessionsStore.getState().entityById.get(sessionId)?.parentID ?? linkedParents.get(sessionId) ?? getIndexedParentId(sessionId) ?? undefined
 );
 
+const seedUnlisted = (taken: HostSessionStatusSnapshot | null) => (
+  seedUnlistedSessionRequests(taken, (sessionId, parentId) => { linkedParents.set(sessionId, parentId); })
+);
+
+async function seedFromHost(): Promise<void> {
+  let taken: HostSessionStatusSnapshot | null = null;
+  await seedGlobalSessionStatusFromHost(async (machines) => {
+    taken = await opencodeClient.getHostSessionStatusSnapshot(machines);
+    return taken;
+  });
+  await seedUnlisted(taken);
+}
+
+async function reseedFromHost(): Promise<void> {
+  await reseedGlobalSessionStatusFromHost();
+  await seedUnlisted(null);
+}
+
 export function bridgeSessionEvents(source: { sessions: Accessor<SessionsByDirectory>; connected: Accessor<boolean> }): void {
   setSessionParentResolver(parentOfSession);
   setHostTurnStartRequester(requestHostTurnStarts);
@@ -144,7 +164,7 @@ export function bridgeSessionEvents(source: { sessions: Accessor<SessionsByDirec
   const recoverAfterWake = () => {
     if (recovering || !untracked(connected) || !untracked(loaded)) return;
     recovering = true;
-    void recoverRequestsAfterGap(() => reseedGlobalSessionStatusFromHost()).finally(() => { recovering = false; });
+    void recoverRequestsAfterGap(reseedFromHost).finally(() => { recovering = false; });
   };
   window.addEventListener("openchamber:system-resume", recoverAfterWake);
   cleanup(() => window.removeEventListener("openchamber:system-resume", recoverAfterWake));
@@ -155,11 +175,11 @@ export function bridgeSessionEvents(source: { sessions: Accessor<SessionsByDirec
     untracked(() => {
       void reconcileActiveSessions(listedDirectory);
       if (gaps === recoveredGaps) {
-        void seedGlobalSessionStatusFromHost().catch(() => undefined);
+        void seedFromHost().catch(() => undefined);
         return;
       }
       recoveredGaps = gaps;
-      void recoverRequestsAfterGap(() => reseedGlobalSessionStatusFromHost());
+      void recoverRequestsAfterGap(reseedFromHost);
     });
   });
 }
