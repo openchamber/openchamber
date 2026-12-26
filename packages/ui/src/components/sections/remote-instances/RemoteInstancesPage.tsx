@@ -73,6 +73,7 @@ import {
   type DesktopHost,
   type DesktopHostRelay,
 } from '@/lib/desktopHosts';
+import { editSavedDesktopHost } from '@/lib/savedHostProbe';
 import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getDesktopLanAddress, isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
@@ -728,16 +729,13 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
     const url = resolved.persistedUrl;
-    const nextHosts = directHosts.map((host) => host.id === directEditingId
-      ? {
-        ...host,
-        label: directEditLabel.trim() || redactSensitiveUrl(url),
-        url,
-        apiUrl: url,
-        clientToken: directEditToken.trim() || undefined,
-        requestHeaders: buildRequestHeaders(directEditHeaders),
-      }
-      : host);
+    const edited = directEditingHost && await editSavedDesktopHost(directEditingHost, {
+      label: directEditLabel.trim() || redactSensitiveUrl(url),
+      url,
+      clientToken: directEditToken.trim() || undefined,
+      requestHeaders: buildRequestHeaders(directEditHeaders),
+    });
+    const nextHosts = directHosts.map((host) => edited && host.id === directEditingId ? edited : host);
     if (!await persistDirectHosts(nextHosts)) return;
     setDirectEditingId(null);
     if (resolved.redeemUrl) {

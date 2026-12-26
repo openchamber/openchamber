@@ -504,3 +504,27 @@ test('a pairing link saves the server that issued the token, and refuses one the
   await pair();
   expect(saved).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'issuer' }]);
 });
+
+for (const [answering, token, expected] of [['new-server', 'new-token', 'new-server'], [undefined, 'new-token', 'old-server'], ['new-server', 'saved-token', 'old-server']] as const) {
+  test(`editing a machine with ${token} while ${answering ?? 'nobody'} answers keeps it on ${expected}`, async () => {
+    host = { id: 'box', label: 'Box', url: 'http://192.0.2.10:3000/', clientToken: 'saved-token', serverId: 'old-server' };
+    Object.assign(globalThis, {
+      fetch: async (input: RequestInfo | URL) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : input, 'http://localhost/');
+        return pathname === '/health' && answering ? Response.json({ serverId: answering }) : Response.json({}, { status: 404 });
+      },
+    });
+    await render();
+    await act(async () => (await openMenu('Box')).find((item) => item.textContent === 'Edit connection')!.click());
+    const input = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].find(({ value }) => value === 'saved-token')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(input, token);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      button('Save changes').click();
+      await flushMicrotasks();
+    });
+    expect(saved).toMatchObject([{ id: 'box', clientToken: token, serverId: expected }]);
+  });
+}
