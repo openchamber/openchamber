@@ -20,7 +20,15 @@ const show = (name, args, options) => ({
     await side.still({ quiet: 1500, limit: 15000 })
     const open = (await side.controls()).map(({ label }) => label).find((label) => label?.startsWith("Open workspace panel"))
     if (open) await side.click({ label: open })
-    await wait(2000); await side.click({ label: "Workflows" }); await wait(3500)
+    await wait(2000)
+    if (options.touch) await side.click({ label: "Workflows" })
+    else {
+      // The status column beside the chat has a Workflows section too; the panel's icon stands to the right of it.
+      await side.wait({ label: "Workflows" })
+      const icon = (await side.find({ label: "Workflows" })).reduce((right, item) => (item.cx > right.cx ? item : right))
+      await side.click({ x: icon.cx, y: icon.cy })
+    }
+    await wait(3500)
     await side.click({ label: "Run again" }); await wait(1500)
     const texts = await side.texts()
     const title = texts.findLast(({ text }) => text.trim().startsWith("Run Review of a"))
