@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -36,6 +36,7 @@ const { ChildStoreManager } = await import('@/sync/child-store');
 const { SessionMessageLoader } = await import('@/sync/session-message-loader');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { opencodeClient } = await import('@/lib/opencode/client');
+const { useUIStore } = await import('@/stores/useUIStore');
 type Answer = Parameters<NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'page' }>['submit']>>[0];
 type ReplyAnswer = Parameters<NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'reply' }>['submit']>>[0];
 
@@ -725,6 +726,53 @@ test('passes note presence to page actions for both form notes and Choice notes'
   expect(hasNoteAttr()).toBe('true');
   await setTextarea(choiceNote, '   ');
   expect(hasNoteAttr()).toBe('false');
+});
+
+describe('fields that take a written answer', () => {
+  const form = [
+    'root = Stack([scope, title, why])',
+    'scope = Choice("scope", ["API", "Links"], "Scope")',
+    'title = Input("title", "Title")',
+    'why = Input("why", "Why", "", true)',
+  ].join('\n');
+  const card = 'root = Stack([c])\nc = Card("#12 Login", [Button("Fix now", "primary", "#12")])';
+  const wasMobile = useUIStore.getState().isMobile;
+  const setMobile = async (isMobile: boolean) => {
+    await act(async () => useUIStore.setState({ isMobile }));
+  };
+  afterEach(() => setMobile(wasMobile));
+
+  const keyboards = () => [...host.querySelectorAll('input, textarea')].map((field) => ({
+    field: field.getAttribute('aria-label') ?? field.closest('label')?.textContent ?? '',
+    autocorrect: field.getAttribute('autocorrect'),
+    capitals: field.getAttribute('autocapitalize'),
+    spelling: field.getAttribute('spellcheck'),
+  }));
+  const drawEveryField = async () => {
+    await draw(form, async () => {});
+    await press('Add a note');
+    await act(async () => host.querySelector<HTMLElement>('[aria-label="Add a note to Scope"]')?.click());
+    const inForm = keyboards();
+    await drawReply(card, async () => {});
+    await openNote();
+    return [...inForm, ...keyboards().map((entry) => ({ ...entry, field: `Card ${entry.field}` }))]
+      .sort((a, b) => a.field.localeCompare(b.field));
+  };
+  const everyField = ['Card Note', 'Note', 'Note on Scope', 'Title', 'Why'];
+
+  test('are corrected by the keyboard on a phone, without the spell check that makes iOS rewrite -- and straight quotes', async () => {
+    await setMobile(true);
+    expect(await drawEveryField()).toEqual(everyField.map((field) => (
+      { field, autocorrect: 'on', capitals: 'sentences', spelling: 'false' }
+    )));
+  });
+
+  test('keep what is typed as it is off a phone', async () => {
+    await setMobile(false);
+    expect(await drawEveryField()).toEqual(everyField.map((field) => (
+      { field, autocorrect: 'off', capitals: 'off', spelling: 'false' }
+    )));
+  });
 });
 
 describe('a Steps block', () => {

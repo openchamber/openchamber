@@ -6,7 +6,7 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { pushDeliveryLocalOnlyHintKey, usePushDeliveryLocalOnly } from '@/hooks/usePushDeliveryLocalOnly';
 import { cn } from '@/lib/utils';
-import { Input } from '@/components/ui/input';
+import { ProseInput } from '@/components/ui/prose-field';
 import { Button } from '@/components/ui/button';
 import { isAndroidApp, getClientPlatform } from '@/lib/platform';
 import { openNativeNotificationSettings } from '@/lib/nativeNotificationSettings';
@@ -751,7 +751,7 @@ export const NotificationSettings: React.FC = () => {
                 <div className="mt-1.5 space-y-2">
                   <div>
                     <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.title')}</label>
-                    <Input
+                    <ProseInput
                       value={notificationTemplates[event]?.title ?? ''}
                       onChange={(e) => updateTemplate(event, 'title', e.target.value)}
                       className="h-7"
@@ -760,7 +760,7 @@ export const NotificationSettings: React.FC = () => {
                   </div>
                   <div>
                     <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.message')}</label>
-                    <Input
+                    <ProseInput
                       value={notificationTemplates[event]?.message ?? ''}
                       onChange={(e) => updateTemplate(event, 'message', e.target.value)}
                       className="h-7"

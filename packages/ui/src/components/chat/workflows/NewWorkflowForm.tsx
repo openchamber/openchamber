@@ -7,9 +7,8 @@ import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseInput, ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import type { I18nKey } from '@/lib/i18n/messages/en';
@@ -101,7 +100,7 @@ export const NewWorkflowForm: React.FC<{
         >
           <label className="flex flex-col gap-1.5">
             <span className="typography-ui-label text-foreground">{t(edit ? 'workflows.panel.new.change' : 'workflows.panel.new.task')}</span>
-            <Textarea
+            <ProseTextarea
               value={task}
               onChange={(event) => setDraft({ task: event.target.value })}
               placeholder={t(edit ? 'workflows.panel.new.changePlaceholder' : 'workflows.panel.new.taskPlaceholder')}
@@ -128,7 +127,7 @@ export const NewWorkflowForm: React.FC<{
               </div>
               {start === 'manual' ? null : (
                 <>
-                  <Input
+                  <ProseInput
                     value={when}
                     onChange={(event) => setDraft({ when: event.target.value })}
                     placeholder={t(start === 'schedule' ? 'workflows.panel.new.whenSchedule' : 'workflows.panel.new.whenEvent')}

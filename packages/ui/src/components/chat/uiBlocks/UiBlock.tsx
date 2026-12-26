@@ -7,7 +7,6 @@ import { Icon } from '@/components/icon/Icon';
 import { Button as UiButton } from '@/components/ui/button';
 import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { DatePicker, TimePill } from '@/components/ui/date-time';
-import { Input as FieldInput } from '@/components/ui/input';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { useI18n } from '@/lib/i18n';
@@ -29,6 +28,7 @@ import { extensionArgs } from './extensionArgs';
 import { useExtensionBlocks } from './useExtensionBlocks';
 import { NotDrawn } from './NotDrawn';
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
+import { ProseInput } from '@/components/ui/prose-field';
 import { FormContext, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
 import { Choice } from './ChoiceField';
 import { dispatchTabStep } from '../lib/scroll/timelineScrollIntent';
@@ -944,7 +944,7 @@ function Input({ props }: NodeProps) {
       {value.label && <span dir="auto" className="typography-meta font-medium text-foreground">{value.label}</span>}
       {value.multiline
         ? <ShortTextarea rows={2} value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />
-        : <FieldInput value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />}
+        : <ProseInput value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />}
     </label>
   );
 }

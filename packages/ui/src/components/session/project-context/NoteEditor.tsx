@@ -15,6 +15,8 @@ import {
 import { tags } from '@lezer/highlight';
 
 import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
+import { proseEditing } from '@/lib/codemirror/proseEditing';
+import { useUIStore } from '@/stores/useUIStore';
 
 
 const HIDDEN_MARKS = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'StrikethroughMark', 'LinkMark', 'URL', 'QuoteMark']);
@@ -197,7 +199,7 @@ export const NoteEditor: React.FC<{
           syntaxHighlighting(noteHighlight),
           livePreview,
           noteTheme,
-          EditorView.lineWrapping,
+          proseEditing(useUIStore.getState().isMobile),
           EditorView.contentAttributes.of({ 'aria-label': ariaLabel, spellcheck: 'true' }),
           EditorState.changeFilter.of((transaction) => transaction.newDoc.length <= maxLength),
           EditorView.updateListener.of((update) => {

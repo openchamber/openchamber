@@ -1,6 +1,6 @@
 import React from 'react';
 import { z } from 'zod';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { Button } from '@/components/ui/button';
@@ -298,7 +298,7 @@ export const BehaviorPage: React.FC = () => {
         settingsItem="behavior.system-prompt"
         contentClassName="space-y-3"
       >
-        <Textarea
+        <ProseTextarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           placeholder={t('settings.behavior.page.field.systemPromptPlaceholder')}
@@ -360,7 +360,7 @@ export const BehaviorPage: React.FC = () => {
           </Select>
         </SettingsFieldRow>
 
-        <Textarea
+        <ProseTextarea
           value={responseStylePreview}
           onChange={(event) => setResponseStyleCustomInstructions(event.target.value)}
           placeholder={t('settings.behavior.page.responseStyle.customPlaceholder')}

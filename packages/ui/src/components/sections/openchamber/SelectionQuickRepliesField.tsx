@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ProseInput } from '@/components/ui/prose-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   SETTINGS_ICON_BUTTON_CLASS,
@@ -95,7 +95,7 @@ export const SelectionQuickRepliesField: React.FC = () => {
                     ))}
                   </SelectContent>
                 </Select>
-                <Input
+                <ProseInput
                   ref={(element) => { inputRefs.current[index] = element; }}
                   value={reply.prompt}
                   maxLength={SELECTION_QUICK_REPLY_PROMPT_MAX}

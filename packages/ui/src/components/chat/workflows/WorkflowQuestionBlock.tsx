@@ -3,7 +3,6 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Radio } from '@/components/ui/radio';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -11,6 +10,7 @@ import { answerWorkflowQuestion } from '@/lib/workflows/api';
 import { openWorkflowQuestions, workflowQuestionPageId, type WorkflowQuestion, type WorkflowRun } from '@/lib/workflows/model';
 import { FormMarkdown } from '../FormMarkdown';
 import { applyHardLineBreaks } from '../markdown/hardLineBreaks';
+import { ProseInput } from '@/components/ui/prose-field';
 
 const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> = ({ run, question }) => {
   const { t } = useI18n();
@@ -62,7 +62,7 @@ const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> =
           })}
         </div>
       ) : null}
-      <Input
+      <ProseInput
         value={note}
         disabled={sending}
         dir="auto"

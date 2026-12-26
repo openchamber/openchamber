@@ -9,6 +9,7 @@ import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 
@@ -38,6 +39,7 @@ export const ReferenceMarkdownEditor: React.FC<ReferenceMarkdownEditorProps> = (
 }) => {
     const editorRef = React.useRef<ComposerEditorHandle>(null);
     const { direction } = useI18n();
+    const isMobile = useUIStore((state) => state.isMobile);
     const emojiPicker = useInlinePicker({
         pickers: EMOJI_ONLY,
         getText: React.useCallback(() => editorRef.current?.getValue() ?? '', []),
@@ -101,6 +103,8 @@ export const ReferenceMarkdownEditor: React.FC<ReferenceMarkdownEditorProps> = (
                 editable={!disabled}
                 placeholder={placeholder}
                 spellCheck
+                autoCorrect={isMobile ? 'on' : undefined}
+                autoCapitalize={isMobile ? 'sentences' : 'none'}
                 className={cn('typography-markdown', field && FIELD_CLASS, field && disabled && 'opacity-50')}
                 maxLines={REFERENCE_EDITOR_MAX_LINES}
                 aria-label={ariaLabel ?? placeholder}

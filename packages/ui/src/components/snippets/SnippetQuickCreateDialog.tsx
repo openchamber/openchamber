@@ -2,7 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -110,7 +110,7 @@ const QuickCreateForm: React.FC<{ request: SnippetQuickCreate; requestId: number
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="typography-meta font-medium text-muted-foreground">{t('settings.snippets.page.field.content')}</span>
-          <Textarea
+          <ProseTextarea
             value={content}
             onChange={(event) => {
               setContent(event.target.value);

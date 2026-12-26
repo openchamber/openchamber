@@ -6,7 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
@@ -221,7 +221,7 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
           </div>
           <div className="flex flex-col gap-1.5">
             <span className="typography-meta font-medium text-muted-foreground">{t('chat.messageBody.forkDialog.instructions.label')}</span>
-            <Textarea
+            <ProseTextarea
               value={instructions}
               onChange={(event) => setInstructions(event.target.value)}
               placeholder={t('chat.messageBody.forkDialog.instructions.placeholder')}

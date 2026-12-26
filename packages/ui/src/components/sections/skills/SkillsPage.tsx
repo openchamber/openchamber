@@ -3,7 +3,7 @@ import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { CodeMirrorEditor } from '@/components/ui/CodeMirrorEditor';
 import { toast } from '@/components/ui';
 import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
@@ -54,6 +54,7 @@ import {
 } from './skillLocations';
 import { useI18n } from '@/lib/i18n';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
+import { proseEditing } from '@/lib/codemirror/proseEditing';
 import { createFlexokiCodeMirrorTheme } from '@/lib/codemirror/flexokiTheme';
 import { codeHighlightExtension } from '@/lib/codemirror/codeHighlight';
 import { getCodeTokenTheme } from '@/lib/shiki/appThemeRegistry';
@@ -279,16 +280,15 @@ const SkillsInstalledPage: React.FC = () => {
   }, [selectedSkill, isNewSkill, selectedSkillName, settingsDirectory, skills, skillDraft, getSkillDetail, skillEditorKey, draftNeedsFill]);
 
   const editorFontSize = useUIStore((state) => state.editorFontSize);
+  const isMobile = useUIStore((state) => state.isMobile);
 
   const skillEditorExtensions = React.useMemo<Extension[]>(() => {
     const extensions: Extension[] = [createFlexokiCodeMirrorTheme(currentTheme, { fontSize: editorFontSize })];
     const markdownExtension = languageByExtension(SKILL_DOCUMENT_PATH);
-    if (markdownExtension) {
-      extensions.push(markdownExtension);
-    }
-    extensions.push(EditorView.lineWrapping);
+    if (markdownExtension) extensions.push(markdownExtension);
+    extensions.push(proseEditing(isMobile));
     return extensions;
-  }, [currentTheme, editorFontSize]);
+  }, [currentTheme, editorFontSize, isMobile]);
 
   const supportingFileEditorExtensions = React.useMemo<Extension[]>(() => {
     const filePath = fileDialog.fileName.trim() || 'supporting-file.md';
@@ -639,7 +639,7 @@ const SkillsInstalledPage: React.FC = () => {
               info={t('settings.skills.page.field.descriptionHint')}
               controlClassName="w-full max-w-none"
             >
-              <Textarea
+              <ProseTextarea
                 value={description}
                 onChange={(e) => handleDescriptionChange(e.target.value)}
                 placeholder={t('settings.skills.page.field.descriptionPlaceholder')}

@@ -1,13 +1,13 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button as UiButton } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
+import { ProseTextarea } from '@/components/ui/prose-field';
 
-export function ShortTextarea(props: React.ComponentProps<typeof Textarea>) {
-  return <Textarea className="min-h-10" maxLength={4000} {...props} />;
+export function ShortTextarea(props: React.ComponentProps<typeof ProseTextarea>) {
+  return <ProseTextarea className="min-h-10" maxLength={4000} {...props} />;
 }
 
 export function NoteField({ value, disabled, rows, autoFocus, onChange, onSubmit }: {

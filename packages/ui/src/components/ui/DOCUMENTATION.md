@@ -294,6 +294,16 @@ Back-to-back steps can arrive before the parent renders the new value, so the co
 
 The phone layout has no input to carry the caller's `aria-label`, so it names the group and both buttons add that name to their own ("Decrease value" + the setting). Without it a screen reader reads every stepper on a page the same.
 
+### Why prose fields are their own components and not the default
+
+`Input` and `Textarea` turn autocorrect, automatic capitals and spell check off, because many of their callers take commands, paths, names, URLs and code. Text a person writes in sentences (a note, an answer, a comment, a goal, a prompt, a description) is corrected by the phone's keyboard, as in the composer: `ProseInput` and `ProseTextarea` (`prose-field.tsx`) are the same components with autocorrect and automatic capitals on while the UI store says `isMobile`. A field built on CodeMirror takes the same from `proseEditing` (`lib/codemirror/proseEditing.ts`), and one built on `ComposerEditor` passes `autoCorrect` and `autoCapitalize`. Turning them on in the shared components was the alternative; it would rewrite a command or a server name as it is typed. Prompts and templates count as prose although they can hold a command or a placeholder, since most of what they hold is sentences.
+
+None of the three touches spell check, so it stays off in `ProseInput`, `ProseTextarea`, plans and skills. iOS ties smart punctuation to it: with `spellcheck="true"` it types `--flag` as `—flag` and straight quotes as curly ones, which breaks a command template or a skill's header without a visible error. Autocorrect works without it. Notes and comments keep the spell check they set for themselves.
+
+A workflow argument of type `string` is not prose: it is as often a branch, a path or a URL, and a capital letter there changes the value. Only its multi-line `text` type is.
+
+`useDeviceInfo` was the other way to tell a phone. Reading it also sets the device classes on the document root, which would restyle a page shared with other people (`share-document`), while that page already has a stand-in for the store.
+
 ### Why textareas measure their full minimum height
 
 The resize floor includes the rendered textarea minimum, caller overrides, footer row, gap and padding, and also clamps stored heights because a full-height inner column prevents CSS alone from enforcing that floor. Wrapper disabling depends specifically on the textarea, since a disabled footer action must not make the field unclickable or prevent that action from becoming enabled again.

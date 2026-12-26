@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { RepositoryReference, RepositoryReferenceDetail, RepositoryReferenceReview, SourceControlReadContext } from '@/lib/api/types';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -49,7 +49,7 @@ const DismissReviewDialog: React.FC<{
                     <DialogTitle>{t('references.picker.preview.review.dismiss')}</DialogTitle>
                     <DialogDescription>{t('references.picker.preview.review.dismissMessage', { reviewer: review.author?.login ?? '' })}</DialogDescription>
                 </DialogHeader>
-                <Textarea
+                <ProseTextarea
                     value={message}
                     onChange={(event) => setMessage(event.target.value)}
                     onKeyDown={(event) => {

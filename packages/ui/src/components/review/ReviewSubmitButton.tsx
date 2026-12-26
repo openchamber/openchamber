@@ -8,7 +8,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -67,7 +67,7 @@ export const ReviewSubmitForm: React.FC<{
     return (
         <div className="flex flex-col gap-2">
             {canSubmit ? (
-                <Textarea
+                <ProseTextarea
                     value={text}
                     onChange={(event) => setText(event.target.value)}
                     placeholder={t('review.submit.placeholder')}

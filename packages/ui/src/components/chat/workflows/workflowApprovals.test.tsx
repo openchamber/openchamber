@@ -21,6 +21,7 @@ const { WorkflowAgentsView } = await import('./WorkflowAgentsView');
 const { WorkflowQuestionBlock } = await import('./WorkflowQuestionBlock');
 const { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } = await import('@/sync/global-blocking-requests');
 const { WorkflowsPanel } = await import('./WorkflowsPanel');
+const { WorkflowRunDialog } = await import('./WorkflowRunDialog');
 const { useWorkflowAgentModel } = await import('./workflowRunPresentation');
 const { WorkStatusWorkflowsSection } = await import('../work-status/WorkStatusWorkflowsSection');
 const { default: MessageList } = await import('../MessageList');
@@ -469,6 +470,54 @@ test('an open workflow question renders its markdown and keeps its line breaks',
     expect(host.querySelector('table')).not.toBeNull();
     expect(host.querySelector('td')?.textContent).toBe('delete');
     expect(host.textContent).not.toContain('| Verdict | Reason |');
+});
+
+test('the fields of a workflow question are corrected by the keyboard on a phone only', async () => {
+    const run: WorkflowRun = {
+        ...runOf('asking'),
+        state: 'waiting',
+        questions: [
+            { key: 'open', phase: null, askedAt: 1, question: 'Which files first?', choices: null },
+            { key: 'pick', phase: null, askedAt: 2, question: 'Run the report?', choices: ['Run it', 'Skip it'] },
+        ],
+    };
+    const keyboards = () => Array.from(host.querySelectorAll('input'), (field) => (
+        ['aria-label', 'autocorrect', 'autocapitalize', 'spellcheck'].map((name) => field.getAttribute(name))
+    ));
+    useUIStore.setState({ isMobile: false });
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowQuestionBlock run={run} />
+    </ParityProviders>));
+    expect(keyboards()).toEqual([
+        ['Your answer', 'off', 'off', 'false'],
+        ['Add a note (optional)', 'off', 'off', 'false'],
+    ]);
+    await act(async () => useUIStore.setState({ isMobile: true }));
+    expect(keyboards()).toEqual([
+        ['Your answer', 'on', 'sentences', 'false'],
+        ['Add a note (optional)', 'on', 'sentences', 'false'],
+    ]);
+});
+
+test('on a phone the keyboard corrects only the text arguments of a run, since a string can be a branch or a path', async () => {
+    const request: React.ComponentProps<typeof WorkflowRunDialog>['request'] = {
+        title: 'Audit', notes: [], run: async () => {},
+        spec: {
+            branch: { type: 'string' }, brief: { type: 'text' },
+            paths: { type: 'array' }, ports: { type: 'array', items: 'integer' },
+            ratio: { type: 'number' }, limit: { type: 'integer' },
+        },
+    };
+    const autocorrect = () => Object.fromEntries(Array.from(document.querySelectorAll('[id^="workflow-arg-"]'), (field) => (
+        [field.id.replace('workflow-arg-', ''), field.getAttribute('autocorrect')]
+    )));
+    useUIStore.setState({ isMobile: false });
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowRunDialog request={request} onClose={() => {}} />
+    </ParityProviders>));
+    expect(autocorrect()).toEqual({ branch: 'off', brief: 'off', paths: 'off', ports: 'off', ratio: 'off', limit: 'off' });
+    await act(async () => useUIStore.setState({ isMobile: true }));
+    expect(autocorrect()).toEqual({ branch: 'off', brief: 'on', paths: 'off', ports: 'off', ratio: 'off', limit: 'off' });
 });
 
 test('opening a run brings the panel back to its question view, even on the run already shown', async () => {
