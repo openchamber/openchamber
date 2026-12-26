@@ -471,3 +471,36 @@ for (const { phase, action, failure, reported } of sshOutcomes) {
     expect(failures).toEqual(reported);
   });
 }
+
+test('a pairing link saves the server that issued the token, and refuses one the link does not name', async () => {
+  const url = 'http://192.0.2.10:3000';
+  host = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
+  Object.assign(globalThis, {
+    fetch: async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input, 'http://localhost/');
+      if (pathname === '/api/client-auth/pairing/redeem') return Response.json({ clientToken: 'issued-token', serverId: 'issuer' });
+      return pathname === '/health' ? Response.json({ serverId: 'next' }) : Response.json({}, { status: 404 });
+    },
+  });
+  const pair = async (serverId?: string) => {
+    const payload = { v: 2, pairingId: 'pair_1', secret: 'secret_1', label: 'Box', serverId, candidates: [{ type: 'lan', url }] };
+    const input = document.querySelector<HTMLInputElement>('input[placeholder^="openchamber://connect"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(input, `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify(payload)).toString('base64url')}`);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      input.closest('form')!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  };
+  await render();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[data-settings-item="machines.add"]')!.click());
+
+  await pair('b'.repeat(43));
+  expect(document.querySelector('#direct-import-error')?.textContent).toContain('A different OpenChamber answered at this address.');
+  expect(saved).toEqual([]);
+
+  await pair();
+  expect(saved).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'issuer' }]);
+});

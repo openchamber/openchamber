@@ -621,7 +621,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     requestOrigin,
     removeClientPushDevices,
     reconcileRelay,
-    getServerLabel,
+    getServerLabel, getServerId,
   });
 
   registerAccountGrantRoutes(app, {

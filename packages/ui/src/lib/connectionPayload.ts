@@ -35,6 +35,9 @@ export type PairingConnectionPayload = {
   headers?: Record<string, string>;
 };
 
+export const linkedServerId = ({ serverId, candidates }: PairingConnectionPayload): string | undefined =>
+  serverId ?? candidates.find((candidate): candidate is PairingRelayCandidate => candidate.type === 'relay')?.serverId;
+
 const globalWithBuffer = globalThis as typeof globalThis & {
   Buffer?: {
     from: (value: string, encoding?: string) => { toString: (encoding: string) => string };

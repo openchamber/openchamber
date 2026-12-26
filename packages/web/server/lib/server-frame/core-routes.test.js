@@ -1014,6 +1014,16 @@ describe('core-routes', () => {
       .expect(400, { error: 'Invalid or expired pairing session' });
   });
 
+  it('names itself in the answer to a redeemed pairing link once it knows its id', async () => {
+    const redeem = async (getServerId) => (await request(createPairingRouteApp({ getServerId }).app)
+      .post('/api/client-auth/pairing/redeem').send({ pairingId: 'pair_1', secret: 'secret' }).expect(200)).body;
+
+    expect(await redeem(async () => 'studio')).toMatchObject({ clientToken: 'oc_client_token', serverId: 'studio' });
+    const unnamed = await redeem(async () => { throw new Error('not ready'); });
+    expect(unnamed.clientToken).toBe('oc_client_token');
+    expect(unnamed).not.toHaveProperty('serverId');
+  });
+
   it('removes the push registrations of the device record a pairing replaces before answering', async () => {
     const removeClientPushDevices = vi.fn(async () => {});
     const { app, dependencies } = createPairingRouteApp({ removeClientPushDevices });

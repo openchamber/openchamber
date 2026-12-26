@@ -39,9 +39,9 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 - Explicit bearer authentication decides session status on its own. Falling
   back to an ambient session cookie would hide a revoked native-client token
   while bearer-only API requests fail.
-- A password or passkey sign-in that issues a client token, and
-  `POST /api/client-auth/clients`, answer with this server's `serverId` once it
-  is known. A tunnel's local port can pass to another machine between two
+- A password or passkey sign-in that issues a client token,
+  `POST /api/client-auth/clients` and a redeemed pairing link answer with this
+  server's `serverId` once it is known. A tunnel's local port can pass to another machine between two
   requests, so an id asked for separately may name a server that did not issue
   the token. The desktop apps save the token by the id in the answer and ask
   `/health` only when the answer has none.

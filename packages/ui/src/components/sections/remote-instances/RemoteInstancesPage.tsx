@@ -43,7 +43,7 @@ import { generateUuid } from '@/lib/uuid';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useDeviceClientAuth } from './useDeviceClientAuth';
 import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
-import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
+import { linkedServerId, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
 import { computerConnectLinkRefusalKey, confirmConnectLinkHeaders, invalidConnectLinkKey } from '@/lib/connectLinkHeadersConfirm';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -595,16 +595,19 @@ export const RemoteInstancesPage: React.FC = () => {
     if (!await confirmConnectLinkHeaders(payload, headersConfirm.confirm, t)) return;
     const redeemInit = await desktopPairingRedeemRequest(payload);
     let pairingError: string | null = null;
-    const tokenFromResponse = async (response: Response): Promise<string | null> => {
-      const result = await readPairingResponse(response);
+    const redeemedFrom = async (response: Response, serverId?: string) => {
+      const result = await readPairingResponse(response, serverId);
       switch (result.kind) {
         case 'success':
-          return result.token;
+          return result;
         case 'rejected':
           pairingError = t('desktopHostSwitcher.error.pairingRejected');
           break;
         case 'http-error':
           pairingError ??= t('desktopHostSwitcher.error.pairingFailed', { status: result.status });
+          break;
+        case 'server-mismatch':
+          pairingError = t('settings.machines.error.server_mismatch');
           break;
         case 'invalid-response':
           pairingError ??= t('desktopHostSwitcher.error.pairingInvalidResponse');
@@ -618,8 +621,8 @@ export const RemoteInstancesPage: React.FC = () => {
     );
 
     let redeemed:
-      | { kind: 'direct'; url: string; token: string }
-      | { kind: 'relay'; relay: DesktopHostRelay; token: string }
+      | { kind: 'direct'; url: string; token: string; serverId?: string }
+      | { kind: 'relay'; relay: DesktopHostRelay; token: string; serverId?: string }
       | null = null;
 
     for (const candidate of ordered) {
@@ -632,12 +635,12 @@ export const RemoteInstancesPage: React.FC = () => {
         });
         try {
           const response = await tunnel.fetch('/api/client-auth/pairing/redeem', { ...redeemInit, signal: AbortSignal.timeout(15_000) });
-          const token = await tokenFromResponse(response);
-          if (token) {
+          const answer = await redeemedFrom(response);
+          if (answer) {
             redeemed = {
               kind: 'relay',
               relay: { relayUrl: candidate.relayUrl, serverId: candidate.serverId, hostEncPubJwk: candidate.hostEncPubJwk },
-              token,
+              token: answer.token,
             };
             break;
           }
@@ -652,9 +655,9 @@ export const RemoteInstancesPage: React.FC = () => {
       if (!candidateUrl) continue;
       try {
         const response = await fetchBypassingRuntimeBridge(`${candidateUrl}/api/client-auth/pairing/redeem`, { ...redeemInit, signal: AbortSignal.timeout(15_000) });
-        const token = await tokenFromResponse(response);
-        if (token) {
-          redeemed = { kind: 'direct', url: candidateUrl, token };
+        const answer = await redeemedFrom(response, linkedServerId(payload));
+        if (answer) {
+          redeemed = { kind: 'direct', url: candidateUrl, token: answer.token, serverId: answer.serverId };
           break;
         }
       } catch {
@@ -680,13 +683,13 @@ export const RemoteInstancesPage: React.FC = () => {
       .map((candidate) => normalizeHostUrl(candidate.url))
       .find((value): value is string => Boolean(value));
     const directUrl = redeemed.kind === 'direct' ? redeemed.url : firstDirectUrl;
-    const { token } = redeemed;
+    const { token, serverId } = redeemed;
 
     if (!directUrl && !relay) {
       setDirectError(t('settings.remoteInstances.direct.error.invalidConnectLink'));
       return;
     }
-    const { hosts } = await upsertRedeemedHost(directHosts, { label: payload.label, directUrl, relay, token, requestHeaders: payload.headers });
+    const { hosts } = await upsertRedeemedHost(directHosts, { label: payload.label, directUrl, relay, token, serverId, requestHeaders: payload.headers });
     if (!await persistDirectHosts(hosts)) return;
     setDirectConnectLink('');
     setDirectError(null);
