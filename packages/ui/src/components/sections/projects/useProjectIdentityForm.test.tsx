@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, jest, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '@/lib/i18n';
@@ -9,7 +9,6 @@ import { useProjectIdentityAutoSave } from './useProjectIdentityAutoSave';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 
 const project = (id: string, label: string, extra: Partial<ProjectEntry> = {}): ProjectEntry => ({ id, path: `/repo/${id}`, label, ...extra });
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('useProjectIdentityForm', () => {
   test('keeps the name being typed when the same project arrives as a new object, and follows the store when clean', async () => {
@@ -17,11 +16,11 @@ describe('useProjectIdentityForm', () => {
     const root = createRoot(dom.container);
     type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
-    const Harness = ({ entry }: { entry: ProjectEntry | null }) => {
+    const Harness = ({ entry }: { entry: ProjectEntry }) => {
       capture.form = useProjectIdentityForm(entry);
       return null;
     };
-    const render = (entry: ProjectEntry | null) => act(async () => root.render(
+    const render = (entry: ProjectEntry) => act(async () => root.render(
       React.createElement(I18nProvider, null, React.createElement(Harness, { entry })),
     ));
     try {
@@ -51,9 +50,6 @@ describe('useProjectIdentityForm', () => {
       // Editing a different project seeds the form from that project.
       await render(project('lib', 'Lib'));
       expect(capture.form?.name).toBe('Lib');
-
-      await render(null);
-      expect(capture.form?.name).toBe('');
     } finally {
       await act(async () => root.unmount());
       dom.restore();
@@ -66,12 +62,11 @@ describe('useProjectIdentityAutoSave', () => {
     const dom = installHookTestDom();
     const root = createRoot(dom.container);
     const saves: ProjectIdentitySaveData[] = [];
-    type Capture = { form?: ReturnType<typeof useProjectIdentityForm>; setEntry?: (entry: ProjectEntry) => void };
+    type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
     const Harness = () => {
       const [entry, setEntry] = React.useState(() => project('app', 'App', { defaultModel: 'openai/gpt-5.6' }));
       capture.form = useProjectIdentityForm(entry);
-      capture.setEntry = setEntry;
       const onSave = React.useCallback(async (data: ProjectIdentitySaveData) => {
         saves.push(data);
         // A caller that persists the label but never the variant, as the
@@ -81,21 +76,65 @@ describe('useProjectIdentityAutoSave', () => {
       useProjectIdentityAutoSave(capture.form, onSave);
       return null;
     };
+    jest.useFakeTimers();
     try {
       await act(async () => root.render(React.createElement(I18nProvider, null, React.createElement(Harness))));
       await act(async () => {
         capture.form?.setName('App renamed');
         capture.form?.handleDefaultVariantChange('low');
       });
-      await act(async () => { await wait(700); });
-      await act(async () => { await wait(700); });
-      await act(async () => { await wait(700); });
+      await act(async () => { jest.advanceTimersByTime(700); });
+      await act(async () => { jest.advanceTimersByTime(700); });
+      await act(async () => { jest.advanceTimersByTime(700); });
 
       expect(saves.map((save) => [save.label, save.defaultVariant])).toEqual([['App renamed', 'low']]);
       expect(capture.form?.name).toBe('App renamed');
       expect(capture.form?.defaultVariant).toBe('low');
     } finally {
+      jest.useRealTimers();
       await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
+});
+
+describe('useProjectIdentityForm icon removal', () => {
+  test('a removal that finishes after switching projects leaves the next project its icon background', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    let finishRemoval: (result: { ok: true }) => void = () => {};
+    const removal = new Promise<{ ok: true }>((resolve) => { finishRemoval = resolve; });
+    const originalRemove = useProjectsStore.getState().removeProjectIcon;
+    useProjectsStore.setState({ removeProjectIcon: () => removal });
+    type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
+    const capture: Capture = {};
+    const prepared: Array<ProjectIdentitySaveData | null> = [];
+    const Harness = ({ entry }: { entry: ProjectEntry }) => {
+      capture.form = useProjectIdentityForm(entry);
+      return null;
+    };
+    const render = (entry: ProjectEntry) => act(async () => root.render(
+      React.createElement(I18nProvider, null, React.createElement(Harness, { entry })),
+    ));
+    try {
+      await render(project('app', 'App', {
+        iconBackground: '#112233',
+        iconImage: { mime: 'image/png', updatedAt: 1, source: 'custom' },
+      }));
+      await act(async () => capture.form?.handleRemoveImageIcon());
+      await act(async () => {
+        void capture.form?.prepareSaveData({ skipIconChanges: false }).then((data) => { prepared.push(data); });
+      });
+      await render(project('lib', 'Lib', { iconBackground: '#445566' }));
+      await act(async () => { finishRemoval({ ok: true }); await removal; });
+
+      expect(prepared.map((data) => [data?.label, data?.iconBackground])).toEqual([['App', null]]);
+      expect(capture.form?.iconBackground).toBe('#445566');
+      expect(capture.form?.hasChanges).toBe(false);
+      expect(capture.form?.isRemovingCustomIcon).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      useProjectsStore.setState({ removeProjectIcon: originalRemove });
       dom.restore();
     }
   });
@@ -107,11 +146,11 @@ describe('useProjectIdentityForm icon upload validation', () => {
     const root = createRoot(dom.container);
     type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
-    const Harness = ({ entry }: { entry: ProjectEntry | null }) => {
+    const Harness = ({ entry }: { entry: ProjectEntry }) => {
       capture.form = useProjectIdentityForm(entry);
       return null;
     };
-    const render = (entry: ProjectEntry | null) => act(async () => root.render(
+    const render = (entry: ProjectEntry) => act(async () => root.render(
       React.createElement(I18nProvider, null, React.createElement(Harness, { entry })),
     ));
     try {
@@ -242,16 +281,42 @@ describe('useProjectIdentityAutoSave unmount', () => {
     test(`finishes ${blocked} and preserves "${nextName}" after unmount`, () => runPendingSaveScenario(blocked, nextName));
   }
 
+  test('saves a pending change when the panel switches to a clean project before the debounce fires', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    const saves: Array<[string, string]> = [];
+    let form: ReturnType<typeof useProjectIdentityForm> | undefined;
+    const Harness = ({ selected }: { selected: ProjectEntry }) => {
+      form = useProjectIdentityForm(selected);
+      const onSave = React.useCallback(async (data: ProjectIdentitySaveData) => {
+        saves.push([selected.id, data.label]);
+      }, [selected.id]);
+      useProjectIdentityAutoSave(form, onSave);
+      return null;
+    };
+    const render = (selected: ProjectEntry) => act(async () => root.render(
+      React.createElement(I18nProvider, null, React.createElement(Harness, { selected })),
+    ));
+    try {
+      await render(project('app', 'App'));
+      await act(async () => form?.setName('App renamed'));
+      await render(project('lib', 'Lib'));
+      expect(saves).toEqual([['app', 'App renamed']]);
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
+
   test('flushes a pending change when unmounted before the debounce fires', async () => {
     const dom = installHookTestDom();
     const root = createRoot(dom.container);
     const saves: ProjectIdentitySaveData[] = [];
-    type Capture = { form?: ReturnType<typeof useProjectIdentityForm>; setEntry?: (entry: ProjectEntry) => void };
+    type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
     const Harness = () => {
       const [entry, setEntry] = React.useState(() => project('app', 'App'));
       capture.form = useProjectIdentityForm(entry);
-      capture.setEntry = setEntry;
       const onSave = React.useCallback(async (data: ProjectIdentitySaveData) => {
         saves.push(data);
         setEntry((current) => ({ ...current, label: data.label }));

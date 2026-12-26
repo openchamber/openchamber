@@ -158,10 +158,6 @@ export const contextSurfaceGroup = (surface: Pick<ContextSurfaceDescriptor, 'id'
     : 'extensions'
 );
 
-const isKnownSurfaceId = (value: string, byId: ReadonlyMap<string, ContextSurfaceDescriptor>): boolean => {
-  return byId.has(value);
-};
-
 export const sortContextSurfaces = (
   railOrder: readonly string[],
   extras: readonly ContextSurfaceDescriptor[] = [],
@@ -172,14 +168,10 @@ export const sortContextSurfaces = (
   const seen = new Set<string>();
 
   for (const id of railOrder) {
-    if (!isKnownSurfaceId(id, byId) || seen.has(id)) {
-      continue;
-    }
     const surface = byId.get(id);
-    if (surface) {
-      seen.add(id);
-      ordered.push(surface);
-    }
+    if (!surface || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(surface);
   }
 
   for (const surface of all) {

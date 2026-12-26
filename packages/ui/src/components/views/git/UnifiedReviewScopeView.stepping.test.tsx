@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { expect, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import { plugin } from 'bun';
 import { Window } from 'happy-dom';
 import type { GitStatus } from '@/lib/api/types';
@@ -56,6 +56,9 @@ const PATCH = FILES.map((path) => [
   ' line 3',
   '',
 ].join('\n')).join('');
+
+let rowRenders = 0;
+mock.module('@/components/review/ReviewFileMark', () => ({ ReviewFileMark: () => { rowRenders += 1; return null; } }));
 
 test('Alt+Down in the narrow review accordion expands an offscreen file and brings it into view', async () => {
   const dom = new Window({ url: 'http://localhost' });
@@ -132,20 +135,29 @@ test('Alt+Down in the narrow review accordion expands an offscreen file and brin
   };
   try {
     const noop = () => {};
-    await act(async () => {
-      root.render(<SyncProvider sdk={sdk} directory={DIRECTORY}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
+    const { ZoneClosingContext } = await import('@/components/layout/zoneInteractiveContext');
+    const apis = createWebAPIs();
+    const render = (visible: boolean, closing = false) => act(async () => {
+      root.render(<SyncProvider sdk={sdk} directory={DIRECTORY}><I18nProvider><RuntimeAPIContext.Provider value={apis}><ZoneClosingContext.Provider value={closing}>
         <UnifiedReviewScopeView
-          visible isWide={false} rootDirectory={DIRECTORY} effectiveDirectory={DIRECTORY} activeDiffScope="pr"
+          visible={visible} isWide={false} rootDirectory={DIRECTORY} effectiveDirectory={DIRECTORY} activeDiffScope="pr"
           onScopeChange={noop} totalWorkingFileCount={0} onCopyCommitHash={noop} onCommitConflict={noop}
           onCommitActionSuccess={noop} rootIsGitRepo repositoriesPending={false} nestedRepos={undefined}
         />
-      </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
+      </ZoneClosingContext.Provider></RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
     });
+    await render(true);
     const listed = () => [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('PR 17'));
     await until(() => listed() !== undefined);
     await act(async () => listed()?.click());
     const row = (path: string) => container.querySelector<HTMLElement>(`[data-stacked-diff-path="${path}"]`);
     await until(() => FILES.every((path) => row(path) !== null));
+    await frame();
+    rowRenders = 0;
+    await render(false, true);
+    await render(false);
+    await render(true);
+    expect(rowRenders).toBe(0);
     const scroller = container.querySelector<HTMLElement>('[data-diff-virtual-root]');
     const second = row(FILES[1]);
     if (!scroller || !second) throw new Error('the review accordion did not render its files');

@@ -16,12 +16,10 @@ export const StatusImage: React.FC<{
   alt: string;
   variant: 'thumbnail' | 'large';
   className?: string;
-  style?: React.CSSProperties;
   imgClassName?: string;
   imgStyle?: React.CSSProperties;
   lazy?: boolean;
-  onLoad?: (image: HTMLImageElement) => void;
-}> = ({ src, blob, alt, variant, className, style, imgClassName, imgStyle, lazy, onLoad }) => {
+}> = ({ src, blob, alt, variant, className, imgClassName, imgStyle, lazy }) => {
   const { t } = useI18n();
   const [attempt, setAttempt] = React.useState(0);
   const [settled, setSettled] = React.useState<{ key: string; status: ImageStatus } | null>(null);
@@ -34,7 +32,7 @@ export const StatusImage: React.FC<{
   const retry = () => setAttempt((value) => value + 1);
 
   return (
-    <div className={cn('relative', className)} style={style}>
+    <div className={cn('relative', className)}>
       {status !== 'failed' && imageUrl ? (
         <img
           key={key}
@@ -43,10 +41,7 @@ export const StatusImage: React.FC<{
           loading={lazy ? 'lazy' : undefined}
           className={cn(imgClassName, status === 'loading' && 'invisible')}
           style={imgStyle}
-          onLoad={(event) => {
-            setSettled({ key, status: 'ready' });
-            onLoad?.(event.currentTarget);
-          }}
+          onLoad={() => setSettled({ key, status: 'ready' })}
           onError={() => setSettled({ key, status: 'failed' })}
         />
       ) : null}
@@ -72,7 +67,7 @@ export const StatusImage: React.FC<{
           title={t('common.image.loadFailed')}
           actions={(
             <Button type="button" variant="outline" size="sm" onClick={retry}>
-              <Icon name="refresh" className="me-2 size-4" />
+              <Icon name="refresh" className="size-4" />
               {t('common.image.retry')}
             </Button>
           )}

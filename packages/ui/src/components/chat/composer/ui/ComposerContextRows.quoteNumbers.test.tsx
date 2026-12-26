@@ -1,10 +1,14 @@
 import React, { act } from 'react';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { EditorView } from '@codemirror/view';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
 
 import { ChatQuoteHighlightContext, type ChatQuoteHighlightApi, type ChatQuoteMark } from '@/components/chat/hooks/chatQuoteHighlightStore';
+import { saveCommentEditsForSend } from '@/components/comments/openCommentEdits';
+import { toast } from '@/components/ui';
+import { useInputStore } from '@/sync/input-store';
 import { I18nProvider } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ChildStoreManager } from '@/sync/child-store';
@@ -176,5 +180,91 @@ describe('composer context rows quote numbering', () => {
         expect(rows[1].querySelector(':scope > svg')).toBeNull();
         expect(rows[1].querySelector('[data-chat-quote-number]')?.textContent).toBe('1');
         expect([...published.values()].flat().map(({ id, number }) => ({ id, number }))).toEqual([{ id: anchoredId, number: 1 }]);
+    });
+
+    const openRow = async (source: 'chat-quote' | 'file') => {
+        useInlineCommentDraftStore.getState().addDraft(target, {
+            source, fileLabel: source === 'file' ? '/repo/src/a.ts' : 'source-message', startLine: 1, endLine: 1, code: 'Quoted', language: '', text: 'old words',
+        });
+        await renderRows();
+        await act(async () => { host.querySelector<HTMLElement>('[role="button"][aria-expanded="false"]')?.click(); });
+        const element = host.querySelector<HTMLElement>('.cm-editor');
+        const view = element && EditorView.findFromDOM(element);
+        if (!view) throw new Error('the row did not open its editor');
+        return view;
+    };
+    const send = () => act(async () => saveCommentEditsForSend({ target, attachments: null, t: (key) => key }));
+    const pasteImage = (view: EditorView) => act(async () => {
+        const data = new dom.DataTransfer();
+        data.items.add(new dom.File(['png'], 'shot.png', { type: 'image/png' }));
+        const paste = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(paste, 'clipboardData', { value: data });
+        view.contentDOM.dispatchEvent(paste);
+    });
+    const savedTexts = () => useInlineCommentDraftStore.getState().getDrafts(target).map((draft) => draft.text);
+
+    test('an emptied file comment holds the send and stays open; an emptied quote goes out bare', async () => {
+        const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        try {
+            const code = await openRow('file');
+            await act(async () => code.dispatch({ changes: { from: 0, to: code.state.doc.length } }));
+            await act(async () => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+            expect(host.querySelector('.cm-editor')).not.toBeNull();
+            expect(error).not.toHaveBeenCalled();
+            expect(await send()).toBe('held');
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(savedTexts()).toEqual(['old words']);
+
+            await act(async () => { root.render(null); });
+            useInlineCommentDraftStore.setState({ drafts: {} });
+            const quote = await openRow('chat-quote');
+            await act(async () => quote.dispatch({ changes: { from: 0, to: quote.state.doc.length } }));
+            expect(await send()).toBe('ready');
+            expect(savedTexts()).toEqual(['']);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    test('emptying a file comment while its picture attaches holds the send with a message', async () => {
+        const attach = useInputStore.getState().addAttachedFile;
+        const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        try {
+            const view = await openRow('file');
+            await pasteImage(view);
+            useInputStore.setState({ addAttachedFile: async () => {
+                await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length } }));
+                return true;
+            } });
+            expect(await saveCommentEditsForSend({ target, attachments: null, t: (key) => key })).toBe('held');
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(savedTexts()).toEqual(['old words']);
+        } finally {
+            error.mockRestore();
+            useInputStore.setState({ addAttachedFile: attach });
+        }
+    });
+
+    test('a picture that fails to attach shows one message and keeps the row open until it lands', async () => {
+        const attach = useInputStore.getState().addAttachedFile;
+        const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        let lands = false;
+        useInputStore.setState({ addAttachedFile: async () => lands });
+        try {
+            const view = await openRow('chat-quote');
+            await pasteImage(view);
+            expect(view.state.doc.toString()).toContain('[shot.png]');
+            expect(await send()).toBe('held');
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(host.querySelector('.cm-editor')).not.toBeNull();
+            expect(savedTexts()).toEqual(['old words']);
+            lands = true;
+            expect(await send()).toBe('waited');
+            expect(savedTexts()[0]).toContain('[shot.png]');
+            expect(host.querySelector('.cm-editor')).toBeNull();
+        } finally {
+            error.mockRestore();
+            useInputStore.setState({ addAttachedFile: attach });
+        }
     });
 });

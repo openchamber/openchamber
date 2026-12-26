@@ -19,7 +19,7 @@ export function satelliteSummaryOf(projects: readonly SatelliteProject[], now: n
   return 'stale';
 }
 
-export const signInHostOf = (identity: string) => identity.split('/')[0] ?? identity;
+export const signInHostOf = (identity: string) => identity.split('/')[0];
 
 export const satelliteTone = {
   ready: 'bg-[var(--status-success-background)] text-[var(--status-success-text)]',

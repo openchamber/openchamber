@@ -113,10 +113,6 @@ const createRuntime = (settings, options = {}) => {
     cachedLoginShellEnvSnapshot: null,
     resolvedOpencodeBinary: null,
     resolvedOpencodeBinarySource: null,
-    useWslForOpencode: false,
-    resolvedWslBinary: null,
-    resolvedWslOpencodePath: null,
-    resolvedWslDistro: null,
     resolvedNodeBinary: null,
     resolvedBunBinary: null,
     managedOpenCodeShellEnvSnapshot: null,
@@ -910,9 +906,6 @@ describe('OpenCode env runtime', () => {
     const { runtime, state } = createRuntime({}, { spawnSync: spawnSyncMock });
 
     expect(runtime.resolveOpencodeCliPath()).toBeNull();
-    expect(state.useWslForOpencode).toBe(false);
-    expect(state.resolvedWslBinary).toBeNull();
-    expect(state.resolvedWslOpencodePath).toBeNull();
     expect(state.resolvedOpencodeBinarySource).toBeNull();
 
     const wslCall = calls.find((call) => call.command === wslBinary);

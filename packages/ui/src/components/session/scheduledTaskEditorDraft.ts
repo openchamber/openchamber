@@ -2,6 +2,7 @@ import type { ScheduledTask } from '@/lib/scheduledTasksApi';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { isValidCronExpression } from '@/lib/cron';
 import { canonicalizeTimezone } from '@/lib/timezones';
+import { dedupeSortTimes, scheduleTimes } from './scheduledTaskSchedule';
 
 export type ScheduledTaskDraft = {
   id?: string;
@@ -42,20 +43,9 @@ export type ScheduledTaskDraft = {
 
 type Choice = 'default' | 'picked' | 'carried';
 
-const normalizeDraftTimes = (task: ScheduledTask | null): string[] => {
-  if (!task) {
-    return ['09:00'];
-  }
-  const candidates = Array.isArray(task.schedule.times)
-    ? task.schedule.times
-    : (task.schedule.time ? [task.schedule.time] : []);
-
-  const valid = candidates
-    .filter((value) => typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value))
-    .map((value) => value.trim());
-
-  const unique = Array.from(new Set(valid)).sort((a, b) => a.localeCompare(b));
-  return unique.length > 0 ? unique : ['09:00'];
+const normalizeDraftTimes = (task: ScheduledTask): string[] => {
+  const times = scheduleTimes(task.schedule);
+  return times.length > 0 ? times : ['09:00'];
 };
 
 export const needsDirectoryDefaults = ({ execution, choices }: ScheduledTaskDraft): boolean =>
@@ -257,11 +247,6 @@ export const validateDraft = (draft: ScheduledTaskDraft, t: (key: I18nKey, param
   }
 
   return null;
-};
-
-const dedupeSortTimes = (times: string[]) => {
-  const filtered = times.filter((value) => /^([01]\d|2[0-3]):([0-5]\d)$/.test(value));
-  return Array.from(new Set(filtered)).sort((a, b) => a.localeCompare(b));
 };
 
 export const buildScheduledTaskPayload = (draft: ScheduledTaskDraft): Partial<ScheduledTask> => {

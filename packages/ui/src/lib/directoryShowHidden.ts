@@ -5,7 +5,7 @@ import { updateDesktopSettings } from '@/lib/persistence';
 const SHOW_HIDDEN_STORAGE_KEY = 'directoryTreeShowHidden';
 const SHOW_HIDDEN_EVENT = 'directory-show-hidden-change';
 
-const readStoredShowHidden = (): boolean => {
+export const getDirectoryShowHidden = (): boolean => {
   if (typeof window === 'undefined') {
     return true;
   }
@@ -21,13 +21,8 @@ const readStoredShowHidden = (): boolean => {
 };
 
 const notifyDirectoryShowHiddenChanged = () => {
-  if (typeof window === 'undefined') {
-    return;
-  }
   window.dispatchEvent(new Event(SHOW_HIDDEN_EVENT));
 };
-
-export const getDirectoryShowHidden = (): boolean => readStoredShowHidden();
 
 export const setDirectoryShowHidden = (
   value: boolean,
@@ -49,14 +44,14 @@ export const setDirectoryShowHidden = (
 };
 
 export const useDirectoryShowHidden = (): boolean => {
-  const [showHidden, setShowHidden] = React.useState(readStoredShowHidden);
+  const [showHidden, setShowHidden] = React.useState(getDirectoryShowHidden);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
     const handleChange = () => {
-      setShowHidden(readStoredShowHidden());
+      setShowHidden(getDirectoryShowHidden());
     };
 
     window.addEventListener('storage', handleChange);

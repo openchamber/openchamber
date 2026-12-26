@@ -92,6 +92,9 @@ shortcut opens the same field there; only the chat header on screen takes it,
 so the compact layout's chat header, mounted behind the sessions list, and a
 new-session draft decline it.
 
+- The open tab is a neutral raised step (`session-tab-raised` in `index.css`),
+  not the theme's selection colour. The scroller clips anything outside a tab,
+  so its highlight and edge are inset.
 - A click in the session list opens a preview tab that the next click
   replaces. The session menu's "Open in → New tab" opens the session as a kept
   tab, the same as a double-click on the preview tab or a sent message; the
@@ -238,13 +241,23 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   repository, because the chat keeps only its root warm. Git activity does not
   leak to other surfaces.
 - During a width animation of the sidebar or a context zone, the chat takes
-  its end width on the click (`usePinWidthThroughLayoutAnimation` on the chat's
-  wrapper in `MainLayout`): the transcript re-wraps once, at the start, both
-  when a panel opens and when it closes, and the panel or sidebar finishes its
-  own animation around the settled text. While a closing panel or sidebar
+  its end width one frame after the click (`usePinWidthThroughLayoutAnimation`
+  on the chat's wrapper in `MainLayout`): the transcript re-wraps once, at the
+  start, both when a panel opens and when it closes, and the panel or sidebar
+  finishes its own animation around the settled text. The click's own frame keeps
+  the old width, because re-wrapping a long chat costs 30 ms or more there and
+  held back the first paint. While a closing panel or sidebar
   slides away, the wider chat runs under the edge that is still moving and is
   clipped there. The end width is the chat area's live width minus the growth
   of every animating sibling (its declared width against its rendered width),
+  the gap before the chat frame included: `--oc-chat-gap` is the width the
+  gap is moving to, and the gap itself moves with the sidebar. Set at once
+  it pushed the text 8 px against the sidebar's motion. The gap is an element
+  of its own (`oc-chat-gap`) beside the frame. As the frame's margin it changed
+  the frame's own style, and with an accessibility client attached Chromium then
+  serialized the whole chat again at the start and at the end of every toggle:
+  two tasks of 70 ms or more for a chat of 2,700 elements (2026-12-26). The
+  width is
   recomputed whenever a sibling's declared width changes during the animation:
   a second toggle, an expanded size or the work-status reservation can arrive
   in a later commit. The pinned wrapper sits against the chat edge that does
@@ -441,10 +454,52 @@ loads close so the next open can retry.
 
 ### Why movable keep-alive panes and not remounts
 
+A closed side chat keeps its transcript mounted but inactive for 30 seconds,
+because mounting a chat costs over 100 ms on the click. It goes sooner once a
+reply it has not shown ends: kept, it would reopen on its old visit, at the end
+of that reply instead of its start. Its composer still goes
+once the panel has closed, so nothing hidden takes keys, focus, inserted text or
+a newer draft. The whole chat goes at once when the main chat shows its session,
+because the composer of a panel still sliding away holds the draft that chat is
+about to read.
+
+After a reload the side chat's first open was blank until its messages arrived,
+and loading them early alone moved the whole build of the chat into the click.
+`useMountedSideChat` loads the last side chat's messages 1.5 seconds after its
+project opens and then, at a quiet moment, mounts it in the same closed state. It
+reads its messages once and follows nothing until it opens. Every time a closed
+chat goes, it is prepared again the same way: after the 30 seconds, after a visit
+to another project, after the main chat showed its session, and after each reply
+it has not shown, so that it stands at the start of that reply. Only one chat
+waits this way, never one on another machine or in a stopped space.
+
 Editors, terminals, walkthroughs and extension pages retain undo, sessions,
 reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also
 preserves DOM state where supported, while Electron webviews still reload on moves.
+A pane's host element leaves the page before its content is cleaned up, when a
+side chat has no size left to save its reading place from. `BeforeChatLeaves`
+saves it before the commit changes the page. Removing the host last also kept
+the place, but measuring mid-commit restyled the leaving chat on the click.
+
+### Why a file editor keeps a slot per folder only for live frames
+
+Each chat has its own folder, and the one `FilesView` followed it, so leaving a
+chat dropped its draw.io or extension frame with the zoom, page and undo
+history. `showFolderEditor` (`keptFileEditors.ts`) now leaves such an editor in
+a hidden slot and gives the next folder a new one. Text files and previews still
+share the slot, as they restore their place without a frame. At most
+`KEPT_EDITOR_FOLDERS` folders wait hidden, because each can hold a whole
+diagrams.net page; the one left longest ago goes first, with its unsaved canvas
+edits.
+
+- Slots render in the order they were created. Reordering keyed children moves
+  their DOM nodes, and a frame that moves in the document reloads.
+- A waiting view is `parked`: it stays on its own folder, ignores line jumps and
+  close prompts, and saves nothing until its chat is back, when a waiting
+  automatic save starts again.
+- `FileEditorSlotPane` takes focus out of a hidden slot. `inert` alone does not:
+  Chromium leaves the keyboard with a cross-origin frame that had it.
 
 ### Why an inactive extension pane is transparent and not hidden
 
@@ -499,16 +554,34 @@ and catches up when opened.
 
 ### Why a critically damped spring for ContextPanel and not a 180 ms CSS ease-in-out transition
 
-`ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while closing without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. In the desktop app a card holding a loaded browser page (`browserPagesZone` in `zoneHosts.ts`) is not skipped, because Chromium gives such a page no frame, and one created there no size, so agents could not use it. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
+`ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). The fade is on the panel and the overlay stays mounted because, with an accessibility client attached, changing the card's own style or its children makes Chromium serialize everything in the card again: for a side chat of 2,300 elements 10 ms per opacity change and 12 ms for an inserted overlay, against under 1 ms for the panel's opacity and the overlay's `pointer-events` (2026-12-26). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while the card moves without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. In the desktop app a card holding a loaded browser page (`browserPagesZone` in `zoneHosts.ts`) is not skipped, because Chromium gives such a page no frame, and one created there no size, so agents could not use it. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
+
+### Why the sidebar's resize handle hides and does not unmount
+
+The gaps beside the sidebar follow the handle (`.oc-sidebar-resize:not([hidden]) + div`).
+Adding or removing the handle made the browser recheck everything after it,
+2,600 elements when the sidebar opened. `hidden` reaches only the elements the
+selectors name.
 
 ### Why settled interactivity and not immediate inert toggles
 
-Most surfaces enter and leave inert after animation, keeping inherited restyles
-and accessibility work out of its first frame. CodeMirror enters interactively
-in the same commit as DOM reattachment and leaves with detachment at settlement;
-separating these operations causes expensive accessibility rebuilds. Rendered
-files follow the ordinary deferred path, and self-focusing surfaces wait for
-interactivity. Inert alone supplies accessibility hiding without a second pass.
+A side card that skips rendering while closed never becomes inert
+(`useZoneCardRest`). Skipped content takes no clicks, focus or screen reader
+attention already, while `inert` is inherited: toggling it restyled every
+element in the card, 3,800 for the Git panel with one open diff, once after
+opening and again after closing. A transparent layer over the card takes the
+clicks while it moves, in both directions. `inert` stays on cards that keep
+rendering while closed: one holding a loaded browser page, the `center`
+variant, and every card in a browser without `content-visibility`. The left
+sidebar's content follows the same rule (`Sidebar.tsx`).
+
+Where it applies, most surfaces enter and leave inert after animation, keeping
+inherited restyles and accessibility work out of its first frame. CodeMirror
+enters interactively in the same commit as DOM reattachment and leaves with
+detachment at settlement; separating these operations causes expensive
+accessibility rebuilds. Rendered files follow the ordinary deferred path, and
+self-focusing surfaces wait for interactivity. Inert alone supplies
+accessibility hiding without a second pass.
 
 ### Why a separate focus target and not focus on the zone
 

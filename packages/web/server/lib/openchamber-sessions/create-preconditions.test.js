@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +6,7 @@ import { createOpenChamberSessionService } from './routes.js';
 import { getWorktreeBootstrapStatus } from '../git/service.js';
 import { createOpenCodeClient } from './opencode-client.js';
 import { createSessionDirectoryCanonicalizer } from '../opencode/directory-canonicalization.js';
+import { shortenAbortTimeout } from '../../../test/short-deadlines.js';
 
 const directory = '/fixture/worktree';
 const bound = { providerID: 'example', id: 'build-model', variant: 'high' };
@@ -147,6 +148,8 @@ describe('session creation preconditions', () => {
   });
 
   it('reports why an explicit model could not be verified when the plugins have not activated', async () => {
+    const deadline = shortenAbortTimeout(3_000, 300);
+    onTestFinished(() => deadline.mockRestore());
     const f = fixture();
     f.sdk.model.list.mockRejectedValue({ _tag: 'ServiceUnavailableError', service: 'plugin', message: 'Location plugins did not finish activating' });
     await expect(f.service.create({ directory, agent: 'build', model: 'example/build-model', variant: 'high', prompt: request.prompt })).rejects.toMatchObject({

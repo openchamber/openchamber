@@ -2,6 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
+import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -25,20 +26,20 @@ export function FloatingCommentPill({ hasText, onCancel, onSubmit, submitLabel, 
       {children}
       <Tooltip>
         <TooltipTrigger asChild>
-          <button
-            type="button"
+          <Button
+            size="icon"
             onClick={onSubmit}
             onPointerDown={keepPress}
             onTouchStart={keepPress}
             disabled={!hasText}
             className={cn(
-              'mb-0.5 flex shrink-0 items-center justify-center rounded-full bg-[var(--primary-base)] text-[var(--primary-foreground)] transition-opacity duration-150 hover:opacity-90 disabled:opacity-40',
-              isMobile ? 'h-9 w-9' : 'h-8 w-8',
+              'mb-0.5 rounded-full',
+              isMobile && 'size-9',
             )}
             aria-label={submitLabel}
           >
             <Icon name={submitIcon} className="h-4 w-4" />
-          </button>
+          </Button>
         </TooltipTrigger>
         <TooltipContent side="top" sideOffset={6}>{submitLabel}</TooltipContent>
       </Tooltip>

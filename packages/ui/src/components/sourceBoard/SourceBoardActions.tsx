@@ -43,6 +43,7 @@ import { resolvePullLinkTarget } from './boardRepository';
 import { mergeBypassMessage, offeredMergeBypass } from './mergeBypass';
 import { landsWithIt, mergeChoiceOf } from './mergeChoice';
 import { newMutationKey } from './mutationKey';
+import { mutationTarget } from './updateItemComment';
 
 export type SourceBoardProject = { id: string; path: string };
 
@@ -234,7 +235,7 @@ export const SourceBoardActions: React.FC<{
                 const payload: MergeChangeRequestInput = {
                     ...context,
                     idempotencyKey: newMutationKey(),
-                    target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                    target: mutationTarget(openPull),
                     method: mergeMethod,
                 };
                 if (bypass) payload.bypassRules = true;
@@ -306,7 +307,7 @@ export const SourceBoardActions: React.FC<{
         try {
             const receipt = await sourceControl.changeRequestMerge({
                 ...context, idempotencyKey: newMutationKey(), method: chosenMethod, cancel: true,
-                target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                target: mutationTarget(openPull),
             });
             toast.success(t(receipt.result.merged ? 'sourceBoard.toast.merged' : 'sourceBoard.toast.mergeCancelled', { reference }));
         } catch (error) {
@@ -364,7 +365,7 @@ export const SourceBoardActions: React.FC<{
                                     <Button
                                         size="sm"
                                         variant="outline"
-                                        className="rounded-s-none border-s-0 px-1.5"
+                                        className="ms-px rounded-s-none px-1.5"
                                         disabled={busy !== null}
                                         aria-label={t('sourceBoard.merge.methodAria')}
                                     >
@@ -480,7 +481,7 @@ export const SourceBoardActions: React.FC<{
 };
 
 const LINK_CLASS = cn(
-    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground',
+    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground',
     REFERENCE_META_TEXT,
 );
 
@@ -569,7 +570,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkProps> = (props) => {
 
 
 export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
-    const { pull, context, project } = props;
+    const { pull, context } = props;
     const { t } = useI18n();
     const open = useOpenPull(props);
     const target = React.useMemo(() => (pull.state === 'open' ? {
@@ -578,9 +579,9 @@ export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
         project: { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo },
         number: pull.number,
         headSha: pull.headSha,
-        directory: context.directory ?? project.path,
+        directory: context.directory,
         writeAccess: props.writeAccess,
-    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
+    } : null), [context, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
     const review = useChangeRequestReview(target);
     const count = reviewDraftCount(review);
     if (count === 0) return null;

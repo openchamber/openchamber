@@ -94,7 +94,7 @@ is open, the updater and SSH stay in main.
   gives the same id: `service.mjs` is bundled on its own (built with the other
   entries, Bun kept in it every export of a shared module any entry used, so a
   change to `main.mjs` moved it), and the server hash is taken over the web
-  server as tsc built it, before `bundle-web-server.mjs` bundles it in place
+  server as tsc built it, before `packages/web/scripts/bundle-server-runtime.mjs` bundles it in place
   (`server-build-view.mjs` leaves out the chunks a previous run left and reads
   the entry's runtime import one way). The bundle's chunk names follow the
   checkout path and its split follows what main imports, so hashing after it

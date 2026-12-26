@@ -25,7 +25,7 @@ const CollapsibleTrigger = ({
   return (
     <BaseCollapsible.Trigger
       className={cn(
-        "flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-start text-foreground hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-start text-foreground enabled:hover:[&_svg.text-muted-foreground]:text-foreground disabled:cursor-not-allowed",
         className
       )}
       {...props}

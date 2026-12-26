@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 
 const attributes = new Set<string>();
 const frames: FrameRequestCallback[] = [];
@@ -19,9 +19,8 @@ const runFrame = () => {
   for (const frame of due) frame(0);
 };
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 beforeEach(() => {
+  jest.useFakeTimers();
   attributes.clear();
   frames.length = 0;
   setGlobal('window', globalThis);
@@ -38,6 +37,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   for (const [name, descriptor] of descriptors) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
     else Reflect.deleteProperty(globalThis, name);
@@ -55,7 +55,7 @@ describe('layoutAnimation', () => {
     expect(isLayoutAnimating()).toBe(false);
   });
 
-  test('holds tasks until one frame after the duration, then runs each once', async () => {
+  test('holds tasks until one frame after the duration, then runs each once', () => {
     let pins = 0;
     const pin = () => { pins += 1; };
     beginLayoutAnimation(5);
@@ -67,7 +67,7 @@ describe('layoutAnimation', () => {
     runWhenLayoutSettled(pin);
     runWhenLayoutSettled(pin);
     runFrame();
-    await wait(10);
+    jest.advanceTimersByTime(10);
     expect(pins).toBe(0);
     expect(isLayoutAnimating()).toBe(true);
 
@@ -77,64 +77,64 @@ describe('layoutAnimation', () => {
     expect(attributes.has('data-panel-animating')).toBe(false);
   });
 
-  test('the duration counts from the next frame, when the transition starts', async () => {
+  test('the duration counts from the next frame, when the transition starts', () => {
     let runs = 0;
     beginLayoutAnimation(5);
     runWhenLayoutSettled(() => { runs += 1; });
     // A slow toggle frame: the duration has passed, the transition has not run.
-    await wait(10);
+    jest.advanceTimersByTime(10);
     runFrame();
     expect(runs).toBe(0);
-    await wait(10);
+    jest.advanceTimersByTime(10);
     runFrame();
     expect(runs).toBe(1);
   });
 
-  test('a second animation extends the first instead of settling in between', async () => {
+  test('a second animation extends the first instead of settling in between', () => {
     let runs = 0;
     beginLayoutAnimation(5);
     runWhenLayoutSettled(() => { runs += 1; });
     runFrame();
-    await wait(3);
+    jest.advanceTimersByTime(3);
     beginLayoutAnimation(15);
     runFrame();
-    await wait(8);
+    jest.advanceTimersByTime(8);
     runFrame();
     expect(runs).toBe(0);
-    await wait(12);
+    jest.advanceTimersByTime(12);
     runFrame();
     expect(runs).toBe(1);
   });
 
-  test('with reduced motion the animation ends a frame after it starts', async () => {
+  test('with reduced motion the animation ends a frame after it starts', () => {
     reducedMotion = true;
     let runs = 0;
     beginLayoutAnimation(500);
     runWhenLayoutSettled(() => { runs += 1; });
     runFrame();
-    await wait(2);
+    jest.advanceTimersByTime(2);
     runFrame();
     expect(runs).toBe(1);
   });
 
-  test('start listeners hear an animation start once, not its extension', async () => {
+  test('start listeners hear an animation start once, not its extension', () => {
     let starts = 0;
     const release = onLayoutAnimationStart(() => { starts += 1; });
     beginLayoutAnimation(2);
     beginLayoutAnimation(2);
     expect(starts).toBe(1);
     runFrame();
-    await wait(5);
+    jest.advanceTimersByTime(5);
     runFrame();
     beginLayoutAnimation(2);
     expect(starts).toBe(2);
     release();
     runFrame();
-    await wait(5);
+    jest.advanceTimersByTime(5);
     runFrame();
   });
 
-  test('a drag holds tasks until a frame after its release, through any animation inside it', async () => {
+  test('a drag holds tasks until a frame after its release, through any animation inside it', () => {
     let runs = 0;
     let starts = 0;
     const stop = onLayoutAnimationStart(() => { starts += 1; });
@@ -144,7 +144,7 @@ describe('layoutAnimation', () => {
     // An animation that starts and ends during the drag does not settle it.
     beginLayoutAnimation(1);
     runFrame();
-    await wait(5);
+    jest.advanceTimersByTime(5);
     runFrame();
     expect(runs).toBe(0);
     expect(isLayoutAnimating()).toBe(true);
@@ -159,7 +159,7 @@ describe('layoutAnimation', () => {
     stop();
   });
 
-  test('a width drag is announced also inside a running animation, a height drag never', async () => {
+  test('a width drag is announced also inside a running animation, a height drag never', () => {
     let drags = 0;
     const stop = onWidthDragStart(() => { drags += 1; });
     beginLayoutAnimation(1);
@@ -174,19 +174,19 @@ describe('layoutAnimation', () => {
     again();
     stop();
     runFrame();
-    await wait(5);
+    jest.advanceTimersByTime(5);
     runFrame();
     expect(isLayoutAnimating()).toBe(false);
   });
 
-  test('a cancelled task does not run', async () => {
+  test('a cancelled task does not run', () => {
     let runs = 0;
     const task = () => { runs += 1; };
     beginLayoutAnimation(1);
     runWhenLayoutSettled(task);
     cancelWhenLayoutSettled(task);
     runFrame();
-    await wait(5);
+    jest.advanceTimersByTime(5);
     runFrame();
     expect(runs).toBe(0);
   });

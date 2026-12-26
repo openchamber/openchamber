@@ -13,8 +13,7 @@ import {
 } from '@openchamber/sdk';
 import { waitArgsSchema, waitCheckResultSchema, waitStartResultSchema } from '@openchamber/sdk/schemas';
 
-import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
-import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { createOpenCodeRequest } from '../opencode/session-request.js';
 import { applyCheckResults } from './check-results.js';
 import { groupExtensionChecks, type WaitProvider } from './extension-check-groups.js';
 import { EXTENSION_WAIT_SOURCE, subjectOf, type buildWakeMessage } from './wake-message.js';
@@ -73,7 +72,6 @@ type WaitServiceBody = { v: number; requestId: string } & (
   | { wait: Pick<Wait, 'id' | 'type' | 'args' | 'state'> }
   | { waits: Pick<Wait, 'id' | 'type' | 'args' | 'state'>[] }
 );
-type OpenCodeRequestHeaders = { Accept: string; 'Content-Type'?: string };
 
 export interface PublicWaitSource {
   source: string;
@@ -426,21 +424,7 @@ export function createExtensionWaitsRuntime({
   };
 
 
-  const openCodeRequest = async (fetchPath: string, { method = 'GET', body }: { method?: string; body?: object } = {}) => {
-    const headers: OpenCodeRequestHeaders = { Accept: 'application/json', ...getOpenCodeAuthHeaders() };
-    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) };
-    if (body) {
-      headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(body);
-    }
-    const response = await fetchImpl(buildOpenCodeUrl(fetchPath, ''), init);
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw Object.assign(httpError(`OpenCode ${method} ${fetchPath} failed with ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`, response.status), { detail });
-    }
-    assertOpenCodeApiResponse(response, `OpenCode ${method} ${fetchPath}`);
-    return unwrapOpenCodeResponse(await response.json().catch(() => null));
-  };
+  const openCodeRequest = createOpenCodeRequest({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, timeoutMs: FETCH_TIMEOUT_MS });
 
   const scriptRequest: ScriptAutomationRequest = (fetchPath, init) => openCodeRequest(fetchPath, init);
   const builtIns = createBuiltInWaits({

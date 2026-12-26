@@ -272,7 +272,7 @@ export const useRepositoryBinding = (directory: string | null | undefined, api: 
   }, [api, scope, state.status]);
   const retry = useCallback(() => repositoryBindingOwner.reconcile(scope, api), [api, scope]);
   const isCurrent = useCallback(() => state.status === 'ready' && repositoryBindingOwner.snapshot(scope) === state, [scope, state]);
-  return { ...state, scope, retry, isCurrent, stale: state.read !== null && state.status !== 'ready' };
+  return { ...state, scope, retry, isCurrent };
 };
 
 export const useRepositoryBindings = (directories: readonly string[], api: BindingAPI) => {

@@ -1280,3 +1280,11 @@ Webhooks live in the server: the desktop app's background server keeps
 collecting the mailbox and starting runs after its window closes, and no
 client needs to be connected. VS Code has no OpenChamber server, so no
 webhook. On a phone the drawer's Workflows tab shows the same webhook row.
+
+### Why an agent wait follows OpenCode to its new address
+
+OpenCode comes back from a restart on another port. A wait keeps one client for
+the whole turn, and it swallows failed reads because OpenCode may be busy. With
+the old address every read failed, so squad workers that had already reported
+stayed held until OpenChamber itself restarted, some for a day. Requests of
+these clients go to the current address with the current credentials.

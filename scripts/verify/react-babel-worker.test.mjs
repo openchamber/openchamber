@@ -90,11 +90,13 @@ for (const hmr of [true, false]) {
 }
 
 for (const name of ["web", "vscode"]) {
-  test(`the ${name} build runs the React Compiler and keeps its browser targets`, async () => {
+  test(`the ${name} build runs the React Compiler and keeps its browser targets`, async t => {
     const configFile = fileURLToPath(new URL(`../../packages/${name}/vite.config.ts`, import.meta.url))
     const config = await resolveConfig({ configFile, logLevel: "error" }, "build", "production", "production")
     assert.deepEqual(config.build.target, ["chrome107", "edge107", "firefox104", "safari16"])
     const babel = config.plugins.find(plugin => plugin.name === "@rolldown/plugin-babel")
+    // A build closes the plugin's compile workers this way; without it they keep the test alive.
+    t.after(() => babel.closeBundle.call({ meta: { watchMode: false } }))
     assert.equal(babel.applyToEnvironment(environment), true)
     assert.match((await babel.transform.handler.call(context, source, id)).code, /react\/compiler-runtime/)
   })

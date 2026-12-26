@@ -1371,6 +1371,18 @@ describe('ClinePass quota provider (VS Code parity)', () => {
   });
 });
 
+for (const providerId of ['neuralwatt', 'wafer']) {
+  test(`${providerId} names a request that ran out of time`, async () => {
+    configureOpenCodeCredentials({ list: async () => [key(providerId)] });
+    stubFetchReturning(() => Promise.reject(new DOMException('Timed out', 'TimeoutError')));
+    try {
+      assert.equal((await fetchQuotaForProvider(providerId)).error, 'Request timed out');
+    } finally {
+      configureOpenCodeCredentials({ list: async () => baseCredentialList() });
+    }
+  });
+}
+
 describe('Codex quota provider (VS Code parity)', () => {
   // The refused path reads the Codex CLI's sign-in; point it at an empty folder so
   // no test hands the developer's real `~/.codex/auth.json` token to a stub.
@@ -3375,6 +3387,7 @@ describe('Cursor quota provider (VS Code parity)', () => {
       `${'https://api2.cursor.sh'}/aiserver.v1.DashboardService/GetPlanInfo`,
     ]);
     assert.equal(result.usage!.windows.billing_cycle!.usedPercent, 42);
+    assert.equal(result.usage!.windows.billing_cycle!.resetAt, 1_788_220_800_000);
   });
 
   test('reads the dashboard individual allowance when Enterprise request limits are null', async () => {

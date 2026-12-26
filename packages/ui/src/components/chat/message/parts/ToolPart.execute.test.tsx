@@ -23,8 +23,6 @@ const themeContext: ThemeContextValue = {
   importTheme: unexpectedThemeChange,
   deleteImportedTheme: unexpectedThemeChange,
   customThemeIds: [],
-  isSystemPreference: false,
-  setSystemPreference: unexpectedThemeChange,
   themeMode: 'light',
   setThemeMode: unexpectedThemeChange,
   lightThemeId: theme.metadata.id,
@@ -154,6 +152,48 @@ test('a Code Mode call shows its script, the tools it called, and the truncation
     expect(container.textContent).toContain('Listed worktrees, Renamed the session');
     expect(container.textContent).not.toContain('Script');
     expect(container.textContent).toContain('Actions');
+
+    const failing: ToolPartData = {
+      ...part,
+      id: 'prt_failing',
+      state: {
+        status: 'running', input: { code: 'return true' }, time: { start: 1 },
+        metadata: { toolCalls: [{
+          tool: 'openchamber', status: 'running', input: { action: 'session.send', parameters: { prompt: 'Go' } },
+          metadata: { openchamber: { action: 'session.send', schemaVersion: 1, ok: false } },
+        }] },
+      },
+    };
+    await act(async () => {
+      root.render(<SyncProvider sdk={sdk} directory=""><I18nProvider>
+        <ThemeSystemContext.Provider value={themeContext}>
+          <ToolPart key={failing.id} part={failing} isExpanded={false} isMobile={false} onToggle={() => {}} />
+        </ThemeSystemContext.Provider>
+      </I18nProvider></SyncProvider>);
+    });
+    expect(container.textContent).toContain('session.send');
+    expect(container.textContent).not.toContain('Sent a prompt');
+
+    const squadCall = (action: string) => ({
+      tool: 'openchamber', status: 'completed', input: { action, parameters: { squadId: 'squad_1' } },
+      metadata: { openchamber: { action, schemaVersion: 1, ok: true } },
+    });
+    const squadPart: ToolPartData = {
+      ...part,
+      id: 'prt_squad',
+      state: {
+        status: 'completed', input: { code: 'return true' }, output: 'true', time: { start: 1, end: 2 },
+        metadata: { toolCalls: ['squad.status', 'squad.result', 'squad.result'].map(squadCall) },
+      },
+    };
+    await act(async () => {
+      root.render(<SyncProvider sdk={sdk} directory=""><I18nProvider>
+        <ThemeSystemContext.Provider value={themeContext}>
+          <ToolPart key={squadPart.id} part={squadPart} isExpanded={false} isMobile={false} onToggle={() => {}} />
+        </ThemeSystemContext.Provider>
+      </I18nProvider></SyncProvider>);
+    });
+    expect(container.textContent).toContain('Checked a squad, Read squad results ×2');
 
     for (const ok of [true, false, undefined]) {
       const action = 'session.send';

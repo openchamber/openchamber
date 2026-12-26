@@ -72,10 +72,10 @@ export async function fetchReleaseNotes(version: string, since: string | null, s
   }
 }
 
-export function formatReleaseDate(isoDate: string): string {
+export function formatReleaseDate(isoDate: string, intlLocale = getCurrentIntlLocale()): string {
   const date = new Date(`${isoDate}T00:00:00`);
   if (Number.isNaN(date.getTime())) return isoDate;
-  return new Intl.DateTimeFormat(getCurrentIntlLocale(), { year: 'numeric', month: 'short', day: 'numeric' }).format(date);
+  return new Intl.DateTimeFormat(intlLocale, { year: 'numeric', month: 'short', day: 'numeric' }).format(date);
 }
 
 export function linkReleaseNoteMentions(content: string): string {

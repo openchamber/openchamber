@@ -4,10 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { Action } from 'sonner';
 
 import { OpenCode } from '@opencode/client';
+import { runNextTask } from '@/lib/timing/runNextTask';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import { I18nProvider } from '@/lib/i18n';
-import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
+import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { PermissionRequest, Session } from '@/lib/opencode/model';
 import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
@@ -27,6 +28,9 @@ import { setSyncRefs } from '@/sync/sync-refs';
 import type { ComposerReference } from '../composerReferences';
 import { sharedPageChipFor } from '../../sharePages/received/addReceivedPageToChat';
 import { createComposerText } from '../state/composerText';
+import { getInlineCommentDraftKey, useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
+import { setPanelCommentSaver } from '@/lib/contextWindow/panelCommentEdits';
+import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
 import { useParallelComposer } from '../parallel/useParallelComposer';
 import { beginPreparation, type ComposerSendHandlers } from './composerSendHandlers';
 import { offerComposerVideo, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
@@ -74,6 +78,7 @@ type SentCall = {
     delivery?: 'steer';
     sessionId?: string;
     files?: string[];
+    context?: string;
 };
 
 let submission: ReturnType<typeof useComposerSubmission>;
@@ -83,6 +88,10 @@ let root: Root;
 let childStores: ChildStoreManager;
 let replySpy: ReturnType<typeof spyOn>;
 const sentCalls: SentCall[] = [];
+let deliveryGate: Promise<void> | null = null;
+let sendFailure: Error | null = null;
+const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
+const awayDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
 const takenRows = new Set<string>();
 const queuedDrafts: Array<string | null | undefined> = [];
 const restoredQueuedCalls: Array<{ count: number; runtimeKey: string }> = [];
@@ -106,6 +115,7 @@ type ProbeProps = {
     filesToSend?: string[];
     uploadTarget?: 'btw' | 'parallel';
     spaceTarget?: SpaceTarget | null;
+    commentTarget?: InlineCommentDraftTarget | null;
 };
 
 function Probe({
@@ -120,6 +130,7 @@ function Probe({
     filesToSend = [],
     uploadTarget,
     spaceTarget = null,
+    commentTarget = null,
 }: ProbeProps) {
     const composerText = React.useMemo(() => createComposerText(text), [text]);
     liveText = composerText;
@@ -141,6 +152,7 @@ function Probe({
         [directory, runtimeKey, sessionId],
     );
 
+    React.useLayoutEffect(() => { shownDraft.current = identity; }, [identity]);
     useComposerVideoOffer(composerRef, videoDraftKey(identity, null));
     submission = useComposerSubmission({
         i18n: { t: (key) => key },
@@ -149,14 +161,14 @@ function Probe({
         draftText: {
             confirmedMentionsRef: { current: new Set() },
             setMessage: (value) => liveText.set(value),
-            currentChatDraftIdentityRef: { current: identity },
+            currentChatDraftIdentityRef: shownDraft,
             composerText,
         },
         historySearchState: { setPromptHistorySearch: () => {} },
         editorState: { composerRef },
         column: { openTimelineDialog: () => {} },
         sending: {
-            sendMessage: async (content, _providerID, _modelID, _agent, attachments, _agentMention, _additionalParts, _variant, _inputMode, options) => {
+            sendMessage: async (content, _providerID, _modelID, _agent, attachments, _agentMention, additionalParts, _variant, _inputMode, options) => {
                 const sent: SentCall = {
                     content,
                     delivery: options?.delivery,
@@ -165,12 +177,15 @@ function Probe({
                 if (attachments && attachments.length > 0) {
                     sent.files = attachments.map((file) => file.filename);
                 }
+                if (commentTarget) sent.context = (additionalParts ?? []).map((part) => part.text).join('\n');
                 sentCalls.push(sent);
+                if (deliveryGate) await deliveryGate;
+                if (sendFailure) throw sendFailure;
             },
         },
         inlineContext: {
             isMobileCommentOpen: () => false,
-            hasDrafts: false,
+            hasDrafts: commentTarget !== null,
             attachmentsToSend: () => uploadTarget ? useInputStore.getState().attachedFiles : filesToSend.map((filename) => ({
                 id: filename,
                 filename,
@@ -180,8 +195,8 @@ function Probe({
                 source: 'local' as const,
                 file: new File(['image'], filename, { type: 'image/png' }),
             })),
-            inlineDraftTarget: null,
-            consumeDrafts: () => [],
+            inlineDraftTarget: commentTarget,
+            consumeDrafts: useInlineCommentDraftStore.getState().consumeDrafts,
         },
         sendHandlers,
         sendAvailability: {
@@ -266,6 +281,7 @@ function Probe({
         draftHistory: {
             handoffDraft: () => {},
             restoreDraft: () => {},
+            updateAwayDraft: (owner, update) => { awayDrafts.push({ sessionId: owner.sessionId, text: update('draft in A') }); },
             persistDraftImmediately: () => {},
             clearDraft: (_owner, taken) => {
                 if (composerText.get() === taken) composerText.set('');
@@ -304,8 +320,10 @@ const renderProbe = (props: ProbeProps) => act(() => {
 
 beforeEach(() => {
     dom = installHookTestDom();
+    Object.assign(window, { requestAnimationFrame: (run: () => void) => { runNextTask(run); return 0; }, cancelAnimationFrame: () => undefined });
     root = createRoot(dom.container);
     sentCalls.length = 0;
+    sendFailure = null;
     takenRows.clear();
     sendHandlers.preparationsRef.current.clear();
     queuedDrafts.length = 0;
@@ -385,6 +403,112 @@ for (const { name, text, presetText, afterWait, kept } of [
         }
     });
 }
+
+describe('sending while a saved comment is open for editing', () => {
+    const commentTarget = { directory: DIR, sessionKey: PARENT_ID };
+    const openEdit = (text: string) => {
+        useInlineCommentDraftStore.setState({ drafts: {} });
+        fileCommentStore.setState({ fields: {} });
+        const draftId = useInlineCommentDraftStore.getState().addDraft(commentTarget, {
+            source: 'file', fileLabel: '/repo/src/a.ts', startLine: 2, endLine: 2, code: 'x', language: '', text: 'old words',
+        });
+        const targetKey = getInlineCommentDraftKey(getRuntimeKey(), DIR, PARENT_ID);
+        if (!draftId || !targetKey) throw new Error('comment was not created');
+        const place = { runtimeKey: getRuntimeKey(), path: '/repo/src/a.ts', kind: 'line' as const };
+        const edit = { selection: { start: 2, end: 2 }, text, editing: { draftId, target: commentTarget, sessionId: commentTarget.sessionKey, savedText: 'old words' } };
+        fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: { [targetKey]: edit } } } });
+    };
+    const comments = () => useInlineCommentDraftStore.getState().getDrafts(commentTarget).map((draft) => draft.text);
+
+    test('the message carries the edited text', async () => {
+        openEdit('new words');
+        renderProbe({ text: 'look', sessionPhase: 'idle', commentTarget });
+        await act(async () => { await submission.handleSubmit(); });
+        expect(sentCalls).toHaveLength(1);
+        expect(sentCalls[0].context).toContain('new words');
+        expect(sentCalls[0].context).not.toContain('old words');
+        expect(comments()).toEqual([]);
+    });
+
+    test('a failed send gives the edited comment back', async () => {
+        openEdit('new words');
+        sendFailure = new Error('offline');
+        const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        try {
+            renderProbe({ text: 'look', sessionPhase: 'idle', commentTarget });
+            await act(async () => { await submission.handleSubmit(); });
+            expect(sentCalls).toHaveLength(1);
+            expect(comments()).toEqual(['new words']);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    test('an emptied edit stops the send and keeps the message, the comment and the open field', async () => {
+        openEdit('  ');
+        const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        try {
+            renderProbe({ text: 'look', sessionPhase: 'idle', commentTarget });
+            await act(async () => { await submission.handleSubmit(); });
+            expect(sentCalls).toEqual([]);
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(liveText.get()).toBe('look');
+            expect(comments()).toEqual(['old words']);
+            expect(Object.keys(fileCommentStore.getState().fields)).toHaveLength(1);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    const sendWhilePanelAnswers = async (whileWaiting: () => void, presetText?: string) => {
+        openEdit('new words');
+        let asked = 0;
+        const panel = deferred<null>();
+        setPanelCommentSaver(() => {
+            asked += 1;
+            return panel.promise;
+        });
+        awayDrafts.length = 0;
+        try {
+            renderProbe({ text: 'question in A', sessionPhase: 'idle', commentTarget });
+            const send = submission.handleSubmit(presetText === undefined ? undefined : { presetText });
+            await act(async () => { for (let tick = 0; tick < 20; tick += 1) await Promise.resolve(); });
+            expect(asked).toBe(1);
+            whileWaiting();
+            await act(async () => {
+                panel.resolve(null);
+                await send;
+            });
+            return asked;
+        } finally {
+            setPanelCommentSaver(null);
+        }
+    };
+    const openOtherChat = () => renderProbe({
+        text: 'unsent text in B', sessionPhase: 'idle', sessionId: OTHER_ID, commentTarget: { directory: DIR, sessionKey: OTHER_ID },
+    });
+
+    test('switching chats while the panel window answers sends nothing and keeps both drafts', async () => {
+        await sendWhilePanelAnswers(openOtherChat);
+        expect(sentCalls).toEqual([]);
+        expect(liveText.get()).toBe('unsent text in B');
+        expect(comments()).toEqual(['new words']);
+    });
+
+    test('a starter picked before the switch returns to the draft of its own chat', async () => {
+        await sendWhilePanelAnswers(openOtherChat, 'starter');
+        expect(sentCalls).toEqual([]);
+        expect(liveText.get()).toBe('unsent text in B');
+        expect(awayDrafts).toEqual([{ sessionId: PARENT_ID, text: 'draft in A\n\nstarter\n\n' }]);
+    });
+
+    test('text typed in the same chat while the panel window answers goes out, and the panel is asked once', async () => {
+        const asked = await sendWhilePanelAnswers(() => { liveText.set('question in A, longer'); });
+        expect(asked).toBe(1);
+        expect(sentCalls.map((call) => call.content)).toEqual(['question in A, longer']);
+        expect(sentCalls[0].context).toContain('new words');
+    });
+});
 
 test('an open page still waiting for its document keeps the message in the composer and reveals the page', async () => {
     const text = 'check https://share.test/p/rp_1';
@@ -667,6 +791,27 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
         await act(async () => { await send; });
         expect(sentCalls.map(({ content }) => content)).toEqual(['Use the starter\ncaption']);
         expect(liveText.get()).toBe('');
+    });
+
+    test('a ready reply reports back only when its message has left', async () => {
+        const delivery = deferred<void>();
+        deliveryGate = delivery.promise;
+        try {
+            renderProbe({ text: '', sessionPhase: 'idle' });
+            const settled: Promise<void>[] = [];
+            let isSettled = false;
+            await act(async () => { await submission.handleSubmit({ presetText: 'Ship it.', onDispatched: (sent) => settled.push(sent) }); });
+            void settled[0]?.then(() => { isSettled = true; });
+            await act(async () => { await Promise.resolve(); });
+            expect(sentCalls.map(({ content }) => content)).toEqual(['Ship it.']);
+            expect(settled).toHaveLength(1);
+            expect(isSettled).toBe(false);
+
+            await act(async () => { delivery.resolve(); await settled[0]; });
+            expect(isSettled).toBe(true);
+        } finally {
+            deliveryGate = null;
+        }
     });
 
     test('a different starter stays in the composer while the first one is sent', async () => {

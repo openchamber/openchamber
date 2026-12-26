@@ -630,7 +630,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
       {showBack && onBack && (
         <button
           onClick={onBack}
-          className="inline-flex h-7 w-7 items-center justify-center text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-7 w-7 items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
           aria-label={t('vscodeLayout.actions.backToSessionsAria')}
         >
           <Icon name="arrow-left" className="h-5 w-5" />
@@ -641,7 +641,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
           type="button"
           onClick={onToggleSessionsSidebar}
           className={cn(
-            '-ms-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            '-ms-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors',
             sessionsSidebarOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
           )}
           aria-label={t(sessionsSidebarOpen ? 'vscodeLayout.actions.hideSessionsAria' : 'vscodeLayout.actions.showSessionsAria')}
@@ -693,7 +693,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
             <button
               type="button"
               aria-label={t('sessions.switcher.openAria')}
-              className="inline-flex min-w-0 max-w-full items-center rounded-md px-1 py-0.5 -my-0.5 text-start transition-colors hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:bg-interactive-hover/60"
+              className="inline-flex min-w-0 max-w-full items-center rounded-md px-1 py-0.5 -my-0.5 text-start text-[var(--oc-text-intermediate)] transition-colors hover:text-foreground focus-visible:text-foreground"
             >
               <span dir="auto" className="oc-ui-start-align text-sm font-medium truncate" title={title}>{title}</span>
             </button>
@@ -708,7 +708,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
               }}
             >
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="xs" className="w-6 shrink-0 px-0 text-muted-foreground hover:bg-transparent hover:text-foreground" aria-label={t('header.sessionActions.openAria')}>
+                <Button variant="ghost" size="xs" className="w-6 shrink-0 px-0 text-muted-foreground hover:text-foreground" aria-label={t('header.sessionActions.openAria')}>
                   <Icon name="more" className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
@@ -730,8 +730,8 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
           type="button"
           onClick={toggleArchivedSessions}
           className={cn(
-            'inline-flex h-8 w-8 items-center justify-center p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            showArchivedSessions ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+            'inline-flex h-8 w-8 items-center justify-center p-2 transition-colors',
+            showArchivedSessions ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
           )}
           aria-label={t('sessions.sidebar.header.displayMode.showArchived')}
           aria-pressed={showArchivedSessions}
@@ -744,7 +744,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
       {onNewSession && (
         <button
           onClick={onNewSession}
-          className="inline-flex h-9 w-9 items-center justify-center p-2 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-9 w-9 items-center justify-center p-2 text-muted-foreground hover:text-foreground transition-colors"
           aria-label={t('vscodeLayout.actions.newSessionAria')}
         >
           <Icon name="add" className="h-5 w-5" />
@@ -756,10 +756,10 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
           data-work-status-toggle="true"
           onClick={workStatus.toggle}
           className={cn(
-            'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors',
             workStatus.active
               ? 'oc-selected text-interactive-selection-foreground'
-              : 'text-muted-foreground hover:bg-interactive-hover/60 hover:text-foreground',
+              : 'text-muted-foreground hover:text-foreground',
           )}
           aria-label={t('header.workStatusPanel.toggleAria')}
           aria-pressed={workStatus.active}
@@ -771,7 +771,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
       {onSettings && (
         <button
           onClick={onSettings}
-          className="inline-flex h-9 w-9 items-center justify-center p-2 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-9 w-9 items-center justify-center p-2 text-muted-foreground hover:text-foreground transition-colors"
           aria-label={t('vscodeLayout.actions.settingsAria')}
         >
           <Icon name="settings-3" className="h-5 w-5" />
@@ -785,8 +785,6 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
           cost={(sessionTotalCost ?? 0) > 0 ? sessionTotalCost : null}
           className="h-9 shrink-0 ps-1 pe-1 typography-ui-label"
           valueClassName="font-semibold leading-none"
-          hideIcon
-          showPercentIcon
           percentIconClassName="h-4.5 w-4.5"
         />
       )}

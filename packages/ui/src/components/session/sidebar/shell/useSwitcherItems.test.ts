@@ -57,7 +57,7 @@ describe('session switcher initial selection', () => {
   test('finds all local ancestors for a current child session', () => {
     const items: SwitcherItem[] = [{
       node: { session: session('root'), worktree: null, children: [{ session: session('parent', { parentID: 'root' }), worktree: null, children: [{ session: session('child', { parentID: 'parent' }), worktree: null, children: [] }] }] },
-      projectId: 'project-a', groupDirectory: null, secondaryMeta: null,
+      projectId: 'project-a', secondaryMeta: null,
     }];
 
     expect(findSwitcherItemAncestorIds(items, 'child')).toEqual(['root', 'parent']);
@@ -170,7 +170,7 @@ describe('switcher trees', () => {
     expect(selectBlockingBadgeSessionScopes(node, false, '/project-a')).toEqual([
       { directory: '/project-a', sessionIDs: ['root', 'agent', 'child'] },
     ]);
-    const items: SwitcherItem[] = [{ node, projectId: null, groupDirectory: '/project-a', secondaryMeta: null }];
+    const items: SwitcherItem[] = [{ node, projectId: null, secondaryMeta: null }];
     expect(findSwitcherItemAncestorIds(items, 'child')).toEqual(['root']);
     expect(findSwitcherItemAncestorIds(items, 'agent')).toBeNull();
   });

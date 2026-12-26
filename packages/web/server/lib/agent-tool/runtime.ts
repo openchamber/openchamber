@@ -29,7 +29,7 @@ import {
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
 import { toolNamespaces, cardTool } from './card-tools.js';
 import { multiActionSchema, singleActionSchema, type ActionDefinition } from './action-schema.js';
-import { FETCH_WHEN_SERVER_ANSWERS, INTERIM_NOTE_ENTRY, MODEL_REQUEST_HOOKS, SQUAD_CLAIM, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
+import { FETCH_WHEN_SERVER_ANSWERS, INTERIM_NOTE_ENTRY, MODEL_REQUEST_HOOKS, SQUAD_CLAIM, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, SUBAGENT_CONTEXT_HOOK, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
 import { workerReport } from '../pools/contracts.js';
 import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
 import {
@@ -131,7 +131,6 @@ export interface ResultFields {
   data?: Awaited<ReturnType<NonNullable<AgentToolDependencies['executeAction']>>>
     | { partial: true; partialAction: unknown; sessionId: unknown; directory: unknown };
   error?: { message: string; kind: 'usage' | 'runtime'; code?: string };
-  exitCode?: number;
 }
 
 const PLUGIN_ID = 'openchamber-agent-tool';
@@ -275,7 +274,7 @@ const RENDER_PAGE_HTML_DESCRIPTION = [
 const RENDER_PAGE_AWAIT_DESCRIPTION = [
   "Wait for the user to choose, fill in fields, or both, on the page. With ui, the form adds its own Send button; add a Button only when the choice is between actions, and any Button sends the whole form. With html, give it one button whose click calls openchamber.submit(data, summary): data is the JSON your next step needs, summary the choice in a few words of the user's language, shown under the page. submit works only from a click on a waiting page and returns a promise; disable the button once it resolves. The chat adds a note field under an html page, so the page needs no note field of its own: the user's note comes as the last line of summary and as data.note when data is an object or null, and the user can answer with the note alone, which returns data { note }.",
   "The call returns summary and data, or answered: false when the user declined or wrote in the chat instead; the note says which and what to do. In an ownWork session, awaitAnswer and answerLater are refused. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message.",
-  "Reloaded, the page gets openchamber.answer set to its data, to show the choice. Base classes: .oc-options (a grid), .oc-option on a <button> (aria-pressed=\"true\" when chosen), .oc-button (the send button; data-variant=\"outline\" for a secondary action, \"destructive\" for a dangerous one).",
+  "Reloaded, the page gets openchamber.answer set to its data, to show the choice. Base classes: .oc-options (a grid), .oc-option on a <button> (aria-pressed=\"true\" when chosen), .oc-button (the send button; data-variant=\"outline\" for a secondary action, \"destructive\" (red text) for one that opens or offers a dangerous step, \"destructive-confirm\" (solid red) only for the final step that cannot be undone).",
 ].join(' ');
 
 const RENDER_PAGE_LATER_DESCRIPTION = [
@@ -384,9 +383,7 @@ const nonBooleanParameterError = (input: AgentToolInput) => {
   return field ? `${field} must be a boolean` : null;
 };
 
-const isInteger = (value: ResultFields['exitCode']): value is number => Number.isInteger(value);
-
-const createResult = ({ ok, action, data, error, exitCode }: ResultFields) => {
+const createResult = ({ ok, action, data, error }: ResultFields) => {
   const result: ResultFields & { schemaVersion: number } = {
     schemaVersion: TOOL_SCHEMA_VERSION,
     ok,
@@ -394,7 +391,6 @@ const createResult = ({ ok, action, data, error, exitCode }: ResultFields) => {
   };
   if (data !== undefined) result.data = data;
   if (error) result.error = error;
-  if (isInteger(exitCode)) result.exitCode = exitCode;
   return result;
 };
 
@@ -661,7 +657,7 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
     }` : ''}${includeKnowledge ? `
-    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? POOL_CALL_NAMES_HOOK + REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? POOL_CALL_NAMES_HOOK + REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}${SUBAGENT_CONTEXT_HOOK}
   },
 }
 `;

@@ -28,6 +28,7 @@ import { selectSessionCostSettings, useSessionCostSettingsStore } from '@/stores
 import {
   WorkStatusCallout,
   WorkStatusMeter,
+  WorkStatusMeterLabel,
   WorkStatusNote,
   WorkStatusPill,
   WorkStatusRow,
@@ -284,12 +285,10 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
             onClick={directory && !mobile && !isVSCode ? openContext : undefined}
             ariaLabel={t('chat.workStatus.action.openContext')}
             label={touch ? t('chat.workStatus.context.label') : (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0">{t('chat.workStatus.context.label')}</span>
-                <WorkStatusMeter inline percent={usagePercent ?? 0} color={meterColor} />
-              </span>
+              <WorkStatusMeterLabel label={t('chat.workStatus.context.label')} percent={usagePercent ?? 0} color={meterColor} />
             )}
             value={contextValue}
+            wrapValue
           />
           {touch ? <WorkStatusMeter percent={usagePercent ?? 0} color={meterColor} /> : null}
           {contextUsage.state === 'compacted' ? (

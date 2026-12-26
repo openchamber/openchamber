@@ -17,7 +17,7 @@
     "build": "tsc -p tsconfig.build.json",
     "type-check": "bun check",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src test",
-    "test": "node ../../scripts/run-isolated-tests.mjs src test",
+    "test": "node ../../scripts/run-isolated-tests.mjs src test --",
     "vectors:generate": "bun test/generate-vectors.ts",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },

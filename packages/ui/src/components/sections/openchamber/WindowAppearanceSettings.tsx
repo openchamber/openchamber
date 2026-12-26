@@ -81,7 +81,7 @@ export function WindowAppearanceSettings({ children }: { children: ReactNode }) 
         footer={afterRestart ? (
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className={SETTINGS_HELPER_CLASS}>{t('settings.desktopApp.restartPending')}</span>
-            <Button type="button" size="xs" className="!font-normal" onClick={() => void restartDesktopApp()}>
+            <Button type="button" size="sm" onClick={() => void restartDesktopApp()}>
               {t('settings.desktopApp.restartNow')}
             </Button>
           </div>

@@ -10,7 +10,7 @@ const REGISTERS_ROUTES = /\b\w+\.(?:get|post|put|patch|delete|all|use)\s*(?:<[^(
 const API_LITERAL = /["'`](\/api(?:\/[^"'`\s?#$]*)?)/g
 
 /** Whether a server file answers requests itself: it registers routes or handles WebSocket upgrades. */
-export const servesRequests = (source) => REGISTERS_ROUTES.test(source)
+const servesRequests = (source) => REGISTERS_ROUTES.test(source)
 
 /** The `/api` paths a file names; a `:name` or `*` segment stands for any one. */
 export const apiPathsIn = (source) => [...new Set([...source.matchAll(API_LITERAL)].map((match) => match[1].replace(/\/+$/, "")).filter((pattern) => pattern.length > "/api".length))]

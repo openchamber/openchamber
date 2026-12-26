@@ -35,6 +35,7 @@ describe('quota boundary conversions', () => {
     expect(toTimestamp(1_700_000_000_000)).toBe(1_700_000_000_000);
     expect(toTimestamp('2026-01-01T00:00:00Z')).toBe(Date.parse('2026-01-01T00:00:00Z'));
     expect(normalizeTimestamp('2026-01-01T00:00:00Z')).toBeNull();
+    expect(toTimestamp('1788220800000')).toBe(1_788_220_800_000);
     expect(toTimestamp(NaN)).toBeNull();
     expect(normalizeTimestamp(NaN)).toBeNaN();
     expect(toTimestamp(Infinity)).toBe(Infinity);

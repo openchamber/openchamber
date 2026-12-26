@@ -39,8 +39,6 @@ const requireCurrentRuntime = (runtimeKey: () => string, capturedRuntime: string
   if (runtimeKey() !== capturedRuntime) fail('stale-runtime');
 };
 
-const announcePush = (directory: string, capturedRuntime: string) => notifyGitPush(directory, capturedRuntime);
-
 export const runBoundRemoteBranchDelete = async ({
   beforePlan,
   branch,
@@ -137,7 +135,7 @@ export const runBoundReviewPush = async ({
   const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation);
   requireCurrentRuntime(runtimeKey, capturedRuntime);
   const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation);
-  announcePush(directory, capturedRuntime);
+  notifyGitPush(directory, capturedRuntime);
   return completion;
 };
 
@@ -524,8 +522,7 @@ export const runPreparedGitPublish = async ({
   assertCurrent?.();
   const completion = await executePlan(git, plan, runtimeKey, selection.runtime, onOperation, isCurrentVisit);
   if (completion.target.operation !== selection.action) throw new BoundGitNetworkOperationError('invalid-terminal-state');
-  if (selection.action === 'sync') interpretGitNetworkTerminalOperation(completion, 'sync');
-  if (isCurrentVisit?.() !== false) announcePush(selection.directory, selection.runtime);
+  if (isCurrentVisit?.() !== false) notifyGitPush(selection.directory, selection.runtime);
   return completion;
 };
 
@@ -592,7 +589,7 @@ export const runBoundGitNetworkOperation = async ({
 
   const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
   interpretGitNetworkTerminalOperation(completion, action);
-  if (action === 'sync') announcePush(directory, capturedRuntime);
+  if (action === 'sync') notifyGitPush(directory, capturedRuntime);
   return completion;
 };
 
@@ -667,7 +664,7 @@ export const runContributorPush = async ({
   }, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
   assertCurrent();
   const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
-  if (isCurrentVisit?.() !== false) announcePush(directory, capturedRuntime);
+  if (isCurrentVisit?.() !== false) notifyGitPush(directory, capturedRuntime);
   return completion;
 };
 
@@ -766,7 +763,7 @@ export const runContributorAwarePush = async ({
     const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
     assertCurrent();
     await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
-    if (isCurrentVisit?.() !== false) announcePush(directory, capturedRuntime);
+    if (isCurrentVisit?.() !== false) notifyGitPush(directory, capturedRuntime);
     return;
   }
   await runContributorPush({

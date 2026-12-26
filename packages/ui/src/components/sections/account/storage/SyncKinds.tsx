@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { SettingsCheckboxRow, SettingsGroupTitle } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { NamespaceSyncState, SyncStatus } from '@/lib/account/storage';
 import { KIND_LABEL_KEYS, SYNC_KIND_GROUPS } from '@/lib/account/syncKinds';
@@ -30,7 +31,7 @@ export type SyncKindActions = {
   onToggle: (namespace: string, enabled: boolean) => void;
   onConfirmDeletes: (namespace: string, token: string) => void;
   onRetire: (namespace: string, retired: boolean) => void;
-  onResolve: (namespace: string, key: string, title: string) => void;
+  onResolve: (key: string, title: string) => void;
 };
 
 const KindMenu: React.FC<{ label: string; disabled: boolean; onRemove: () => void }> = ({ label, disabled, onRemove }) => {
@@ -39,9 +40,9 @@ const KindMenu: React.FC<{ label: string; disabled: boolean; onRemove: () => voi
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          size="xs"
+          size="icon"
           variant="ghost"
-          className="h-5 w-5 px-0"
+          className="size-5"
           disabled={disabled}
           aria-label={t('settings.account.storage.kind.more', { kind: label })}
           onClick={(event) => event.stopPropagation()}
@@ -51,7 +52,7 @@ const KindMenu: React.FC<{ label: string; disabled: boolean; onRemove: () => voi
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-fit">
-        <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={(event) => { event.stopPropagation(); onRemove(); }}>
+        <DropdownMenuItem variant="destructive" onClick={(event) => { event.stopPropagation(); onRemove(); }}>
           {t('settings.account.storage.kind.remove')}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -87,17 +88,17 @@ export const SyncKinds: React.FC<{ sync: SyncStatus; busy: boolean; actions: Syn
               const footer = retired || conflicts.length > 0 || (enabled && state?.pendingDeletes) || hasLists ? (
                 <div className="space-y-1">
                   {retired ? (
-                    <Button size="xs" variant="outline" disabled={busy} onClick={() => actions.onRetire(kind, false)}>{t('settings.account.storage.kind.bringBack')}</Button>
+                    <BusyButton size="sm" variant="outline" busy={busy} onClick={() => actions.onRetire(kind, false)}>{t('settings.account.storage.kind.bringBack')}</BusyButton>
                   ) : null}
                   {enabled && state?.pendingDeletes ? (
-                    <Button size="xs" variant="outline" disabled={busy} onClick={() => state.pendingDeletes && actions.onConfirmDeletes(kind, state.pendingDeletes.token)}>
+                    <BusyButton size="sm" variant="outline" busy={busy} onClick={() => state.pendingDeletes && actions.onConfirmDeletes(kind, state.pendingDeletes.token)}>
                       {t('settings.account.storage.kindState.confirmDeletes', { count: state.pendingDeletes.keys.length })}
-                    </Button>
+                    </BusyButton>
                   ) : null}
                   {conflicts.map((conflict) => (
                     <div key={conflict.key} className="flex min-w-0 items-center gap-2">
                       <span className="min-w-0 truncate typography-meta text-foreground" title={conflict.title}>{conflict.title}</span>
-                      <Button size="xs" variant="outline" disabled={busy} onClick={() => actions.onResolve(kind, conflict.key, conflict.title)}>
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => actions.onResolve(conflict.key, conflict.title)}>
                         {t('settings.account.storage.conflict.open')}
                       </Button>
                     </div>

@@ -7,6 +7,14 @@ describe('pairing response', () => {
       .toEqual({ kind: 'success', token: 'test-token' });
   });
 
+  test('takes the token only from the server the link names, when both name one', async () => {
+    const answer = (serverId?: string) => Response.json({ clientToken: 'test-token', serverId });
+    expect(await readPairingResponse(answer('box'), 'box')).toEqual({ kind: 'success', token: 'test-token', serverId: 'box' });
+    expect(await readPairingResponse(answer('other'), 'box')).toEqual({ kind: 'server-mismatch' });
+    expect(await readPairingResponse(answer('other'))).toEqual({ kind: 'success', token: 'test-token', serverId: 'other' });
+    expect(await readPairingResponse(answer(), 'box')).toEqual({ kind: 'success', token: 'test-token' });
+  });
+
   test('recognizes the server rejection for expired, used, or invalid links', async () => {
     expect(await readPairingResponse(Response.json({ error: 'Invalid or expired pairing session' }, { status: 400 })))
       .toEqual({ kind: 'rejected' });

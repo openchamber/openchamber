@@ -478,7 +478,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                                 title={t('chat.imageViewer.tooLarge')}
                                 actions={download ? (
                                     <Button type="button" variant="outline" size="sm" onClick={download}>
-                                        <Icon name="download" className="me-2 size-4" />
+                                        <Icon name="download" className="size-4" />
                                         {t('chat.image.download')}
                                     </Button>
                                 ) : undefined}
@@ -491,7 +491,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                                 title={t('common.image.loadFailed')}
                                 actions={(
                                     <Button type="button" variant="outline" size="sm" onClick={retry}>
-                                        <Icon name="refresh" className="me-2 size-4" />
+                                        <Icon name="refresh" className="size-4" />
                                         {t('common.image.retry')}
                                     </Button>
                                 )}

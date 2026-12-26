@@ -2,7 +2,6 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "types": [
-      "@types/dom-speech-recognition",
       "node"
     ],
     "tsBuildInfoFile": "./.tsbuild/test.tsbuildinfo"

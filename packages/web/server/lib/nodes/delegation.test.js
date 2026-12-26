@@ -14,6 +14,7 @@ import { autoCandidates } from './auto.js';
 import { createDelegation, parseWorkTarget } from './delegation.js';
 import { createDelegations } from './delegations.js';
 import { createMachineWork } from './machine-work.js';
+import { createNodeSessions, upstreamKeyOfNode } from './sessions.js';
 import { createMachineAgentPort } from './workflow-agents.js';
 import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
 import { createAgentToolRuntime } from '../agent-tool/runtime.js';
@@ -301,7 +302,7 @@ describe('turning a scheduled task on from the hub', () => {
   });
 });
 
-const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf, now } = {}) => {
+const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf, now, holderOf = () => null, isHubSession = async () => false } = {}) => {
   const delegations = createDelegations({ directory: await makeDirectory(), now });
   const host = {
     known: async () => nodes,
@@ -320,13 +321,14 @@ const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, node
     isBlocked,
     acceptStatus: () => true,
   };
-  const delegation = createDelegation({ host, delegations, readIdentity: async () => IDENTITY });
+  const delegation = createDelegation({ host, delegations, readIdentity: async () => IDENTITY, holderOf, isHubSession, drain: () => undefined });
   const reread = vi.fn();
   const work = createMachineWork({
     host,
     delegation,
     delegations,
     holderOf: () => null,
+    isHubSession,
     autoSources: { askStatus: async () => null, local: async () => local, agentsOf },
     reserveLocalSlot: createNodeStatusReader({
       readServerId: async () => 'hub', readName: () => 'laptop', version: '1', platform: 'darwin', readSlotSetting: async () => local.total,
@@ -340,6 +342,53 @@ const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, node
   const here = vi.fn(async (input) => ({ sessionId: 'ses_local', directory: '/Users/me/app', input }));
   return { work, delegations, context, here, reread, machines };
 };
+
+describe('the session id a machine answers a start with', () => {
+  const start = (hub) => hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+  const earlier = (nodeId) => ({ sessionId: 'ses_island1', nodeId, parentSessionId: 'ses_other', recipient: { kind: 'session', sessionId: 'ses_other' } });
+
+  it.each([
+    ['a session of this hub', { isHubSession: async (id) => id === 'ses_island1' }],
+    ['a session another machine holds', { holderOf: (id) => (id === 'ses_island1' ? DESK.id : null) }],
+    ['a session recorded for another machine', {}, DESK.id],
+    ['a session recorded for an earlier start on the same machine', {}, ISLAND.id],
+    ['a session whose record is closed', {}, ISLAND.id, true],
+  ])('is refused when it is %s, and nothing is recorded', async (_, options, recordedOn, closed) => {
+    const hub = await createHub(options);
+    if (recordedOn) await hub.delegations.add(earlier(recordedOn));
+    if (closed) await hub.delegations.close(recordedOn, 'ses_island1');
+
+    await expect(start(hub)).rejects.toMatchObject({
+      statusCode: 502, partial: true, partialAction: 'session-created', sessionId: 'ses_island1', directory: `/nodes/${ISLAND.id}/srv/app`,
+      message: 'island answered the new session with the id of a session this hub already knows, so the hub recorded nothing for it; work may be running on island',
+    });
+
+    expect(hub.delegations.ownedBy('ses_parent')).toEqual([]);
+    expect(hub.delegations.nodeOf('ses_island1')).toBe(recordedOn ?? null);
+  });
+
+  it('asks the machine to start nothing when the registry cannot be read', async () => {
+    const hub = await createHub();
+    hub.delegations.load = async () => { throw new Error('the registry cannot be read'); };
+
+    await expect(start(hub)).rejects.toThrow('the registry cannot be read');
+
+    expect(hub.machines[ISLAND.id].controlCalls).toEqual([]);
+  });
+
+  it('is accepted when the machine\'s own event put the new id into the session index first', async () => {
+    const sessions = createNodeSessions({ host: { known: async () => [ISLAND] }, readHubProjects: async () => [], hubHolds: async () => false });
+    sessions.index.observeHostId('ses_mine');
+    sessions.index.acceptEvent(upstreamKeyOfNode(ISLAND.id), { type: 'session.created', data: { sessionID: 'ses_island1', location: { directory: '/srv/app' } } });
+    expect(sessions.holderOf('ses_island1')).toBe(ISLAND.id);
+    expect(sessions.holderOf('ses_mine')).toBeNull();
+    const hub = await createHub({ holderOf: sessions.holderOf });
+
+    await expect(start(hub)).resolves.toMatchObject({ sessionId: 'ses_island1' });
+
+    expect(hub.delegations.find(ISLAND.id, 'ses_island1')).toMatchObject({ parentSessionId: 'ses_parent' });
+  });
+});
 
 describe('the target of session.create', () => {
   it('reads local, node and auto, and refuses an unknown kind as a usage error', () => {
@@ -817,7 +866,7 @@ describe('nesting a machine session under its hub parent', () => {
   });
 
   it('never trusts a parent the machine names itself', () => {
-    const claimed = { id: 'ses_other', metadata: { openchamber: { kind: 'operator-child', remoteOwner: { ...remoteOwner, sessionId: 'ses_victim' } } } };
+    const claimed = { id: 'ses_other', metadata: { openchamber: { kind: 'operator-child', remoteOwner: { ...remoteOwner, sessionId: 'ses_another' } } } };
     expect(projectDelegatedParent(claimed, parentOf)).toBe(claimed);
     const takenOver = { id: 'ses_island1', metadata: { openchamber: { workState: 'open' } } };
     expect(projectDelegatedParent(takenOver, parentOf)).toBe(takenOver);

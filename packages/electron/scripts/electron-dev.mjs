@@ -10,6 +10,7 @@ import { configureDevDataDir } from '../dev-data-dir.mjs';
 import { createShellEnvironmentLoader } from '../shell-environment.mjs';
 import { injectedEnvKeys } from '@openchamber/web/server/lib/injected-env.js';
 import { isBundledOpenCodeServerCurrent } from '../../../scripts/lib/bundled-opencode-server.mjs';
+import { waitForExit } from '../../../scripts/lib/wait-for-exit.mjs';
 import { waitForHmrApi } from './hmr-readiness.mjs';
 import { buildMacOSProcessProbe } from './opencode-server-staging.mjs';
 import buildMacVibrancy from './build-mac-vibrancy.cjs';
@@ -102,27 +103,6 @@ function runProcess(command, args, options = {}) {
       }
       reject(new Error(`${command} ${args.join(' ')} exited with code ${code ?? 'null'} signal ${signal ?? 'none'}`));
     });
-  });
-}
-
-function waitForExit(child, timeoutMs) {
-  return new Promise((resolve) => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
-    }
-
-    const onExit = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-
-    const timer = setTimeout(() => {
-      child.off('exit', onExit);
-      resolve();
-    }, timeoutMs);
-
-    child.once('exit', onExit);
   });
 }
 

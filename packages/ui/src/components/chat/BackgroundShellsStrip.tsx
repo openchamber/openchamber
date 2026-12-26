@@ -1,7 +1,7 @@
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatSessionActivityDuration } from '@/components/session/sessionActivityDurationFormat';
@@ -67,7 +67,7 @@ const ShellElapsed: React.FC<{ startedAt: number }> = ({ startedAt }) => {
   );
 };
 
-const STOP_BUTTON_CLASS = 'typography-meta shrink-0 text-status-error/80 hover:bg-transparent hover:text-status-error';
+const STOP_BUTTON_CLASS = 'typography-meta shrink-0';
 
 const useStopShells = (rootSessionId: string, rootDirectory: string | undefined) => {
   const { t } = useI18n();
@@ -138,7 +138,7 @@ const ShellRow: React.FC<{
               aria-expanded={expanded}
               aria-controls={expanded ? outputId : undefined}
               className={cn(
-                'typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0',
+                'typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case has-[>svg]:px-0',
                 wrapsTitle && 'h-auto min-h-8 whitespace-normal',
               )}
             >
@@ -180,15 +180,16 @@ const ShellRow: React.FC<{
             <span className="inline-flex shrink-0">
               <Button
                 type="button"
-                variant="ghost"
+                variant="destructive"
                 size="sm"
                 disabled={stopping || stoppingFromRow}
+                aria-busy={stopping || stoppingFromRow}
                 onClick={() => onStop(shell)}
                 onMouseDown={(event) => event.preventDefault()}
                 aria-label={t('chat.backgroundShells.stopAria', { command: shell.command })}
                 className={STOP_BUTTON_CLASS}
               >
-                {t('chat.backgroundShells.stop')}
+                <ButtonFeedback state={stopping || stoppingFromRow ? 'pending' : null}>{t('chat.backgroundShells.stop')}</ButtonFeedback>
               </Button>
             </span>
           </TooltipTrigger>
@@ -255,9 +256,9 @@ const MediaRow: React.FC<{ job: RunningMediaJob; fromSubagent: boolean; director
       ) : null}
       <ShellElapsed startedAt={job.startedAt} />
       {video && (
-        <Button type="button" variant="ghost" size="sm" className={STOP_BUTTON_CLASS} disabled={stopping}
+        <Button type="button" variant="destructive" size="sm" className={STOP_BUTTON_CLASS} disabled={stopping} aria-busy={stopping}
           aria-label={t('chat.backgroundShells.stopAria', { command: imageName(job.path) })} onClick={() => void stop()}>
-          {t('chat.backgroundShells.stop')}
+          <ButtonFeedback state={stopping ? 'pending' : null}>{t('chat.backgroundShells.stop')}</ButtonFeedback>
         </Button>
       )}
     </div>
@@ -283,6 +284,7 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
   }, []);
   const foregroundStoppingIds = useForegroundShellStoppingIds();
 
+  const stoppingAll = shells.length > 0 && shells.every((shell) => stoppingIds.has(shell.id) || foregroundStoppingIds.has(shell.id));
   const count = shells.length + images.length;
   if (!sessionId || count === 0) return null;
 
@@ -328,7 +330,7 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
               onMouseDown={(event) => event.preventDefault()}
               aria-expanded={expanded}
               aria-controls={expanded ? listId : undefined}
-              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case has-[>svg]:px-0"
             >
               <Icon name={shells.length ? 'terminal-box' : images.some((job) => job.kind === 'video') ? 'file-video' : 'image'} className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-start">
@@ -347,14 +349,15 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
               <span className="inline-flex shrink-0">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="destructive"
                   size="sm"
-                  disabled={shells.every((shell) => stoppingIds.has(shell.id) || foregroundStoppingIds.has(shell.id))}
+                  disabled={stoppingAll}
+                  aria-busy={stoppingAll}
                   onClick={() => stop(shells)}
                   onMouseDown={(event) => event.preventDefault()}
                   className={STOP_BUTTON_CLASS}
                 >
-                  {t('chat.backgroundShells.stopAll')}
+                  <ButtonFeedback state={stoppingAll ? 'pending' : null}>{t('chat.backgroundShells.stopAll')}</ButtonFeedback>
                 </Button>
               </span>
             </TooltipTrigger>

@@ -245,46 +245,27 @@ export function getWebviewHtml(options: WebviewHtmlOptions): string {
 
       if (locale === 'fr') {
         return {
-          startingApi: 'Démarrage de l’API OpenCode…',
-          initializing: 'Initialisation…',
-          connecting: 'Connexion…',
-          connected: 'Connecté !',
           connectionError: 'Erreur de connexion',
-          reconnecting: 'Reconnexion…',
           cliNotFound: 'L’interface en ligne de commande OpenCode est introuvable. Veuillez l’installer d’abord.',
         };
       }
       if (locale === 'tr') {
         return {
-          startingApi: 'OpenCode API başlatılıyor…',
-          initializing: 'Başlatılıyor…',
-          connecting: 'Bağlanıyor…',
-          connected: 'Bağlandı!',
           connectionError: 'Bağlantı hatası',
-          reconnecting: 'Yeniden bağlanıyor…',
           cliNotFound: 'OpenCode CLI bulunamadı. Lütfen önce kurun.',
         };
       }
       return {
-        startingApi: 'Starting OpenCode API…',
-        initializing: 'Initializing…',
-        connecting: 'Connecting…',
-        connected: 'Connected!',
         connectionError: 'Connection error',
-        reconnecting: 'Reconnecting…',
         cliNotFound: 'OpenCode CLI not found. Please install it first.',
       };
     }
 
     (function applyBootstrapLocale() {
-      var statusEl = document.getElementById('loading-status');
       var cliMissingEl = document.getElementById('cli-missing-text');
       var messages = getBootstrapMessages();
       if (cliMissingEl) {
         cliMissingEl.textContent = messages.cliNotFound;
-      }
-      if (statusEl) {
-        statusEl.textContent = '';
       }
     })();
 

@@ -241,21 +241,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
     return results;
   };
 
-  const fetchWindowsAppIcons = async (apps) => {
-    const results = [];
-    for (const name of Array.isArray(apps) ? apps : []) {
-      const appName = String(name || '').trim();
-      if (!appName) continue;
-      const dataUrl = await resolveWindowsAppIcon(appName);
-      if (dataUrl) results.push({ app: appName, data_url: dataUrl });
-    }
-    return results;
-  };
-
   const buildWindowsOpenProjectSpecs = async ({ projectPath, appId, appName }) => {
-    if (appId === 'finder') {
-      return [{ program: 'explorer.exe', args: [projectPath] }];
-    }
     if (appId === 'terminal') {
       const specs = [];
       const terminal = await findWindowsExecutable('terminal');
@@ -264,7 +250,8 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
       }
       const shell = await runWhere('pwsh.exe') || await runWhere('powershell.exe');
       if (shell) {
-        specs.push({ program: shell, args: ['-NoExit', '-Command', `Set-Location -LiteralPath ${JSON.stringify(projectPath)}`], shellStart: true });
+        // PowerShell expands `$` in a double-quoted path, and takes curly quotes for the end of a single-quoted one.
+        specs.push({ program: shell, args: ['-NoExit', '-Command', `Set-Location -LiteralPath '${projectPath.replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`], shellStart: true });
       }
       const commandPrompt = env.ComSpec || await runWhere('cmd.exe');
       if (commandPrompt) {
@@ -305,7 +292,6 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
   return {
     runWhere,
     buildWindowsInstalledApps,
-    fetchWindowsAppIcons,
     buildWindowsOpenProjectSpecs,
     buildWindowsOpenFileSpecs,
   };

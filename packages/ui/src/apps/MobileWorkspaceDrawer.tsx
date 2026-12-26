@@ -14,6 +14,7 @@ import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
 import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { Banner } from '@/components/ui/banner';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { PauseClock } from '@/components/ui/pause-clock';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
@@ -294,9 +295,7 @@ export const MobileWorkspaceDrawer: React.FC<{
       </div>
       <div role="status" className="shrink-0">
         {guestCatalogUnavailable ? (
-          <p className="mx-3 mb-2 rounded-lg bg-[var(--status-error-background)] px-3 py-2 typography-meta text-[var(--status-error-text)]">
-            {t('settings.extensions.toast.loadFailed')}
-          </p>
+          <Banner tone="error" className="mx-3 mb-2">{t('settings.extensions.toast.loadFailed')}</Banner>
         ) : null}
       </div>
       <div className="oc-below-window-top min-h-0 flex-1 overflow-hidden">

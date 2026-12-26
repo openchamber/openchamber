@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isString } from '../shared/guards.js';
+import { isRecord } from '../shared/object-guards.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import { createPageAnswers } from './render-page.js';
 import { createSecretRuns } from './secret-run.js';
@@ -57,7 +58,6 @@ interface SecretRequestsOptions {
   hasUnreadChat?: (sessionId: string) => Promise<boolean>;
   leases?: Parameters<typeof createSecretRuns>[0]['leases'];
   saved?: Parameters<typeof createSecretRuns>[0]['saved'];
-  runCommand?: Parameters<typeof createSecretRuns>[0]['run'];
 }
 
 export const SECRET_REQUEST_MAX_LABEL_LENGTH = 120;
@@ -77,6 +77,11 @@ const LISTED_NOTE = "Names only, never values: project holds the ones saved for 
 const NOTHING_SAVED_HERE_NOTE = "This session runs in an isolated space, which keeps no saved secrets, so secret.run asks the user for every value.";
 
 const NOT_WAITING_MESSAGE = 'This request is no longer waiting for a secret';
+
+export const INSECURE_SECRET_ANSWER_ERROR = 'This window reaches OpenChamber over plain HTTP from another computer, so the secret was not sent. Open OpenChamber over HTTPS, through the relay, or on the computer it runs on.';
+
+export const carriesSecretValue = (input: SecretAnswerInput) =>
+  input.value !== undefined || (input.values !== undefined && !(isRecord(input.values) && Object.keys(input.values).length === 0));
 
 const isText = (value: unknown): value is string => isString(value);
 const readText = (value: SecretAnswerInput[keyof SecretAnswerInput]) => (isText(value) ? value.trim() : '');
@@ -132,9 +137,9 @@ export const createSavedSecrets = ({ store, projectIdFor }: SavedSecretsOptions)
   },
 });
 
-export const createSecretRequests = ({ isEnabled, files, onWaitChange, hasUnreadChat = async () => false, leases, saved, runCommand }: SecretRequestsOptions) => {
+export const createSecretRequests = ({ isEnabled, files, onWaitChange, hasUnreadChat = async () => false, leases, saved }: SecretRequestsOptions) => {
   const waits = createPageAnswers({ onWaitChange });
-  const runs = createSecretRuns({ waits, hasUnreadChat, leases, saved, run: runCommand });
+  const runs = createSecretRuns({ waits, hasUnreadChat, leases, saved });
 
   const assertEnabled = async () => {
     if (!await isEnabled()) {

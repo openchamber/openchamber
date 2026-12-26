@@ -51,8 +51,7 @@ export const WorkStatusWarmingToggle: React.FC<{ sessionId: string | null; direc
             toggle();
           }}
           className={cn(
-            'inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors',
-            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]',
+            'oc-control-focus inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors',
             warmed ? 'text-[var(--primary-text)]' : 'text-muted-foreground hover:text-foreground',
           )}
         >

@@ -80,7 +80,6 @@ const FLAT_STROKE = 2.2;
 const FLAT_WALL_STRENGTH = 0.31;
 
 export const FLAT_LOGO = {
-  viewBox: '-50 -50 100 100',
   leftShade: LEFT_SHADE,
   rightShade: RIGHT_SHADE,
   roof: rhombus(1),

@@ -179,9 +179,12 @@ const parseNamespaces = (
   return Object.fromEntries(parsedEntries);
 };
 
+let known: { raw: string; snapshot: InputHistorySnapshot } | null = null;
+
 const readDurableSnapshot = (): InputHistorySnapshot => {
   const raw = readPersistedValue();
   if (raw === null) return createEmptySnapshot();
+  if (known?.raw === raw) return known.snapshot;
   try {
     const parsed = JSON.parse(raw);
     const envelopeResult = z.object({
@@ -192,7 +195,7 @@ const readDurableSnapshot = (): InputHistorySnapshot => {
       session: rawNamespaceRecordSchema.default({}),
     }).safeParse(parsed);
     if (!envelopeResult.success) return createEmptySnapshot();
-    return {
+    const snapshot: InputHistorySnapshot = {
       entryLimit: isInputHistoryLimit(envelopeResult.data.entryLimit)
         ? envelopeResult.data.entryLimit
         : DEFAULT_INPUT_HISTORY_LIMIT,
@@ -200,6 +203,8 @@ const readDurableSnapshot = (): InputHistorySnapshot => {
       globalBuckets: parseNamespaces(envelopeResult.data.global, 1),
       sessionBuckets: parseNamespaces(envelopeResult.data.session, 3),
     };
+    known = { raw, snapshot };
+    return snapshot;
   } catch {
     const storage = getDurableStorage();
     if (storage) {
@@ -323,6 +328,7 @@ const writeSnapshot = (snapshot: InputHistorySnapshot): InputHistorySnapshot => 
     storage.setItem(STORAGE_KEY, serialized);
     pendingWrite = null;
     inMemoryStorageValue = serialized;
+    known = { raw: serialized, snapshot: normalized };
     return normalized;
   } catch (error) {
     if (!(error instanceof Error) || !isQuotaError(error)) {

@@ -86,10 +86,6 @@ mock.module('@/lib/git/branchNameGenerator', () => ({
   generateBranchName: () => 'generated-branch',
 }));
 
-mock.module('@/lib/modelIdentifier', () => ({
-  parseModelIdentifier: () => null,
-}));
-
 mock.module('@/lib/openchamberConfig', () => ({
   getWorktreeSetupWaitEnabled: async () => false,
 }));
@@ -157,14 +153,6 @@ mock.module('@/stores/useProjectsStore', () => ({
       getActiveProject: () => activeProject,
     }),
   },
-}));
-
-mock.module('@/stores/useConfigStore', () => ({
-  useConfigStore: { getState: () => ({}) },
-}));
-
-mock.module('@/stores/contextStore', () => ({
-  useContextStore: { getState: () => ({}) },
 }));
 
 mock.module('@/stores/useDirectoryStore', () => ({

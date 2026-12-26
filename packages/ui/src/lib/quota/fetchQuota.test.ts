@@ -1,11 +1,9 @@
-import { afterEach, expect, mock, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import type { ProviderResult } from '@/types';
 
 let responsePayload: ProviderResult;
 mock.module('@/lib/runtime-fetch', () => ({ runtimeFetch: async () => Response.json(responsePayload) }));
 const { fetchQuota } = await import('./fetchQuota');
-
-afterEach(() => mock.restore());
 
 test('quota transport preserves structured Zen values for windows and models', async () => {
   const window = {

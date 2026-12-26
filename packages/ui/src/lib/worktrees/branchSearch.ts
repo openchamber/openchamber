@@ -19,6 +19,13 @@ export function splitBranchList(all: readonly string[] | undefined) {
   };
 }
 
+export const normalizeBranchName = (value: string): string => value
+  .trim()
+  .replace(/^refs\/heads\//, '')
+  .replace(/^heads\//, '')
+  .replace(/\s+/g, '-')
+  .replace(/^\/+|\/+$/g, '');
+
 export function remoteDefaultBranches(args: {
   defaultBranches: Readonly<Record<string, string>> | undefined;
   remoteBranches: readonly string[];

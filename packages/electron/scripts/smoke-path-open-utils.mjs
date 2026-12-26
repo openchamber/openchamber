@@ -57,10 +57,10 @@ try {
     await fs.chmod(inaccessiblePath, 0o700).catch(() => {});
   }
 
-  const unsupported = unsupportedAppSpecificOpenError('projects', 'linux');
+  const unsupported = unsupportedAppSpecificOpenError('projects');
   assert(
-    unsupported.includes('not supported on Linux') && unsupported.includes('default open action'),
-    'unsupported app-specific Linux message should point to default open action',
+    unsupported.includes('default open action'),
+    'unsupported app-specific message should point to default open action',
   );
 
   console.log(JSON.stringify({

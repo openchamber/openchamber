@@ -8,10 +8,17 @@ const dom = new Window({ url: 'http://held-height.test' });
 const originals = new Map<string, PropertyDescriptor | undefined>();
 let rows = 0;
 
+/** Reports an element's first size after the commit that attached it, as a browser does. */
+class FirstSizeObserver {
+  constructor(private readonly report: () => void) {}
+  observe() { queueMicrotask(this.report); }
+  disconnect() {}
+}
+
 beforeAll(() => {
   for (const [name, value] of Object.entries({
     window: dom, document: dom.document, navigator: dom.navigator,
-    HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node, IS_REACT_ACT_ENVIRONMENT: true,
+    HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node, ResizeObserver: FirstSizeObserver, IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });

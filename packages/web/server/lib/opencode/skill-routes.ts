@@ -3,7 +3,7 @@ import { createSkillClientFactory, withSkillBody } from './skill-body.js';
 import { createSkillListReader } from './skill-list-read.js';
 import { waitForLocationPlugins } from './location-plugins.js';
 import { buildAppliedResponse } from './config-mutation-response.js';
-import { OPENCODE_CONFIG_DIR } from './config-files.js';
+import { findWorktreeRoot, getAncestors } from './config-files.js';
 import { skillSwitchRequestSchema } from './config-v2.js';
 import { setSkillEnabled } from './skill-switch.js';
 import { buildSkillListResponse } from './external-skill-switches.js';
@@ -87,11 +87,7 @@ type SkillRouteOptions =
   & Pick<ReturnType<typeof createProjectDirectoryRuntime>, 'resolveProjectDirectory' | 'resolveOptionalProjectDirectory'>
   & Pick<CatalogGitOptions, 'credentialResolver'>
   & {
-    fs: typeof import('node:fs');
     path: typeof import('node:path');
-    os: Pick<typeof import('node:os'), 'homedir'>;
-    refreshOpenCodeAfterConfigChange?: ReturnType<typeof createOpenCodeLifecycleRuntime>['refreshOpenCodeAfterConfigChange'];
-    clientReloadDelayMs?: number;
     buildOpenCodeUrl: (path: string, prefix: string) => string;
     getOpenCodeAuthHeaders: () => Record<string, string>;
     getOpenCodePort: () => number | null | undefined;
@@ -153,9 +149,7 @@ const errorMessage = (cause: unknown) => {
 
 export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOptions) => {
   const {
-    fs,
     path,
-    os,
     resolveProjectDirectory, resolveOptionalProjectDirectory,
     readSettingsFromDisk,
     sanitizeSkillCatalogs,
@@ -255,36 +249,6 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
     return { ok: false, error: { kind: 'authRequired', message: 'Selected Git identity is unavailable' } };
   };
 
-  const findWorktreeRootForSkills = (workingDirectory: Directory) => {
-    if (!workingDirectory) return null;
-    let current = path.resolve(workingDirectory);
-    while (true) {
-      if (fs.existsSync(path.join(current, '.git'))) {
-        return current;
-      }
-      const parent = path.dirname(current);
-      if (parent === current) {
-        return null;
-      }
-      current = parent;
-    }
-  };
-
-  const getSkillProjectAncestors = (workingDirectory: Directory) => {
-    if (!workingDirectory) return [];
-    const result = [];
-    let current = path.resolve(workingDirectory);
-    const stop = findWorktreeRootForSkills(workingDirectory) || current;
-    while (true) {
-      result.push(current);
-      if (current === stop) break;
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
-    }
-    return result;
-  };
-
   const isPathInside = (candidatePath: string, parentPath: string | null | undefined) => {
     if (!candidatePath || !parentPath) return false;
     const normalizedCandidate = path.resolve(candidatePath);
@@ -294,7 +258,6 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
 
   const inferSkillScopeAndSourceFromPath = (skillPath: string, projectAncestors: string[]) => {
     const resolvedPath = path.resolve(skillPath);
-    const home = os.homedir();
     const source: SkillSource = resolvedPath.includes(`${path.sep}.agents${path.sep}skills${path.sep}`)
       ? 'agents'
       : resolvedPath.includes(`${path.sep}.claude${path.sep}skills${path.sep}`)
@@ -314,18 +277,6 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       return { scope: SKILL_SCOPE.PROJECT, source };
     }
 
-    const userRoots = [
-      OPENCODE_CONFIG_DIR,
-      path.join(home, '.opencode'),
-      path.join(home, '.claude', 'skills'),
-      path.join(home, '.agents', 'skills'),
-      process.env.OPENCODE_CONFIG_DIR ? path.resolve(process.env.OPENCODE_CONFIG_DIR) : null,
-    ].filter(Boolean);
-
-    if (userRoots.some((root) => isPathInside(resolvedPath, root))) {
-      return { scope: SKILL_SCOPE.USER, source };
-    }
-
     return { scope: SKILL_SCOPE.USER, source };
   };
 
@@ -343,7 +294,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         return null;
       }
 
-      const projectAncestors = getSkillProjectAncestors(workingDirectory);
+      const projectAncestors = workingDirectory ? getAncestors(workingDirectory, findWorktreeRoot(workingDirectory) || workingDirectory) : [];
       let globalMcpServers: Set<string> | undefined;
       return payload
         .map((item: WireSkill | null | undefined): ListedSkill | null => {

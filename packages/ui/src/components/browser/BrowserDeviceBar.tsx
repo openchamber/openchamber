@@ -6,6 +6,7 @@ import type { IconName } from '@/components/icon/icons';
 import { ButtonTooltip, ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/lib/i18n';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import {
   FILL_VIEWPORT,
@@ -26,6 +27,32 @@ const SCHEMES: ReadonlyArray<{ value: BrowserColorScheme; icon: IconName }> = [
   { value: 'light', icon: 'sun' },
   { value: 'dark', icon: 'moon' },
 ];
+
+const DraftedSizeInput: React.FC<{
+  value: number | null;
+  placeholder: number;
+  label: string;
+  onCommit: (raw: string) => void;
+}> = ({ value, placeholder, label, onCommit }) => {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const shown = value === null ? '' : String(value);
+  const commit = () => {
+    if (draft !== null && draft !== shown) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <input
+      value={draft ?? shown}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => { if (event.key === 'Enter' && !isIMECompositionEvent(event)) commit(); }}
+      placeholder={placeholder > 0 ? String(placeholder) : ''}
+      inputMode="numeric"
+      aria-label={label}
+      className="w-11 min-w-0 bg-transparent text-center typography-meta tabular-nums text-foreground outline-none placeholder:text-muted-foreground"
+    />
+  );
+};
 
 export const BrowserDeviceBar: React.FC<{
   viewport: BrowserViewport;
@@ -54,11 +81,6 @@ export const BrowserDeviceBar: React.FC<{
     });
   };
 
-  const sizeInputClass = cn(
-    'w-11 min-w-0 bg-transparent text-center typography-meta tabular-nums text-foreground outline-none',
-    'placeholder:text-muted-foreground',
-  );
-
   return (
     <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1.5">
       <Select<string>
@@ -77,22 +99,18 @@ export const BrowserDeviceBar: React.FC<{
       </Select>
 
       <div className="oc-raised oc-field flex h-7 shrink-0 items-center rounded-md bg-[var(--surface-elevated)] px-1">
-        <input
-          value={size ? String(size.width) : ''}
-          onChange={(event) => commitSize('width', event.target.value)}
-          placeholder={shownPanelSize.width > 0 ? String(shownPanelSize.width) : ''}
-          inputMode="numeric"
-          aria-label={t('contextPanel.browser.device.width')}
-          className={sizeInputClass}
+        <DraftedSizeInput
+          value={size ? size.width : null}
+          placeholder={shownPanelSize.width}
+          label={t('contextPanel.browser.device.width')}
+          onCommit={(raw) => commitSize('width', raw)}
         />
         <span className="typography-meta text-muted-foreground" aria-hidden="true">×</span>
-        <input
-          value={size ? String(size.height) : ''}
-          onChange={(event) => commitSize('height', event.target.value)}
-          placeholder={shownPanelSize.height > 0 ? String(shownPanelSize.height) : ''}
-          inputMode="numeric"
-          aria-label={t('contextPanel.browser.device.height')}
-          className={sizeInputClass}
+        <DraftedSizeInput
+          value={size ? size.height : null}
+          placeholder={shownPanelSize.height}
+          label={t('contextPanel.browser.device.height')}
+          onCommit={(raw) => commitSize('height', raw)}
         />
       </div>
       <ToolbarTooltipButton
@@ -111,7 +129,7 @@ export const BrowserDeviceBar: React.FC<{
       <div
         role="group"
         aria-label={t('contextPanel.browser.device.scheme')}
-        className="oc-recessed ms-auto inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5"
+        className="oc-recessed ms-auto inline-flex h-7 shrink-0 items-center gap-0.5 rounded-[var(--oc-radius-tile)] bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5"
       >
         {SCHEMES.map(({ value, icon }) => {
           const selected = colorScheme === value;
@@ -132,10 +150,10 @@ export const BrowserDeviceBar: React.FC<{
                 aria-pressed={selected}
                 onClick={() => onColorSchemeChange(value)}
                 className={cn(
-                  'h-6 gap-1.5 rounded-md px-2 typography-meta !font-normal',
+                  'gap-1.5 rounded-md px-2 typography-meta font-normal',
                   selected
-                    ? 'oc-raised bg-[var(--surface-background)] text-foreground hover:bg-[var(--surface-background)] dark:bg-[var(--surface-elevated)] dark:hover:bg-[var(--surface-elevated)]'
-                    : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
+                    ? 'oc-raised bg-[var(--surface-background)] text-foreground dark:bg-[var(--surface-elevated)]'
+                    : 'text-muted-foreground',
                 )}
               >
                 <Icon name={icon} className="size-3.5" aria-hidden="true" />

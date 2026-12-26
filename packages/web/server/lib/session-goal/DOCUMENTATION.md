@@ -489,8 +489,7 @@ Creation coerces its objective with `String(objective ?? '')` before fitting it.
 Warning causes retain arbitrary thrown values and the existing `message || cause`
 logging fallback. The persistence callback's return value is ignored, but its
 completion is awaited before the goal is returned. Small-model generation owns
-the string contract for distilled text and accepts the existing `sessionID` and
-omitted options.
+the string contract for distilled text and accepts omitted options.
 
 ### Why the loop checks fields at their point of use
 

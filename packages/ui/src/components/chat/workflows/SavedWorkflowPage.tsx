@@ -4,6 +4,7 @@ import { formatTelemetryDuration } from '@/components/chat/work-status/telemetry
 import { Icon } from '@/components/icon/Icon';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
@@ -104,7 +105,7 @@ export const SavedWorkflowPage: React.FC<{
       <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-3 py-3" disableHorizontal>
         <div className="flex min-w-0 flex-col gap-3">
           {workflow.error ? (
-            <p className="rounded-lg px-3 py-2 typography-meta" style={{ color: 'var(--status-warning)', backgroundColor: 'color-mix(in srgb, var(--status-warning) 10%, transparent)' }} dir="auto">{workflow.error}</p>
+            <Banner tone="warning"><span dir="auto">{workflow.error}</span></Banner>
           ) : workflow.description ? <p className="typography-meta text-foreground" dir="auto">{workflow.description}</p> : null}
           <div className={cn('grid gap-3', wide && '[grid-template-columns:repeat(auto-fit,minmax(18rem,1fr))] items-start')}>
             <section className="oc-tile min-w-0 rounded-lg px-3 py-2.5">

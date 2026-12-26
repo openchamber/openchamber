@@ -24,15 +24,23 @@ const noSsh: SshMachines = { instances: [], statusesById: {} };
 const sshState = {
   ...noSsh, importCandidates: [], connect: failSsh, disconnect: failSsh,
   load: async () => {}, loadImports: async () => {}, refreshStatuses: async () => {},
+  // The desktop shell drops the saved host together with its SSH instance.
+  removeInstance: async (id: string): Promise<void> => {
+    sshState.instances = sshState.instances.filter((instance) => instance.id !== id);
+    otherHosts = otherHosts.filter((entry) => entry.id !== id);
+  },
 };
 mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: (select: (state: unknown) => unknown) => select(sshState) }));
-const uiState = { settingsRemoteInstancesSelectedId: null };
+const uiState: { settingsRemoteInstancesSelectedId: string | null; setSettingsRemoteInstancesSelectedId: (id: string | null) => void } = {
+  settingsRemoteInstancesSelectedId: null,
+  setSettingsRemoteInstancesSelectedId: (id) => { uiState.settingsRemoteInstancesSelectedId = id; },
+};
 // useConfigStore subscribes to the UI store when it loads, through the Settings search index.
 mock.module('@/stores/useUIStore', () => ({
   useUIStore: Object.assign((select: (state: unknown) => unknown) => select(uiState), { getState: () => uiState, subscribe: () => () => {} }),
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => ({}) }));
-mock.module('@/components/ui', () => ({ toast: { error(title: string, options?: { description?: string }) { failures.push([title, options?.description]); }, warning() {} } }));
+mock.module('@/components/ui', () => ({ toast: { error(title: string, options?: { description?: string }) { failures.push([title, options?.description]); }, warning() {}, success() {} } }));
 
 const desktop = await import('@/lib/desktop');
 mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => true, isElectronShell: () => true }));
@@ -94,6 +102,7 @@ afterEach(async () => {
   Reflect.deleteProperty(window, '__OPENCHAMBER_LOCAL_ORIGIN__');
   switchRuntimeEndpoint({ apiBaseUrl: '' });
   Object.assign(sshState, noSsh);
+  uiState.settingsRemoteInstancesSelectedId = null;
   failures.length = 0;
 });
 
@@ -386,6 +395,60 @@ for (const choice of ['Remove', 'Cancel'] as const) {
   });
 }
 
+test('removing an SSH machine from its editor also drops its row from the list', async () => {
+  otherHosts = [{ id: 'ssh-1', label: 'SSH box', url: 'http://localhost:4321' }];
+  sshState.instances = [{
+    id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
+    remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+    localForward: { bindHost: '127.0.0.1' }, auth: {}, portForwards: [],
+  }];
+  uiState.settingsRemoteInstancesSelectedId = 'ssh-1';
+  await render();
+  await act(async () => {
+    button('Remove').click();
+    await flushMicrotasks();
+  });
+  await act(async () => {
+    const question = [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
+    [...question.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Remove')!.click();
+    await flushMicrotasks();
+  });
+  await render();
+
+  expect(failures).toEqual([]);
+  expect(document.querySelector('button[aria-label="Actions for Paired server"]')).not.toBeNull();
+  expect(document.querySelector('button[aria-label="Actions for SSH box"]')).toBeNull();
+});
+
+test('port forward labels and hints speak the interface language', async () => {
+  const { useI18nStore } = await import('@/lib/i18n/store');
+  await useI18nStore.getState().setLocale('uk');
+  try {
+    otherHosts = [{ id: 'ssh-1', label: 'SSH box', url: 'http://localhost:4321' }];
+    sshState.instances = [{
+      id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
+      remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+      localForward: { bindHost: '127.0.0.1' }, auth: {},
+      portForwards: [
+        { id: 'local', enabled: true, type: 'local', localPort: 8080, remoteHost: 'db', remotePort: 5432 },
+        { id: 'remote', enabled: true, type: 'remote', localPort: 3000, remoteHost: 'db', remotePort: 9000 },
+      ],
+    }];
+    uiState.settingsRemoteInstancesSelectedId = 'ssh-1';
+    await render();
+    for (const text of ['Додаткові налаштування', '8080', '3000']) {
+      const trigger = [...document.querySelectorAll('button')].find((entry) => entry.textContent?.includes(text));
+      if (!trigger) throw new Error(`Missing control: ${text}`);
+      await act(async () => { trigger.click(); await flushMicrotasks(); });
+    }
+    const page = document.body.textContent ?? '';
+    for (const label of ['Локальне прослуховування', 'Віддалена ціль', 'Локальна ціль', 'Віддалене прослуховування']) expect(page).toContain(label);
+    for (const label of ['Local listen', 'Remote target', 'Local target', 'Remote listen']) expect(page).not.toContain(label);
+  } finally {
+    await useI18nStore.getState().setLocale('en');
+  }
+});
+
 const sshOutcomes: { phase: DesktopSshInstanceStatus['phase']; action: string; failure: string; reported: typeof failures }[] = [
   { phase: 'idle', action: 'Connect', failure: SSH_CONNECT_CANCELLED_ERROR, reported: [] },
   { phase: 'idle', action: 'Connect', failure: 'Host key verification failed', reported: [['Failed to connect the machine', 'Host key verification failed']] },
@@ -408,3 +471,36 @@ for (const { phase, action, failure, reported } of sshOutcomes) {
     expect(failures).toEqual(reported);
   });
 }
+
+test('a pairing link saves the server that issued the token, and refuses one the link does not name', async () => {
+  const url = 'http://192.0.2.10:3000';
+  host = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
+  Object.assign(globalThis, {
+    fetch: async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input, 'http://localhost/');
+      if (pathname === '/api/client-auth/pairing/redeem') return Response.json({ clientToken: 'issued-token', serverId: 'issuer' });
+      return pathname === '/health' ? Response.json({ serverId: 'next' }) : Response.json({}, { status: 404 });
+    },
+  });
+  const pair = async (serverId?: string) => {
+    const payload = { v: 2, pairingId: 'pair_1', secret: 'secret_1', label: 'Box', serverId, candidates: [{ type: 'lan', url }] };
+    const input = document.querySelector<HTMLInputElement>('input[placeholder^="openchamber://connect"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(input, `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify(payload)).toString('base64url')}`);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      input.closest('form')!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  };
+  await render();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[data-settings-item="machines.add"]')!.click());
+
+  await pair('b'.repeat(43));
+  expect(document.querySelector('#direct-import-error')?.textContent).toContain('A different OpenChamber answered at this address.');
+  expect(saved).toEqual([]);
+
+  await pair();
+  expect(saved).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'issuer' }]);
+});

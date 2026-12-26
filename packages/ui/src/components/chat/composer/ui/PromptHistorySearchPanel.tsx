@@ -157,7 +157,7 @@ function PromptHistorySearchPanelView({ history, initialQuery, olderRequest, onP
                 ariaLabel={t('chat.promptHistorySearch.title')}
                 maxHeight={panelMaxHeight}
                 header={<>
-                    <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground/70" />
+                    <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground" />
                     <input
                         ref={inputRef}
                         data-prompt-history-search-input
@@ -177,7 +177,7 @@ function PromptHistorySearchPanelView({ history, initialQuery, olderRequest, onP
                     />
                     <Tooltip>
                         <TooltipTrigger asChild>
-                            <Button type="button" variant="ghost" size="xs" aria-label={t('chat.promptHistorySearch.close')} data-prompt-history-search-close onClick={() => onClose('dismiss')} className="size-6 rounded-full p-0">
+                            <Button type="button" variant="ghost" size="xs" aria-label={t('chat.promptHistorySearch.close')} data-prompt-history-search-close onClick={() => onClose('dismiss')} className="size-6 p-0">
                                 <Icon name="close" className="size-3.5" />
                             </Button>
                         </TooltipTrigger>
@@ -212,8 +212,9 @@ function PromptHistorySearchPanelView({ history, initialQuery, olderRequest, onP
                                     data-prompt-history-search-row
                                     data-history-index={candidate.index}
                                     onPointerDown={(event) => event.preventDefault()}
+                                    onMouseMove={() => setSelectedCandidate(candidate)}
                                     onClick={() => onPick(candidate)}
-                                    className="aria-selected:bg-interactive-selection aria-selected:text-interactive-selection-foreground hover:bg-interactive-hover flex cursor-pointer flex-col items-stretch gap-0.5 rounded-none px-3 py-2 typography-meta outline-hidden select-none"
+                                    className="aria-selected:bg-interactive-hover mx-1 flex min-h-7 cursor-pointer flex-col items-stretch justify-center gap-0.5 rounded-md px-2 py-1 typography-meta outline-hidden select-none pointer-coarse:py-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:outline-1 forced-colors:aria-selected:-outline-offset-1"
                                 >
                                     <span data-prompt-history-search-row-text dir="auto" className="line-clamp-2 oc-ui-start-align">
                                         {preview(candidate.value.text)}

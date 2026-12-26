@@ -282,6 +282,28 @@ describe('mounted turn telemetry with live sync stores', () => {
     }
   });
 
+  test('a turn that starts before the messages load shows the previous turn once they arrive, then ignores streaming', async () => {
+    const prompt: UserMessage = { ...user, id: 'user-2', time: { created: 8000 } };
+    const streaming: AssistantMessage = { ...assistant, id: 'streaming', time: { created: 9000 } };
+    const heading = () => dom.container.querySelector('[data-work-status-heading]')?.textContent;
+    await render(false);
+    await act(async () => store().setState({ message: {}, session_status: { [sessionId]: { type: 'busy' } } }));
+    await render();
+    expect(heading()).toBe('Turn stats');
+    await act(async () => store().setState({ message: { [sessionId]: [prompt] } }));
+    expect(heading()).toBe('Turn stats');
+    await act(async () => store().setState({ message: { [sessionId]: [user, assistant, prompt, streaming] } }));
+    expect(heading()).toBe('Turn statsPrevious turn · 6.0s · $0.01');
+    tokenReads = 0;
+    for (let i = 0; i < 20; i += 1) {
+      await act(async () => store().setState({ part: { [streaming.id]: [{
+        id: 'streaming-text', sessionID: sessionId, messageID: streaming.id, type: 'text', text: String(i),
+      }] } }));
+    }
+    expect(tokenReads).toBe(0);
+    expect(messageRequests).toBe(0);
+  });
+
   test('active mounts never substitute incomplete, missing or reverted history', async () => {
     const prompt: UserMessage = { ...user, id: 'user-2' };
     for (const messages of [[], [assistant, prompt], [user, { ...assistant, time: { created: 2000 } }, prompt]]) {

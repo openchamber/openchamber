@@ -67,14 +67,6 @@ export const fitViewport = (
   return { width: size.width, height: size.height, scale };
 };
 
-export const describeViewport = (viewport: BrowserViewport): string => {
-  if (viewport.kind === 'fill') return '';
-  if (viewport.kind === 'preset') {
-    return VIEWPORT_PRESETS.find((entry) => entry.id === viewport.id)?.label ?? '';
-  }
-  return '';
-};
-
 const VIEWPORT_MODES = ['mobile', 'tablet', 'desktop', 'fill'] as const;
 type BrowserViewportMode = (typeof VIEWPORT_MODES)[number];
 

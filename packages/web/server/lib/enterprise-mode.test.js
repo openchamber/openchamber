@@ -419,9 +419,16 @@ describe('enterprise policy', () => {
       [LINUX_POLICY]: '{"enterpriseMode": true, "organization": "Acme", "jev": {"url": "https://x.test", "apiKey": "secret"}}',
     }));
     expect(policy).toEqual({
-      enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, devicesBlocked: true, opencodeBinary: null,
+      enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, devicesBlocked: true, relayBlocked: true, opencodeBinary: null,
       permissionModes: null, permissionDefaultMode: null, workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false }, remoteMachines: false, remoteMachineFiles: false,
     });
+  });
+
+  it('tells clients whether the relay is off, which a pinned relay of the organization is not', () => {
+    const relayBlocked = (policy) => publicEnterprisePolicy(machine({ [LINUX_POLICY]: JSON.stringify(policy) })).relayBlocked;
+    expect(relayBlocked({ enterpriseMode: true, allowNetworkAccess: true })).toBe(true);
+    expect(relayBlocked({ enterpriseMode: true, relayUrl: 'wss://relay.acme.test/ws' })).toBe(false);
+    expect(relayBlocked({ enterpriseMode: false })).toBe(false);
   });
 
   describe('file location', () => {

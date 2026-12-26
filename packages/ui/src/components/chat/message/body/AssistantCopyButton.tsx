@@ -102,7 +102,7 @@ export const AssistantCopyButton = React.memo(({
                     size="icon"
                     data-visible={copyHintVisible || isMessageCopied ? 'true' : undefined}
                     className={cn(
-                        'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring',
+                        'h-6 w-6',
                         !hasCopyableText && 'opacity-50'
                     )}
                     disabled={!hasCopyableText}

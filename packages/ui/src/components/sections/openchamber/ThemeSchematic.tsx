@@ -1,7 +1,6 @@
 import React from 'react';
 
 import { getReadableThemeColors } from '@/lib/theme/readableColors';
-import { withPrColors } from '@/lib/theme/themes/prColors';
 import type { Theme } from '@/types/theme';
 
 export type ThemeSchematicLayout = 'desktop' | 'phone';
@@ -43,8 +42,7 @@ type Colors = ReturnType<typeof resolveColors>;
 
 const mix = (color: string, percent: number, base = 'transparent') => `color-mix(in oklab, ${color} ${percent}%, ${base})`;
 
-function resolveColors(source: Theme) {
-  const theme = withPrColors(source);
+function resolveColors(theme: Theme) {
   const { surface, interactive, status, primary, chat, markdown, pr, syntax } = theme.colors;
   const dark = theme.metadata.variant === 'dark';
   const readable = getReadableThemeColors(theme);

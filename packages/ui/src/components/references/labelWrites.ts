@@ -26,9 +26,9 @@ const subscribe = (listener: () => void) => {
     return () => { listeners.delete(listener); };
 };
 
-export function recordLabelWrite(reference: RepositoryReference, labels: Label[], listing: LabelWriteListing | null, at = Date.now()): void {
+export function recordLabelWrite(reference: RepositoryReference, labels: Label[], listing: LabelWriteListing | null): void {
     const next = new Map(writes);
-    next.set(writeKey(reference), { labels, at, reference: { ...reference, labels }, listing });
+    next.set(writeKey(reference), { labels, at: Date.now(), reference: { ...reference, labels }, listing });
     writes = next;
     for (const listener of listeners) listener();
 }

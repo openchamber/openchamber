@@ -17,9 +17,8 @@ describe('UI kit styles', () => {
   test('a raised control with a border draws its hairline as that border', () => {
     // An inset ring paints inside the 1px border, so the line would sit 1px in from the control's edge.
     const rules = [
-      '.oc-sdk-btn[data-variant="outline"] {',
-      '.oc-sdk-trigger {',
       '.oc-sdk-tabs[data-track="true"] .oc-sdk-tab[aria-selected="true"] {',
+      '.oc-sdk-tabs-indicator {',
     ].map((selector) => GUEST_UI_LOOK_CSS.split('\n').find((line) => line.startsWith(selector)) ?? '');
     for (const rule of rules) {
       expect(rule).toContain('border-color: var(--oc-sdk-edge)');
@@ -31,7 +30,7 @@ describe('UI kit styles', () => {
   test('the kit ships scrollbars, its sizes and the look', () => {
     expect(UI_CSS).toContain(GUEST_SCROLLBAR_CSS);
     expect(UI_CSS).toContain(GUEST_UI_LOOK_CSS);
-    expect(UI_CSS).toContain('.oc-sdk-btn { display: inline-flex;');
+    expect(UI_CSS).toContain('.oc-sdk-btn { position: relative; display: inline-flex;');
   });
 
   test('a coarse pointer grows rows to the app touch floor in the bundle geometry', () => {

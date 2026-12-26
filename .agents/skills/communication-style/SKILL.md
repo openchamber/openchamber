@@ -16,8 +16,8 @@ Give the reader the fact, action or opinion they came for. Keep the meaning when
 
 - **Replies in a session.** Everything here, plus *Replies in a session* below.
 - **Docs, READMEs, UI text.** Explain what the reader sees and does. Plain, impersonal, no story, no first-person asides. Present tense for how things work.
-- **GitHub comments, reviews, chat messages and posts sent as the maintainer.** Everything here, plus *Text sent in the maintainer's name* below.
-- **Stories: release notes, blog posts, announcements.** Everything here, plus *Telling a story* below.
+- **GitHub comments, reviews, chat messages and posts sent as the maintainer.** Everything here, plus *Text sent in the maintainer's name* below. For closing an issue, declining a feature or answering about a contributor's branch or fork, also [What OpenChamber's public text says](references/github-replies.md).
+- **Stories: release notes, blog posts, announcements.** Everything here, plus [Telling a story](references/stories.md).
 
 ## Replies in a session
 
@@ -59,14 +59,6 @@ Asked to pick one of four PR titles, the right answer says so when none works an
 - **A feature announcement** says what the thing is, who wants it and how to turn it on.
 - **A post in the maintainer's name** can start as a draft from the facts at hand. Before publishing it, ask about one personal detail if they haven't supplied it for this post. Use their own words and emotions. Aim self-irony at the maintainer and leave out invented anecdotes.
 - **Nothing says an AI wrote it:** no model signatures, no "on behalf of".
-
-## What OpenChamber's public text says
-
-- **Closing an issue after its fix.** Name the commit or PR and the version it ships in: "Ships in 2.0.3", or "Ships in the next release" while the version isn't known. Then "if it still happens there, comment and I'll reopen".
-- **Declining a feature.** The close comment says why the idea or the change is wrong or not needed. That is the whole reason: no process points, no other shape to try. Match thanks to the effort and leave out "feel free to reopen".
-- **A contributor's branch we reshaped.** The PR description stays theirs; what landed or was dropped goes in one comment.
-- **A contributor's fork with useful changes.** Don't ask them to open PRs for it. We pull what's useful ourselves, and the reply thanks them and covers their actual PR.
-- **A community reviewer's comment on a PR.** In the authorized response, thank them and say whether you agree with their call and why, so they know what their review changed.
 
 ## Patterns to detect and fix
 
@@ -124,16 +116,6 @@ Asked to pick one of four PR titles, the right answer says so when none works an
 - **Vary rhythm.** Short sentences. Then a longer one that takes its time.
 - **Let the order follow the thinking.** In chat, the point that came first goes first, paragraphs differ in length, and the reply ends when the thought does, without a wrap-up. Perfect parallel structure looks machine-made. Adding filler words like "well" or "kind of" to sound casual is a new tic; the unevenness comes from the order of thought.
 - **Let the form carry the feeling.** When the facts hold a feeling, such as frustration after long effort, relief, surprise, or the fun of a find, show it through the shape of the text: what stands at the end of a sentence, a short sentence after a long one, the order you tell things in, a small word like "even", "still" or "already". When a small cause had a big effect, or a big effort came down to something small, the contrast is the payoff, so it goes last. A surprise is told in the order it happened: what you set out to do, then what you found. This goes for your own replies too: a find that surprised or amused you can sound like one, the way you would tell it to a colleague across the desk. Don't name the feeling, add exclamation marks or put on a persona. Facts with no feeling in them stay plain.
-
-## Telling a story
-
-For story passages in release notes, blog posts and announcements, use the events the maintainer supplied. Keep feature announcements focused on access and release entries in the `update-changelog` format.
-
-- **Open with the problem.** A personal story can start with what the maintainer actually tried and where it went wrong.
-- **Tell what happened in order.** Past tense for the story, present tense for how it works now.
-- **Humour comes from the facts.** Find the moment that was actually funny and describe it flatly; the numbers do the work. "The cleanup job deleted 4,000 temp files on its first run. 3,998 of them were its own logs." The joke is on us, our habits, or the situation. Leave the reader, other developers and vendors out of it.
-- **Headings may joke if they stay accurate:** "The retry loop, or how to DDoS yourself politely".
-- **A blog post's frontmatter `description`** reads like the first line you'd say if someone asked what it's about.
 
 ## Self-check before handing back
 

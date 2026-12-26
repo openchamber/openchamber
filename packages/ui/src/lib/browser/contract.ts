@@ -77,10 +77,6 @@ export type BrowserAnnotationPayload = {
   readonly strokes: ReadonlyArray<BrowserAnnotationStroke>;
 };
 
-export const annotationTargetCount = (payload: BrowserAnnotationPayload): number => (
-  payload.elements.length + payload.regions.length + payload.strokes.length
-);
-
 const isRecord = (value: unknown): value is Record<string, unknown> => (
   typeof value === 'object' && value !== null
 );

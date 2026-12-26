@@ -1,6 +1,6 @@
 import { useUIStore } from '@/stores/useUIStore';
 
-export const KNOWLEDGE_ICON_BUTTON_CLASS = 'inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40';
+export const KNOWLEDGE_ICON_BUTTON_CLASS = 'inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed disabled:opacity-40';
 
 export const useKnowledgeRevealClass = (): string => {
   const isMobile = useUIStore((state) => state.isMobile);

@@ -3,10 +3,11 @@ import { z } from 'zod';
 import type nodePath from 'node:path';
 
 import { containedPath, containedWritePath } from './workspace-target.js';
-import { createKeyedSerializer, createTextFileWriter, DanglingLinkError, FileExistsError } from './text-write.js';
+import { createTextFileWriter, DanglingLinkError, FileExistsError } from './text-write.js';
 import { EncodingChangedError, UnencodableCharacterError, UnknownEncodingError } from './text-encoding.js';
 import { isRecord, isString } from '../shared/object-guards.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 type WorkspaceTarget = { ok: true; base: string; resolved: string } | { ok: false; error: string };
 

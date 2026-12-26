@@ -27,7 +27,7 @@ export const hasUnmergedCommits = async (input: {
 };
 
 export type MergedWorktreeOutcome =
-  | { kind: 'archived'; candidate: MergedWorktreeCandidate; archivedCount: number }
+  | { kind: 'archived'; candidate: MergedWorktreeCandidate }
   | { kind: 'failed'; candidate: MergedWorktreeCandidate; error: Error };
 
 export type MergedWorktreeCleanupDeps = {
@@ -76,7 +76,7 @@ export async function runMergedWorktreeCleanup(deps: MergedWorktreeCleanupDeps):
     try {
       await deps.archiveWorktree(candidate, sessions);
       deps.markHandled(candidate);
-      deps.report({ kind: 'archived', candidate, archivedCount: sessions.length });
+      deps.report({ kind: 'archived', candidate });
     } catch (error) {
       deps.markFailed(candidate);
       deps.report({ kind: 'failed', candidate, error: error instanceof Error ? error : new Error(String(error)) });

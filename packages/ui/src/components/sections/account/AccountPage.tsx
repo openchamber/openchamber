@@ -4,7 +4,7 @@ import { AccountStorageSection } from '@/components/sections/account/storage/Acc
 import { DeviceFlowCode } from '@/components/sections/openchamber/DeviceFlowCode';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsBadge, SettingsSection, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import type { AccountSummary, SignInState } from '@/lib/account/status';
@@ -44,7 +44,7 @@ const AccountAvatar: React.FC<{ account: AccountSummary }> = ({ account }) => {
   );
 };
 
-const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; showOwner: boolean; onSignOut: () => void }> = ({ account, busy, showOwner, onSignOut }) => {
+const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; signingOut: boolean; showOwner: boolean; onSignOut: () => void }> = ({ account, busy, signingOut, showOwner, onSignOut }) => {
   const { t } = useI18n();
   const name = displayName(account);
   return (
@@ -74,8 +74,8 @@ const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; showOwner: 
           {t('settings.account.machines.manageDevices')}
           <Icon name="external-link" className="size-3.5" />
         </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={onSignOut}>
-          {t('settings.account.actions.signOut')}
+        <Button size="sm" variant="outline" disabled={busy} aria-busy={signingOut} onClick={onSignOut}>
+          <ButtonFeedback state={signingOut ? 'pending' : null}>{t('settings.account.actions.signOut')}</ButtonFeedback>
         </Button>
       </div>
     </div>
@@ -164,7 +164,6 @@ export const AccountPage: React.FC = () => {
   const { accounts, reachable } = status;
   const waiting = signIn?.state === 'waiting' ? signIn : null;
   const ended = signIn && !waiting ? signInEndedMessage(t, signIn) : null;
-  const siteUrl = accounts[0]?.siteUrl ?? null;
   const machine = status.machine;
   const owner = accounts.find((account) => account.owner) ?? null;
   const relayConflict = machine?.relay === 'conflict' ? t('settings.account.machine.relayConflict') : null;
@@ -182,15 +181,15 @@ export const AccountPage: React.FC = () => {
           {accounts.length > 0 ? (
             <div className="divide-y divide-[var(--surface-subtle)]">
               {accounts.map((account) => (
-                <AccountRow key={account.id} account={account} busy={busy !== null} showOwner={accounts.length > 1 && account.owner} onSignOut={() => void signOut(account)} />
+                <AccountRow key={account.id} account={account} busy={busy !== null} signingOut={busy === account.id} showOwner={accounts.length > 1 && account.owner} onSignOut={() => void signOut(account)} />
               ))}
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="typography-ui-label text-foreground">{t('settings.account.signedOut')}</p>
               {waiting ? null : (
-                <Button size="sm" onClick={() => void startSignIn()} disabled={busy !== null}>
-                  {t('settings.account.actions.signIn')}
+                <Button size="sm" onClick={() => void startSignIn()} disabled={busy !== null} aria-busy={busy === 'sign-in'}>
+                  <ButtonFeedback state={busy === 'sign-in' ? 'pending' : null}>{t('settings.account.actions.signIn')}</ButtonFeedback>
                 </Button>
               )}
             </div>
@@ -220,16 +219,16 @@ export const AccountPage: React.FC = () => {
 
           {accounts.length > 0 && !waiting ? (
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="ghost" onClick={() => void startSignIn()} disabled={busy !== null}>
-                <Icon name="add" className="size-4" />
-                {t('settings.account.actions.addAccount')}
+              <Button size="sm" variant="ghost" onClick={() => void startSignIn()} disabled={busy !== null} aria-busy={busy === 'sign-in'}>
+                <ButtonFeedback state={busy === 'sign-in' ? 'pending' : null}>
+                  <Icon name="add" className="size-4" />
+                    {t('settings.account.actions.addAccount')}
+                </ButtonFeedback>
               </Button>
-              {siteUrl ? (
-                <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(`${siteUrl}/account/delete/`)}>
-                  {t('settings.account.actions.deleteAccount')}
-                  <Icon name="external-link" className="size-3.5" />
-                </Button>
-              ) : null}
+              <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(`${accounts[0].siteUrl}/account/delete/`)}>
+                {t('settings.account.actions.deleteAccount')}
+                <Icon name="external-link" className="size-3.5" />
+              </Button>
             </div>
           ) : null}
         </div>

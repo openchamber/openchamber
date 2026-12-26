@@ -56,7 +56,7 @@ test('a subagent target names its parent in every catalog', () => {
 });
 
 test('scheduled queue outcomes sit beside the legacy status keys', () => {
-  const statuses = ['success', 'error', 'running', 'idle', 'queued', 'sent', 'skipped', 'cancelled'];
+  const statuses = ['success', 'error', 'queued', 'sent', 'skipped', 'cancelled'];
   for (const catalog of [en, de, fr, nl, es, ja, ptBR, uk, ko, pl, zhCN, zhTW, tr, ar, he]) {
     const catalogKeys = Object.keys(catalog);
     const start = catalogKeys.indexOf('sessions.scheduledTasks.dialog.status.success');

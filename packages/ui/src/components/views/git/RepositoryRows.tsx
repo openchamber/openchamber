@@ -6,6 +6,7 @@ import { useI18n } from '@/lib/i18n';
 import type { ProjectRepository, RepositoryFileAction } from '@/lib/projectRepositories';
 import { cn } from '@/lib/utils';
 import { FileTreeChevron } from '../files/FileTreeRowParts';
+import { ROW_ACTION_CLASS } from './rowAction';
 
 export type RepositoryListing = {
   shown: readonly ProjectRepository[];
@@ -23,8 +24,8 @@ export type RepositoryListing = {
 
 const ROW_STYLE: React.CSSProperties = { blockSize: 'calc(max(1lh, 1rem) + 0.5rem)' };
 const ROW_CLASS = 'group relative flex w-full min-w-0 items-center rounded-md typography-meta select-none';
-const TOGGLE_CLASS = 'flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:bg-interactive-hover';
-const PICK_CLASS = 'flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-start focus-visible:outline-none';
+const TOGGLE_CLASS = cn(ROW_ACTION_CLASS, 'size-6');
+const PICK_CLASS = 'oc-control-focus flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md text-start outline-none';
 const NESTED_ROW_CLASS = 'ps-6';
 
 const rowFill = (isActive: boolean): string => (
@@ -36,7 +37,7 @@ const rowFill = (isActive: boolean): string => (
 const Dot: React.FC = () => <span aria-hidden className="shrink-0 text-muted-foreground/60">·</span>;
 
 const RepositoryName: React.FC<{ repository: ProjectRepository; strong?: boolean }> = ({ repository, strong = false }) => (
-  <span dir="ltr" className={cn('min-w-0 truncate', strong ? 'typography-ui-header font-semibold' : 'typography-meta')}>
+  <span dir="ltr" className={cn('min-w-0 truncate', strong ? 'typography-ui-header font-medium' : 'typography-meta')}>
     {repository.label}
   </span>
 );
@@ -98,7 +99,7 @@ export const RepositoryRow = React.memo<{
       <button type="button" onClick={() => onActivate(repository.directory)} className={PICK_CLASS}>
         <Icon
           name="git-repository"
-          className={cn('size-3.5 shrink-0', repository.isActive ? 'text-[var(--primary-text)]' : 'text-muted-foreground')}
+          className={cn('size-3.5 shrink-0', repository.isActive ? 'text-foreground' : 'text-muted-foreground')}
         />
         <RepositoryName repository={repository} strong />
         <RepositoryFacts repository={repository} />
@@ -127,7 +128,7 @@ export const RepositoryRow = React.memo<{
           }}
           aria-label={stageAllLabel}
           data-row-tooltip={stageAllLabel}
-          className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground focus-visible:outline-none focus-visible:bg-interactive-hover [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:end-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-has-[:focus-visible]:pointer-events-auto [@media(hover:hover)]:group-has-[:focus-visible]:opacity-100 [@media(hover:hover)]:focus-visible:pointer-events-auto [@media(hover:hover)]:focus-visible:opacity-100"
+          className={cn(ROW_ACTION_CLASS, 'size-6 transition-[color,opacity] [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:end-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-has-[:focus-visible]:pointer-events-auto [@media(hover:hover)]:group-has-[:focus-visible]:opacity-100 [@media(hover:hover)]:focus-visible:pointer-events-auto [@media(hover:hover)]:focus-visible:opacity-100')}
         >
           <Icon name="add" className="size-3.5" />
         </button>
@@ -147,7 +148,8 @@ const UnreadRepositoryRow = React.memo<{
     <div data-repository-row={repository.directory} className={cn(ROW_CLASS, NESTED_ROW_CLASS, 'gap-1.5')} style={ROW_STYLE} title={detail}>
       <RepositoryName repository={repository} />
       <Dot />
-      <span className="min-w-0 flex-1 truncate typography-meta text-[var(--status-error)]">
+      <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" />
+      <span className="min-w-0 flex-1 truncate typography-meta text-foreground">
         {t('gitView.repositories.couldNotRead')}
       </span>
       <Button type="button" variant="ghost" size="xs" className="me-1 shrink-0" onClick={() => onRetry(repository.directory)}>
@@ -177,7 +179,7 @@ const CleanRepositoriesRow = React.memo<{
         type="button"
         onClick={() => setExpanded((previous) => !previous)}
         aria-expanded={expanded}
-        className={cn(ROW_CLASS, 'text-start text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:bg-interactive-hover')}
+        className={cn(ROW_CLASS, 'oc-control-focus text-start text-muted-foreground outline-none hover:bg-interactive-hover hover:text-foreground')}
         style={ROW_STYLE}
       >
         <span className="flex size-6 shrink-0 items-center justify-center"><FileTreeChevron expanded={expanded} /></span>
@@ -190,12 +192,12 @@ const CleanRepositoriesRow = React.memo<{
           onClick={() => onActivate(repository.directory)}
           aria-current={repository.isActive ? 'true' : undefined}
           data-repository-row={repository.directory}
-          className={cn(ROW_CLASS, NESTED_ROW_CLASS, 'gap-1.5 pe-2 text-start focus-visible:outline-none', rowFill(repository.isActive))}
+          className={cn(ROW_CLASS, NESTED_ROW_CLASS, 'oc-control-focus gap-1.5 pe-2 text-start outline-none', rowFill(repository.isActive))}
           style={ROW_STYLE}
         >
           <Icon
             name="git-repository"
-            className={cn('size-3.5 shrink-0', repository.isActive ? 'text-[var(--primary-text)]' : 'text-muted-foreground')}
+            className={cn('size-3.5 shrink-0', repository.isActive ? 'text-foreground' : 'text-muted-foreground')}
           />
           <RepositoryName repository={repository} />
           <RepositoryFacts repository={repository} />

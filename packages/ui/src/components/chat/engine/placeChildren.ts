@@ -16,3 +16,7 @@ export const placeChildren = (parent: HTMLElement, nodes: readonly HTMLElement[]
         stale.remove();
     }
 };
+
+export const setStyleHeight = (carrier: HTMLElement, height: number | null): void => {
+    carrier.style.height = height === null ? '' : `${height}px`;
+};

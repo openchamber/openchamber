@@ -1,11 +1,11 @@
 import React from 'react';
 import { z } from 'zod';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Spinner } from '@/components/ui/spinner';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import type { JsonValue } from '@/lib/opencode/model';
 import { answerReceivedPage, type ReceivedPage } from '@/lib/received-pages/api';
 import { planSummaryText } from '@/share-document/authoredAnswers';
@@ -166,15 +166,14 @@ export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer
         style={{ colorScheme: currentTheme.metadata.variant }}
       />
       {review ? (
-        <div className="flex max-h-[55%] shrink-0 flex-col gap-2 bg-[var(--status-info-background)] px-3 py-2.5 text-[0.8125rem]">
+        <div className="flex max-h-[55%] shrink-0 flex-col gap-2 bg-[color-mix(in_srgb,var(--status-info)_8%,transparent)] px-3 py-2.5 text-[0.8125rem]">
           <p className="typography-ui-label text-foreground">{t('chat.sharedPage.draft.label')}</p>
-          <div ref={reviewRefElement} tabIndex={-1} className="min-h-0 overflow-y-auto">
+          <div ref={reviewRefElement} tabIndex={-1} {...FOCUS_REGION} className="min-h-0 overflow-y-auto">
             <AnswerReviewView review={review} />
           </div>
           <div className="flex shrink-0 flex-wrap gap-1.5">
-            <Button type="button" size="sm" disabled={!takesAnswer || posting || review.problem !== null} onClick={() => sendReviewed(review)}>
-              {posting ? <Spinner className="size-3.5" aria-hidden /> : null}
-              {t('chat.sharedPage.draft.send')}
+            <Button type="button" size="sm" disabled={!takesAnswer || posting || review.problem !== null} aria-busy={posting} onClick={() => sendReviewed(review)}>
+              <ButtonFeedback state={posting ? 'pending' : null}>{t('chat.sharedPage.draft.send')}</ButtonFeedback>
             </Button>
             <Button type="button" size="sm" variant="ghost" disabled={posting} onClick={edit}>{t('chat.sharedPage.draft.edit')}</Button>
           </div>

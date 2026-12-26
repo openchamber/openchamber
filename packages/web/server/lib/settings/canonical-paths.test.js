@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { createCanonicalPaths } from './canonical-paths.js';
+import { shortenTimer } from '../../../test/short-deadlines.js';
 
 const posixPath = { join: (...parts) => parts.join('/').replace(/\/+/g, '/') };
 const winPath = { join: (...parts) => parts.join('\\').replace(/\\+/g, '\\') };
@@ -91,6 +92,8 @@ describe('canonical settings paths', () => {
   });
 
   it('asks again for a path whose earlier lookup never ends', async () => {
+    const stuck = shortenTimer(3_000, 100);
+    onTestFinished(() => stuck.mockRestore());
     let hung = true;
     const paths = createPaths({ platform: 'linux', realpath: (value) => (hung ? new Promise(() => {}) : Promise.resolve(`/real${value}`)), refreshWaitMs: 20 });
     expect(await canonical(paths, '/nas')).toBe('/nas');

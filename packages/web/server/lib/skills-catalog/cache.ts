@@ -1,54 +1,12 @@
-import { isPersistedCacheEntry, readDiskCache, writeDiskCache } from './disk-cache.js';
-import type { PersistedCacheEntry } from './disk-cache.js';
+import { createDiskBackedEntries } from './disk-cache.js';
 import type { SkillsScanResult } from './scan.js';
 
 const DEFAULT_TTL_MS = 3 * 60 * 60 * 1000;
 const DISK_CACHE_FILE = 'skills-catalog-cache.json';
 const MAX_CONCURRENT_SCANS = 2;
 
-const cache = new Map<string, PersistedCacheEntry>();
+const { entries: cache, load: loadDiskEntries, scheduleWrite: scheduleDiskWrite } = createDiskBackedEntries(DISK_CACHE_FILE);
 const inFlight = new Map<string, Promise<object>>();
-
-let diskLoaded = false;
-let diskWriteTimer: ReturnType<typeof setTimeout> | null = null;
-
-const loadDiskEntries = () => {
-  if (diskLoaded) {
-    return;
-  }
-  diskLoaded = true;
-  const persisted = readDiskCache(DISK_CACHE_FILE);
-  if (!persisted) {
-    return;
-  }
-  const now = Date.now();
-  for (const [key, entry] of Object.entries(persisted)) {
-    if (
-      isPersistedCacheEntry(entry)
-      && entry.expiresAt > now
-    ) {
-      cache.set(key, entry);
-    }
-  }
-};
-
-const scheduleDiskWrite = () => {
-  if (diskWriteTimer) {
-    return;
-  }
-  diskWriteTimer = setTimeout(() => {
-    diskWriteTimer = null;
-    const now = Date.now();
-    const persisted: Record<string, PersistedCacheEntry> = {};
-    for (const [key, entry] of cache.entries()) {
-      if (entry.expiresAt > now) {
-        persisted[key] = entry;
-      }
-    }
-    writeDiskCache(DISK_CACHE_FILE, persisted);
-  }, 1000);
-  diskWriteTimer.unref();
-};
 
 export function getCacheKey({ normalizedRepo, ref, subpath, identityId }: {
   normalizedRepo: string;

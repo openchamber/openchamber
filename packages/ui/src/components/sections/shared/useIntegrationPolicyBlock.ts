@@ -41,11 +41,7 @@ export const useIntegrationPolicyState = (directory: string | null, revision = 0
       .catch((error) => {
         console.warn('[settings] could not read OpenCode integration policies:', error instanceof Error ? error.message : String(error));
         if (cancelled) return;
-        setRead((previous) => (
-          previous.owner === directory
-            ? { status: 'error', hasRead: previous.hasRead, policies: previous.policies, owner: directory }
-            : { status: 'error', hasRead: false, policies: NO_POLICIES, owner: directory }
-        ));
+        setRead((previous) => ({ ...previous, status: 'error' }));
       });
     return () => { cancelled = true; };
   }, [directory, revision]);
@@ -71,6 +67,6 @@ export const useIntegrationPolicyState = (directory: string | null, revision = 0
   return { status: read.status, hasRead: read.hasRead, isBlocked, isBlockedByRule, isAllowedByRule };
 };
 
-export const useIntegrationPolicyBlock = (directory: string | null, revision = 0): ((resource: string) => boolean) => (
-  useIntegrationPolicyState(directory, revision).isBlocked
+export const useIntegrationPolicyBlock = (directory: string | null): ((resource: string) => boolean) => (
+  useIntegrationPolicyState(directory).isBlocked
 );

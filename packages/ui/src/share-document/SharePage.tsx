@@ -66,8 +66,6 @@ export function SharePage({ page, initialLocale, subscribeLocale, subscribeAnswe
     reloadCustomThemes: noopAsync,
     importTheme: async () => currentTheme,
     deleteImportedTheme: noopAsync,
-    isSystemPreference: true,
-    setSystemPreference: noop,
     themeMode: 'system',
     setThemeMode: noop,
     lightThemeId: DEFAULT_LIGHT_THEME_ID,

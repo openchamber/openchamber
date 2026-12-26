@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -62,8 +62,9 @@ export const ClassifierTestButton: React.FC<{
         className="self-start"
         onClick={() => void run()}
         disabled={disabled || state.kind === 'running'}
+        aria-busy={state.kind === 'running'}
       >
-        {state.kind === 'running' ? t('settings.classification.test.running') : t('settings.classification.test.button')}
+        <ButtonFeedback state={state.kind === 'running' ? 'pending' : null}>{t('settings.classification.test.button')}</ButtonFeedback>
       </Button>
       <p
         role="status"

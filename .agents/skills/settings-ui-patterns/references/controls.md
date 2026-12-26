@@ -11,14 +11,15 @@ Use the same primitives and sizes in dialogs. Dividers may separate dialog form 
 
 ## Choices
 
-- Independent booleans use `SettingsCheckboxRow`. Keep a self-explanatory option to checkbox and label. Checkbox and radio marks precede labels. Row click and keyboard handling are built in. Indent dependent options with `ps-6`.
+- `SettingsCheckboxRow` defaults to a switch for changes that apply immediately. Use `control="checkbox"` for multiple selection or changes that wait for Save or Apply. The control precedes the label. Row click and keyboard handling are built in. Use `SETTINGS_SWITCH_INSET_CLASS` for options under a switch.
+- Keep Save beside the fields it applies to. Show progress on the control that started the operation. Use `loading` on the switch row or `ButtonFeedback` inside the action, keeping its original label for sizing. See the [UI kit](../../openchamber-ui-guidance/references/surfaces.md) for transitions.
 - Keep visible option text under its label via `description` so readers can tell which option it explains. Keep it readable at full strength even when the checkbox and label dim, since it often explains why the option is disabled.
 - Use `footer` for links outside the clickable row to avoid nested buttons.
 - Short exclusive choices use `SettingsChipGroup` with `aria-pressed` in a `SettingsFieldRow` aligned with selects and steppers. Long sentence options use `SettingsRadioGroup` and `SettingsRadioOption` under `SettingsControlGroup`. Follow the skill's explanation policy.
 - Put icon and colour palettes under the label with consistent dimensions and gaps. Mark selection subtly with a stable fill or edge so selecting an option leaves its neighbours in place.
 - Keep extension-dependent pickers visible and disabled without providers. Their hints tell users what they can install.
 
-For example, a checkbox can expose its own search anchor and help without a wrapper:
+For example, an immediate setting can expose its own search anchor and help without a wrapper:
 
 ```tsx
 <SettingsCheckboxRow

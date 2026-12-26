@@ -10,12 +10,13 @@ import { mayShareLocalContext } from './context-aliases.js';
 import { z } from 'zod';
 import type { NotesTodos, PlanInput, PlanLinks, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, SharedPlansListing, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
 import {
-  isContextInput, isTodoInput, isPlanInput, isText, isBoolean, isTimestamp, hasErrorCode, isNoteSource, hasRandomUuid, PROJECT_CONTEXT_VERSION,
+  isContextInput, isTodoInput, isPlanInput, isText, isBoolean, isTimestamp, hasErrorCode, isNoteSource, PROJECT_CONTEXT_VERSION,
   PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_BODY_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS, NOTES_TODOS_STORE_LOCAL,
   NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN, sharedPlansUnavailable,
 } from './contracts.js';
 import type { PlanProgress } from './plan-progress.js';
 import { withLinks, withoutKey, parsePlanMarkdown, optionalTextInput, completedInput, planIdInput, dependsOnInput, clampLength, noteOriginInput, notesInput, todosInput, planTitleInput, formatPlanMarkdown, slugifyPlanTitle, planLinksInput, planSessionsInput, withoutRemovedDependencies, withPlanUnlinked } from './stored-inputs.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const createEmptyContext = (): StoredContext => ({
   version: PROJECT_CONTEXT_VERSION,
@@ -99,11 +100,9 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
 
   const planSummaries = createPlanSummaryCache({ fsPromises, parseTitle: (raw) => parsePlanMarkdown(raw).title });
 
-  const idFactory = createId ?? (() => (hasRandomUuid(globalThis.crypto)
-    ? crypto.randomUUID()
-    : `plan_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`));
+  const idFactory = createId ?? (() => crypto.randomUUID());
 
-  const writeLocks = new Map<string, Promise<void>>();
+  const withStorageLock = createKeyedSerializer();
   const lockedNotesTodosFiles = new Map<string, string | null>();
   const notesTodosSwitches = new Map<string, number>();
   const listeners = new Set<(hint?: { origin: 'user' }) => void>();
@@ -168,24 +167,6 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     return stored;
   };
   const writeContextJson = (filePath: string, value: StoredContextInput, links: 'follow' | 'replace' = 'follow') => writeJsonAtomic(fsPromises, filePath, JSON.stringify(value, null, 2), links);
-
-  const withStorageLock = async <T>(storageKey: string, mutate: () => Promise<T>): Promise<T> => {
-    const previous = writeLocks.get(storageKey) || Promise.resolve();
-    let release = () => {};
-    const next = new Promise<void>((resolve) => { release = resolve; });
-    const chained = previous.finally(() => next);
-    writeLocks.set(storageKey, chained);
-
-    await previous;
-    try {
-      return await mutate();
-    } finally {
-      release();
-      if (writeLocks.get(storageKey) === chained) {
-        writeLocks.delete(storageKey);
-      }
-    }
-  };
 
   const withContextLock = <T>(projectId: string, mutate: () => Promise<T>): Promise<T> => {
     const key = sanitizeProjectId(projectId);

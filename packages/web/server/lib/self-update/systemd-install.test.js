@@ -20,7 +20,7 @@ const installCommand = () => `rm -rf '${packagePath}' && mkdir '${packagePath}' 
 
 // Each spawned systemd-run client becomes a job the test starts, runs and ends itself.
 const job = async (index) => {
-  await vi.waitFor(() => expect(jobs.length).toBeGreaterThan(index));
+  await vi.waitFor(() => expect(jobs.length).toBeGreaterThan(index), { interval: 5 });
   return jobs[index];
 };
 
@@ -32,7 +32,7 @@ function createUpdate({ command = installCommand() } = {}) {
     managerFlags: ['--user'], serviceUnit: 'openchamber@wsl.service', serverPid: process.pid,
     release: openRetainedRelease(packagePath, 'npm'), version: '2.0.0', command: nextCommand, environment: ['--setenv=PATH=/usr/bin:/bin'],
   });
-  const settled = () => vi.waitFor(() => expect(update.isPending()).toBe(false));
+  const settled = () => vi.waitFor(() => expect(update.isPending()).toBe(false), { interval: 5 });
   return { ...update, start, settled, readUpdateShells, markFailed };
 }
 
@@ -121,7 +121,7 @@ describe('systemd update', () => {
     const restart = await untilRestart(update);
     unitState = 'active';
     restart.ends(null, 'SIGTERM');
-    await vi.waitFor(() => expect(processes.execFile).toHaveBeenCalled());
+    await vi.waitFor(() => expect(processes.execFile).toHaveBeenCalled(), { interval: 5 });
     expect(update.isPending()).toBe(true);
     expect(liveFile()).toBe('2.0.0');
   });

@@ -147,15 +147,6 @@ describe('plugin secret markers and authoritative bindings', () => {
     expect(detached.options).toEqual({ endpoint: 'https://two.example.test' });
     expect(entries.get(secretKey({ guestId: 'teapot', installationId: INSTALLATION, fieldId: 'apiKey', version: VERSION_2 }))).toBe('runtime-two');
   });
-
-  it('treats missing values as null and raises a storage error for an unavailable or failed backend', async () => {
-    const vault = fakeVault();
-    expect(await vault.get({ guestId: 'teapot', installationId: INSTALLATION, fieldId: 'apiKey', version: VERSION_1 })).toBeNull();
-    const unavailable = fakeVault(new Map(), false);
-    await expect(unavailable.get({ guestId: 'teapot', installationId: INSTALLATION, fieldId: 'apiKey', version: VERSION_1 })).rejects.toBeInstanceOf(PluginSecretStorageError);
-    await expect(unavailable.set({ guestId: 'teapot', installationId: INSTALLATION, fieldId: 'apiKey', version: VERSION_1 }, 'x')).rejects.toBeInstanceOf(PluginSecretStorageError);
-    await expect(unavailable.delete({ guestId: 'teapot', installationId: INSTALLATION, fieldId: 'apiKey', version: VERSION_1 })).rejects.toBeInstanceOf(PluginSecretStorageError);
-  });
 });
 
 describe('protected system vault backends', () => {

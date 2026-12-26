@@ -3,7 +3,7 @@ import { Popover } from '@base-ui/react/popover';
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
@@ -154,8 +154,8 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
               {item.messageId ? <Button size="xs" variant="link" onClick={() => open(props.sessionId, item.messageId)}>{t('subagents.panel.openSession')}</Button> : null}
             </article>)}
           </div>
-          {before ? <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void run({ before })}>
-            {t('inlineComment.actions.showMore')}{busy === 'older' ? <Spinner className="size-3" /> : null}
+          {before ? <Button variant="outline" size="sm" disabled={!!busy} aria-busy={busy === 'older'} onClick={() => void run({ before })}>
+            <ButtonFeedback state={busy === 'older' ? 'pending' : null}>{t('inlineComment.actions.showMore')}</ButtonFeedback>
           </Button> : null}
           </>}
         </LeadSection> : null}

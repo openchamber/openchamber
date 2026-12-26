@@ -78,8 +78,8 @@ const applyCommitPromptVariables = (
   recentCommits: string,
 ): string => {
   return template
-    .replace(/\{\{\s*selected_files\s*\}\}/g, selectedFiles)
-    .replace(/\{\{\s*recent_commits\s*\}\}/g, recentCommits);
+    .replace(/\{\{\s*selected_files\s*\}\}/g, () => selectedFiles)
+    .replace(/\{\{\s*recent_commits\s*\}\}/g, () => recentCommits);
 };
 
 export const formatRecentCommitSubjects = (messages: string[]): string => {

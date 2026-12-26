@@ -25,11 +25,6 @@ export interface OpenChamberProjectAction {
   source?: ProjectSetupSource;
 }
 
-export interface OpenChamberProjectActionsState {
-  actions: OpenChamberProjectAction[];
-  primaryActionId: string | null;
-}
-
 export type ProjectDraftStarter = DraftStarterRef & { source: ProjectSetupSource };
 
 const sourceSchema = z.enum(['shared', 'personal']);
@@ -230,10 +225,6 @@ export async function updateSharedProjectSetup(project: ProjectRef, patch: Share
   }
 }
 
-export async function getWorktreeSetupCommands(project: ProjectRef): Promise<string[]> {
-  return (await getProjectSetup(project)).setupWorktree;
-}
-
 export async function getWorktreeCreateCommand(project: ProjectRef): Promise<string> {
   return (await getProjectSetup(project)).personal.createWorktreeCommand;
 }
@@ -256,21 +247,6 @@ export async function getProjectDraftStarters(project: ProjectRef): Promise<Proj
 
 export async function saveProjectDraftStarters(project: ProjectRef, starters: DraftStarterRef[]): Promise<boolean> {
   return updateProjectSetup(project, { draftStarters: sanitizeStarterRefs(starters) });
-}
-
-export async function getProjectActionsState(project: ProjectRef): Promise<OpenChamberProjectActionsState> {
-  const setup = await getProjectSetup(project);
-  return { actions: setup.projectActions, primaryActionId: setup.projectActionsPrimaryId };
-}
-
-export async function saveProjectActionsState(
-  project: ProjectRef,
-  value: OpenChamberProjectActionsState,
-): Promise<boolean> {
-  return updateProjectSetup(project, {
-    projectActions: value.actions.map(withoutSource),
-    projectActionsPrimaryId: value.primaryActionId,
-  });
 }
 
 const withoutSource = (action: OpenChamberProjectAction): OpenChamberProjectAction => {

@@ -264,7 +264,6 @@ Each canonical project ID starts at version zero. Removing a project advances th
   - `normalizeManagedRemoteTunnelPresets(value)`
   - `normalizeManagedRemoteTunnelPresetTokens(value)`
   - `isUnsafeSkillRelativePath(value)`
-  - `sanitizeTypographySizesPartial(input)`
   - `normalizeStringArray(input)`
   - `sanitizeModelRefs(input, limit)`
   - `sanitizeSkillCatalogs(input)`

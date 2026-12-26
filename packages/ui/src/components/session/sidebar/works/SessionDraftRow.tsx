@@ -61,7 +61,7 @@ export function SessionDraftRow({ draft, projectId, depth, detailed: detailedReq
         role="button"
         tabIndex={0}
         className={cn(
-          '@container relative flex min-w-0 flex-1 items-center gap-1 focus-visible:outline-none',
+          '@container relative flex min-w-0 flex-1 items-center gap-1 oc-control-focus outline-none',
           !alwaysShowActions && '[--oc-actions-reserve:0.625rem]',
         )}
         aria-label={t('sessions.sidebar.draft.openAria', { label })}
@@ -76,7 +76,7 @@ export function SessionDraftRow({ draft, projectId, depth, detailed: detailedReq
           dir="auto"
           className={cn(
             'oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label italic',
-            selected ? 'text-interactive-selection-foreground' : 'oc-title-rest',
+            selected ? 'font-medium text-interactive-selection-foreground' : 'oc-title-rest',
             !alwaysShowActions && 'group-hover/draft:oc-actions-mask group-has-[:focus-visible]/draft:oc-actions-mask',
           )}
         >
@@ -109,7 +109,7 @@ export function SessionDraftRow({ draft, projectId, depth, detailed: detailedReq
             <button
               type="button"
               className={cn(
-                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
                 alwaysShowActions ? 'h-6 w-6' : 'h-4 w-4',
               )}
               aria-label={t('sessions.sidebar.draft.discard')}

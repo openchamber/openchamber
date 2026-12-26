@@ -64,7 +64,7 @@ export function TrackerProjectMapping({
     reportSettingsSaveState('saving');
     try {
       const saved = toView(await trackers.mappingSet(providerId, {
-        defaultProjectPath: next.defaultProjectPath ?? null,
+        defaultProjectPath: next.defaultProjectPath,
         containerProjectPaths,
       }));
       if (!saved) {

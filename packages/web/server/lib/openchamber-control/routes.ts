@@ -7,12 +7,14 @@ import { parseWorkTarget } from '../nodes/delegation.js';
 import { squadArtifactRefusal } from '../nodes/policy.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
+import { isSecureOrLocalConnection } from '../security/client-address.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { HubCaller } from '../node-self/routes.js';
 import type { HubStanding } from '../client-auth/hub-clients.js';
 import type { ControlInput } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
+import { carriesSecretValue, INSECURE_SECRET_ANSWER_ERROR } from './secret-request.js';
 import type { createOpenChamberControlService } from './service.js';
 import type { ControlErrorDetails } from './error.js';
 
@@ -137,8 +139,11 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
     }
   });
 
+  app.get('/api/openchamber/secret/connection', (req, res) => res.json({ canSendValues: isSecureOrLocalConnection(req) }));
+
   app.post('/api/openchamber/secret/answer', express.json({ limit: '512kb' }), async (req, res) => {
     if (isHubRequest(req)) return res.status(403).json({ error: 'Open this card in the session machine’s own window.' });
+    if (carriesSecretValue(req.body ?? {}) && !isSecureOrLocalConnection(req)) return res.status(403).json({ error: INSECURE_SECRET_ANSWER_ERROR, code: 'insecure_connection' });
     try {
       return res.json(await controlService.answerSecret(req.body ?? {}));
     } catch (error) {

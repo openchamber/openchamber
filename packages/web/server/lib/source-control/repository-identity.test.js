@@ -498,5 +498,6 @@ describe('source-control repository identity', () => {
     expect(redactSensitiveText('failed https://example.com/repo?access_token=query-secret#private')).toBe(
       'failed https://example.com/repo',
     );
+    expect(redactSensitiveText('sent Authorization: Bearer abc123, refused')).toBe('sent Authorization=[redacted], refused');
   });
 });

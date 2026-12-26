@@ -7,6 +7,7 @@ import {
   toEcPrivateJwk,
   acceptObject,
   advancePin,
+  AccountCoreError,
   assertKeyCommit,
   contextSalt,
   diff3,
@@ -19,7 +20,6 @@ import {
   envelopeDigest,
   formatRecoveryKit,
   fromBase64Url,
-  isAccountCoreError,
   keyCommit,
   logicalKey,
   mergeFields,
@@ -89,8 +89,8 @@ const rejects = async (run: () => Promise<object | string | void>, code: string)
   try {
     await run();
   } catch (error) {
-    if (error instanceof Error && isAccountCoreError(error) && error.code === code) return;
-    throw new Mismatch(`expected ${code}, got ${error instanceof Error && isAccountCoreError(error) ? error.code : String(error)}`);
+    if (error instanceof AccountCoreError && error.code === code) return;
+    throw new Mismatch(`expected ${code}, got ${error instanceof AccountCoreError ? error.code : String(error)}`);
   }
   throw new Mismatch(`expected ${code}, but it was accepted`);
 };
@@ -333,13 +333,14 @@ const mergeCases = (): Case[] => [
   ...mergeVectors.diff3.map((entry) => ({ suite: 'merge', name: `diff3: ${entry.name}`, run: async () => sameJson(diff3(entry.base, entry.local, entry.remote), entry.expected, 'diff3') })),
 ];
 
-export const runVectors = async (compression: Compression): Promise<VectorResult[]> => {
+export const runVectors = async (compression: Compression, suite?: string): Promise<VectorResult[]> => {
   const cases = [
     ...bytesCases(), ...kdfCases(), ...objectIdCases(), ...envelopeCases(compression), ...wrapCases(), ...headCases(),
     ...keyringCases(), ...enrolmentCases(), ...enrolmentMatchCases(), ...recoveryCases(), ...cutoverCases(), ...mergeCases(),
   ];
   const results: VectorResult[] = [];
   for (const entry of cases) {
+    if (suite && entry.suite !== suite) continue;
     try {
       await entry.run();
       results.push({ suite: entry.suite, name: entry.name, ok: true, detail: '' });

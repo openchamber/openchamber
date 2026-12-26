@@ -205,7 +205,7 @@ export const MarkdownPreviewSearch: React.FC<MarkdownPreviewSearchProps> = ({
   }
 
   return (
-    <div className={cn('absolute inset-e-3 top-3 z-10 flex items-center gap-1 rounded-lg border border-edge bg-[var(--surface-elevated)] px-1.5 py-1 shadow-lg', className)}>
+    <div className={cn('absolute inset-e-3 top-3 z-10 flex items-center gap-1 oc-glass-popover oc-glass-floating rounded-[var(--oc-radius-panel)] px-1.5 py-1', className)}>
       <Icon name="search" className="ms-0.5 size-3.5 text-muted-foreground" />
       <Input
         ref={inputRef}
@@ -217,20 +217,24 @@ export const MarkdownPreviewSearch: React.FC<MarkdownPreviewSearchProps> = ({
         onKeyDown={handleKeyDown}
         placeholder={t('filesView.preview.find.placeholder')}
         aria-label={t('filesView.preview.find.placeholder')}
-        className="h-7 w-40 rounded-md px-2 py-0 text-sm md:w-56"
+        inputSize="compact"
+        className="w-40 md:w-56"
       />
       <span
-        className="min-w-12 px-1 text-center typography-micro text-muted-foreground tabular-nums"
+        className="grid min-w-12 px-1 text-center typography-micro text-muted-foreground tabular-nums"
         aria-live="polite"
         aria-label={total > 0
           ? t('filesView.preview.find.countAria', { current: index + 1, total })
           : t('filesView.preview.find.noMatches')}
       >
-        {query.trim() && total === 0
-          ? t('filesView.preview.find.noMatches')
-          : total > 0
-            ? `${index + 1}/${total}`
-            : ''}
+        <span aria-hidden="true" className="invisible [grid-area:1/1]">{t('filesView.preview.find.noMatches')}</span>
+        <span className="[grid-area:1/1]">
+          {query.trim() && total === 0
+            ? t('filesView.preview.find.noMatches')
+            : total > 0
+              ? `${index + 1}/${total}`
+              : ''}
+        </span>
       </span>
       <FindBarButton label={t('filesView.preview.find.previousAria')} icon="arrow-up" onClick={goToPrevious} disabled={total === 0} />
       <FindBarButton label={t('filesView.preview.find.nextAria')} icon="arrow-down" onClick={goToNext} disabled={total === 0} />

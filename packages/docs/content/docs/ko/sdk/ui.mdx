@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-키트는 옅은 색상 버튼, 배지, 알림 제목, 입력 검증 메시지와 링크에 호스트가 계산한 텍스트 색상을 사용합니다. 대비를 직접 계산할 필요는 없습니다.
+키트는 파괴적 동작 버튼, 배지, 입력 검증 메시지와 링크에 호스트가 계산한 텍스트 색상을 사용합니다. 대비를 직접 계산할 필요는 없습니다.
 
 직접 작성한 CSS에서는 `applyHostReady`가 제공하는 `--primary-text`, `--success-text`, `--warning-text`, `--error-text`, `--info-text`와 해당 `--oc-*-text` 별칭을 사용할 수 있습니다. 중립적이거나 옅은 색상 배경 위의 텍스트에 사용하세요. 배경 채우기에는 기본 색상을 유지하고, 단색 `--oc-primary` 배경의 텍스트에는 `--oc-primary-fg`를 사용하세요. 색상을 최신으로 유지하려면 모든 `onReady` 스냅샷을 적용하세요.
 
@@ -70,7 +70,7 @@ const select = mountSelect(root, {
 
 | 함수 | 그리는 것 |
 | --- | --- |
-| `mountButton` | 버튼. `variant`는 `default`, `secondary`, `outline`, `ghost`, `destructive`. `size`는 `default`, `sm`, `xs`. `loading`은 스피너를 표시하고 클릭을 막습니다. |
+| `mountButton` | 버튼. `variant`는 `default`, `secondary`, `outline`, `ghost`, `destructive`, `destructive-confirm`. `size`는 `default`, `sm`, `xs`. `loading`은 스피너를 표시하고 클릭을 막습니다. `success`는 체크 표시를 보여 줍니다. |
 | `mountTextField` | 레이블이 있는 입력란. `multiline`이면 textarea가 됩니다. 선택적 `helper` 또는 `error` 텍스트, `password` 마스킹, 토큰과 id를 위한 `mono`가 있습니다. |
 | `mountSearchField` | 돋보기와 지우기 버튼이 있는 검색창. Escape로 지웁니다. |
 | `mountSelect` | 드롭다운. `searchable`을 주면 목록 위에 필터 입력란이 추가됩니다. 화살표 키로 이동, Enter로 선택, Escape로 닫습니다. |
@@ -80,13 +80,37 @@ const select = mountSelect(root, {
 | `mountList` | 키보드로 다루기 좋은 목록. 각 행에 앞쪽 키, 제목, 부제목, 오른쪽 정렬 메타 텍스트, 배지를 넣을 수 있습니다. |
 | `mountEmpty` | 가운데 정렬된 빈 상태. 제목, 본문 한 줄, 선택적 버튼. |
 | `mountSpinner` | 선택적 레이블이 있는 로딩 링. |
-| `mountBanner` | 톤이 있는 알림. 제목, 본문, 선택적 동작. |
+| `mountBanner` | 옅은 색조의 알림. 색상 아이콘, 제목, 본문, 선택적 동작. |
 | `mountSeparator` | 얇은 선. 가운데에 선택적 레이블을 둘 수 있습니다. |
 | `mountProgress` | 0에서 100까지의 진행 표시줄. |
-| `mountMenu` | 동작 목록을 여는 버튼. 항목은 destructive, disabled, 또는 구분선이 될 수 있습니다. |
+| `mountMenu` | 동작 목록을 여는 버튼. 항목은 destructive, disabled, 또는 구분선이 될 수 있습니다. `variant`를 지정하지 않으면 버튼은 `secondary`입니다. |
 | `mountText` | 제공자에서 온 텍스트. Markdown 형식의 이미지와 `http(s)` 링크는 실제 이미지와 링크가 되고, 나머지는 일반 텍스트로 남으므로 신뢰할 수 없는 내용도 안전하게 보여줄 수 있습니다. |
 
 컨트롤 옆에 단순한 헬퍼 세 개가 함께 제공됩니다. `filterSelectOptions(options, query)`는 `mountSelect`가 사용하는 매칭입니다. `splitTextMedia(text)`는 `mountText`가 그리기 전에 하는 처리입니다. `moveListSelection`은 목록, 셀렉트, 메뉴가 공유하는 키보드 이동으로, 직접 목록을 만들 때 쓸 수 있습니다.
+
+## 버튼을 고르고 결과 알리기
+
+`default`는 페이지의 가장 중요한 동작 하나에 쓰는 채워진 버튼입니다. 나머지에는 `outline`, `secondary`, `ghost`를 사용하세요. `destructive`는 확인 창을 여는 동작에 쓰는 빨간색 텍스트이고, `destructive-confirm`은 그 동작을 완료하는 채워진 빨간색 버튼입니다.
+
+`success`에는 `"Copied"`처럼 결과를 나타내는 말을 넣습니다. 레이블 자리에 체크 표시가 나타나고, 스크린 리더가 그 텍스트를 읽으며, 버튼 크기는 그대로 유지됩니다. 동작이 성공한 뒤에만 설정하고, 레이블을 되돌리려면 직접 지우세요.
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+`loading`이 켜져 있는 동안에는 체크 표시 대신 스피너가 보입니다. `success`는 클릭을 막지 않습니다.
 
 ## 검색이 있는 목록
 

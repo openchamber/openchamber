@@ -1,15 +1,10 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
-const SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const SETTINGS_FILE = path.join(openChamberDataDir(), 'settings.json');
 
 const isModelOverride = (value: unknown): value is string => typeof value === 'string';
 const isWalkthroughModelSettings = (value: unknown): value is {

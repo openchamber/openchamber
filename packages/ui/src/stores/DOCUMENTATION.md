@@ -305,8 +305,9 @@ and the walkthrough depend on it, so their entry points read the store through
 `hooks/useSmallModelAvailability` and show a disabled control with the reason
 instead of failing after the click. Session renaming reads `titlesAvailable`
 (`useTitleModelAvailability`), because a title model picked in Settings can run
-while no small model exists. Cached per runtime + directory for a
-minute, refetched only while the control that asks is open; a config change
+while no small model exists, and names the model of the session's last reply,
+because the title falls back to it. Cached per runtime + directory + session
+model for a minute, refetched only while the control that asks is open; a config change
 (provider login, settings save) or a runtime switch drops every answer. A failed
 or malformed fetch keeps the previous answer: an unreachable server is not
 evidence that the model went away. Callers with a graceful fallback (a note kept
@@ -1172,6 +1173,7 @@ Important properties:
 - worktree bootstrap polling and session/worktree machinery stay keyed on the project root even while a nested repository is selected; only git data and actions follow the selection
 - runtime reset replaces all live entries with that runtime's persisted branch seeds and invalidates old completions
 - status, branches, log, identity, repository probes, and prefetch diffs commit through runtime and per-channel generations
+- a status answer outdated by a newer read or by a git change is dropped, except the first one of a directory that is behind file edits only: with nothing on screen yet it is stored with `lastStatusFetch: 0` ("no current read"), and the next answer replaces it. While agents work, each file change outdates the read in flight, so a panel that waited for a current answer stayed on "Checking repository" for as long as they worked (`awaitsFirstStatus`, `stores/gitStatusRead.ts`). It never follows a newer "not a repository", an unreadable repository or a runtime switch, nor a git action that ended after the read began: a branch switch, commit, stage or revert would show the old branch or list again. An invalidation counts as a git action unless its sender says `files`. Editor saves say so, and tools that write files, and shell or `execute` calls whose text runs no git beyond reading (`lib/gitCommands.ts`). A script that runs git without naming it passes for a file edit, so its old list can show until the re-read ends
 - status mutations advance a revision so older refreshes cannot undo optimistic or confirmed index changes. The loading state is not tied to publishing a result: the newest visible status read owns it and clears it when it settles, a silent read never takes it, and an older visible read leaves a newer one's alone
 - a successful status-affecting git mutation also advances that revision: the HTTP adapter's cache invalidation notifies the store through `lib/gitStatusInvalidation.ts` (the VS Code bridge adapter has no client-side status cache and emits nothing, so the `lib/gitApi.ts` facade notifies for it, and only for it). A mutation's invalidation names the runtime that answered it (`runtimeKeyOfResponse`), so a reply that lands after a switch to another server leaves that server's status read of the same path current
 - `fetchStatus({ force: true })` and `fetchAll({ force: true })` cross both the store and runtime transport caches; a forced reconciliation must reach the active runtime rather than reuse an unexpired browser status snapshot

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createDevTunnelRuntime } from '../dev-tunnel/runtime.js';
 import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
+import { BUN_OUTDATED, NodeError } from './errors.js';
 import { registerNodesRoutes } from './http.js';
 import { nodeKeyOf } from './paths.js';
 import { PREVIEW_IDLE_MS, createPreviewListeners, isOnHubComputer } from './preview-listeners.js';
@@ -92,6 +93,16 @@ const startListeners = async (machinePort, timers = manualTimers()) => {
   cleanups.push(() => previews.closeAll());
   return { previews, opened, wanted, timers };
 };
+
+it('shows why this Bun cannot open a preview as the page itself', async () => {
+  const sentence = 'Update Bun to 1.4.4 or later';
+  const lines = [];
+  const listeners = createPreviewListeners({ openSocket: () => Promise.reject(new NodeError(BUN_OUTDATED, sentence)), want: () => undefined, logger: { warn: (line) => lines.push(line) } });
+  cleanups.push(() => listeners.closeAll());
+  const port = await listeners.open(NODE, 5173);
+  expect(await get(port)).toBe(sentence);
+  expect(lines).toEqual([`[nodes] preview of machine ${NODE} failed: ${BUN_OUTDATED}: ${sentence}`]);
+});
 
 describe('preview listeners', () => {
   it('serves a machine\'s dev server on a loopback port of the hub, through the machine\'s own dev tunnel', async () => {
