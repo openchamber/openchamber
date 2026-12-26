@@ -8,6 +8,7 @@ import { bootLikeReact } from "../app/boot";
 import { followOwnerOpenchamberControlStream } from "@/lib/ownerControlStream";
 import { loadSurface } from "../app/load-surface";
 import { lastSessionRestore } from "../app/last-session-restore";
+import { memoryDebugOpen } from "../app/memory-debug/toggle";
 import { reselectSession } from "../app/mobile-shell/session-sync";
 import { CommentsProvider } from "../app/comments/CommentsProvider";
 import { ComposerHost } from "../app/composer/ComposerHost";
@@ -105,6 +106,8 @@ export function AppRoot(props: { onShowWired: () => void }) {
     },
   );
   const multirun = loadSurface(chromeReady, () => import("../app/multirun/MultirunScreen"));
+  const memoryDebugShown = memoryDebugOpen();
+  const memoryDebug = loadSurface(memoryDebugShown, () => import("../app/memory-debug"), () => memoryDebugShown.set(false));
   loadSurface(chromeReady, loadMarkdownRenderer);
   effect(() => {
     if (chromeReady()) return;
@@ -425,6 +428,10 @@ export function AppRoot(props: { onShowWired: () => void }) {
       {() => {
         const SettingsSurface = settings()?.SettingsSurface;
         return SettingsSurface ? <SettingsSurface /> : null;
+      }}
+      {() => {
+        const MemoryDebugHost = memoryDebugShown() ? memoryDebug()?.MemoryDebugHost : undefined;
+        return MemoryDebugHost ? <MemoryDebugHost onClose={() => memoryDebugShown.set(false)} /> : null;
       }}
       <Toaster />
       <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />

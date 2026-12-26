@@ -78,10 +78,10 @@ describe("MemoryDebugPanel", () => {
 
   test("the header's copy and reset act on the streaming tab", async () => {
     const app = await openUnit("memory-debug-streaming", FRAME);
-    await app.press("label:Copy streaming debug JSON");
+    await app.press("id:debug-panel-copy");
     expect(probeCount(app, "copy")).toBe(1);
     expect(app.texts()).toContain("VS Code Bridge Metrics");
-    await app.press("label:Reset streaming metrics");
+    await app.press("id:debug-panel-reset");
     expect(probeCount(app, "reset-stream")).toBe(1);
     expect(app.texts()).toContain("No UI streaming samples yet. Start a stream and keep this panel open.");
     expect(app.texts()).not.toContain("VS Code Bridge Metrics");
@@ -92,15 +92,15 @@ describe("MemoryDebugPanel", () => {
     expect(app.accessibility("label:Fetch requests in flight over time, peak 9")?.role).toBe("image");
     expect(app.accessibility("label:In-flight request age percentiles (p50, p90, p99, max) over time")?.role).toBe("image");
     expect(app.texts()).toContain("last 300s");
-    await app.press("label:Reset request tracking");
+    await app.press("id:debug-panel-reset");
     expect(probeCount(app, "reset-requests")).toBe(1);
     expect(app.texts()).toContain("No requests tracked yet. Keep this panel open to record fetch activity.");
   });
 
   test("the close button closes it; the reset buttons show only on their tabs", async () => {
     const app = await openUnit("memory-debug", FRAME);
-    expect(app.count("label:Reset streaming metrics")).toBe(0);
-    expect(app.count("label:Reset request tracking")).toBe(0);
+    expect(app.count("id:debug-panel-reset")).toBe(0);
+    expect(app.count("id:debug-panel-reset")).toBe(0);
     await app.press("label:Close");
     expect(probeCount(app, "close")).toBe(1);
     expect(app.count("id:debug-panel")).toBe(0);

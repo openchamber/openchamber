@@ -26,6 +26,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { openOrToggleLeadDraft } from "@/sync/session-lead";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { toggleMemoryDebug } from "../memory-debug/toggle";
 import { t } from "../../lib/i18n";
 import { translateUi } from "../../lib/i18n/ui-translate";
 import { snapshot } from "../../state/bind";
@@ -127,6 +128,7 @@ export function paletteCommands({ isMobile, overviewAvailable, directory, projec
     secondary("open-notes", t("commandPalette.item.openNotes"), "sticky-note", "open_notes", openNotes),
     secondary("open-todos", t("commandPalette.item.openTodos"), "checkbox-circle", "open_todos", openTodos),
     secondary("restart-opencode", t("commandPalette.item.restartOpenCode"), "restart", "restart_opencode", restartOpenCode(translateUi)),
+    secondary("toggle-memory-debug", t("commandPalette.item.toggleMemoryDebug"), "bug", undefined, toggleMemoryDebug),
     ...projectActionCommands(projectActions),
   ];
 }

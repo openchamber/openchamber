@@ -1,6 +1,7 @@
 import { Canvas, cleanup, Clipboard, reduceMotion, Scroll, signal, Text, token, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { t } from "../../lib/i18n";
 import { Button } from "../button";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
@@ -15,63 +16,67 @@ import type {
 } from "./memory-debug.states";
 
 export const memoryDebugStrings = {
-  title: "Debug Panel",
-  tabs: { memory: "Memory", streaming: "Streaming", requests: "Requests" },
-  sessionsInMemory: "Sessions in Memory",
-  uiStreamingMetrics: "UI Streaming Metrics",
-  vscodeBridgeMetrics: "VS Code Bridge Metrics",
-  noUiSamples: "No UI streaming samples yet. Start a stream and keep this panel open.",
-  noVscodeSamples: "No VS Code bridge samples yet.",
-  totalMessages: "Total Messages",
-  cachedSessions: "Cached Sessions",
-  userMessages: "User Messages",
-  assistantMessages: "Assistant Messages",
-  viewportWindow: "Viewport Window",
-  zombieTimeout: "Zombie Timeout",
-  githubTotalRequests: "GitHub Total Requests",
-  metrics: "Metrics",
-  samples: "Samples",
-  lastUpdate: "Last Update",
-  uiMetrics: "UI Metrics",
-  vscodeMetrics: "VS Code Metrics",
-  messageListRenders: "MsgList Renders",
-  messageListStreamRenders: "MsgList Stream Renders",
-  chatMessageRenders: "ChatMessage Renders",
-  chatMessageStreamRenders: "ChatMessage Stream Renders",
-  chatMessageStaticDuringStream: "ChatMessage Static During Stream",
-  chatMessageStaticOutsideActiveTurn: "ChatMessage Static Outside Active Turn",
-  messagesValue: (count: number) => `${count} messages`,
-  minutesValue: (count: number) => `${count} minutes`,
-  msgsValue: (count: number) => `${count} msgs`,
-  roleMsgsValue: (user: number, assistant: number) => `U ${user} / A ${assistant}`,
-  countValue: (value: number) => `count ${value}`,
-  avgValue: (value: number) => `avg ${value}`,
-  maxValue: (value: number) => `max ${value}`,
-  totalValue: (value: number) => `total ${value}`,
-  logState: "Log State",
-  copyJson: "Copy JSON",
-  logCurrentState: "Log current memory state to browser console",
-  copied: "Streaming debug JSON copied",
-  copyFailed: "Failed to copy JSON",
-  copyHint: "Copy exports both UI and VS Code streaming metrics as JSON",
-  inFlight: "In flight",
-  peak: "Peak",
-  duration: "Duration",
-  totalRequests: "Total Requests",
-  tracking: "Tracking",
-  now: "now",
-  noSamples: "No requests tracked yet. Keep this panel open to record fetch activity.",
-  chartLabel: (peak: number) => `Fetch requests in flight over time, peak ${peak}`,
-  windowHint: (seconds: number) => `last ${seconds}s`,
-  percentileChartLabel: "In-flight request age percentiles (p50, p90, p99, max) over time",
-  idle: "idle",
-  live: "live",
-  notAvailable: "n/a",
-  untitled: "Untitled",
-  copyStreaming: "Copy streaming debug JSON",
-  resetStreaming: "Reset streaming metrics",
-  resetRequests: "Reset request tracking",
-  close: "Close",
+  get title() { return t("memoryDebugPanel.title"); },
+  tabs: {
+    get memory() { return t("memoryDebugPanel.tabs.memory"); },
+    get streaming() { return t("memoryDebugPanel.tabs.streaming"); },
+    get requests() { return t("memoryDebugPanel.tabs.requests"); },
+  },
+  get sessionsInMemory() { return t("memoryDebugPanel.section.sessionsInMemory"); },
+  get uiStreamingMetrics() { return t("memoryDebugPanel.section.uiStreamingMetrics"); },
+  get vscodeBridgeMetrics() { return t("memoryDebugPanel.section.vscodeBridgeMetrics"); },
+  get noUiSamples() { return t("memoryDebugPanel.section.noUiSamples"); },
+  get noVscodeSamples() { return t("memoryDebugPanel.section.noVscodeSamples"); },
+  get totalMessages() { return t("memoryDebugPanel.metric.totalMessages"); },
+  get cachedSessions() { return t("memoryDebugPanel.metric.cachedSessions"); },
+  get userMessages() { return t("memoryDebugPanel.metric.userMessages"); },
+  get assistantMessages() { return t("memoryDebugPanel.metric.assistantMessages"); },
+  get viewportWindow() { return t("memoryDebugPanel.metric.viewportWindow"); },
+  get zombieTimeout() { return t("memoryDebugPanel.metric.zombieTimeout"); },
+  get githubTotalRequests() { return t("memoryDebugPanel.metric.githubTotalRequests"); },
+  get metrics() { return t("memoryDebugPanel.metric.metrics"); },
+  get samples() { return t("memoryDebugPanel.metric.samples"); },
+  get lastUpdate() { return t("memoryDebugPanel.metric.lastUpdate"); },
+  get uiMetrics() { return t("memoryDebugPanel.metric.uiMetrics"); },
+  get vscodeMetrics() { return t("memoryDebugPanel.metric.vscodeMetrics"); },
+  get messageListRenders() { return t("memoryDebugPanel.metric.messageListRenders"); },
+  get messageListStreamRenders() { return t("memoryDebugPanel.metric.messageListStreamRenders"); },
+  get chatMessageRenders() { return t("memoryDebugPanel.metric.chatMessageRenders"); },
+  get chatMessageStreamRenders() { return t("memoryDebugPanel.metric.chatMessageStreamRenders"); },
+  get chatMessageStaticDuringStream() { return t("memoryDebugPanel.metric.chatMessageStaticDuringStream"); },
+  get chatMessageStaticOutsideActiveTurn() { return t("memoryDebugPanel.metric.chatMessageStaticOutsideActiveTurn"); },
+  get logState() { return t("memoryDebugPanel.actions.logState"); },
+  get copyJson() { return t("memoryDebugPanel.actions.copyJson"); },
+  get logCurrentState() { return t("memoryDebugPanel.tooltip.logCurrentState"); },
+  get copied() { return t("memoryDebugPanel.streaming.copy.copied"); },
+  get copyFailed() { return t("memoryDebugPanel.streaming.copy.failed"); },
+  get copyHint() { return t("memoryDebugPanel.streaming.copy.hint"); },
+  get inFlight() { return t("memoryDebugPanel.requests.inFlight"); },
+  get peak() { return t("memoryDebugPanel.requests.peak"); },
+  get duration() { return t("memoryDebugPanel.requests.duration"); },
+  get totalRequests() { return t("memoryDebugPanel.requests.totalRequests"); },
+  get tracking() { return t("memoryDebugPanel.requests.tracking"); },
+  get now() { return t("memoryDebugPanel.requests.now"); },
+  get noSamples() { return t("memoryDebugPanel.requests.noSamples"); },
+  get percentileChartLabel() { return t("memoryDebugPanel.requests.percentileChartLabel"); },
+  get idle() { return t("memoryDebugPanel.common.idle"); },
+  get live() { return t("memoryDebugPanel.common.live"); },
+  get notAvailable() { return t("memoryDebugPanel.common.notAvailable"); },
+  get untitled() { return t("memoryDebugPanel.common.untitled"); },
+  messagesValue: (count: number) => t("memoryDebugPanel.metric.messagesValue", { count }),
+  minutesValue: (count: number) => t("memoryDebugPanel.metric.minutesValue", { count }),
+  msgsValue: (count: number) => t("memoryDebugPanel.metric.msgsValue", { count }),
+  roleMsgsValue: (user: number, assistant: number) => t("memoryDebugPanel.metric.roleMsgsValue", { user, assistant }),
+  countValue: (value: number) => t("memoryDebugPanel.metric.countValue", { value }),
+  avgValue: (value: number) => t("memoryDebugPanel.metric.avgValue", { value }),
+  maxValue: (value: number) => t("memoryDebugPanel.metric.maxValue", { value }),
+  totalValue: (value: number) => t("memoryDebugPanel.metric.totalValue", { value }),
+  chartLabel: (peak: number) => t("memoryDebugPanel.requests.chartLabel", { peak }),
+  windowHint: (seconds: number) => t("memoryDebugPanel.requests.windowHint", { seconds }),
+  get copyStreaming() { return t("memoryDebugPanel.actions.copyJson"); },
+  get resetStreaming() { return t("session.newWorktree.actions.reset"); },
+  get resetRequests() { return t("session.newWorktree.actions.reset"); },
+  get close() { return t("dialog.common.actions.close"); },
 };
 
 export const COPY_STATE_MS = 1500;
@@ -413,8 +418,8 @@ export function MemoryDebugPanel(props: MemoryDebugPanelProps) {
     else console.log("[DebugPanel] Session store state:", state);
   };
 
-  const iconButton = (icon: IconName, label: string, onPress: () => void) => (
-    <Button size="xs" variant="ghost" accessibilityLabel={label} onPress={onPress}>
+  const iconButton = (part: string, icon: IconName, label: string, onPress: () => void) => (
+    <Button testID={ids?.panel ? `${ids.panel}-${part}` : undefined} size="xs" variant="ghost" accessibilityLabel={label} onPress={onPress}>
       <Icon name={icon} class="size-4" />
     </Button>
   );
@@ -460,8 +465,8 @@ export function MemoryDebugPanel(props: MemoryDebugPanelProps) {
                 class={`flex-row items-center justify-between rounded-[4px] p-1.5 ${stat.isCurrent ? "bg-debug-session-current-bg" : "bg-debug-session-bg"}`}
               >
                 <View class="min-w-0 flex-1 flex-row items-center gap-2">
-                  <View testID={ids?.sessionTitle?.(at)} class="min-w-0 shrink truncate text-surface-foreground">
-                    <Text class="text-[12.5px] leading-[18px]" style={{ writingDirection: "auto" }}>
+                  <View testID={ids?.sessionTitle?.(at)} class="min-w-0 shrink text-surface-foreground">
+                    <Text class="truncate text-[12.5px] leading-[18px]" style={{ writingDirection: "auto" }}>
                       {stat.title}
                     </Text>
                   </View>
@@ -592,7 +597,7 @@ export function MemoryDebugPanel(props: MemoryDebugPanelProps) {
               <Meta class="text-surface-muted-foreground">{memoryDebugStrings.inFlight}</Meta>
               <View class="flex-row">
                 <Meta class="font-medium text-surface-foreground">{String(snapshot().inFlight)}</Meta>
-                <Meta class="text-surface-muted-foreground">{` · ${memoryDebugStrings.peak} `}</Meta>
+                <Meta class="text-surface-muted-foreground">{` · ${memoryDebugStrings.peak}\u00a0`}</Meta>
                 <Meta class="font-medium text-surface-foreground">{String(snapshot().peak)}</Meta>
               </View>
             </View>
@@ -650,11 +655,11 @@ export function MemoryDebugPanel(props: MemoryDebugPanelProps) {
         <View class="flex-row items-center gap-1">
           {tab() === "streaming" ? (
             <>
-              {iconButton("file-copy", memoryDebugStrings.copyStreaming, () => void copyStreaming())}
-              {iconButton("refresh", memoryDebugStrings.resetStreaming, () => props.onResetStreamPerf?.())}
+              {iconButton("copy", "file-copy", memoryDebugStrings.copyStreaming, () => void copyStreaming())}
+              {iconButton("reset", "refresh", memoryDebugStrings.resetStreaming, () => props.onResetStreamPerf?.())}
             </>
           ) : null}
-          {tab() === "requests" ? iconButton("refresh", memoryDebugStrings.resetRequests, () => props.onResetRequests?.()) : null}
+          {tab() === "requests" ? iconButton("reset", "refresh", memoryDebugStrings.resetRequests, () => props.onResetRequests?.()) : null}
           {props.onClose ? (
             <Button size="icon" variant="ghost" class="size-6" accessibilityLabel={memoryDebugStrings.close} onPress={props.onClose}>
               <Icon name="close" class="size-4" />

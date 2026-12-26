@@ -33,7 +33,7 @@ test("the palette lists React's web commands in React's order", () => {
     "new-session", "new-worktree", "new-worktree-dialog", "new-lead", "toggle-session-goal", "add-project", "toggle-sidebar", "toggle-terminal",
     "context-usage", "cycle-theme", "toggle-reasoning-traces", "open-status", "open-settings", "open-source-board", "reload-ui",
     "collapse-sessions-all", "expand-sessions-all", "pin-session", "copy-session-id", "copy-session-link", "open-multi-run", "open-archive",
-    "open-notes", "open-todos", "restart-opencode",
+    "open-notes", "open-todos", "restart-opencode", "toggle-memory-debug",
   ]);
 });
 

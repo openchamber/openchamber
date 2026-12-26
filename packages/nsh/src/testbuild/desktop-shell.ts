@@ -20,6 +20,7 @@ import type { ThemeMode } from "@/types/theme";
 
 import { GLOBAL_SHORTCUT_IDS } from "../app/shell/global-shortcuts";
 import { invokeActiveSelectionAddToChat } from "../app/chat/selection-toolbar";
+import { toggleMemoryDebug } from "../app/memory-debug/toggle";
 import { followViewedMiniChats } from "../app/viewed-chats";
 import { configureDesktopMenu, desktopBridge, localServerSupported } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
@@ -76,6 +77,7 @@ const STORE_MENU_ACTIONS = {
   "add-selection-to-chat": invokeActiveSelectionAddToChat,
   about: () => useUIStore.getState().setAboutDialogOpen(true),
   "help-dialog": () => useUIStore.getState().toggleHelpDialog(),
+  "toggle-memory-debug": toggleMemoryDebug,
   "command-palette": () => useUIStore.getState().toggleCommandPalette(),
   "change-workspace": () => sessionEvents.requestDirectoryDialog(),
   "toggle-right-sidebar": () => {
