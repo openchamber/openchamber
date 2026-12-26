@@ -320,7 +320,7 @@ export function readSessionMessageRecordsSnapshot(
 export function useSessionMessageRecords(
   sessionID: string,
   directory?: string,
-  options?: { enabled?: boolean; suspendPartUpdates?: boolean; suspendPartUpdatesForMessageId?: string | null },
+  options?: { enabled?: boolean; readsOnceDisabled?: boolean; suspendPartUpdates?: boolean; suspendPartUpdatesForMessageId?: string | null },
 ) {
   const store = useDirectoryStore(directory)
   const snapshotRef = useRef<SessionMessageRecordsSnapshot>({
@@ -339,7 +339,8 @@ export function useSessionMessageRecords(
       return EMPTY_SESSION_MESSAGE_RECORDS
     }
     if (options?.enabled === false) {
-      return snapshotRef.current.sessionID === sessionID ? snapshotRef.current.list : EMPTY_SESSION_MESSAGE_RECORDS
+      const held = snapshotRef.current.sessionID === sessionID ? snapshotRef.current.list : EMPTY_SESSION_MESSAGE_RECORDS
+      if (held.length > 0 || !options.readsOnceDisabled) return held
     }
 
     snapshotRef.current = readSessionMessageRecordsSnapshot(
@@ -350,7 +351,7 @@ export function useSessionMessageRecords(
       options?.suspendPartUpdatesForMessageId ?? undefined,
     )
     return snapshotRef.current.list
-  }, [options?.enabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
+  }, [options?.enabled, options?.readsOnceDisabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
 
   const subscribe = useCallback((notify: () => void) => {
     if (!sessionID || options?.enabled === false) return () => undefined

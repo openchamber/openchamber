@@ -1,4 +1,4 @@
-import { expect, jest, test } from 'bun:test';
+import { expect, jest, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -15,7 +15,7 @@ const withSideChat = async (run: (chat: {
   toggle: () => Promise<void>;
   close: () => void;
   settle: () => Promise<void>;
-}) => Promise<void>) => {
+}) => Promise<void>, opened = true) => {
   const dom = installDom(() => new Promise<Response>(() => {}));
   const { EditorView } = await import('@codemirror/view');
   const { ParityProviders } = await import('@/components/chat/engine/native/testing/ParityProviders');
@@ -76,9 +76,12 @@ const withSideChat = async (run: (chat: {
     await act(async () => getSyncChildStores().ensureChild(directory, { bootstrap: false }).setState({
       session: [session(SIDE), session(MAIN)], message: { [SIDE]: [], [MAIN]: [] },
     }));
-    await act(async () => useUIStore.getState().openContextPanelTab(directory, {
-      mode: 'chat', dedupeKey: `session:${SIDE}`, targetDirectory: directory,
-    }));
+    await act(async () => {
+      useUIStore.getState().openContextPanelTab(directory, {
+        mode: 'chat', dedupeKey: `session:${SIDE}`, targetDirectory: directory,
+      });
+      if (!opened) close();
+    });
     await settle();
     await run({
       side,
@@ -224,4 +227,53 @@ test('a side chat saves where it was being read when another tab takes the panel
       else Reflect.deleteProperty(HTMLElement.prototype, name);
     }
   }
+}), 60_000);
+
+const withPreparedChat = (run: (chat: {
+  side: () => HTMLElement | null;
+  toggle: () => Promise<void>;
+  quiet: () => Promise<void>;
+  answered: (idle: number, viewed: number) => Promise<void>;
+}) => Promise<void>) => withSideChat(async ({ side, toggle, settle }) => {
+  const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+  const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+  const prefetch = spyOn(SessionMessageLoader.prototype, 'prefetch').mockResolvedValue(undefined);
+  const quiet = async () => {
+    await act(async () => { jest.advanceTimersByTime(1_500); });
+    await settle();
+  };
+  const answered = (idle: number, viewed: number) => act(async () => useGlobalSessionsStore.getState().upsertSession({
+    id: SIDE, directory, projectID: 'repo', title: SIDE, time: { created: 1, updated: idle, idle, viewed },
+    cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }));
+  try {
+    await answered(10, 10);
+    await quiet();
+    expect(side()).not.toBeNull();
+    await run({ side, toggle, quiet, answered });
+  } finally {
+    prefetch.mockRestore();
+  }
+}, false);
+
+test('a prepared side chat is not mounted in the switch back to its project, but at a quiet moment after it', () => withPreparedChat(async ({ side, quiet }) => {
+  const { useContextWindowStore } = await import('@/lib/contextWindow/store');
+  const go = (followedDirectory: string | null) => act(async () => useContextWindowStore.setState({ followedDirectory }));
+  await go('/other');
+  expect(side()).toBeNull();
+  await go(null);
+  expect(side()).toBeNull();
+  await quiet();
+  expect(side()).not.toBeNull();
+}), 60_000);
+
+test('a prepared side chat is built anew for a reply it has not shown, and that one opens', () => withPreparedChat(async ({ side, toggle, quiet, answered }) => {
+  const before = side();
+  await answered(20, 10);
+  await quiet();
+  const waiting = side();
+  expect(waiting).not.toBeNull();
+  expect(waiting === before).toBe(false);
+  await toggle();
+  expect(side() === waiting).toBe(true);
 }), 60_000);

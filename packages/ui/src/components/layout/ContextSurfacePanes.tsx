@@ -22,6 +22,7 @@ import { useViewedNodePlan } from '@/lib/viewedNodePlan';
 import { browserPanelKey, useFieldDictationStore, useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
 import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useSync } from '@/sync/use-sync';
 import { useI18n } from '@/lib/i18n';
 import { resolveProjectContextId } from '@/lib/projectContextApi';
 import { cn } from '@/lib/utils';
@@ -41,7 +42,7 @@ import {
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
 import { markSessionViewed } from '@/sync/notification-store';
-import { useSessionUnread } from '@/sync/session-unread';
+import { useSessionUnreadReply } from '@/sync/session-unread';
 import { setExternallyViewedSession } from '@/sync/sync-context';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
@@ -54,6 +55,7 @@ import { ZoneSurfaceDragContext } from './zoneSurfaceDragContext';
 import { useZoneHostsStore } from './zoneHosts';
 import { useRightSlotStore } from './rightSlot';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
+import { useMountedSideChat } from '@/hooks/useMountedSideChat';
 import { useTrueFor } from '@/hooks/useTrueFor';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { FileEditorSlotPane } from './FileEditorSlotPane';
@@ -257,15 +259,24 @@ export const ContextSurfacePanes: React.FC = () => {
   }, [chatActiveTab?.targetDirectory, directoryKey]);
   const lastChatTab = chatZone.activeTab?.mode === 'chat' ? chatZone.activeTab : null;
   const lastChatSessionID = lastChatTab ? getSessionIDFromDedupeKey(lastChatTab.dedupeKey) : null;
-  const missedReply = useSessionUnread(lastChatSessionID ?? '') && contentHidden(chatZone.zone);
+  const unreadReply = useSessionUnreadReply(lastChatSessionID ?? '');
+  const missedReply = unreadReply !== null && contentHidden(chatZone.zone);
   const chatReleased = useTrueFor(!chatZone.isOpen, missedReply ? 0 : CLOSED_CHAT_RELEASE_MS);
-  const shownChatTab = chatReleased ? null : lastChatTab;
-  const shownChatSessionID = shownChatTab ? lastChatSessionID : null;
   const heldByMainChat = useSessionUIStore((state) => (
-    !chatZone.isOpen && shownChatSessionID !== null && state.currentSessionId === shownChatSessionID
+    !chatZone.isOpen && lastChatSessionID !== null && state.currentSessionId === lastChatSessionID
   ));
-  const mountedChatTab = heldByMainChat ? null : shownChatTab;
-  const mountedChatSessionID = mountedChatTab ? shownChatSessionID : null;
+  const { prefetchSession } = useSync();
+  const chatMounted = useMountedSideChat({
+    sessionId: lastChatSessionID,
+    directory: (lastChatTab?.targetDirectory ? normalizeContextPanelDirectoryKey(lastChatTab.targetDirectory) : '') || directoryKey || null,
+    unreadReply,
+    isOpen: chatZone.isOpen,
+    released: chatReleased,
+    shownElsewhere: heldByMainChat,
+    load: prefetchSession,
+  });
+  const mountedChatTab = chatMounted ? lastChatTab : null;
+  const mountedChatSessionID = mountedChatTab ? lastChatSessionID : null;
   const mountedChatDirectory = React.useMemo(() => (
     mountedChatTab?.targetDirectory ? normalizeContextPanelDirectoryKey(mountedChatTab.targetDirectory) : ''
   ) || directoryKey || null, [directoryKey, mountedChatTab?.targetDirectory]);

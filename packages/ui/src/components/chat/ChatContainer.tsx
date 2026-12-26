@@ -140,7 +140,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionMessages,
         sessionMessageLoadState,
         historyMeta,
-    } = useColumnMessages({ active: visible, currentSessionId, currentSessionKey, effectiveSessionDirectory });
+    } = useColumnMessages({ active: visible, pinned, currentSessionId, currentSessionKey, effectiveSessionDirectory });
     useSeekLeadConversation(visible && projection?.hasHuman === false ? currentSessionId : null, effectiveSessionDirectory,
         sessionMessageLoadState.status === 'ready' && !sessionMessageLoadState.error && !sessionMessageLoadState.complete
             ? sessionMessageLoadState.cursor : undefined, messageLoader);

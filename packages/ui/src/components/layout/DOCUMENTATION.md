@@ -458,6 +458,16 @@ a newer draft. The whole chat goes at once when the main chat shows its session,
 because the composer of a panel still sliding away holds the draft that chat is
 about to read.
 
+After a reload the side chat's first open was blank until its messages arrived,
+and loading them early alone moved the whole build of the chat into the click.
+`useMountedSideChat` loads the last side chat's messages 1.5 seconds after its
+project opens and then, at a quiet moment, mounts it in the same closed state. It
+reads its messages once and follows nothing until it opens. Every time a closed
+chat goes, it is prepared again the same way: after the 30 seconds, after a visit
+to another project, after the main chat showed its session, and after each reply
+it has not shown, so that it stands at the start of that reply. Only one chat
+waits this way, never one on another machine or in a stopped space.
+
 Editors, terminals, walkthroughs and extension pages retain undo, sessions,
 reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also

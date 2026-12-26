@@ -52,6 +52,13 @@ export const useSessionUnread = (sessionId: string): boolean => (
   useGlobalSessionsStore(useCallback((state) => isSessionUnread(state.entityById.get(sessionId)), [sessionId]))
 )
 
+export const useSessionUnreadReply = (sessionId: string): number | null => (
+  useGlobalSessionsStore(useCallback((state) => {
+    const session = state.entityById.get(sessionId)
+    return isSessionUnread(session) ? session?.time.idle ?? 0 : null
+  }, [sessionId]))
+)
+
 export const useSessionMarkedUnread = (sessionId: string): boolean => (
   useGlobalSessionsStore(useCallback((state) => isSessionMarkedUnread(state.entityById.get(sessionId)), [sessionId]))
 )
