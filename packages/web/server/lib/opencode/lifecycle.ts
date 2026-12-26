@@ -22,6 +22,7 @@ import type { Application } from '../shared/http-contracts.js';
 import type { DiagnosticJournal } from '../diagnostics/contracts.js';
 import type { EnvironmentVariables, ProcessEnvironment } from '../environment/variables.js';
 import { describeOpenCodeLaunch, type ManagedOpenCodeLaunch, type ManagedOpenCodeLaunchSpec, type OpenCodeLaunchDiagnostics } from './launch-contract.js';
+import { checkOpenCodeFileWatching, forgetOpenCodeLaunchNotices } from './launch-notices.js';
 import { dropOverriddenProxyVariables, managedOpenCodeSpawnEnv, setActiveOpenCodeProxy } from './managed-proxy-env.js';
 
 export type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
@@ -320,7 +321,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const closeManagedOpenCodeChild = async (child: ChildProcess, darwinLease: boolean, darwinDirect: boolean) => {
     const pid = child?.pid;
-    setActiveOpenCodeProxy(null);
+    forgetOpenCodeLaunchNotices();
     try {
       await terminateManagedOpenCodeChild(child, darwinLease, darwinDirect);
     } finally {
@@ -334,12 +335,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const formatCapturedOutput = ({ stdout, stderr }: { stdout: string; stderr: string }) => {
     const parts = [];
-    if (stdout.trim()) {
-      parts.push(`stdout:\n${stdout.trim()}`);
-    }
-    if (stderr.trim()) {
-      parts.push(`stderr:\n${stderr.trim()}`);
-    }
+    if (stdout.trim()) parts.push(`stdout:\n${stdout.trim()}`);
+    if (stderr.trim()) parts.push(`stderr:\n${stderr.trim()}`);
     return parts.length > 0 ? parts.join('\n\n') : 'No stdout/stderr captured';
   };
 
@@ -373,6 +370,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     const launchFingerprint = managedProcessRegistry?.supportsRecovery ? await managedLaunchFingerprint(binary, args).catch(() => null) : null;
     const darwinLease = darwinStandalone && await canUseDarwinProcessLease({ cwd, env: spawnEnv.env });
     const darwinDirect = darwinStandalone && !darwinLease;
+    Object.assign(spawnEnv.env, await checkOpenCodeFileWatching(spawnEnv.env, launchWrapperType));
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
     const child = darwinLease ? spawnDarwinLeasedProcess(binary, args, { cwd, env: spawnEnv.env }) : spawn(binary, args, {
       cwd,

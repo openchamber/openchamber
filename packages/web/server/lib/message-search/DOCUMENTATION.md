@@ -78,14 +78,15 @@ its size shows under the switch, with Rebuild beside it. Reasoning stays
 opt-in, since it can make the index several times bigger.
 
 The runtime reads the setting at startup; `persistSettings` calls
-`setEnabled` when the key changes. Switching off stops the indexer (after the
-session being read finishes), closes the file and keeps it. Switching on
+`setEnabled` when the key changes. Switching off aborts the indexer's requests to
+OpenCode, stops it, closes the file and keeps it. Switching on
 opens it and walks the session list, which re-reads every session changed
 while search was off and drops deleted ones. Start, stop and delete run one
 after another in the order asked. The status endpoint waits for that queue,
 so it answers with the state a switch or delete just asked for produced, not
-the one before it. Shutdown waits for in-flight session reads and lifecycle
-overlays before the file closes under them.
+the one before it. Shutdown aborts in-flight session reads too, since a
+frozen OpenCode never answers them, and waits for lifecycle overlays before the
+file closes under them.
 
 ## Ownership
 

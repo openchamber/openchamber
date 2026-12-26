@@ -18,6 +18,8 @@ const OPENCODE_ARTIFACT = 'openchamber';
 
 const truthy = (value) => value === '1' || value?.toLowerCase() === 'true';
 
+export const watchesFiles = () => !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER);
+
 export const databasePath = (data = Global.Path.data) => {
   const filename = process.env.OPENCODE_DB ?? 'opencode.db';
   return filename === ':memory:' ? filename : path.resolve(data, filename);
@@ -46,6 +48,7 @@ const readHandoff = Effect.fnUntraced(function* () {
 });
 
 const serve = Effect.fnUntraced(function* (options) {
+  yield* Effect.addFinalizer(() => Effect.promise(options.releaseWatcher));
   const handoff = yield* readHandoff();
   const global = yield* Global.Service;
   const environmentPassword = process.env.OPENCODE_PASSWORD || process.env.OPENCODE_SERVER_PASSWORD || undefined;
@@ -84,7 +87,7 @@ const serve = Effect.fnUntraced(function* (options) {
     },
     windows: { gitbash: process.env.OPENCODE_GIT_BASH_PATH },
     fs: {
-      filewatcher: !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER),
+      filewatcher: watchesFiles(),
       fff: process.env.OPENCODE_DISABLE_FFF === undefined ? process.platform !== 'win32' : !truthy(process.env.OPENCODE_DISABLE_FFF),
     },
   });

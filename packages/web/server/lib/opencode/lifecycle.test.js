@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { injectedEnvKeys } from '../injected-env.js';
 
@@ -35,7 +35,9 @@ const originalOpencodeBinary = process.env.OPENCODE_BINARY;
 const originalPath = process.env.PATH;
 const originalFetch = globalThis.fetch;
 
+beforeEach(() => { vi.stubEnv('OPENCODE_DISABLE_FILEWATCHER', '1'); });
 afterEach(() => {
+  vi.unstubAllEnvs();
   spawnMock.mockReset();
   spawnSyncMock.mockReset();
   execFileMock.mockReset();

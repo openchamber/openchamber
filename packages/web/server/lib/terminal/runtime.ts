@@ -938,7 +938,7 @@ export function createTerminalRuntime({
     }
   }, 5 * 60 * 1000);
 
-  const stop = async () => {
+  const stop = async (limitMs?: number) => {
     server.off('upgrade', upgradeHandler); clearInterval(idleSweep);
     for (const session of sessions.values()) { session.retired = true; discardOutput(session); }
     for (const client of wsServer?.clients ?? []) client.terminate();
@@ -953,7 +953,7 @@ export function createTerminalRuntime({
     const hadSessions = sessions.size > 0;
     sessions.clear();
     if (hadSessions) announceSessionsChanged();
-    await shutdownProcesses(terminals);
+    await shutdownProcesses(terminals, { limitMs });
     await Promise.allSettled([...pendingTerminations]);
     if (!wsServer) return;
     const closingServer = wsServer;
@@ -965,8 +965,8 @@ export function createTerminalRuntime({
     ]);
     wsServer = null;
   };
-  const shutdown = () => {
-    if (!shutdownPromise) shutdownPromise = stop();
+  const shutdown = (limitMs?: number) => {
+    if (!shutdownPromise) shutdownPromise = stop(limitMs);
     return shutdownPromise;
   };
   return { shutdown, listTerminals, readTerminal, closeTerminal, createSession: (fields: TerminalRequestFields, agentSessionId?: string) => createSession(fields, agentSessionId).then(({ id }) => id) };

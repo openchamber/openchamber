@@ -60,7 +60,7 @@ import { createFsSearchRuntime as createFsSearchRuntimeFactory } from './lib/fs/
 import { createOpenCodeLifecycleRuntime, type OpenCodeLifecycleState } from './lib/opencode/lifecycle.js';
 import { createWebManagedProcessRegistry, protectedManagedInstanceIds } from './lib/opencode/managed-process-registry.js';
 import { readWarmupDirectories } from './lib/opencode/default-directory.js';
-import { activeOpenCodeProxy } from './lib/opencode/managed-proxy-env.js';
+import { openCodeLaunchNotices } from './lib/opencode/launch-notices.js';
 import { createOpenCodeEnvRuntime, type OpenCodeEnvState } from './lib/opencode/env-runtime.js';
 import { providedLoginShellEnvSnapshot } from './lib/opencode/login-shell-env.js';
 import { resolveOpenCodeEnvConfig, resolveProxyRequestTimeoutMs } from './lib/opencode/env-config.js';
@@ -2513,7 +2513,7 @@ async function main(options: WebUiServerOptions = {}) {
         isOpenCodeReady,
         lastOpenCodeError,
         lastOpenCodeLaunchDiagnostics,
-        openCodeProxy: isExternalOpenCode ? null : activeOpenCodeProxy(),
+        ...openCodeLaunchNotices(isExternalOpenCode),
         lastOpenCodeHealthFailure,
         lastManagedOpenCodeProcess,
         lastOpenCodeRestartDiagnostics,

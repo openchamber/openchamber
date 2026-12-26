@@ -9,6 +9,7 @@ import { createHash, randomBytes } from 'crypto';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { resolveWorkingDirectoryChange } from './workingDirectoryChange';
 import { createManagedProcessRegistry, type ManagedProcessRegistry } from './opencodeProcessRegistry';
+import { checkOpenCodeFileWatching } from '../../web/server/lib/opencode/launch-notices.js';
 import { prepareManagedOpenCodeEnv, withManagedOpenCodeProxy } from '../../web/server/lib/opencode/managed-opencode-env.js';
 import { assignInjectedEnv } from './injected-env';
 import { checkOpenCodeVersionOutput } from './opencodeVersion';
@@ -515,6 +516,7 @@ export function createOpenCodeManager(
       startup.signal.throwIfAborted();
       userOwnsOpenCodeConfig = (process.env.OPENCODE_CONFIG ?? '').trim().length > 0;
       serverEnv = withManagedOpenCodeProxy(prepareManagedOpenCodeEnv({ ...process.env }));
+      Object.assign(serverEnv, await checkOpenCodeFileWatching(serverEnv, null));
       applyPluginSwitchPolicies(serverEnv, serverWorkingDirectory(), { userOwnsConfig: userOwnsOpenCodeConfig });
       server = await spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;

@@ -18,6 +18,7 @@ export interface TerminalShutdownTarget {
 
 export interface TerminalShutdownOptions {
   graceMs?: number;
+  limitMs?: number | undefined;
 }
 
 interface ProcessEntry {
@@ -63,7 +64,7 @@ const signal = (pid: number, name: NodeJS.Signals) => {
   try { process.kill(pid, name); } catch (error) { if (!hasProcessErrorCode(error) || error.code !== 'ESRCH') throw error; }
 };
 
-export async function shutdownTerminalProcesses(terminals: TerminalShutdownTarget[], { graceMs = SHUTDOWN_GRACE_MS }: TerminalShutdownOptions = {}) {
+export async function shutdownTerminalProcesses(terminals: TerminalShutdownTarget[], { graceMs = SHUTDOWN_GRACE_MS, limitMs = graceMs }: TerminalShutdownOptions = {}) {
   if (!terminals.length) return;
   if (process.platform === 'win32') {
     for (const { process: pty } of terminals) {
@@ -72,7 +73,7 @@ export async function shutdownTerminalProcesses(terminals: TerminalShutdownTarge
     return;
   }
 
-  const deadline = Date.now() + graceMs;
+  const deadline = Date.now() + Math.min(graceMs, limitMs);
   const owned = new Map<number, OwnedProcess>();
   const shells = new Map<number, TerminalShutdownProcess>();
   try {
