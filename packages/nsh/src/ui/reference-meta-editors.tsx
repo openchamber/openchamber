@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 
 import type { RepositoryReferenceReviewer } from "@/lib/api/types";
 
+import { oneLine } from "../lib/one-line";
 import { t } from "../lib/i18n";
 import { RowPerson } from "./reference-picker-row";
 
@@ -69,5 +70,5 @@ export function ReferenceAssigneesRow(props: ReferenceAssigneesRowProps) {
 }
 
 export function LoadError(props: LoadErrorProps) {
-  return <Text class="text-status-error-text">{t("references.picker.error.load", { error: props.error })}</Text>;
+  return <Text class="text-status-error-text">{t("references.picker.error.load", { error: oneLine(props.error) })}</Text>;
 }

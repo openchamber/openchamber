@@ -9,7 +9,7 @@ import { fileTypeIconAsset } from "../file-type-icon";
 import { CHIP_ICONS } from "./chipIcons";
 import type { ChipIcon } from "./chipIcons";
 
-export type ChipStyle = { fontSize: number; light: boolean; pressable: (chip: Chip) => boolean };
+export type ChipStyle = { fontSize: number; light: boolean; linkIcon?: (chip: Chip) => ChipIcon | undefined; pressable: (chip: Chip) => boolean };
 
 // The web build runs where React's own composer runs (ReferenceChipWidget), on any form factor.
 export const CHIPS_LIKE_REACT = platform.os === "macos" || platform.os === "linux" || platform.os === "windows" || platform.os === "web";
@@ -123,7 +123,7 @@ function chipDecoration(chip: Chip, text: string, style: ChipStyle): InputDecora
     borderRadius: 6,
     height: Math.round(style.fontSize * 1.3),
     atomic: true,
-    icon: CHIP_ICONS[chipIcon(chip, label)],
+    icon: CHIP_ICONS[style.linkIcon?.(chip) ?? chipIcon(chip, label)],
     iconColor: token("foreground"),
     iconInset: pad,
     iconSize: icon,
@@ -155,7 +155,7 @@ function reactChipDecoration(chip: Chip, index: number, text: string, style: Chi
     borderRadius: 6,
     height: em * 1.3,
     atomic: true,
-    icon: svg || CHIP_ICONS[chipIcon(chip, label)],
+    icon: svg || CHIP_ICONS[style.linkIcon?.(chip) ?? chipIcon(chip, label)],
     iconColor: color,
     iconInset: inset,
     iconSize: icon,

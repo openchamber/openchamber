@@ -65,7 +65,6 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
     waiting: requests.waitingOnSend,
     recordHistory: promptHistory.record,
     sendFailureReporter: sessionFolder.sendFailureReporter,
-    leaveShell: (from) => { if (untracked(key) === from) composerMode.set("normal"); },
     onSent: (result) => props.onSent?.(result),
   });
   const restWaits = () => !props.draft && !btwActive() && queue.sendable().length > 0;

@@ -12,7 +12,7 @@ import { toast } from "../toast";
 import { reserveAttachmentIds, type Attachment } from "./attachments";
 import { MAX_ATTACHMENT_BYTES, type SaveMode } from "./attachment-intake";
 import { ChipTooltip } from "./chipInteraction";
-import type { DraftLanguage, EditorFilesApi, PasteChoice } from "./editor-files";
+import type { DraftLanguage, EditorFilesApi, LinkChip, PasteChoice } from "./editor-files";
 import type { HistoryDraft, HistorySource } from "./history";
 import type { CommandEntry, NamedEntry, SessionEntry } from "./suggestions";
 import { textChange, type Trigger } from "./triggers";
@@ -49,6 +49,7 @@ export type ComposerApi = EditorFilesApi & {
   pickPhoto: () => Promise<void>;
   redirectKey: (event: KeyEvent) => boolean;
   insertText: (text: string) => void;
+  insertInline: (text: string) => void;
   setText: (text: string) => void;
   setDraft: (message: ComposerMessage, selectText?: boolean) => void;
   setNotice: (text: string | null) => void;
@@ -66,7 +67,7 @@ export type ComposerApi = EditorFilesApi & {
   /** Closes the open completion until the trigger changes. */
   dismissAutocomplete: () => void;
   confirmMentions: (names: readonly string[]) => void;
-  showSessionLink: (session: { link: string; title: string }) => void;
+  showLinkChip: (chip: LinkChip) => void;
 };
 
 /** What a host-drawn footer (`ComposerProps.footer`) reads and calls. */
@@ -117,6 +118,7 @@ export type ComposerProps = {
   sessions?: readonly SessionEntry[];
   mentionsEnabled?: boolean;
   mentionContinuesPastSpace?: (query: string) => boolean;
+  onOpenLink?: (url: string) => void;
   language?: DraftLanguage;
   history?: HistorySource;
   /** The host draws the completions (React's popups): the editor reports the open trigger and hands it the list keys instead of drawing its own list. */
@@ -171,7 +173,7 @@ export function Composer(props: ComposerProps) {
   const {
     files, canSend, chipPointer, draft, mentionEntries, history, restoreMentions, completedMentions, pool, notice, trigger,
     moveSelection, decorate, expanded, shell, composing, externalTrigger, suggestionPlacement, insertAtCaret, dismissed, suggestions,
-    highlighted, pick, hasContent, dragging, visible, focused, open, mentions, showSessionLink, editorHeight, cancelEdits,
+    highlighted, pick, hasContent, dragging, visible, focused, open, mentions, showLinkChip, editorHeight, cancelEdits,
     suggestionHeight, largeText, tokenMeasure, decorations, textHeight, dismissedMentions, waitFor, hearChange, updateTrigger, caretStale, caret,
     localCaret, inputOrigin, inputWidth, report,
   } = editing;
@@ -261,6 +263,7 @@ export function Composer(props: ComposerProps) {
       return true;
     },
     insertText: insertAtCaret,
+    insertInline: files.insertInline,
     historySearchQuery: () => (open() || files.offered() ? null : untracked(draft).slice(editing.selection.start, editing.selection.end)),
     complete,
     dismissAutocomplete: () => dismissed.set(true),
@@ -271,7 +274,7 @@ export function Composer(props: ComposerProps) {
       mentions.set([...known, ...added]);
       decorate(untracked(draft), editing.lastTypingEnd);
     },
-    showSessionLink,
+    showLinkChip,
     pickHistory: (index, expected) => applyRecalled(history.jumpTo(index, shownDraft(), expected), "end"),
     setText: (text) => {
       chipPointer.hide();

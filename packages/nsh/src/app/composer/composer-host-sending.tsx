@@ -4,7 +4,6 @@ import { useDraftLinkedReferences } from "@/components/chat/composer/linkedRefer
 import { appendInlineText, appendWithLineBreaks, withLeadingSlashCommand } from "@/components/chat/composer/text";
 import { getCycledPrimaryAgentName, type MobileControlsPanel } from "@/components/chat/mobileControlsUtils";
 import type { ResolvedStarter } from "@/components/chat/useDraftStarters";
-import { useRepositoryReferenceProvider } from "@/components/references/referenceSources";
 import { agentLabel } from "@/lib/agentLabel";
 import { cycleThinkingVariant } from "@/lib/cycleThinkingVariant";
 import { useTabletLayout } from "@/lib/device";
@@ -243,7 +242,6 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
   const editorFocused = signal(false);
   const largePasteOffer = signal<PasteChoice | null>(null);
   const composing = signal(false);
-  const repositoryProvider = useHook(() => useRepositoryReferenceProvider(props.directory || null));
   const abortEscape = useHook(() => useComposerAbortEscape({
     isBlocked: () => untracked(btwActive),
     resolveTarget: () => ({ sessionId: props.sessionId, working: working() }),
@@ -327,7 +325,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
   return {
     dictation, hasContext, phoneHeight, parallelRun, inlineDrafts, attachmentPreview, largePasteOffer, editorFocused, mobileShell,
     composing, controls, modelControlsProps, mobilePanel, classes, canStop, stop, linkedPages, agentStatusText, applySuggestion,
-    repositoryProvider, mobileModelAgentRow, startStarter,
+    mobileModelAgentRow, startStarter,
   };
 }
 

@@ -51,7 +51,7 @@ export function createDraftLanguage(options: {
       if (attempted.has(key)) continue;
       attempted.add(key);
       void loadSessionLinkReference(target).then((reference) => {
-        if (reference) untracked(options.api)?.showSessionLink({ link, title: sessionMentionChip(reference).label });
+        if (reference) untracked(options.api)?.showLinkChip({ link, title: sessionMentionChip(reference).label });
       }).catch(() => undefined);
     }
   };

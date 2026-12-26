@@ -5,6 +5,7 @@ import { REFERENCE_META_TEXT } from "@/components/references/referencePickerItem
 import { countReferenceTimeline, filterReferenceTimeline, newestFirstTimeline } from "@/components/references/referenceTimeline";
 import type { ReferenceActivityFilter, ReferenceCommentItem, ReferenceTimelineEntry } from "@/components/references/referenceTimeline";
 
+import { oneLine } from "../lib/one-line";
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu/dropdown-menu";
@@ -88,7 +89,7 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
     if (shown === "error") {
       return (
         <Text testID={testID("error")} class={`text-status-error-text ${META}`}>
-          {t("references.picker.error.load", { error: props.state.status === "error" ? props.state.error : "" })}
+          {t("references.picker.error.load", { error: props.state.status === "error" ? oneLine(props.state.error) : "" })}
         </Text>
       );
     }

@@ -36,6 +36,20 @@ describe("an action finishes for the chat it started in", () => {
     expect(inShell(app)).toBe(true);
   });
 
+  test("the composer stays in shell mode after a command, as in React", async () => {
+    const app = await openApp();
+    await app.type(INPUT, "!");
+    await app.waitUntil(() => inShell(app));
+    await app.type(INPUT, "ls");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => calls(app).some((call) => call.startsWith("shell:ses_1:")));
+    await app.press("id:finish");
+    await app.waitUntil(() => inShell(app));
+    await app.type(INPUT, "pwd");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => calls(app).filter((call) => call.startsWith("shell:ses_1:")).length === 2);
+  });
+
   test("a chat whose folder is gone does not mark the one shown since", async () => {
     const app = await openApp();
     await runInFirst(app);

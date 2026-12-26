@@ -1,6 +1,7 @@
 import { cleanup, colorScheme, computed, effect, safeAreaInsets, signal, untracked, type Bounds, type InputRef, type ScrollRef } from "nsh";
 import type { InputDecoration } from "nsh/base";
 import { ComposerLanguage } from "openchamber-native";
+import type { Chip } from "openchamber-native";
 
 import { isMentionEntryInText } from "@/components/chat/composer/language/mentions";
 import { reservedComposerCommandNames } from "@/components/chat/composer/submit/guestCommands";
@@ -30,7 +31,7 @@ import {
 } from "./composer-model";
 import { SIGIL_WIDTH } from "./composer-parts";
 import { decorationsFor, fileIconRevision } from "./decorations";
-import { createEditorFiles, type EditorWrite } from "./editor-files";
+import { createEditorFiles, type EditorWrite, type LinkChip } from "./editor-files";
 import { DraftHistory } from "./history";
 import { sessionLink, suggestionsFor, type Suggestion } from "./suggestions";
 import { createCompletedMentions, resolveTrigger, type Trigger } from "./triggers";
@@ -64,7 +65,7 @@ export function createComposerEditing(props: ComposerProps) {
   });
   const mentions = signal<string[]>([]);
   const dismissedMentions = signal<string[]>([]);
-  const sessionLinks = signal<{ link: string; title: string }[]>([]);
+  const linkChips = signal<LinkChip[]>([]);
   const decorations = signal<InputDecoration[]>([]);
   const history = new DraftHistory(props.history);
   let plainPrefix = "";
@@ -209,14 +210,16 @@ export function createComposerEditing(props: ComposerProps) {
       snippets: untracked(snippetNames),
       attachments: untracked(pool).map((a) => a.filename),
       missing: [...(props.missingAttachments ?? [])],
-      sessions: untracked(sessionLinks),
+      sessions: untracked(linkChips).map(({ link, title }) => ({ link, title })),
       typingEnd: typingEnd ?? undefined,
     });
     chipPointer.replaceChips(reading.chips);
     const list = decorationsFor(reading, text, {
       fontSize: COMPOSER_FONT_SIZE,
       light: colorScheme() === "light",
-      pressable: (chip) => chip.kind === "attachment" && props.onOpenAttachment !== undefined,
+      linkIcon: (chip) => linkChipOf(chip, text)?.icon,
+      pressable: (chip) => (chip.kind === "attachment" && props.onOpenAttachment !== undefined)
+        || (linkChipOf(chip, text)?.icon !== undefined && props.onOpenLink !== undefined),
     });
     decorations.set(list);
     props.onDecorations?.(list);
@@ -226,6 +229,8 @@ export function createComposerEditing(props: ComposerProps) {
     text: () => untracked(draft),
     attachments: () => untracked(pool),
     openAttachment: (attachment) => props.onOpenAttachment?.(attachment),
+    linkOf: (chip) => linkChipOf(chip, untracked(draft)),
+    openLink: (link) => props.onOpenLink?.(link),
     editMention: (name, end) => {
       dismissedMentions.update((all) => [...all, name]);
       props.onDraftChange?.(untracked(draft), mentionEntries());
@@ -237,7 +242,7 @@ export function createComposerEditing(props: ComposerProps) {
   effect(() => {
     shell();
     pool();
-    sessionLinks();
+    linkChips();
     commandNames();
     skillNames();
     snippetNames();
@@ -245,8 +250,15 @@ export function createComposerEditing(props: ComposerProps) {
     decorate(untracked(draft), lastTypingEnd);
   });
 
-  const showSessionLink = (session: { link: string; title: string }) => {
-    sessionLinks.update((all) => [...all.filter((known) => known.link !== session.link), session]);
+  const showLinkChip = (chip: LinkChip) => {
+    const known = untracked(linkChips).find(({ link }) => link === chip.link);
+    if (known && known.title === chip.title && known.icon === chip.icon && known.hint === chip.hint) return;
+    linkChips.update((all) => [...all.filter(({ link }) => link !== chip.link), chip]);
+  };
+  const linkChipOf = (chip: Chip, text: string) => {
+    if (chip.kind !== "session") return undefined;
+    const link = text.slice(chip.start, chip.end);
+    return untracked(linkChips).find((known) => known.link === link);
   };
 
   effect(() => {
@@ -385,7 +397,7 @@ export function createComposerEditing(props: ComposerProps) {
     // old query first makes Chromium inherit the hidden chip source's style.
     pendingMention = name ? { name, text: text.slice(0, start) + completion.insert + text.slice(end), start, end: start + completion.insert.length - 1 } : null;
     const session = completion.session;
-    if (session) showSessionLink({ link: sessionLink(session.id), title: session.title });
+    if (session) showLinkChip({ link: sessionLink(session.id), title: session.title });
     programmatic = true;
     // The typed token can already be a chip at this range: a confirmed mention, or a known agent
     // painted once the caret left it. Replacing a chip makes Chromium carry the hidden chip
@@ -428,7 +440,7 @@ export function createComposerEditing(props: ComposerProps) {
     setNotice: (text) => notice.set(text),
     onChoice: (choice) => props.onLargePasteOfferChange?.(choice),
     language: () => props.language,
-    showSessionLink,
+    showLinkChip,
   });
   cleanup(cancelEdits);
 
@@ -436,7 +448,7 @@ export function createComposerEditing(props: ComposerProps) {
     edit, files, canSend, chipPointer, draft, mentionEntries, cited, history, restoreMentions, completedMentions, notifyAttachments,
     pool, notice, trigger, moveSelection, decorate, expanded, shell, caretEdge, activeFocus, composing, externalTrigger,
     suggestionPlacement, insertAtCaret, write, dismissed, suggestions, highlighted, applyCompletion, pick, hasContent, dragging,
-    visible, focused, open, mentions, showSessionLink, editorHeight, cancelEdits, suggestionHeight, largeText, tokenMeasure,
+    visible, focused, open, mentions, showLinkChip, editorHeight, cancelEdits, suggestionHeight, largeText, tokenMeasure,
     decorations, textHeight, dismissedMentions, waitFor, hearChange, updateTrigger, caretStale, caret, localCaret, inputOrigin, inputWidth, report,
     get attachmentDraftGeneration() { return attachmentDraftGeneration; },
     set attachmentDraftGeneration(value: typeof attachmentDraftGeneration) { attachmentDraftGeneration = value; },

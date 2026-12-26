@@ -209,6 +209,7 @@ export function createFirstSend(host: FirstSendHost) {
           if (untracked(key) === createdKey) composerMode.set("normal");
         } else {
           await deliverMessage({ ready: creation, context, isCurrent: current, assertRuntime, sessionId: id, directory: resolved, text: message.text, files, picks: selection, createdIn: resolved, synthetic: [...pendingParts, ...(goal?.synthetic ?? []).map((text) => ({ text }))], confirmedMentions: message.confirmedMentions, agents, shownModel, unconfirmed, onLeaving });
+          context.recordLinks(id, resolved, true);
         }
       })
       .catch(async (error: Error) => {

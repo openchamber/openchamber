@@ -13,19 +13,22 @@ import { toast } from "../toast";
 import { intakeFile, isDocument, MAX_ATTACHMENT_BYTES, tooLargeMessage, type Intake, type SaveMode } from "./attachment-intake";
 import { allocateComposerAttachmentId, assignAttachmentFilenames, citationOf, mimeTypeOf, nextPastedContextFilename, reserveAttachmentIds, type Attachment, type IncomingFile } from "./attachments";
 import { pickComposerFiles, pickComposerPhoto } from "./file-picker";
+import type { ChipIcon } from "./chipIcons";
 import { isLargePaste } from "./largePaste";
 import { createPastedIds, type PastedId, type TextChange } from "./triggers";
 
 const DOUBLE_PASTE_WINDOW_MS = 1000;
 
 type Span = { from: number; to: number };
-type SessionLink = { link: string; title: string };
+export type LinkRead = { links: readonly string[]; done: Promise<void> };
+export type LinkChip = { link: string; title: string; hint?: string; icon?: ChipIcon };
 
 export type EditorWrite = { over?: Span; pasted?: string | null; focus?: boolean; select?: { start: number; end: number } };
 
 export type DraftLanguage = {
   onText: (text: string, mentions: readonly string[]) => void;
-  sessionLinkFor: (sessionId: string) => Promise<SessionLink | null>;
+  sessionLinkFor: (sessionId: string) => Promise<LinkChip | null>;
+  readPastedLinks?: (text: string) => LinkRead | null;
   isReferenceLink: (url: string) => boolean;
 };
 
@@ -61,7 +64,7 @@ export type EditorFilesOptions = {
   setNotice: (text: string | null) => void;
   onChoice: (choice: PasteChoice | null) => void;
   language: () => DraftLanguage | undefined;
-  showSessionLink: (session: SessionLink) => void;
+  showLinkChip: (chip: LinkChip) => void;
 };
 
 let nextPasteOfferId = 1;
@@ -74,6 +77,19 @@ export function createEditorFiles(options: EditorFilesOptions) {
   const offer = signal<PasteOffer | null>(null);
   const pastedIds = createPastedIds();
   const pendingIntake = new Set<Promise<void>>();
+  const holdSendUntil = (work: Promise<void>) => {
+    pendingIntake.add(work);
+    void work.finally(() => pendingIntake.delete(work)).catch(() => undefined);
+  };
+  const linkReads = new Map<string, Promise<void>>();
+  const readPastedLinks = (pasted: string) => {
+    const read = options.shell() ? null : options.language()?.readPastedLinks?.(pasted);
+    if (!read) return;
+    for (const link of read.links) linkReads.set(link, read.done);
+    void read.done.finally(() => {
+      for (const link of read.links) if (linkReads.get(link) === read.done) linkReads.delete(link);
+    }).catch(() => undefined);
+  };
   const attachedNames = () => options.attachments().map((attachment) => attachment.filename);
 
   const insert = (value: string, how?: EditorWrite) => edit(() => {
@@ -130,9 +146,7 @@ export function createEditorFiles(options: EditorFilesOptions) {
     const intake = (files: IncomingFile[], lead: string) => {
       if (files.length === 0 && !lead) return;
       const landRead = (read: Promise<Intake[]>) => {
-        const work = read.then((intakes) => land(intakes, source, lead, isCurrent));
-        pendingIntake.add(work);
-        void work.finally(() => pendingIntake.delete(work));
+        holdSendUntil(read.then((intakes) => land(intakes, source, lead, isCurrent)));
       };
       if (files.some(isDocument)) {
         landRead(readDocuments(files, prepare, incomingNames));
@@ -272,6 +286,7 @@ export function createEditorFiles(options: EditorFilesOptions) {
       write(content, { pasted: content });
       return "changes";
     });
+    readPastedLinks(content);
   };
 
   const linkPastedSession = async (range: PastedId) => {
@@ -283,7 +298,7 @@ export function createEditorFiles(options: EditorFilesOptions) {
     if (current.slice(from, to) !== sessionId) return;
     if (!/^$|[\s.,;:!?)]/.test(current.charAt(to)) || current.endsWith(session.link.slice(0, -sessionId.length), from)) return;
     const shifted = (position: number) => (position <= from ? position : position < to ? from + session.link.length : position + session.link.length - sessionId.length);
-    options.showSessionLink(session);
+    options.showLinkChip(session);
     insert(session.link, { over: { from, to }, select: { start: shifted(selection().start), end: shifted(selection().end) } });
   };
 
@@ -304,6 +319,7 @@ export function createEditorFiles(options: EditorFilesOptions) {
       return;
     }
     insert(current.text + (typedText ?? ""), { focus: true, over, pasted: current.text });
+    readPastedLinks(current.text);
   };
 
   let waitingSend = 0;
@@ -333,6 +349,11 @@ export function createEditorFiles(options: EditorFilesOptions) {
     },
     pickFiles,
     pickPhoto,
+    insertInline: (value: string) => edit(() => {
+      const { start, end } = selection();
+      write(withInlineInsertionBoundaries(value, text().slice(0, start), text().slice(end)), { focus: true });
+      return "changes";
+    }),
     onPaste,
     offered: () => offer() !== null,
     closeOffer: () => offer.set(null),
@@ -345,10 +366,13 @@ export function createEditorFiles(options: EditorFilesOptions) {
       if (current?.kind === "text" && current.expected !== value) offer.set(null);
     },
     afterReading(run: () => void): boolean {
-      if (pendingIntake.size === 0) return false;
+      const sent = text();
+      const waited = [...pendingIntake];
+      if (!options.shell()) for (const [link, done] of linkReads) if (sent.includes(link)) waited.push(done);
+      if (waited.length === 0) return false;
       const isCurrent = draftGuard();
       const wanted = ++waitingSend;
-      void Promise.allSettled([...pendingIntake]).then(() => edit(() => {
+      void Promise.allSettled(waited).then(() => edit(() => {
         if (wanted === waitingSend && isCurrent()) run();
         return "done";
       }));

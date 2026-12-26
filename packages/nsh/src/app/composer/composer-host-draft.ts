@@ -2,7 +2,7 @@ import { cleanup, colorScheme, computed, effect, signal, untracked } from "nsh";
 import { useContext, useMemo } from "react";
 
 import { normalizePath } from "@/components/chat/composer/attachments/filePaths";
-import { withComposerReferences, type ComposerReference } from "@/components/chat/composer/composerReferences";
+import { guestComposerReference, withComposerReferences } from "@/components/chat/composer/composerReferences";
 import { NEW_CHAT_DRAFT_DIRECTORY, resolveWorkDraftComposerKey } from "@/components/chat/composer/input/composerDraftIdentity";
 import { readLinkedReferences, useLinkedReferenceDrafts } from "@/components/chat/composer/linkedReferenceDrafts";
 import { referencesLinkedIn, referenceTextLink } from "@/components/chat/composer/referenceLinks";
@@ -14,7 +14,6 @@ import { useSessionActivity } from "@/hooks/useSessionActivity";
 import { withMissingCitations } from "@/lib/attachmentIdentity";
 import { getChatsRoot, subscribeChatsRoot } from "@/lib/chatDirectories";
 import { createChatDraftIdentity, workDraftComposerKey } from "@/lib/chatDraftPersistence";
-import { guestAttachContextText } from "@/lib/guests/attach-text";
 import type { GuestCommandRoute } from "@/lib/guests/commands";
 import { useGuestDialogStore } from "@/lib/guests/dialog-store";
 import { runGuestCommand } from "@/lib/guests/run-command";
@@ -367,20 +366,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
       }
       if (!stillOwnsDraft()) return;
       if (outcome.ok && outcome.item) {
-        const issue = outcome.item;
-        const reference: ComposerReference = {
-          kind: "guest",
-          providerId: issue.providerId,
-          id: issue.id,
-          title: issue.title,
-          url: issue.url,
-          contextText: guestAttachContextText(issue),
-          thread: issue.kind === "pull" ? "pull" : "issue",
-          author: issue.author,
-          head: issue.branches?.head,
-          base: issue.branches?.base,
-          data: issue.data,
-        };
+        const reference = guestComposerReference(outcome.item);
         const destination = draftId === null ? target : referenceTarget();
         useLinkedReferenceDrafts.getState().set(withComposerReferences(readLinkedReferences(destination), [reference]), destination);
         const current = drafts.draft(resultKey());

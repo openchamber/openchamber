@@ -3,7 +3,7 @@ import { expect, test } from "nsh/test";
 import { useUIStore } from "@/stores/useUIStore";
 
 import "../../src/host/install";
-import { createEditorFiles } from "../../src/ui/composer/editor-files";
+import { createEditorFiles, type DraftLanguage } from "../../src/ui/composer/editor-files";
 
 const document = () => {
   const file = new File(["not a real document"], "plan.docx");
@@ -12,8 +12,8 @@ const document = () => {
 
 type Edit = (action: () => "changes" | "done") => void;
 
-const editorFiles = (edit: Edit = (action) => { action(); }) => createEditorFiles({
-  text: () => "",
+const editorFiles = (edit: Edit = (action) => { action(); }, text = () => "", language?: DraftLanguage) => createEditorFiles({
+  text,
   selection: () => ({ start: 0, end: 0 }),
   attachments: () => [],
   addAttachments: () => undefined,
@@ -26,8 +26,8 @@ const editorFiles = (edit: Edit = (action) => { action(); }) => createEditorFile
   imageSaveMode: () => "attach",
   setNotice: () => undefined,
   onChoice: () => undefined,
-  language: () => undefined,
-  showSessionLink: () => undefined,
+  language: () => language,
+  showLinkChip: () => undefined,
 });
 
 const sendAfterReading = async (hooks: { asked?: (drop: () => void) => void; beforeEdit?: (index: number, drop: () => void) => void }) => {
@@ -64,5 +64,23 @@ test("a document the user is asked about stays offered until the answer", () => 
   const files = editorFiles();
   files.attach([document()]);
   expect(files.offered()).toBe(true);
+  expect(files.afterReading(() => undefined)).toBe(false);
+});
+
+test("a pasted link being read holds only a send whose text holds the link", async () => {
+  let draft = "";
+  let answer = () => {};
+  const link = "https://github.com/acme/app/issues/21";
+  const files = editorFiles((action) => { action(); }, () => draft, {
+    onText: () => undefined, sessionLinkFor: async () => null, isReferenceLink: () => true,
+    readPastedLinks: () => ({ links: [link], done: new Promise((resolve) => { answer = resolve; }) }),
+  });
+  files.onPaste({ type: "paste", text: link, files: [], uris: [], tooLarge: [] });
+  draft = "hi";
+  expect(files.afterReading(() => undefined)).toBe(false);
+  draft = `see ${link}`;
+  const sent = new Promise<void>((resolve) => { expect(files.afterReading(resolve)).toBe(true); });
+  answer();
+  await sent;
   expect(files.afterReading(() => undefined)).toBe(false);
 });

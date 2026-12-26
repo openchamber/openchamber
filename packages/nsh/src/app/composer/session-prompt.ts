@@ -36,7 +36,6 @@ export type SessionPromptHost = ComposerTargets & {
   directory: () => string;
   recordHistory: (runtimeKey: string, sessionId: string, directory: string, text: string, attachments: ComposerMessage["attachments"]) => void;
   sendFailureReporter: () => (error: Error, hasAttachments: boolean) => void;
-  leaveShell: (sendKey: string) => void;
   giveBack: (messages: readonly QueuedMessage[]) => void;
   onSent: (result: { sessionId: string; started: boolean; directory: string }) => void;
 };
@@ -87,12 +86,10 @@ export function createSessionPrompt(host: SessionPromptHost) {
         assertRuntime();
       })
       .then(() => {
-        host.leaveShell(sendKey);
         host.onSent({ sessionId: id, started: false, directory });
       })
       .catch((error: Error) => {
         if (!drafts.failed(sendKey, message, null, token, owner)) return;
-        host.leaveShell(sendKey);
         reportSendFailure(error, message.attachments.length > 0);
       })
       .finally(() => {
@@ -158,6 +155,7 @@ export function createSessionPrompt(host: SessionPromptHost) {
       .then((sent) => {
         if (!sent) return;
         if (typed) choices.sent(id, picks.revision);
+        context.recordLinks(id, directory, false);
         void resume().catch((error: Error) => console.warn("[composer] the session was not restored", error));
         host.onSent({ sessionId: id, started: false, directory });
       })

@@ -34,6 +34,7 @@ import type {
 import type { ChangeRequestTerm } from "@/lib/source-control/providers/descriptor";
 import { normalizeLabelFilter } from "@/lib/source-control/repositoryFilterMemory";
 
+import { oneLine } from "../lib/one-line";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
@@ -412,7 +413,7 @@ export function ReferenceBrowserList(props: ReferenceBrowserListProps) {
     if (list.status === "error") {
       return centered(
         <>
-          <Text class="text-center text-status-error-text">{t("references.picker.error.load", { error: list.error ?? "" })}</Text>
+          <Text class="text-center text-status-error-text">{t("references.picker.error.load", { error: oneLine(list.error ?? "") })}</Text>
           <Button testID={part("retry")} size="sm" variant="outline" onPress={list.retry} label={t("references.picker.actions.retry")} />
         </>,
       );
@@ -423,7 +424,7 @@ export function ReferenceBrowserList(props: ReferenceBrowserListProps) {
         <View testID={part("listbox")} role="list" accessibilityLabel={props.label} class="flex-col gap-1 p-1.5">
           {list.error ? (
             <View testID={part("refresh-error")} class="mb-1 flex-row items-center gap-2 rounded-lg bg-status-error-background px-2.5 py-1.5">
-              <Text class={`min-w-0 flex-1 text-status-error-text ${META}`}>{t("references.picker.error.refresh", { error: list.error })}</Text>
+              <Text class={`min-w-0 flex-1 text-status-error-text ${META}`}>{t("references.picker.error.refresh", { error: oneLine(list.error) })}</Text>
               <Button size="xs" variant="ghost" onPress={list.retry} label={t("references.picker.actions.retry")} />
             </View>
           ) : null}

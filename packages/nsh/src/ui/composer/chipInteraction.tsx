@@ -6,6 +6,7 @@ import type { Chip } from "openchamber-native";
 import { t } from "../../lib/i18n";
 import type { Attachment } from "./attachments";
 import { chipKey, chipLabel } from "./decorations";
+import type { LinkChip } from "./editor-files";
 
 const CHIP_TIP_DELAY_MS = 500;
 
@@ -15,12 +16,12 @@ function isMention(chip: Chip): boolean {
   return chip.kind === "agent" || chip.kind === "file" || chip.kind === "folder";
 }
 
-function title(chip: Chip, text: string): string {
+function title(chip: Chip, text: string, hint?: string): string {
   const label = chipLabel(chip, text);
   if (chip.kind === "missing") {
     return `${label}\n${t("chat.chatInput.attachment.unavailable")}`;
   }
-  if (chip.kind === "attachment" || chip.kind === "session") return label;
+  if (chip.kind === "attachment" || chip.kind === "session") return hint ?? label;
   const named = text.slice(chip.start, chip.end);
   return isMention(chip) ? `${named}\n${t("chat.chatInput.mentionChip.editHint")}` : named;
 }
@@ -29,6 +30,8 @@ export function chipInteraction(options: {
   text: () => string;
   attachments: () => Attachment[];
   openAttachment: (attachment: Attachment) => void;
+  linkOf: (chip: Chip) => LinkChip | undefined;
+  openLink: (link: string) => void;
   editMention: (name: string, end: number) => void;
 }) {
   const tip = signal<Tip | null>(null);
@@ -51,7 +54,7 @@ export function chipInteraction(options: {
       chips = list;
       if (!hover) return;
       const chip = chipOf(hover.key);
-      if (!chip || title(chip, options.text()) !== hover.tip.text) hide();
+      if (!chip || title(chip, options.text(), options.linkOf(chip)?.hint) !== hover.tip.text) hide();
     },
     onHover({ key, start, end, pageBounds }: DecorationHoverEvent) {
       const chip = chipOf(key);
@@ -59,7 +62,7 @@ export function chipInteraction(options: {
         hide();
         return;
       }
-      const next = { anchor: pageBounds, text: title(chip, options.text()) };
+      const next = { anchor: pageBounds, text: title(chip, options.text(), options.linkOf(chip)?.hint) };
       if (hover?.key === key && hover.tip.text === next.text) {
         hover.tip = next;
         if (untracked(tip)) tip.set(next);
@@ -81,6 +84,8 @@ export function chipInteraction(options: {
         const attachment = options.attachments().find((a) => a.filename.trim().toLowerCase() === name);
         if (attachment) options.openAttachment(attachment);
       }
+      const link = clicks === 1 ? options.linkOf(chip) : undefined;
+      if (link?.icon) options.openLink(link.link);
       if (clicks === 2 && isMention(chip)) {
         const named = text.slice(chip.start + 1, chip.end);
         options.editMention(chip.kind === "agent" ? named.toLowerCase() : named, chip.end);

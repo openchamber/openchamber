@@ -1,6 +1,7 @@
 import { readLinkedReferences, useLinkedReferenceDrafts } from "@/components/chat/composer/linkedReferenceDrafts";
+import { recordLinkedReferences } from "@/components/chat/composer/input/recordLinkedReferences";
 import { composerReferenceKey, toContextReference, withComposerReferences, type ComposerReference } from "@/components/chat/composer/composerReferences";
-import { referencesLinkedIn } from "@/components/chat/composer/referenceLinks";
+import { referenceLinksInText, referencesLinkedIn, withReferencesFromText } from "@/components/chat/composer/referenceLinks";
 import { buildComposerContext } from "@/components/chat/composer/submit/buildOutgoingMessage";
 import { openedPageAgentText } from "@/components/chat/sharePages/received/pageText";
 import { fetchReceivedPage } from "@/lib/received-pages/api";
@@ -8,15 +9,20 @@ import { createChatDraftIdentity, type ChatDraftIdentity } from "@/lib/chatDraft
 import { contextPayloadFromDraft, createContextPart, type ContextPart } from "@/lib/messages/contextParts";
 import type { SyntheticContextInput } from "@/lib/opencode/client";
 import { ascendingId } from "@/lib/opencode/ids";
+import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { trackerInstanceOfUrl } from "@/lib/trackers/matchTrackerUrl";
+import { postTrackerSessionStarted } from "@/lib/trackers/sessionStatus";
 import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
+import { readReferenceLinks } from "./read-reference-links";
 
 export type ComposerContext = {
   parts: readonly ContextPart[];
   runtimeKey: string;
   idOf: (index: number) => string;
   delivered: (id: string) => void;
+  recordLinks: (sessionId: string, directory: string, started: boolean) => void;
   restore: (to?: InlineCommentDraftTarget | null, needsContent?: boolean) => void;
 };
 
@@ -31,9 +37,10 @@ export function takeComposerContext(target: InlineCommentDraftTarget | null, ref
   const drafts = target ? useInlineCommentDraftStore.getState().consumeDrafts(target) : [];
   const references = readLinkedReferences(referenceTarget ?? null);
   const linked = new Set(referencesLinkedIn(text, references.filter((reference) => reference.kind !== "shared-page")).map(composerReferenceKey));
-  const attached = references.filter((reference) => reference.kind === "shared-page" || linked.has(composerReferenceKey(reference)));
-  if (attached.length) {
-    const sent = new Set(attached);
+  const kept = references.filter((reference) => reference.kind === "shared-page" || linked.has(composerReferenceKey(reference)));
+  const attached = referenceTarget ? withReferencesFromText(kept, referenceLinksInText(text, readReferenceLinks.all(runtimeKey))) : kept;
+  if (kept.length) {
+    const sent = new Set(kept);
     useLinkedReferenceDrafts.getState().set(references.filter((reference) => !sent.has(reference)), referenceTarget ?? null);
   }
   const accepted = new Set<number>();
@@ -50,6 +57,17 @@ export function takeComposerContext(target: InlineCommentDraftTarget | null, ref
     delivered: (id) => {
       const index = ids.indexOf(id);
       if (index >= 0) accepted.add(index);
+    },
+    recordLinks: (sessionId, directory, started) => {
+      if (runtimeKey !== getRuntimeKey()) return;
+      recordLinkedReferences(sessionId, directory || null, attached);
+      if (!started) return;
+      for (const reference of attached) {
+        if (reference.kind !== "tracker-item") continue;
+        void postTrackerSessionStarted(getRegisteredRuntimeAPIs()?.trackers, reference.provider, {
+          sessionId, identifier: reference.identifier, instance: reference.instance ?? trackerInstanceOfUrl(reference.url) ?? undefined,
+        });
+      }
     },
     restore: (to, needsContent) => {
       const destination = to ?? target;

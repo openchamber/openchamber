@@ -12,6 +12,7 @@ import { unknownTrackerDescriptor } from "@/lib/trackers/descriptor";
 import { isSettledTrackerState, trackerStateGlyph } from "@/lib/trackers/stateLook";
 import type { TrackerDescriptor } from "@/lib/trackers/types";
 
+import { oneLine } from "../lib/one-line";
 import { t } from "../lib/i18n";
 import { CollapsedBody, ReferenceBody, ReferenceMarkdownContext } from "./collapsed-body";
 import type { ReferenceMarkdown } from "./collapsed-body";
@@ -152,7 +153,7 @@ function TrackerPreview(props: {
               <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.loading")}</Text>
             </View>
           ) : props.detail.status === "error" ? (
-            <Text class="text-[12.5px] leading-[18px] text-status-error-text">{t("references.picker.error.load", { error: props.detail.error })}</Text>
+            <Text class="text-[12.5px] leading-[18px] text-status-error-text">{t("references.picker.error.load", { error: oneLine(props.detail.error) })}</Text>
           ) : full()?.description?.trim() ? (
             <CollapsedBody collapsed={display().collapseDescription}>
               <ReferenceBody content={foldTrackerCollapsibles(full()?.description ?? "")} />

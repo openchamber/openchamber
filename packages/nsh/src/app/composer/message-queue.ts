@@ -130,6 +130,7 @@ export function createMessageQueue(host: MessageQueueHost) {
     };
     const added = add().then(() => {
       choices.sent(id, picks.revision);
+      context.recordLinks(id, queue.directory, false);
       void resume().catch((error: Error) => console.warn("[queue] the session was not restored", error));
     }).catch((error: Error) => {
       arm?.restore(from.identity);

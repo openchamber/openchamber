@@ -42,6 +42,7 @@ import { drafts } from "./composer-host-model";
 import { lacksModel } from "./send-failure";
 import { createComposerDraft } from "./composer-host-draft";
 import { createComposerTargets } from "./composer-host-targets";
+import { createComposerReferences } from "./composer-references";
 import { createComposerSending } from "./composer-host-sending";
 
 export type ComposerHostProps = {
@@ -118,8 +119,15 @@ export function ComposerHost(props: ComposerHostProps) {
   const {
     dictation, hasContext, phoneHeight, parallelRun, inlineDrafts, attachmentPreview, largePasteOffer, editorFocused, mobileShell,
     composing, controls, modelControlsProps, mobilePanel, classes, canStop, stop, linkedPages, agentStatusText, applySuggestion,
-    repositoryProvider, mobileModelAgentRow, startStarter,
+    mobileModelAgentRow, startStarter,
   } = sendingState;
+
+  const references = createComposerReferences({
+    directory: targetDirectory, target: referenceTarget, key, aside: btwActive, api,
+    sessionId: () => props.draft ? null : props.sessionId,
+    workDraftId: () => props.draft ? newDraft().workDraftId ?? null : null,
+    shell: () => composerMode() === "shell",
+  });
 
   const inputShown = signal(true);
   const editor = (
@@ -137,7 +145,8 @@ export function ComposerHost(props: ComposerHostProps) {
       mentionContinuesPastSpace={(query) => continuesSessionMention(query, props.sessionId)}
       commands={btwOn() ? BTW_COMMANDS() : NO_COMMANDS}
       autocomplete={completions.composerProps}
-      language={draftLanguage}
+      language={{ ...draftLanguage, readPastedLinks: references.readPastedLinks }}
+      onOpenLink={references.openLink}
       onEscape={btwActive() && props.sessionId ? exitBtw : undefined}
       onPickCommand={(name) => {
         const id = props.sessionId;
@@ -242,15 +251,16 @@ export function ComposerHost(props: ComposerHostProps) {
     void picked.finally(() => picking.set(false));
   };
   const pickFiles = () => holdWhilePicking(controls()?.pickFiles());
-  const openGitHubPicker = () => controls()?.setNotice(t("common.unavailable"));
   const attachSheet = IS_MOBILE ? createAttachSheet({
-    repositoryProvider, pickFiles,
+    references, pickFiles,
     pickPhoto: () => holdWhilePicking(controls()?.pickPhoto()),
-    openGitHubPicker: () => { toast.info(t("common.unavailable")); },
     dropFocusReturn: () => mobileShell?.cancelOverlayCloseRestore(),
   }) : undefined;
   const openAttachSheet = attachSheet?.show ?? pickFiles;
-  const send = () => controls()?.send();
+  const send = () => {
+    controls()?.send();
+    if (!IS_MOBILE) requestAnimationFrame(focusEditor);
+  };
 
   const goalEnabled = select(useUIStore, (state) => state.sessionGoalEnabled);
   const goalSession = () => props.draft ? null : props.sessionId;
@@ -323,7 +333,7 @@ export function ComposerHost(props: ComposerHostProps) {
     dictationHeightLimit: dictation.heightLimit, mobileDictation: IS_MOBILE ? dictation.overlay : undefined, desktopDictation: IS_MOBILE ? undefined : dictation.overlay,
     mobileModelControls: IS_MOBILE ? modelControlsProps : undefined,
     get mobileHolders() {
-      return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: attachSheet?.open() === true, systemPickerOpen: picking(), draftPickerOpen: mobileDraftPicker() !== null };
+      return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: attachSheet?.open() === true, systemPickerOpen: picking(), draftPickerOpen: mobileDraftPicker() !== null, referencePickerOpen: references.pickerOpen() };
     },
     onExpandMobile: () => mobileShell?.expand(),
     radius: Number.parseFloat(classes.radius),
@@ -439,8 +449,11 @@ export function ComposerHost(props: ComposerHostProps) {
         // Escape twice in the composer stops a run (abort_run above); the Stop tooltip names it.
         escapeStops: !IS_MOBILE,
         ...dictation.footer(),
-        repositoryProvider: repositoryProvider() ?? undefined,
-        onOpenGitHubPicker: openGitHubPicker,
+        repositoryProvider: references.repositoryProvider() ?? undefined,
+        onOpenGitHubPicker: references.openRepositoryPicker,
+        trackerPickers: references.trackerPickers(),
+        attachGuests: references.attachGuests(),
+        onOpenGuestAttach: references.openGuestAttach,
         onOpenAttachSheet: openAttachSheet,
         btwSelection: btwSelection(),
         modelSessionId: btwComposerId(),
@@ -461,7 +474,9 @@ export function ComposerHost(props: ComposerHostProps) {
         iconSizeClass: classes.iconSizeClass,
         sendIconSizeClass: classes.sendIconSizeClass,
         stopIconSizeClass: classes.stopIconSizeClass,
-        onOpenGitHubPicker: openGitHubPicker,
+        get repositoryProvider() { return references.repositoryProvider() ?? undefined; },
+        get trackerPickers() { return references.trackerPickers(); },
+        onOpenGitHubPicker: references.openRepositoryPicker,
         onOpenAttachSheet: openAttachSheet,
         followUpBehavior: queue.followUp(),
         ...dictation.pill(),
@@ -490,6 +505,7 @@ export function ComposerHost(props: ComposerHostProps) {
       {form}
       {attachmentPreview.view}
       {attachSheet?.view()}
+      {references.view}
       {sessionCommands.view}
       {() => IS_MOBILE && props.draft ? <MobileDraftTargetSheets {...draftTargets()} openPicker={mobileDraftPicker()} onOpenPickerChange={mobileDraftPicker.set} /> : null}
     </View>

@@ -204,3 +204,4 @@ web-file-drag-stays-inside.patch
 web-file-drop-tells-at-once.patch
 macos-far-layers-hidden.patch
 web-modal-keeps-its-tap.patch
+web-line-break-keeps-caret-in-view.patch
