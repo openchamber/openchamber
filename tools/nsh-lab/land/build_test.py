@@ -358,6 +358,50 @@ class Builds(unittest.TestCase):
         self.assertTrue(all((home / top / "current").exists() for top in ("nsh-patched-0.9.0", "opencode-rune-patched")))
         self.assertFalse((home / ".gone-trees").exists())
 
+    def test_the_queues_cache_loses_what_newer_builds_replaced(self):
+        build = runpy.run_path(str(self.root / "land/build"))
+        cache, layer, asked = self.root / "land/cache", self.root / "land/warm/cache/files", []
+        old, shared, live = (cache / "build/debug/build/nsh-base" / name for name in ("old", "shared", "live"))
+        for path in (old, shared, live, layer / shared.relative_to(cache)):
+            path.mkdir(parents=True)
+        names = build["drop_replaced"].__globals__
+        names.update(replaced=lambda folder, above: asked.append(folder) or {old, shared}, LOW_DISK_GIB=0)
+        build["drop_replaced"]()
+        self.assertEqual(asked, [], "enough is free")
+        names["LOW_DISK_GIB"] = 2**20
+        for lock in ("land/lock", "land/warm/verify.lock", "land/replaced.lock"):
+            with build["locked"](self.root / lock):
+                build["drop_replaced"]()
+        (self.root / "land/warm/adopting").touch()
+        build["drop_replaced"]()
+        self.assertEqual(asked, [], "a round may read it")
+        (self.root / "land/warm/adopting").unlink()
+        build["drop_replaced"]()
+        self.assertEqual([path.exists() for path in (old, shared, live)], [False, True, True])
+        build["drop_replaced"]()
+        self.assertEqual(asked, [cache], "once an hour")
+
+    def test_a_cache_in_use_keeps_the_newest_build_of_every_program(self):
+        build, day = runpy.run_path(str(self.root / "land/build")), 86400
+        cache, layer = self.root / "cache", self.root / "layer"
+        def unit(root, crate, name, own, below, days, target=1):
+            folder = root / "build/debug/build" / crate / name
+            (folder / "fingerprint").mkdir(parents=True)
+            note = folder / f"fingerprint/lib-{crate}.json"
+            note.write_text(json.dumps({"deps": [[0, "", False, number] for number in below], "target": target, "profile": 1, "compile_kind": 0}))
+            note.with_suffix("").write_text(own.to_bytes(8, "little").hex())
+            os.utime(note, (time.time() - days * day,) * 2)
+            return folder
+        engine, host = unit(cache, "engine", "a", 1, [], 5), unit(cache, "host", "a", 2, [1], 5)
+        old_host, other_host = unit(cache, "host", "b", 3, [], 6), unit(cache, "host", "c", 4, [], 6, target=2)
+        read, web = unit(cache, "base", "a", 5, [], 5), unit(cache, "web", "a", 6, [], 0)
+        base = unit(cache, "base", "b", 7, [], 4)
+        self.assertEqual(build["replaced"](cache), {engine, host, old_host, other_host, read, base})
+        unit(layer, "web", "b", 8, [5], 0)
+        self.assertEqual(build["replaced"](cache, above=layer), {old_host, other_host})
+        self.assertEqual(build["replaced"](cache, above=self.root / "none"), {old_host, other_host, read})
+        self.assertTrue(web.exists())
+
     def test_a_base_that_no_kept_rust_stands_on_gives_its_place_to_the_newest(self):
         for number in range(2):
             self.assertEqual(self.build(self.source("s", rust=f"r{number}"), "check")[0], 0)

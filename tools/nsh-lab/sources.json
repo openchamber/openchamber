@@ -950,15 +950,15 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "695ffc159496e307885b2482073419b2805ac904df172f1b5d7c4ac1c202d12f"
+      "sha256": "8b282bd7d9c03b2139f6e6a2aa249c72317cbe7694145456ff603d5d9645016f"
     },
     "land/build": {
       "executable": true,
-      "sha256": "721c47dd0cc8fe3a03c40711305113b8901cc7fe52964c242ccbd07f55835d62"
+      "sha256": "894490f893552f525ad1d62d2bdb0c734bead8ae42e2d95974a115ef640c49e1"
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "f8e0a8dcd3440a5df9ff96f203d81f02855726aee141b7f3acb76c6a221f6c97"
+      "sha256": "0be3eb005735064b7f17bcec28e2aa59dab6380dffb6d990af16665910d9c963"
     },
     "land/compress.mjs": {
       "executable": false,
@@ -1502,7 +1502,7 @@
     },
     "loop/scenarios/page-app-menus.mjs": {
       "executable": false,
-      "sha256": "b2fa6f4e5c50cefcb63c8c83a1c2b36d62b71751378cee79d928ad01751ff15a"
+      "sha256": "1587cd4c0a4eca5c9ba2335a740010db6970874a6ea1422d80689cd45bea3b7b"
     },
     "loop/scenarios/page-controls.mjs": {
       "executable": false,
@@ -1579,6 +1579,10 @@
     "loop/scenarios/phone-more.mjs": {
       "executable": false,
       "sha256": "b4626a54487765c8d95f84b6b2bee7264f4afe273dc398274b138696ad6208f6"
+    },
+    "loop/scenarios/phone-select.mjs": {
+      "executable": false,
+      "sha256": "bc6aa1eea070217933f939f1ee864b2afce76e9293570cc30b7f349cbed8abad"
     },
     "loop/scenarios/phone-sheets.mjs": {
       "executable": false,

@@ -358,6 +358,35 @@ def mounted(below, run, command):
         process.wait()
 
 
+@contextlib.contextmanager
+def queue_rests(*others):
+    """Yields whether no round or warm compile runs, and keeps them waiting. One of `others` lets only one cleaner in."""
+    locks = [*others, LAND / "lock", *(LAND / "warm" / name for name in ("lock", "compile.lock", "verify.lock"))]
+    with contextlib.ExitStack() as held:
+        yield all(held.enter_context(locked(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)) for lock in locks if lock.parent.is_dir())
+
+
+def drop_replaced(every=3600):
+    """What newer builds replaced in the queue's cache, once an hour while the disk is low. `trim_cache` in worker.sh does that only when no
+    warm layer lies over the cache, and on a busy day one always does: on 26 December 9 of 33 GiB were for nobody. What the warm layer has
+    files of stays, since the two are one folder once its change lands. Rust that was taken back whole, so that the layer has none of it, compiles again."""
+    cache, layer, stamp = LAND / "cache", LAND / "warm/cache/files", LAND / "replaced.at"
+    try:
+        if shutil.disk_usage(LAND).free >= LOW_DISK_GIB * 2**30 or not (cache / "build").is_dir() or stamp.exists() and time.time() - stamp.stat().st_mtime < every:
+            return
+        with queue_rests(LAND / "replaced.lock") as free:
+            if not free or (LAND / "warm/adopting").exists():
+                return  # The next one does it.
+            stamp.touch()
+            for folder in replaced(cache, above=layer):
+                # The layer belongs to root in part.
+                if layer.is_dir() and subprocess.run(["sudo", "-n", "test", "!", "-e", str(layer / folder.relative_to(cache))], check=False).returncode:
+                    continue
+                shutil.rmtree(folder, ignore_errors=True)
+    except OSError as error:  # It only saves room, and a good build may not fail for it.
+        print(f"Could not trim the queue's cache: {error!r}", file=sys.stderr, flush=True)
+
+
 def drop_old_sources(keep=4, age=7200):
     """The engine and opencode-kit with older patches, as nsh-patches.sh made them for the queue. It makes one again that is asked for, and
     nothing deleted any: on 26 December 91 of them took 6 GiB, and as much again in each base made from nothing, which starts from a copy.
@@ -375,9 +404,8 @@ def drop_old_sources(keep=4, age=7200):
         gone = home / ".gone-trees"
         if not gone.exists() and not any(old()):
             return
-        locks = [LAND / "sources.lock", LAND / "lock", *(LAND / "warm" / name for name in ("lock", "compile.lock", "verify.lock")), release / "lock"]
-        with contextlib.ExitStack() as held:
-            if not all(held.enter_context(locked(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)) for lock in locks if lock.parent.is_dir()):
+        with queue_rests(LAND / "sources.lock", release / "lock") as free:
+            if not free:
                 return  # The next one does it.
             gone.mkdir(exist_ok=True)
             for path in list(old()):
@@ -390,6 +418,7 @@ def drop_old_sources(keep=4, age=7200):
 def clean_up():
     """Forgets the Rust nobody built for longest, and deletes the layers and runs that nothing uses."""
     drop_old_sources()
+    drop_replaced()
     with locked(SLOTS / "index.lock"):
         keys = sorted((path for path in KEYS.iterdir() if not path.name.startswith(".")), key=lambda path: path.stat().st_mtime, reverse=True)
         keep = KEEP_KEYS if shutil.disk_usage(SLOTS).free >= LOW_DISK_GIB * 2**30 else LOW_DISK_KEYS
@@ -437,12 +466,15 @@ def instead_of_the_same_build(arguments, source):
                 path.unlink()
 
 
-def replaced(files, age=PROGRAM_AGE):
+def replaced(files, age=PROGRAM_AGE, above=None):
     """What Cargo left from builds that newer ones replaced. It never deletes any of it, and links keep it in every layer made of
     others: one held 69 GiB, 50 of them for nobody. Each unit notes which units it was made from, so all that the newest programs
-    are made of is found from there. Without its unit a record for compiling a crate again in part serves nobody either."""
+    are made of is found from there. Without its unit a record for compiling a crate again in part serves nobody either.
+
+    With `above` it is for a cache that goes on being built in, with that layer over it: what the layer's programs are made of stays, and so does
+    the newest build of each program however old. After a day of web patches alone the native programs would compile again within a round."""
     units, hashes, used = {}, {}, set()
-    for note in files.glob("build/**/fingerprint/*.json"):
+    for note in [*files.glob("build/**/fingerprint/*.json"), *(above.glob("build/**/fingerprint/*.json") if above else ())]:
         with contextlib.suppress(OSError, ValueError, KeyError):
             made, own, folder = json.loads(note.read_text()), note.with_suffix("").read_text().strip(), note.parents[1]
             below = [int(unit[3]).to_bytes(8, "little").hex() for unit in made["deps"]]
@@ -455,6 +487,11 @@ def replaced(files, age=PROGRAM_AGE):
             programs[program] = max(programs.get(program, (0, note)), (at, note))
     last = max((at for at, _ in programs.values()), default=0)
     left, live = [note for at, note in programs.values() if at > last - age], set()
+    if above:
+        latest = {}
+        for (parent, stem, *_), built in programs.items():
+            latest[parent, stem] = max(latest.get((parent, stem), built), built)
+        left += [note for _, note in latest.values()]
     while left:
         if (note := left.pop()) not in live:
             live.add(note)
@@ -471,7 +508,7 @@ def replaced(files, age=PROGRAM_AGE):
             # Its last use is a little before the unit was finished.
             if used_at < since.get((record.parent, record.name.rsplit("-", 1)[0]), float("inf")) - 900:
                 gone.add(record)
-    return gone
+    return {folder for folder in gone if folder.is_relative_to(files)}
 
 
 def flatten(target, layers):
