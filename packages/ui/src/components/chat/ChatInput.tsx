@@ -65,7 +65,7 @@ import { useComposerSessionScope } from './composer/input/useComposerSessionScop
 const ChatInputComponent: React.FC<ChatInputProps> = ({
     onOpenSettings, scrollToBottom, active = true, draftPresentationExiting = false,
 }) => {
-    const props = { onOpenSettings, scrollToBottom, active, draftPresentationExiting };
+    const btwScrollToBottomRef = React.useRef<(() => void) | null>(null);
     const column = useComposerColumn();
     const i18n = useI18n();
     const draftText = useComposerDraftText(column.chatColumnSession);
@@ -78,6 +78,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const largePasteState = useComposerLargePasteState();
     const dictationState = useComposerDictationState();
     const sessionScope = useComposerSessionScope({ column, draftText });
+    const scrollToBottomForSend = React.useCallback(() => {
+        if (sessionScope.isBtwActive) {
+            btwScrollToBottomRef.current?.();
+            return;
+        }
+        scrollToBottom?.();
+    }, [scrollToBottom, sessionScope.isBtwActive]);
+    const props = { onOpenSettings, scrollToBottom: scrollToBottomForSend, active, draftPresentationExiting };
     const selection = useComposerSelection({ column, editorState, sessionScope });
     const preferences = useComposerPreferences();
     const largePasteScope = useComposerLargePasteScope({
@@ -216,7 +224,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 mobileActions, inlineContext, sendActions, expansion, preferences, draftTarget,
                 controls, props, mobileShell, language, sendAvailability, runtime, referenceActions,
                 rows, filePicker, referencePicker, editorActions, completions, fileDrop, parallelRun,
-                editorHandlers, paste, dictation, selection,
+                editorHandlers, paste, dictation, selection, btwScrollToBottomRef,
             })}
             {renderComposerDialogs({
                 referencePickerState, mobileShell, language, referencePicker, referenceDrafts, editorState,
