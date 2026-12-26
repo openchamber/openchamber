@@ -213,6 +213,8 @@ describe("PierreDiffViewer", () => {
     await app.waitUntil(() => app.count(field) === 1);
     await app.type(`${field}-text-field`, "why?");
     expect(app.count(field)).toBe(1);
+    const lineNumbers = 3 * 0.602 * 13;
+    expect(app.layout(field)!.x - app.layout("id:diff-line:new:2")!.x).toBeGreaterThan(lineNumbers);
     await app.press(`${field}-save`);
     await app.waitUntil(() => probeCount(app, "comment:why?:2-2:additions") === 1);
     expect(app.count(field)).toBe(0);

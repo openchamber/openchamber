@@ -147,6 +147,7 @@ export function useFileToolbar(options: FileToolbarOptions) {
           start={parts()?.start()}
           status={parts()?.status}
           inline={goToLineEditor() ? <GoToLineField editor={editor} /> : null}
+          inlineOpen={editor().isGoToLineOpen}
           groups={parts()?.groups ?? []}
           menuOnly={parts()?.menuOnly ?? []}
           fold

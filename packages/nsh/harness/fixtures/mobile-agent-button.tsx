@@ -4,7 +4,7 @@ import { getDefaultTheme } from "@/lib/theme/themes";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useSelectionStore } from "@/sync/selection-store";
 
-import { restingColor } from "../../src/app/composer/model-picker-host";
+import { restingColor } from "../../src/state/agent-color";
 import { showLocale } from "../../src/lib/i18n";
 import { MobileAgentButton } from "../../src/ui/mobile-agent-button";
 import {

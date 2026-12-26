@@ -28,14 +28,14 @@ export function useContextFileTabDrafts(
     }
   };
 
-  const unsavedMark = (tab: ContextPanelTab): JSX.Element | undefined => (
+  const unsavedMark = (tab: ContextPanelTab, active = true): JSX.Element | undefined => (
     tab.mode === "file" && tab.targetPath && options.hasFileDraft?.(tab.targetPath)
       ? (
         <View
           testID={`use-context-file-tab-drafts-${tab.id}-mark`}
           role="image"
           accessibilityLabel={t("filesView.unsaved.title")}
-          class="me-1 size-1.5 shrink-0 rounded-full bg-current"
+          class={`me-1 size-1.5 shrink-0 rounded-full bg-current ${active ? "" : "text-muted-foreground group-hover:text-foreground"}`}
         />
       )
       : undefined

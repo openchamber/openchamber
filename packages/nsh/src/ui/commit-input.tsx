@@ -60,7 +60,7 @@ export function CommitInput(props: CommitInputProps) {
           onContentSizeChange={({ size }) => textHeight.set(size.height)}
           onFocus={() => focused.set(true)}
           onBlur={() => focused.set(false)}
-          class="w-full rounded-[9px] bg-field-bg px-3 py-2 text-[13.5px] leading-[20px] text-surface-elevated-foreground placeholder:text-muted-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
+          class="w-full rounded-[9px] bg-field-bg px-3 py-2 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground placeholder:text-muted-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
           style={{ height: height() }}
         />
         <FieldEdges radius={9} />

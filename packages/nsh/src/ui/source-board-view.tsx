@@ -625,7 +625,7 @@ function Board(props: { board: SourceBoardProps; mobile: boolean }) {
     ><PageRoot surface="board">{() => <ErrorBoundary>
       <Each of={branch()} key={(entry) => entry}>{(entry) => entry() === "discovery" ? <>
         {props.mobile ? <MobileBoardHeader id={board.testID} onClose={board.onClose}>{scope()}</MobileBoardHeader>
-          : <View class="h-12 shrink-0 flex-row items-center gap-1 border-b border-edge px-2">{scope()}</View>}
+          : <View class="h-12 shrink-0 flex-row items-center gap-1 border-b border-edge px-2"><View class="min-w-0 flex-row gap-1">{scope()}</View></View>}
         <Discovery board={board} />
       </> : <>
         {() => board.active?.tab === "repository" && board.repository?.discoveryFailed && board.repository.status === "ready" ? <Discovery board={board} banner /> : null}

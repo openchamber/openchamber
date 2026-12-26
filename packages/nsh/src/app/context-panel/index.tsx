@@ -209,7 +209,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
           ...text,
           icon: surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: tab.id === active?.id, visible: isOpen() }),
           closeLabel: t("contextPanel.tab.closeTabAria", { label: text.label }),
-          accessory: unsavedMark(tab),
+          accessory: unsavedMark(tab, tab.id === active?.id),
         },
       };
     });

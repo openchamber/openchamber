@@ -84,6 +84,16 @@ describe("CommitSection", () => {
     expect(probeCount(app, "commit-section-empty:onCommit")).toBe(0);
   });
 
+  test("the message field keeps the focus from its first letter to an empty field and back", async () => {
+    const app = await openUnit("commit-section", {}, { live: "true" });
+    const field = "label:Commit message";
+    await app.type(field, "a");
+    for (const key of ["b", "backspace", "backspace", "c", "d"]) await app.keyboard.press(key);
+    expect(app.value(field)).toBe("cd");
+    await app.keyboard.press("Control+Enter");
+    expect(probeCount(app, "live:commit:cd")).toBe(1);
+  });
+
   test("the staged count and the busy labels show as React's", async () => {
     const app = await openUnit("commit-section");
     const texts = app.texts();

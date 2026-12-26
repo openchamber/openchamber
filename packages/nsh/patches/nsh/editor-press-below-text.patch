@@ -1,0 +1,161 @@
+diff --git a/crates/nsh-base/src/editor/state.rs b/crates/nsh-base/src/editor/state.rs
+index fd1abbd..a2bbfcf 100644
+--- a/crates/nsh-base/src/editor/state.rs
++++ b/crates/nsh-base/src/editor/state.rs
+@@ -1017,13 +1017,19 @@ impl State {
+         self.buffer.break_undo_group();
+     }
+ 
+-    /// The offset at `point` of the rows' box (a press).
++    /// The offset at `point` of the rows' box (a press): below the last row,
++    /// that row's end.
+     pub(crate) fn offset_at(&self, point: Pt<Points>) -> usize {
+         let row = self.display.row_at_y(point.y);
+         let before = self.buffer.snapshot();
+         let layout = self.display.layout(&before);
+         // The layout's x counts a continuation row's indent itself.
+-        layout.offset_at(row, point.x.max(px(0.0)))
++        let x = if point.y >= self.display.rows_height() {
++            px(f32::INFINITY)
++        } else {
++            point.x.max(px(0.0))
++        };
++        layout.offset_at(row, x)
+     }
+ 
+     /// Where `offset` is drawn: its row's top left and its x.
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index 9446ab6..b369c55 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -84,6 +84,7 @@ pub(crate) fn render(ed: Ed) -> impl IntoElement {
+     let place_ed = ed.clone();
+     let grow_ed = ed.clone();
+     let content_ed = ed.clone();
++    let fill_ed = ed.clone();
+     let pointer = GutterPointer {
+         hover: signal(None),
+         pressed: signal(None),
+@@ -126,6 +127,15 @@ pub(crate) fn render(ed: Ed) -> impl IntoElement {
+                     view()
+                         .flex_row()
+                         .items_stretch()
++                        // The text takes presses down to the viewport's end.
++                        // An auto-growing editor measures its natural height.
++                        .min_h(move || {
++                            if props.min_rows.get().is_some() || props.max_rows.get().is_some() {
++                                Length::Auto
++                            } else {
++                                Length::from(fill_ed.viewport.get().height)
++                            }
++                        })
+                         .on_layout(move |b: &Bounds<Points>| {
+                             content_ed.content_height.set(b.size.height)
+                         })
+@@ -937,6 +947,7 @@ fn text_area(ed: Ed) -> impl IntoElement {
+                 part(
+                     view()
+                         .min_w(relative(1.0))
++                        .min_h(relative(1.0))
+                         .pl(px(4.0))
+                         // How far the text scrolls sideways (`onScroll`).
+                         .on_layout(move |bounds: &Bounds<Points>| {
+@@ -997,6 +1008,8 @@ fn rows_box(ed: Ed, layer: Layer) -> impl IntoElement {
+     let el = match layer {
+         Layer::Hit => el
+             .element_ref(&ed.hooks.rows)
++            // Taller than its rows where the editor is.
++            .flex_grow(1.0)
+             .cursor(Cursor::Text)
+             // A hand over the definition link (the pointer leaving it hides
+             // it).
+@@ -1100,6 +1113,7 @@ fn rows_box(ed: Ed, layer: Layer) -> impl IntoElement {
+         // it is in the scroll view's content is this box's place.
+         return view()
+             .relative()
++            .flex_grow(1.0)
+             .on_layout(move |b: &Bounds<Points>| {
+                 layout.rows_top.set(b.origin.y);
+                 layout.rows_left.set(b.origin.x);
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index 557df1c..0b38c72 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -583,6 +583,77 @@ fn line_number_fold_chevrons_keep_their_size_at_different_line_heights() {
+     }
+ }
+ 
++/// The box that takes the text's presses reaches the end of an editor taller
++/// than its text, with and without line numbers and soft wrap, and a press
++/// there puts the caret after the last character.
++#[test]
++fn a_press_below_the_last_line_puts_the_caret_at_the_end() {
++    #[derive(Clone, PartialEq, Props)]
++    struct ShortProps {
++        numbers: bool,
++        wrap: bool,
++    }
++
++    #[component]
++    fn Short(props: ShortProps) -> impl IntoElement {
++        let selections = signal(String::from("-"));
++        view()
++            .child(
++                view().test_id("editor").w(px(400.0)).h(px(240.0)).child(
++                    editor()
++                        .default_value("one\ntwo")
++                        .line_height(px(20.0))
++                        .line_numbers(props.numbers)
++                        .soft_wrap(props.wrap)
++                        .scroll_beyond_last_line(false)
++                        .on_selection_change(move |all: &Vec<EditorSelection>| {
++                            selections.set(selections_text(all))
++                        })
++                        .size_full(),
++                ),
++            )
++            .child(text(move || format!("Sel {}", selections.get())))
++    }
++
++    for (numbers, wrap) in [(true, false), (true, true), (false, false), (false, true)] {
++        let mut config = EngineConfig {
++            viewport: Size::new(px(800.0), px(900.0)),
++            ..EngineConfig::new(nsh_testing::windowed_root_with::<Short>(move || {
++                ShortProps { numbers, wrap }
++            }))
++        };
++        config.environment.os = Os::Linux;
++        config.environment.idiom = Idiom::Desktop;
++        let mut app = Headless::start(config).expect("the engine starts");
++        // The box that takes the presses is the one with the text cursor.
++        let boxes = Arc::new(Mutex::new(Vec::<NodeId>::new()));
++        let into = boxes.clone();
++        app.observe(move |_, batch| {
++            for item in &batch.items {
++                if let MountItem::ViewStyle { id, style, .. } = item
++                    && style.cursor == Cursor::Text
++                {
++                    into.lock().unwrap().push(*id);
++                }
++            }
++        });
++        see(&mut app, "two");
++        let boxes = boxes.lock().unwrap().clone();
++        let heights: Vec<f32> = app
++            .screen()
++            .layout_nodes()
++            .into_iter()
++            .filter(|node| boxes.contains(&node.id))
++            .map(|node| node.bounds.size.height.0)
++            .collect();
++        assert_eq!(heights, [240.0], "numbers {numbers}, wrap {wrap}");
++        app.press_at("text:two", point(px(1.0), px(150.0))).unwrap();
++        see(&mut app, "Sel 1:3");
++        app.press_key("backspace").unwrap();
++        see(&mut app, "tw");
++    }
++}
++
+ fn gutter_mouse(
+     app: &Headless,
+ ) -> impl Fn(&mut Headless, nsh_core::TouchPhase, f32, f32, bool) + use<> {

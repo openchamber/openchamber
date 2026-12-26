@@ -7,7 +7,7 @@ import type { TerminalModifier as Modifier, TerminalQuickKey as QuickKey } from 
 import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
-import { ContextMenu, ContextMenuItem } from "./context-menu";
+import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
 import { ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { Icon } from "./icon";
 import { icons } from "./icons";
@@ -20,6 +20,8 @@ import { TerminalViewport } from "./terminal-viewport";
 import type { TerminalViewportProps } from "./terminal-viewport";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TabDragOutContext } from "./zone-drag";
+import { ZoneMoveMenuItems } from "./zone-move-menu-items";
 import { select } from "../state/bind";
 import { t } from "../lib/i18n";
 
@@ -141,6 +143,7 @@ export function TerminalView(props: TerminalViewProps) {
   const activeModifier = signal<Modifier | null>(null);
   const renamingTabId = signal<string | null>(null);
   const tabMenu = signal<{ id: string; point: Point } | null>(null);
+  const inZone = TabDragOutContext() !== null;
   let header: ViewRef | undefined;
   const opened = signal(untracked(() => props.visible ?? false));
   const controllers = new Map<string, TerminalController>();
@@ -262,7 +265,7 @@ export function TerminalView(props: TerminalViewProps) {
     if (!current || !tab) return null;
     return (
       <View class="absolute size-0" style={{ left: current.point.x, top: current.point.y }}>
-        <ContextMenu testID={partID("tab-menu")} trigger={<View />} open onOpenChange={(open) => { if (!open) tabMenu.set(null); }}>
+        <ContextMenu testID={partID("tab-menu")} trigger={<View />} open popupClass="w-52" onOpenChange={(open) => { if (!open) tabMenu.set(null); }}>
           {tab.kind === "terminal" ? (
             <ContextMenuItem testID={partID("tab-menu-rename")} accessibilityLabel={t("terminalView.tabs.menu.rename")} onSelect={() => renamingTabId.set(tab.id)}>
               <Icon name="edit" class="me-2 size-4 text-muted-foreground" />
@@ -273,6 +276,12 @@ export function TerminalView(props: TerminalViewProps) {
             <Icon name="close" class="me-2 size-4 text-muted-foreground" />
             <Text class="shrink">{t("terminalView.tabs.closeTabTitle")}</Text>
           </ContextMenuItem>
+          {inZone ? (
+            <>
+              <ContextMenuSeparator />
+              <ZoneMoveMenuItems mode="terminal" testID={partID("tab-menu-move")} />
+            </>
+          ) : null}
         </ContextMenu>
       </View>
     );

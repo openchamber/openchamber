@@ -11,7 +11,7 @@ export type FileSaveStatusOptions = Omit<Parameters<typeof ReactFileSaveStatus>[
   testID?: string;
 };
 
-const STATUS = "flex-row items-center gap-1 px-1 text-[12.5px] leading-[18px]";
+const STATUS = "flex-row items-center gap-1 px-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export function renderFileSaveStatus({ canvasState, diagram, draft, fileKinds, fileSaving, saveButtons, viewModes, saveShortcut, t = translate, testID }: FileSaveStatusOptions) {
   const { canEdit, hasCanvas, isDrawio, isTextFile } = fileKinds;

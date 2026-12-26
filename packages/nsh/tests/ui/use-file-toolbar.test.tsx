@@ -100,6 +100,21 @@ describe("files view toolbar", () => {
     expect(probeCount(binary, `${unit}-remote-download:download:/workspace/docs/Readme.png`)).toBe(1);
   });
 
+  test("a closed Go to line field leaves no gap beside the save button", async () => {
+    const app = await openCase("dirty-manual");
+    const gap = () => {
+      const save = app.layout(`label:${t("filesView.editor.saveNowManualTitle", { shortcut: "⌘S" })}`);
+      const preview = app.layout(`label:${t("documentToolbar.preview")}`);
+      return save && preview ? preview.x - save.x - save.width : undefined;
+    };
+    expect(gap()).toBe(10);
+    await app.press("id:toolbar-more");
+    await app.press(`label:${t("filesView.editor.goToLine")}`);
+    expect(app.layout(`label:${t("goToLineDialog.actions.go")}`)?.width).toBeGreaterThan(0);
+    await app.keyboard.press("escape");
+    expect(gap()).toBe(10);
+  });
+
   test("save and go-to-line are delegated to their controls", async () => {
     const diagram = await openCase("diagram-save");
     await diagram.press(`label:${t("filesView.diagram.saveDiagram")}`);

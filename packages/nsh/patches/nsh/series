@@ -199,3 +199,4 @@ listbox-control-n-p.patch
 select-presentation.patch
 text-view-line-formulas.patch
 web-start-modules-in-the-frame.patch
+editor-press-below-text.patch

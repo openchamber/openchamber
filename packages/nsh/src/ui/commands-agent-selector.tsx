@@ -2,7 +2,7 @@ import { colorScheme, computed, effect, Image, platform, signal, Text, untracked
 import { useContext } from "react";
 
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
-import { createAgentColorResolver, restingAgentColor } from "@/lib/agentColors";
+import { createAgentColorResolver } from "@/lib/agentColors";
 import { agentLabel } from "@/lib/agentLabel";
 import type { Agent } from "@/lib/opencode/model";
 import { getDefaultTheme } from "@/lib/theme/themes";
@@ -12,6 +12,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { afterPageShows } from "../host/open-reads";
 import { t, translate } from "../lib/i18n";
+import { restingColor as restingAgentColor } from "../state/agent-color";
 import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
@@ -80,15 +81,16 @@ export function AgentSelector(props: AgentSelectorProps) {
     mobileOpen.set(false);
   };
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
+  const theme = computed(() => themeSystem()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark"));
   const resolveColor = computed(() => createAgentColorResolver(
-    themeSystem()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark"),
+    theme(),
     filterVisibleAgents(useConfigStore((state) => state.agents)),
   ));
   const agentColor = (name: string) => {
     const given = props.getAgentColor?.(name);
     if (given) return given;
     const { color } = resolveColor()(name);
-    return { color, restingColor: restingAgentColor(color) };
+    return { color, restingColor: restingAgentColor(color, theme()) };
   };
   const optionColor = (name: string) => agentColor(name).color;
   const restingColor = () => props.agentName ? agentColor(props.agentName).restingColor : undefined;

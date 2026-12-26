@@ -88,7 +88,7 @@ function fitGroups(groups: ToolbarAction[][], room: number, slots: number[], tra
 
 export function ActionToolbar(props: {
   groups: readonly ToolbarGroup[]; trailing?: ToolbarGroup; menuOnly?: ToolbarGroup; moreLabel: string;
-  start?: JSX.Element; inline?: JSX.Element; status?: JSX.Element; fold?: boolean;
+  start?: JSX.Element; inline?: JSX.Element; inlineOpen?: boolean; status?: JSX.Element; fold?: boolean;
   onMenuOpenChange?: (open: boolean) => void; class?: string;
 }) {
   const width = signal(Infinity);
@@ -97,13 +97,14 @@ export function ActionToolbar(props: {
   const start = computed(() => props.start);
   const status = computed(() => props.status);
   const inline = computed(() => props.inline);
+  const inlineOpen = () => props.inlineOpen ?? true;
   const groups = computed(() => props.groups.map(actions).filter(group => group.length));
   const trailing = computed(() => actions(props.trailing ?? []));
   const only = computed(() => actions(props.menuOnly ?? []));
   const folded = computed(() => props.fold ? fitGroups(groups(), width(), [
     ...(start() !== undefined ? [0] : []),
     ...(status() ? [statusWidth()] : []),
-    ...(inline() && inlineWidth() > 0 ? [inlineWidth()] : []),
+    ...(inline() && inlineOpen() && inlineWidth() > 0 ? [inlineWidth()] : []),
   ], trailing().length, only().length > 0) : new Set<string>());
   const compact = computed(() => groups().flat().filter(a => folded().has(a.id)));
   const more = computed(() => compact().length > 0 || only().length > 0);
@@ -117,7 +118,7 @@ export function ActionToolbar(props: {
     onLayout={e => width.set(e.bounds.size.width)}>
     {start() !== undefined ? <View class="min-w-0 flex-1 flex-row items-center">{start()}</View> : null}
     {status() ? <View class="shrink-0 flex-row items-center" onLayout={e => statusWidth.set(e.bounds.size.width)}>{status()}</View> : null}
-    {inline() ? <View class="shrink-0 flex-row items-center" onLayout={e => inlineWidth.set(e.bounds.size.width)}>{inline()}</View> : null}
+    {inline() ? <View class={inlineOpen() ? "shrink-0 flex-row items-center" : "hidden"} onLayout={e => inlineWidth.set(e.bounds.size.width)}>{inline()}</View> : null}
     {groups().map(group => group.filter(a => !folded().has(a.id))).filter(group => group.length).map(group => (
       <View class="shrink-0 flex-row items-center gap-0.5">{group.map(button)}</View>
     ))}

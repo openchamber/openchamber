@@ -17,7 +17,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { ProjectIcon } from "../../ui/draft-project-label";
 import { ScheduledTasksView } from "../../ui/scheduled-tasks-dialog";
 import type { ScheduledTasksViewProps } from "../../ui/scheduled-tasks-dialog";
-import { themeColor } from "../composer/model-picker-host";
+import { themeColor } from "../../state/agent-color";
 import { createScheduledTasksHost } from "./scheduled-tasks-host";
 import { taskEditorSources } from "./task-editor-sources";
 

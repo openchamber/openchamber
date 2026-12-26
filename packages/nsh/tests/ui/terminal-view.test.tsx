@@ -157,4 +157,20 @@ describe("TerminalView", () => {
     await app.press(part("try-again"));
     expect(probeCount(app, "retry-connection")).toBe(1);
   });
+
+  test("inside a panel zone a tab's menu also moves the terminal to another side, as React's does", async () => {
+    const outside = await open("tabs");
+    await outside.rightClick(part("tabs-strip-t1"));
+    expect(outside.shows(part("tab-menu-close"))).toBe(true);
+    expect(outside.count(part("tab-menu-move-bottom"))).toBe(0);
+
+    const app = await openUnit("terminal-view", {}, { state: "terminal-view-tabs", zone: "true" });
+    await app.rightClick(part("tabs-strip-t1"));
+    const rows = ["tab-menu-rename", "tab-menu-close", "tab-menu-move-left", "tab-menu-move-bottom"].map((name) => app.layout(part(name))?.y ?? -1);
+    expect(rows).toEqual([...rows].sort((a, b) => a - b));
+    expect(rows).not.toContain(-1);
+    expect(app.count(part("tab-menu-move-right"))).toBe(0);
+    await app.press(part("tab-menu-move-bottom"));
+    expect(probeCount(app, "move:terminal:bottom")).toBe(1);
+  });
 });

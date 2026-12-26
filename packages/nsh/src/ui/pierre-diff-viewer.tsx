@@ -1,4 +1,4 @@
-import { cleanup, effect, platform, signal, Text, token, untracked, View } from "nsh";
+import { cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { DiffView } from "nsh/base";
 import type { DiffAnnotation, DiffHunk, DiffHunkBounds, DiffInline, DiffLine, DiffLineRange, DiffMark, DiffSeparator, DiffViewRef } from "nsh/base";
@@ -91,6 +91,7 @@ const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 // Named as a style: the diff view hands its code font (fontFamily) down to everything it draws, classes included.
 const LABEL_CLASS = TOUCH ? "truncate whitespace-nowrap text-[12px] leading-none text-diff-fg-number" : "truncate whitespace-nowrap text-[12px] leading-[17px] text-diff-fg-number";
 const LABEL_STYLE = { fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif' };
+const INTERFACE_FONT_CLASS = 'font-[family-name:-apple-system,BlinkMacSystemFont,"Segoe_UI",system-ui,sans-serif]';
 const SEPARATOR_CLASS = TOUCH ? "h-6 w-full flex-row items-center gap-2 px-3 pointer-coarse:ps-14 pointer-coarse:pe-3 bg-diff-bg" : "h-6 w-full flex-row items-center pb-[0.5px] bg-diff-bg";
 const LABEL_HOVER_CLASS = `${LABEL_CLASS} hover:text-foreground`;
 const GLYPH_INSET = 29;
@@ -111,6 +112,7 @@ const DIFF_CLASSES = {
   lineDeleted: "bg-diff-line-deleted-bg",
   wordAdded: "bg-diff-word-added-bg",
   wordDeleted: "bg-diff-word-deleted-bg",
+  lineSelected: "bg-interactive-selection/62 dark:bg-interactive-selection/50",
 } as const;
 
 export function PierreDiffViewer(props: PierreDiffViewerProps) {
@@ -162,6 +164,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   const inlineGutter = () => inline();
   const ch = () => 0.602 * fontSize();
   const gutter = memo(() => gutterDigits(source()));
+  const gutterWidth = () => (3 + gutter().column) * ch() + 2;
   // React aligns separator labels with the code column; the row is full width.
   const labelInset = () => 10.8 + (4 + gutter().column) * ch();
   const rowInset = () => (TOUCH ? undefined : { paddingLeft: labelInset() - GLYPH_INSET });
@@ -406,7 +409,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       {() => <Text class="text-[12px] leading-none text-diff-fg-number group-hover/trailing:text-syntax-foreground" style={LABEL_STYLE}>{t("diffView.actions.showLinesBelow")}</Text>}
     </View>
   );
-  const trailingGutter = () => <View class={`h-6 shrink-0 bg-diff-buffer-gutter ${GAP_CLASS}`} style={{ width: (3 + gutter().column) * ch() + 2 }} />;
+  const trailingGutter = () => <View class={`h-6 shrink-0 bg-diff-buffer-gutter ${GAP_CLASS}`} style={{ width: gutterWidth() }} />;
 
   const renderTrailing = (): JSX.Element => (
     <View
@@ -501,7 +504,8 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       testID={part("add-comment")}
       role="button"
       accessibilityLabel={t("inlineComment.actions.comment")}
-      class="size-5 items-center justify-center rounded bg-primary-base"
+      class="size-4 items-center justify-center rounded-[5px] bg-primary-base"
+      style={{ marginRight: ch() - 14 }}
       onPress={() => {
         if (comments) commentOn(untracked(comments), range);
       }}
@@ -520,25 +524,29 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     const review = memo(() => comments().review);
     const reviewField = memo(() => comments().reviewField);
     return (
-      <PierreDiffCommentOverlays
-        testID={part("comment")}
-        annotationTarget={{ id }}
-        isMobile={TOUCH}
-        drafts={drafts()}
-        selection={commentSelection()}
-        editingDraftId={editingDraft()}
-        commentText={state().commentText}
-        onTextChange={(text: string) => state().setCommentText(text)}
-        fileLabel={fileLabel()}
-        onSave={(text, range) => state().saveComment(text, range)}
-        onCancel={() => state().cancelComment()}
-        onEdit={(draft) => state().startEdit(draft)}
-        onDelete={(draft) => state().deleteDraft(draft)}
-        review={review()}
-        reviewItems={reviewItems() ?? []}
-        reviewField={reviewField()}
-        excerptOf={(item) => state().excerptOf(item)}
-      />
+      <View class={INTERFACE_FONT_CLASS} style={{ paddingLeft: gutterWidth() }}>
+        <View class="font-sans">
+          <PierreDiffCommentOverlays
+            testID={part("comment")}
+            annotationTarget={{ id }}
+            isMobile={TOUCH}
+            drafts={drafts()}
+            selection={commentSelection()}
+            editingDraftId={editingDraft()}
+            commentText={state().commentText}
+            onTextChange={(text: string) => state().setCommentText(text)}
+            fileLabel={fileLabel()}
+            onSave={(text, range) => state().saveComment(text, range)}
+            onCancel={() => state().cancelComment()}
+            onEdit={(draft) => state().startEdit(draft)}
+            onDelete={(draft) => state().deleteDraft(draft)}
+            review={review()}
+            reviewItems={reviewItems() ?? []}
+            reviewField={reviewField()}
+            excerptOf={(item) => state().excerptOf(item)}
+          />
+        </View>
+      </View>
     );
   };
 

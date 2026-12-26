@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -68,41 +68,163 @@ export function CommitSection(props: CommitSectionProps) {
     });
   });
 
-  return () => {
-    const stagedCount = props.stagedCount;
-    const title = props.repositoryName ? t("gitView.commit.titleInRepository", { name: props.repositoryName }) : t("gitView.commit.title");
-    const hasStagedFiles = stagedCount > 0;
-    const hasMessage = props.commitMessage.trim().length > 0;
-    const canCommit = hasMessage && hasStagedFiles && props.commitAction === null && props.hasPendingIndexMutation !== true;
-    const isMobile = props.isMobile === true;
-    const titleClass = isMobile ? PHONE_TITLE : TITLE;
-    const metaClass = isMobile ? PHONE_META : META;
-    const empty = !hasStagedFiles && !hasMessage && props.generatedHighlights.length === 0;
-    const commitBlockedHint = !hasStagedFiles
-      ? t("contextTooltips.git.stageFilesFirst")
-      : !hasMessage
-        ? t("contextTooltips.git.writeMessageFirst")
-        : null;
-    const stagedSummary = hasStagedFiles ? t("gitView.commit.stagedCountSummary", { count: stagedCount }) : t("gitView.commit.stageFilesHint");
+  const hasStagedFiles = computed(() => props.stagedCount > 0);
+  const hasMessage = computed(() => props.commitMessage.trim().length > 0);
+  const canCommit = computed(() => hasMessage() && hasStagedFiles() && props.commitAction === null && props.hasPendingIndexMutation !== true);
+  const isMobile = computed(() => props.isMobile === true);
+  const empty = computed(() => !hasStagedFiles() && !hasMessage() && props.generatedHighlights.length === 0);
+  const labelsShown = computed(() => actionsWidth() > LABELS_HIDDEN_AT);
+  const pushLabelShown = computed(() => actionsWidth() > PUSH_LABEL_HIDDEN_AT);
+  const title = () => props.repositoryName ? t("gitView.commit.titleInRepository", { name: props.repositoryName }) : t("gitView.commit.title");
+  const stagedSummary = () => hasStagedFiles() ? t("gitView.commit.stagedCountSummary", { count: props.stagedCount }) : t("gitView.commit.stageFilesHint");
+  const titleClass = () => isMobile() ? PHONE_TITLE : TITLE;
+  const metaClass = () => isMobile() ? PHONE_META : META;
+  const actionPadding = () => labelsShown() ? "" : "px-2";
+  const commitBlockedHint = () => {
+    if (!hasStagedFiles()) return t("contextTooltips.git.stageFilesFirst");
+    return hasMessage() ? null : t("contextTooltips.git.writeMessageFirst");
+  };
+  const appearance = computed<"hint" | "collapsed" | "form">(() => {
+    const untouched = !formFocused() && empty();
+    if (isMobile()) return untouched ? "hint" : "form";
+    if (props.collapsible !== true) return "form";
+    return collapsePreference() === "collapsed" || (collapsePreference() === "auto" && untouched) ? "collapsed" : "form";
+  });
 
-    if (isMobile && !formFocused() && empty) {
-      return (
+  const form = () => (
+    <View
+      testID={id}
+      class="rounded-none border-0 bg-transparent"
+      onFocusIn={() => formFocused.set(true)}
+      onFocusOut={() => formFocused.set(false)}
+    >
+      <View class="w-full flex-row items-center gap-2 px-0 pt-2 pb-1">
+        <Text testID={part(id, "title")} role="header" class={`min-w-0 shrink truncate ${titleClass()}`}>
+          {title()}
+        </Text>
+        <Text testID={part(id, "summary")} class={`min-w-0 flex-1 truncate ${metaClass()}`}>
+          {stagedSummary()}
+        </Text>
+        {props.collapsible && !isMobile() ? (
+          <View
+            testID={part(id, "collapse")}
+            role="button"
+            accessibilityLabel={t("gitView.commit.collapseAria")}
+            onPress={() => collapsePreference.set("collapsed")}
+            class="size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+          >
+            <Icon name="arrow-down-s" class="size-4" />
+          </View>
+        ) : null}
+      </View>
+
+      <View class="flex-col gap-3 px-0 pt-1 pb-3">
+        <AIHighlightsBox highlights={props.generatedHighlights} onInsert={props.onInsertHighlights} />
+
+        <CommitInput
+          value={props.commitMessage}
+          onChange={props.onCommitMessageChange}
+          onSubmit={() => {
+            if (canCommit() && !props.isGeneratingMessage) props.onCommit();
+          }}
+          placeholder={t("gitView.commit.messagePlaceholder")}
+          disabled={props.commitAction !== null}
+          hasTouchInput={props.hasTouchInput === true}
+          isMobile={isMobile()}
+        />
+
+        {props.gitmojiEnabled ? (
+          <ButtonTooltip label={t("contextTooltips.git.addGitmoji")} class="self-start">
+            <Button testID={part(id, "gitmoji")} variant="outline" size="sm" onPress={props.onOpenGitmojiPicker}>
+              <Icon name="emotion-happy" class="size-4" />
+              <Text>{t("gitView.commit.addGitmoji")}</Text>
+            </Button>
+          </ButtonTooltip>
+        ) : null}
+
+        <View testID={part(id, "actions")} class="min-w-0 flex-row items-center gap-2" onLayout={(event) => actionsWidth.set(event.bounds.size.width)}>
+          <ButtonTooltip label={hasStagedFiles() ? t("gitView.commit.generateAria") : t("contextTooltips.git.stageFilesFirst")}>
+            <Button
+              testID={part(id, "generate")}
+              variant="outline"
+              size="sm"
+              onPress={props.onGenerateMessage}
+              disabled={props.isGeneratingMessage || props.commitAction !== null || props.hasPendingIndexMutation === true || !hasStagedFiles()}
+              accessibilityLabel={t("gitView.commit.generateAria")}
+              class={actionPadding()}
+            >
+              {props.isGeneratingMessage ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="ai-generate-2" class="size-4 text-primary" />}
+              {labelsShown() ? <Text>{t("gitView.commit.generate")}</Text> : null}
+            </Button>
+          </ButtonTooltip>
+
+          <View class="flex-1" />
+
+          <ButtonTooltip label={commitBlockedHint() ?? t("contextTooltips.git.commit")}>
+            <Button
+              testID={part(id, "commit")}
+              size="sm"
+              variant="outline"
+              onPress={() => props.onCommit()}
+              disabled={!canCommit() || props.isGeneratingMessage}
+              accessibilityLabel={t("gitView.commit.commitAria")}
+              class={`whitespace-nowrap ${actionPadding()}`}
+            >
+              <Icon name={props.commitAction === "commit" ? "loader-4" : "git-commit"} class={props.commitAction === "commit" ? "size-4 animate-spin" : "size-4"} />
+              {labelsShown() ? <Text>{props.commitAction === "commit" ? t("gitView.commit.committing") : t("gitView.commit.commit")}</Text> : null}
+            </Button>
+          </ButtonTooltip>
+
+          {props.inSpace ? null : isMobile() ? (
+            <Tooltip content={<Text>{t("gitView.commit.push")}</Text>} side="top" triggerClass="shrink-0">
+              <Button
+                testID={part(id, "push")}
+                variant="default"
+                size="sm"
+                onPress={() => props.onCommitAndPush()}
+                disabled={!canCommit() || props.isGeneratingMessage || props.networkOperationBlocked === true}
+                accessibilityLabel={t("gitView.commit.pushAria")}
+                class="h-7 w-7 p-0"
+              >
+                {props.commitAction === "commitAndPush" ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="arrow-up" class="size-3.5" />}
+              </Button>
+            </Tooltip>
+          ) : (
+            <ButtonTooltip label={commitBlockedHint() ?? t("contextTooltips.git.commitAndSync")}>
+              <Button
+                testID={part(id, "push")}
+                size="sm"
+                variant="default"
+                onPress={() => props.onCommitAndPush()}
+                disabled={!canCommit() || props.isGeneratingMessage || props.networkOperationBlocked === true}
+                accessibilityLabel={t("gitView.commit.pushAria")}
+                class={actionPadding()}
+              >
+                {props.commitAction === "commitAndPush" ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="arrow-up" class="size-3.5" />}
+                {labelsShown() && pushLabelShown() ? (
+                  <Text>{props.commitAction === "commitAndPush" ? t("gitView.commit.pushing") : t("gitView.commit.push")}</Text>
+                ) : null}
+              </Button>
+            </ButtonTooltip>
+          )}
+        </View>
+      </View>
+    </View>
+  );
+
+  return () => {
+    switch (appearance()) {
+      case "hint": return (
         <View testID={id} class="flex-row items-baseline gap-2">
-          <Text testID={part(id, "title")} role="header" class={`min-w-0 max-w-[70%] shrink-0 truncate ${titleClass}`}>
-            {title}
+          <Text testID={part(id, "title")} role="header" class={`min-w-0 max-w-[70%] shrink-0 truncate ${titleClass()}`}>
+            {title()}
           </Text>
-          <Text testID={part(id, "summary")} class={`min-w-0 shrink truncate ${metaClass}`}>
+          <Text testID={part(id, "summary")} class={`min-w-0 shrink truncate ${metaClass()}`}>
             {t("gitView.commit.stageFilesHint")}
           </Text>
         </View>
       );
-    }
-
-    const isDesktopCollapsed =
-      props.collapsible === true && !isMobile && (collapsePreference() === "collapsed" || (collapsePreference() === "auto" && !formFocused() && empty));
-
-    if (isDesktopCollapsed) {
-      return (
+      case "collapsed": return (
         <View
           testID={id}
           role="button"
@@ -110,142 +232,16 @@ export function CommitSection(props: CommitSectionProps) {
           onPress={() => collapsePreference.set("open")}
           class="w-full flex-row items-center gap-2 py-2 text-muted-foreground transition-colors hover:text-foreground"
         >
-          <Text testID={part(id, "title")} class={`min-w-0 shrink truncate ${titleClass}`}>
-            {title}
+          <Text testID={part(id, "title")} class={`min-w-0 shrink truncate ${titleClass()}`}>
+            {title()}
           </Text>
-          <Text testID={part(id, "summary")} class={`min-w-0 flex-1 truncate ${metaClass}`}>
-            {stagedSummary}
+          <Text testID={part(id, "summary")} class={`min-w-0 flex-1 truncate ${metaClass()}`}>
+            {stagedSummary()}
           </Text>
           <Icon name="arrow-up-s" class="size-4 shrink-0 opacity-70" />
         </View>
       );
+      case "form": return form();
     }
-
-    const width = actionsWidth();
-    const labelsShown = width > LABELS_HIDDEN_AT;
-    const pushLabelShown = width > PUSH_LABEL_HIDDEN_AT;
-    const actionPadding = labelsShown ? "" : "px-2";
-    const busy = props.isGeneratingMessage;
-
-    return (
-      <View
-        testID={id}
-        class="rounded-none border-0 bg-transparent"
-        onFocusIn={() => formFocused.set(true)}
-        onFocusOut={() => formFocused.set(false)}
-      >
-        <View class="w-full flex-row items-center gap-2 px-0 pt-2 pb-1">
-          <Text testID={part(id, "title")} role="header" class={`min-w-0 shrink truncate ${titleClass}`}>
-            {title}
-          </Text>
-          <Text testID={part(id, "summary")} class={`min-w-0 flex-1 truncate ${metaClass}`}>
-            {stagedSummary}
-          </Text>
-          {props.collapsible && !isMobile ? (
-            <View
-              testID={part(id, "collapse")}
-              role="button"
-              accessibilityLabel={t("gitView.commit.collapseAria")}
-              onPress={() => collapsePreference.set("collapsed")}
-              class="size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
-            >
-              <Icon name="arrow-down-s" class="size-4" />
-            </View>
-          ) : null}
-        </View>
-
-        <View class="flex-col gap-3 px-0 pt-1 pb-3">
-          <AIHighlightsBox highlights={props.generatedHighlights} onInsert={props.onInsertHighlights} />
-
-          <CommitInput
-            value={props.commitMessage}
-            onChange={props.onCommitMessageChange}
-            onSubmit={() => {
-              if (canCommit && !busy) props.onCommit();
-            }}
-            placeholder={t("gitView.commit.messagePlaceholder")}
-            disabled={props.commitAction !== null}
-            hasTouchInput={props.hasTouchInput === true}
-            isMobile={isMobile}
-          />
-
-          {props.gitmojiEnabled ? (
-            <ButtonTooltip label={t("contextTooltips.git.addGitmoji")} class="self-start">
-              <Button testID={part(id, "gitmoji")} variant="outline" size="sm" onPress={props.onOpenGitmojiPicker}>
-                <Icon name="emotion-happy" class="size-4" />
-                <Text>{t("gitView.commit.addGitmoji")}</Text>
-              </Button>
-            </ButtonTooltip>
-          ) : null}
-
-          <View testID={part(id, "actions")} class="min-w-0 flex-row items-center gap-2" onLayout={(event) => actionsWidth.set(event.bounds.size.width)}>
-            <ButtonTooltip label={hasStagedFiles ? t("gitView.commit.generateAria") : t("contextTooltips.git.stageFilesFirst")}>
-              <Button
-                testID={part(id, "generate")}
-                variant="outline"
-                size="sm"
-                onPress={props.onGenerateMessage}
-                disabled={busy || props.commitAction !== null || props.hasPendingIndexMutation === true || stagedCount === 0}
-                accessibilityLabel={t("gitView.commit.generateAria")}
-                class={actionPadding}
-              >
-                {busy ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="ai-generate-2" class="size-4 text-primary" />}
-                {labelsShown ? <Text>{t("gitView.commit.generate")}</Text> : null}
-              </Button>
-            </ButtonTooltip>
-
-            <View class="flex-1" />
-
-            <ButtonTooltip label={commitBlockedHint ?? t("contextTooltips.git.commit")}>
-              <Button
-                testID={part(id, "commit")}
-                size="sm"
-                variant="outline"
-                onPress={() => props.onCommit()}
-                disabled={!canCommit || busy}
-                accessibilityLabel={t("gitView.commit.commitAria")}
-                class={`whitespace-nowrap ${actionPadding}`}
-              >
-                <Icon name={props.commitAction === "commit" ? "loader-4" : "git-commit"} class={props.commitAction === "commit" ? "size-4 animate-spin" : "size-4"} />
-                {labelsShown ? <Text>{props.commitAction === "commit" ? t("gitView.commit.committing") : t("gitView.commit.commit")}</Text> : null}
-              </Button>
-            </ButtonTooltip>
-
-            {props.inSpace ? null : isMobile ? (
-              <Tooltip content={<Text>{t("gitView.commit.push")}</Text>} side="top" triggerClass="shrink-0">
-                <Button
-                  testID={part(id, "push")}
-                  variant="default"
-                  size="sm"
-                  onPress={() => props.onCommitAndPush()}
-                  disabled={!canCommit || busy || props.networkOperationBlocked === true}
-                  accessibilityLabel={t("gitView.commit.pushAria")}
-                  class="h-7 w-7 p-0"
-                >
-                  {props.commitAction === "commitAndPush" ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="arrow-up" class="size-3.5" />}
-                </Button>
-              </Tooltip>
-            ) : (
-              <ButtonTooltip label={commitBlockedHint ?? t("contextTooltips.git.commitAndSync")}>
-                <Button
-                  testID={part(id, "push")}
-                  size="sm"
-                  variant="default"
-                  onPress={() => props.onCommitAndPush()}
-                  disabled={!canCommit || busy || props.networkOperationBlocked === true}
-                  accessibilityLabel={t("gitView.commit.pushAria")}
-                  class={actionPadding}
-                >
-                  {props.commitAction === "commitAndPush" ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="arrow-up" class="size-3.5" />}
-                  {labelsShown && pushLabelShown ? (
-                    <Text>{props.commitAction === "commitAndPush" ? t("gitView.commit.pushing") : t("gitView.commit.push")}</Text>
-                  ) : null}
-                </Button>
-              </ButtonTooltip>
-            )}
-          </View>
-        </View>
-      </View>
-    );
   };
 }
