@@ -1,6 +1,8 @@
 import { cleanup, signal } from "nsh";
 import type { ViewRef } from "nsh";
 
+import { plainRef } from "../web/page/plain-ref";
+
 const HIGHLIGHT_MS = 1600;
 const NOTIFICATION_FALLBACK = "notifications.delivery";
 const NOTIFICATION_KINDS = new Set(["notifications.workDone", "notifications.waitingOnYou"]);
@@ -24,13 +26,13 @@ export function settingsAnchor(id: () => string | undefined): SettingsAnchor {
   };
   cleanup(release);
   return {
-    ref: (view) => {
+    ref: plainRef((view) => {
       release();
       const key = id();
       if (!key) return;
       registered = { id: key, view };
       anchors.set(key, view);
-    },
+    }),
     highlightClass: () => {
       const key = id();
       return key !== undefined && highlighted() === key ? SETTINGS_SEARCH_HIGHLIGHT_CLASS : undefined;

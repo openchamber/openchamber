@@ -2,6 +2,7 @@ import { classes } from "./classes";
 import type { PageElement, Value } from "./dom";
 import { filled } from "./filled";
 import { fieldsOf, isRecord } from "./guards";
+import { NO_HANDLERS } from "./handlers";
 import { lacks } from "./lacks";
 import { setStyle, settleTouch } from "./style";
 
@@ -50,7 +51,7 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
     const facts = element.$page!;
     if (!facts.content) {
       const content = element.ownerDocument.createElement("div");
-      content.$page = { tag: "view", owner: facts.owner, handlers: new Map(), heard: new Set() };
+      content.$page = { tag: "view", owner: facts.owner, handlers: NO_HANDLERS };
       while (element.firstChild) content.appendChild(element.firstChild);
       element.appendChild(content);
       facts.content = content;

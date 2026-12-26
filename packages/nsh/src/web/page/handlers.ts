@@ -2,6 +2,8 @@ import type { Handler, PageElement, Value } from "./dom";
 import type { EngineInput, PageSeam } from "./seam";
 import { pathOf } from "./walk";
 
+export const NO_HANDLERS: Map<string, Handler> = new Map();
+
 export type Handlers = {
   readonly seam: PageSeam;
   readonly root: PageElement;

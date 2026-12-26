@@ -3,7 +3,7 @@ import { touchAction } from "./activation";
 import type { DragMoves, Handler, PageElement, PageEvent, Value } from "./dom";
 import { createFocus } from "./focus";
 import { fieldsOf, isHandler, isNumber, isRecord } from "./guards";
-import { createHandlers } from "./handlers";
+import { createHandlers, NO_HANDLERS } from "./handlers";
 import { createKeys } from "./keys";
 import { scrollOf } from "./payloads";
 import { createContextMenu, createFileDrop, createHover, createWheel, guardWheel } from "./pointer-events";
@@ -78,8 +78,8 @@ export function createEvents(seam: PageSeam, observe: (element: PageElement) => 
       }
     } else if (PANS.has(name)) touchAction(element);
     else if (name === "onWheel") guardWheel(page, element);
-    else if (name === "onLayout" && !element.$page!.heard.has(name)) {
-      element.$page!.heard.add(name);
+    else if (name === "onLayout" && !element.$page!.heard?.has(name)) {
+      (element.$page!.heard ??= new Set()).add(name);
       observe(element);
     }
   };
@@ -121,14 +121,16 @@ export function createEvents(seam: PageSeam, observe: (element: PageElement) => 
     listen(element, name, value) {
       const facts = element.$page!;
       if (TOUCH.test(name)) {
-        if (isHandler(value)) press.touches().set(element, name, value, facts.owner);
-        else if (facts.heard.has(name)) press.touches().set(element, name, undefined, facts.owner);
-        facts.heard.add(name);
+        if (!isHandler(value) && !facts.heard?.has(name)) return;
+        press.touches().set(element, name, isHandler(value) ? value : undefined, facts.owner);
+        (facts.heard ??= new Set()).add(name);
         return;
       }
       const had = facts.handlers.has(name);
-      if (isHandler(value)) facts.handlers.set(name, value);
-      else facts.handlers.delete(name);
+      if (isHandler(value)) {
+        if (facts.handlers === NO_HANDLERS) facts.handlers = new Map();
+        facts.handlers.set(name, value);
+      } else facts.handlers.delete(name);
       if (had !== facts.handlers.has(name)) heard(element, name);
     },
     also(element, name, handler) {

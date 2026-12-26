@@ -8,6 +8,7 @@ import { shortcutSearchItemId } from "@/lib/settings/search";
 import type { CustomizableShortcutAction, ShortcutActionId, ShortcutCombo } from "@/lib/shortcuts";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { inPage } from "../web/page/seam";
 import { reportShortcutCapture } from "../host/focus";
 import { t } from "../lib/i18n";
 import { builtRows } from "./built-rows";
@@ -375,7 +376,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
                     const searchID = shortcutSearchItemId(action.id);
                     const [rowID, bindingID, editID, resetID, clearID] = untracked(() =>
                       ["row", "binding", "edit", "reset", "clear"].map((name) => id(`${name}-${action.id}`)));
-                    const onHeight = untracked(() => (positions().get(action) ?? 0) < firstRows)
+                    const onHeight = !inPage() && untracked(() => (positions().get(action) ?? 0) < firstRows)
                       ? (height: number) => measured(action.id, height) : undefined;
                     let stays = false;
                     const ready = computed(() => stays ||= (positions().get(action) ?? 0) < built());

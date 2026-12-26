@@ -235,6 +235,8 @@ export function createOverlayElement(kit: PopoverKit): PageElement {
   let endScope: (() => void) | null = null;
   const layer = overlays.open({ from: place, options });
   const facts = layer.box.$page!;
+  facts.handlers = new Map(facts.handlers);
+  facts.heard ??= new Set();
   place.$page = {
     tag: "overlay", owner: facts.owner, handlers: facts.handlers, heard: facts.heard, content: layer.box,
     set(name, value) {

@@ -48,8 +48,14 @@ export function createContent(seam: PageSeam) {
     const parent = host.$page!.content ?? host;
     let previous: PageNode[] = [];
     let end = before;
-    const markEnd = () => { end ??= parent.appendChild(document.createTextNode("")); };
-    const show = (shown: Value) => { previous = place(parent, shown, end, previous); };
+    let changes = isReader(value);
+    const markEnd = (at: PageNode | null = null) => { end ??= parent.insertBefore(document.createTextNode(""), at); };
+    const show = (shown: Value) => {
+      const last = previous.at(-1);
+      const next = end ?? (last?.parentNode === parent ? last.nextSibling : null);
+      previous = place(parent, shown, next, previous);
+      if (changes && !(previous.length && previous.every((node) => written.has(node)))) markEnd(next);
+    };
     const follow = (given: Value): void => {
       let shown = given;
       if (isReader(shown)) {
@@ -62,12 +68,13 @@ export function createContent(seam: PageSeam) {
       } else show(shown);
     };
     if (isReader(value)) {
-      markEnd();
       reactive.renderEffect(() => follow(value));
+      if (!previous.length) markEnd();
       return;
     }
-    if (isList(value) && seam.dynamic(value)) markEnd();
+    if (isList(value) && seam.dynamic(value)) changes = true;
     reactive.protect(() => follow(value));
+    if (changes && !previous.length) markEnd();
   };
   const append = (host: PageElement, child: Value): void => {
     if (owns(child)) {

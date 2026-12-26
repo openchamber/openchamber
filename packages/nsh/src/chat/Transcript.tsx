@@ -218,10 +218,10 @@ export function Transcript(props: TranscriptProps) {
           if (hovered()?.key === row().key) hovered.set(null);
         };
         const cellLook = givenProps({
-          testID: () => `transcript-row-${row().key}`,
-          class: () => `w-full shrink-0 ${gapBelow(row())}`,
-          onMouseEnter: () => (props.renderActions ? enter : undefined),
-          onMouseLeave: () => (props.renderActions ? leave : undefined),
+          get testID() { return `transcript-row-${row().key}`; },
+          get class() { return `w-full shrink-0 ${gapBelow(row())}`; },
+          get onMouseEnter() { return props.renderActions ? enter : undefined; },
+          get onMouseLeave() { return props.renderActions ? leave : undefined; },
         });
         return (
           <View

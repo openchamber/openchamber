@@ -85,15 +85,15 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
     tooltipTimer = setTimeout(closeTooltip, 1600);
   };
   const given = givenProps({
-    testID: () => props.ids?.button,
-    accessibilityLabel: () => t("chat.messageBody.actions.copyMessageAria"),
-    accessibilityElementsHidden: () => !props.hasCopyableText,
-    disabled: () => !props.hasCopyableText,
-    focusable: () => props.hasCopyableText,
-    class: () => `shrink-0 items-center justify-center rounded-[7px] text-muted-foreground disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring ${props.buttonClass ?? "size-6 focus-visible:bg-interactive-hover"} ${props.hasCopyableText && longPress() !== "held" ? "hover:text-foreground" : ""}`,
-    delayLongPress: () => (props.isTouchContext ? 600 : undefined),
-    onLongPress: () => (props.isTouchContext ? hold : undefined),
-    onPressUp: () => (props.isTouchContext ? lift : undefined),
+    get testID() { return props.ids?.button; },
+    get accessibilityLabel() { return t("chat.messageBody.actions.copyMessageAria"); },
+    get accessibilityElementsHidden() { return !props.hasCopyableText; },
+    get disabled() { return !props.hasCopyableText; },
+    get focusable() { return props.hasCopyableText; },
+    get class() { return `shrink-0 items-center justify-center rounded-[7px] text-muted-foreground disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring ${props.buttonClass ?? "size-6 focus-visible:bg-interactive-hover"} ${props.hasCopyableText && longPress() !== "held" ? "hover:text-foreground" : ""}`; },
+    get delayLongPress() { return props.isTouchContext ? 600 : undefined; },
+    get onLongPress() { return props.isTouchContext ? hold : undefined; },
+    get onPressUp() { return props.isTouchContext ? lift : undefined; },
   });
 
   return (

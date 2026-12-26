@@ -18,10 +18,10 @@ export type IconProps = {
 export function Icon(props: IconProps) {
   useButtonIcon();
   const given = givenProps({
-    testID: () => props.testID,
-    accessibilityElementsHidden: () => props.accessibilityElementsHidden,
-    src: () => icons[props.name],
-    class: () => `shrink-0 size-4 tint-current${DIRECTIONAL_ICONS.has(props.name) ? " rtl:-scale-x-100" : ""} ${props.class ?? ""}`,
+    get testID() { return props.testID; },
+    get accessibilityElementsHidden() { return props.accessibilityElementsHidden; },
+    get src() { return icons[props.name]; },
+    get class() { return `shrink-0 size-4 tint-current${DIRECTIONAL_ICONS.has(props.name) ? " rtl:-scale-x-100" : ""} ${props.class ?? ""}`; },
   });
   return <Image {...given} />;
 }

@@ -3,6 +3,7 @@ import type { InputRef } from "nsh";
 import type { Handler, PageElement, PageNode, Value, Values } from "../dom";
 import { updateStop } from "../focus";
 import { fieldsOf, isHandler, isRecord, isSettable } from "../guards";
+import { NO_HANDLERS } from "../handlers";
 import type { PieceKit } from "../piece";
 import type { PageProps } from "../seam";
 import { nameRef, viewRef } from "../view-ref";
@@ -174,7 +175,7 @@ export function createInput(tools: PieceKit): () => PageElement {
     };
     const place = (field: PageElement) => {
       current = field;
-      field.$page = { tag: "input", owner, handlers: new Map(), heard: new Set(), sized: new Set([grow]) };
+      field.$page = { tag: "input", owner, handlers: NO_HANDLERS, sized: new Set([grow]) };
       holder.appendChild(field);
       dress(field);
       if (inline()) {

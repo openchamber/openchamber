@@ -1,6 +1,7 @@
 import { cleanup, Text, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
+import type { JSX, ViewProps, ViewRef } from "nsh";
 
+import { plainRef } from "../web/page/plain-ref";
 import type { ButtonSize, ButtonVariant } from "./button.states";
 import { ButtonIconSlotProvider, createButtonIconSlot } from "./button-icon-slot";
 import { dialogPreferredFocus } from "./dialog/focus-scope";
@@ -112,34 +113,41 @@ export function Button(props: ButtonProps) {
     noteButtonBlur(view);
     props.onBlur?.();
   };
+  let state: ViewProps["accessibilityState"];
   const given = givenProps({
-    testID: () => props.testID,
-    accessibilityLabel: () => props.accessibilityLabel ?? props.label,
-    disabled: () => props.disabled,
-    focusable: () => props.focusable,
-    onPressDown: () => (props.onPress && !keepsFieldFocus && props.focusable !== false ? pressDown : undefined),
-    onPress: () => (props.onPress ? press : undefined),
-    onMouseLeave: () => props.onMouseLeave,
-    delayLongPress: () => hold?.delay(),
-    onTouchStartCapture: () => hold?.events.onTouchStartCapture,
-    onTouchMoveCapture: () => hold?.events.onTouchMoveCapture,
-    onTouchEndCapture: () => hold?.events.onTouchEndCapture,
-    onTouchCancelCapture: () => hold?.events.onTouchCancelCapture,
+    get class() { return classes(); },
+    get accessibilityState() {
+      const disabled = props.disabled === true;
+      const { pressed } = props;
+      return state?.disabled === disabled && state.pressed === pressed ? state : state = { disabled, pressed };
+    },
+    get testID() { return props.testID; },
+    get accessibilityLabel() { return props.accessibilityLabel ?? props.label; },
+    get disabled() { return props.disabled; },
+    get focusable() { return props.focusable; },
+    get onPressDown() { return props.onPress && !keepsFieldFocus && props.focusable !== false ? pressDown : undefined; },
+    get onPress() { return props.onPress ? press : undefined; },
+    get onMouseLeave() { return props.onMouseLeave; },
+    get delayLongPress() { return hold?.delay(); },
+    get onTouchStartCapture() { return hold?.events.onTouchStartCapture; },
+    get onTouchMoveCapture() { return hold?.events.onTouchMoveCapture; },
+    get onTouchEndCapture() { return hold?.events.onTouchEndCapture; },
+    get onTouchCancelCapture() { return hold?.events.onTouchCancelCapture; },
   });
+  const take = (node: ViewRef) => {
+    view = node;
+    preferFocus(props.autoFocus ? { focus: () => node.focus(), available: () => props.disabled !== true } : null);
+    props.ref?.(node);
+  };
+  const ref = "ref" in props ? take : plainRef(take);
   const body = () => (
     <View
-      ref={(node) => {
-        view = node;
-        preferFocus(props.autoFocus ? { focus: () => node.focus(), available: () => props.disabled !== true } : null);
-        props.ref?.(node);
-      }}
+      ref={ref}
       role="button"
       {...given}
       onFocus={focus}
       onBlur={blur}
-      accessibilityState={{ disabled: props.disabled === true, pressed: props.pressed }}
       tooltip={props.tooltip}
-      class={classes()}
     >
       {props.label === undefined ? <ButtonIconSlotProvider value={icon.slot}>{() => props.children}</ButtonIconSlotProvider> : <Text>{props.label}</Text>}
     </View>

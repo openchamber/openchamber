@@ -8,11 +8,13 @@ import { pageElement } from "./elements";
 import { createEvents, type PageEvents } from "./events";
 import { fontList } from "./font";
 import { fieldsOf, isHandler, isSettable, isWords, owns } from "./guards";
+import { NO_HANDLERS } from "./handlers";
 import { createImages } from "./images";
 import { lacks } from "./lacks";
 import { PageHost } from "./page-host";
 import { PIECES } from "./pieces";
 import { placeIn } from "./place";
+import { isPlain } from "./plain-ref";
 import { defineProps, setClass, setProp } from "./props";
 import { createScrolling } from "./scroll";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
@@ -53,7 +55,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
   const showImage = createImages(seam);
   const make = (tag: string, name = "div", base?: string): PageElement => {
     const element = document.createElement(name);
-    element.$page = { tag, owner: reactive.getOwner(), handlers: new Map(), heard: new Set() };
+    element.$page = { tag, owner: reactive.getOwner(), handlers: NO_HANDLERS };
     if (base) element.className = element.$page.base = base;
     return element;
   };
@@ -81,8 +83,19 @@ function createLayer(seam: PageSeam): InstalledLayer {
       showImage(target);
     },
   });
+  const toWatch: PageElement[] = [];
+  const watchSoon = (target: PageElement) => {
+    if (toWatch.push(target) > 1) return;
+    queueMicrotask(() => {
+      for (const each of toWatch.splice(0)) {
+        const { owner } = each.$page!;
+        const gone = reactive.runWithOwner(owner, () => owner && !reactive.getOwner());
+        if (!gone && !isPlain(viewRef(each, seam))) observe(each);
+      }
+    });
+  };
   const refOf = (target: PageElement) => {
-    if (!target.$page!.ref && !target.$page!.guest && target.$page!.tag === "view") observe(target);
+    if (!target.$page!.ref && !target.$page!.guest && target.$page!.tag === "view") watchSoon(target);
     return target.$page!.guest ?? viewRef(target, seam);
   };
   const prop = (target: PageElement, name: string, value: Value) => {

@@ -77,7 +77,7 @@ export interface PageFacts {
   tag: string;
   owner: Value;
   handlers: Map<string, Handler>;
-  heard: Set<string>;
+  heard?: Set<string>;
   class?: string;
   given?: Value;
   listed?: string;

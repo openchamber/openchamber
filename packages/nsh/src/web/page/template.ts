@@ -1,5 +1,6 @@
 import type { PageElement, PageFacts, PageNode, Template, Value } from "./dom";
 import { isElement, isList, isWords, owns } from "./guards";
+import { NO_HANDLERS } from "./handlers";
 import type { PageSeam } from "./seam";
 
 type Makes = {
@@ -44,7 +45,7 @@ const acts = ({ set, spread, settle }: PageFacts) => Boolean(set ?? spread ?? se
 export function createTemplates(seam: PageSeam, makes: Makes): (template: Template) => PageNode[] {
   const { getOwner } = seam.reactive;
   const plans = new WeakMap<Template, Plan>();
-  const factsFor = (known: PageFacts): PageFacts => ({ ...known, owner: getOwner(), handlers: new Map(), heard: new Set() });
+  const factsFor = (known: PageFacts): PageFacts => ({ ...known, owner: getOwner(), handlers: NO_HANDLERS, heard: undefined });
 
   const build = (template: Template): PageNode[] => {
     const nodes: PageNode[] = [];
