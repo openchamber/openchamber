@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { plugin } from 'bun';
 import { Window } from 'happy-dom';
 import type { GitBranch, GitStatus } from '@/lib/api/types';
+import type { DiffScope } from './diffView/types';
 import type {
   SourceControlAuthStatus, SourceControlReadContext, SourceControlUser,
 } from '@/lib/source-control/types';
@@ -41,6 +42,58 @@ const BRANCHES: GitBranch = {
   branches: {},
   defaultBranches: { origin: 'main' },
 };
+
+test('offers Branch from the scope menu when Git cannot detect a base, then keeps the picker open', async () => {
+  const branches: GitBranch = {
+    ...BRANCHES,
+    all: ['feature', 'main', 'remotes/origin/main'],
+    defaultBranches: {},
+  };
+  const { container, paths, unmount } = await mountBranchDiff((url) => {
+    if (url.pathname === '/api/git/branches') return Response.json(branches);
+    if (url.pathname === '/api/git/branch-base') return Response.json({ base: null });
+    if (url.pathname === '/api/git/range-files') return Response.json({ files: [{ path: 'branch-only.ts', status: 'A' }] });
+    if (url.pathname === '/api/git/refresh-remote-ref') return Response.json({ updated: false });
+    return repositoryResponses(url);
+  }, { diffScope: null, foreign: false });
+  try {
+    const scopeTrigger = () => container.querySelector<HTMLButtonElement>('button[aria-label="Select change mode"]');
+    await settle(() => scopeTrigger()?.textContent?.includes('Changed') ?? false);
+    await act(async () => { scopeTrigger()?.click(); });
+    await settle(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].some((item) => item.textContent?.startsWith('Branch')));
+    const branchItem = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent?.startsWith('Branch'));
+    await act(async () => { branchItem?.click(); });
+    await settle(() => container.textContent?.includes('No base branch') ?? false);
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Base branch"]')).not.toBeNull();
+    const baseTrigger = () => container.querySelector<HTMLButtonElement>('button[aria-label="Base branch"]');
+    await act(async () => { baseTrigger()?.click(); });
+    await settle(() => document.querySelector('[cmdk-item][data-value="refs/heads/main"]') !== null);
+    const mainOption = document.querySelector<HTMLElement>('[cmdk-item][data-value="refs/heads/main"]');
+    await act(async () => { mainOption?.click(); });
+    await settle(() => requestedBases(paths).includes('refs/heads/main'));
+    await settle(() => container.textContent?.includes('branch-only.ts') ?? false);
+    expect(scopeTrigger()?.textContent).toContain('Branch: 1');
+  } finally {
+    await unmount();
+  }
+}, 30_000);
+
+test('opens a scoped-less Changes tab on Branch once a base resolves', async () => {
+  const { container, paths, unmount } = await mountBranchDiff((url) => {
+    if (url.pathname === '/api/git/branches') return Response.json(BRANCHES);
+    if (url.pathname === '/api/git/branch-base') return Response.json({ base: 'origin/main' });
+    if (url.pathname === '/api/git/range-files') return Response.json({ files: [] });
+    if (url.pathname === '/api/git/refresh-remote-ref') return Response.json({ updated: false });
+    return repositoryResponses(url);
+  }, { diffScope: null, foreign: false });
+  try {
+    const scopeTrigger = () => container.querySelector<HTMLButtonElement>('button[aria-label="Select change mode"]');
+    await settle(() => scopeTrigger()?.textContent?.includes('Branch') ?? false);
+    expect(requestedBases(paths)).toContain('origin/main');
+  } finally {
+    await unmount();
+  }
+}, 30_000);
 
 test('picking the current branch\'s own remote-tracking copy compares against it', async () => {
   const { container, paths, unmount } = await mountBranchDiff((url) => {
@@ -103,7 +156,12 @@ function repositoryResponses(url: URL): Response | Promise<Response> {
   return new Promise<Response>(() => {});
 }
 
-async function mountBranchDiff(handle: (url: URL) => Response | Promise<Response>) {
+async function mountBranchDiff(
+  handle: (url: URL) => Response | Promise<Response>,
+  options: { diffScope?: DiffScope | null; foreign?: boolean } = {},
+) {
+  const initialScope = options.diffScope === undefined ? 'branch' : options.diffScope;
+  const foreign = options.foreign !== false;
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals = {
@@ -145,14 +203,23 @@ async function mountBranchDiff(handle: (url: URL) => Response | Promise<Response
   useSourceControlProviderRegistry.setState({ ordered: [github], byId: new Map([[github.id, github]]), status: 'ready', holdsList: true });
   const { useGitBaseBranchStore } = await import('@/stores/useGitBaseBranchStore');
   useGitBaseBranchStore.setState({ overrides: {} });
+  const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+  const previousDirectory = useDirectoryStore.getState().currentDirectory;
+  useDirectoryStore.setState({ currentDirectory: '/repo', isHomeReady: true });
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const previousGit = { directories: useGitStore.getState().directories, activeDirectory: useGitStore.getState().activeDirectory };
   const { DiffView } = await import('./DiffView');
   const { Toaster } = await import('sonner');
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  const Scoped = () => {
+    const [scope, setScope] = React.useState<DiffScope | null>(initialScope);
+    return <DiffView {...(foreign ? { directory: '/repo' } : {})} diffScope={scope} onDiffScopeChange={setScope} />;
+  };
   await act(async () => {
     root.render(<SyncProvider sdk={sdk} directory="/repo"><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
-      <DiffView directory="/repo" diffScope="branch" />
+      <Scoped />
       <Toaster />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
@@ -163,6 +230,8 @@ async function mountBranchDiff(handle: (url: URL) => Response | Promise<Response
       await act(async () => root.unmount());
       (await import('@/contexts/DiffWorkerProvider')).terminateWorkerPoolsForTests();
       useGitBaseBranchStore.setState({ overrides: {} });
+      useDirectoryStore.setState({ currentDirectory: previousDirectory });
+      useGitStore.setState(previousGit);
       globalThis.fetch = originalFetch;
       await dom.happyDOM.abort();
       for (const [name, value] of originals) {

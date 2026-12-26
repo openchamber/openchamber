@@ -19,6 +19,14 @@ export const canChooseBranchBase = (
   });
 };
 
+export const isBranchScopeOffered = (
+  currentBranch: string | null,
+  base: string | null,
+  branches: readonly string[],
+  primaryRemote: string | null | undefined
+): boolean => isBranchScopeAvailable(currentBranch, base)
+  || canChooseBranchBase(currentBranch, branches, primaryRemote);
+
 export const isBranchScopeDefinitelyUnavailable = (
   currentBranch: string | null,
   base: string | null,

@@ -7,7 +7,7 @@ import { useGitBaseBranchStore } from '@/stores/useGitBaseBranchStore';
 import { useBranchComparisonBase } from '@/hooks/useBranchComparisonBase';
 import { useBranchPullRequestRequest } from '@/hooks/useBranchPullRequestRequest';
 import {
-    branchPathRevisions, canChooseBranchBase, coerceDiffScope, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache,
+    branchPathRevisions, canChooseBranchBase, coerceDiffScope, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, isBranchScopeOffered, useRangeKeyedCache,
     useBoundedDirectoryRetry,
 } from '../branchDiffScope';
 import { statusToGitCode } from '../turnSnapshotDiff';
@@ -167,12 +167,16 @@ export function useDiffViewComparisons({
     );
     const asksBranchPullRequest = visible && !isVSCodeRuntime() && isGitRepo !== false;
     useBranchPullRequestRequest(asksBranchPullRequest ? effectiveDirectory ?? null : null, asksBranchPullRequest ? currentBranch : null, binding);
-    const canChooseBase = diffScope === 'branch' && qualifiedBranchBase === null
-        && canChooseBranchBase(currentBranch, branches?.all ?? [], primaryRemote);
-    const showBranchOption = !isVSCodeRuntime() && (isBranchScopeAvailable(currentBranch, qualifiedBranchBase) || canChooseBase);
+    const branchNames = branches?.all ?? [];
+    const hasResolvedBranchBase = isBranchScopeAvailable(currentBranch, qualifiedBranchBase);
+    const canChooseBase = qualifiedBranchBase === null
+        && canChooseBranchBase(currentBranch, branchNames, primaryRemote);
+    const showBranchOption = !isVSCodeRuntime()
+        && isBranchScopeOffered(currentBranch, qualifiedBranchBase, branchNames, primaryRemote);
+    const keepChosenBranch = diffScope === 'branch' && canChooseBase;
     React.useEffect(() => {
-        if (diffScope === null && showBranchOption) setActiveDiffScope('branch');
-    }, [diffScope, showBranchOption]);
+        if (diffScope === null && !isVSCodeRuntime() && hasResolvedBranchBase) setActiveDiffScope('branch');
+    }, [diffScope, hasResolvedBranchBase]);
     const isBranchStatusResolved = status !== null;
     const branchScopeDefinitelyUnavailable = isVSCodeRuntime()
         || isGitRepo === false
@@ -181,7 +185,7 @@ export function useDiffViewComparisons({
             currentBranch,
             qualifiedBranchBase,
             isBranchStatusResolved,
-            isBranchBaseResolved && binding.status === 'ready' && !canChooseBase
+            isBranchBaseResolved && binding.status === 'ready' && !keepChosenBranch
         );
     const [comparisonRetryRevision, setComparisonRetryRevision] = React.useState(0);
 
