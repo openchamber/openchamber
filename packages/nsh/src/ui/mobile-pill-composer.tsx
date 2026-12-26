@@ -117,7 +117,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
             </View>
             <View class="shrink-0 flex-row items-center gap-x-1">
               {offline() && (canPrimaryAction() || props.canAbort) ? (
-                <Text testID={testID("offline")} class="max-w-24 text-[16px] leading-[23px] text-muted-foreground">
+                <Text testID={testID("offline")} class="w-24 text-[16px] leading-[23px] text-muted-foreground">
                   {canPrimaryAction() ? sendLabel() : t("connection.unavailable.reconnectToStop")}
                 </Text>
               ) : null}

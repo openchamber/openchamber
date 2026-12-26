@@ -30,9 +30,11 @@ const ended = (at: number) => {
 };
 
 const loads: (() => void)[] = [];
+let broken = true;
 const sources: WorkStatusSources = {
   messages: async (id) => {
     if (id === "late") await new Promise<void>((resolve) => loads.push(resolve));
+    if (id === "broken" && broken) throw new Error("broken");
     return [...turn(id, 1000), ...turn(id, 9000)];
   },
   session: async () => ({ cost: 0 }),
@@ -49,7 +51,8 @@ ended(6000);
 mount(() => {
   const sessionId = signal<string | null>("left");
   const working = signal(false);
-  const sections = createWorkStatusSections({ sessionId, directory: () => "/p", visible: () => false, working }, sources);
+  const historyLoaded = signal(false);
+  const sections = createWorkStatusSections({ sessionId, directory: () => "/p", visible: () => false, working, historyLoaded }, sources);
   const show = (id: string, works = true) => batch(() => {
     sessionId.set(id);
     working.set(works);
@@ -60,6 +63,11 @@ mount(() => {
       <Button testID="go-back" label="Go back" onPress={() => show("left")} />
       <Button testID="open-late" label="Open an idle chat" onPress={() => show("late", false)} />
       <Button testID="open-ended" label="Open one the server knows" onPress={() => show("ended", false)} />
+      <Button testID="open-broken" label="Open one that fails" onPress={() => show("broken", false)} />
+      <Button testID="history-loaded" label="Load its history again" onPress={() => {
+        broken = false;
+        historyLoaded.set(true);
+      }} />
       <Button testID="turn-ended" label="End the turn" onPress={() => ended(14_000)} />
       <Button testID="start-turn" label="Start a turn" onPress={() => working.set(true)} />
       <Button testID="load" label="Load" onPress={() => loads.splice(0).forEach((load) => load())} />

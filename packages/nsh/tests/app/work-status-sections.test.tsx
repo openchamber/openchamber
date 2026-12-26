@@ -39,3 +39,13 @@ test("a running turn whose status comes after its messages is not taken for the 
   await app.wait(400);
   expect(app.texts()).toContain("ended-a9000");
 });
+
+test("a chat whose messages failed to load gets its figures once a retry loads the history", async () => {
+  const app = await opened();
+  await app.press("id:open-broken");
+  await app.wait(400);
+  expect(app.texts()).toContain("no figures");
+  await app.press("id:history-loaded");
+  await app.wait(400);
+  expect(app.texts()).toContain("broken-a9000");
+});

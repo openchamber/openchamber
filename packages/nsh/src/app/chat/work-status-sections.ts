@@ -83,6 +83,7 @@ export type WorkStatusSectionScope = {
   usageVisible?: Accessor<boolean>;
   working: Accessor<boolean>;
   repositoryEnabled?: Accessor<boolean>;
+  historyLoaded?: Accessor<boolean>;
 };
 
 type KeptFigures = { records: readonly SessionRecord[]; midTurn: boolean; end: number | null; cost: number | null; knowledge: SessionKnowledgeSummary; stamp: string | null; runtimeKey: string };
@@ -182,6 +183,8 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   const missedEnd = createMissedEnd(scope);
   let readEnd = untracked(missedEnd);
   let caughtUp = false;
+  let messagesFailed = false;
+  const readAgain = signal(0);
   const take = (items: readonly SessionRecord[], end: number | null, whileWorking: boolean) => {
     recordsEnd = end;
     caughtUp = !whileWorking;
@@ -195,6 +198,8 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     const directory = scope.directory();
     const working = scope.working();
     const end = missedEnd();
+    void readAgain();
+    messagesFailed = false;
     if (sessionId !== shownSession) {
       if (shownSession && readSession === shownSession) keep(shownSession);
       shownSession = sessionId;
@@ -232,7 +237,10 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
         take(items, turnEnd, true);
       };
       void sources.messages(sessionId, directory).then(show)
-        .catch((error) => console.warn("[work-status] failed to read the messages of a running turn", error));
+        .catch((error) => {
+          if (!left) messagesFailed = true;
+          console.warn("[work-status] failed to read the messages of a running turn", error);
+        });
       return () => { left = true; };
     }
     const worked = workedSession === sessionId || end !== readEnd;
@@ -253,7 +261,10 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
         messagesRead = true;
         if (untracked(sessionCost) !== null) settle(sessionId);
       })
-      .catch((error) => console.warn("[work-status] failed to read session messages", error));
+      .catch((error) => {
+        if (!cancelled) messagesFailed = true;
+        console.warn("[work-status] failed to read session messages", error);
+      });
     void sources.opening?.(sessionId, directory).then((items) => {
       if (cancelled || messagesRead || !items || readSession === sessionId) return;
       if (!getLatestCompletedTurnStats([...items].sort(byCreated))) return;
@@ -273,6 +284,10 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
       settle(sessionId);
     });
     return () => { cancelled = true; };
+  });
+
+  effect(() => {
+    if (scope.historyLoaded?.() && messagesFailed) untracked(() => readAgain.set(readAgain() + 1));
   });
 
   effect(() => {

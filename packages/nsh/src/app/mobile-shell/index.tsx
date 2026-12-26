@@ -3,6 +3,7 @@ import { Data } from "openchamber-native";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useAccountStoreConnection } from "@/hooks/useAccountStoreConnection";
+import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { useRoutingSync } from "@/hooks/useRoutingSync";
 import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
 import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
@@ -32,6 +33,7 @@ import { ChatScreen } from "../chat/ChatScreen";
 import { ComposerHost } from "../composer/ComposerHost";
 import { createDraftExit, selectShownDraft } from "../draft/draft-exit";
 import { DraftScreen } from "../draft/DraftScreen";
+import { draftPanelDirectory } from "../draft/panel-directory";
 import { BoundEditor } from "../files";
 import { installPluginPaneHost } from "../guests";
 import { lastSessionRestore } from "../last-session-restore";
@@ -98,7 +100,8 @@ export function MobileShell(props: MobileShellProps) {
   const heldDirectories = select(useGlobalSessionsStore, (state) => state.entityById);
   const sessionDirectory = computed(() => sessionRow()?.directory ?? heldDirectories().get(live().session)?.directory ?? routeDirectory() ?? status().project);
   const draftDir = () => draftState()?.directoryOverride || sessionDirectory() || status().project;
-  const directory = computed(() => (draft() ? draftDir() : sessionDirectory()) || null);
+  const effectiveDirectory = useHook(() => useEffectiveDirectory() ?? null);
+  const directory = computed(() => (draft() ? draftPanelDirectory(draftState(), effectiveDirectory(), draftDir()) : sessionDirectory()) || null);
   const draftSpace = useHook(() => useDraftRemoteTarget());
   const workspaceDirectory = computed(() => panelContentDirectory(draftSpace(), directory()));
   const liveTitle = () => {
@@ -111,7 +114,7 @@ export function MobileShell(props: MobileShellProps) {
     if (untracked(draft)) useSessionUIStore.getState().closeNewSessionDraft();
     if (live().session !== id) Data.openSession(id);
   };
-  const openDraft = () => useSessionUIStore.getState().openNewSessionDraft();
+  const openAutomaticDraft = () => useSessionUIStore.getState().openNewSessionDraft({ automatic: true });
   const setDraftDir = (dir: string) => {
     useSessionUIStore.setState((state) => ({ newSessionDraft: { ...state.newSessionDraft, directoryOverride: dir } }));
   };
@@ -132,7 +135,7 @@ export function MobileShell(props: MobileShellProps) {
     });
   });
   effect(() => {
-    if (!sessionId() && !untracked(draft)) untracked(openDraft);
+    if (!sessionId() && !untracked(draft)) untracked(openAutomaticDraft);
   });
 
   // The session opens where it was created (a Chats draft starts in its own new folder).
@@ -194,7 +197,7 @@ export function MobileShell(props: MobileShellProps) {
               sessionId={sessionId()}
               directory={sessionDirectory() || null}
               openSession={(id) => openSession(id)}
-              onAutoOpenDraft={openDraft}
+              onAutoOpenDraft={openAutomaticDraft}
               onFirstTranscriptFrame={markChatShown}
               registerParentSessionBack={input.registerParentSessionBack}
               renderComposer={(composer) => <ComposerHost sessionId={composer.sessionId()} directory={composer.directory() ?? ""} draft={false} btw

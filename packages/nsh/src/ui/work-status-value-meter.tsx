@@ -16,13 +16,14 @@ const valueColors = {
 export function WorkStatusValue(props: {
   children: JSX.Element;
   tone?: keyof typeof valueColors;
+  direction?: "ltr";
   testID?: string;
 }) {
   return (
     <Text
       testID={props.testID}
       class={valueColors[props.tone ?? "default"]}
-      style={{ writingDirection: "auto" }}
+      style={{ writingDirection: props.direction ?? "auto" }}
     >
       {props.children}
     </Text>

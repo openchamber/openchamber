@@ -32,7 +32,7 @@ export type ComposerActionButtonsProps = {
   testID?: string;
 };
 
-const REASON_CLASS = "shrink text-[12.5px] leading-[18px] text-muted-foreground";
+const REASON_CLASS = "shrink text-[12.5px] leading-[18px] text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const IDLE_DISC = "bg-oc-action-disc-idle text-muted-foreground";
 const READY_DISC = "bg-surface-foreground dark:bg-surface-elevated-foreground text-oc-composer-background group-hover:bg-oc-action-disc-hover dark:group-hover:bg-oc-action-disc-hover";
 

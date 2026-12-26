@@ -206,6 +206,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     working,
     repositoryEnabled: () => !isChatDirectoryPath(props.directory ?? undefined),
+    historyLoaded: loaded,
     sources: data.workStatus,
     testID: props.testID,
   });

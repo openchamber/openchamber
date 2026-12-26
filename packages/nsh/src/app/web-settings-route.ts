@@ -40,8 +40,8 @@ export function watchWebSettingsRoute({ windowed = false }: { windowed?: boolean
     }
     state.setSettingsPage(resolveSettingsSlug(settingsPath));
     if (state.isSettingsDialogOpen) return;
-    writeAddress(null, "replace");
     opening = setTimeout(() => {
+      writeAddress(null, "replace");
       openedFromAddress = windowed;
       state.setSettingsDialogOpen(true);
     }, 0);

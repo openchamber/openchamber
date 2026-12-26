@@ -8,6 +8,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { DesktopHostSwitcherInline } from "./desktop-host-switcher-inline";
+import { Icon } from "./icon";
 import { AuthShell } from "./session-auth-gate";
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
@@ -34,7 +35,7 @@ export type ServerUnavailableScreenProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function ServerUnavailableNotice(props: ServerUnavailableScreenProps) {
   const busy = signal<Busy | null>(null);
@@ -109,8 +110,9 @@ function ServerUnavailableNotice(props: ServerUnavailableScreenProps) {
     if (warm()) {
       const notice = (
         <View testID={part("notice")} class={cx(META, "flex-row flex-wrap items-baseline gap-x-3 rounded-t-lg bg-background px-2 py-1 text-muted-foreground")}>
-          <Text testID={part("status")} accessibilityLiveRegion="polite" accessibilityLabel={warmMessage()}>{warmMessage()}</Text>
-          <View testID={part("options")} role="button" accessibilityLabel={t("connection.unavailable.options")} accessibilityState={{ expanded: open() }} class="py-1 focus-visible:bg-interactive-hover" onPress={() => open.update((expanded) => !expanded)}>
+          <Text testID={part("status")} class="min-w-0 max-w-full shrink" accessibilityLiveRegion="polite" accessibilityLabel={warmMessage()}>{warmMessage()}</Text>
+          <View testID={part("options")} role="button" accessibilityLabel={t("connection.unavailable.options")} accessibilityState={{ expanded: open() }} class="flex-row items-center py-1 focus-visible:bg-interactive-hover" onPress={() => open.update((expanded) => !expanded)}>
+            <Icon name="play" class={open() ? "me-1 size-3 rotate-90" : "me-1 size-3 rtl:-scale-x-100"} />
             <Text>{t("connection.unavailable.options")}</Text>
           </View>
           {open() ? <View class="basis-full">{actions()}</View> : null}
@@ -126,11 +128,11 @@ function ServerUnavailableNotice(props: ServerUnavailableScreenProps) {
       : restart() === "app" ? t("connection.unavailable.server.localDescription")
       : t("connection.unavailable.server.remoteDescription");
     return (
-      <Dialog testID={part("dialog")} role="alertdialog" accessibilityLabel={title()} accessibilityDescription={description} animation="none" autoFocus={false} closeOnEscape={false} closeOnBackdropPress={false} class="h-full w-full bg-background">
+      <Dialog testID={part("dialog")} role="alertdialog" accessibilityLabel={title()} accessibilityDescription={description} animation="none" autoFocus={false} closeOnEscape={false} closeOnBackdropPress={false} class="absolute inset-0 bg-background">
         <AuthShell>
           <View class="w-full max-w-xs items-center gap-6">
             <View class="items-center gap-2">
-              <Text class="text-center text-[16px] leading-6 font-semibold text-foreground">{title()}</Text>
+              <Text class="text-center text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{title()}</Text>
               <Text class={cx(META, "text-center text-muted-foreground")}>{description}</Text>
             </View>
             {actions()}

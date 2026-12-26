@@ -2,6 +2,7 @@ import { computed, effect, Image, keymap, signal, Text, untracked, View } from "
 import type { ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
+import { proseTextDirection } from "@/lib/i18n/textDirection";
 import { useKeybinds } from "@/hooks/useKeybind";
 
 import { direction, t } from "../lib/i18n";
@@ -372,7 +373,7 @@ export function Header(props: HeaderProps = {}) {
           >
             <View class="min-w-0 justify-center">
               {renaming() ? renameField("text-[13px] leading-4 font-medium") : (
-                <Text class="max-w-full text-start text-[13px] leading-4 font-medium">{draft() ? t("sessions.switcher.draftTitle") : title()}</Text>
+                <Text class="max-w-full text-start text-[13px] leading-4 font-medium" style={{ writingDirection: proseTextDirection(draft() ? t("sessions.switcher.draftTitle") : title()) ?? "auto" }}>{draft() ? t("sessions.switcher.draftTitle") : title()}</Text>
               )}
             </View>
           </SessionTabsStrip>
@@ -388,7 +389,7 @@ export function Header(props: HeaderProps = {}) {
           </SessionSwitcherDropdown>
         ) : null}
         <View class="min-w-0 shrink justify-center px-1">
-          {renaming() ? renameField(NORMAL_TITLE) : draft() ? null : <Text class={NORMAL_TITLE}>{title()}</Text>}
+          {renaming() ? renameField(NORMAL_TITLE) : draft() ? null : <Text class={NORMAL_TITLE} style={{ writingDirection: proseTextDirection(title()) ?? "auto" }}>{title()}</Text>}
           {showMeta() ? (
             <View class={cx("min-w-0 max-w-full flex-row items-center gap-1.5", draft() ? DRAFT_META : META)}>
               {project() ? <Text class="min-w-0 shrink truncate">{project()}</Text> : null}

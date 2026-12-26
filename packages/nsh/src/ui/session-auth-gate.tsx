@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Image, signal, Storage, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, signal, Storage, Text, token, untracked, View } from "nsh";
 import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
@@ -50,14 +50,14 @@ type SessionAuthGateProps = ShellProps & { auth?: SessionAuthHost };
 
 const TRUST_DEVICE_STORAGE_KEY = "openchamber.uiAuth.trustDevice";
 const NO_PASSKEYS = { enabled: false, hasPasskeys: false };
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
 
 export function AuthShell(props: ShellProps) {
   return (
     <View testID={props.testID} class="relative min-h-0 w-full flex-1 items-center justify-center overflow-hidden bg-background text-foreground">
-      <View class="pointer-events-none absolute inset-0" accessibilityElementsHidden style={{ backgroundImage: "radial-gradient(120% 140% at 50% -20%, var(--surface-overlay) 0%, transparent 68%)", opacity: 0.55 }} />
+      <View class="pointer-events-none absolute" accessibilityElementsHidden style={{ left: "-70%", top: "-160%", width: "240%", height: "280%", backgroundImage: `radial-gradient(closest-side at 50% 50%, ${String(token("surface-overlay"))} 0%, transparent 68%)`, opacity: 0.55 }} />
       <View class="pointer-events-none absolute inset-0 bg-surface-subtle/22" accessibilityElementsHidden />
       <View class="relative z-10 w-full flex-row justify-center px-4 py-12 sm:px-6">
         {props.children}
@@ -81,7 +81,7 @@ function ErrorScreen(props: { rateLimited: boolean; retryAfter?: number; showHos
     <AuthShell testID={props.testID}>
       <View class="flex-col items-center gap-6 text-center">
         <View class="gap-2">
-          <Text role="header" accessibilityLevel={1} class="text-[14px] leading-[20px] font-semibold text-destructive">
+          <Text role="header" accessibilityLevel={1} class="text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-destructive">
             {t(props.rateLimited ? "sessionAuth.error.rateLimitTitle" : "sessionAuth.error.networkTitle")}
           </Text>
           <Text class={`max-w-xs ${META} text-center text-muted-foreground`}>
@@ -300,17 +300,18 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
     }
   }
 
+  const setTrust = (checked: boolean) => {
+    trustEdited = true;
+    trust.set(checked);
+    void Storage.setItem(TRUST_DEVICE_STORAGE_KEY, String(checked)).catch(() => undefined);
+  };
   const trustDevice = () => (
-    <View class="flex-row items-center gap-2">
+    <View class="flex-row items-center gap-2" focusable={false} onPress={() => { if (!submitting()) setTrust(!trust()); }}>
       <Checkbox
         testID={part(props.testID, "trust-device")}
         checked={trust()}
         disabled={submitting()}
-        onChange={(checked) => {
-          trustEdited = true;
-          trust.set(checked);
-          void Storage.setItem(TRUST_DEVICE_STORAGE_KEY, String(checked)).catch(() => undefined);
-        }}
+        onChange={setTrust}
         ariaLabel={t("sessionAuth.actions.trustDeviceAria")}
         class="size-4"
         iconClass="size-4"
@@ -356,7 +357,7 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
                   accessibilityLabel={t("sessionAuth.password.placeholder")}
                   accessibilityState={{ invalid: !!error(), disabled: submitting() }}
                   accessibilityDescription={error() || undefined}
-                  class="h-full w-full ps-10 pe-2.5 text-[13.5px] leading-[20px]"
+                  class="h-full w-full ps-10 pe-2.5 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
                 />
               </View>
               <Button
@@ -404,9 +405,9 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
   const expired = computed(() => !props.auth?.skipAuth && props.auth?.sessionState?.() === "expired");
   const expiredBanner = () => expired() ? (
     <View class="absolute inset-x-0 z-[200] flex-row justify-center px-4 pointer-events-none" style={{ top: phoneSurface() ? 64 : 48 }}>
-      <View role="alert" class={`pointer-events-auto min-w-0 shrink flex-row items-center gap-3 rounded-lg bg-oc-glass-popover px-3 py-2 ${FLOATING_SHADOW}`}>
+      <View role="alert" class={`pointer-events-auto min-w-0 shrink flex-row items-center gap-3 rounded-lg bg-oc-glass-popover px-3 py-2 backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`}>
         <Image src={icons.lock} accessibilityElementsHidden class="size-4 shrink-0 tint-current text-status-error" />
-        <Text class="min-w-0 shrink text-[13.5px] leading-[20px] text-foreground">{t("sessionAuth.expired.banner")}</Text>
+        <Text class="min-w-0 shrink text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t("sessionAuth.expired.banner")}</Text>
         <Button testID={part(props.testID, "login")} size="xs" variant="outline" label={t("sessionAuth.expired.loginAction")} onPress={() => void check()} />
       </View>
     </View>

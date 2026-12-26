@@ -246,7 +246,7 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
               value={(
                 <>
                   <WorkStatusWarmingToggle sessionId={props.sessionId} directory={props.directory} />
-                  <WorkStatusValue>
+                  <WorkStatusValue direction="ltr">
                     <Text>
                       {usagePercent() !== null ? formatPercent(usagePercent() ?? 0) : UNKNOWN_PERCENT}
                       {cost() !== null ? " · " : ""}

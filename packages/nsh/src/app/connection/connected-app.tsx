@@ -22,6 +22,7 @@ import { InitializationRecovery } from "../../ui/initialization-recovery";
 import { OpenCodeCompatibilityGate } from "../../ui/open-code-compatibility-gate";
 import { SessionAuthGate } from "../../ui/session-auth-gate";
 import { webUpdate } from "../web-update";
+import { followPageTitle } from "./page-title";
 import { remoteSessionAuth } from "./remote-session-auth";
 import { onAnotherServer } from "./server-connection";
 import { ServerOutage } from "./server-outage";
@@ -107,7 +108,10 @@ function LiveInitializationRecovery() {
 function StartedApp(props: { children?: JSX.Element }) {
   followNativeConnection();
   retryCatalogs();
-  if (platform.os === "web") previewConnectedProject(untracked(status));
+  if (platform.os === "web") {
+    previewConnectedProject(untracked(status));
+    followPageTitle();
+  }
   const initialized = select(useConfigStore, (state) => state.isInitialized);
   const unavailable = select(useServerAvailabilityStore, (state) => state.unavailable !== null);
   const recovering = computed(() => initRetryExhausted() && !initialized() && !unavailable());

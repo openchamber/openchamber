@@ -13,8 +13,11 @@ import { CommentsProvider } from "../app/comments/CommentsProvider";
 import { ComposerHost } from "../app/composer/ComposerHost";
 import { createDraftExit, selectShownDraft } from "../app/draft/draft-exit";
 import { DraftColumn } from "../app/draft/DraftColumn";
+import { draftPanelDirectory } from "../app/draft/panel-directory";
 import { connectSpacesJourney } from "../app/spaces/spaces-journey";
 import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
+import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
+import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
 import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { syncSessionList } from "../app/session-list-sync";
@@ -157,9 +160,9 @@ export function AppRoot(props: { onShowWired: () => void }) {
   effect(() => {
     if (chromeReady() || (sessionId() && (draft() || live().failed || live().missing))) sidebarReady.set(true);
   });
-  const draftDir = () => draftState().directoryOverride || sessionDirectory() || status().project;
-  const directory = computed(() => (draft() ? draftDir() : sessionDirectory()));
   const panelDirectory = useHook(() => useEffectiveDirectory() ?? "");
+  const directory = computed(() => (draft() ? draftPanelDirectory(draftState(), panelDirectory(), sessionDirectory()) : sessionDirectory()));
+  const draftSpace = useHook(() => useDraftRemoteTarget());
   const terminalTarget = memo(() => {
     const key = normalizeContextPanelDirectoryKey(panelDirectory());
     const panel = key ? track(useUIStore).contextPanelByDirectory[key] : undefined;
@@ -293,7 +296,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     return () => window.removeEventListener("openchamber:open-session", onOpenSession);
   });
   if (!panelPage) {
-    effect(() => watchWebSessionRoute());
+    effect(() => watchWebSessionRoute(undefined, () => chromeReady.set(true)));
     effect(() => watchWebSettingsRoute({ windowed: true }));
   }
   useHook(() => useWebNotificationStream({ enabled: !panelPage }));
@@ -344,7 +347,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
         sessionId={sessionId()}
         directory={sessionDirectory() || null}
         openSession={(id) => openSession(id)}
-        onAutoOpenDraft={() => openDraft()}
+        onAutoOpenDraft={() => openDraft({ automatic: true })}
         onFirstTranscriptFrame={() => {
           chromeReady.set(true);
           markChatShown();
@@ -366,7 +369,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
         detached={panel.detached}
         onDetach={panel.onDetach}
         git={(pane) => <GitScreen directory={() => (panelPage ? panelDirectory() : directory()) || null} tab={pane.tab} isActive={pane.visible} onDiffScopeChange={pane.onDiffScopeChange} />}
-        terminal={(pane) => <TerminalScreen {...terminalScreenWiring} onLastTabClosed={pane.onLastTabClosed} visible={pane.visible()} directory={terminalTarget() ?? ((panelPage ? panelDirectory() : directory()) || null)} />}
+        terminal={(pane) => <TerminalScreen {...terminalScreenWiring} onLastTabClosed={pane.onLastTabClosed} visible={pane.visible()} directory={terminalTarget() ?? panelContentDirectory(draftSpace(), (panelPage ? panelDirectory() : directory()) || null)} />}
         files={<FilesScreen directory={panelDirectory() || null} inContextWindow={Boolean(panel.variant)} />}
         diff={(pane) => <DiffScreen testID="context-diff" tab={pane.tab} visible={pane.visible} />}
         walkthrough={(pane) => <WalkthroughScreen testID="context-walkthrough" directory={pane.directory} visible={pane.visible} />}

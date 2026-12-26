@@ -23,6 +23,7 @@ export type WorkStatusCardInput = {
   panelDirectory?: Accessor<string | null>;
   working: Accessor<boolean>;
   repositoryEnabled: Accessor<boolean>;
+  historyLoaded?: Accessor<boolean>;
   sources?: WorkStatusSources;
   testID?: string;
 };
@@ -92,6 +93,7 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
     visible: () => placement().showPanel || placement().showOverlay,
     working: input.working,
     repositoryEnabled: input.repositoryEnabled,
+    historyLoaded: input.historyLoaded,
   }, input.sources);
 
   effect(() => {

@@ -128,7 +128,7 @@ export function SessionSearchInput(props: SessionSearchInputProps) {
         label={props.label ?? props.placeholder}
         placeholder={props.placeholder}
         class={mobile() ? MOBILE_INPUT_CLASS : BARE_INPUT_CLASS}
-        inputClass={mobile() ? MOBILE_INPUT_TEXT_CLASS : cx(quiet() ? "h-6" : "h-5", BARE_INPUT_TEXT_CLASS)}
+        inputClass={mobile() ? cx("text-start", MOBILE_INPUT_TEXT_CLASS) : cx("text-start", quiet() ? "h-6" : "h-5", BARE_INPUT_TEXT_CLASS)}
         inputRef={(node) => {
           input = node;
           if (props.inputRef) props.inputRef.current = node;

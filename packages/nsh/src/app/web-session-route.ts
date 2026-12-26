@@ -1,10 +1,15 @@
 import { effect, platform, signal, untracked, UrlScheme, type Accessor } from "nsh";
 import { Data } from "openchamber-native";
 
+import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client";
+import { isLocationNotFoundError } from "@/lib/opencode/location-errors";
 import { isSessionOpenRedirect, openSession, openSessionLink } from "@/lib/router/openSessionFromRoute";
+import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
 import { parseRoute } from "@/lib/router/parseRoute";
 
+import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { createRoutedSessionCheck } from "./routed-session-check";
 import { status, transcript as live } from "../sources/desktop-data";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -39,7 +44,7 @@ export function claimSessionReadAhead(id: string, directory: string | null): voi
   if (ahead === id && opened.session === id && (opened.failed || elsewhere)) Data.openSession(id);
 }
 
-export function watchWebSessionRoute(selectionCovered?: Accessor<boolean>) {
+export function watchWebSessionRoute(selectionCovered?: Accessor<boolean>, onMissing?: () => void) {
   if (platform.os !== "web") return;
   let pendingSelection: { sessionId: string | null; history: "push" | "replace" } | null = null;
   const openAddress = (url: string | null | undefined, restoreDraft = false) => {
@@ -103,7 +108,35 @@ export function watchWebSessionRoute(selectionCovered?: Accessor<boolean>) {
     if (project) return project;
     return getFallbackProjectDirectory();
   };
-  const syncRoute = (triesLeft: number) => {
+  let triesLeft = 300; // a fast burst for the first 12 s, then a slow tail for a minute
+  const routeCheck = createRoutedSessionCheck({
+    read: async (sessionId) => resolveGlobalSessionDirectory(await opencodeClient.getSessionUnscoped(sessionId)),
+    isNotFound: (error) => isOpencodeNotFound(error) && !isLocationNotFoundError(error),
+    loadList: async () => {
+      await ensureGlobalSessionsLoaded();
+      const list = useGlobalSessionsStore.getState();
+      return list.hasLoaded && list.status !== "error";
+    },
+    listedDirectory: (sessionId) => {
+      const session = useGlobalSessionsStore.getState().entityById.get(sessionId);
+      return session && resolveGlobalSessionDirectory(session);
+    },
+    captureServer: captureRuntimeInstance,
+  }, (sessionId, answer) => {
+    if (!mounted || answer.state === "failed" || routeTimer === null || routedSession() !== sessionId) return;
+    clearTimeout(routeTimer);
+    routeTimer = null;
+    if (answer.state === "exists") {
+      syncRoute();
+      return;
+    }
+    const state = useSessionUIStore.getState();
+    if (state.currentSessionId !== null && state.currentSessionId !== sessionId) return;
+    if (!state.newSessionDraft?.open) state.openNewSessionDraft({ automatic: true });
+    writeSelection(null, "replace");
+    onMissing?.();
+  });
+  const syncRoute = () => {
     routeTimer = null;
     if (!mounted) return;
     const address = addressOf(UrlScheme.url());
@@ -117,15 +150,20 @@ export function watchWebSessionRoute(selectionCovered?: Accessor<boolean>) {
     const now = useSessionUIStore.getState();
     if (now.currentSessionId === routed && now.currentSessionDirectory) return;
     const used = 300 - triesLeft;
-    const hint = used >= 2 ? bestDirectory(routed) : null;
-    if (hint) void openSession(routed, { directory: hint });
-    else openAddress(UrlScheme.url());
+    if (used === 0) openAddress(UrlScheme.url());
+    const known = now.getDirectoryForSession(routed);
+    const check = known ? null : routeCheck.of(routed);
+    const found = check?.answer?.state === "exists" ? check.answer.directory : null;
+    const hint = known ?? found ?? (used >= 2 && (check?.mayGuess || check?.answer) ? bestDirectory(routed) : null);
+    if (used > 0 && hint) void openSession(routed, { directory: hint });
     if (triesLeft <= 0) return;
-    routeTimer = setTimeout(() => syncRoute(triesLeft - 1), triesLeft > 200 ? 120 : 400);
+    triesLeft -= 1;
+    routeTimer = setTimeout(syncRoute, triesLeft >= 200 ? 120 : 400);
   };
-  queueMicrotask(() => syncRoute(300)); // a fast burst for the first 12 s, then a slow tail for a minute
+  queueMicrotask(syncRoute);
   return () => {
     mounted = false;
+    routeCheck.stop();
     if (routeTimer !== null) { clearTimeout(routeTimer); routeTimer = null; }
     stopChange();
     stopOpen();

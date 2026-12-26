@@ -116,3 +116,13 @@ test("signing back in when the session is already alive releases expiry without 
   expect(app.shows(`id:${id}-child`)).toBe(true);
   expect(probeCount(app, `${id}:authenticated`)).toBe(1);
 });
+
+test("a press on the words Trust this device ticks the box, as a press on the box does", async () => {
+  const app = await open("locked");
+  const trust = `id:${locked}-trust-device`;
+  await app.waitFor(trust);
+  await app.press(`text:${t("sessionAuth.actions.trustDevice")}`);
+  expect(app.accessibility(trust)).toMatchObject({ checked: "true" });
+  await app.press(trust);
+  expect(app.accessibility(trust)).toMatchObject({ checked: "false" });
+});
