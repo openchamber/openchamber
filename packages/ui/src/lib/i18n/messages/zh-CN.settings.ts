@@ -449,6 +449,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': 'openchamber://connect?...',
   'settings.remoteInstances.direct.import.action': '导入链接',
   'settings.remoteInstances.direct.error.invalidConnectLink': '无效的 OpenChamber 连接链接。',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': '该地址已保存。',
   'settings.remoteInstances.direct.state.loading': '正在加载服务器...',
   'settings.remoteInstances.direct.state.empty': '尚未添加其他服务器。',
   "settings.remoteInstances.clientAuth.description": "查看设备如何获得这台电脑的访问权限，并可撤销权限。",

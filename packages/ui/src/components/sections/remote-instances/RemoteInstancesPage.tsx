@@ -49,6 +49,7 @@ import { RelayConflictNotice } from './RelayConflictNotice';
 import { ConnectComputerDialog } from './ConnectComputerDialog';
 import { DesktopMachineConnectionDialog, type DesktopConnectionMethod } from './DesktopMachineConnectionDialog';
 import {
+  desktopSshInstancesGet,
   desktopSshLogsClear,
   desktopSshLogs,
   SSH_CONNECT_CANCELLED_ERROR,
@@ -62,7 +63,9 @@ import {
   desktopHostsSet,
   desktopOpenNewWindowForHost,
   desktopPairingRedeemRequest,
+  findDesktopHostByAddress,
   getDesktopHostApiUrl,
+  newHostId,
   normalizeHostUrl,
   redactSensitiveUrl,
   resolveDesktopHostUrl,
@@ -83,6 +86,7 @@ import { useSshConfirmation } from './useSshConfirmation';
 import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
 import { DirectHostEditDialog, type HeaderDraft } from './DirectHostEditDialog';
+import { buildRequestHeaders, createHeaderDraft, readRequestHeaderDrafts } from './requestHeaderDrafts';
 import { useHostProbes } from './useHostProbes';
 import { MachineAccessField, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
 import { machineRequestErrorText } from '@/components/sections/machines/machine-error';
@@ -292,28 +296,9 @@ const formatLogLine = (line: string): string => {
   return `[${iso}] [${level}] ${message}`;
 };
 
-const createHeaderDraft = (name = '', value = ''): HeaderDraft => ({
-  id: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `header-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-  name,
-  value,
-});
-
-const isReservedRequestHeaderName = (name: string): boolean => name.trim().toLowerCase() === 'authorization';
-
-const buildRequestHeaders = (headers: HeaderDraft[]): Record<string, string> | undefined => {
-  const next: Record<string, string> = {};
-  for (const header of headers) {
-    const name = header.name.trim();
-    const value = header.value.trim();
-    if (name && value && !isReservedRequestHeaderName(name)) next[name] = value;
-  }
-  return Object.keys(next).length > 0 ? next : undefined;
-};
-
-const readRequestHeaderDrafts = (headers: Record<string, string> | undefined): HeaderDraft[] => {
-  return Object.entries(headers || {}).map(([name, value]) => createHeaderDraft(name, value));
+const findSavedAddress = async (hosts: DesktopHost[], address: string): Promise<DesktopHost | undefined> => {
+  const { instances } = await desktopSshInstancesGet();
+  return findDesktopHostByAddress(hosts.filter((host) => !instances.some((instance) => instance.id === host.id)), address);
 };
 
 const getRuntimePort = (): number | null => {
@@ -473,6 +458,10 @@ export const RemoteInstancesPage: React.FC = () => {
   const [directError, setDirectError] = React.useState<string | null>(null);
   const [addMachine, setAddMachine] = React.useState<DesktopConnectionMethod | null>(null);
   const closeAddMachine = () => setAddMachine(null);
+  const cancelAddMachine = () => {
+    setDirectError(null);
+    closeAddMachine();
+  };
   const [webAdding, setWebAdding] = React.useState(false);
   const openAddMachine = () => {
     setDirectError(null);
@@ -534,12 +523,19 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectHosts((current) => (JSON.stringify(current) === JSON.stringify(hosts) ? current : hosts));
   }, () => undefined), []);
 
-  const persistDirectHosts = React.useCallback(async (hosts: DesktopHost[], defaultHostId?: string) => {
+  const persistDirectHosts = React.useCallback(async (change: DesktopHost[] | ((saved: DesktopHost[]) => DesktopHost[] | Promise<DesktopHost[] | null>), defaultHostId?: string) => {
     setDirectSaving(true);
     setDirectError(null);
     try {
-      const upsert = hosts.filter((host) => directHosts.find((entry) => entry.id === host.id) !== host);
-      const remove = directHosts.filter((host) => !hosts.some((entry) => entry.id === host.id)).map((host) => host.id);
+      const before = typeof change === 'function' ? (await desktopHostsGet()).hosts : directHosts;
+      const hosts = typeof change === 'function' ? await change(before) : change;
+      if (!hosts) {
+        setDirectHosts(before);
+        setDirectError(t('settings.remoteInstances.direct.error.addressAlreadySaved'));
+        return false;
+      }
+      const upsert = hosts.filter((host) => before.find((entry) => entry.id === host.id) !== host);
+      const remove = before.filter((host) => !hosts.some((entry) => entry.id === host.id)).map((host) => host.id);
       const saved = await desktopHostsPatch({ upsert, remove, defaultHostId });
       setDirectHosts(saved.hosts);
       setDirectDefaultHostId(saved.defaultHostId || 'local');
@@ -550,7 +546,7 @@ export const RemoteInstancesPage: React.FC = () => {
     } finally {
       setDirectSaving(false);
     }
-  }, [directHosts]);
+  }, [directHosts, t]);
 
   const handleAddDirectHost = React.useCallback(async () => {
     const resolved = resolveDesktopHostUrl(directUrl);
@@ -559,18 +555,17 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
     const url = resolved.persistedUrl;
-    const id = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const host: DesktopHost = {
-      id,
-      label: directLabel.trim() || redactSensitiveUrl(url),
-      url,
-      apiUrl: url,
-      ...(directToken.trim() ? { clientToken: directToken.trim() } : {}),
-      ...(buildRequestHeaders(directHeaders) ? { requestHeaders: buildRequestHeaders(directHeaders) } : {}),
-    };
-    if (!await persistDirectHosts([host, ...directHosts])) return;
+    if (!await persistDirectHosts(async (savedHosts) => {
+      const existing = await findSavedAddress(savedHosts, url);
+      if (existing && !resolved.redeemUrl) return null;
+      const host: DesktopHost = {
+        ...(existing ?? { id: newHostId(), url, apiUrl: url }),
+        label: directLabel.trim() || existing?.label || redactSensitiveUrl(url),
+        ...(directToken.trim() ? { clientToken: directToken.trim() } : {}),
+        ...(buildRequestHeaders(directHeaders) ? { requestHeaders: buildRequestHeaders(directHeaders) } : {}),
+      };
+      return existing ? savedHosts.map((entry) => entry === existing ? host : entry) : [host, ...savedHosts];
+    })) return;
     setDirectLabel('');
     setDirectUrl('');
     setDirectToken('');
@@ -579,7 +574,7 @@ export const RemoteInstancesPage: React.FC = () => {
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
     }
-  }, [directHeaders, directHosts, directLabel, directToken, directUrl, persistDirectHosts, t]);
+  }, [directHeaders, directLabel, directToken, directUrl, persistDirectHosts, t]);
 
   const importDirectConnectLink = React.useCallback(async () => {
     setDirectError(null);
@@ -761,17 +756,21 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
     const url = resolved.persistedUrl;
-    const nextHosts = directHosts.map((host) => host.id === directEditingId
-      ? {
-        ...host,
+    if (!await persistDirectHosts(async (savedHosts) => {
+      const own = savedHosts.find((host) => host.id === directEditingId);
+      const keepsAddress = own && findDesktopHostByAddress([own], url);
+      if (!keepsAddress && await findSavedAddress(savedHosts, url)) return null;
+      const host: DesktopHost = {
+        ...(own ?? directEditingHost),
+        id: directEditingId,
         label: directEditLabel.trim() || redactSensitiveUrl(url),
         url,
         apiUrl: url,
         clientToken: directEditToken.trim() || undefined,
         requestHeaders: buildRequestHeaders(directEditHeaders),
-      }
-      : host);
-    if (!await persistDirectHosts(nextHosts)) return;
+      };
+      return own ? savedHosts.map((entry) => entry === own ? host : entry) : [host, ...savedHosts];
+    })) return;
     setDirectEditingId(null);
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
@@ -1419,7 +1418,7 @@ export const RemoteInstancesPage: React.FC = () => {
           </SettingsSection>
         ) : null}
 
-        {showInstanceManagement ? <DesktopMachineConnectionDialog method={addMachine} onClose={closeAddMachine}
+        {showInstanceManagement ? <DesktopMachineConnectionDialog method={addMachine} onClose={cancelAddMachine}
           importing={directImporting} saving={directSaving}
           onSelect={(value) => { setDirectError(null); if (value === 'ssh') openSshAddDialog(); else setAddMachine(value); }}>
             {(method) => method === 'pairing' ? (
@@ -1438,14 +1437,14 @@ export const RemoteInstancesPage: React.FC = () => {
               <Input className="h-8" value={directConnectLink} onChange={(event) => { setDirectConnectLink(event.target.value); setDirectError(null); }} placeholder={t('settings.remoteInstances.direct.import.placeholder')} disabled={directSaving || directImporting} aria-describedby={directError ? 'direct-import-error' : undefined} autoFocus />
               {directError ? <p id="direct-import-error" role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={directSaving || directImporting}>{t('settings.common.actions.cancel')}</Button>
+                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={cancelAddMachine} disabled={directSaving || directImporting}>{t('settings.common.actions.cancel')}</Button>
                 <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || directImporting || !directConnectLink.trim()}>{t('settings.remoteInstances.direct.import.action')}</Button>
               </div>
             </form>
             ) : method === 'address' ? (
               <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void handleAddDirectHost(); }}>
               <Input className="h-8" value={directLabel} onChange={(event) => setDirectLabel(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.labelPlaceholder')} disabled={directSaving} />
-              <Input className="h-8" value={directUrl} onChange={(event) => setDirectUrl(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.urlPlaceholder')} disabled={directSaving} autoFocus />
+              <Input className="h-8" value={directUrl} onChange={(event) => { setDirectUrl(event.target.value); setDirectError(null); }} placeholder={t('settings.remoteInstances.direct.field.urlPlaceholder')} disabled={directSaving} autoFocus />
               <div className="space-y-1">
                 <Input className="h-8" value={directToken} onChange={(event) => setDirectToken(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.tokenPlaceholder')} type="password" disabled={directSaving} />
                 <p className="px-1 typography-micro text-muted-foreground">{t('settings.remoteInstances.direct.note')}</p>
@@ -1470,7 +1469,7 @@ export const RemoteInstancesPage: React.FC = () => {
                 </Button>
               </div>
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
+                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={cancelAddMachine} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
                 <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || !directUrl.trim()}>{t('settings.remoteInstances.direct.actions.add')}</Button>
               </div>
               {directError ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
@@ -1531,7 +1530,7 @@ export const RemoteInstancesPage: React.FC = () => {
                 <Input className="h-8" value={sshNameDraft} onChange={(event) => setSshNameDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.nicknamePlaceholder')} disabled={isSaving} />
                 <Input className="h-8" value={sshCommandDraft} onChange={(event) => setSshCommandDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.sshCommandPlaceholder')} disabled={isSaving} autoFocus />
                 <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={isSaving}>{t('settings.common.actions.cancel')}</Button>
+                  <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={cancelAddMachine} disabled={isSaving}>{t('settings.common.actions.cancel')}</Button>
                   <Button type="submit" size="xs" className="!font-normal" disabled={isSaving || !sshCommandDraft.trim()}>{t('settings.common.actions.create')}</Button>
                 </div>
               </form>
@@ -1555,11 +1554,11 @@ export const RemoteInstancesPage: React.FC = () => {
           saving={directSaving}
           error={directError}
           onLabelChange={setDirectEditLabel}
-          onUrlChange={setDirectEditUrl}
+          onUrlChange={(value) => { setDirectEditUrl(value); setDirectError(null); }}
           onTokenChange={setDirectEditToken}
           onHeadersChange={setDirectEditHeaders}
           onAddHeader={() => setDirectEditHeaders((headers) => [...headers, createHeaderDraft()])}
-          onClose={() => setDirectEditingId(null)}
+          onClose={() => { setDirectError(null); setDirectEditingId(null); }}
           onSave={() => void saveDirectHostEdit()}
           onRemove={() => handleRemoveDirectHost(directEditingHost.id)}
         /> : null}

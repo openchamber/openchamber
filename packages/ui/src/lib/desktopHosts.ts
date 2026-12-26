@@ -205,7 +205,7 @@ export const desktopPairingRedeemRequest = async (payload: PairingConnectionPayl
   payload.headers,
 );
 
-const newHostId = (): string => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+export const newHostId = (): string => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
   ? crypto.randomUUID()
   : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
@@ -391,6 +391,20 @@ export const resolveDesktopHostUrl = (raw: string): DesktopHostUrlResolution | n
     redeemUrl: null,
     kind: 'normal-host',
   };
+};
+
+const comparableAddress = (raw: string): string | null => {
+  const normalized = normalizeHostUrl(raw);
+  if (!normalized) return null;
+  const url = new URL(normalized);
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString();
+};
+
+export const findDesktopHostByAddress = (hosts: DesktopHost[], address: string): DesktopHost | undefined => {
+  const wanted = comparableAddress(address);
+  if (!wanted) return undefined;
+  return hosts.find((host) => normalizeHostUrl(host.url) && comparableAddress(host.apiUrl || host.url) === wanted);
 };
 
 export const redactSensitiveUrl = (raw: string): string => {

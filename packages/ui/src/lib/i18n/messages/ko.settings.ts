@@ -449,6 +449,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': 'openchamber://connect?...',
   'settings.remoteInstances.direct.import.action': '링크 가져오기',
   'settings.remoteInstances.direct.error.invalidConnectLink': '잘못된 OpenChamber 연결 링크입니다.',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': '이미 저장된 주소입니다.',
   'settings.remoteInstances.direct.state.loading': '서버를 불러오는 중...',
   'settings.remoteInstances.direct.state.empty': '아직 추가된 다른 서버가 없습니다.',
   "settings.remoteInstances.clientAuth.description": "기기가 접근 권한을 얻은 방법을 확인하고 권한을 취소할 수 있습니다.",

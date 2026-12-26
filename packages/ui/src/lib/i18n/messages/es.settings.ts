@@ -449,6 +449,7 @@ export const settingsDict = {
   "settings.remoteInstances.direct.import.placeholder": "openchamber://connect?...",
   "settings.remoteInstances.direct.import.action": "Importar enlace",
   "settings.remoteInstances.direct.error.invalidConnectLink": "Enlace de conexión de OpenChamber no válido.",
+  "settings.remoteInstances.direct.error.addressAlreadySaved": "Esta dirección ya está guardada.",
   "settings.remoteInstances.direct.state.loading": "Cargando servidores...",
   "settings.remoteInstances.direct.state.empty": "Todavía no se han añadido otros servidores.",
   "settings.remoteInstances.clientAuth.description": "Consulta cómo obtuvieron acceso los dispositivos y revócalo.",

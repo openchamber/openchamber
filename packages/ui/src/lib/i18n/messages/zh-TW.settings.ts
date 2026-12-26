@@ -455,6 +455,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': '貼上連線連結',
   'settings.remoteInstances.direct.import.action': '匯入連線',
   'settings.remoteInstances.direct.error.invalidConnectLink': '連線連結無效',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': '此位址已儲存。',
   'settings.remoteInstances.direct.state.loading': '正在載入直接連線...',
   'settings.remoteInstances.direct.state.empty': '尚無直接連線。',
   "settings.remoteInstances.clientAuth.description": "查看裝置如何取得這部電腦的存取權，也可撤銷存取權。",

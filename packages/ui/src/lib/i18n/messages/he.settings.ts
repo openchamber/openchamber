@@ -481,6 +481,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': 'openchamber://connect?…',
   'settings.remoteInstances.direct.import.action': 'ייבא קישור',
   'settings.remoteInstances.direct.error.invalidConnectLink': 'קישור החיבור ל-OpenChamber אינו תקין.',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': 'הכתובת הזו כבר שמורה.',
   'settings.remoteInstances.direct.state.loading': 'טוען מחשבים…',
   'settings.remoteInstances.direct.state.empty': 'עדיין לא נוספו שרתים אחרים.',
   "settings.remoteInstances.clientAuth.description": "אפשר לראות איך מכשירים קיבלו גישה ולבטל אותה.",
