@@ -96,6 +96,7 @@ remain in their existing neighbouring modules.
   a time, and gives only the viewer the result: comments, Find and hunk actions
   keep reading the patch. The two reads must name the same blobs. A read is kept
   by those blobs, so reopening the panel or scrolling back does not repeat it.
+  Neither the read nor its result runs while a panel moves.
   Files over 5,000 lines or 500,000 characters, plain text and pull requests,
   whose files come from the provider's API, keep the patch.
 - File-action widths come from ResizeObserver's completed layout. Synchronous

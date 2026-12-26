@@ -1,4 +1,5 @@
 import React from 'react';
+import { cancelWhenLayoutSettled, runWhenLayoutSettled, whenLayoutSettled } from '@/lib/layoutAnimation';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { onIdle } from '@/lib/timing/onIdle';
 import { getLanguageFromExtension } from '@/lib/toolHelpers';
@@ -42,7 +43,8 @@ const readWholeFile = (key: string, filePath: string, header: string, readPatch:
     }
     const patchRead = lastRead.then(() => readPatch(WHOLE_FILE_COLOR_LINES));
     lastRead = patchRead.catch(() => undefined);
-    const read = patchRead.then((patch) => {
+    const read = patchRead.then(async (patch) => {
+        await whenLayoutSettled();
         if (patch.length > WHOLE_FILE_COLOR_CHARS || versionHeader(patch) !== header) return null;
         const whole = createTextDiffDataFromPatch(filePath, patch, 'full');
         const { fileDiff } = whole;
@@ -76,13 +78,18 @@ export function useWholeFileColors({ scope, filePath, shown, readPatch }: {
         const header = versionHeader(shown.patch ?? '');
         if (!header) return;
         let cancelled = false;
-        const cancelIdle = onIdle(() => {
-            readWholeFile(JSON.stringify([getRuntimeKey(), scope, header]), filePath, header, readPatch).then((data) => {
-                if (!cancelled && data) setWhole({ source: shown, data });
-            }).catch((error) => console.warn('Failed to read the whole file for diff colors', error));
-        }, IDLE_TIMEOUT_MS, IDLE_BUDGET_MS);
+        let cancelIdle = () => {};
+        const readInIdleTime = () => {
+            cancelIdle = onIdle(() => {
+                readWholeFile(JSON.stringify([getRuntimeKey(), scope, header]), filePath, header, readPatch).then((data) => {
+                    if (!cancelled && data) setWhole({ source: shown, data });
+                }).catch((error) => console.warn('Failed to read the whole file for diff colors', error));
+            }, IDLE_TIMEOUT_MS, IDLE_BUDGET_MS);
+        };
+        runWhenLayoutSettled(readInIdleTime);
         return () => {
             cancelled = true;
+            cancelWhenLayoutSettled(readInIdleTime);
             cancelIdle();
         };
     }, [filePath, isColored, readPatch, scope, shown]);
