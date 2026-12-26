@@ -31,12 +31,11 @@ describe("CommentTextEditor", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("comment-text-editor");
-    const texts = app.texts();
     for (const { id, props } of states) {
       const shown = reactLight.nodes.find((node) => node.testID === `${id}-field`)?.text ?? "";
       // The capture joins the lines and leaves the placeholder out.
       expect(app.value(`id:${id}-field-input`)?.replaceAll("\n", "")).toBe(shown);
-      if (!props.value) expect(texts).toContain(props.placeholder);
+      if (!props.value) expect(app.count(`text:${props.placeholder}`)).toBeGreaterThan(0);
     }
   });
 

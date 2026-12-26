@@ -34,6 +34,12 @@ describe("ComposerEditor", () => {
     expect(app.accessibility("id:composer-editor-empty-input")?.name).toBe("Plan, build, or ask. @ to mention, $ for skills, / for commands");
   });
 
+  test("only the native field draws the placeholder, so no second one stays over the first letters", async () => {
+    const app = await one("composer-editor-empty");
+    expect(app.texts()).not.toContain("Plan, build, or ask. @ to mention, $ for skills, / for commands");
+    expect(app.count("text:Plan, build, or ask. @ to mention, $ for skills, / for commands")).toBe(1);
+  });
+
   test("typing reports each change with the inserted text, not as a paste", async () => {
     const app = await one("composer-editor-empty");
     await app.type("id:composer-editor-empty-input", "hi");

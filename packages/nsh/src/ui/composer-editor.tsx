@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { InputRef, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
 import type { InputDecoration } from "nsh/base";
@@ -246,11 +246,11 @@ export function ComposerEditor(props: ComposerEditorProps) {
   // One tree for the editor's whole life: drawing it again would replace the field and drop its focus.
   return (
     <View testID={props.testID} class={cx("relative w-full", props.fillContainer && "min-h-0 flex-1 flex-col")}>
-      {/* React draws the placeholder as a pseudo-element of the empty line (editor/theme.ts); the
-      native field only carries the attribute, so the empty draft paints it over the text start. */}
-      <If when={props.placeholder && (props.value ?? "") === ""}>
+      {/* A native field hides its own placeholder with the first letter; one drawn here would wait for the app.
+      An empty web field with decorations shows none, so the web draws it. */}
+      <If when={platform.os === "web" && props.placeholder && (props.value ?? "") === ""}>
         <View class="pointer-events-none absolute inset-0 justify-center ps-px pe-3">
-          <Text class={cx("text-surface-muted-foreground", props.class)}>{props.placeholder}</Text>
+          <Text class={cx("text-surface-muted-foreground opacity-60", props.class)}>{props.placeholder}</Text>
         </View>
       </If>
       <Input
@@ -261,6 +261,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
         multiline
         value={props.value}
         decorations={decorations()}
+        placeholder={platform.os === "web" ? undefined : props.placeholder}
         accessibilityLabel={props["aria-label"] ?? props.placeholder}
         readonly={props.editable === false}
         autoCorrect={props.autoCorrect === "on"}
@@ -270,7 +271,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
         pasteBehavior="report"
         scrollbar={contentHeight() > height()}
         class={cx(
-          "w-full pe-3 ps-px text-surface-elevated-foreground placeholder:text-surface-muted-foreground selection:bg-interactive-selection/45",
+          "w-full pe-3 ps-px text-surface-elevated-foreground placeholder:text-surface-muted-foreground/60 selection:bg-interactive-selection/45",
           props.class,
           props.contentClassName,
         )}

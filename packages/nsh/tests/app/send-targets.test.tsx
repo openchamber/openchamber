@@ -13,7 +13,7 @@ const openApp = async () => {
   return app;
 };
 const calls = (app: App) => (app.storage()[PROBE_KEY] ?? "").split("\n");
-const inShell = (app: App) => app.texts().includes(t("chat.chatInput.placeholder.shell"));
+const inShell = (app: App) => app.accessibility(INPUT)?.name === t("chat.chatInput.placeholder.shell");
 const runInFirst = async (app: App) => {
   await app.type(INPUT, "!");
   await app.waitUntil(() => inShell(app));

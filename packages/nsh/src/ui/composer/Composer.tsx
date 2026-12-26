@@ -395,7 +395,7 @@ export function Composer(props: ComposerProps) {
               </View>
             )}
           </If>
-          <If when={draft().trim() === ""}>
+          <If when={platform.os === "web" && draft() === ""}>
             <Text class={`pointer-events-none absolute start-[13px] top-4 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} text-muted-foreground/60`}>
               {placeholder()}
             </Text>

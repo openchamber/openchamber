@@ -36,6 +36,12 @@ describe("Composer", () => {
     expect(wide.accessibility(INPUT)?.name).toBe("Plan, build, or ask. @ to mention, $ for skills, / for commands");
   });
 
+  test("only the field itself draws its placeholder, so no second one stays over the first letters", async () => {
+    const app = await openUnit("composer", { width: 806 });
+    expect(app.count("text:Plan, build, or ask. @ to mention, $ for skills, / for commands")).toBe(1);
+    expect(app.texts()).not.toContain("Plan, build, or ask. @ to mention, $ for skills, / for commands");
+  });
+
   test("the editor inside the shared composer form reserves the desktop minimum height", async () => {
     const app = await openUnit("composer", { width: 806 }, { bare: "true" });
     expect(app.layout("id:chat-input")?.height).toBe(52);

@@ -118,7 +118,7 @@ export function ReferenceMarkdownEditor(props: ReferenceMarkdownEditorProps) {
           <FieldEdges radius={FIELD_RADIUS} />
           {composer()}
           {paintsPlaceholder() && !props.value && props.placeholder ? (
-            <Text accessibilityElementsHidden class="pointer-events-none absolute start-3 end-3 top-2.5 truncate text-[14px] leading-[21px] text-surface-muted-foreground">
+            <Text accessibilityElementsHidden class="pointer-events-none absolute start-3 end-3 top-2.5 truncate text-[14px] leading-[21px] text-surface-muted-foreground opacity-60">
               {props.placeholder}
             </Text>
           ) : null}
