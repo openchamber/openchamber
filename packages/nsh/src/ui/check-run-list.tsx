@@ -23,8 +23,8 @@ export type CheckRunListProps = {
   testID?: string;
 };
 
-const MICRO = "text-[12px] leading-[17px]";
-const LABEL = "text-[13.5px] leading-[20px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const ERROR_FILL = "bg-status-error-background/60";
 const STEP_ROW = `w-full flex-row items-center gap-2 rounded-[9px] px-2 py-1 text-start ${MICRO}`;
 const ICON = "size-4 shrink-0 tint-current";

@@ -34,7 +34,7 @@ export type SourceBoardChecksDialogProps = {
   testID?: string;
 };
 const RUNNING_REFRESH_MS = 35_000;
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const NO_RUNS: CIRun[] = [];
 const failed = (run: CIRun) => {
   const conclusion = run.conclusion?.toLowerCase();
