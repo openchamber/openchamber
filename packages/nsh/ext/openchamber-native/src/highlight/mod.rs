@@ -25,7 +25,7 @@ use std::{ops::Range, sync::Arc};
 use nsh_base::theme;
 use nsh_core::{element::StyleRefinement, prelude::*};
 
-pub use tables::TOKEN_TYPES;
+pub use tables::{LOOKS, TOKEN_TYPES};
 
 /// Byte ranges of a text in order, not overlapping, each with its token
 /// type (an index of [`TOKEN_TYPES`]); what they leave out is a line

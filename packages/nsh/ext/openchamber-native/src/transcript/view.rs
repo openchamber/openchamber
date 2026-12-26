@@ -11,13 +11,14 @@ use nsh_base::{
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
-use super::image_rows::{self, ImageKeys, fence_image_rows};
+use super::image_rows::{self, ImageKeys};
 use super::link_chips::{self, LinkChips, PartLinkChip};
 use super::prompt_text::{self, PendingText, PromptNames};
 use super::store::{PartSignals, part, part_signals, prompt_names};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
-use super::ui_blocks::{self, Drawn, PartUiBlock, fence_blocks};
+use super::shown_text::{prompt_markdown, reply_markdown};
+use super::ui_blocks::{self, Drawn, PartUiBlock};
 use crate::highlight;
 use crate::interface_theme::interface_scale;
 
@@ -475,7 +476,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let shown = computed(move || {
         if let Some(pending) = props.pending.get() {
             let names = PromptNames { agent: None, skills: props.skill_names.get(), files: pending.files };
-            return Some(SharedString::from(prompt_text::prepare(&pending.text, &names, is_session).into_owned()));
+            return Some(prompt_markdown(&pending.text, &names, is_session));
         }
         let signals = signals.get()?;
         let live = signals.live.get();
@@ -487,22 +488,9 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         if user {
             signals.revision.get();
             let names = PromptNames { skills: props.skill_names.get(), ..prompt_names(&props.part_id.get()).unwrap_or_default() };
-            return Some(match prompt_text::prepare(&text, &names, is_session) {
-                std::borrow::Cow::Borrowed(_) => text,
-                std::borrow::Cow::Owned(prepared) => SharedString::from(prepared),
-            });
+            return Some(prompt_markdown(&text, &names, is_session));
         }
-        let text = match fence_blocks(&text, live, drawn()) {
-            std::borrow::Cow::Borrowed(_) => text,
-            std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
-        };
-        if live || props.render_image_row.with(Option::is_none) {
-            return Some(text);
-        }
-        Some(match fence_image_rows(&text) {
-            std::borrow::Cow::Borrowed(_) => text,
-            std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
-        })
+        Some(reply_markdown(&text, live, drawn(), props.render_image_row.with(Option::is_some)))
     });
     let wrap = move || props.code_wrap.get();
     let image_keys = ImageKeys::default();

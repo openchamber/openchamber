@@ -945,6 +945,7 @@ pub fn apply_live(slot: Slot, messages: Vec<(Message, Vec<Part>)>, busy: bool, u
                 write();
             }
         });
+        super::shown_text::tell_watchers();
         return;
     }
     let mut events = Vec::with_capacity(messages.len() * 2 + 1);
@@ -1001,6 +1002,7 @@ pub fn write_opened() {
             write();
         }
     });
+    super::shown_text::tell_watchers();
 }
 
 /// Applies `events` to the app's store, then writes the signals they
@@ -1021,6 +1023,7 @@ fn apply_in(slot: Slot, events: Vec<Event>) {
             write();
         }
     });
+    super::shown_text::tell_watchers();
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ declare module "../dom" {
   interface PageWindow {
     readonly document: PageDocument;
     readonly devicePixelRatio: number;
-    readonly IntersectionObserver: new (changed: (entries: readonly { intersectionRatio: number }[]) => void, options: { rootMargin: string; threshold: number }) => { observe(element: PageElement): void; disconnect(): void };
+    readonly IntersectionObserver: new (changed: (entries: readonly { target: PageElement; isIntersecting: boolean; intersectionRatio: number }[]) => void, options: { root?: PageElement | null; rootMargin: string; threshold?: number }) => { observe(element: PageElement): void; unobserve(element: PageElement): void; disconnect(): void };
   }
 }
 

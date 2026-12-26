@@ -15,7 +15,8 @@ type DownloadFormat = Exclude<TableFormat, "tsv">;
 const COPY_FORMATS = ["csv", "tsv", "md"] as const;
 const DOWNLOAD_FORMATS = ["csv", "md"] as const;
 const COPIED_FOR = 2000;
-const PRESSED = "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection hover:text-interactive-selection-foreground active:bg-interactive-selection";
+export const TABLE_CONTROL = "h-6 w-[26px] shrink-0 flex-row items-center justify-center rounded-[5px] pointer-coarse:h-9 pointer-coarse:w-9";
+export const PRESSED_TABLE_CONTROL = "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection hover:text-interactive-selection-foreground active:bg-interactive-selection";
 
 const escapeCell = (text: string) => text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 
@@ -68,8 +69,8 @@ function TableControl(props: {
       accessibilityLabel={props.label}
       accessibilityState={{ pressed: props.pressed }}
       onPress={props.onPress}
-      class={`h-6 w-[26px] shrink-0 flex-row items-center justify-center rounded-[5px] pointer-coarse:h-9 pointer-coarse:w-9 ${props.pressed
-        ? `${PRESSED} focus-visible:bg-interactive-selection`
+      class={`${TABLE_CONTROL} ${props.pressed
+        ? `${PRESSED_TABLE_CONTROL} focus-visible:bg-interactive-selection`
         : "text-btn-ghost-fg hover:bg-btn-ghost-bg-hover focus-visible:bg-btn-ghost-bg-hover"}`}
       tooltip={rowTooltip(props.label)}
     >

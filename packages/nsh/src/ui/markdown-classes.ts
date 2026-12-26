@@ -1,5 +1,6 @@
 import type { TextViewClasses } from "nsh/base";
 
+import { inPage } from "../web/page/seam";
 import { cx } from "./class-names";
 
 export type MarkdownVariant = "assistant" | "tool" | "reasoning";
@@ -61,6 +62,7 @@ export const tableHeadingScale = (variant: MarkdownVariant, phone: boolean) => N
 
 export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string, filePreview = false): TextViewClasses {
   const tight = variant !== "assistant";
+  const paged = inPage();
   const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
   const color = EMPHASIS_COLOR[variant];
   const heading = variant === "reasoning" ? `${HEADING} text-surface-muted-foreground` : HEADING;
@@ -116,7 +118,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     tableCell: cx("border-border/60 px-4 py-2.5 text-[14px]", tableLine, tableColor ?? "text-foreground/90"),
     tableHeaderCell: cx("px-4 py-2.5 text-[14px] font-semibold", tableLine, tableColor ?? "text-foreground"),
     rule: "my-6 first:mt-0 last:mb-0 border-markdown-hr",
-    summary: "py-1.5 font-medium",
-    details: "my-3 first:mt-0 last:mb-0 min-w-0",
+    summary: cx("py-1.5 font-medium", paged && variant !== "reasoning" && "text-foreground"),
+    details: paged ? "min-w-0" : "my-3 first:mt-0 last:mb-0 min-w-0",
   };
 }

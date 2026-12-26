@@ -34,6 +34,7 @@ mod open_in;
 mod packed;
 #[cfg(test)]
 mod page_classes;
+mod page_markdown;
 mod ssh;
 pub mod perf;
 pub mod routes;
@@ -62,6 +63,7 @@ pub use dev_tunnel::{DevTunnel, RelayEvent};
 pub use open_in::DesktopOpenIn;
 pub use keep_awake::{KeepAwake, KeepAwakeState};
 pub use microphone::{Microphone, MicrophoneStart};
+pub use page_markdown::{MarkdownPages, PageMarkdown};
 pub use perf::Perf;
 pub use secure_store::SecureStore;
 pub use system_idle::SystemIdle;
@@ -124,6 +126,7 @@ fn native(registry: &mut Registry) {
     registry.module::<routes::Pairing>().class::<routes::PairedHub>();
     registry.class::<download::DesktopDownload>();
     registry.module::<routes::Routes>();
+    registry.module::<MarkdownPages>().class::<PageMarkdown>();
     registry.module::<SecureStore>();
     registry.module::<Compression>().class::<CompressionCodec>();
     registry.module::<IdbFiles>();

@@ -7,6 +7,7 @@ pub mod link_chips;
 pub mod model;
 pub mod prompt_text;
 pub mod reply_command;
+pub mod shown_text;
 pub mod source;
 pub mod store;
 pub mod stream_commit;
@@ -24,6 +25,7 @@ pub use prompt_text::PendingText;
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
 pub use tool_diff::{PatchDiff, ToolDiff};
 pub use reply_command::{PartReplyCommandCompletion, PartReplyCommandNote, PartReplyCommandRun};
+pub use shown_text::PartTextQuery;
 pub use ui_blocks::PartUiBlock;
 pub use view::{PartImage, PartText, ToolOutput};
 

@@ -15,6 +15,7 @@ export const NEEDS_ENGINE = [
   "Emoji.search", "Emoji.of",
   "FileIcons.svg",
   "KeepAwake.set",
+  "MarkdownPages.document", "MarkdownPages.watchPart", "MarkdownPages.tokenLooks",
   "Native.version",
   "Routes.openStream", "Routes.openWorkStream",
   "TextProbe.now",

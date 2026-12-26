@@ -6,6 +6,7 @@ import { markdownAlertKind } from "@/components/chat/markdown/remarkAlerts";
 import type { MarkdownAlertKind } from "@/components/chat/markdown/remarkAlerts";
 
 import { t } from "../lib/i18n";
+import { inPage } from "../web/page/seam";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 
@@ -56,7 +57,7 @@ export function drawnAlertTitle(node: TextViewCustomNode) {
   const kind = node.name === ALERT_TITLE ? markdownAlertKind(node.attributes?.kind) : null;
   if (!kind) return null;
   return (
-    <View class={cx("flex-row items-center gap-1.5 font-medium", TITLE_COLOR[kind])} style={{ marginBottom: REACT_BLOCK_GAP - ENGINE_QUOTE_GAP }}>
+    <View class={cx("flex-row items-center gap-1.5 font-medium", TITLE_COLOR[kind])} style={{ marginBottom: inPage() ? 0 : REACT_BLOCK_GAP - ENGINE_QUOTE_GAP }}>
       <Icon name={alertIconName[kind]} class="size-4 shrink-0" />
       <Text class="min-w-0 shrink">{t(alertTitleKey[kind])}</Text>
     </View>
