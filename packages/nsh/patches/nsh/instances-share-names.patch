@@ -1,0 +1,887 @@
+diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+index 1743358..830a7ca 100644
+--- a/crates/nsh-js/src/host.rs
++++ b/crates/nsh-js/src/host.rs
+@@ -198,10 +198,13 @@ impl Host {
+         let limits = options.limits;
+         // The allocator enforces the heap limit (`set_memory_limit` does
+         // nothing with one) and tells when it was reached.
+-        let (allocator, exhausted) = sandbox::HeapAllocator::new(limits.memory_bytes, options.instance.id != 0);
++        #[cfg_attr(not(unix), expect(unused_mut))]
++        let (mut allocator, exhausted) = sandbox::HeapAllocator::new(limits.memory_bytes, options.instance.id != 0);
+         #[cfg(not(target_arch = "wasm32"))]
+         let test_heap = allocator.test_heap();
+         let scheduler = Scheduler::new();
++        #[cfg(unix)]
++        allocator.use_names(options.ids.names.owner());
+         let rt = AsyncRuntime::new_with_alloc(allocator)?;
+         #[cfg(not(target_arch = "wasm32"))]
+         if let Some(past) = crate::test_heap::collect_past() {
+@@ -213,6 +216,10 @@ impl Host {
+         let budget = Budget::new(limits);
+         scheduler.ready(rt.set_interrupt_handler(Some(budget.interrupt_handler(None))));
+         let cx = Context::full(&rt, scheduler.clone())?;
++        #[cfg(unix)]
++        if options.instance.id == 0 {
++            cx.with(|cx| options.ids.names.own(&rt, &cx));
++        }
+         let shared = Rc::new(Shared {
+             limits,
+             scheduler: Rc::downgrade(&scheduler),
+diff --git a/crates/nsh-js/src/instances.rs b/crates/nsh-js/src/instances.rs
+index fcc6df9..c3a9782 100644
+--- a/crates/nsh-js/src/instances.rs
++++ b/crates/nsh-js/src/instances.rs
+@@ -42,6 +42,9 @@ pub struct Ids {
+     pub(crate) fetch: Rc<Cell<crate::net::RequestId>>,
+     /// Instances: the first is 0.
+     instance: Rc<Cell<u32>>,
++    /// The first VM's table of names, which the others use too.
++    #[cfg(unix)]
++    pub(crate) names: crate::names::Names,
+ }
+ 
+ impl Default for Ids {
+@@ -59,6 +62,8 @@ impl Default for Ids {
+             host_call: Rc::default(),
+             fetch: Rc::default(),
+             instance: Rc::default(),
++            #[cfg(unix)]
++            names: Default::default(),
+         }
+     }
+ }
+diff --git a/crates/nsh-js/src/lib.rs b/crates/nsh-js/src/lib.rs
+index 830d3d6..b71313d 100644
+--- a/crates/nsh-js/src/lib.rs
++++ b/crates/nsh-js/src/lib.rs
+@@ -36,6 +36,8 @@ mod navigation;
+ mod net;
+ mod platform_modules;
+ mod protocol;
++#[cfg(unix)]
++mod names;
+ mod reactive;
+ mod rejections;
+ mod resource;
+diff --git a/crates/nsh-js/src/names.rs b/crates/nsh-js/src/names.rs
+new file mode 100644
+index 0000000..e3d8815
+--- /dev/null
++++ b/crates/nsh-js/src/names.rs
+@@ -0,0 +1,147 @@
++//! One table of names (QuickJS's atoms) for all VMs of an app
++//! (`share-atoms.patch`). An app's instances run the same code, so the table
++//! each of them had was nearly the first one's again.
++//!
++//! The first VM owns the table. Counting its uses is not atomic: all VMs of
++//! an engine run on its thread. Each of the others holds the first until its
++//! own runtime is gone ([`Owner`] lies in its allocator), so the table is freed
++//! last in whatever order the VMs go.
++
++use std::{cell::RefCell, fmt, rc::Rc};
++
++use rquickjs::{
++    Ctx, qjs,
++    runtime::{AsyncRuntime, AsyncWeakRuntime},
++};
++
++unsafe extern "C" {
++    fn JS_SetNextRuntimeNames(owner: *mut qjs::JSRuntime);
++}
++
++/// Where the first VM of an app leaves its table for the others.
++#[derive(Clone, Default)]
++pub(crate) struct Names(Rc<RefCell<Option<(AsyncWeakRuntime, *mut qjs::JSRuntime)>>>);
++
++impl fmt::Debug for Names {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("Names")
++    }
++}
++
++/// The VM whose names another one uses.
++pub(crate) struct Owner {
++    raw: *mut qjs::JSRuntime,
++    _runtime: AsyncRuntime,
++}
++
++// SAFETY: an engine's VMs, and so what their allocators hold, never leave its thread.
++unsafe impl Send for Owner {}
++
++impl Names {
++    /// The VM of `cx` owns the table from now on.
++    pub(crate) fn own(&self, runtime: &AsyncRuntime, cx: &Ctx<'_>) {
++        // SAFETY: a live context.
++        let raw = unsafe { qjs::JS_GetRuntime(cx.as_raw().as_ptr()) };
++        *self.0.borrow_mut() = Some((runtime.weak(), raw));
++    }
++
++    /// The table's owner, while it runs.
++    pub(crate) fn owner(&self) -> Option<Owner> {
++        let names = self.0.borrow();
++        let (runtime, raw) = names.as_ref()?;
++        Some(Owner {
++            raw: *raw,
++            _runtime: runtime.try_ref()?,
++        })
++    }
++}
++
++impl Owner {
++    /// The runtime this thread creates next uses this table. Its allocator holds `self`.
++    pub(crate) fn lend(&self) {
++        // SAFETY: `_runtime` keeps the runtime alive.
++        unsafe { JS_SetNextRuntimeNames(self.raw) };
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::standard::scheduler::{Context, Scheduler};
++
++    fn vm(runtime: &AsyncRuntime) -> Context {
++        Context::full(runtime, Scheduler::new()).unwrap()
++    }
++
++    fn number(vm: &Context, name: &std::ffi::CStr) -> qjs::JSAtom {
++        // SAFETY: a live context; the name is freed again.
++        vm.with(|cx| unsafe {
++            let raw = cx.as_raw().as_ptr();
++            let atom = qjs::JS_NewAtom(raw, name.as_ptr());
++            qjs::JS_FreeAtom(raw, atom);
++            atom
++        })
++    }
++
++    fn count(vm: &Context) -> i64 {
++        // SAFETY: a live runtime fills the numbers.
++        vm.with(|cx| unsafe {
++            let mut usage = std::mem::zeroed();
++            qjs::JS_ComputeMemoryUsage(qjs::JS_GetRuntime(cx.as_raw().as_ptr()), &mut usage);
++            usage.atom_count
++        })
++    }
++
++    fn keys(vm: &Context) -> String {
++        vm.with(|cx| cx.eval("globalThis.made = { firstMade: 1, ['second' + 'Made']: 2 }; Object.keys(made).join()"))
++            .unwrap()
++    }
++
++    #[test]
++    fn a_vm_finds_the_names_of_the_first_one_and_leaves_none() {
++        let names = Names::default();
++        let first = AsyncRuntime::new().unwrap();
++        let first_vm = vm(&first);
++        first_vm.with(|cx| {
++            names.own(&first, &cx);
++            cx.eval::<(), _>("globalThis.kept = { onlyOfTheFirst: 1 }")
++                .unwrap();
++        });
++        let before = count(&first_vm);
++        for _ in 0..3 {
++            let owner = names.owner().unwrap();
++            owner.lend();
++            let second = AsyncRuntime::new().unwrap();
++            let second_vm = vm(&second);
++            assert_eq!(
++                number(&second_vm, c"onlyOfTheFirst"),
++                number(&first_vm, c"onlyOfTheFirst")
++            );
++            assert_eq!(keys(&second_vm), "firstMade,secondMade");
++            assert!(count(&first_vm) > before);
++            drop(second_vm);
++            drop(second);
++            drop(owner);
++            assert_eq!(count(&first_vm), before);
++        }
++    }
++
++    #[test]
++    fn the_names_stay_until_the_last_vm_is_gone() {
++        let names = Names::default();
++        let first = AsyncRuntime::new().unwrap();
++        let first_vm = vm(&first);
++        first_vm.with(|cx| names.own(&first, &cx));
++        let owner = names.owner().unwrap();
++        owner.lend();
++        let second = AsyncRuntime::new().unwrap();
++        let second_vm = vm(&second);
++        drop(first_vm);
++        drop(first);
++        assert_eq!(keys(&second_vm), "firstMade,secondMade");
++        drop(second_vm);
++        drop(second);
++        drop(owner);
++        assert!(names.owner().is_none());
++    }
++}
+diff --git a/crates/nsh-js/src/sandbox.rs b/crates/nsh-js/src/sandbox.rs
+index 611b5aa..8947eef 100644
+--- a/crates/nsh-js/src/sandbox.rs
++++ b/crates/nsh-js/src/sandbox.rs
+@@ -54,6 +54,9 @@ pub(crate) struct HeapAllocator {
+     /// Of an instance that closes before the app ([`crate::own_heap`]).
+     #[cfg(not(target_arch = "wasm32"))]
+     own: Option<crate::own_heap::OwnHeap>,
++    /// The VM whose names this one uses, dropped after the last use of them.
++    #[cfg(unix)]
++    names: Option<crate::names::Owner>,
+ }
+ 
+ /// The heap of a test's VM. The VM's allocator uses it, and the host
+@@ -101,10 +104,23 @@ impl HeapAllocator {
+                 .flatten(),
+             #[cfg(not(target_arch = "wasm32"))]
+             test,
++            #[cfg(unix)]
++            names: None,
+         };
+         (allocator, exhausted)
+     }
+ 
++    /// The runtime created next with this allocator uses the names of
++    /// `owner`. Not in a test's heap, which goes before other VMs do, and
++    /// not with a limit: names count against the owner's, so this VM could stop that one.
++    #[cfg(unix)]
++    pub(crate) fn use_names(&mut self, owner: Option<crate::names::Owner>) {
++        if self.own.is_some() && self.limit == 0 {
++            self.names = owner;
++            self.names.iter().for_each(crate::names::Owner::lend);
++        }
++    }
++
+     #[cfg(not(target_arch = "wasm32"))]
+     pub(crate) fn test_heap(&self) -> Option<TestHeap> {
+         self.test
+diff --git a/crates/quickjs-jit-sys/Cargo.toml b/crates/quickjs-jit-sys/Cargo.toml
+index c872162..d02ed39 100644
+--- a/crates/quickjs-jit-sys/Cargo.toml
++++ b/crates/quickjs-jit-sys/Cargo.toml
+@@ -23,6 +23,7 @@ include = [
+     "patches/*.patch",
+     "patches/README.md",
+     "read-bodies-on-call.patch",
++    "share-atoms.patch",
+     "read-functions-on-use.patch",
+     "quickjs.bind.h",
+     "quickjs/api-test.c",
+diff --git a/crates/quickjs-jit-sys/build.rs b/crates/quickjs-jit-sys/build.rs
+index d639941..a1aab02 100644
+--- a/crates/quickjs-jit-sys/build.rs
++++ b/crates/quickjs-jit-sys/build.rs
+@@ -564,6 +564,10 @@ fn main() {
+     let on_call = fs::read_to_string("read-bodies-on-call.patch").expect("the patch is readable");
+     quickjs_patch::apply_unified_patch(out_dir, &on_call.replace("\r\n", "\n"))
+         .expect("read-bodies-on-call.patch must apply after the changes above");
++    println!("cargo:rerun-if-changed=share-atoms.patch");
++    let share = fs::read_to_string("share-atoms.patch").expect("the patch is readable");
++    quickjs_patch::apply_unified_patch(out_dir, &share.replace("\r\n", "\n"))
++        .expect("share-atoms.patch must apply after read-bodies-on-call.patch");
+     fs::copy("quickjs.bind.h", out_dir.join("quickjs.bind.h")).expect("Unable to copy source");
+ 
+     if target_os == "wasi" && !matches!(env::var("RQUICKJS_SYS_NO_WASI_SDK").as_deref(), Ok("1")) {
+diff --git a/crates/quickjs-jit-sys/share-atoms.patch b/crates/quickjs-jit-sys/share-atoms.patch
+new file mode 100644
+index 0000000..e94b226
+--- /dev/null
++++ b/crates/quickjs-jit-sys/share-atoms.patch
+@@ -0,0 +1,597 @@
++diff --git a/quickjs.c b/quickjs.c
++index c831a7f..ff945a2 100644
++--- a/quickjs.c
+++++ b/quickjs.c
++@@ -337,12 +337,23 @@ typedef struct JSClass {
++     const JSClassExoticMethods *exotic;
++ } JSClass;
++ 
+++#if defined(__wasm__) || defined(_WIN32)
+++#define JS_NAMES(rt) (rt) /* never shared */
+++#else
+++#define JS_SHARED_NAMES
+++#define JS_NAMES(rt) ((rt)->names)
+++#endif
+++
++ struct JSRuntime {
++     JSMallocFunctions mf;
++     JSMallocState malloc_state;
++     JSArenaState arena_state;
++     const char *rt_info;
++ 
+++    /* The runtime whose table of atoms this one uses: itself, or an older one
+++       of the same thread that outlives it (JS_SetNextRuntimeNames). Atoms and
+++       that table are allocated from the owner. */
+++    struct JSRuntime *names;
++     int atom_hash_size; /* power of two */
++     int atom_count;
++     int atom_size;
++@@ -2462,8 +2473,23 @@ static inline bool js_check_stack_overflow(JSRuntime *rt, size_t alloca_size)
++     return unlikely(sp < rt->stack_limit);
++ }
++ 
+++#ifdef JS_SHARED_NAMES
+++static _Thread_local JSRuntime *js_next_names;
+++
+++/* The next runtime made on this thread shares the atoms of `owner`. The caller
+++   keeps both on this thread and frees `owner` last. */
+++void JS_SetNextRuntimeNames(JSRuntime *owner)
+++{
+++    js_next_names = owner ? owner->names : NULL;
+++}
+++#endif
+++
++ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
++ {
+++#ifdef JS_SHARED_NAMES
+++    JSRuntime *names = js_next_names; /* also if this one is not made */
+++    js_next_names = NULL;
+++#endif
++     JSRuntime *rt;
++     JSMallocState ms;
++ 
++@@ -2512,7 +2538,12 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
++ #endif
++     init_list_head(&rt->job_list);
++ 
++-    if (JS_InitAtoms(rt))
+++    rt->names = rt;
+++#ifdef JS_SHARED_NAMES
+++    if (names)
+++        rt->names = names;
+++#endif
+++    if (JS_NAMES(rt) == rt && JS_InitAtoms(rt))
++         goto fail;
++ 
++     /* create the object, array and function classes */
++@@ -4022,11 +4053,11 @@ void JS_FreeRuntime(JSRuntime *rt)
++ 
++ #ifdef ENABLE_DUMPS // JS_DUMP_ATOM_LEAKS
++     /* only the atoms defined in JS_InitAtoms() should be left */
++-    if (check_dump_flag(rt, JS_DUMP_ATOM_LEAKS)) {
+++    if (JS_NAMES(rt) == rt && check_dump_flag(rt, JS_DUMP_ATOM_LEAKS)) {
++         bool header_done = false;
++ 
++-        for(i = 0; i < rt->atom_size; i++) {
++-            JSAtomStruct *p = rt->atom_array[i];
+++        for(i = 0; i < JS_NAMES(rt)->atom_size; i++) {
+++            JSAtomStruct *p = JS_NAMES(rt)->atom_array[i];
++             if (!atom_is_free(p) /* && p->str*/) {
++                 if (i >= JS_ATOM_END || JS_REF_COUNT(p) != 1) {
++                     if (!header_done) {
++@@ -4080,8 +4111,8 @@ void JS_FreeRuntime(JSRuntime *rt)
++ #endif
++ 
++     /* free the atoms */
++-    for(i = 0; i < rt->atom_size; i++) {
++-        JSAtomStruct *p = rt->atom_array[i];
+++    for(i = 0; JS_NAMES(rt) == rt && i < rt->atom_size; i++) {
+++        JSAtomStruct *p = JS_NAMES(rt)->atom_array[i];
++         if (!atom_is_free(p)) {
++ #ifdef ENABLE_DUMPS // JS_DUMP_LEAKS
++             list_del(&p->link);
++@@ -4089,8 +4120,10 @@ void JS_FreeRuntime(JSRuntime *rt)
++             js_free_rt(rt, p);
++         }
++     }
++-    js_free_rt(rt, rt->atom_array);
++-    js_free_rt(rt, rt->atom_hash);
+++    if (JS_NAMES(rt) == rt) {
+++        js_free_rt(rt, rt->atom_array);
+++        js_free_rt(rt, rt->atom_hash);
+++    }
++     js_free_rt(rt, rt->shape_hash);
++ #ifdef ENABLE_DUMPS // JS_DUMP_LEAKS
++     if (check_dump_flag(rt, JS_DUMP_LEAKS) && !list_empty(&rt->string_list)) {
++@@ -4626,14 +4659,14 @@ static __maybe_unused void JS_DumpAtoms(JSRuntime *rt)
++     int h, i;
++     /* This only dumps hashed atoms, not JS_ATOM_TYPE_SYMBOL atoms */
++     printf("JSAtom count=%d size=%d hash_size=%d:\n",
++-           rt->atom_count, rt->atom_size, rt->atom_hash_size);
+++           JS_NAMES(rt)->atom_count, JS_NAMES(rt)->atom_size, JS_NAMES(rt)->atom_hash_size);
++     printf("JSAtom hash table: {\n");
++-    for(i = 0; i < rt->atom_hash_size; i++) {
++-        h = rt->atom_hash[i];
+++    for(i = 0; i < JS_NAMES(rt)->atom_hash_size; i++) {
+++        h = JS_NAMES(rt)->atom_hash[i];
++         if (h) {
++             printf("  %d:", i);
++             while (h) {
++-                p = rt->atom_array[h];
+++                p = JS_NAMES(rt)->atom_array[h];
++                 printf(" ");
++                 JS_DumpString(rt, p);
++                 h = p->hash_next;
++@@ -4643,8 +4676,8 @@ static __maybe_unused void JS_DumpAtoms(JSRuntime *rt)
++     }
++     printf("}\n");
++     printf("JSAtom table: {\n");
++-    for(i = 0; i < rt->atom_size; i++) {
++-        p = rt->atom_array[i];
+++    for(i = 0; i < JS_NAMES(rt)->atom_size; i++) {
+++        p = JS_NAMES(rt)->atom_array[i];
++         if (!atom_is_free(p)) {
++             printf("  %d: { %d %08x ", i, p->atom_type, p->hash);
++             if (!(p->len == 0 && p->is_wide_char != 0))
++@@ -4662,13 +4695,13 @@ static int JS_ResizeAtomHash(JSRuntime *rt, int new_hash_size)
++ 
++     assert((new_hash_size & (new_hash_size - 1)) == 0); /* power of two */
++     new_hash_mask = new_hash_size - 1;
++-    new_hash = js_mallocz_rt(rt, sizeof(rt->atom_hash[0]) * new_hash_size);
+++    new_hash = js_mallocz_rt(JS_NAMES(rt), sizeof(JS_NAMES(rt)->atom_hash[0]) * new_hash_size);
++     if (!new_hash)
++         return -1;
++-    for(i = 0; i < rt->atom_hash_size; i++) {
++-        h = rt->atom_hash[i];
+++    for(i = 0; i < JS_NAMES(rt)->atom_hash_size; i++) {
+++        h = JS_NAMES(rt)->atom_hash[i];
++         while (h != 0) {
++-            p = rt->atom_array[h];
+++            p = JS_NAMES(rt)->atom_array[h];
++             hash_next1 = p->hash_next;
++             /* add in new hash table */
++             j = p->hash & new_hash_mask;
++@@ -4677,10 +4710,10 @@ static int JS_ResizeAtomHash(JSRuntime *rt, int new_hash_size)
++             h = hash_next1;
++         }
++     }
++-    js_free_rt(rt, rt->atom_hash);
++-    rt->atom_hash = new_hash;
++-    rt->atom_hash_size = new_hash_size;
++-    rt->atom_count_resize = JS_ATOM_COUNT_RESIZE(new_hash_size);
+++    js_free_rt(JS_NAMES(rt), JS_NAMES(rt)->atom_hash);
+++    JS_NAMES(rt)->atom_hash = new_hash;
+++    JS_NAMES(rt)->atom_hash_size = new_hash_size;
+++    JS_NAMES(rt)->atom_count_resize = JS_ATOM_COUNT_RESIZE(new_hash_size);
++     //    JS_DumpAtoms(rt);
++     return 0;
++ }
++@@ -4690,11 +4723,11 @@ static int JS_InitAtoms(JSRuntime *rt)
++     int i, len, atom_type;
++     const char *p;
++ 
++-    rt->atom_hash_size = 0;
++-    rt->atom_hash = NULL;
++-    rt->atom_count = 0;
++-    rt->atom_size = 0;
++-    rt->atom_free_index = 0;
+++    JS_NAMES(rt)->atom_hash_size = 0;
+++    JS_NAMES(rt)->atom_hash = NULL;
+++    JS_NAMES(rt)->atom_count = 0;
+++    JS_NAMES(rt)->atom_size = 0;
+++    JS_NAMES(rt)->atom_free_index = 0;
++     if (JS_ResizeAtomHash(rt, 512))     /* there are at least 504 predefined atoms */
++         return -1;
++ 
++@@ -4719,7 +4752,7 @@ JSAtom JS_DupAtomRT(JSRuntime *rt, JSAtom v)
++     JSAtomStruct *p;
++ 
++     if (!__JS_AtomIsConst(v)) {
++-        p = rt->atom_array[v];
+++        p = JS_NAMES(rt)->atom_array[v];
++         JS_REF_COUNT(p)++;
++     }
++     return v;
++@@ -4732,7 +4765,7 @@ JSAtom JS_DupAtom(JSContext *ctx, JSAtom v)
++ 
++     if (!__JS_AtomIsConst(v)) {
++         rt = ctx->rt;
++-        p = rt->atom_array[v];
+++        p = JS_NAMES(rt)->atom_array[v];
++         JS_REF_COUNT(p)++;
++     }
++     return v;
++@@ -4746,7 +4779,7 @@ static JSAtomKindEnum JS_AtomGetKind(JSContext *ctx, JSAtom v)
++     rt = ctx->rt;
++     if (__JS_AtomIsTaggedInt(v))
++         return JS_ATOM_KIND_STRING;
++-    p = rt->atom_array[v];
+++    p = JS_NAMES(rt)->atom_array[v];
++     switch(p->atom_type) {
++     case JS_ATOM_TYPE_STRING:
++         return JS_ATOM_KIND_STRING;
++@@ -4773,12 +4806,12 @@ static JSAtom js_get_atom_index(JSRuntime *rt, JSAtomStruct *p)
++     if (p->atom_type != JS_ATOM_TYPE_SYMBOL) {
++         JSAtomStruct *p1;
++ 
++-        i = rt->atom_hash[p->hash & (rt->atom_hash_size - 1)];
++-        p1 = rt->atom_array[i];
+++        i = JS_NAMES(rt)->atom_hash[p->hash & (JS_NAMES(rt)->atom_hash_size - 1)];
+++        p1 = JS_NAMES(rt)->atom_array[i];
++         while (p1 != p) {
++             assert(i != 0);
++             i = p1->hash_next;
++-            p1 = rt->atom_array[i];
+++            p1 = JS_NAMES(rt)->atom_array[i];
++         }
++     }
++     return i;
++@@ -4806,10 +4839,10 @@ static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
++         len = str->len;
++         h = hash_string(str, atom_type);
++         h &= JS_ATOM_HASH_MASK;
++-        h1 = h & (rt->atom_hash_size - 1);
++-        i = rt->atom_hash[h1];
+++        h1 = h & (JS_NAMES(rt)->atom_hash_size - 1);
+++        i = JS_NAMES(rt)->atom_hash[h1];
++         while (i != 0) {
++-            p = rt->atom_array[i];
+++            p = JS_NAMES(rt)->atom_array[i];
++             if (p->hash == h &&
++                 p->atom_type == atom_type &&
++                 p->len == len &&
++@@ -4830,7 +4863,7 @@ static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
++         }
++     }
++ 
++-    if (rt->atom_free_index == 0) {
+++    if (JS_NAMES(rt)->atom_free_index == 0) {
++         /* allow new atom entries */
++         uint32_t new_size, start;
++         JSAtomStruct **new_array;
++@@ -4839,49 +4872,49 @@ static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
++            4 6 9 13 19 28 42 63 94 141 211 316 474 711 1066 1599 2398 3597 5395 8092
++            preallocating space for predefined atoms (at least 504).
++          */
++-        new_size = max_int(711, rt->atom_size * 3 / 2);
+++        new_size = max_int(711, JS_NAMES(rt)->atom_size * 3 / 2);
++         if (new_size > JS_ATOM_MAX)
++             goto fail;
++-        new_array = js_realloc_rt(rt, rt->atom_array, sizeof(*new_array) * new_size);
+++        new_array = js_realloc_rt(JS_NAMES(rt), JS_NAMES(rt)->atom_array, sizeof(*new_array) * new_size);
++         if (!new_array)
++             goto fail;
++         /* Note: the atom 0 is not used */
++-        start = rt->atom_size;
+++        start = JS_NAMES(rt)->atom_size;
++         if (start == 0) {
++             /* JS_ATOM_NULL entry */
++-            p = js_mallocz_rt(rt, sizeof(JSAtomStruct));
+++            p = js_mallocz_rt(JS_NAMES(rt), sizeof(JSAtomStruct));
++             if (!p) {
++-                js_free_rt(rt, new_array);
+++                js_free_rt(JS_NAMES(rt), new_array);
++                 goto fail;
++             }
++             JS_REF_COUNT(p) = 1;  /* not refcounted */
++             p->atom_type = JS_ATOM_TYPE_SYMBOL;
++ #ifdef ENABLE_DUMPS // JS_DUMP_LEAKS
++-            list_add_tail(&p->link, &rt->string_list);
+++            list_add_tail(&p->link, &JS_NAMES(rt)->string_list);
++ #endif
++             new_array[0] = p;
++-            rt->atom_count++;
+++            JS_NAMES(rt)->atom_count++;
++             start = 1;
++         }
++-        rt->atom_size = new_size;
++-        rt->atom_array = new_array;
++-        rt->atom_free_index = start;
+++        JS_NAMES(rt)->atom_size = new_size;
+++        JS_NAMES(rt)->atom_array = new_array;
+++        JS_NAMES(rt)->atom_free_index = start;
++         for(i = start; i < new_size; i++) {
++             uint32_t next;
++             if (i == (new_size - 1))
++                 next = 0;
++             else
++                 next = i + 1;
++-            rt->atom_array[i] = atom_set_free(next);
+++            JS_NAMES(rt)->atom_array[i] = atom_set_free(next);
++         }
++     }
++ 
++     if (str) {
++-        if (str->atom_type == 0) {
+++        if (str->atom_type == 0 && JS_NAMES(rt) == rt) {
++             p = str;
++             p->atom_type = atom_type;
++         } else {
++-            p = js_malloc_rt(rt, sizeof(JSString) +
+++            p = js_malloc_rt(JS_NAMES(rt), sizeof(JSString) +
++                              (str->len << str->is_wide_char) +
++                              1 - str->is_wide_char);
++             if (unlikely(!p))
++@@ -4891,14 +4924,14 @@ static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
++             p->len = str->len;
++             p->kind = JS_STRING_KIND_NORMAL;
++ #ifdef ENABLE_DUMPS // JS_DUMP_LEAKS
++-            list_add_tail(&p->link, &rt->string_list);
+++            list_add_tail(&p->link, &JS_NAMES(rt)->string_list);
++ #endif
++             memcpy(str8(p), str8(str), (str->len << str->is_wide_char) +
++                    1 - str->is_wide_char);
++             js_free_string(rt, str);
++         }
++     } else {
++-        p = js_malloc_rt(rt, sizeof(JSAtomStruct)); /* empty wide string */
+++        p = js_malloc_rt(JS_NAMES(rt), sizeof(JSAtomStruct)); /* empty wide string */
++         if (!p)
++             return JS_ATOM_NULL;
++         JS_REF_COUNT(p) = 1;
++@@ -4906,27 +4939,27 @@ static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
++         p->len = 0;
++         p->kind = JS_STRING_KIND_NORMAL;
++ #ifdef ENABLE_DUMPS // JS_DUMP_LEAKS
++-        list_add_tail(&p->link, &rt->string_list);
+++        list_add_tail(&p->link, &JS_NAMES(rt)->string_list);
++ #endif
++     }
++ 
++     /* use an already free entry */
++-    i = rt->atom_free_index;
++-    rt->atom_free_index = atom_get_free(rt->atom_array[i]);
++-    rt->atom_array[i] = p;
+++    i = JS_NAMES(rt)->atom_free_index;
+++    JS_NAMES(rt)->atom_free_index = atom_get_free(JS_NAMES(rt)->atom_array[i]);
+++    JS_NAMES(rt)->atom_array[i] = p;
++ 
++     p->hash = h;
++     p->hash_next = i;   /* atom_index */
++     p->atom_type = atom_type;
++     p->first_weak_ref = NULL;
++ 
++-    rt->atom_count++;
+++    JS_NAMES(rt)->atom_count++;
++ 
++     if (atom_type != JS_ATOM_TYPE_SYMBOL) {
++-        p->hash_next = rt->atom_hash[h1];
++-        rt->atom_hash[h1] = i;
++-        if (unlikely(rt->atom_count >= rt->atom_count_resize))
++-            JS_ResizeAtomHash(rt, rt->atom_hash_size * 2);
+++        p->hash_next = JS_NAMES(rt)->atom_hash[h1];
+++        JS_NAMES(rt)->atom_hash[h1] = i;
+++        if (unlikely(JS_NAMES(rt)->atom_count >= JS_NAMES(rt)->atom_count_resize))
+++            JS_ResizeAtomHash(rt, JS_NAMES(rt)->atom_hash_size * 2);
++     }
++ 
++     //    JS_DumpAtoms(rt);
++@@ -4963,10 +4996,10 @@ static JSAtom __JS_FindAtom(JSRuntime *rt, const char *str, size_t len,
++ 
++     h = hash_string8((const uint8_t *)str, len, JS_ATOM_TYPE_STRING);
++     h &= JS_ATOM_HASH_MASK;
++-    h1 = h & (rt->atom_hash_size - 1);
++-    i = rt->atom_hash[h1];
+++    h1 = h & (JS_NAMES(rt)->atom_hash_size - 1);
+++    i = JS_NAMES(rt)->atom_hash[h1];
++     while (i != 0) {
++-        p = rt->atom_array[i];
+++        p = JS_NAMES(rt)->atom_array[i];
++         if (p->hash == h &&
++             p->atom_type == JS_ATOM_TYPE_STRING &&
++             p->len == len &&
++@@ -4988,17 +5021,17 @@ static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p)
++         JSAtomStruct *p0, *p1;
++         uint32_t h0;
++ 
++-        h0 = p->hash & (rt->atom_hash_size - 1);
++-        i = rt->atom_hash[h0];
++-        p1 = rt->atom_array[i];
+++        h0 = p->hash & (JS_NAMES(rt)->atom_hash_size - 1);
+++        i = JS_NAMES(rt)->atom_hash[h0];
+++        p1 = JS_NAMES(rt)->atom_array[i];
++         if (p1 == p) {
++-            rt->atom_hash[h0] = p1->hash_next;
+++            JS_NAMES(rt)->atom_hash[h0] = p1->hash_next;
++         } else {
++             for(;;) {
++                 assert(i != 0);
++                 p0 = p1;
++                 i = p1->hash_next;
++-                p1 = rt->atom_array[i];
+++                p1 = JS_NAMES(rt)->atom_array[i];
++                 if (p1 == p) {
++                     p0->hash_next = p1->hash_next;
++                     break;
++@@ -5007,8 +5040,8 @@ static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p)
++         }
++     }
++     /* insert in free atom list */
++-    rt->atom_array[i] = atom_set_free(rt->atom_free_index);
++-    rt->atom_free_index = i;
+++    JS_NAMES(rt)->atom_array[i] = atom_set_free(JS_NAMES(rt)->atom_free_index);
+++    JS_NAMES(rt)->atom_free_index = i;
++     if (unlikely(p->first_weak_ref)) {
++         reset_weak_ref(rt, &p->first_weak_ref);
++     }
++@@ -5016,16 +5049,16 @@ static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p)
++ #ifdef ENABLE_DUMPS // JS_DUMP_LEAKS
++     list_del(&p->link);
++ #endif
++-    js_free_rt(rt, p);
++-    rt->atom_count--;
++-    assert(rt->atom_count >= 0);
+++    js_free_rt(JS_NAMES(rt), p);
+++    JS_NAMES(rt)->atom_count--;
+++    assert(JS_NAMES(rt)->atom_count >= 0);
++ }
++ 
++ static void __JS_FreeAtom(JSRuntime *rt, uint32_t i)
++ {
++     JSAtomStruct *p;
++ 
++-    p = rt->atom_array[i];
+++    p = JS_NAMES(rt)->atom_array[i];
++     if (--JS_REF_COUNT(p) > 0)
++         return;
++     JS_FreeAtomStruct(rt, p);
++@@ -5108,7 +5141,7 @@ static JSValue JS_NewSymbolInternal(JSContext *ctx, JSString *p, int atom_type)
++     atom = __JS_NewAtom(rt, p, atom_type);
++     if (atom == JS_ATOM_NULL)
++         return JS_ThrowOutOfMemory(ctx);
++-    return JS_MKPTR(JS_TAG_SYMBOL, rt->atom_array[atom]);
+++    return JS_MKPTR(JS_TAG_SYMBOL, JS_NAMES(rt)->atom_array[atom]);
++ }
++ 
++ /* descr must be a non-numeric string atom */
++@@ -5119,8 +5152,8 @@ static JSValue JS_NewSymbolFromAtom(JSContext *ctx, JSAtom descr,
++     JSString *p;
++ 
++     assert(!__JS_AtomIsTaggedInt(descr));
++-    assert(descr < rt->atom_size);
++-    p = rt->atom_array[descr];
+++    assert(descr < JS_NAMES(rt)->atom_size);
+++    p = JS_NAMES(rt)->atom_array[descr];
++     js_dup(JS_MKPTR(JS_TAG_STRING, p));
++     return JS_NewSymbolInternal(ctx, p, atom_type);
++ }
++@@ -5156,11 +5189,11 @@ static const char *JS_AtomGetStrRT(JSRuntime *rt, char *buf, int buf_size,
++         snprintf(buf, buf_size, "%u", __JS_AtomToUInt32(atom));
++     } else if (atom == JS_ATOM_NULL) {
++         snprintf(buf, buf_size, "<null>");
++-    } else if (atom >= rt->atom_size) {
++-        assert(atom < rt->atom_size);
+++    } else if (atom >= JS_NAMES(rt)->atom_size) {
+++        assert(atom < JS_NAMES(rt)->atom_size);
++         snprintf(buf, buf_size, "<invalid %x>", atom);
++     } else {
++-        JSAtomStruct *p = rt->atom_array[atom];
+++        JSAtomStruct *p = JS_NAMES(rt)->atom_array[atom];
++         *buf = '\0';
++         if (atom_is_free(p)) {
++             snprintf(buf, buf_size, "<free %x>", atom);
++@@ -5192,14 +5225,14 @@ static JSValue __JS_AtomToValue(JSContext *ctx, JSAtom atom, bool force_string)
++     } else {
++         JSRuntime *rt = ctx->rt;
++         JSAtomStruct *p;
++-        assert(atom < rt->atom_size);
++-        p = rt->atom_array[atom];
+++        assert(atom < JS_NAMES(rt)->atom_size);
+++        p = JS_NAMES(rt)->atom_array[atom];
++         if (p->atom_type == JS_ATOM_TYPE_STRING) {
++             goto ret_string;
++         } else if (force_string) {
++             if (p->len == 0 && p->is_wide_char != 0) {
++                 /* no description string */
++-                p = rt->atom_array[JS_ATOM_empty_string];
+++                p = JS_NAMES(rt)->atom_array[JS_ATOM_empty_string];
++             }
++         ret_string:
++             return js_dup(JS_MKPTR(JS_TAG_STRING, p));
++@@ -5231,8 +5264,8 @@ static bool JS_AtomIsArrayIndex(JSContext *ctx, uint32_t *pval, JSAtom atom)
++         JSAtomStruct *p;
++         uint32_t val;
++ 
++-        assert(atom < rt->atom_size);
++-        p = rt->atom_array[atom];
+++        assert(atom < JS_NAMES(rt)->atom_size);
+++        p = JS_NAMES(rt)->atom_array[atom];
++         if (p->atom_type == JS_ATOM_TYPE_STRING &&
++             is_num_string(&val, p) && val != -1) {
++             *pval = val;
++@@ -5257,8 +5290,8 @@ static JSValue JS_AtomIsNumericIndex1(JSContext *ctx, JSAtom atom)
++ 
++     if (__JS_AtomIsTaggedInt(atom))
++         return js_int32(__JS_AtomToUInt32(atom));
++-    assert(atom < rt->atom_size);
++-    p1 = rt->atom_array[atom];
+++    assert(atom < JS_NAMES(rt)->atom_size);
+++    p1 = JS_NAMES(rt)->atom_array[atom];
++     if (p1->atom_type != JS_ATOM_TYPE_STRING)
++         return JS_UNDEFINED;
++     p = p1;
++@@ -5360,7 +5393,7 @@ static bool JS_AtomSymbolHasDescription(JSContext *ctx, JSAtom v)
++     rt = ctx->rt;
++     if (__JS_AtomIsTaggedInt(v))
++         return false;
++-    p = rt->atom_array[v];
+++    p = JS_NAMES(rt)->atom_array[v];
++     return (((p->atom_type == JS_ATOM_TYPE_SYMBOL &&
++               p->hash == JS_ATOM_HASH_SYMBOL) ||
++              p->atom_type == JS_ATOM_TYPE_GLOBAL_SYMBOL) &&
++@@ -5584,7 +5617,7 @@ int JS_NewClass(JSRuntime *rt, JSClassID class_id, const JSClassDef *class_def)
++ 
++ static inline JSValue js_empty_string(JSRuntime *rt)
++ {
++-    JSAtomStruct *p = rt->atom_array[JS_ATOM_empty_string];
+++    JSAtomStruct *p = JS_NAMES(rt)->atom_array[JS_ATOM_empty_string];
++     return js_dup(JS_MKPTR(JS_TAG_STRING, p));
++ }
++ 
++@@ -7214,7 +7247,7 @@ static void qjsjit_remember_shape(JSContext *ctx, JSObject *receiver)
++     for (i = 0; i < shape->prop_count; i++) {
++         JSAtom atom = get_shape_prop(shape)[i].atom;
++         if (atom != JS_ATOM_NULL && !__JS_AtomIsTaggedInt(atom)) {
++-            JSAtomStruct *str = ctx->rt->atom_array[atom];
+++            JSAtomStruct *str = JS_NAMES(ctx->rt)->atom_array[atom];
++             bytes += sizeof(*str) + ((size_t)str->len << str->is_wide_char) +
++                      1 - str->is_wide_char;
++             if (bytes > QJSJIT_SHAPE_CACHE_BYTES - sizeof(*cache))
++@@ -9256,12 +9289,12 @@ void JS_ComputeMemoryUsage(JSRuntime *rt, JSMemoryUsage *s)
++     }
++ 
++     /* atoms */
++-    s->memory_used_count += 2; /* rt->atom_array, rt->atom_hash */
++-    s->atom_count = rt->atom_count;
++-    s->atom_size = sizeof(rt->atom_array[0]) * rt->atom_size +
++-        sizeof(rt->atom_hash[0]) * rt->atom_hash_size;
++-    for(i = 0; i < rt->atom_size; i++) {
++-        JSAtomStruct *p = rt->atom_array[i];
+++    s->memory_used_count += 2; /* JS_NAMES(rt)->atom_array, JS_NAMES(rt)->atom_hash */
+++    s->atom_count = JS_NAMES(rt)->atom_count;
+++    s->atom_size = sizeof(JS_NAMES(rt)->atom_array[0]) * JS_NAMES(rt)->atom_size +
+++        sizeof(JS_NAMES(rt)->atom_hash[0]) * JS_NAMES(rt)->atom_hash_size;
+++    for(i = 0; i < JS_NAMES(rt)->atom_size; i++) {
+++        JSAtomStruct *p = JS_NAMES(rt)->atom_array[i];
++         if (!atom_is_free(p)) {
++             s->atom_size += (sizeof(*p) + (p->len << p->is_wide_char) +
++                              1 - p->is_wide_char);
++@@ -19818,9 +19851,9 @@ static bool qjsjit_valid_atom(JSRuntime *rt, JSAtom atom)
++ 
++     if (__JS_AtomIsTaggedInt(atom))
++         return true;
++-    if (atom == JS_ATOM_NULL || atom >= (uint32_t)rt->atom_size)
+++    if (atom == JS_ATOM_NULL || atom >= (uint32_t)JS_NAMES(rt)->atom_size)
++         return false;
++-    entry = rt->atom_array[atom];
+++    entry = JS_NAMES(rt)->atom_array[atom];
++     return entry && !atom_is_free(entry);
++ }
++ 
++@@ -44033,7 +44066,7 @@ static int JS_WriteObjectAtoms(BCWriterState *s)
++                 bc_put_leb128(s, atom >> 6);
++             }
++         } else {
++-            JSAtomStruct *p = rt->atom_array[atom];
+++            JSAtomStruct *p = JS_NAMES(rt)->atom_array[atom];
++             uint8_t type = p->atom_type;
++             assert(type != JS_ATOM_TYPE_PRIVATE);
++             bc_put_u8(s, type);
++@@ -45444,7 +45477,7 @@ static JSValue JS_ReadObjectRec(BCReaderState *s)
++             if (__JS_AtomIsConst(atom)) {
++                 obj = JS_AtomToValue(s->ctx, atom);
++             } else {
++-                JSAtomStruct *p = s->ctx->rt->atom_array[atom];
+++                JSAtomStruct *p = JS_NAMES(s->ctx->rt)->atom_array[atom];
++                 obj = JS_NewSymbolFromAtom(s->ctx, atom, p->atom_type);
++             }
++         }
++@@ -45743,7 +45776,7 @@ static JSAtom find_atom(JSContext *ctx, const char *name)
++         /* We assume 8 bit non null strings, which is the case for these
++            symbols */
++         for(atom = JS_ATOM_Symbol_toPrimitive; atom < JS_ATOM_END; atom++) {
++-            JSAtomStruct *p = ctx->rt->atom_array[atom];
+++            JSAtomStruct *p = JS_NAMES(ctx->rt)->atom_array[atom];
++             JSString *str = p;
++             if (str->len == len && !memcmp(str8(str), name, len))
++                 return JS_DupAtom(ctx, atom);
