@@ -220,7 +220,10 @@ operation contracts belong to the runtime APIs and source-control modules.
   opens reads its width at once, because the card inside the moving panel already
   has its final width, and renders no body before that (`isMeasured`): the first
   open built the whole narrow list and swapped it for the wide one when the
-  panel stopped. A panel hidden behind another
+  panel stopped. While the panel moves, the body comes with the paint after the
+  header's (`lib/timing/betweenPaints.ts`), because both in one task held a frame
+  for 50 ms. A transition has no such limit: a busy page could hold the body back
+  until the panel stops. A panel hidden behind another
   surface has no width and keeps its layout, or each visit elsewhere swapped the
   body twice. The swap happens on the click,
   and through the animation the view's root is pinned to the target width on

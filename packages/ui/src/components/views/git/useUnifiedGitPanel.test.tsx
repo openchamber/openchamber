@@ -94,6 +94,10 @@ test('the wide layout follows the zone target when a resize animation starts, no
     await act(async () => { release = holdLayoutAnimation(); });
     bodies.length = 0;
     await act(async () => root.render(<Probe />));
+    expect(bodies).toEqual([]);
+    await act(() => new Promise<void>((resolve) => {
+      dom.requestAnimationFrame(() => dom.requestAnimationFrame(() => resolve()));
+    }));
     expect(bodies).not.toContain('narrow');
     expect(bodies.at(-1)).toBe('wide');
     await act(async () => {

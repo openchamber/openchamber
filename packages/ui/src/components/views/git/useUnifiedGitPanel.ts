@@ -1,6 +1,8 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
 import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { betweenPaints } from '@/lib/timing/betweenPaints';
 import type { WorkingEntry } from './workingEntry';
 
 const WIDE_PANEL_MIN_WIDTH = 720;
@@ -115,11 +117,15 @@ export function useUnifiedGitPanel(options: {
       }
       runWhenLayoutSettled(measureAtRest);
     };
+    let cancelBody = () => {};
     if (isLayoutAnimating()) {
       if (node.clientWidth > 0) setPanelWidth(node.clientWidth);
       runWhenLayoutSettled(measureAtRest);
-    } else measureAtRest();
-    setMeasured(true);
+      cancelBody = betweenPaints(() => flushSync(() => setMeasured(true)));
+    } else {
+      measureAtRest();
+      setMeasured(true);
+    }
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (isLayoutAnimating()) applyTarget();
       else measureAtRest();
@@ -136,6 +142,7 @@ export function useUnifiedGitPanel(options: {
       sizeObserver?.disconnect();
       stopListening();
       cancelWhenLayoutSettled(measureAtRest);
+      cancelBody();
       unpin();
     };
   }, [setPanelWidth]);
