@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import {
@@ -152,5 +152,109 @@ describe('a draft synced from another machine', () => {
     online = false;
     await store.save('d1', { ...content('Look again'), attachments: [] }).catch(() => undefined);
     expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd1', text: 'Look again', attachmentNotes: notes }]);
+  });
+});
+
+describe('a draft whose id two servers hold', () => {
+  const A = 'https://a.example';
+  const B = 'https://b.example';
+  const switchTo = (server: string) => switchRuntimeEndpoint({ apiBaseUrl: server, runtimeKey: server });
+  const text = (value: string, directory = '/a') => ({ directory, projectId: 'p1', text: value, mentions: [], attachments: [] });
+  const row = (id: string, directory: string, value: string): SessionDraft => ({ ...text(value, directory), id, createdAt: 1, updatedAt: 1 });
+
+  const saveHeldOnA = async (id: string) => {
+    const stored = new Map([[A, new Map<string, SessionDraft>()], [B, new Map([[id, row(id, '/b', 'Kept on B')]])]]);
+    const writes: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let reached = () => {};
+    const sent = new Promise<void>((resolve) => { reached = resolve; });
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (!url.pathname.startsWith('/api/session-drafts')) return new Response('{}');
+      const drafts = stored.get(url.origin) ?? new Map<string, SessionDraft>();
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') return Response.json({ drafts: [...drafts.values()] });
+      writes.push(`${url.origin === A ? 'A' : 'B'} ${method}`);
+      if (method === 'DELETE') return Response.json({ deleted: drafts.delete(id) });
+      const body: SentBody = JSON.parse(String(init?.body));
+      const draft = row(id, String(body.directory), String(body.text));
+      drafts.set(id, draft);
+      if (writes.length === 1) {
+        reached();
+        await held;
+      }
+      return Response.json({ draft });
+    }, originalFetch);
+    switchTo(A);
+    const saving = useSessionDraftsStore.getState().save(id, text('Typed on A'));
+    await sent;
+    return { stored, writes, saving, release };
+  };
+
+  afterEach(() => switchRuntimeEndpoint({ apiBaseUrl: '' }));
+
+  test('keeps the other server\'s draft when a discard waits through a switch', async () => {
+    const { stored, writes, saving, release } = await saveHeldOnA('d5');
+    const store = useSessionDraftsStore.getState();
+    const discarding = store.discard('d5', { final: true });
+    switchTo(B);
+    await store.load();
+    release();
+    await Promise.all([saving, discarding]);
+
+    expect(writes).toEqual(['A PUT']);
+    expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd5', text: 'Kept on B' }]);
+    await store.save('d5', text('Edited on B', '/b'));
+    expect(stored.get(B)?.get('d5')?.text).toBe('Edited on B');
+
+    switchTo(A);
+    await store.load();
+    expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd5', text: 'Typed on A' }]);
+    await store.save('d5', text('Edited on A'));
+    expect(stored.get(A)?.get('d5')?.text).toBe('Edited on A');
+  });
+
+  test('keeps the other server\'s folder when a move waits through a switch', async () => {
+    const { stored, writes, saving, release } = await saveHeldOnA('d6');
+    const store = useSessionDraftsStore.getState();
+    const moving = store.move('d6', '/a2');
+    switchTo(B);
+    await store.load();
+    release();
+    await Promise.all([saving, moving]);
+
+    expect(writes).toEqual(['A PUT']);
+    expect(stored.get(B)?.get('d6')?.directory).toBe('/b');
+    expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd6', directory: '/b' }]);
+  });
+
+  test('writes to one server while the other has not answered', async () => {
+    const { stored, writes, saving, release } = await saveHeldOnA('d7');
+    switchTo(B);
+    const store = useSessionDraftsStore.getState();
+    await store.load();
+    await store.discard('d7');
+    expect(writes).toEqual(['A PUT', 'B DELETE']);
+    release();
+    await saving;
+
+    expect(stored.get(B)?.size).toBe(0);
+    expect(stored.get(A)?.get('d7')?.text).toBe('Typed on A');
+  });
+
+  test('discards on the first server when the user is back before the save ends', async () => {
+    const { stored, writes, saving, release } = await saveHeldOnA('d8');
+    const store = useSessionDraftsStore.getState();
+    const discarding = store.discard('d8', { final: true });
+    switchTo(B);
+    await store.load();
+    switchTo(A);
+    release();
+    await Promise.all([saving, discarding]);
+
+    expect(writes).toEqual(['A PUT', 'A DELETE']);
+    expect(stored.get(A)?.size).toBe(0);
+    expect(stored.get(B)?.get('d8')?.text).toBe('Kept on B');
   });
 });
