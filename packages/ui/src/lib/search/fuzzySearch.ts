@@ -46,7 +46,10 @@ const RANK_TOKEN_MISS = Number.POSITIVE_INFINITY;
 const tokenizeRankQuery = (query: string): string[] =>
   query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
-const compactText = (value: string): string => value.replace(/[^a-z0-9]+/g, '');
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+const compactText = (value: string): string =>
+  value.normalize('NFC').replace(/(?:[^\p{L}\p{M}\p{N}]|\p{Script=Inherited})+/gu, '');
 
 type RankFields = { fields: string[]; compact: string[] };
 
@@ -73,7 +76,7 @@ const scoreRankToken = (token: string, { fields, compact }: RankFields): number 
     if (idx === 0) {
       score = fieldPenalty;
     } else if (idx > 0) {
-      const boundary = !/[a-z0-9]/.test(field[idx - 1]);
+      const boundary = !WORD_CHARACTER.test(field[idx - 1]);
       score = (boundary ? 0.1 : 0.2) + idx / 1000 + fieldPenalty;
     } else if (compactToken.length > 0) {
       const compactIdx = compact[fieldIndex].indexOf(compactToken);
@@ -152,8 +155,6 @@ export function matchesRankQuery(
 }
 
 export const SIDEBAR_SEARCH = { wordStart: true } as const;
-
-const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
 const matchesTokenAtWordStart = (token: string, { fields }: RankFields): boolean => {
   const compactToken = compactText(token);
