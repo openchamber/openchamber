@@ -66,7 +66,7 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
     const answers = untracked(() => props.answersFor?.(page) ?? null);
     return whenReadsSettle(answers !== null && answeredPages.get(page) === answers ? null : mark, LONGEST_WAIT_MS, (answered) => batch(() => {
       if (answers !== null && answered) answeredPages.set(page, answers);
-      leaving.set(untracked(shown));
+      if (!atOnce) leaving.set(untracked(shown));
       shown.set(page);
       unfinished.clear();
       props.onShown?.();
