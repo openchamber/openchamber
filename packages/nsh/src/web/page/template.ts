@@ -14,6 +14,10 @@ type Plan = { whole: PageNode; kept: readonly Kept[] };
 
 const NOT_COPIED = new Set(["contentOffset", "autoFocus", "disabled", "panActivation", "scrollbar"]);
 
+export function defineUncopiedProps(...names: string[]): void {
+  for (const name of names) NOT_COPIED.add(name);
+}
+
 function stepsTo(node: PageNode, from: PageNode): number[] {
   const steps: number[] = [];
   for (let at: PageNode = node; at !== from && at.parentNode; at = at.parentNode) {
@@ -34,6 +38,8 @@ function follow(from: PageNode, steps: readonly number[]): PageNode {
 }
 
 const waits = ({ tag, source, shown, class: classes }: PageFacts) => tag === "image" && source !== undefined && classes !== undefined && shown === undefined;
+
+const acts = ({ set, spread, settle }: PageFacts) => Boolean(set ?? spread ?? settle);
 
 export function createTemplates(seam: PageSeam, makes: Makes): (template: Template) => PageNode[] {
   const { getOwner } = seam.reactive;
@@ -64,7 +70,7 @@ export function createTemplates(seam: PageSeam, makes: Makes): (template: Templa
       }
       const holder = element.$page!.content ?? element;
       for (const child of children) holder.appendChild(make(child, own));
-      if (element.$page!.set || waits(element.$page!)) same = false;
+      if (acts(element.$page!) || waits(element.$page!)) same = false;
       return element;
     };
     const root = make(template, 0);

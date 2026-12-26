@@ -120,21 +120,21 @@ function createLayer(seam: PageSeam): InstalledLayer {
     return foreign(seam, () => drawnByEngine(props));
   };
   const scrolling = createScrolling(seam, () => events);
-  const kit = { seam, scrolling, make, element, prop, spread, insert: content.insert, ref: refOf, observe, events, run: events.run };
+  const root = (): PageElement => {
+    const made = make("view");
+    made.className = "pg";
+    reactive.renderEffect(() => { made.style.fontFamily = fontList(seam.token("font-sans")); });
+    reactive.renderEffect(() => made.setAttribute("dir", direction()));
+    reactive.renderEffect(() => { made.classList.toggle("nsh-dark", colorScheme() === "dark"); });
+    return made;
+  };
+  const kit = { seam, scrolling, make, root, element, prop, spread, insert: content.insert, ref: refOf, observe, events, run: events.run };
   for (const piece of PIECES) piece(kit);
   return {
-    owns, element, ref: refOf, prop, spread, component, events,
+    owns, element, ref: refOf, prop, spread, component, events, root,
     text, made: createTemplates(seam, { element, text, prop }),
     insert: content.insert,
     append: content.append,
-    root() {
-      const root = make("view");
-      root.className = "pg";
-      reactive.renderEffect(() => { root.style.fontFamily = fontList(seam.token("font-sans")); });
-      reactive.renderEffect(() => root.setAttribute("dir", direction()));
-      reactive.renderEffect(() => { root.classList.toggle("nsh-dark", colorScheme() === "dark"); });
-      return root;
-    },
   };
 }
 

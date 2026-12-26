@@ -21,6 +21,15 @@ Each part of the layer is a piece with files of its own in `pieces/`: `NAME.ts` 
 
 A piece is a function that `layer.ts` calls once with the layer's kit (`piece.ts`), in the order of `pieces/index.ts`. It registers with `definePageComponent`, `definePageElement` (a tag), `defineProps` and `defineCss` (rules that come after the base ones and before the utilities).
 
+Nor does a piece edit `dom.ts`, `seam.ts`, `props.ts`, `template.ts` or `piece.ts`. What it needs there it adds from its own files:
+
+- Members of `PageElement`, `PageEvent`, `PageNode`, `PageDocument`, `PageWindow`, `PageStyle`, `PageFacts` and `PageSeam`: these are interfaces, so write `declare module "../dom" { interface PageFacts { anchor?: PageElement } }` (`"../seam"` for the seam) in `pieces/NAME.ts`. Make a new `PageFacts` member optional. Two pieces may name the same member only with the same type. A new `PageSeam` member is only a type here: the engine must also provide it, in a patch under `patches/nsh`.
+- A prop: `defineProps`. One that the page may leave out without a word: `defineSilentProps`. One that a copy of a template would lose, because it does more than write an attribute: `defineUncopiedProps`.
+- A root of its own, such as a layer over the page: `kit.root()`. It returns a styled element that stands nowhere yet, so the piece attaches it. If editors, terminals or diffs can appear inside, also give it a host view the way `page-root.tsx` does (`pageRoots`, `seam.hold`, `PageHost.Provider`). Otherwise they are placed in the page below.
+- Types and guards that only the piece uses stay in its own files.
+
+If none of these fits, ask the architect for a new extension point instead of editing a shared file.
+
 `pieces/index.ts` already names every planned piece, some of them still empty. Lines added next to each other clash in the landing queue, so for a new piece land its empty file and its line in the index first.
 
 ## Start before the engine

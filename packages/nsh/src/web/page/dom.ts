@@ -1,6 +1,6 @@
 import type { ViewRef } from "nsh";
 
-export type PageEvent = {
+export interface PageEvent {
   type: string;
   target: PageElement;
   currentTarget: PageElement;
@@ -32,7 +32,7 @@ export type PageEvent = {
   getCoalescedEvents?(): readonly PageEvent[];
   preventDefault(): void;
   stopPropagation(): void;
-};
+}
 
 export type PageTransfer = {
   readonly types: readonly string[];
@@ -45,7 +45,7 @@ export type DragMoves = { move(event: PageEvent): void; end(): void };
 
 export type PageRect = { left: number; top: number; width: number; height: number };
 
-export type PageNode = {
+export interface PageNode {
   readonly nodeType: number;
   readonly parentNode: PageElement | null;
   readonly previousSibling: PageNode | null;
@@ -55,7 +55,7 @@ export type PageNode = {
   data?: string;
   cloneNode(deep: boolean): PageNode;
   remove(): void;
-};
+}
 
 export type PageFrame = { width: number; height: number };
 
@@ -73,7 +73,7 @@ export type Template = readonly [tag: string, kept: number, props: readonly Valu
 
 export type Handler = (payload: Value) => void;
 
-export type PageFacts = {
+export interface PageFacts {
   tag: string;
   owner: Value;
   handlers: Map<string, Handler>;
@@ -111,9 +111,9 @@ export type PageFacts = {
   frame?: PageFrame;
   gliding?: PageAnimation;
   follows?: { node: EngineNode; moves: readonly string[]; end(): void };
-};
+}
 
-export type PageElement = PageNode & {
+export interface PageElement extends PageNode {
   $page?: PageFacts;
   $pageSheets?: PageSheet[];
   readonly tagName: string;
@@ -176,11 +176,11 @@ export type PageElement = PageNode & {
   setSelectionRange?(start: number, end: number): void;
   scrollTo(options: { left?: number; top?: number; behavior?: "smooth" | "instant" }): void;
   scrollIntoView(options: { block?: string; inline?: string; behavior?: "smooth" | "instant" }): void;
-};
+}
 
 export type PageSheet = { replaceSync(css: string): void };
 
-export type PageDocument = {
+export interface PageDocument {
   readonly defaultView: PageWindow;
   adoptedStyleSheets: PageSheet[];
   readonly activeElement: PageElement | null;
@@ -191,11 +191,26 @@ export type PageDocument = {
   createTextNode(text: string): PageNode;
   createRange(): { selectNodeContents(node: PageNode): void; getClientRects(): Iterable<PageRect> };
   importNode(node: PageElement, deep: boolean): PageElement;
-};
+}
 
 export type PageSize = { target: PageElement; contentRect: PageRect; borderBoxSize: readonly { inlineSize: number; blockSize: number }[] };
 
-export type PageStyle = Record<"fontFamily" | "lineHeight" | "display" | "flexDirection" | "width" | "height" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight" | "userSelect" | "overflowX" | "overflowY" | "direction", string>;
+export interface PageStyle {
+  fontFamily: string;
+  lineHeight: string;
+  display: string;
+  flexDirection: string;
+  width: string;
+  height: string;
+  paddingTop: string;
+  paddingBottom: string;
+  paddingLeft: string;
+  paddingRight: string;
+  userSelect: string;
+  overflowX: string;
+  overflowY: string;
+  direction: string;
+}
 
 export type PageRange = { getBoundingClientRect(): PageRect; intersectsNode(node: PageNode): boolean; toString(): string; selectNodeContents(node: PageNode): void; setEnd(node: PageNode, offset: number): void; readonly startContainer: PageNode; readonly startOffset: number; cloneRange(): PageRange };
 
@@ -210,7 +225,7 @@ export type PageSelection = {
   toString(): string;
 };
 
-export type PageWindow = {
+export interface PageWindow {
   readonly location: { search: string; origin: string; href: string };
   readonly localStorage: { readonly length: number; key(index: number): string | null; getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   readonly CSSStyleSheet: new () => PageSheet;
@@ -222,7 +237,7 @@ export type PageWindow = {
   readonly CSS: { supports(name: string, value: string): boolean };
   getComputedStyle(element: PageElement): PageStyle;
   fetch(url: string, init?: { method: string; headers: Record<string, string>; redirect: "manual"; body?: Uint8Array }): Promise<PageAnswer>;
-};
+}
 
 export type PageAnswer = {
   readonly type: string;

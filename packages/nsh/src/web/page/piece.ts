@@ -4,6 +4,7 @@ import type { PageElement } from "./dom";
 
 export type PieceKit = ControlHost & ListKit & {
   make(tag: string, name?: string, base?: string): PageElement;
+  root(): PageElement;
 };
 
 export type PagePiece = (kit: PieceKit) => void;

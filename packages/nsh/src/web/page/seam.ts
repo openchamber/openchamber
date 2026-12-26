@@ -72,7 +72,7 @@ export type PageTouches = {
   dispatch(touch: { phase: TouchPhase; points: readonly Record<string, Value | readonly PageElement[]>[]; activated?: PageElement }): void;
 };
 
-export type PageSeam = {
+export interface PageSeam {
   input(hooks: PageInput): EngineInput;
   touches(place: { inside(outer: PageElement, inner: PageElement): boolean; responder(element: PageElement | null, block: boolean): void }): PageTouches;
   install(layer: PageLayer): void;
@@ -118,7 +118,7 @@ export type PageSeam = {
   root: PageElement;
   asset(uri: string): string;
   token(name: string): string | null | undefined;
-};
+}
 
 declare global {
   var __nsh_page: PageSeam | undefined;

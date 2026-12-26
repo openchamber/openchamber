@@ -65,6 +65,10 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
 
 const SILENT = new Set(["children", "accessible", "accessibilityActions", "scrollbar", "fadeDuration", "scrollEventThrottle", "autoCapitalize", "autoCorrect", "autoComplete", "submitBehavior", "selectTextOnFocus", "masked", "multiline"]);
 
+export function defineSilentProps(...names: string[]): void {
+  for (const name of names) SILENT.add(name);
+}
+
 export function defineProps(entries: Record<string, SetProp>): void {
   for (const [name, set] of Object.entries(entries)) table.set(name, set);
 }
