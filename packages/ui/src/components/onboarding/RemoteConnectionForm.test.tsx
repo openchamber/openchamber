@@ -36,8 +36,15 @@ const show = async (props: Partial<React.ComponentProps<typeof RemoteConnectionF
   root = createRoot(host);
   await act(async () => root.render(<I18nProvider><RemoteConnectionForm onBack={() => {}} {...props} /></I18nProvider>));
 };
+// A label that keeps its width renders its other texts hidden beside the shown one.
+const shownText = (element: Element) => {
+  const copy = document.createElement('div');
+  copy.innerHTML = element.innerHTML;
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((hidden) => hidden.remove());
+  return copy.textContent?.trim();
+};
 const button = (label: string) => {
-  const found = [...host.querySelectorAll('button')].find((element) => element.textContent?.trim() === label);
+  const found = [...host.querySelectorAll('button')].find((element) => shownText(element) === label);
   if (!found) throw new Error(`Missing button: ${label}`);
   return found;
 };

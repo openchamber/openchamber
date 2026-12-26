@@ -396,7 +396,6 @@ for (const choice of ['Remove', 'Cancel'] as const) {
 }
 
 test('removing an SSH machine from its editor also drops its row from the list', async () => {
-  Object.assign(window, { confirm: () => true });
   otherHosts = [{ id: 'ssh-1', label: 'SSH box', url: 'http://localhost:4321' }];
   sshState.instances = [{
     id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
@@ -407,6 +406,11 @@ test('removing an SSH machine from its editor also drops its row from the list',
   await render();
   await act(async () => {
     button('Remove').click();
+    await flushMicrotasks();
+  });
+  await act(async () => {
+    const question = [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
+    [...question.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Remove')!.click();
     await flushMicrotasks();
   });
   await render();

@@ -251,7 +251,7 @@ describe('ProjectsPage', () => {
       }
       return Response.json(setupWith([]));
     };
-    const waitRow = () => document.querySelector<HTMLElement>('[data-settings-item="projects.worktree.setup.wait"]');
+    const waitControl = () => document.querySelector<HTMLElement>('[data-settings-item="projects.worktree.setup.wait"] :is([role="switch"], [role="checkbox"])');
     const until = async (reached: () => boolean) => {
       for (let tick = 0; tick < 200 && !reached(); tick += 1) {
         await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
@@ -260,10 +260,10 @@ describe('ProjectsPage', () => {
     };
 
     await render({ tab: 'worktrees' });
-    await until(() => waitRow() !== null);
-    expect(waitRow()?.getAttribute('aria-pressed')).toBe('false');
-    await act(async () => { waitRow()?.click(); });
+    await until(() => waitControl() !== null);
+    expect(waitControl()?.getAttribute('aria-checked')).toBe('false');
+    await act(async () => { waitControl()?.click(); });
     await until(() => writes === 1);
-    await until(() => waitRow()?.getAttribute('aria-pressed') === 'false');
+    await until(() => waitControl()?.getAttribute('aria-checked') === 'false');
   });
 });

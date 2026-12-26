@@ -70,6 +70,7 @@ const { EditorView } = await import('@codemirror/view');
 const { ElectronMiniChatApp } = await import('./ElectronMiniChatApp');
 const { createWebAPIs } = await import('../../../web/src/api/index');
 const { I18nProvider } = await import('@/lib/i18n');
+const { nextPaint } = await import('@/lib/timing/nextPaint');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { ThemeProvider } = await import('@/components/providers/ThemeProvider');
 const { unknownTrackerDescriptor } = await import('@/lib/trackers/descriptor');
@@ -166,7 +167,7 @@ test('a tracker site disconnected in the main window leaves the Mini Chat compos
     expect(content.textContent).toContain(URL_A);
     expect(content.textContent).not.toContain(URL_B);
 
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await nextPaint(); });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('Body of OPS-2');
     expect(sent[0]).not.toContain('Body of PROJ-1');
