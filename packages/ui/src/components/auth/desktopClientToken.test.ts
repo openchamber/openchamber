@@ -107,7 +107,8 @@ describe('a token issued by signing in on a machine reached through the relay', 
 
 describe('signing in at an address two saved machines share', () => {
   test('saves the token and the server that answers for the window\'s own machine only', async () => {
-    const answers = await serveTestHttp((_request, response) => { response.end(JSON.stringify({ serverId: 'server-a-new' })); });
+    let answering: string | undefined = 'server-a-new';
+    const answers = await serveTestHttp((_request, response) => { response.end(JSON.stringify({ serverId: answering })); });
     const url = answers.url.origin;
     const hosts = [
       { id: 'b', label: 'B', url, clientToken: 'token-b', serverId: 'server-b' },
@@ -130,15 +131,72 @@ describe('signing in at an address two saved machines share', () => {
       expect(saved.map(({ id, clientToken, serverId }) => [id, clientToken, serverId])).toEqual([['b', 'token-b', 'server-b'], ['a', 'signed-in', 'server-a-new']]);
 
       switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey: `url:${url}` });
+      answering = 'server-a';
       expect(await applyDesktopClientToken('from-mini-chat', captureRuntimeIdentity(), {})).toBe(true);
       expect(saved.map(({ id, clientToken }) => [id, clientToken])).toEqual([['b', 'token-b'], ['a', 'from-mini-chat']]);
 
       const before = saved;
+      answering = 'server-a-new';
       hosts.forEach((host) => Reflect.deleteProperty(host, 'clientToken'));
       for (const runtimeKey of ['host:__env', 'host:removed']) {
         switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: null, runtimeKey });
         expect(await applyDesktopClientToken(`from ${runtimeKey}`, captureRuntimeIdentity(), {})).toBe(true);
         expect(saved).toBe(before);
+      }
+    } finally {
+      answers.close();
+      Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
+      Reflect.deleteProperty(window, '__OPENCHAMBER_DESKTOP__');
+    }
+  });
+});
+
+describe('signing in while another machine answers at the address', () => {
+  test('keeps its token off the machine the window was opened for', async () => {
+    let answering: string | undefined;
+    const answers = await serveTestHttp((_request, response) => { response.end(JSON.stringify({ serverId: answering })); });
+    const url = answers.url.origin;
+    type Saved = { id: string; label: string; url: string; clientToken?: string; serverId?: string };
+    let hosts: Saved[] = [];
+    const writes: Saved[][] = [];
+    Object.assign(window, {
+      __OPENCHAMBER_ELECTRON__: { runtime: 'electron' },
+      __OPENCHAMBER_DESKTOP__: {
+        invoke: async (command: string, args?: { input?: { hosts?: Saved[] } }) => {
+          if (command === 'desktop_hosts_get') return { hosts, defaultHostId: null, initialHostChoiceCompleted: true, localOrigin: 'http://127.0.0.1:1' };
+          if (command === 'desktop_hosts_set') writes.push(args?.input?.hosts ?? []);
+          return null;
+        },
+      },
+    });
+    const a = { id: 'a', label: 'A', url, clientToken: 'refused', serverId: 'server-a' };
+    const b = { id: 'b', label: 'B', url: 'http://127.0.0.1:2', clientToken: 'old-b', serverId: 'server-b' };
+    const signIn = async (runtimeKey: string, answeredBy: string | undefined, savedHosts: Saved[]) => {
+      answering = answeredBy;
+      hosts = savedHosts;
+      writes.length = 0;
+      const told: unknown[] = [];
+      switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey });
+      const signedIn = await applyDesktopClientToken('new', captureRuntimeIdentity(), {}, (machines) => told.push(machines));
+      return { signedIn, told, tokens: writes.at(-1)?.map((host) => host.clientToken) ?? null, windowToken: getRuntimeBearerTokenSync() };
+    };
+    const refused = { signedIn: false, told: [{ answering: 'B', expected: 'A' }], tokens: ['refused', 'new'], windowToken: 'refused' };
+    const signedInWith = (tokens: string[] | null) => ({ signedIn: true, told: [], tokens, windowToken: 'new' });
+    const withoutId = { id: 'a', label: 'A', url, clientToken: 'refused' };
+    try {
+      expect(await signIn('host:a', 'server-b', [a, b])).toEqual(refused);
+      expect(await signIn('host:a', 'server-b', [withoutId, { ...b, url }])).toEqual(refused);
+      const { told } = await signIn('host:a', 'server-b', [{ ...a, label: 'https://user:pass@a.example/?token=secret' }, { ...b, label: 'https://user:pass@b.example/' }]);
+      expect(told).toEqual([{ answering: 'https://b.example/', expected: 'https://a.example/?token=%5BREDACTED%5D' }]);
+      expect(await signIn('host:a', 'server-b', [withoutId, b])).toEqual(signedInWith(['new', 'old-b']));
+      expect(await signIn('host:a', 'reinstalled', [a, b])).toEqual(signedInWith(['new', 'old-b']));
+
+      for (const runtimeKey of [`url:${url}`, 'host:__env']) {
+        expect(await signIn(runtimeKey, 'server-a', [a, b])).toEqual(signedInWith(['new', 'old-b']));
+        expect(await signIn(runtimeKey, 'server-b', [a, b])).toEqual(signedInWith(['refused', 'new']));
+        expect(await signIn(runtimeKey, 'stranger', [a, b])).toEqual(signedInWith(null));
+        expect(await signIn(runtimeKey, undefined, [a, b])).toEqual(signedInWith(null));
+        expect(await signIn(runtimeKey, 'stranger', [withoutId, b])).toEqual(signedInWith(['new', 'old-b']));
       }
     } finally {
       answers.close();

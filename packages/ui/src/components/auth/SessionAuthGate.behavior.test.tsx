@@ -40,6 +40,8 @@ const resetHarness = () => {
   desktopHostsGetCalls = 0;
   desktopHostsSetCalls = 0;
   runtimeSwitchCalls = 0;
+  savedHosts = null;
+  answeringServerId = undefined;
   sessionStatusOk = false;
   homeReady = true;
   ensureHomeCalls = 0;
@@ -212,6 +214,8 @@ let desktopHostsSetCalls = 0;
 let runtimeSwitchCalls = 0;
 let passkeysSupported = false;
 let cancelPasskeySetup: () => void = () => undefined;
+let savedHosts: Array<{ id: string; label: string; serverId: string; clientToken?: string }> | null = null;
+let answeringServerId: string | undefined;
 
 mock.module('react/jsx-runtime', () => reactJsxRuntime);
 mock.module('react/jsx-dev-runtime', () => reactJsxRuntime);
@@ -327,7 +331,7 @@ mock.module('@/lib/runtime-switch', () => ({
 mock.module('@/lib/desktopHosts', () => ({
   desktopHostsGet: () => {
     desktopHostsGetCalls += 1;
-    return Promise.resolve(null);
+    return Promise.resolve(savedHosts && { hosts: savedHosts });
   },
   desktopHostsSet: () => {
     desktopHostsSetCalls += 1;
@@ -335,6 +339,8 @@ mock.module('@/lib/desktopHosts', () => ({
   },
   getDesktopHostApiUrl: mock(() => ''),
   normalizeHostUrl: mock(() => ''),
+  readServerId: async () => answeringServerId,
+  redactSensitiveUrl: (label: string) => label,
 }));
 
 mock.module('@/lib/passkeys', () => ({
@@ -431,6 +437,15 @@ const findButton = (node: unknown, label: string): JSXProps | null => {
   const element = node as { type?: unknown; props?: JSXProps };
   if (element.type === 'button' && element.props && collectText(element).includes(label)) return element.props;
   return findButton(element.props?.children, label);
+};
+
+const submitGatePassword = async (password: string) => {
+  const input = findElement(await renderGate(), 'input');
+  expect(input).not.toBeNull();
+  (input?.props.onChange as ((event: { target: { value: string } }) => void) | undefined)?.({ target: { value: password } });
+  const form = findElement(await renderGate(), 'form');
+  expect(form).not.toBeNull();
+  return { pending: (form?.props.onSubmit as ((event: { preventDefault: () => void }) => Promise<void>) | undefined)?.({ preventDefault: () => undefined }) };
 };
 
 describe('SessionAuthGate status-check failure behavior', () => {
@@ -572,15 +587,7 @@ describe('SessionAuthGate status-check failure behavior', () => {
     };
     desktopInvoke = () => new Promise((resolve) => { resolveLogin = resolve; });
 
-    const lockedTree = await renderGate();
-    const input = findElement(lockedTree, 'input');
-    expect(input).not.toBeNull();
-    (input?.props.onChange as ((event: { target: { value: string } }) => void) | undefined)?.({ target: { value: 'password-a' } });
-
-    const passwordTree = await renderGate();
-    const form = findElement(passwordTree, 'form');
-    expect(form).not.toBeNull();
-    const pending = (form?.props.onSubmit as ((event: { preventDefault: () => void }) => Promise<void>) | undefined)?.({ preventDefault: () => undefined });
+    const { pending } = await submitGatePassword('password-a');
     await Promise.resolve();
 
     runtimeApiBaseUrl = 'https://host-b.example';
@@ -591,6 +598,25 @@ describe('SessionAuthGate status-check failure behavior', () => {
 
     expect(desktopHostsGetCalls).toBe(0);
     expect(desktopHostsSetCalls).toBe(0);
+    expect(runtimeSwitchCalls).toBe(0);
+  });
+
+  test('names the machine that answered instead of signing the window in to it', async () => {
+    resetHarness();
+    desktopShell = true;
+    runtimeFetchRejects = false;
+    runtimeApiBaseUrl = 'http://127.0.0.1:41000';
+    runtimeKey = 'host:a';
+    savedHosts = [{ id: 'a', label: 'A', serverId: 'server-a' }, { id: 'b', label: 'B', serverId: 'server-b' }];
+    answeringServerId = 'server-b';
+    desktopInvoke = async () => ({ token: 'token-b' });
+
+    await (await submitGatePassword('password-b')).pending;
+
+    const text = collectText(await renderGate());
+    expect(text).toContain('sessionAuth.error.otherMachine');
+    expect(text).not.toContain('child');
+    expect(desktopHostsSetCalls).toBe(1);
     expect(runtimeSwitchCalls).toBe(0);
   });
 });
