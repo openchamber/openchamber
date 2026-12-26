@@ -90,6 +90,14 @@ remain in their existing neighbouring modules.
 - Find source identity stays stable across unrelated scope data and file
   selection changes. Layout rematches existing content; side, whitespace,
   context and data revisions invalidate only the reads they affect.
+- A patch that starts past line 1 can begin inside a docstring or a comment, so
+  its colors are wrong until the lines above are known (`useWholeFileColors`).
+  The entry shows the patch, then reads the whole file in idle time, one file at
+  a time, and gives only the viewer the result: comments, Find and hunk actions
+  keep reading the patch. The two reads must name the same blobs. A read is kept
+  by those blobs, so reopening the panel or scrolling back does not repeat it.
+  Files over 5,000 lines or 500,000 characters, plain text and pull requests,
+  whose files come from the provider's API, keep the patch.
 - File-action widths come from ResizeObserver's completed layout. Synchronous
   width reads during entry mounting would force one layout per file.
 - File wrappers use `overflow: clip` so they do not create a scroll box that

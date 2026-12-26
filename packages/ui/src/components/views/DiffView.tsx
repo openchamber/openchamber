@@ -210,7 +210,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         prChangeRequestTerm, commitComparison, selectedCommitHash, branches, setBaseOverride, clearBaseOverride,
         qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
-        branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
+        branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, readComparisonPatch, comparisonDiffData, comparisonRangeKey, branchFileCount,
         comparisonPathRevisions, changedFiles, changedFilePathsKey, commentScope, commentedPaths } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, visible,
         activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope, onDiffScopeChange, fetchBranches, git,
         isGitRepo, diffScope, turnId, expandedFiles, commentSurface: 'tab:',
@@ -385,6 +385,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                     commentScope={commentScope}
                     onRetryComparisonDiff={handleRetryComparisonDiff}
                     loadFullComparisonDiff={loadFullComparisonDiff}
+                    readComparisonPatch={readComparisonPatch}
                     initialDiffData={activeDiffScope === 'turn' ? lastTurnDiffData.get(file.path) ?? null : null}
                     isReviewed={reviewedPaths.has(file.path)}
                      onToggleReviewed={toggleReviewedAndAdvance}

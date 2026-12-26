@@ -225,7 +225,7 @@ const PierreDiffViewerBody: React.FC<
 
   React.useImperativeHandle(handleRef, () => ({ scrollToLine, setFindHighlights }), [scrollToLine, setFindHighlights]);
   const expandOnDemand = Boolean(onExpandContextRequest) && fileDiff?.isPartial === true;
-  const expandLoading = expandOnDemand && (contextLoading || incomingFileDiff !== fileDiff);
+  const expandLoading = expandOnDemand && (contextLoading || (pendingContextExpansion !== null && incomingFileDiff !== fileDiff));
 
   const lightResolvedTheme = useMemo(() => getResolvedShikiTheme(lightTheme), [lightTheme]);
   const darkResolvedTheme = useMemo(() => getResolvedShikiTheme(darkTheme), [darkTheme]);

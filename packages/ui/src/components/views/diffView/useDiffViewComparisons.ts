@@ -282,6 +282,12 @@ export function useDiffViewComparisons({
             : undefined,
         [activeDiffScope, fetchComparisonDiffEntry, fetchComparisonFullFileEntry]
     );
+    const readComparisonPatch = React.useMemo(
+        () => activeDiffScope === 'branch' || activeDiffScope === 'commit'
+            ? async (filePath: string, contextLines: number) => (await loadComparisonDiff(filePath, contextLines)).diff
+            : undefined,
+        [activeDiffScope, loadComparisonDiff]
+    );
 
     const branchDiffRevisions = React.useMemo(
         () => activeDiffScope === 'branch' ? branchPathRevisions(branchFiles, branchRevision) : undefined,
@@ -396,7 +402,7 @@ export function useDiffViewComparisons({
         prChangeRequestTerm, commitComparison, selectedCommitHash, chooseCommit, branches, setBaseOverride, clearBaseOverride,
         qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
-        branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
+        branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, readComparisonPatch, comparisonDiffData, comparisonRangeKey, branchFileCount,
         comparisonPathRevisions: branchDiffRevisions, changedFiles, changedFilePathsKey, commentScope, commentedPaths,
     };
 }

@@ -36,6 +36,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { useTrueFor } from '@/hooks/useTrueFor';
 import { ZoneClosingContext } from '@/components/layout/zoneInteractiveContext';
 import { NestedRepositoryChanges } from './NestedRepositoryChanges';
+import { useWholeFileColors, type ReadPatch } from './useWholeFileColors';
 import { LARGE_DIFF_CHANGED_LINES, FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
 
 const DIFF_REQUEST_TIMEOUT_MS = 15000;
@@ -75,6 +76,7 @@ interface MultiFileDiffEntryProps {
     commentScope?: string;
     onRetryComparisonDiff?: () => void;
     loadFullComparisonDiff?: (filePath: string) => Promise<ComparisonDiffResult>;
+    readComparisonPatch?: (filePath: string, contextLines: number) => Promise<string>;
     fullContext?: boolean;
     readOnlyActions?: boolean;
     hunkActionsEnabled?: boolean;
@@ -118,6 +120,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     commentScope,
     onRetryComparisonDiff,
     loadFullComparisonDiff,
+    readComparisonPatch,
     fullContext: givenFullContext = false,
     readOnlyActions = false,
     hunkActionsEnabled = false,
@@ -415,6 +418,17 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
             }
         };
     }, [actionPatch, actionSubmodule, beginDiffRead, contentRevision, diffVersion, hunkEligible, isDiffCurrent, patchScope, commentPlace, comparisonDiff, desiredContextMode, diffData, diffDataMatchesContextMode, diffRetryNonce, directory, fetchStatus, file.path, file.previousPath, fileStatusKey, git, hasComment, isWholeFileCommentOpen, initialDiffData, isExpanded, isMounted, loadFullFiles, localDiffLoadFailure, setDiff, staged, t, visible]);
+
+    const isComparison = comparisonDiff !== undefined;
+    const readWholePatch = React.useMemo<ReadPatch | null>(() => {
+        if (!visible || !isExpanded || !isMounted || !directory || initialDiffData) return null;
+        if (isComparison) return readComparisonPatch ? (contextLines) => readComparisonPatch(file.path, contextLines) : null;
+        return async (contextLines) => {
+            const response = await git.getGitDiff?.(directory, { path: file.path, staged, contextLines, previousPath: file.previousPath });
+            return response?.diff ?? '';
+        };
+    }, [directory, file.path, file.previousPath, git, initialDiffData, isComparison, isExpanded, isMounted, readComparisonPatch, staged, visible]);
+    const coloredDiff = useWholeFileColors({ scope: patchSide, filePath: file.path, shown: diffData, readPatch: readWholePatch });
 
     const handleToggle = React.useCallback(() => {
         handleOpenChange(!isExpanded);
@@ -744,11 +758,11 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                             {t('diffView.change.renamedFrom', { from: file.previousPath ?? '' })}
                         </div>
                     ) : null}
-                    {isMounted && diffData && !renameOnlyDiff && (renderLarge || !isLargeDiff) ? (
+                    {isMounted && diffData && coloredDiff && !renameOnlyDiff && (renderLarge || !isLargeDiff) ? (
                         <>
                             <InlineDiffViewer
                                 filePath={file.path}
-                                diff={diffData}
+                                diff={coloredDiff}
                                 commentLabel={commentLabel}
                                 commentOrigin={commentOrigin}
                                 keptComment={keptComments?.line}

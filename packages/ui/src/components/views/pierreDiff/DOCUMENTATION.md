@@ -64,6 +64,8 @@ identity: equal-length edits confined to the middle can share a key.
 A context reload keeps the partial diff visible while the worker primes the full
 diff, avoiding a flash of unhighlighted text. A missing worker or a 2-second
 timeout permits an immediate replacement so highlighting cannot block display.
+Expand controls show as busy only when an expansion waits for that swap. A swap
+for colors alone leaves them clickable, or a click in that window would be lost.
 
 ### Why injected CSS and not application utility classes
 
