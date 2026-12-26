@@ -1,0 +1,1164 @@
+diff --git a/crates/nsh-js/src/names.rs b/crates/nsh-js/src/names.rs
+index e3d8815..d5d12aa 100644
+--- a/crates/nsh-js/src/names.rs
++++ b/crates/nsh-js/src/names.rs
+@@ -144,4 +144,165 @@ mod tests {
+         drop(owner);
+         assert!(names.owner().is_none());
+     }
++
++    /// Code as an app's: state in closures, on functions and in templates.
++    const APP: &str = r#"(() => {
++  let server = "none", token = "none", asked = 0;
++  const url = (path) => `${server}/${path}`;
++  const site = (strings) => strings;
++  const place = () => site`one ${asked} place`;
++  globalThis.signIn = (at, secret) => { server = at; token = secret; };
++  globalThis.request = (path) => {
++    asked += 1;
++    const headers = () => ({ authorization: "Bearer " + token });
++    request.last = { path, by: headers().authorization };
++    return [url(path), headers().authorization, asked].join(" ");
++  };
++  globalThis.last = () => JSON.stringify(request.last ?? null);
++  globalThis.own = () => {
++    place().raw; url.mark = (url.mark ?? 0) + 1;
++    return [url.mark, place() === place(), Object.getPrototypeOf(place()) === Array.prototype,
++      123456789012345678901234567890n + 1n, ({ "42": "digits" })["42"]].join(" ");
++  };
++  globalThis.fails = () => { const at = () => null.x; try { at(); } catch (e) { return e instanceof TypeError; } };
++})()"#;
++
++    fn compiled() -> &'static [u8] {
++        let runtime = AsyncRuntime::new().unwrap();
++        vm(&runtime).with(|cx| unsafe {
++            // SAFETY: a live context; the bytes are copied before they are freed.
++            let raw = cx.as_raw().as_ptr();
++            let text = std::ffi::CString::new(APP).unwrap();
++            let flags = qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_COMPILE_ONLY;
++            let code = qjs::JS_Eval(
++                raw,
++                text.as_ptr(),
++                APP.len() as _,
++                c"app.js".as_ptr(),
++                flags as _,
++            );
++            assert!(!qjs::JS_IsException(code));
++            let mut len = 0;
++            let bytes = qjs::JS_WriteObject(raw, &mut len, code, qjs::JS_WRITE_OBJ_BYTECODE as _);
++            assert!(!bytes.is_null());
++            let copy = std::slice::from_raw_parts(bytes, len as usize).to_vec();
++            qjs::js_free(raw, bytes.cast());
++            qjs::JS_FreeValue(raw, code);
++            Vec::leak(copy) as &[u8]
++        })
++    }
++
++    /// Runs code that stays where it is, as a mapped file's.
++    fn load(vm: &Context, code: &'static [u8]) {
++        vm.with(|cx| unsafe {
++            // SAFETY: a live context; `code` is ours and never freed.
++            let raw = cx.as_raw().as_ptr();
++            let flags = qjs::JS_READ_OBJ_BYTECODE as std::ffi::c_int | (1 << 4);
++            let read = qjs::JS_ReadObject(raw, code.as_ptr(), code.len() as _, flags);
++            assert!(!qjs::JS_IsException(read));
++            let done = qjs::JS_EvalFunction(raw, read);
++            assert!(!qjs::JS_IsException(done));
++            qjs::JS_FreeValue(raw, done);
++        });
++    }
++
++    fn ask(vm: &Context, script: &str) -> String {
++        vm.with(|cx| cx.eval::<rquickjs::Coerced<String>, _>(script))
++            .unwrap()
++            .0
++    }
++
++    /// The functions read from code that lie in the heap of `vm`.
++    fn functions(vm: &Context) -> i64 {
++        // SAFETY: a live runtime fills the numbers.
++        vm.with(|cx| unsafe {
++            let mut usage = std::mem::zeroed();
++            qjs::JS_ComputeMemoryUsage(qjs::JS_GetRuntime(cx.as_raw().as_ptr()), &mut usage);
++            usage.js_func_count
++        })
++    }
++
++    /// Another window: a runtime with the first one's names, and its app.
++    fn window(names: &Names, code: &'static [u8]) -> (Context, AsyncRuntime, Owner) {
++        let owner = names.owner().unwrap();
++        owner.lend();
++        let runtime = AsyncRuntime::new().unwrap();
++        let vm = vm(&runtime);
++        load(&vm, code);
++        (vm, runtime, owner)
++    }
++
++    const OWN: &str = "1 true true 123456789012345678901234567891 digits";
++
++    #[test]
++    fn windows_share_functions_and_nothing_a_window_knows() {
++        let code = compiled();
++        let names = Names::default();
++        let first = AsyncRuntime::new().unwrap();
++        let first_vm = vm(&first);
++        first_vm.with(|cx| names.own(&first, &cx));
++        load(&first_vm, code);
++        ask(&first_vm, "signIn('https://a.test', 'secret-a')");
++        assert_eq!(
++            ask(&first_vm, "request('x')"),
++            "https://a.test/x Bearer secret-a 1"
++        );
++        assert_eq!(ask(&first_vm, "own()"), OWN);
++
++        // Opened, reloaded (a new VM each time) and on a server of its own.
++        for (turn, server) in ["b", "c", "b"].into_iter().enumerate() {
++            let (second, second_runtime, second_owner) = window(&names, code);
++            let (third, third_runtime, third_owner) = window(&names, code);
++            assert!(
++                functions(&second) < functions(&first_vm),
++                "functions are read again"
++            );
++            for vm in [&second, &third] {
++                assert_eq!(ask(vm, "last()"), "null");
++                assert_eq!(ask(vm, "request('x')"), "none/x Bearer none 1");
++                assert_eq!(ask(vm, "own()"), OWN);
++            }
++            ask(
++                &second,
++                &format!("signIn('https://{server}.test', 'secret-{server}')"),
++            );
++            let wanted = format!("https://{server}.test/y Bearer secret-{server} 2");
++            assert_eq!(ask(&second, "request('y')"), wanted);
++            assert_eq!(ask(&third, "request('y')"), "none/y Bearer none 2");
++            // The first call of `fails` is a window's, which then goes.
++            assert_eq!(ask(&second, "fails()"), "true");
++            drop((second, second_runtime, second_owner));
++            assert_eq!(ask(&third, "fails()"), "true");
++            assert_eq!(ask(&third, "last()"), r#"{"path":"y","by":"Bearer none"}"#);
++            drop((third, third_runtime, third_owner));
++            assert_eq!(ask(&first_vm, "fails()"), "true");
++            assert_eq!(
++                ask(&first_vm, "last()"),
++                r#"{"path":"x","by":"Bearer secret-a"}"#
++            );
++            let wanted = format!("https://a.test/x Bearer secret-a {}", turn + 2);
++            assert_eq!(ask(&first_vm, "request('x')"), wanted);
++        }
++    }
++
++    #[test]
++    fn a_window_that_outlives_the_first_keeps_its_functions() {
++        let code = compiled();
++        let names = Names::default();
++        let first = AsyncRuntime::new().unwrap();
++        let first_vm = vm(&first);
++        first_vm.with(|cx| names.own(&first, &cx));
++        load(&first_vm, code);
++        let (second, second_runtime, second_owner) = window(&names, code);
++        drop(first_vm);
++        drop(first);
++        ask(&second, "signIn('https://b.test', 'secret-b')");
++        assert_eq!(
++            ask(&second, "request('x')"),
++            "https://b.test/x Bearer secret-b 1"
++        );
++        assert_eq!(ask(&second, "own()"), OWN);
++        drop((second, second_runtime, second_owner));
++        assert!(names.owner().is_none());
++    }
+ }
+diff --git a/crates/quickjs-jit-sys/Cargo.toml b/crates/quickjs-jit-sys/Cargo.toml
+index d02ed39..db14740 100644
+--- a/crates/quickjs-jit-sys/Cargo.toml
++++ b/crates/quickjs-jit-sys/Cargo.toml
+@@ -24,6 +24,7 @@ include = [
+     "patches/README.md",
+     "read-bodies-on-call.patch",
+     "share-atoms.patch",
++    "share-functions.patch",
+     "read-functions-on-use.patch",
+     "quickjs.bind.h",
+     "quickjs/api-test.c",
+diff --git a/crates/quickjs-jit-sys/build.rs b/crates/quickjs-jit-sys/build.rs
+index a1aab02..7ca6db0 100644
+--- a/crates/quickjs-jit-sys/build.rs
++++ b/crates/quickjs-jit-sys/build.rs
+@@ -568,6 +568,10 @@ fn main() {
+     let share = fs::read_to_string("share-atoms.patch").expect("the patch is readable");
+     quickjs_patch::apply_unified_patch(out_dir, &share.replace("\r\n", "\n"))
+         .expect("share-atoms.patch must apply after read-bodies-on-call.patch");
++    println!("cargo:rerun-if-changed=share-functions.patch");
++    let share = fs::read_to_string("share-functions.patch").expect("the patch is readable");
++    quickjs_patch::apply_unified_patch(out_dir, &share.replace("\r\n", "\n"))
++        .expect("share-functions.patch must apply after share-atoms.patch");
+     fs::copy("quickjs.bind.h", out_dir.join("quickjs.bind.h")).expect("Unable to copy source");
+ 
+     if target_os == "wasi" && !matches!(env::var("RQUICKJS_SYS_NO_WASI_SDK").as_deref(), Ok("1")) {
+diff --git a/crates/quickjs-jit-sys/share-functions.patch b/crates/quickjs-jit-sys/share-functions.patch
+new file mode 100644
+index 0000000..34fa456
+--- /dev/null
++++ b/crates/quickjs-jit-sys/share-functions.patch
+@@ -0,0 +1,961 @@
++diff --git a/quickjs.c b/quickjs.c
++index ff945a2..4fe0cab 100644
++--- a/quickjs.c
+++++ b/quickjs.c
++@@ -354,6 +354,15 @@ struct JSRuntime {
++        of the same thread that outlives it (JS_SetNextRuntimeNames). Atoms and
++        that table are allocated from the owner. */
++     struct JSRuntime *names;
+++    /* Functions of bytecode that stays (JS_READ_OBJ_STAYS), shared between
+++       the runtimes of one table of atoms: see js_share_functions. */
+++    struct list_head unread_list; /* of the owner: list of JSUnreadCode.link */
+++    struct JSFunctionBytecode **shared_functions; /* of the owner: hash table, while others use it */
+++    uint32_t shared_function_size, shared_function_count;
+++    int sharer_count; /* of the owner: runtimes with its atoms */
+++    JSContext *code_ctx; /* that read such bytecode first: the realm of shared functions */
+++    struct JSLateConst *late_consts; /* hash table */
+++    uint32_t late_const_size, late_const_count;
++     int atom_hash_size; /* power of two */
++     int atom_count;
++     int atom_size;
++@@ -963,9 +972,13 @@ typedef enum JSFunctionKindEnum {
++ } JSFunctionKindEnum;
++ 
++ /* Bytecode whose functions are read one by one. In a constant pool,
++-   JS_TAG_UNINITIALIZED with an offset into 'buf' stands for one not read. */
+++   JS_TAG_UNINITIALIZED with an offset into 'buf' stands for one not read, or
+++   for a constant that each runtime has for itself (js_late_const). Belongs to
+++   the owner of the atoms, which has one for each 'buf'. */
++ typedef struct JSUnreadCode {
+++    struct list_head link; /* rt->unread_list */
++     int ref_count;
+++    uint32_t objects_at; /* offset of what follows the atoms */
++     uint32_t first_atom;
++     uint32_t idx_to_atom_count;
++     JSAtom *idx_to_atom;
++@@ -988,7 +1001,9 @@ typedef struct JSFunctionBytecode {
++     uint8_t backtrace_barrier : 1; /* stop backtrace on this function */
++     uint8_t has_debug_info : 1; /* at body_at */
++     uint8_t body_apart : 1; /* what js_read_body read is a block of its own */
++-    /* XXX: 3 bits available */
+++    uint8_t is_late : 1; /* made by js_read_unread_function from unread and body_at */
+++    uint8_t is_shared : 1; /* belongs to the owner of the atoms; realm is NULL */
+++    /* XXX: 1 bit available */
++     uint8_t *byte_code_buf; /* (self pointer) */
++     int byte_code_len;
++     JSAtom func_name;
++@@ -1008,10 +1023,10 @@ typedef struct JSFunctionBytecode {
++     int col_num;
++     int source_len;
++     int pc2line_len;
++-    int body_at; /* offset in unread->buf while byte_code_buf is NULL */
+++    int body_at; /* if is_late: offset in unread->buf */
++     uint8_t *pc2line_buf;
++     char *source;
++-    JSUnreadCode *unread; /* of the functions in cpool not read yet */
+++    JSUnreadCode *unread; /* of itself if is_late, and of what is not read in cpool */
++ #ifdef CONFIG_JIT_ABI
++     uint64_t jit_function_id;
++     uint64_t jit_generation;
++@@ -1025,24 +1040,43 @@ typedef struct JSFunctionBytecode {
++ } JSFunctionBytecode;
++ 
++ static void js_free_unread(JSRuntime *rt, JSUnreadCode *u);
++-static int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx);
++-static int js_read_unread_body(JSFunctionBytecode *b);
+++static int js_read_unread_function(JSContext *ctx, JSFunctionBytecode *b, uint32_t idx);
+++static int js_read_unread_body(JSContext *ctx, JSFunctionBytecode *b);
+++static JSValue js_dup(JSValueConst v);
+++static JSValue js_late_const(JSContext *ctx, JSFunctionBytecode *b, uint32_t idx);
+++static void js_forget_function(JSRuntime *rt, JSFunctionBytecode *b);
+++static void js_free_late_consts(JSRuntime *rt);
++ 
++-/* Before cpool[idx] is used as a value. */
++-static inline int js_read_function(JSFunctionBytecode *b, uint32_t idx)
+++/* The realm of b in the runtime rt that calls it. */
+++static inline JSContext *js_function_realm(JSRuntime *rt, JSFunctionBytecode *b)
+++{
+++    return likely(b->realm) ? b->realm : rt->code_ctx;
+++}
+++
+++/* Before cpool[idx] is used as a function. */
+++static inline int js_read_function(JSContext *ctx, JSFunctionBytecode *b, uint32_t idx)
++ {
++     if (likely(JS_VALUE_GET_TAG(b->cpool[idx]) != JS_TAG_UNINITIALIZED))
++         return 0;
++-    return js_read_unread_function(b, idx);
+++    return js_read_unread_function(ctx, b, idx);
+++}
+++
+++/* The constant cpool[idx], with a reference. */
+++static inline JSValue js_get_const(JSContext *ctx, JSFunctionBytecode *b, uint32_t idx)
+++{
+++    JSValue val = b->cpool[idx];
+++    if (unlikely(JS_VALUE_GET_TAG(val) == JS_TAG_UNINITIALIZED))
+++        return js_late_const(ctx, b, idx);
+++    return js_dup(val);
++ }
++ 
++ /* Before the first use of the variables, constants, code or debug information
++    of b: until then a function read by js_read_unread_function has none. */
++-static inline int js_read_body(JSFunctionBytecode *b)
+++static inline int js_read_body(JSContext *ctx, JSFunctionBytecode *b)
++ {
++     if (likely(b->byte_code_buf))
++         return 0;
++-    return js_read_unread_body(b);
+++    return js_read_unread_body(ctx, b);
++ }
++ 
++ typedef struct JSBoundFunction {
++@@ -2539,9 +2573,12 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
++     init_list_head(&rt->job_list);
++ 
++     rt->names = rt;
+++    init_list_head(&rt->unread_list);
++ #ifdef JS_SHARED_NAMES
++-    if (names)
+++    if (names) {
++         rt->names = names;
+++        names->sharer_count++;
+++    }
++ #endif
++     if (JS_NAMES(rt) == rt && JS_InitAtoms(rt))
++         goto fail;
++@@ -3376,7 +3413,7 @@ int JS_JitSnapshotFunction(JSContext *ctx, JSValueConst function,
++         return JS_JIT_SNAPSHOT_GENERATOR;
++     if (b->func_kind & JS_FUNC_ASYNC)
++         return JS_JIT_SNAPSHOT_ASYNC;
++-    if (js_read_body(b) < 0) {
+++    if (js_read_body(ctx, b) < 0) {
++         JS_FreeValue(ctx, JS_GetException(ctx));
++         return JS_JIT_SNAPSHOT_INVALID_BYTECODE;
++     }
++@@ -3980,6 +4017,12 @@ void JS_FreeRuntime(JSRuntime *rt)
++     JS_SetJitBackend(rt, NULL, NULL);
++ #endif
++     rt->in_free = true;
+++    js_free_late_consts(rt);
+++    if (rt->code_ctx) {
+++        JSContext *ctx = rt->code_ctx;
+++        rt->code_ctx = NULL;
+++        JS_FreeContext(ctx);
+++    }
++     JS_FreeValueRT(rt, rt->current_exception);
++ #ifdef CONFIG_JIT_ABI
++     JS_FreeValueRT(rt, rt->jit_uncatchable_exception);
++@@ -4123,6 +4166,11 @@ void JS_FreeRuntime(JSRuntime *rt)
++     if (JS_NAMES(rt) == rt) {
++         js_free_rt(rt, rt->atom_array);
++         js_free_rt(rt, rt->atom_hash);
+++    } else if (--JS_NAMES(rt)->sharer_count == 0) {
+++        JSRuntime *owner = JS_NAMES(rt);
+++        js_free_rt(owner, owner->shared_functions);
+++        owner->shared_functions = NULL;
+++        owner->shared_function_size = owner->shared_function_count = 0;
++     }
++     js_free_rt(rt, rt->shape_hash);
++ #ifdef ENABLE_DUMPS // JS_DUMP_LEAKS
++@@ -8588,6 +8636,10 @@ static void js_free_value_rt(JSRuntime *rt, JSValue v)
++     }
++ #endif
++ 
+++    if (tag == JS_TAG_FUNCTION_BYTECODE &&
+++        ((JSFunctionBytecode *)JS_VALUE_GET_PTR(v))->is_shared)
+++        rt = JS_NAMES(rt);
+++
++     switch(tag) {
++     case JS_TAG_STRING:
++         js_free_string0(rt, JS_VALUE_GET_STRING(v));
++@@ -8668,8 +8720,14 @@ void JS_MarkValue(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
++ {
++     if (JS_VALUE_HAS_REF_COUNT(val)) {
++         switch(JS_VALUE_GET_TAG(val)) {
++-        case JS_TAG_OBJECT:
++         case JS_TAG_FUNCTION_BYTECODE:
+++            /* Only the owner collects a shared function, and to it the
+++               references of others come from outside. */
+++            if (((JSFunctionBytecode *)JS_VALUE_GET_PTR(val))->is_shared &&
+++                JS_NAMES(rt) != rt)
+++                break;
+++            /* fall through */
+++        case JS_TAG_OBJECT:
++             mark_func(rt, JS_VALUE_GET_PTR(val));
++             break;
++         default:
++@@ -18054,7 +18112,7 @@ static JSValue js_function_proto_fileName(JSContext *ctx,
++ {
++     JSFunctionBytecode *b = JS_GetFunctionBytecode(this_val);
++     if (b) {
++-        if (js_read_body(b) < 0)
+++        if (js_read_body(ctx, b) < 0)
++             return JS_EXCEPTION;
++         return JS_AtomToString(ctx, b->filename);
++     }
++@@ -18068,7 +18126,7 @@ static JSValue js_function_proto_int32(JSContext *ctx,
++     JSFunctionBytecode *b = JS_GetFunctionBytecode(this_val);
++     if (b) {
++         int *field = (int *) ((char *)b + magic);
++-        if (js_read_body(b) < 0)
+++        if (js_read_body(ctx, b) < 0)
++             return JS_EXCEPTION;
++         return js_int32(*field);
++     }
++@@ -20042,9 +20100,11 @@ JSJitHelperStatus JS_JitHelperResolveConst(JSJitExecFrame *frame,
++         return qjsjit_reject_helper(frame, "occupied JIT constant output");
++     if (qjsjit_stress_gc(frame) < 0)
++         return JS_JIT_HELPER_EXCEPTION;
++-    if (js_read_function(b, index) < 0)
+++    *out = js_get_const(frame->ctx, b, index);
+++    if (JS_IsException(*out)) {
+++        *out = JS_UNDEFINED;
++         return JS_JIT_HELPER_EXCEPTION;
++-    *out = js_dup(b->cpool[index]);
+++    }
++     return qjsjit_finish_output(frame, out);
++ }
++ 
++@@ -20599,7 +20659,7 @@ JSJitHelperStatus JS_JitHelperFClosure(JSJitExecFrame *frame,
++         return JS_JIT_HELPER_EXCEPTION;
++     qjsjit_count_helper(frame, JS_JIT_HELPER_FCLOSURE);
++     if (index < (uint32_t)b->cpool_count &&
++-        js_read_function(b, index) < 0)
+++        js_read_function(frame->ctx, b, index) < 0)
++         return JS_JIT_HELPER_EXCEPTION;
++     if (!qjsjit_resolve_slot(frame, b, output, &out) ||
++         index >= (uint32_t)b->cpool_count ||
++@@ -22041,7 +22101,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++         sf = &resume->sf;
++         p = JS_VALUE_GET_OBJ(sf->cur_func);
++         b = p->u.func.function_bytecode;
++-        ctx = b->realm;
+++        ctx = js_function_realm(rt, b);
++         var_refs = p->u.func.var_refs;
++         local_buf = resume->values;
++         arg_buf = sf->arg_buf;
++@@ -22072,7 +22132,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++             sf = &s->frame;
++             p = JS_VALUE_GET_OBJ(sf->cur_func);
++             b = p->u.func.function_bytecode;
++-            ctx = b->realm;
+++            ctx = js_function_realm(rt, b);
++             var_refs = p->u.func.var_refs;
++             local_buf = arg_buf = sf->arg_buf;
++             var_buf = sf->var_buf;
++@@ -22108,7 +22168,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++                          argv, flags);
++     }
++     b = p->u.func.function_bytecode;
++-    if (unlikely(js_read_body(b) < 0))
+++    if (unlikely(js_read_body(caller_ctx, b) < 0))
++         return JS_EXCEPTION;
++ 
++     if (unlikely(argc < b->arg_count || (flags & JS_CALL_FLAG_COPY_ARGV))) {
++@@ -22167,7 +22227,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++     sf->cur_pc = NULL;
++     sf->prev_frame = rt->current_stack_frame;
++     rt->current_stack_frame = sf;
++-    ctx = b->realm; /* set the current realm */
+++    ctx = js_function_realm(rt, b); /* set the current realm */
++ 
++ #ifdef ENABLE_DUMPS // JS_DUMP_BYTECODE_STEP
++     if (check_dump_flag(ctx->rt, JS_DUMP_BYTECODE_STEP))
++@@ -22586,9 +22646,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++             pc += 4;
++             BREAK;
++         CASE(OP_push_const):
++-            if (unlikely(js_read_function(b, get_u32(pc)) < 0))
+++            *sp++ = js_get_const(ctx, b, get_u32(pc));
+++            if (unlikely(JS_IsException(sp[-1])))
++                 goto exception;
++-            *sp++ = js_dup(b->cpool[get_u32(pc)]);
++             pc += 4;
++             BREAK;
++         CASE(OP_push_minus1):
++@@ -22611,12 +22671,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++             pc += 2;
++             BREAK;
++         CASE(OP_push_const8):
++-            if (unlikely(js_read_function(b, *pc) < 0))
+++            *sp++ = js_get_const(ctx, b, *pc++);
+++            if (unlikely(JS_IsException(sp[-1])))
++                 goto exception;
++-            *sp++ = js_dup(b->cpool[*pc++]);
++             BREAK;
++         CASE(OP_fclosure8):
++-            if (unlikely(js_read_function(b, *pc) < 0))
+++            if (unlikely(js_read_function(ctx, b, *pc) < 0))
++                 goto exception;
++             *sp++ = js_closure(ctx, js_dup(b->cpool[*pc++]), var_refs, sf);
++             if (unlikely(JS_IsException(sp[-1])))
++@@ -22925,7 +22985,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++         CASE(OP_fclosure):
++             {
++                 JSValue bfunc;
++-                if (unlikely(js_read_function(b, get_u32(pc)) < 0))
+++                if (unlikely(js_read_function(ctx, b, get_u32(pc)) < 0))
++                     goto exception;
++                 bfunc = js_dup(b->cpool[get_u32(pc)]);
++                 pc += 4;
++@@ -25754,7 +25814,7 @@ static JSContext *JS_GetFunctionRealm(JSContext *ctx, JSValueConst func_obj)
++         {
++             JSFunctionBytecode *b;
++             b = p->u.func.function_bytecode;
++-            realm = b->realm;
+++            realm = js_function_realm(ctx->rt, b);
++         }
++         break;
++     case JS_CLASS_PROXY:
++@@ -25908,7 +25968,7 @@ static __exception int async_func_init(JSContext *ctx, JSAsyncFunctionState *s,
++     sf = &s->frame;
++     p = JS_VALUE_GET_OBJ(func_obj);
++     b = p->u.func.function_bytecode;
++-    if (js_read_body(b) < 0)
+++    if (js_read_body(ctx, b) < 0)
++         return -1;
++     sf->is_strict_mode = b->is_strict_mode;
++     sf->is_constructor = false;
++@@ -41930,6 +41990,8 @@ static void js_free_unread(JSRuntime *rt, JSUnreadCode *u)
++ 
++     if (!u || --u->ref_count > 0)
++         return;
+++    rt = JS_NAMES(rt);
+++    list_del(&u->link);
++     for(i = 0; i < u->idx_to_atom_count; i++)
++         JS_FreeAtomRT(rt, u->idx_to_atom[i]);
++     js_free_rt(rt, u->idx_to_atom);
++@@ -41981,6 +42043,8 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
++     b->jit_generation = 0;
++ #endif
++ 
+++    if (b->is_shared)
+++        js_forget_function(rt, b);
++     free_function_body(rt, b);
++     for(i = 0; i < b->closure_var_count; i++) {
++         JSClosureVar *cv = &b->closure_var[i];
++@@ -43596,7 +43660,7 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
++     uint32_t flags;
++     int idx, i;
++ 
++-    if (js_read_body(b) < 0)
+++    if (js_read_body(s->ctx, b) < 0)
++         goto fail;
++     bc_put_u8(s, BC_TAG_FUNCTION_BYTECODE);
++     flags = idx = 0;
++@@ -43662,9 +43726,13 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
++     // write constant pool before code so code can be disassembled
++     // on the fly at read time
++     for(i = 0; i < b->cpool_count; i++) {
++-        if (js_read_function(b, i) < 0)
+++        JSValue val = js_get_const(s->ctx, b, i);
+++        int ret;
+++        if (JS_IsException(val))
++             goto fail;
++-        if (JS_WriteObjectRec(s, b->cpool[i]))
+++        ret = JS_WriteObjectRec(s, val);
+++        JS_FreeValue(s->ctx, val);
+++        if (ret)
++             goto fail;
++     }
++ 
++@@ -44164,6 +44232,7 @@ typedef struct BCReaderState {
++     bool allow_reference;
++     JSUnreadCode *unread; /* owns idx_to_atom when set */
++     bool leave_body; /* of the function that comes next */
+++    bool share; /* strings become atoms, which every runtime may free */
++     bool leave_atoms; /* in idx_to_atom, JS_ATOM_TAG_INT and an offset stand for one not read */
++     /* object references */
++     JSObject **objects;
++@@ -44615,6 +44684,18 @@ static int bc_skip_object(BCReaderState *s)
++     case BC_TAG_STRING:
++         s->ptr++;
++         return bc_skip_string(s);
+++    case BC_TAG_BIG_INT:
+++        s->ptr++;
+++        return bc_get_leb128(s, &len) || bc_skip(s, len) ? -1 : 0;
+++    case BC_TAG_TEMPLATE_OBJECT:
+++        s->ptr++;
+++        if (bc_get_leb128(s, &len))
+++            return -1;
+++        for(i = 0; i <= len; i++) { /* the texts, then 'raw' */
+++            if (bc_skip_object(s))
+++                return -1;
+++        }
+++        return 0;
++     case BC_TAG_FUNCTION_BYTECODE:
++         break;
++     default:
++@@ -44699,6 +44780,60 @@ static int bc_read_vardefs(BCReaderState *s, JSFunctionBytecode *b, int local_co
++     return 0;
++ }
++ 
+++/* Whether the next constant stays unread: a function, or a value that not
+++   every runtime may free (js_late_const). A string of digits is one, since it
+++   may not become an atom (JS_NewAtomStr). */
+++static bool bc_is_late(BCReaderState *s)
+++{
+++    const uint8_t *p = s->ptr + 1;
+++    uint32_t len;
+++    int n;
+++
+++    switch(*s->ptr) {
+++    case BC_TAG_FUNCTION_BYTECODE:
+++    case BC_TAG_BIG_INT:
+++    case BC_TAG_TEMPLATE_OBJECT:
+++        return true;
+++    case BC_TAG_STRING:
+++        n = get_leb128(&len, p, s->buf_end);
+++        if (n < 0 || s->buf_end - p <= n)
+++            return false;
+++        p += n;
+++        /* the lowest bit tells wide characters; as many digits as is_num_string takes */
+++        return len > 1 && !(len & 1) && (len >> 1) <= 10 && is_digit(*p);
+++    default:
+++        return false;
+++    }
+++}
+++
+++/* Makes a string constant an atom, which is allocated from the owner and
+++   freed there. Returns -1 when out of memory; the value stays then. */
+++static int js_string_to_atom(JSRuntime *rt, JSValue *pval)
+++{
+++    JSString *p;
+++    JSAtom atom;
+++
+++    if (JS_VALUE_GET_TAG(*pval) != JS_TAG_STRING)
+++        return 0;
+++    p = JS_VALUE_GET_STRING(*pval);
+++    if (p->atom_type == JS_ATOM_TYPE_STRING)
+++        return 0;
+++    JS_REF_COUNT(p)++; /* freed by __JS_NewAtom */
+++    atom = __JS_NewAtom(rt, p, JS_ATOM_TYPE_STRING);
+++    if (atom == JS_ATOM_NULL)
+++        return -1;
+++    if (JS_NAMES(rt)->atom_array[atom] == p) {
+++        /* p is the atom: *pval's reference and the one of 'atom' */
+++        JS_REF_COUNT(p)--;
+++        return 0;
+++    }
+++    if (__JS_AtomIsConst(atom))
+++        JS_REF_COUNT(JS_NAMES(rt)->atom_array[atom])++; /* the value's own */
+++    js_free_string(rt, p);
+++    *pval = JS_MKPTR(JS_TAG_STRING, JS_NAMES(rt)->atom_array[atom]);
+++    return 0;
+++}
+++
++ /* The constants, the code and the debug information. */
++ static int bc_read_code(BCReaderState *s, JSFunctionBytecode *b, uint8_t *bc_buf)
++ {
++@@ -44709,7 +44844,7 @@ static int bc_read_code(BCReaderState *s, JSFunctionBytecode *b, uint8_t *bc_buf
++         for(i = 0; i < b->cpool_count; i++) {
++             JSValue val;
++             if (s->unread && s->ptr < s->buf_end &&
++-                *s->ptr == BC_TAG_FUNCTION_BYTECODE &&
+++                bc_is_late(s) &&
++                 s->ptr - s->buf_start <= INT32_MAX) {
++                 val = JS_MKVAL(JS_TAG_UNINITIALIZED, s->ptr - s->buf_start);
++                 if (bc_skip_object(s))
++@@ -44725,6 +44860,10 @@ static int bc_read_code(BCReaderState *s, JSFunctionBytecode *b, uint8_t *bc_buf
++             if (JS_IsException(val))
++                 return -1;
++             b->cpool[i] = val;
+++            if (s->share && js_string_to_atom(s->ctx->rt, &b->cpool[i])) {
+++                JS_ThrowOutOfMemory(s->ctx);
+++                return -1;
+++            }
++         }
++         bc_read_trace(s, "}\n");
++     }
++@@ -44795,6 +44934,7 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++     //bc.gc_header.mark = 0;
++     s->leave_body = false;
++ 
+++    body_at = s->ptr - 1 - s->buf_start; /* the tag */
++     if (bc_get_u16(s, &v16))
++         goto fail;
++     idx = 0;
++@@ -44826,7 +44966,6 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++         goto fail;
++     if (bc_get_leb128_u16(s, &bc.closure_var_count))
++         goto fail;
++-    body_at = s->ptr - s->buf_start;
++     if (bc_get_leb128_int(s, &bc.cpool_count))
++         goto fail;
++     if (bc_get_leb128_int(s, &bc.byte_code_len))
++@@ -44922,6 +45061,7 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++         bc_read_trace(s, "}\n");
++     }
++     if (leave_body) {
+++        b->is_late = true;
++         b->body_at = body_at;
++         b->unread = s->unread;
++         b->unread->ref_count++;
++@@ -45557,10 +45697,13 @@ static int JS_ReadObjectAtoms(BCReaderState *s)
++     bc_read_trace(s, "%u atom indexes {\n", s->idx_to_atom_count);
++ 
++     if (s->idx_to_atom_count != 0) {
++-        s->idx_to_atom = js_mallocz(s->ctx, s->idx_to_atom_count *
++-                                    sizeof(s->idx_to_atom[0]));
++-        if (!s->idx_to_atom)
+++        s->idx_to_atom = js_mallocz_rt(s->leave_atoms ? JS_NAMES(s->ctx->rt) : s->ctx->rt,
+++                                       s->idx_to_atom_count *
+++                                       sizeof(s->idx_to_atom[0]));
+++        if (!s->idx_to_atom) {
+++            JS_ThrowOutOfMemory(s->ctx);
++             return s->error_state = -1;
+++        }
++     }
++     for(i = 0; i < s->idx_to_atom_count; i++) {
++         if (s->leave_atoms && s->ptr < s->buf_end && !(*s->ptr & 0x80) &&
++@@ -45593,7 +45736,7 @@ static void bc_reader_free(BCReaderState *s)
++         for(i = 0; i < s->idx_to_atom_count; i++) {
++             JS_FreeAtom(s->ctx, s->idx_to_atom[i]);
++         }
++-        js_free(s->ctx, s->idx_to_atom);
+++        js_free_rt(s->leave_atoms ? JS_NAMES(s->ctx->rt) : s->ctx->rt, s->idx_to_atom);
++     }
++     js_free(s->ctx, s->objects);
++ }
++@@ -45603,9 +45746,13 @@ static int bc_leave_unread(BCReaderState *s)
++ {
++     JSUnreadCode *u;
++ 
++-    u = js_mallocz(s->ctx, sizeof(*u));
++-    if (!u)
+++    u = js_mallocz_rt(JS_NAMES(s->ctx->rt), sizeof(*u));
+++    if (!u) {
+++        JS_ThrowOutOfMemory(s->ctx);
++         return -1;
+++    }
+++    list_add(&u->link, &JS_NAMES(s->ctx->rt)->unread_list);
+++    u->objects_at = s->ptr - s->buf_start;
++     u->ref_count = 1;
++     u->first_atom = s->first_atom;
++     u->idx_to_atom_count = s->idx_to_atom_count;
++@@ -45631,51 +45778,252 @@ static void bc_read_on(BCReaderState *s, JSContext *ctx, JSUnreadCode *u, int at
++     s->unread = u;
++ }
++ 
+++/* Functions of bytecode that stays are the same in every runtime that reads
+++   it. Those of the runtimes with one table of atoms belong to its owner:
+++   'shared_functions' finds one by its place in the bytecode. Such a function
+++   has no realm (js_function_realm) and only constants every runtime may free:
+++   numbers, atoms and other shared functions. */
+++
+++static uint32_t js_place_hash(JSUnreadCode *u, uint32_t at)
+++{
+++    return (uint32_t)((((uintptr_t)u >> 4) * 31 + at) * 0x9E3779B97F4A7C15ull >> 32);
+++}
+++
+++static JSFunctionBytecode **js_find_function(JSRuntime *owner, JSUnreadCode *u, int at)
+++{
+++    uint32_t mask = owner->shared_function_size - 1, i = js_place_hash(u, at) & mask;
+++    JSFunctionBytecode *b;
+++
+++    while ((b = owner->shared_functions[i]) && (b->body_at != at || b->unread != u))
+++        i = (i + 1) & mask;
+++    return &owner->shared_functions[i];
+++}
+++
+++/* Room for one more; -1 when out of memory. */
+++static int js_grow_functions(JSRuntime *owner, uint32_t count)
+++{
+++    JSFunctionBytecode **tab, **old = owner->shared_functions;
+++    uint32_t size = max_uint32(owner->shared_function_size, 1024), old_size = owner->shared_function_size, i;
+++
+++    while (count > size / 4 * 3)
+++        size *= 2;
+++    if (size == old_size)
+++        return 0;
+++    tab = js_mallocz_rt(owner, size * sizeof(*tab));
+++    if (!tab)
+++        return -1;
+++    owner->shared_functions = tab;
+++    owner->shared_function_size = size;
+++    for(i = 0; i < old_size; i++) {
+++        if (old[i])
+++            *js_find_function(owner, old[i]->unread, old[i]->body_at) = old[i];
+++    }
+++    js_free_rt(owner, old);
+++    return 0;
+++}
+++
+++static void js_forget_function(JSRuntime *owner, JSFunctionBytecode *b)
+++{
+++    JSFunctionBytecode **p, *next;
+++    uint32_t mask = owner->shared_function_size - 1, i, j, home;
+++
+++    if (!owner->shared_functions)
+++        return;
+++    p = js_find_function(owner, b->unread, b->body_at);
+++    if (*p != b)
+++        return;
+++    owner->shared_function_count--;
+++    /* move up those that went past this place */
+++    i = j = p - owner->shared_functions;
+++    for(;;) {
+++        j = (j + 1) & mask;
+++        next = owner->shared_functions[j];
+++        if (!next)
+++            break;
+++        home = js_place_hash(next->unread, next->body_at) & mask;
+++        if (((j - home) & mask) >= ((j - i) & mask)) {
+++            owner->shared_functions[i] = next;
+++            i = j;
+++        }
+++    }
+++    owner->shared_functions[i] = NULL;
+++}
+++
+++/* Makes the functions the owner has read shared, for the first other runtime.
+++   Until then they cost it nothing. */
+++static void js_share_functions(JSRuntime *owner)
+++{
+++#ifndef CONFIG_JIT_ABI /* which counts and compiles functions for each runtime */
+++    struct list_head *el;
+++    uint32_t count = 0;
+++    int i;
+++
+++    list_for_each(el, &owner->gc_obj_list) {
+++        JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+++        JSFunctionBytecode *b = (JSFunctionBytecode *)gp;
+++        if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_FUNCTION_BYTECODE || !b->is_late ||
+++            (b->realm && b->realm != owner->code_ctx))
+++            continue;
+++        count++;
+++        for(i = 0; i < b->cpool_count; i++) {
+++            if (js_string_to_atom(owner, &b->cpool[i]))
+++                return; /* out of memory: they stay as they are */
+++        }
+++    }
+++    if (js_grow_functions(owner, count))
+++        return;
+++    list_for_each(el, &owner->gc_obj_list) {
+++        JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+++        JSFunctionBytecode *b = (JSFunctionBytecode *)gp, **place;
+++        if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_FUNCTION_BYTECODE || !b->is_late ||
+++            (b->realm && b->realm != owner->code_ctx))
+++            continue;
+++        if (b->realm) {
+++            JS_FreeContext(b->realm); /* code_ctx has a reference */
+++            b->realm = NULL;
+++        }
+++        b->is_shared = true;
+++        /* two parents that were read apart may each have one */
+++        place = js_find_function(owner, b->unread, b->body_at);
+++        if (!*place) {
+++            *place = b;
+++            owner->shared_function_count++;
+++        }
+++    }
+++#endif
+++}
+++
+++/* The owner's context reads for ctx, on the stack of ctx. An error it raises
+++   meanwhile is not the owner's: none of its code may run for one. */
+++typedef struct JSReadFor {
+++    JSContext *ctx, *owner_ctx;
+++    uintptr_t stack_limit;
+++    JSValue prepare_stack;
+++} JSReadFor;
+++
+++static void js_read_for(JSReadFor *r, JSContext *ctx, JSContext *owner_ctx)
+++{
+++    r->ctx = ctx;
+++    r->owner_ctx = owner_ctx;
+++    if (ctx == owner_ctx)
+++        return;
+++    r->stack_limit = owner_ctx->rt->stack_limit;
+++    r->prepare_stack = owner_ctx->error_prepare_stack;
+++    owner_ctx->rt->stack_limit = ctx->rt->stack_limit;
+++    owner_ctx->error_prepare_stack = JS_UNDEFINED;
+++}
+++
+++/* Hands an error on to ctx when the read failed. */
+++static void js_read_for_end(JSReadFor *r, bool failed)
+++{
+++    JSContext *owner_ctx = r->owner_ctx;
+++    JSValue error;
+++    bool overflow;
+++
+++    if (r->ctx == owner_ctx)
+++        return;
+++    owner_ctx->rt->stack_limit = r->stack_limit;
+++    owner_ctx->error_prepare_stack = r->prepare_stack;
+++    if (!failed)
+++        return;
+++    error = JS_GetException(owner_ctx);
+++    overflow = JS_VALUE_GET_TAG(error) == JS_TAG_OBJECT &&
+++        JS_VALUE_GET_OBJ(error)->shape->proto ==
+++        JS_VALUE_GET_OBJ(owner_ctx->native_error_proto[JS_RANGE_ERROR]);
+++    JS_FreeValue(owner_ctx, error);
+++    if (overflow)
+++        JS_ThrowStackOverflow(r->ctx);
+++    else
+++        JS_ThrowOutOfMemory(r->ctx);
+++}
+++
++ /* Reads the function at cpool[idx], which is still unread, as far as a
++    closure of it needs. Most functions of an app are never called. */
++-static no_inline int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx)
+++static no_inline int js_read_unread_function(JSContext *ctx, JSFunctionBytecode *b, uint32_t idx)
++ {
++     BCReaderState ss, *s = &ss;
+++    JSRuntime *owner = JS_NAMES(ctx->rt);
+++    JSContext *read_ctx;
+++    JSFunctionBytecode *f;
+++    JSReadFor r;
++     JSValue val;
++-
++-    bc_read_on(s, b->realm, b->unread, JS_VALUE_GET_INT(b->cpool[idx]));
+++    int at = JS_VALUE_GET_INT(b->cpool[idx]);
+++    bool share;
+++
+++    ctx = b->is_shared ? ctx->rt->code_ctx : b->realm;
+++    share = owner->shared_functions && owner->code_ctx && ctx == ctx->rt->code_ctx;
+++    if (share) {
+++        f = *js_find_function(owner, b->unread, at);
+++        if (f) {
+++            JS_REF_COUNT(f)++;
+++            b->cpool[idx] = JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, f);
+++            return 0;
+++        }
+++        if (js_check_stack_overflow(ctx->rt, 0)) {
+++            JS_ThrowStackOverflow(ctx);
+++            return -1;
+++        }
+++    }
+++    read_ctx = share ? owner->code_ctx : ctx;
+++    bc_read_on(s, read_ctx, b->unread, at);
++     s->leave_body = true;
+++    js_read_for(&r, ctx, read_ctx);
++     val = JS_ReadObjectRec(s);
+++    js_read_for_end(&r, JS_IsException(val));
++     if (JS_IsException(val))
++         return -1;
+++    if (share) {
+++        f = JS_VALUE_GET_PTR(val);
+++        if (js_grow_functions(owner, owner->shared_function_count + 1)) {
+++            JS_FreeValueRT(owner, val);
+++            JS_ThrowOutOfMemory(ctx);
+++            return -1;
+++        }
+++        JS_FreeContext(f->realm);
+++        f->realm = NULL;
+++        f->is_shared = true;
+++        *js_find_function(owner, f->unread, f->body_at) = f;
+++        owner->shared_function_count++;
+++    }
++     b->cpool[idx] = val;
++     return 0;
++ }
++ 
++ /* Reads what js_read_unread_function left. */
++-static no_inline int js_read_unread_body(JSFunctionBytecode *b)
+++static no_inline int js_read_unread_body(JSContext *ctx, JSFunctionBytecode *b)
++ {
++-    JSContext *ctx = b->realm;
++     JSUnreadCode *u = b->unread;
++     BCReaderState ss, *s = &ss;
+++    JSContext *read_ctx;
+++    JSReadFor r;
++     int cpool_count, byte_code_len, local_count;
++     size_t vardefs_offset, code_offset;
++     uint8_t *body;
++ 
+++    ctx = js_function_realm(ctx->rt, b);
++     /* At the end of the stack the error raised below would call an unread
++        Error.prepareStackTrace, perhaps this function, from here. */
++     if (js_check_stack_overflow(ctx->rt, 0)) {
++         JS_ThrowStackOverflow(ctx);
++         return -1;
++     }
++-    bc_read_on(s, ctx, u, b->body_at);
++-    if (bc_get_leb128_int(s, &cpool_count) ||
+++    read_ctx = b->is_shared ? JS_NAMES(ctx->rt)->code_ctx : ctx;
+++    bc_read_on(s, read_ctx, u, b->body_at);
+++    s->share = b->is_shared;
+++    js_read_for(&r, ctx, read_ctx);
+++    if (bc_skip(s, 4) || /* tag, flags, strict mode */
+++        bc_skip_leb128(s, 7) || /* name, args, vars, defined args, stack, var refs, closure vars */
+++        bc_get_leb128_int(s, &cpool_count) ||
++         bc_get_leb128_int(s, &byte_code_len) ||
++         bc_get_leb128_int(s, &local_count))
++-        return -1;
+++        goto fail;
++     vardefs_offset = cpool_count * sizeof(*b->cpool);
++     code_offset = vardefs_offset + local_count * sizeof(*b->vardefs);
++-    body = js_mallocz(ctx, code_offset + byte_code_len);
+++    body = js_mallocz(read_ctx, code_offset + byte_code_len);
++     if (!body)
++-        return -1;
+++        goto fail;
++     b->body_apart = true;
++     b->byte_code_len = byte_code_len;
++-    b->unread = NULL; /* bc_read_code sets it for the functions inside */
++     if (cpool_count != 0) {
++         b->cpool = (JSValue *)body;
++         b->cpool_count = cpool_count;
++@@ -45686,14 +46034,121 @@ static no_inline int js_read_unread_body(JSFunctionBytecode *b)
++         bc_skip_closure_vars(s, b->closure_var_count) ||
++         bc_read_code(s, b, body + code_offset)) {
++         if (!b->cpool && !b->vardefs && !b->byte_code_buf)
++-            js_free(ctx, body);
++-        free_function_body(ctx->rt, b);
++-        js_free_unread(ctx->rt, b->unread);
++-        b->unread = u;
++-        return -1;
+++            js_free(read_ctx, body);
+++        free_function_body(read_ctx->rt, b);
+++        goto fail;
++     }
++-    js_free_unread(ctx->rt, u);
+++    js_read_for_end(&r, false);
++     return 0;
+++ fail:
+++    js_read_for_end(&r, true);
+++    return -1;
+++}
+++
+++typedef struct JSLateConst {
+++    JSUnreadCode *unread; /* NULL: free */
+++    int at;
+++    JSValue val;
+++} JSLateConst;
+++
+++/* cpool[idx] of b, which is not read. A template object is one of its realm,
+++   and the last reference to a long BigInt or a string is freed in the heap of
+++   the runtime that drops it, so each runtime has its own. */
+++static no_inline JSValue js_late_const(JSContext *ctx, JSFunctionBytecode *b, uint32_t idx)
+++{
+++    BCReaderState ss, *s = &ss;
+++    JSRuntime *rt = ctx->rt;
+++    JSUnreadCode *u = b->unread;
+++    JSLateConst *c, *tab;
+++    JSValue val;
+++    uint32_t i, j, mask, size;
+++    int at = JS_VALUE_GET_INT(b->cpool[idx]);
+++
+++    if (u->buf[at] == BC_TAG_FUNCTION_BYTECODE) {
+++        if (js_read_unread_function(ctx, b, idx))
+++            return JS_EXCEPTION;
+++        return js_dup(b->cpool[idx]);
+++    }
+++    if (b->realm && b->realm != rt->code_ctx) {
+++        /* of another context, so never shared */
+++        bc_read_on(s, b->realm, u, at);
+++        val = JS_ReadObjectRec(s);
+++        if (JS_IsException(val))
+++            return val;
+++        b->cpool[idx] = val;
+++        return js_dup(val);
+++    }
+++    if (rt->late_const_count >= rt->late_const_size / 4 * 3) {
+++        size = max_uint32(rt->late_const_size * 2, 64);
+++        tab = js_mallocz(ctx, size * sizeof(*tab));
+++        if (!tab)
+++            return JS_EXCEPTION;
+++        for(i = 0; i < rt->late_const_size; i++) {
+++            c = &rt->late_consts[i];
+++            if (!c->unread)
+++                continue;
+++            j = js_place_hash(c->unread, c->at) & (size - 1);
+++            while (tab[j].unread)
+++                j = (j + 1) & (size - 1);
+++            tab[j] = *c;
+++        }
+++        js_free(ctx, rt->late_consts);
+++        rt->late_consts = tab;
+++        rt->late_const_size = size;
+++    }
+++    mask = rt->late_const_size - 1;
+++    for(i = js_place_hash(u, at) & mask;; i = (i + 1) & mask) {
+++        c = &rt->late_consts[i];
+++        if (!c->unread)
+++            break;
+++        if (c->unread == u && c->at == at)
+++            return js_dup(c->val);
+++    }
+++    bc_read_on(s, js_function_realm(rt, b), u, at);
+++    val = JS_ReadObjectRec(s);
+++    if (JS_IsException(val))
+++        return val;
+++    /* reading runs no code, so the place is still free */
+++    c->unread = u;
+++    u->ref_count++;
+++    c->at = at;
+++    c->val = val;
+++    rt->late_const_count++;
+++    return js_dup(val);
+++}
+++
+++static void js_free_late_consts(JSRuntime *rt)
+++{
+++    uint32_t i;
+++
+++    for(i = 0; i < rt->late_const_size; i++) {
+++        JSLateConst *c = &rt->late_consts[i];
+++        if (c->unread) {
+++            JS_FreeValueRT(rt, c->val);
+++            js_free_unread(rt, c->unread);
+++        }
+++    }
+++    js_free_rt(rt, rt->late_consts);
+++    rt->late_consts = NULL;
+++    rt->late_const_size = rt->late_const_count = 0;
+++}
+++
+++/* Code that stays: takes what an earlier read of it, perhaps by another
+++   runtime, already knows of its atoms. */
+++static bool bc_find_unread(BCReaderState *s)
+++{
+++    JSRuntime *owner = JS_NAMES(s->ctx->rt);
+++    struct list_head *el;
+++
+++    list_for_each(el, &owner->unread_list) {
+++        JSUnreadCode *u = list_entry(el, JSUnreadCode, link);
+++        if (u->buf == s->buf_start && u->buf_end == s->buf_end) {
+++            bc_read_on(s, s->ctx, u, u->objects_at);
+++            u->ref_count++;
+++            return true;
+++        }
+++    }
+++    return false;
++ }
++ 
++ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
++@@ -45719,7 +46174,15 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
++         s->first_atom = 1;
++     /* references count every object read before them */
++     s->leave_atoms = (flags & JS_READ_OBJ_STAYS) && s->allow_bytecode && !s->allow_reference;
++-    if (JS_ReadObjectAtoms(s) || (s->leave_atoms && bc_leave_unread(s))) {
+++    if (s->leave_atoms) {
+++        JSRuntime *rt = ctx->rt, *owner = JS_NAMES(rt);
+++        if (!rt->code_ctx)
+++            rt->code_ctx = JS_DupContext(ctx);
+++        if (owner != rt && !owner->shared_functions && owner->code_ctx)
+++            js_share_functions(owner);
+++    }
+++    if (!(s->leave_atoms && bc_find_unread(s)) &&
+++        (JS_ReadObjectAtoms(s) || (s->leave_atoms && bc_leave_unread(s)))) {
++         obj = JS_EXCEPTION;
++     } else {
++         obj = JS_ReadObjectRec(s);
++@@ -47768,7 +48231,7 @@ static JSValue js_function_toString(JSContext *ctx, JSValueConst this_val,
++     p = JS_VALUE_GET_OBJ(this_val);
++     if (js_class_has_bytecode(p->class_id)) {
++         JSFunctionBytecode *b = p->u.func.function_bytecode;
++-        if (js_read_body(b) < 0)
+++        if (js_read_body(ctx, b) < 0)
++             return JS_EXCEPTION;
++         /* `b->source` must be pure ASCII or UTF-8 encoded */
++         if (b->source)
++@@ -70547,7 +71010,7 @@ int JS_JitNativeCallBegin(JSContext *ctx, JSObject *p, JSAtom atom,
++     }
++     b = p->u.func.function_bytecode;
++     /* The chain shares the caller's interrupt counter and global lookup. */
++-    if (!b || b->realm != ctx || b->func_kind != JS_FUNC_NORMAL)
+++    if (!b || js_function_realm(ctx->rt, b) != ctx || b->func_kind != JS_FUNC_NORMAL)
++         return -1;
++     /* An undelivered interrupt must reach the interpreter's next poll. */
++     if (rt->jit_interrupt_pending)
