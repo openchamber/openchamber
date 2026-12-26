@@ -27,10 +27,16 @@ remounting the editor loses focus and interrupts the transition. Keep the
 existing mobile fixed-position rules unchanged.
 
 `ComposerFloatingPanel` is the shared frame for `BtwPanel`, `PermissionDock`
-and `FormDock`. They mount inside the composer form, outside both the
-full editor and collapsed mobile pill, with one absolute `bottom-full`
-anchor, input-column width, gap, and glass surface. Appearing, disappearing,
-or collapsing a panel does not resize the transcript or composer.
+and `FormDock`. In an editable chat they mount inside the composer form,
+outside both the full editor and collapsed mobile pill, with one absolute
+`bottom-full` anchor to the form top, input-column width, gap, and glass
+surface. The connection notice host is the first child of that form, so the
+panel sits above the notice instead of covering it, including while mobile
+viewport pinning fixes the form in place. The read-only composer has no form
+and mounts its docks directly in `ComposerSlot`, where they anchor to the slot
+above the slot-mounted notice. The prompt-history search panel keeps its own
+positioned wrapper. Appearing, disappearing, or collapsing a panel does not
+resize the transcript or composer.
 One panel shows at a time, in this order: an expanded BTW (its sheet or
 its unsent draft), a permission, a form, then a collapsed BTW strip. A collapsed BTW gives the
 composer back to the parent session, so the parent's own request takes the
@@ -646,6 +652,22 @@ and the tail spacer kept a blank gap. Keeping the mounted panels in mount
 order makes the newest one the only publisher; older entries keep their last
 measured values so removing the newest can restore the remaining panel, and
 the last removal withdraws the offset and marker.
+
+### Why the composer form hosts the connection notice
+
+The connection notice host used to sit in `ComposerSlot` directly above the
+form. A floating panel anchors to the positioned form, so its `bottom-full`
+edge started at the form top underneath the notice and the collapsed BTW
+strip covered the warm "OpenChamber isn't answering" notice. Moving the host
+to the first child of the editable composer form keeps the form positioned for
+the mobile viewport pin and the iPad standalone keyboard lift, while keeping
+the form's bottom-full anchor above the notice even when expanded or draft
+padding places the notice below the form top. The host mounts whenever the
+slot can show a notice, before any verdict, so the portal target exists when
+the warm notice first renders. The read-only composer still mounts the host
+in the slot above its slot-anchored docks. Draft presentation uses a
+zero-height auto row for the host so an empty host leaves the draft layout
+unchanged and a notice occupies its own line.
 
 ## Floating composer
 

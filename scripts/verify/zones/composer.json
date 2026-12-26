@@ -929,6 +929,34 @@
           ]
         },
         {
+          "id": "btw-connection-notice",
+          "kind": "break",
+          "title": "The collapsed btw strip leaves the connection notice above the composer uncovered",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Composer notice"},
+            {"do": "session.send", "session": "s", "prompt": "Explain the call frame"},
+            {"do": "open", "session": "s", "phone": "android"},
+            {"do": "click", "on": "phone.expandComposer"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "/bt"},
+            {"do": "see", "on": "composer.popup", "text": "/btw"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "composer.editorAs", "placeholder": "Ask in this btw session…"},
+            {"do": "click", "on": "composer.editorAs", "placeholder": "Ask in this btw session…"},
+            {"do": "type", "text": "What is a stack frame?"},
+            {"do": "click", "on": "composer.send"},
+            {"do": "see", "on": "composer.btwCollapse"},
+            {"do": "see", "on": "composer.btwAnswer", "text": "saved return address.", "timeout": 30},
+            {"do": "click", "on": "composer.btwCollapse"},
+            {"do": "see", "on": "composer.btwExpand"},
+            {"do": "server.stop"},
+            {"do": "see", "on": "composer.connectionOptions", "timeout": 30},
+            {"do": "above", "on": "composer.btwExpand", "to": {"on": "composer.connectionOptions"}, "clear": true},
+            {"do": "click", "on": "composer.connectionOptions"},
+            {"do": "see", "on": "composer.connectionAction", "text": "Check again"}
+          ]
+        },
+        {
           "id": "expanded-escape",
           "kind": "path",
           "title": "Escape in the expanded editor brings the transcript back",

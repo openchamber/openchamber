@@ -63,9 +63,9 @@ import { useComposerSessionLifecycle } from './composer/input/useComposerSession
 import { useComposerSessionScope } from './composer/input/useComposerSessionScope';
 
 const ChatInputComponent: React.FC<ChatInputProps> = ({
-    onOpenSettings, scrollToBottom, active = true, draftPresentationExiting = false,
+    onOpenSettings, scrollToBottom, active = true, draftPresentationExiting = false, connectionNoticeHost = false,
 }) => {
-    const props = { onOpenSettings, scrollToBottom, active, draftPresentationExiting };
+    const props = { onOpenSettings, scrollToBottom, active, draftPresentationExiting, connectionNoticeHost };
     const column = useComposerColumn();
     const i18n = useI18n();
     const draftText = useComposerDraftText(column.chatColumnSession);
