@@ -69,6 +69,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Dead code
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         run: bun run dead-code
       - name: Ratchet and file size
         run: |
