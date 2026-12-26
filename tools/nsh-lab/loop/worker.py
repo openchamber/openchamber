@@ -2835,6 +2835,14 @@ def timing(place, arguments):
     return play_timing(place, ["react", "nsh"], TIMED, code, arguments, describe=not ahead_of_landing(place), changed=json.loads(edits.read_text()) if edits.exists() else ())  # Else it came with the package.
 
 
+def scenarios(place, file, only):
+    """About how many scenarios this plays, for the line: the file may make some in a loop."""
+    if only:
+        return len(only.split(","))
+    path = place.folder / "scenario" / file
+    return max(1, len(re.findall(r"""\bname:\s*["'`]""", path.read_text()))) if path.is_file() else 1
+
+
 def play_timing(place, sides, page, code, arguments, describe=False, changed=()):
     if why := asks_much(place, arguments[0], changed):
         arguments = [*arguments, *(() if "--plays" in arguments else ("--plays", str(admission.MANY))), "--enough", str(admission.MANY_ENOUGH)]
@@ -2843,8 +2851,11 @@ def play_timing(place, sides, page, code, arguments, describe=False, changed=())
     place.size, place.no_example, place.clocked = {"pair": len(sides)}, True, True
     try:
         words = dict(zip(arguments, arguments[1:]))
-        # How many scenarios the file has nobody knows here, so the history is by the names after --only.
-        line.timing_turn(place, " ".join([arguments[0], words.get("--only", "")]).strip(), int(words.get("--plays", admission.PLAYS)) * len(sides))
+        plays, only = int(words.get("--plays", admission.PLAYS)), words.get("--only", "")
+        if plays >= (admission.MANY_ENOUGH if why else admission.ENOUGH_PLAYS):
+            line.timing_turn(place, " ".join([arguments[0], only]).strip(), plays * len(sides) * scenarios(place, arguments[0], only))
+        else:
+            print(f"{plays} plays give no verdict, so this waits for no turn to measure times: it runs as an ordinary pair, beside others.", flush=True)
         if describe:
             fit_description(place)
         wait_for_memory("pair", place)

@@ -273,7 +273,7 @@ The functions of the engine have their Rust names. The page plays the same wasm 
 loop pair SCENARIO --only NAME --timing            # nine plays of each app, or 20: see below
 ```
 
-Two of these run at once on the build server (`TIMINGS` in `admission.py`). The others wait in a line of their own without a memory reservation, print their number and the expected start every 30 s, and start by themselves; `land status` shows the line. Meanwhile the copy's place is taken, so work on in another copy.
+Two of these run at once on the build server (`TIMINGS` in `admission.py`). The one that takes the shortest goes next, by its plays and how long they took before, and one that waited an hour goes before all shorter ones. A look that gives no verdict (under 8 plays, or under 18 where 18 are needed) takes no turn and starts when an ordinary pair would. The others wait in a line of their own without a memory reservation, print their number and the expected start every 30 s, and start by themselves; `land status` shows the line. Meanwhile the copy's place is taken, so work on in another copy.
 
 **Nine plays or 20.** A question about the start or the whole scenario gets 20 plays at once and a verdict from 18 on: when the landings between the two versions, or your edits, touch the start (`STARTS` and `STARTING` in `worker.py`), or when the scenario marks no `step`. The command says so and why. `--plays 4` still works there for a look, without a verdict. Everything else gets nine.
 

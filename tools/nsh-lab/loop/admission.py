@@ -26,10 +26,15 @@ KNOWN, ENOUGH = 60, 5
 # How many `pair --timing` run at once. They take 10 to 66 minutes. On 26 December eight of them held 18 GiB for an hour, a quarter of the usual
 # commands got through, and the times themselves suffered from the load. They wait in a line of their own, without a reservation.
 TIMINGS = 2
+# The shortest goes first, by its plays and how long one took before. But one that waited so many seconds goes before all shorter ones. On 26
+# December, in the order they came, six short runs stood behind 20 rounds of others for more than three hours.
+OVERTAKEN = 3600
 # Seconds that one play of one app takes with all around it, until this scenario or any other has a history.
 A_PLAY = 60
 # Of each app and scenario, unless the author says another number: PLAYS of timing.mjs.
 PLAYS = 9
+# Fewer rounds than this give no verdict: ENOUGH of timing.mjs. Such a look takes no turn here. It runs as an ordinary pair.
+ENOUGH_PLAYS = 8
 # And for the start or a whole scenario: how many play, and how many have to count, so two may fail. On 26 December 9 plays never settled one
 # of those, and each came again with 20.
 MANY, MANY_ENOUGH = 20, 18
@@ -430,8 +435,8 @@ class Line:
             log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), turn=round(turn / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}), **({"pairs": True} if over else {}))) + "\n")
 
     def timing_line(self):
-        """Every `pair --timing` that runs or waits here, in the order they came: the file and what it says, `start` in seconds from now. The first
-        TIMINGS of them run. A file without a lock was left by a killed one."""
+        """Every `pair --timing` that runs or waits here, in the order of their turns: the file and what it says, `start` in seconds from now. Those
+        with a `turn` run. A file without a lock was left by a killed one."""
         found, now = [], time.time()
         for path in sorted(self.timings.glob("[!.]*")):
             with contextlib.suppress(FileNotFoundError, ValueError), path.open() as file:
@@ -442,16 +447,23 @@ class Line:
                 else:
                     path.unlink(missing_ok=True)
         past, ends = self.past("timings"), []
-        for number, (_, row) in enumerate(found):
+        for _, row in found:
             alike = [one["play"] for one in past if one["scenario"] == row["scenario"]] or [one["play"] for one in past]
-            seconds = row["plays"] * (share(alike, 0.5) if alike else A_PLAY)
-            row["start"] = 0 if number < TIMINGS else max(0, ends.pop(ends.index(min(ends))))
+            row["seconds"] = row["plays"] * (share(alike, 0.5) if alike else A_PLAY)
+        runs = lambda row: bool(row.get("turn") or row.get("began"))
+        # A kit from before the evening of 26 December writes no `turn` and counts who came before it. While one of its commands waits, all keep that order,
+        # or both kits would hand out the same turn, or none.
+        old = any("turn" not in row and not row.get("began") for _, row in found)
+        late = lambda row: old or now - row["since"] >= OVERTAKEN
+        found.sort(key=lambda one: (not runs(one[1]), not late(one[1]), 0 if runs(one[1]) or late(one[1]) else one[1]["seconds"], one[1]["since"]))
+        for _, row in found:
+            row["start"] = 0 if runs(row) or len(ends) < TIMINGS else max(0, ends.pop(ends.index(min(ends))))
             # One that takes longer than expected ends in a minute, for all we know.
-            ends.append(max(60, row["began"] + seconds - now) if number < TIMINGS and row.get("began") else row["start"] + seconds)
+            ends.append(max(60, row["began"] + row["seconds"] - now) if row.get("began") else row["start"] + row["seconds"])
         return found
 
     def timing_turn(self, place, scenario, plays):
-        """Waits until fewer than TIMINGS others measure times that came earlier. The turn lasts until this process ends, also when the command starts
+        """Waits until fewer than TIMINGS others measure times and no shorter one waits. The turn lasts until this process ends, also when the command starts
         again after a pause. `plays` counts those of all apps."""
         if getattr(place, "timed_turn", None):
             return
@@ -463,7 +475,7 @@ class Line:
             # Locked before anybody can see it, and the same file until the end.
             own = part.open("w")
             fcntl.flock(own, fcntl.LOCK_EX)
-            row = dict(place=place.name, scenario=scenario, plays=plays, since=time.time())
+            row = dict(place=place.name, scenario=scenario, plays=plays, since=time.time(), turn=None)
             own.write(json.dumps(row))
             own.flush()
             part.rename(ticket)
@@ -473,10 +485,12 @@ class Line:
         while True:
             with self.locked():
                 found = self.timing_line()
-            number = [other for other, _ in found].index(name)
-            if number < TIMINGS:
-                break
-            waiting.say("for a turn to measure times", lambda: f"number {number - TIMINGS + 1} of {len(found) - TIMINGS} in this line, starts in about {found[number][1]['start'] / 60:.0f} min. {TIMINGS} "
+                number = [other for other, _ in found].index(name)
+                if number < TIMINGS:
+                    row["turn"] = time.time()
+                    self.tell_timing(place)
+                    break
+            waiting.say("for a turn to measure times", lambda: f"number {number - TIMINGS + 1} of {len(found) - TIMINGS} in this line, starts in about {found[number][1]['start'] / 60:.0f} min. Shorter ones go before it, but not once it has waited {OVERTAKEN // 60} min. {TIMINGS} "
                         f"run at once here. It holds no memory meanwhile, but this copy's place: run other commands from another copy. ~/.openchamber-nsh/land/land status shows the line")
             place.rest()  # It would be unmounted after two hours without a command.
             time.sleep(2)
@@ -485,16 +499,22 @@ class Line:
 
     def timing_began(self, place):
         """The apps start now. What comes before, a wait for memory above all, says nothing about the next one."""
+        if getattr(place, "timed_turn", None):  # Else it took no turn.
+            place.timed_turn[2]["began"] = time.time()
+            with self.locked():
+                self.tell_timing(place)
+
+    def tell_timing(self, place):
         own, _, row = place.timed_turn
-        row["began"] = time.time()
-        with self.locked():
-            own.seek(0)
-            own.write(json.dumps(row))
-            own.truncate()
-            own.flush()
+        own.seek(0)
+        own.write(json.dumps(row))
+        own.truncate()
+        own.flush()
 
     def timing_done(self, place):
         """How long it took, for those that wait for the next ones."""
+        if not getattr(place, "timed_turn", None):
+            return
         _, _, row = place.timed_turn
         self.history.mkdir(parents=True, exist_ok=True)
         with self.locked():
@@ -627,7 +647,7 @@ def main(hours):
 def timings():
     """For `land status`: who measures times here and who waits, as JSON."""
     build = SourceFileLoader("build", str(Path(__file__).resolve().parents[2] / "nsh-land/build")).load_module()
-    print(json.dumps([{**row, "waits": number >= TIMINGS} for number, (_, row) in enumerate(Line(build, None, None, None, None, None).timing_line())]))
+    print(json.dumps([{**row, "waits": not (row.get("turn") or row.get("began"))} for _, row in Line(build, None, None, None, None, None).timing_line()]))
 
 
 if __name__ == "__main__":

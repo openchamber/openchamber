@@ -669,6 +669,22 @@ class Timing(unittest.TestCase):
         played = [words for words in asked if "--timing" in words]
         self.assertEqual([words[words.index("--plays"):] for words in played], [["--plays", "20", "--enough", "18"], ["--plays", "4", "--enough", "18"], ["--plays", "20", "--enough", "18"]])
 
+    def test_a_look_without_a_verdict_takes_no_turn(self):
+        turns = []
+        with patch.object(self.w.line, "timing_turn", lambda place, scenario, plays: turns.append(plays)):
+            said = self.time(arguments=("--timing", "--plays", "7"))[2]
+            self.assertEqual(turns, [])
+            self.assertIn("7 plays give no verdict", said)
+            self.assertNotIn("give no verdict", self.time(arguments=("--timing", "--plays", "8"))[2])
+            folder = self.of_place.folder / "scenario"
+            folder.mkdir()
+            (folder / "look.mjs").write_text('scenarios = [{ name: "a" }, { name: "b" }]')
+            self.assertIn("17 plays give no verdict", self.time(arguments=("--timing", "--plays", "17"))[2])
+            self.time()
+            self.time(arguments=("--timing", "--only", "a"))
+        self.assertEqual(turns, [16, 80, 40])
+        self.assertRegex((test_ownkit.LOOP / "timing.mjs").read_text(), rf"ENOUGH = {self.w.admission.ENOUGH_PLAYS}\n")
+
     def test_a_package_that_is_gone_is_refused_before_the_line(self):
         code, did, said = self.time(package=False)
         self.assertEqual((code, did), (2, []))
