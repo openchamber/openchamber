@@ -334,6 +334,7 @@ mock.module('@/lib/desktopHosts', () => ({
   getDesktopHostApiUrl: mock(() => ''),
   normalizeHostUrl: mock(() => ''),
   readServerId: async () => answeringServerId,
+  redactSensitiveUrl: (label: string) => label,
 }));
 
 mock.module('@/lib/passkeys', () => ({

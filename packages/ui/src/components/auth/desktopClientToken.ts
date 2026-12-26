@@ -3,7 +3,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
-import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl, readServerId, type DesktopHost } from '@/lib/desktopHosts';
+import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl, readServerId, redactSensitiveUrl, type DesktopHost } from '@/lib/desktopHosts';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { runtimeIdentityMatches, type RuntimeIdentity } from './sessionAuthGateState';
 
@@ -81,7 +81,7 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
     return isOnlyChoice || (Boolean(refusedToken) && host.clientToken === refusedToken);
   };
   const newServerId = own?.serverId && !other ? answeringId : undefined;
-  const result = other && own ? { answering: other.label, expected: own.label } : true;
+  const result = other && own ? { answering: redactSensitiveUrl(other.label), expected: redactSensitiveUrl(own.label) } : true;
   let changed = false;
   const hosts = cfg.hosts.map((host) => {
     if (!isSignedIn(host)) {

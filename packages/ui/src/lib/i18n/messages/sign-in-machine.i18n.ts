@@ -7,7 +7,7 @@ export const signInMachineI18n = {
     'sessionAuth.error.otherMachine': 'Unter dieser Adresse hat „{answering}“ statt „{expected}“ geantwortet. Die Anmeldung galt „{answering}“. Öffnen Sie „{answering}“ oder verbinden Sie „{expected}“ erneut und melden Sie sich noch einmal an.',
   },
   fr: {
-    'sessionAuth.error.otherMachine': '« {answering} » a répondu à cette adresse à la place de « {expected} » : vous vous êtes connecté à « {answering} ». Ouvrez « {answering} », ou reconnectez « {expected} », puis connectez-vous à nouveau.',
+    'sessionAuth.error.otherMachine': '« {answering} » a répondu à cette adresse à la place de « {expected} » : vous vous êtes connecté à « {answering} ». Ouvrez « {answering} », ou reconnectez « {expected} » et connectez-vous à nouveau.',
   },
   nl: {
     'sessionAuth.error.otherMachine': '‘{answering}’ antwoordde op dit adres in plaats van ‘{expected}’, dus je bent ingelogd bij ‘{answering}’. Open ‘{answering}’, of verbind ‘{expected}’ opnieuw en log nogmaals in.',

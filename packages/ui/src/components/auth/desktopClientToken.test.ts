@@ -186,6 +186,8 @@ describe('signing in while another machine answers at the address', () => {
     try {
       expect(await signIn('host:a', 'server-b', [a, b])).toEqual(refused);
       expect(await signIn('host:a', 'server-b', [withoutId, { ...b, url }])).toEqual(refused);
+      const { told } = await signIn('host:a', 'server-b', [{ ...a, label: 'https://user:pass@a.example/?token=secret' }, { ...b, label: 'https://user:pass@b.example/' }]);
+      expect(told).toEqual([{ answering: 'https://b.example/', expected: 'https://a.example/?token=%5BREDACTED%5D' }]);
       expect(await signIn('host:a', 'server-b', [withoutId, b])).toEqual(signedInWith(['new', 'old-b']));
       expect(await signIn('host:a', 'reinstalled', [a, b])).toEqual(signedInWith(['new', 'old-b']));
 
