@@ -372,9 +372,13 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     },
     sessions: { index: sessions.index, holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
+  const isHubSession = async (sessionId: string) => isSpaceSessionId(sessionId) || await hubHolds(sessionId, AbortSignal.timeout(METADATA_TIMEOUT_MS)) === true;
   const delegation = createDelegation({
     host,
     delegations,
+    holderOf: sessions.holderOf,
+    isHubSession,
+    drain: (nodeId) => { void outboxReader.drain(nodeId); },
     readIdentity: async (projectDirectory) => repositoryIdentityOfRemotes(await getRemotes(projectDirectory)),
   });
   const outboxReader = createOutboxReader({
@@ -382,7 +386,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegations,
     callJson: delegation.callJson,
-    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
+    deliver: createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
   });
   let onPending: ((node: string) => void) | undefined;
   const events = createNodeEventSources({
@@ -435,7 +439,8 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegation,
     delegations,
-    holderOf: sessions.findHolder,
+    holderOf: async (sessionId) => (await sessions.findHolder(sessionId) === null || isSpaceSessionId(sessionId) ? null : sessions.confirmHolder(sessionId)),
+    isHubSession,
     autoSources: agentSources,
     reserveLocalSlot: reserveSlot,
     localName: readServerLabel,

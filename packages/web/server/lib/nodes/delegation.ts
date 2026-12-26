@@ -73,10 +73,13 @@ export const agentsOff = (node: Pick<NodeRecord, 'name'>) => new MachineCallErro
   `Agents are turned off for ${node.name}. The person can turn them on in Settings > Machines.`, 403, 'agents_off',
 );
 
-export function createDelegation({ host, delegations, readIdentity }: {
+export function createDelegation({ host, delegations, readIdentity, holderOf, isHubSession, drain }: {
   host: DelegationHost;
   delegations: Delegations;
   readIdentity: (directory: string) => Promise<string | null>;
+  holderOf: (sessionId: string) => string | null;
+  isHubSession: (sessionId: string) => Promise<boolean>;
+  drain: (nodeId: string) => void;
 }) {
   const callJson = async (nodeId: string, request: { method: string; path: string; body?: object; timeoutMs: number }) => {
     host.want(nodeId);
@@ -152,6 +155,11 @@ export function createDelegation({ host, delegations, readIdentity }: {
     throw new OpenChamberControlError(`${node.name} doesn't have this project yet. Use the project menu → Use on a machine…`, 400);
   };
 
+  const isKnownSession = async (nodeId: string, sessionId: string) => {
+    if (await isHubSession(sessionId)) return true;
+    return (holderOf(sessionId) ?? nodeId) !== nodeId || delegations.nodeOf(sessionId) !== null;
+  };
+
   const start = async ({ node, chosenBy, parentSessionId, input, contextDirectory, owned, requireSlot }: {
     node: NodeRecord;
     chosenBy: 'caller' | 'auto';
@@ -174,10 +182,15 @@ export function createDelegation({ host, delegations, readIdentity }: {
       if (!returnResult) forwarded.remoteOwner.returnResult = false;
       if (chosenBy === 'auto') forwarded.remoteOwner.chosenByAuto = true;
     }
+    await delegations.load();
     const created = createdSchema.safeParse(await control(node.id, 'session.create', forwarded));
     if (!created.success) throw new OpenChamberControlError(`${node.name} answered the new session in a shape this hub does not read`, 502);
     const target: ResolvedTarget = { kind: 'node', nodeId: node.id, name: node.name, chosenBy };
     const answer = { ...created.data, directory: nodeKeyOf(node.id, created.data.directory), workDirectory: created.data.directory, target };
+    const started = { partial: true, partialAction: 'session-created', sessionId: created.data.sessionId, directory: answer.directory };
+    if (await isKnownSession(node.id, created.data.sessionId)) {
+      throw new OpenChamberControlError(`${node.name} answered the new session with the id of a session this hub already knows, so the hub recorded nothing for it; work may be running on ${node.name}`, 502, started);
+    }
     if ((!owned && !returnResult) || !parentSessionId) return answer;
     const scheduled = returnResult && created.data.promptDispatched === true;
     if (!owned && !scheduled) return { ...answer, resultDelivery: RESULT_NOT_SCHEDULED };
@@ -188,10 +201,9 @@ export function createDelegation({ host, delegations, readIdentity }: {
     try {
       await delegations.add(record);
     } catch (error) {
-      throw new OpenChamberControlError(`The session started on ${node.name}, but this hub could not record it, so it will not nest under you: ${error instanceof Error ? error.message : String(error)}`, 500, {
-        partial: true, partialAction: 'session-created', sessionId: created.data.sessionId, directory: answer.directory,
-      });
+      throw new OpenChamberControlError(`The session started on ${node.name}, but this hub could not record it, so it will not nest under you: ${error instanceof Error ? error.message : String(error)}`, 500, started);
     }
+    drain(node.id);
     if (!returnResult) return answer;
     if (!scheduled) return { ...answer, resultDelivery: RESULT_NOT_SCHEDULED };
     return { ...answer, resultDelivery: { status: 'pending', note: owned ? RESULT_PENDING_NOTE : 'The result of this turn will be delivered automatically when it ends.' } };

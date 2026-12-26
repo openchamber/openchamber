@@ -256,6 +256,8 @@ sends the batch, and `describeTeam` words the first line from that answer.
 
 - `text`: `<openchamber-session sessionID="…" state="…" title="…">answer</openchamber-session>`,
   the answer cut at 50 000 characters with a pointer to `session.messages`.
+  An `openchamber-session` tag inside the answer gets a backslash after its
+  `<`, so the answer cannot close the block or open another one.
   A message delivered by a reported status also has `status="…"` after
   `state`, and its body opens with `Status: <state>` (*Delivery by status*).
   A failure or stop says so ("The session failed: …", "stopped before it
