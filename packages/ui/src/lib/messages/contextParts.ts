@@ -85,10 +85,21 @@ type FileQuoteContext = {
     text: string;
 };
 
+export type SideChatRole = 'user' | 'assistant';
+
+export const chatQuoteSummaryKey = (sideChat?: SideChatRole) => (
+    sideChat === 'user'
+        ? 'chat.message.context.sideChatQuoteQuestion' as const
+        : sideChat === 'assistant'
+            ? 'chat.message.context.sideChatQuoteAnswer' as const
+            : 'chat.message.context.chatQuote' as const
+);
+
 type ChatQuoteContext = {
     kind: 'chat-quote';
     messageId?: string;
     anchor?: ChatQuoteAnchor;
+    sideChat?: SideChatRole;
     quote: string;
     text: string;
 };
@@ -251,7 +262,12 @@ export function formatContextText(payload: ContextPartPayload): string {
         }
         case 'chat-quote': {
             const quoted = payload.quote.split('\n').map((line) => `> ${line}`).join('\n');
-            return `The user selected this fragment of an earlier message in this conversation:\n${quoted}${userWords(payload.text, 'it')}`;
+            const source = payload.sideChat === 'user'
+                ? 'The user forwarded their question from a side chat'
+                : payload.sideChat === 'assistant'
+                    ? 'The user forwarded the AI answer from a side chat'
+                    : 'The user selected this fragment of an earlier message in this conversation';
+            return `${source}:\n${quoted}${userWords(payload.text, 'it')}`;
         }
         case 'pr-check':
             return `Attached failed ${changeRequestCheckSource(payload.provider)} (${payload.label}):\n\`\`\`\n${payload.output}\n\`\`\`${payload.text ? `\n\n${payload.text}` : ''}`;
@@ -325,6 +341,7 @@ export function contextPayloadFromDraft(draft: InlineCommentDraft): ContextPartP
             const payload: ChatQuoteContext = { kind: 'chat-quote', quote: draft.code, text: draft.text };
             if (draft.fileLabel) payload.messageId = draft.fileLabel;
             if (draft.anchor) payload.anchor = draft.anchor;
+            if (draft.sideChat) payload.sideChat = draft.sideChat;
             return payload;
         }
         case 'diff':
@@ -418,6 +435,7 @@ const canonicalContextPayloadSchema = z.discriminatedUnion('kind', [
         kind: z.literal('chat-quote'),
         messageId: z.string().optional(),
         anchor: chatQuoteAnchorSchema.optional(),
+        sideChat: z.enum(['user', 'assistant']).optional(),
         quote: z.string(),
         text: z.string(),
     }),
@@ -627,8 +645,8 @@ export function draftFromContextPayload(
                 language: '',
                 text: payload.text,
             };
-        case 'chat-quote':
-            return {
+        case 'chat-quote': {
+            const draft: Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'> = {
                 source: 'chat-quote',
                 fileLabel: payload.messageId ?? '',
                 startLine: 0,
@@ -638,6 +656,9 @@ export function draftFromContextPayload(
                 text: payload.text,
                 anchor: payload.anchor,
             };
+            if (payload.sideChat) draft.sideChat = payload.sideChat;
+            return draft;
+        }
         case 'repository-issue':
         case 'repository-discussion':
         case 'change-request':

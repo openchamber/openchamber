@@ -87,12 +87,12 @@ const user: Message = { id: 'u1', sessionID: 'ses', role: 'user', time: { create
 const reply: Message = { id: 'a1', sessionID: 'ses', role: 'assistant', agent: 'build', providerID: 'acme', modelID: 'small', time: { created: 2, completed: 3 } };
 const text = (id: string, messageID: string, value: string): Part => ({ id, messageID, sessionID: 'ses', type: 'text', text: value });
 
-function Chat({ directory }: { directory: string }) {
+function Chat({ directory, forwardTarget }: { directory: string; forwardTarget?: { sessionId: string; directory: string | null } }) {
   useMachineGuestsWatch(NODE);
   const rules = useGuestInlineWidgetRules();
   return <>
     <div data-screen=""><MarkdownContent content={SOURCE} directory={directory} mode="static" settled enableFileReferences={false} inlineWidgets={rules} /></div>
-    <MessageSelectionBar sessionId="ses" directory={directory} isMobile={false} radius="0" />
+    <MessageSelectionBar sessionId="ses" directory={directory} isMobile={false} radius="0" forwardTarget={forwardTarget} />
   </>;
 }
 
@@ -131,6 +131,23 @@ afterAll(() => {
 
 const widgetTexts = (element: Element | null | undefined) => Array.from(element?.querySelectorAll('[data-oc-inline-widget]') ?? [], (widget) => widget.textContent);
 
+const renderBar = async (directory: string, forwardTarget?: { sessionId: string; directory: string | null }) => {
+  await act(async () => {
+    childStores.ensureChild(directory, { bootstrap: false }).setState({
+      message: { ses: [user, reply] }, part: { u1: [text('p1', 'u1', 'Where?')], a1: [text('p2', 'a1', SOURCE)] },
+    });
+  });
+  await act(async () => root.render(
+    <I18nProvider><RuntimeAPIContext.Provider value={apis}><SyncRuntimeContext.Provider value={sync}><SyncContext.Provider value={sync}>
+      <ChatColumnSessionContext.Provider value={{ sessionId: 'ses', directory }}>
+        <ChatColumnActionsContext.Provider value={{ pinned: true, openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} }}>
+          <ChatGuestMachine><Chat directory={directory} forwardTarget={forwardTarget} /></ChatGuestMachine>
+        </ChatColumnActionsContext.Provider>
+      </ChatColumnSessionContext.Provider>
+    </SyncContext.Provider></SyncRuntimeContext.Provider></RuntimeAPIContext.Provider></I18nProvider>,
+  ));
+};
+
 const share = async (directory: string) => {
   await act(async () => { applyNodeMarks(parseNodeMarks([{ id: NODE, name: 'Shop', state: 'complete', conflicts: 0, reach: 'online', projects: [] }]) ?? []); });
   childStores.ensureChild(directory, { bootstrap: false }).setState({
@@ -168,6 +185,33 @@ test('an exported answer keeps the link where the extension is off for the chat\
   setLocalGuest(['/other']);
   expect(await share('/repo')).toEqual({ screen: [], picture: [] });
   expect(pictures[0]?.querySelector(`a[href="${PULL}"]`)?.textContent).toBe('the fix');
+});
+
+test('batch forwarding writes the selected units into the parent draft bucket and collapses the panel', async () => {
+  const { getInlineCommentDraftKey, useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+  const { useBtwStore } = await import('@/stores/useBtwStore');
+  useInlineCommentDraftStore.setState({ drafts: {} });
+  useBtwStore.setState({ byParent: {} });
+  await renderBar('/repo', { sessionId: 'parent', directory: '/parent' });
+  await act(async () => {
+    const store = useMessageSelectionStore.getState();
+    store.begin('ses', 'prompt:u1');
+    store.toggle('ses', 'answer:u1');
+  });
+  const forward = [...host.querySelectorAll<HTMLButtonElement>('[data-message-selection-bar] button')]
+    .find((button) => button.textContent?.trim() === 'Forward to main chat');
+  expect(forward).toBeDefined();
+  await act(async () => { forward?.click(); });
+  const key = getInlineCommentDraftKey(runtimeKey, '/parent', 'parent');
+  const drafts = key ? useInlineCommentDraftStore.getState().drafts[key] ?? [] : [];
+  expect(drafts.map((draft) => [draft.sideChat, draft.source, draft.code])).toEqual([
+    ['user', 'chat-quote', 'Where?'],
+    ['assistant', 'chat-quote', SOURCE],
+  ]);
+  expect(useBtwStore.getState().byParent.parent?.collapsed).toBe(true);
+  expect(useMessageSelectionStore.getState().selection).toBeNull();
+  useInlineCommentDraftStore.setState({ drafts: {} });
+  useBtwStore.setState({ byParent: {} });
 });
 
 test('an exported answer draws a widget allowed in the chat\'s folder', async () => {

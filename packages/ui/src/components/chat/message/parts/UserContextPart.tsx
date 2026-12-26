@@ -17,6 +17,7 @@ import { isWholeFileComment } from '@/components/comments/wholeFileComment';
 import { ReceivedPagePill } from '../../sharePages/received/ReceivedPagePill';
 import { readBrowserAnnotationPrompt } from '@/lib/browser/annotationPrompt';
 import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayText';
+import { chatQuoteSummaryKey } from '@/lib/messages/contextParts';
 import { ChatQuoteBody } from '../../ChatQuoteBody';
 
 
@@ -253,7 +254,7 @@ const UserContextPart: React.FC<{
             return (
                 <ContextCard
                     icon="chat-1"
-                    summary={t('chat.message.context.chatQuote')}
+                    summary={t(chatQuoteSummaryKey(payload.sideChat))}
                     body={quoteDisplayText(payload.quote)}
                     bodyContent={<ChatQuoteBody excerpt={excerpt} />}
                     bodyDir={excerpt.dir ?? 'auto'}

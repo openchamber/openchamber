@@ -23,6 +23,7 @@ import { MessageSliceContext } from '../messageSliceContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useI18n } from '@/lib/i18n';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
+import { useBtwForward } from '../../btw/btwForwardContext';
 import { useUIStore } from '@/stores/useUIStore';
 import type { MessageBodyProps } from './messageBodyProps';
 import { CONTAIN_LAYOUT_STYLE, INLINE_MESSAGE_ACTIONS_CLASS_NAME } from './messageBodyStyles';
@@ -115,10 +116,12 @@ export const AssistantMessageBody = React.memo(({
     footerVariant,
     extraActions,
     onSelectMessages,
+    onForwardToMain,
 }: Omit<MessageBodyProps, 'isUser'>) => {
     const { locale } = useI18n();
-    const answerSelectionKey = turnGroupingContext?.turnId ? messageSelectionKey('answer', turnGroupingContext.turnId) : null;
     const chatSurfaceMode = useChatSurfaceMode();
+    const btwForward = useBtwForward();
+    const answerSelectionKey = (chatSurfaceMode !== 'peek' || btwForward) && turnGroupingContext?.turnId ? messageSelectionKey('answer', turnGroupingContext.turnId) : null;
     const streamPhase = _streamPhase;
     void _allowAnimation;
     const messageContentRef = React.useRef<HTMLDivElement>(null);
@@ -190,24 +193,25 @@ export const AssistantMessageBody = React.memo(({
 
     const showErrorMessage = Boolean(errorMessage) && isSliceEnd;
     const isPeekSurface = chatSurfaceMode === 'peek';
-    const shouldShowMessageActions = hasCopyableText && !isPeekSurface;
-    const hasTurnFooter = isLastAssistantInTurn && hasTextContent && (hasStopFinish || Boolean(errorMessage)) && !isPeekSurface;
+    const shouldShowMessageActions = hasCopyableText;
+    const hasTurnFooter = isLastAssistantInTurn && hasTextContent && (hasStopFinish || Boolean(errorMessage));
     const shouldShowTurnFooter = hasTurnFooter && isSliceEnd;
-    const shouldShowStandaloneMessageActions = showSplitAssistantMessageActions && shouldShowMessageActions && !hasTurnFooter;
+    const shouldShowStandaloneMessageActions = (showSplitAssistantMessageActions || isPeekSurface) && shouldShowMessageActions && !hasTurnFooter;
 
     const messageActionButtons = React.useMemo(() => (
         <AssistantMessageActionButtons
             hasCopyableText={hasCopyableText}
             isTouchContext={isTouchContext}
             onCopyMessage={onCopyMessage}
-            onCopyLink={onCopyLink}
+            onCopyLink={isPeekSurface ? undefined : onCopyLink}
             onShareImage={shareShownMessageAsImage}
             ttsText={assistantPlanText}
             ttsReadingKey={messageId}
-            reviewTransferAction={reviewTransferAction}
-            extraActions={extraActions}
+            reviewTransferAction={isPeekSurface ? undefined : reviewTransferAction}
+            extraActions={isPeekSurface ? undefined : extraActions}
+            onForwardToMain={isPeekSurface && !hasTurnFooter ? onForwardToMain : undefined}
         />
-    ), [assistantPlanText, extraActions, hasCopyableText, isTouchContext, messageId, onCopyLink, onCopyMessage, reviewTransferAction, shareShownMessageAsImage]);
+    ), [assistantPlanText, extraActions, hasCopyableText, hasTurnFooter, isPeekSurface, isTouchContext, messageId, onCopyLink, onCopyMessage, onForwardToMain, reviewTransferAction, shareShownMessageAsImage]);
 
     const onCopyFooter = onCopyTurn ?? onCopyMessage;
 
@@ -283,20 +287,22 @@ export const AssistantMessageBody = React.memo(({
         contextPinPending,
         contextPinned,
         currentProjectRef,
-        extraActions,
+        extraActions: isPeekSurface ? undefined : extraActions,
         handleForkClick,
         handleForkFromHere,
         handleSaveAsPlanClick,
         hasCopyableText,
         isFooterTTSPlaying,
         isMiniChatSurface,
+        isPeekSurface,
         isReviewSessionView,
         onCopyFooter,
-        onCopyLink,
+        onCopyLink: isPeekSurface ? undefined : onCopyLink,
+        onForwardToMain: isPeekSurface && hasCopyableText ? onForwardToMain : undefined,
         onSelectMessages,
-        onToggleContextPin,
+        onToggleContextPin: isPeekSurface ? undefined : onToggleContextPin,
         playFooterTTS,
-        reviewTransferAction,
+        reviewTransferAction: isPeekSurface ? undefined : reviewTransferAction,
         shareTurnAsImage,
         showMessageTTSButtons,
         stopFooterTTS,
@@ -312,19 +318,21 @@ export const AssistantMessageBody = React.memo(({
             isFooterTTSPlaying={isFooterTTSPlaying}
             stopFooterTTS={stopFooterTTS}
             isMiniChatSurface={isMiniChatSurface}
+            isPeekSurface={isPeekSurface}
             isReviewSessionView={isReviewSessionView}
             handleForkFromHere={handleForkFromHere}
             handleForkClick={handleForkClick}
-            canShowMultiRunAction={canShowMultiRunAction}
+            canShowMultiRunAction={canShowMultiRunAction && !isPeekSurface}
             turnId={turnGroupingContext?.turnId}
             handleAskOtherModels={handleAskOtherModels}
             handleForkMultiRun={handleForkMultiRun}
-            onToggleContextPin={onToggleContextPin}
+            onToggleContextPin={isPeekSurface ? undefined : onToggleContextPin}
             contextPinned={contextPinned}
             contextPinPending={contextPinPending}
             footerMenuActions={footerMenuActions}
             askOtherModelsSession={askOtherModelsSession}
             setAskOtherModelsSession={setAskOtherModelsSession}
+            onForwardToMain={isPeekSurface && hasCopyableText ? onForwardToMain : undefined}
         />
     );
     const overlays = <>
@@ -357,6 +365,7 @@ export const AssistantMessageBody = React.memo(({
     </>;
     const footer = shouldShowTurnFooter && (
         <AssistantTurnFooter
+            sessionId={sessionId}
             footerFactsRef={footerFactsRef}
             footerModelName={footerModelName}
             footerProviderID={footerProviderID}

@@ -1,4 +1,5 @@
 import type { Part } from '@/lib/opencode/model';
+import { readContextPart, type SideChatRole } from '@/lib/messages/contextParts';
 
 type TextLikePart = Part & { text?: string; content?: string };
 type UserTextPart = Part & { text?: string; content?: string; shellAction?: { output?: unknown; command?: unknown } };
@@ -38,6 +39,12 @@ export const flattenUserTextParts = (parts: Part[]): string => {
         .filter((text) => text.length > 0);
     return plainTexts.join('\n\n');
 };
+
+export const flattenSideChatText = (parts: readonly Part[], role: SideChatRole): string => (
+    role === 'user'
+        ? flattenUserTextParts(parts.filter((part) => readContextPart(part) === null))
+        : flattenAssistantTextParts([...parts])
+);
 
 export const suggestPlanTitleFromText = (text: string): string => {
     const normalized = text

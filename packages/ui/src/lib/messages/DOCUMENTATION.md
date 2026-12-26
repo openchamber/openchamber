@@ -37,7 +37,7 @@ A lead that worked alone for hours answers a returning user as if they had read 
 
 ### Why selections say the user wrote to the agent and not "Comment on <file>"
 
-Code comments and quotes reach the model as synthetic parts, often with no typed text beside them. A bare "Comment on `file` lines 3-16 in the changes of branch …" header read like a review comment from someone else, and models drafted a reply to paste into the pull request. The text names the user as the author and the agent as the addressee: "The user selected …" for the quoted code, "The user wrote this to you about …" before the user's words.
+Code comments and quotes reach the model as synthetic parts, often with no typed text beside them. A bare "Comment on `file` lines 3-16 in the changes of branch …" header read like a review comment from someone else, and models drafted a reply to paste into the pull request. The text names the user as the author and the agent as the addressee: "The user selected …" for the quoted code, "The user wrote this to you about …" before the user's words. A chat quote without a `sideChat` role came from a selection in this conversation; a forwarded side-chat question or answer keeps its role so the model reads who said it and where it came from.
 
 ### Why an early metadata-key check and not unconditional schema parsing
 

@@ -256,13 +256,13 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         errorText = error;
         const surface = context.assistant?.surface ?? 'default';
         const hasText = Boolean(error?.trim()) || ((completed || stop) && assistantTextSegments(visibleParts).length > 0);
-        const hasFooter = Boolean(turn?.isLastAssistantInTurn && !turn.footerMovesOn && hasText && (stop || error) && surface !== 'peek');
+        const hasFooter = Boolean(turn?.isLastAssistantInTurn && !turn.footerMovesOn && hasText && (stop || error));
         const showFooter = hasFooter && isSliceEnd;
-        const showActions = Boolean(context.settings?.showSplitAssistantMessageActions && hasText && completed && surface !== 'peek' && !hasFooter);
+        const showActions = Boolean(hasText && completed && !hasFooter && (surface === 'peek' || context.settings?.showSplitAssistantMessageActions));
         if (!showActions) actions.remove();
         const lastTextIndex = parts.update({
             ...input, messageId: id, sessionId, parts: renderableParts, streamPhase: stop ? 'completed' : streamPhase,
-            answerSelectionKey: turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
+            answerSelectionKey: (surface !== 'peek' || context.assistant?.btwForward) && turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
             actions: showActions ? actions : null,
         }, context);
 
@@ -324,7 +324,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         footer?.facts.update({ modelName: displayModel, provider: displayProvider, agentName: displayAgent, effort, duration, timestamp }, context);
         const parent = footer?.actions ?? actionSlot;
         if (parent) controls.update({ row: input, context, parent, footer: Boolean(footer), sheet: Boolean(footer && touchActions),
-            copyable: completed && hasText, parts: renderableParts, timestamp });
+            copyable: completed && hasText, parts: renderableParts, forwardText: flattenAssistantTextParts(renderableParts).trim(), timestamp });
     }
 
     update(initial, initialContext);

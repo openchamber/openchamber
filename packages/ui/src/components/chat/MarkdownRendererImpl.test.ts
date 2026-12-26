@@ -740,7 +740,7 @@ test('the message Copy button and the selection export mark their HTML, and the 
   expect(button?.['text/html']).toContain('<strong>bold</strong>');
   expect(button?.['text/plain']).toBe('Some **bold** text');
   const [selection] = await richClipboardWrites(() => copySelectionMarkdown([
-    { kind: 'answer', key: 'm1', messageId: 'm1', segments: ['An *answer*'], providerID: null, modelID: null },
+    { kind: 'answer', key: 'm1', messageId: 'm1', segments: ['An *answer*'], forwardText: 'An *answer*', providerID: null, modelID: null },
   ]));
   expect(selection?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
   expect(selection?.['text/html']).toContain('<em>answer</em>');

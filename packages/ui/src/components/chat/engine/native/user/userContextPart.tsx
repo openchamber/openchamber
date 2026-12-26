@@ -6,6 +6,7 @@ import { legacyChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { fileWithDiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import type { ContextPartPayload } from '@/lib/messages/contextParts';
 import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayText';
+import { chatQuoteSummaryKey } from '@/lib/messages/contextParts';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { cn } from '@/lib/utils';
@@ -202,7 +203,7 @@ function describeContext(payload: ContextPartPayload, context: NativeContext): C
                 : null;
             if (mark) mark.textContent = excerpt.quote;
             return {
-                icon: 'chat-1', summary: t('chat.message.context.chatQuote'), body: quoteDisplayText(payload.quote),
+                icon: 'chat-1', summary: t(chatQuoteSummaryKey(payload.sideChat)), body: quoteDisplayText(payload.quote),
                 bodyContent: mark ? [excerpt.prefix, mark, excerpt.suffix] : [excerpt.quote], bodyDir: excerpt.dir ?? 'auto',
                 text: payload.text, captionless: true,
                 reveal: highlights && sourceMessageId ? {

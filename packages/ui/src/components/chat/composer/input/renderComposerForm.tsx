@@ -74,7 +74,7 @@ type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef' | 'composerViewStore'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision' | 'editorHistoryRevision'>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileControlsPanel' | 'setMobileControlsPanel'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'isBtwPanelVisible' | 'hasPendingPermission' | 'btwPanel' | 'snippetDirectory'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'selectionSessionId' | 'selectionDirectory' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'btwSessionId' | 'isBtwPanelVisible' | 'hasPendingPermission' | 'btwPanel' | 'snippetDirectory'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
@@ -123,9 +123,9 @@ export function renderComposerForm({
     const { composerText, editorValueRevision, editorHistoryRevision } = draftText;
     const { mobileControlsPanel, setMobileControlsPanel } = mobilePanels;
     const {
-        isBtwActive, claimAttachmentSlot, messageSelectionActive, currentSessionId,
+        isBtwActive, claimAttachmentSlot, selectionSessionId, selectionDirectory, currentSessionId,
         currentSessionDirectoryForSync, currentDirectory, newSessionDraftOpen, inputMode,
-        btwComposerSessionId, isBtwPanelVisible, hasPendingPermission, btwPanel, snippetDirectory,
+        btwComposerSessionId, btwSessionId, isBtwPanelVisible, hasPendingPermission, btwPanel, snippetDirectory,
     } = sessionScope;
     const { handleExitBtw, currentSessionPhase, autoReviewRunning } = sessionLifecycle;
     const { isPromptHistorySearchOpen, historyValues } = draftHistory;
@@ -187,10 +187,13 @@ export function renderComposerForm({
     } = editorHandlers;
     const { handlePaste } = paste;
     const { handleDictationInsert, handleDictationInsertAndSend, markDictationStart, recordingActive } = dictation;
-    const selectionSessionId = messageSelectionActive ? currentSessionId : null;
     const {
         effectiveBtwSelection, btwModelSelectorOpen, setBtwModelSelectorOpen, pinnedComposerSelection,
     } = selection;
+    const parentDirectory = chatColumnSession?.directory ?? currentSessionDirectoryForSync ?? currentDirectory ?? null;
+    const selectionForwardTarget = selectionSessionId && selectionSessionId === btwSessionId && currentSessionId
+        ? { sessionId: currentSessionId, directory: parentDirectory }
+        : undefined;
 
     const draftTargets = !mobileCommentActive ? (
         <ComposerDraftTargets
@@ -268,9 +271,10 @@ export function renderComposerForm({
                 {selectionSessionId ? (
                     <MessageSelectionBar
                         sessionId={selectionSessionId}
-                        directory={chatColumnSession?.directory ?? currentSessionDirectoryForSync ?? currentDirectory ?? null}
+                        directory={selectionDirectory}
                         isMobile={isMobile}
                         radius={chatInputRadius}
+                        forwardTarget={selectionForwardTarget}
                     />
                 ) : null}
                 <ComposerUnderMessageSelectionContext.Provider value={Boolean(selectionSessionId)}>

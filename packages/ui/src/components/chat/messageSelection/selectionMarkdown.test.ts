@@ -13,7 +13,7 @@ const firstLink = (markdown: string): Link => {
 import type { SelectableUnit } from './selectableUnits';
 
 const answer = (key: string, ...segments: string[]): SelectableUnit => ({
-    kind: 'answer', key, messageId: key, segments, providerID: null, modelID: null,
+    kind: 'answer', key, messageId: key, segments, forwardText: segments.join('\n\n'), providerID: null, modelID: null,
 });
 
 describe('isolateMessageMarkdown', () => {
@@ -62,7 +62,7 @@ describe('formatSelectionMarkdown', () => {
     test('keeps each message’s references and footnotes to itself', () => {
         const markdown = formatSelectionMarkdown([
             answer('a1', 'One [link][a\\[b].[^1]\n\n[a\\[b]: https://example.com/one\n[^1]: First.'),
-            { kind: 'prompt', key: 'p2', messageId: 'p2', text: 'Literal [img] here.' },
+            { kind: 'prompt', key: 'p2', messageId: 'p2', text: 'Literal [img] here.', forwardText: 'Literal [img] here.' },
             answer('a2', 'Two [link][a\\[b] and [img].[^1]\n\n[a\\[b]: https://example.com/two\n[^1]: Second.'),
         ]);
         expect(markdown).toBe([

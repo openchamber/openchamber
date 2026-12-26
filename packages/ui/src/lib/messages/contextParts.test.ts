@@ -79,6 +79,13 @@ describe('model-facing text', () => {
             .toBe('The user selected this fragment of an earlier message in this conversation:\n> first line\n> second line\n\nThe user wrote this to you about it:\nwhy so?');
     });
 
+    test('forwarded side-chat messages name the side chat and the speaker', () => {
+        expect(formatContextText(contextPayloadFromDraft(draft({ source: 'chat-quote', sideChat: 'user', fileLabel: '', code: 'why is it slow?', text: '' }))))
+            .toBe("The user forwarded their question from a side chat:\n> why is it slow?");
+        expect(formatContextText(contextPayloadFromDraft(draft({ source: 'chat-quote', sideChat: 'assistant', fileLabel: '', code: 'It caches the result.', text: '' }))))
+            .toBe('The user forwarded the AI answer from a side chat:\n> It caches the result.');
+    });
+
     test('file quotes carry the fragment with an optional line range', () => {
         expect(formatContextText(contextPayloadFromDraft(draft({ source: 'file-quote', fileLabel: 'docs/CHANGELOG.md', startLine: 12, endLine: 13, code: 'a\nb', text: 'why?' }))))
             .toBe('The user selected this fragment of `docs/CHANGELOG.md` lines 12-13:\n> a\n> b\n\nThe user wrote this to you about it:\nwhy?');
@@ -155,6 +162,8 @@ describe('round-trip through part metadata', () => {
             contextPayloadFromDraft(draft({ source: 'pr-comment' })),
             contextPayloadFromDraft(draft({ source: 'pr-check' })),
             contextPayloadFromDraft(draft({ source: 'chat-quote', fileLabel: 'msg_1' })),
+            contextPayloadFromDraft(draft({ source: 'chat-quote', sideChat: 'user', fileLabel: '', code: 'why is it slow?', text: '' })),
+            contextPayloadFromDraft(draft({ source: 'chat-quote', sideChat: 'assistant', fileLabel: '', code: 'It caches.', text: '' })),
             contextPayloadFromDraft(draft({
                 source: 'chat-quote',
                 fileLabel: 'msg_1',

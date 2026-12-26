@@ -74,6 +74,12 @@ It uses the list's shared offset and pointer/focus policy. The same sheet
 action builder supplies both renderers, so the native trigger can open the
 existing sheet and menu primitives only when requested.
 
+A peek row's Forward to main chat action reaches the native views through
+`btwForward` on the native user and assistant environments, since native rows
+cannot read React context directly. The React message body and native row both
+hide the action when no forward provider is present, so parity holds on every
+surface.
+
 ### Why most model marks are native
 
 The native footer draws bundled and custom marks directly. It subscribes to

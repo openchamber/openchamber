@@ -29,6 +29,7 @@ const HOVER_CLASS = 'pointer-events-none opacity-0 transition-opacity duration-1
 type ActionInput = {
     message: UserMessageInput['message'];
     text: string;
+    forwardText: string;
     createdAt: number | null;
     pending: boolean;
     historyLocked: boolean;
@@ -51,6 +52,8 @@ export function createUserActions(shell: HTMLElement) {
     const revert = actionButton();
     revert.append(iconElement('arrow-go-back', 'h-3 w-3'));
     const copy = actionButton();
+    const forwardAction = actionButton();
+    forwardAction.append(iconElement('arrow-go-forward', 'h-3 w-3'));
     const more = actionButton();
     const moreIcon = iconElement('more', 'h-3 w-3');
     more.append(moreIcon);
@@ -115,10 +118,12 @@ export function createUserActions(shell: HTMLElement) {
         if (restoreFocus && anchor.isConnected) anchor.focus();
     };
 
-    const guestActions = () => input.message.info.sessionID ? context.user?.guestActions ?? [] : [];
-    const canFork = () => !input.historyLocked && context.user?.surface !== 'mini-chat';
-    const canPin = () => !input.historyLocked && !isVSCodeRuntime() && Boolean(input.createdAt);
-    const canWithdraw = () => input.pending && !isUnechoedOptimistic(input.message.info) && context.user?.surface !== 'mini-chat';
+    const isPeek = () => context.user?.surface === 'peek';
+    const guestActions = () => input.message.info.sessionID && !isPeek() ? context.user?.guestActions ?? [] : [];
+    const canFork = () => !input.historyLocked && context.user?.surface !== 'mini-chat' && !isPeek();
+    const canPin = () => !input.historyLocked && !isPeek() && !isVSCodeRuntime() && Boolean(input.createdAt);
+    const canWithdraw = () => input.pending && !isUnechoedOptimistic(input.message.info) && context.user?.surface !== 'mini-chat' && !isPeek();
+    const canForward = () => isPeek() && Boolean(context.user?.btwForward) && Boolean(input.forwardText) && !input.pending && !input.historyLocked;
     const menuAvailable = () => Boolean(input.text || canFork() || canWithdraw() || guestActions().length);
 
     const drawOverlay = () => {
@@ -149,7 +154,7 @@ export function createUserActions(shell: HTMLElement) {
                     content: text,
                     directory: useSessionUIStore.getState().getDirectoryForSession(sessionID) ?? context.directory ?? undefined,
                 }) });
-            if (selectionKey) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
+            if (selectionKey && (!isPeek() || context.user?.btwForward)) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
                 run: () => useMessageSelectionStore.getState().begin(sessionID, selectionKey) });
             if (createdAt && canPin()) {
                 const pinned = context.user?.isPinned(sessionID, id);
@@ -176,10 +181,13 @@ export function createUserActions(shell: HTMLElement) {
                     } });
             }
         }
+        if (sheet && canForward()) {
+            actions.push({ id: 'forward-to-main', label: t('chat.btw.forwardToMain'), icon: 'arrow-go-forward', run: () => context.user?.btwForward?.forward('user', input.forwardText) });
+        }
         if (canFork()) actions.push({ id: 'fork', label: t('chat.messageBody.actions.fork'), icon: 'git-branch', run: () => {
             if (id && sessionID) void useSessionUIStore.getState().forkFromMessage(sessionID, id);
         } });
-        if (sheet && !input.historyLocked) actions.push(...rewindActions());
+        if (sheet && !input.historyLocked && !isPeek()) actions.push(...rewindActions());
         for (const entry of guestActions()) actions.push({ id: `guest:${entry.guest.id}:${entry.action.id}`, label: entry.action.label, icon: entry, run: () => {
             const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionID)?.title ?? null;
             const directory = useSessionUIStore.getState().getDirectoryForSession(sessionID);
@@ -209,7 +217,7 @@ export function createUserActions(shell: HTMLElement) {
         syncAttribute(anchor, 'aria-controls', sheet ? undefined : `${anchor.id}-menu`);
         overlayAnchor = anchor;
         overlay = context.overlays.open(anchor, anchor === revert ? drawRewindMenu() : drawOverlay());
-        if (anchor === more && canPin() && input.text) {
+        if (anchor === more && canPin() && input.text && !isPeek()) {
             const { sessionID, id } = input.message.info;
             stopPin = context.user?.watchPin(sessionID, id, refreshMenu);
         }
@@ -233,6 +241,10 @@ export function createUserActions(shell: HTMLElement) {
     };
     const onCopyFocus = () => { copyHint = true; syncCopy(); };
     const onCopyBlur = () => { if (!copied) { copyHint = false; syncCopy(); } };
+    const onForward = (event: MouseEvent) => {
+        event.stopPropagation();
+        context.user?.btwForward?.forward('user', input.forwardText);
+    };
     const onMore = (event: MouseEvent) => {
         event.stopPropagation();
         open(more, !sheet && event.detail === 0 ? 'first' : undefined);
@@ -244,11 +256,12 @@ export function createUserActions(shell: HTMLElement) {
         event.preventDefault();
         open(anchor, event.key === 'ArrowDown' ? 'first' : 'last');
     };
-    const buttons = [revert, copy, more];
+    const buttons = [revert, copy, forwardAction, more];
     const bind = (active: boolean) => {
         for (const button of buttons) button.onpointerdown = active ? stopPointer : null;
         revert.onclick = active ? onRevert : null;
         copy.onclick = active ? onCopy : null;
+        forwardAction.onclick = active ? onForward : null;
         copy.onfocus = active ? onCopyFocus : null;
         copy.onblur = active ? onCopyBlur : null;
         more.onclick = active ? onMore : null;
@@ -268,7 +281,7 @@ export function createUserActions(shell: HTMLElement) {
                 || value.message.info.sessionID !== prev?.message.info.sessionID) close(false);
             if (overlayAnchor === revert && !next.conversationOnlyRewind) close(false);
             const surface = next.user?.surface;
-            const hasActions = surface !== 'peek' && (value.text || !value.historyLocked || canWithdraw() || guestActions().length);
+            const hasActions = value.text || (surface !== 'peek' && (!value.historyLocked || canWithdraw() || guestActions().length));
             if (!hasActions) {
                 close(false);
                 block.remove();
@@ -292,6 +305,8 @@ export function createUserActions(shell: HTMLElement) {
             syncAttribute(revert, 'data-row-tooltip', t('chat.messageBody.actions.revert'));
             syncAttribute(copy, 'aria-label', t('chat.messageBody.actions.copyMessageAria'));
             syncAttribute(copy, 'data-row-tooltip', t('chat.messageBody.actions.copyMessage'));
+            syncAttribute(forwardAction, 'aria-label', t('chat.btw.forwardToMain'));
+            syncAttribute(forwardAction, 'data-row-tooltip', t('chat.btw.forwardToMain'));
             syncAttribute(more, 'aria-label', t('chat.messageBody.actions.moreActions'));
             syncAttribute(more, 'data-row-tooltip', sheet ? undefined : t('chat.messageBody.actions.moreActions'));
             syncAttribute(more, 'aria-haspopup', sheet ? undefined : 'menu');
@@ -300,12 +315,13 @@ export function createUserActions(shell: HTMLElement) {
             syncAttribute(more, 'data-slot', sheet ? 'button' : undefined);
             syncAttribute(revert, 'data-slot', undefined);
             syncAttribute(copy, 'data-slot', undefined);
+            syncAttribute(forwardAction, 'data-slot', undefined);
             syncAttribute(moreIcon, 'class', `remixicon ${sheet ? 'h-3.5 w-3.5' : 'h-3 w-3'}`);
             if (!value.text && copyHint) { cancelHint?.(); copyHint = false; }
             syncCopy();
             syncChildren(row, sheet ? [more] : [
-                ...(timestamp ? [timestampNode] : []), ...(!value.historyLocked ? [revert] : []),
-                ...(value.text ? [copy] : []), ...(menuAvailable() ? [more] : []),
+                ...(timestamp ? [timestampNode] : []), ...(!value.historyLocked && !isPeek() ? [revert] : []),
+                ...(canForward() ? [forwardAction] : []), ...(value.text ? [copy] : []), ...(menuAvailable() ? [more] : []),
             ]);
             if (!block.parentElement) { bind(true); shell.append(block); }
             if (overlay) {
@@ -314,7 +330,7 @@ export function createUserActions(shell: HTMLElement) {
                     || value.historyLocked !== prev?.historyLocked || value.selectionKey !== prev?.selectionKey || value.createdAt !== prev?.createdAt
                     || (sheet && (value.pending !== prev?.pending || next.settings?.timeFormatPreference !== old?.settings?.timeFormatPreference))
                     || t !== old?.i18n.t || surface !== old?.user?.surface || next.user?.guestActions !== old?.user?.guestActions
-                    || next.conversationOnlyRewind !== old?.conversationOnlyRewind) refreshMenu();
+                    || next.user?.btwForward !== old?.user?.btwForward || next.conversationOnlyRewind !== old?.conversationOnlyRewind) refreshMenu();
             }
         },
         dispose() {

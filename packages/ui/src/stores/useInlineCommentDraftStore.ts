@@ -37,6 +37,7 @@ export interface InlineCommentDraft {
   text: string;
   terminalId?: string;
   anchor?: ChatQuoteAnchor;
+  sideChat?: 'user' | 'assistant';
   provider?: SourceControlProvider;
   origin?: DiffCommentOrigin;
   composing?: boolean;
@@ -168,6 +169,7 @@ const persistedDraftSchema = z.object({
   text: z.string(),
   terminalId: z.string().optional(),
   anchor: chatQuoteAnchorSchema.optional(),
+  sideChat: z.enum(['user', 'assistant']).optional(),
   screenshot: z.string().optional(),
   provider: sourceControlProviderIdSchema.optional(),
   origin: diffCommentOriginSchema.optional(),

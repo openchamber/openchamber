@@ -2,7 +2,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { z } from 'zod';
 import { observeRoundedBox } from '@/hooks/useRoundedBox';
 import { remainingSteerWaitGrace } from '@/hooks/useShownSteerWait';
-import { flattenUserTextParts } from '@/lib/messages/messageText';
+import { flattenSideChatText, flattenUserTextParts } from '@/lib/messages/messageText';
 import { isWaitingSteer, type Message, type Part } from '@/lib/opencode/model';
 import { readPromptOrigin, type PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
@@ -127,6 +127,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     let mention: AgentMentionInfo | undefined;
     let origin: PromptOrigin | undefined;
     let text = '';
+    let forwardText = '';
     const firstCreatedAt = createdAtOf(initial);
 
     const syncWaiting = () => {
@@ -236,6 +237,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             projected = input.visibleParts;
             visible = projected ?? filterVisibleParts(normalized, { includeReasoning: next.settings?.showReasoningTraces });
             text = flattenUserTextParts(visible);
+            forwardText = flattenSideChatText(visible, 'user').trim();
         }
         if (info !== message.info) {
             info = message.info;
@@ -273,10 +275,10 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         syncAttribute(element, 'data-message-row', slice ? `${slice.index}/${slice.count}` : undefined);
         syncClass(element, `group w-full ${isMobile ? 'pt-2' : 'pt-4'} pb-0`);
         syncClass(shell, `relative flex flex-col items-end${isMobile ? '' : ' group/user-shell in-data-[turn-sticky-header]:pb-3'}`);
-        syncClass(width, `max-w-[85%]${surface === 'peek' ? ' pb-3' : ''}`);
+        syncClass(width, `max-w-[85%]${surface === 'peek' && !text ? ' pb-3' : ''}`);
 
         const selectable = text.length > 0 && (next.user ? next.user.sessionId : next.sessionId) === sessionID
-            && surface !== 'mini-chat' && surface !== 'peek';
+            && surface !== 'mini-chat' && (surface !== 'peek' || Boolean(next.user?.btwForward));
         const key = selectable ? messageSelectionKey('prompt', id) : undefined;
         const checked = key && next.user?.selecting ? next.user.selectedKeys.has(key) : undefined;
         syncSelection(key, checked, input.showSelectionCheckbox ?? true, sessionID);
@@ -284,7 +286,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         body.update({ messageId: id, sliceName, parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
 
         actions ??= createUserActions(shell);
-        actions.update({ message, text, createdAt: creation, pending, selectionKey: key,
+        actions.update({ message, text, forwardText, createdAt: creation, pending, selectionKey: key,
             historyLocked: input.historyActionsLocked ?? (pending || isCachedTranscriptRecord(message.info)) }, next);
     };
     update(initial, initialContext);

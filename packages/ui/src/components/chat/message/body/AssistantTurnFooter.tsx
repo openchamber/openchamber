@@ -16,6 +16,7 @@ import { TurnChangedFilePills } from './TurnChangedFilePills';
 import type { FooterSheetAction } from './useFooterSheetActions';
 
 export const AssistantTurnFooter = ({
+    sessionId,
     footerFactsRef,
     footerModelName,
     footerProviderID,
@@ -34,6 +35,7 @@ export const AssistantTurnFooter = ({
     turnGroupingContext,
     footerSheetActions,
 }: {
+    sessionId?: string;
     footerFactsRef: React.RefObject<HTMLDivElement | null>;
     footerModelName: string | undefined;
     footerProviderID: string | null | undefined;
@@ -155,6 +157,7 @@ export const AssistantTurnFooter = ({
                         files={turnGroupingContext?.changedFiles}
                         turnId={turnGroupingContext?.snapshotTurnId}
                         isLatestTurn={turnGroupingContext?.isLatestTurn === true}
+                        sessionId={sessionId}
                     />
                 </div>
             ) : null}

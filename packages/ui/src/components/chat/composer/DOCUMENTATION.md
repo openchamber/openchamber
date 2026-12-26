@@ -2941,6 +2941,14 @@ drafts, attachments and linked references stay in place;
 the user sends them together through the normal Send action. The shortcut
 focuses the composer on desktop and does not request keyboard focus on mobile.
 
+A forwarded BTW message is the same kind of draft with `sideChat` set to
+`user` or `assistant` and an empty `fileLabel`, written into the parent's
+composer bucket by `components/chat/btw/useBtwForwardToMain.ts`. It takes no
+quote number, publishes no highlight mark and offers no jump to its source,
+because the fork's message id does not exist in the parent transcript. Its
+context card and the model-facing text name the side chat and the speaker,
+and the user's own note is optional above it.
+
 ## What a context row opens
 
 A review comment row's head opens what the comment was written on, through

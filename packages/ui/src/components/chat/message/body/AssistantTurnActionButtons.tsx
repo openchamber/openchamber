@@ -17,6 +17,7 @@ export const AssistantTurnActionButtons = ({
     isFooterTTSPlaying,
     stopFooterTTS,
     isMiniChatSurface,
+    isPeekSurface,
     isReviewSessionView,
     handleForkFromHere,
     handleForkClick,
@@ -30,6 +31,7 @@ export const AssistantTurnActionButtons = ({
     footerMenuActions,
     askOtherModelsSession,
     setAskOtherModelsSession,
+    onForwardToMain,
 }: {
     onCopyFooter: (() => void | boolean | Promise<void | boolean>) | undefined;
     hasCopyableText: boolean;
@@ -37,6 +39,7 @@ export const AssistantTurnActionButtons = ({
     isFooterTTSPlaying: boolean;
     stopFooterTTS: () => void;
     isMiniChatSurface: boolean;
+    isPeekSurface: boolean;
     isReviewSessionView: boolean;
     handleForkFromHere: () => void;
     handleForkClick: () => void;
@@ -50,12 +53,34 @@ export const AssistantTurnActionButtons = ({
     footerMenuActions: FooterSheetAction[];
     askOtherModelsSession: Session | null;
     setAskOtherModelsSession: (session: Session | null) => void;
+    onForwardToMain?: () => void;
 }) => {
     const { t } = useI18n();
     return (
         <>
             {onCopyFooter ? (
                 <AssistantCopyButton hasCopyableText={hasCopyableText} isTouchContext={isTouchContext} onCopyMessage={onCopyFooter} />
+            ) : null}
+            {onForwardToMain ? (
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                            aria-label={t('chat.btw.forwardToMain')}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onForwardToMain();
+                            }}
+                        >
+                            <Icon name="arrow-go-forward" className="h-3 w-3" />
+                        </Button>
+                    </TooltipTrigger>
+                    <TooltipContent sideOffset={6}>{t('chat.btw.forwardToMain')}</TooltipContent>
+                </Tooltip>
             ) : null}
             {isFooterTTSPlaying ? (
                 <Tooltip>
@@ -75,7 +100,7 @@ export const AssistantTurnActionButtons = ({
                     <TooltipContent sideOffset={6}>{t('chat.messageBody.tts.stopSpeaking')}</TooltipContent>
                 </Tooltip>
             ) : null}
-            {!isMiniChatSurface && !isReviewSessionView ? (
+            {!isMiniChatSurface && !isReviewSessionView && !isPeekSurface ? (
                 <DropdownMenu>
                     <Tooltip>
                         <TooltipTrigger asChild>

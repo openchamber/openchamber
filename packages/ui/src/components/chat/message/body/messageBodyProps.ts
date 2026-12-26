@@ -53,6 +53,7 @@ export interface MessageBodyProps {
     footerVariant?: string;
     extraActions?: MessageExtraAction[];
     promptOrigin?: PromptOrigin;
+    onForwardToMain?: () => void;
 }
 
 export type MessageExtraAction = {

@@ -17,19 +17,27 @@ import { useMessageSelectionKeys, useMessageSelectionStore } from '@/stores/useM
 import { useLoadedSessionMessageRecords, useSessionMessageRecordsForExport } from '@/sync/use-sync';
 import { copySelectionMarkdown, pickSelectedUnits, saveSelectionImage } from './selectionExport';
 import { imageDeliveryToast, selectionImageExportLabelKey, useImageExportTarget } from '../message/imageExportTarget';
+import { useBtwStore } from '@/stores/useBtwStore';
+import { addBtwForwardDrafts } from '../btw/useBtwForwardToMain';
+import { useChatColumnActions } from '../chatColumnSession';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 type MessageSelectionBarProps = {
     sessionId: string;
     directory: string | null;
     isMobile: boolean;
     radius: string;
+    forwardTarget?: { sessionId: string; directory: string | null };
 };
 
-type ExportKind = 'image' | 'markdown';
+type ExportKind = 'image' | 'markdown' | 'forward';
 
-const transcriptColumnOf = (bar: HTMLElement | null): HTMLElement | null => (
-    bar?.closest('[data-composer-bound]')?.querySelector<HTMLElement>('.chat-scroll .chat-message-column') ?? null
-);
+const transcriptColumnOf = (bar: HTMLElement | null): HTMLElement | null => {
+    const bound = bar?.closest('[data-composer-bound]');
+    return bound?.querySelector<HTMLElement>('[data-message-selecting] .chat-message-column')
+        ?? bound?.querySelector<HTMLElement>('.chat-scroll .chat-message-column')
+        ?? null;
+};
 
 const exportWidthOf = (column: HTMLElement | null): number => {
     if (!column) return 0;
@@ -37,9 +45,10 @@ const exportWidthOf = (column: HTMLElement | null): number => {
     return Math.max(0, Math.round(column.getBoundingClientRect().width - 2 * sidePadding));
 };
 
-export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessionId, directory, isMobile, radius }) => {
+export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessionId, directory, isMobile, radius, forwardTarget }) => {
     const { t } = useI18n();
     const keys = useMessageSelectionKeys(sessionId);
+    const { focusInput } = useChatColumnActions();
     const vscode = useRuntimeAPIs().vscode;
     const theme = useOptionalThemeSystem()?.currentTheme;
     const imageExportTarget = useImageExportTarget();
@@ -60,9 +69,10 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
         if (fromLoaded?.complete) return fromLoaded.units;
         const records = await loadCompleteRecords({ directory, sessionID: sessionId });
         if (!records) return null;
-        const picked = pickSelectedUnits(records, keys);
+        const current = useMessageSelectionStore.getState().selection;
+        if (!current || current.id !== selectionId) return null;
+        const picked = pickSelectedUnits(records, current.keys);
         if (picked.complete) return picked.units;
-        if (useMessageSelectionStore.getState().selection?.id !== selectionId) return null;
         useMessageSelectionStore.getState().retain(selectionId, new Set(picked.units.map((unit) => unit.key)));
         toast.error(t('chat.messageSelection.toast.missing'));
         return null;
@@ -87,7 +97,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                 const result = await saveSelectionImage({
                     units,
                     width: exportWidthOf(column),
-                    syntaxStyle: column?.closest('.chat-scroll')?.querySelector('[data-markdown-content]')?.getAttribute('style') ?? null,
+                    syntaxStyle: (column?.closest('[data-message-selecting]') ?? column?.closest('.chat-scroll'))?.querySelector('[data-markdown-content]')?.getAttribute('style') ?? null,
                     theme,
                     inlineWidgets,
                     vscode,
@@ -105,6 +115,32 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
             setBusy(null);
         }
     }, [busy, imageExportTarget, inlineWidgets, keys.size, resolveUnits, t, theme, vscode]);
+
+    const runForward = React.useCallback(async () => {
+        const selectionId = useMessageSelectionStore.getState().selection?.id;
+        if (!forwardTarget || busy || keys.size === 0 || selectionId === undefined) return;
+        const isCurrent = () => useMessageSelectionStore.getState().selection?.id === selectionId;
+        setBusy('forward');
+        try {
+            const units = await resolveUnits(selectionId);
+            if (!units || !isCurrent()) return;
+            const targetDirectory = forwardTarget.directory;
+            if (!targetDirectory) return;
+            const messages = units.flatMap((unit) => (
+                unit.forwardText ? [{ role: unit.kind === 'prompt' ? 'user' as const : 'assistant' as const, text: unit.forwardText }] : []
+            ));
+            if (messages.length === 0) return;
+            if (!addBtwForwardDrafts({ directory: targetDirectory, sessionKey: forwardTarget.sessionId }, messages)) {
+                toast.error(t('inlineComment.toast.noRoom'));
+                return;
+            }
+            useBtwStore.getState().setPanelState(forwardTarget.sessionId, { collapsed: true });
+            useMessageSelectionStore.getState().endSelection(selectionId);
+            onNextFrame(focusInput);
+        } finally {
+            setBusy(null);
+        }
+    }, [busy, focusInput, forwardTarget, keys.size, resolveUnits, t]);
 
     const nothingSelected = keys.size === 0;
     const buttonSize = isMobile ? 'lg' : 'default';
@@ -162,6 +198,20 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                 {busy === 'markdown' ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="file-copy" className="size-4" />}
                 {iconOnly ? null : t(isMobile ? 'chat.messageSelection.copyMarkdownShort' : 'chat.messageSelection.copyMarkdown')}
             </Button>
+            {forwardTarget ? (
+                <Button
+                    type="button"
+                    variant="outline"
+                    size={iconOnly ? 'icon' : buttonSize}
+                    className={cn('shrink-0', iconOnly && 'size-9')}
+                    aria-label={iconOnly || isMobile ? t('chat.btw.forwardToMain') : undefined}
+                    disabled={nothingSelected || busy !== null || !forwardTarget.directory}
+                    onClick={() => void runForward()}
+                >
+                    {busy === 'forward' ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="arrow-go-forward" className="size-4" />}
+                    {iconOnly || isMobile ? null : t('chat.btw.forwardToMain')}
+                </Button>
+            ) : null}
             <Button
                 type="button"
                 variant="default"

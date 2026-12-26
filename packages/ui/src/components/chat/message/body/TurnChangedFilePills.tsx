@@ -1,7 +1,7 @@
 import React from 'react';
 import type { TurnChangedFile } from '../../lib/turns/types';
 import { cn } from '@/lib/utils';
-import { useChatSessionSelection } from '../../chatColumnSession';
+import { useChatSessionSelection, useChatTranscriptDirectory } from '../../chatColumnSession';
 import { useOpenTurnDiff } from '../useOpenTurnDiff';
 import { Icon } from '@/components/icon/Icon';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -65,14 +65,18 @@ const StaticTurnChangedFilePills = React.memo(({ files }: { files: TurnChangedFi
     </>
 ));
 
-const InteractiveTurnChangedFilePills = React.memo(({ files, turnId }: { files: TurnChangedFile[]; turnId?: string }) => {
+const InteractiveTurnChangedFilePills = React.memo(({ files, turnId, sessionId: explicitSessionId }: { files: TurnChangedFile[]; turnId?: string; sessionId?: string }) => {
     const effectiveDirectory = useEffectiveDirectory();
-    const { sessionId } = useChatSessionSelection();
+    const transcriptDirectory = useChatTranscriptDirectory();
+    const directory = transcriptDirectory ?? effectiveDirectory ?? null;
+    const panelDirectory = effectiveDirectory ?? transcriptDirectory ?? null;
+    const { sessionId: columnSessionId } = useChatSessionSelection();
+    const sessionId = explicitSessionId ?? columnSessionId;
     const openFileTurnDiff = useOpenTurnDiff();
 
     const openTurnDiff = React.useCallback((file: string) => {
-        openFileTurnDiff({ directory: effectiveDirectory ?? null, file, sessionId, turnId });
-    }, [effectiveDirectory, openFileTurnDiff, sessionId, turnId]);
+        openFileTurnDiff({ directory, panelDirectory, file, sessionId, turnId });
+    }, [directory, openFileTurnDiff, panelDirectory, sessionId, turnId]);
 
     return (
         <>
@@ -119,7 +123,7 @@ function ChangedFileOverflow({ expanded, hiddenCount, onToggle }: { expanded: bo
     );
 }
 
-export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn }: { files?: TurnChangedFile[]; turnId?: string; isLatestTurn: boolean }) => {
+export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn, sessionId }: { files?: TurnChangedFile[]; turnId?: string; isLatestTurn: boolean; sessionId?: string }) => {
     const [expanded, setExpanded] = React.useState(false);
     if (!files || files.length === 0) return null;
 
@@ -127,7 +131,7 @@ export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn }:
     const visibleFiles = expanded || hiddenCount <= 0 ? files : files.slice(0, CHANGED_FILE_CHIP_LIMIT);
     return <>
         {isLatestTurn || turnId
-            ? <InteractiveTurnChangedFilePills files={visibleFiles} turnId={isLatestTurn ? undefined : turnId} />
+            ? <InteractiveTurnChangedFilePills files={visibleFiles} turnId={isLatestTurn ? undefined : turnId} sessionId={sessionId} />
             : <StaticTurnChangedFilePills files={visibleFiles} />}
         {hiddenCount > 0 && <ChangedFileOverflow expanded={expanded} hiddenCount={hiddenCount} onToggle={() => setExpanded((value) => !value)} />}
     </>;

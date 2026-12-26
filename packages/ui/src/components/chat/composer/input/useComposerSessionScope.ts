@@ -43,8 +43,6 @@ export function useComposerSessionScope({
 
     const currentSessionId = chatColumnSession ? chatColumnSession.sessionId : liveSessionId;
 
-    const messageSelectionActive = useMessageSelecting(currentSessionId);
-
     React.useEffect(() => {
         if (inputModeParentRef.current !== null && inputModeParentRef.current !== currentSessionId) {
             setInputMode('normal');
@@ -96,6 +94,14 @@ export function useComposerSessionScope({
         : fallbackDirectory || undefined;
 
     const isBtwPanelVisible = btwHoldsDock(btwPanel, hasPendingForm);
+
+    const parentSelectionActive = useMessageSelecting(currentSessionId);
+    const btwSelectionActive = useMessageSelecting(isBtwPanelVisible ? btwSessionId : null);
+    const selectionSessionId = btwSelectionActive ? btwSessionId : parentSelectionActive ? currentSessionId : null;
+    const messageSelectionActive = Boolean(selectionSessionId);
+    const selectionDirectory = selectionSessionId
+        ? btwSelectionActive ? btwDirectory : chatColumnSession?.directory ?? currentSessionDirectoryForSync ?? currentDirectory ?? null
+        : null;
 
     const immediateBtwSubmitRef = React.useRef<{ identity: ChatDraftIdentity; text: string } | null>(null);
 
@@ -251,6 +257,6 @@ export function useComposerSessionScope({
         pendingGuestIssue, consumePendingGuestIssue, pendingComposerReferenceCount, setNewSessionDraftTarget,
         hasPendingForm, trustPausedDirectory, currentManagementSessionId, draftPermissionMode,
         setDraftPermissionMode, abortPromptSessionId, acknowledgeSessionAbort, claimAttachmentSlot,
-        messageSelectionActive, hasPendingPermission, reviewDialogMounted, reviewDialogOpen,
+        messageSelectionActive, selectionSessionId, selectionDirectory, hasPendingPermission, reviewDialogMounted, reviewDialogOpen,
     };
 }

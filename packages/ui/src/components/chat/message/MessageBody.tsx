@@ -31,6 +31,7 @@ const MessageBody = React.memo(({ isUser, ...props }: MessageBodyProps) => {
                 userMessagePart={props.userMessagePart}
                 extraActions={props.extraActions}
                 promptOrigin={props.promptOrigin}
+                onForwardToMain={props.onForwardToMain}
             />
         );
     }

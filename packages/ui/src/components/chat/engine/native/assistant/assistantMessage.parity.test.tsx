@@ -40,6 +40,7 @@ const { useGuestActionHostStore } = await import('@/lib/guests/run-action');
 const { default: ChatMessage } = await import('../../../ChatMessage');
 const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
 const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
+const { BtwForwardContext } = await import('../../../btw/btwForwardContext');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
 const { MessageSliceContext } = await import('../../../message/messageSliceContext');
 const { findTermRanges } = await import('../../../search/chatSearchHighlight');
@@ -195,7 +196,7 @@ function NativeFixture({ value, hub, directory }: { value: AssistantMessageInput
     return <div data-native="" ref={ref}><IslandHost hub={hub} /></div>;
 }
 
-async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string) {
+async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string, forward: { forward: (role: 'user' | 'assistant', text: string) => void } | null = null) {
     await act(async () => {
         root.render(
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
@@ -204,12 +205,14 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
                         <I18nProvider>
                             <ChatColumnSessionContext.Provider value={{ sessionId, directory: directory ?? null }}>
                                 <ChatSurfaceContext.Provider value={surface}>
+                                    <BtwForwardContext.Provider value={forward}>
                                     <div data-react="">
                                         <MessageSliceContext.Provider value={value.slice ?? null}>
                                             <ChatMessage {...value} />
                                         </MessageSliceContext.Provider>
                                     </div>
                                     <NativeFixture value={value} hub={hub} directory={directory} />
+                                    </BtwForwardContext.Provider>
                                 </ChatSurfaceContext.Provider>
                             </ChatColumnSessionContext.Provider>
                         </I18nProvider>
@@ -941,9 +944,62 @@ test('the native context pin writes the assistant identity and updates the press
         getSession.mockRestore();
     }
 });
-test('peek omits the turn footer', async () => {
-    await compare(assistant(), 'peek');
-    expect(host.querySelector('[data-native] [data-message-footer]')).toBeNull();
+test('peek forwards an answer to the main chat in both renderers', async () => {
+    const forwarded: Array<['user' | 'assistant', string]> = [];
+    const { react, native } = await draw(assistant(), 'peek', undefined, undefined, { forward: (role, text) => { forwarded.push([role, text]); } });
+    expect(markup(native)).toBe(markup(react));
+    for (const side of [react, native]) {
+        expect(side.querySelector('[data-message-footer] button[aria-label="Forward to main chat"]')).not.toBeNull();
+        expect(side.querySelector('[data-message-footer] button[aria-label="Copy message text"]')).not.toBeNull();
+    }
+    const forward = errorButton(native, '[data-message-footer] button[aria-label="Forward to main chat"]');
+    await act(async () => { forward.click(); });
+    expect(forwarded).toEqual([['assistant', '## Answer\n\nThe result is ready.']]);
+});
+
+test('peek offers Select messages for the side chat on the answer and marks the turn for selection in both renderers', async () => {
+    useMessageSelectionStore.getState().end();
+    const { react, native } = await draw(assistant(), 'peek', undefined, undefined, { forward: () => {} });
+    expect(markup(native)).toBe(markup(react));
+    const trigger = native.querySelector<HTMLButtonElement>('[data-message-footer] button[aria-label="More actions"]')!;
+    await act(async () => { trigger.click(); });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === 'Select messages');
+    expect(item).toBeDefined();
+    await act(async () => { item?.click(); });
+    expect(useMessageSelectionStore.getState().selection?.sessionId).toBe(sessionId);
+    expect(native.querySelector('[data-message-select-unit]')?.getAttribute('data-message-select-unit')).toBe('answer:prompt');
+    expect(react.querySelector('[data-message-select-unit]')?.getAttribute('data-message-select-unit')).toBe('answer:prompt');
+    useMessageSelectionStore.getState().end();
+});
+
+test('peek keeps the turn footer facts and only peek-safe actions, matching ChatMessage', async () => {
+    const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+        const files = [{ file: 'src/a.ts', additions: 2, deletions: 1, inTurnDiff: true }];
+        const value = { ...assistant(), turnGroupingContext: { ...turn, changedFiles: files } };
+        const { react, native } = await draw(value, 'peek');
+        expect(markup(native)).toBe(markup(react));
+        for (const side of [react, native]) {
+            const footer = side.querySelector('[data-message-footer]');
+            expect(footer).not.toBeNull();
+            expect(footer?.querySelector('[data-fact-priority="1"]')?.textContent).toContain('build');
+            expect(footer?.querySelector('[data-fact-model]')).not.toBeNull();
+            expect(footer?.querySelector('button[title="src/a.ts"]')).not.toBeNull();
+            expect(side.querySelector('[data-message-actions]')).toBeNull();
+            expect(side.querySelector('button[aria-label="Copy link"]')).toBeNull();
+            expect(side.querySelector('button[aria-label="Continue from this answer"]')).toBeNull();
+            expect(side.querySelector('button[aria-pressed]')).toBeNull();
+            expect(footer?.querySelector('button[aria-label="Copy message text"]')).not.toBeNull();
+        }
+        await act(async () => { errorButton(native, '[data-message-footer] button[aria-label="Copy message text"]').click(); });
+        expect(write.mock.calls).toEqual([['## Answer\n\nThe result is ready.']]);
+        const more = errorButton(native, '[data-message-footer] button[aria-label="More actions"]');
+        await act(async () => { more.click(); });
+        const labels = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+        expect(labels).toEqual(['Save as image', 'Save as plan']);
+        expect(labels).not.toContain('Select messages');
+        expect(labels).not.toContain('Copy link');
+    } finally { write.mockRestore(); }
 });
 test('VS Code omits the pin and keeps its desktop actions', async () => {
     registerRuntimeAPIs(runtimeApis({ platform: 'vscode', isDesktop: false, isVSCode: true }));

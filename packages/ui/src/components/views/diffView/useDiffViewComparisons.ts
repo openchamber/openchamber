@@ -45,6 +45,7 @@ export const isCompleteImageVersions = ({ original, modified }: { original: stri
 interface DiffViewComparisonsOptions {
     currentSessionId: string | null;
     rootDirectory: string | undefined;
+    turnDirectory?: string | null;
     activeDiffScope: DiffScope;
     status: GitStatus | null;
     effectiveDirectory: string | undefined;
@@ -66,7 +67,7 @@ interface DiffViewComparisonsOptions {
 }
 
 export function useDiffViewComparisons({
-    currentSessionId, rootDirectory, visible, activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope,
+    currentSessionId, rootDirectory, turnDirectory, visible, activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope,
     onDiffScopeChange, fetchBranches, git, isGitRepo, diffScope, turnId, expandedFiles, liveStackedFiles, t, commitLimit, allRefs, commentJump,
 }: DiffViewComparisonsOptions) {
     const {
@@ -76,7 +77,7 @@ export function useDiffViewComparisons({
         settled: turnDiffSettled,
         error: turnDiffError,
         retry: retryTurnDiff,
-    } = useLastTurnDiff(currentSessionId, rootDirectory ?? undefined, { enabled: visible, live: activeDiffScope === 'turn', from: activeDiffScope === 'turn' ? turnId : undefined });
+    } = useLastTurnDiff(currentSessionId, turnDirectory ?? rootDirectory ?? undefined, { enabled: visible, live: activeDiffScope === 'turn', from: activeDiffScope === 'turn' ? turnId : undefined });
 
     const lastTurnDiffData = React.useMemo(() => {
         const map = new Map<string, DiffData>();
