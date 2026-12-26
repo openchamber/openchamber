@@ -43,7 +43,7 @@ const startInside = async ({ password = TOKEN } = {}) => {
   const { createUiAuth } = await import('../ui-auth/ui-auth.js');
   const auth = createUiAuth({ password, readSettingsFromDiskMigrated: async () => ({}) });
   const seen = [];
-  const state = { logins: 0, refuseNext: 0, sseClosed: 0, sseRequests: [], sseResponses: [] };
+  const state = { logins: 0, refuseNext: 0, sseClosed: 0, sseRequests: [], sseResponses: [], secretAnswers: [] };
   const app = express();
   app.post('/auth/session', express.json(), (req, res) => {
     state.logins += 1;
@@ -73,7 +73,13 @@ const startInside = async ({ password = TOKEN } = {}) => {
     req.on('end', () => res.json({ raw: Buffer.concat(chunks).toString('utf8') }));
   });
   registerOpenChamberControlRoutes(app, {
-    controlService: { execute: async (action, input) => ({ action, input }) },
+    controlService: {
+      execute: async (action, input) => ({ action, input }),
+      answerSecret: async (input) => {
+        state.secretAnswers.push({ callId: input.callId, keys: Object.keys(input).sort() });
+        return { status: 'answered' };
+      },
+    },
   });
   app.get('/api/event', (req, res) => {
     state.sseRequests.push(req);
@@ -522,6 +528,58 @@ describe('space dispatcher', () => {
       expect(response.status, body.action).toBe(200);
       expect(await response.json()).toEqual(body);
     }
+  });
+
+  describe('secret card answers', () => {
+    const spaceHeaders = { 'content-type': 'application/json', 'x-opencode-directory': encodeURIComponent(`/spaces/${ID}/repo`), 'x-opencode-directory-encoding': 'uri' };
+    const plainHttp = { 'x-forwarded-proto': 'http' };
+    const typedAnswers = [
+      { sessionId: 'ses_space', callId: 'call_value', value: 'fixture-not-a-secret' },
+      { sessionId: 'ses_space', callId: 'call_values', values: { API_TOKEN: 'fixture-not-a-secret' }, remember: [], save: [], saveGlobally: [], saved: [] },
+    ];
+
+    it('refuses a typed answer for a space over plain HTTP from another computer, without asking the space', async () => {
+      await start({ host: { commonMiddleware: true } });
+      const routes = [
+        [host.url('/api/openchamber/secret/answer'), spaceHeaders],
+        [host.url(`/api/spaces/${ID}/openchamber/secret/answer`), { 'content-type': 'application/json' }],
+        [host.url('/api/OpenChamber/Secret/Answer/'), spaceHeaders],
+      ];
+      for (const [url, headers] of routes) {
+        for (const body of typedAnswers) {
+          const response = await fetch(url, { method: 'POST', headers: { ...headers, ...plainHttp }, body: JSON.stringify(body) });
+          expect(response.status, `${url} ${body.callId}`).toBe(403);
+          expect(await response.json()).toMatchObject({ code: 'insecure_connection' });
+        }
+      }
+      const unreadable = await fetch(host.url('/api/openchamber/secret/answer'), { method: 'POST', headers: { ...spaceHeaders, ...plainHttp }, body: '{"value":' });
+      expect(unreadable.status).toBe(400);
+      expect(inside.seen).toHaveLength(0);
+      expect(inside.state.secretAnswers).toHaveLength(0);
+    });
+
+    it('carries an answer without a value into the space over plain HTTP, and a typed one over a local connection or through an HTTPS proxy', async () => {
+      await start({ host: { commonMiddleware: true } });
+      const send = (body, extra = {}) => fetch(host.url('/api/openchamber/secret/answer'), { method: 'POST', headers: { ...spaceHeaders, ...extra }, body: JSON.stringify(body) });
+      const httpsProxy = {
+        'x-real-ip': '192.168.1.20',
+        'x-forwarded-for': '192.168.1.20',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'openchamber.example',
+        'cf-connecting-ip': '192.168.1.20',
+        'true-client-ip': '192.168.1.20',
+      };
+      expect((await send({ sessionId: 'ses_space', callId: 'call_decline', declined: true }, plainHttp)).status).toBe(200);
+      expect((await send({ sessionId: 'ses_space', callId: 'call_saved', values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_TOKEN'] }, plainHttp)).status).toBe(200);
+      expect((await send(typedAnswers[0])).status).toBe(200);
+      expect((await send({ ...typedAnswers[0], callId: 'call_proxied' }, httpsProxy)).status).toBe(200);
+      expect(inside.state.secretAnswers).toEqual([
+        { callId: 'call_decline', keys: ['callId', 'declined', 'sessionId'] },
+        { callId: 'call_saved', keys: ['callId', 'remember', 'save', 'saveGlobally', 'saved', 'sessionId', 'values'] },
+        { callId: 'call_value', keys: ['callId', 'sessionId', 'value'] },
+        { callId: 'call_proxied', keys: ['callId', 'sessionId', 'value'] },
+      ]);
+    });
   });
 
   it('applies the route rules to a request addressed by its directory', async () => {

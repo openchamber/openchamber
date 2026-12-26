@@ -4,7 +4,7 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { UpstreamFailure, UpstreamPolicy, UpstreamRequester } from '../upstreams/contracts.js';
-import { answerFailure, createUpstreamForwarder, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
+import { answerFailure, createUpstreamForwarder, readRequestBody, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
 import { NodeError, failureCode, shortText } from './errors.js';
 import { adaptWaitSnapshot } from './extension-waits.js';
 import { upstreamKeyOfNode, type NodeSessions } from './sessions.js';
@@ -142,25 +142,6 @@ const answerRewriter = (nodeId: string, pathname: string, logger: { warn?: (mess
   if (!rewritten.lines) return () => createAnswerRewriter(rewritten.paths, rewrite);
   return () => createLineRewriter(rewritten.paths, rewrite, () => logger.warn?.(`[nodes] a line of machine ${nodeId}'s answer to ${pathname} is not JSON or is longer than the hub rewrites; it passed unchanged`));
 };
-
-const readBody = (req: IncomingMessage, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  let over = false;
-  req.on('data', (chunk: Buffer) => {
-    if (over) return;
-    size += chunk.length;
-    if (size > cap) {
-      over = true;
-      resolve(null);
-      req.resume();
-      return;
-    }
-    chunks.push(chunk);
-  });
-  req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
-  req.on('error', reject);
-});
 
 const translateDirectoryHeader = (req: DirectoryRequest, nodeId: string) => {
   const header = req.headers['x-opencode-directory'];
@@ -302,7 +283,7 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       let body: Buffer | null = null;
       if ((bodyRoute || control) && !req.readableEnded) {
-        const raw = await readBody(req, maxBodyBytes);
+        const raw = await readRequestBody(req, maxBodyBytes);
         if (raw === null) {
           answerFailure(res, 413, 'body_too_large', 'This request body is larger than the hub reads for a machine.');
           return;
