@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const SSH = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=15"];
 const BUSY = /requested role conflicts|all build places are taken|a build did not freeze|active held by|empty shared active|HID idle below|insufficient (disk|aggregate)|memory pressure is not normal|counted CPU load|disk below|prompt guard stopped/;
-const INTERRUPTED = /deadline reached|No window has the keyboard|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED .*:443|curl: \(\d+\)|FailedToOpenSocket|ConnectionRefused|failed to resolve host/;
+const INTERRUPTED = /deadline reached|No window has the keyboard|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED .*:443|curl: \(\d+\)|Could not resolve host|Failed to connect to|Recv failure|spurious network error|failed to download|FailedToOpenSocket|ConnectionRefused|failed to resolve host/;
 const KEYS = { opencode: "OpenCode Console", "zai-coding-plan": "default" };
 
 const args = process.argv.slice(2);

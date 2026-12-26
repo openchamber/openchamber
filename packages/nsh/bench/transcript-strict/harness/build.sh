@@ -25,6 +25,11 @@ if [ ! -e packages/electron/resources/web-dist ]; then
   ln -s ../../web/dist packages/electron/resources/web-dist
 fi
 space
+if [ -f packages/nsh/scripts/nsh-compiler.sh ]; then
+  sh packages/nsh/scripts/setup.sh
+  bash "$harness/../../../scripts/nsh-compiler-cli.sh" packages/nsh
+  export NSH_COMPILER_REQUIRED=1
+fi
 (cd packages/nsh && ./scripts/nsh package --target macos --id dev.openchamber.nsh.strict-benchmark --name NSHStrict .)
 space
 /usr/bin/swiftc "$harness/window-state.swift" -o "$BENCH_ROOT/window-state"

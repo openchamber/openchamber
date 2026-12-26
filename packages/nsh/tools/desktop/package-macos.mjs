@@ -41,7 +41,7 @@ if (process.platform !== "darwin" || args.includes("--help") || !option("--out")
 }
 const out = resolve(option("--out"));
 const timings = {};
-const packaging = { ...process.env, OPENCHAMBER_NSH_HOME: home, OPENCHAMBER_NSH_TEST_BUILD: "1" };
+const packaging = { ...process.env, OPENCHAMBER_NSH_HOME: home, OPENCHAMBER_NSH_TEST_BUILD: "1", NSH_COMPILER_REQUIRED: "1" };
 
 const git = (...words) => run("git", words, { cwd: repo, capture: true }).trim();
 const commit = git("rev-parse", "HEAD");
@@ -53,6 +53,7 @@ if (existsSync(out)) throw new Error(`${out} already exists`);
 await mkdir(home, { recursive: true });
 await mkdir(dirname(out), { recursive: true });
 
+const compiler = await step("compiler", patchedCompiler);
 await step("dependencies", () => run("bun", ["install", "--frozen-lockfile"], { cwd: repo }));
 const payload = await step("server", serverPayload);
 const built = await step("app", packageApp);
@@ -75,6 +76,7 @@ try {
   await writeFile(join(work, "build.json"), `${JSON.stringify({
     commit,
     changed: Boolean(changed),
+    compiler,
     app: basename(app),
     executableSha256: await sha256(join(app, "Contents/MacOS", executable)),
     archiveSha256: await sha256(archive),
@@ -190,8 +192,18 @@ async function nodeBinary() {
   return kept;
 }
 
-async function packageApp() {
+async function patchedCompiler() {
   run("sh", [join(nsh, "scripts/setup.sh")], { cwd: nsh });
+  run("bash", [join(nsh, "scripts/nsh-compiler-cli.sh")], { env: packaging });
+  const ask = (word) => run("sh", [join(nsh, "scripts/nsh-compiler.sh"), word], { capture: true, env: packaging }).trim();
+  const version = /^NSH_PINNED_VERSION=(.+)$/m.exec(await readFile(join(nsh, "scripts/nsh"), "utf8"))[1];
+  const patches = ask("--revision");
+  const cli = ask(join(home, `nsh-${version}/bin/nsh`));
+  if (patches && !cli.endsWith(`nsh-${version}-${patches}/bin/nsh`)) throw new Error(`${cli} is not the compiler of the patches ${patches}`);
+  return { patches: patches || null, sha256: await sha256(cli) };
+}
+
+async function packageApp() {
   run(join(nsh, "scripts/nsh"), ["package", "--target", "macos", "."], {
     cwd: nsh,
     env: packaging,
