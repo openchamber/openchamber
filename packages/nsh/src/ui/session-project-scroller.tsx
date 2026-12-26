@@ -16,6 +16,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../lib/i18n";
 import { shiftKeyListeners } from "../state/shift-key-held";
 import { memo, select } from "../state/bind";
+import { SelectedRowFill, useBuiltinSelectedFill } from "./builtin-selected-fill";
 import { Button } from "./button";
 import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicator";
 import { useConfirmDialog } from "./confirm-dialog";
@@ -153,6 +154,8 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     if (row.kind !== "project-header" || row.underMachine || (sortGroups().get(row.section.project.id) ?? PROJECTS) !== sortGroup) return [];
     return sortGroup === PROJECTS && traitsOf(row.section.project.normalizedPath).foreignDisk ? [] : [row.key];
   });
+  const builtinFill = useBuiltinSelectedFill("bg-oc-selected");
+  const selectedFill = () => props.view.isVSCode ? "bg-oc-selected" : builtinFill();
   const blockDrags = sidebarBlockDrags({
     rowIndex: (key) => rowModel().rowIndexByKey.get(key) ?? -1,
     sortableKeys,
@@ -597,7 +600,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     if (!drag?.start) return null;
     const row = draggedRow();
     return row ? (
-      <Overlay style={{ top: drag.start.y + blockDrags.offset(drag), left: drag.start.x, width: drag.start.width, height: drag.start.height, pointerEvents: "none" }}>
+      <Overlay style={{ top: drag.start.y + blockDrags.offset(drag), left: drag.start.x, width: drag.start.width, height: drag.start.height, pointerEvents: "box-only" }}>
         <RowDragPreview tinted={false} copy={renderRow(row, true)} />
       </Overlay>
     ) : null;
@@ -610,6 +613,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
   };
   // Keep the scroller and its keyed list mounted while the row model changes.
   return (
+    <SelectedRowFill.Provider value={selectedFill}>
     <View testID={props.testID} {...shiftKeyListeners} class="relative min-h-0 flex-1" accessibilityState={{ busy: props.model.pendingRemoval === true }}
       onLayout={tracing("sidebar") ? ({ bounds }) => trace("sidebar", "scroller-layout", bounds) : undefined}>
       <ScrollableOverlay testID={id("scroll")} ref={scrollRef.set} useScrollShadow hideTopScrollShadow scrollShadowSize={40}
@@ -636,5 +640,6 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       <FolderDeleteConfirmDialog value={folderDelete()} setValue={folderDelete.set} onConfirm={confirmFolderDelete} />
       {confirm.dialog}
     </View>
+    </SelectedRowFill.Provider>
   );
 }

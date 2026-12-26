@@ -2,6 +2,7 @@ import { cleanup, computed, context, keymap, Overlay, signal, untracked, View } 
 import type { GestureResponderEvent, JSX, TouchPoint, ViewRef } from "nsh";
 
 import { FOCUS_FILL } from "./focus";
+import { LISTED_ROW_GAP } from "./listed-session-row";
 import { singleFlight, type ListBounds, type RowDragScroll } from "./row-drag-scroll";
 
 type Point = { x: number; y: number };
@@ -284,7 +285,9 @@ export function SessionFolderDndScope(props: SessionFolderDndScopeProps) {
       if (props.renderDragPreview) {
         const session = source.session();
         void measure(source.node).then((rect) => {
-          if (mounted && active() === source && rect) preview.set({ rect, startY: point.y, session });
+          if (!mounted || active() !== source || !rect) return;
+          const row = { ...rect, y: rect.y + LISTED_ROW_GAP, height: rect.height - 2 * LISTED_ROW_GAP };
+          preview.set({ rect: row, startY: point.y, session });
         });
       }
       return true;
@@ -327,9 +330,9 @@ export function SessionFolderDndScope(props: SessionFolderDndScopeProps) {
       if (content == null) return null;
       return (
         <Overlay
-          style={{ top: previewTop(shown.rect, shown.startY), left: shown.rect.x, width: shown.rect.width, height: shown.rect.height, pointerEvents: "none" }}
+          style={{ top: previewTop(shown.rect, shown.startY), left: shown.rect.x, width: shown.rect.width, height: shown.rect.height, pointerEvents: "box-only" }}
         >
-          <View accessibilityElementsHidden style={{ pointerEvents: "none" }}>{content}</View>
+          <View accessibilityElementsHidden class="h-full" style={{ pointerEvents: "none" }}>{content}</View>
         </Overlay>
       );
     })()}

@@ -2,11 +2,9 @@ import { computed, effect, PanResponder, platform, Scroll, signal, Text, View } 
 import type { JSX, ScrollRef } from "nsh";
 
 import { sessionTabRevealDelta, SESSION_TAB_EDGE_FADE_PX } from "@/components/layout/sessionTabReveal";
-import { useOptionalThemeSystem } from "@/contexts/useThemeSystem";
 import type { Session } from "@/lib/opencode/model";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { getLeadAvatar } from "@/lib/sessionLead";
-import { themes } from "@/lib/theme/themes";
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { GLOBAL_SESSION_TAB_SCOPE, useSessionTabsStore } from "@/stores/useSessionTabsStore";
@@ -15,8 +13,8 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
-import { useHook } from "../state/hooks/use-hook";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
+import { useBuiltinSelectedFill } from "./builtin-selected-fill";
 import { ContextMenu } from "./context-menu";
 import { createShownFocus } from "./focus";
 import { Icon } from "./icon";
@@ -124,15 +122,6 @@ const titleMask = (title: string) => {
 };
 
 const part = (testID: string | undefined, suffix: string) => (testID ? `${testID}-${suffix}` : undefined);
-
-function useActiveTabFill(): () => string {
-  const theme = useHook(() => useOptionalThemeSystem()?.currentTheme);
-  return () => {
-    const current = theme();
-    if (!current || !themes.includes(current)) return "bg-interactive-selection";
-    return current.metadata.variant === "light" ? "bg-foreground/7" : "bg-foreground/13";
-  };
-}
 
 function SessionTabItem(props: TabItemProps) {
   const menuOpen = signal(false);
@@ -363,7 +352,7 @@ function SessionTabItem(props: TabItemProps) {
 }
 
 export function SessionTabsStrip(props: SessionTabsStripProps) {
-  const activeFill = useActiveTabFill();
+  const activeFill = useBuiltinSelectedFill("bg-interactive-selection");
   const wiring = useSessionTabsWiring();
   const closeTab = (id: string) => (props.closeSessionTab ?? closeSessionTab)(id);
   const tabIds = select(useSessionTabsStore, (state) => state.tabIds);

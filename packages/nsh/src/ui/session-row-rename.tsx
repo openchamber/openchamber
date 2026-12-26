@@ -7,6 +7,7 @@ import type { RowPlace } from "@/components/session/sidebar/types";
 import type { ProjectEntry } from "@/lib/api/types";
 
 import { t } from "../lib/i18n";
+import { SelectedRowFill } from "./builtin-selected-fill";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { ListedSessionRow } from "./listed-session-row";
@@ -58,6 +59,7 @@ export const renamingSession = () => openRenames() > 0;
 export function SessionRowRename(props: SessionRowRenameProps) {
   openRenames.update((count) => count + 1);
   cleanup(() => openRenames.update((count) => count - 1));
+  const selectedFill = SelectedRowFill();
   const rowMargin = ListedSessionRow() ? "my-px" : "my-0.5";
   let form: ViewRef | null = null;
   const pressedOutside = ({ pagePosition }: { pagePosition: Point }) => {
@@ -148,7 +150,7 @@ export function SessionRowRename(props: SessionRowRenameProps) {
       style={{ paddingStart: px(sessionDetailedRowPaddingLeft(props.depth)) }}
       class={cx(
         `group relative ${rowMargin} flex-row items-center rounded-md pe-2.5 py-1.5`,
-        props.isActive && !props.repeat && "bg-oc-selected text-interactive-selection-foreground",
+        props.isActive && !props.repeat && `${selectedFill()} text-interactive-selection-foreground`,
       )}
     >
       <SessionTimelineRowBody

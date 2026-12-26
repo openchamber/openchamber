@@ -22,6 +22,7 @@ import type { RowGuestMark } from "@/lib/guests/marks";
 import { t } from "../lib/i18n";
 import { memo, select as readStore } from "../state/bind";
 import { sameJson } from "../state/same-json";
+import { SelectedRowFill } from "./builtin-selected-fill";
 import { ContextMenu } from "./context-menu";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
@@ -92,6 +93,7 @@ const noWork = () => {};
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 export function SessionNodeItem(props: SessionNodeItemProps) {
+  const selectedFill = SelectedRowFill();
   const rowMargin = ListedSessionRow() ? "my-px" : "my-0.5";
   const node = () => props.liveNode ?? props.node;
   const session = () => node().session;
@@ -265,7 +267,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
           <View testID={testID()} style={{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }}
             onMouseEnter={() => hovered.set(true)} onMouseMove={preview.area.onMouseMove} onMouseLeave={() => { hovered.set(false); preview.area.onMouseLeave(); }}
             focusable={false} onPress={selectFromRow} onFocusIn={() => { focusWithin.set(true); actionsFocus.set(true); menuKey.onFocusIn(); }} onFocusOut={() => { focusWithin.set(false); actionsFocus.set(false); menuKey.onFocusOut(); }}
-            class={`group relative ${rowMargin} cursor-pointer flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
+            class={`group relative ${rowMargin} cursor-pointer flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? `${selectedFill()} text-interactive-selection-foreground` : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
             {!twoLines() ? leadSlot(true) ?? chevron() ?? placeSlot() ?? <View class="h-3.5 w-3.5 shrink-0" /> : null}
             <Tooltip disabled={previewDisabled()} reach={preview} hold={touch}
               side="right" sideOffset={8} class="max-w-xs text-start"

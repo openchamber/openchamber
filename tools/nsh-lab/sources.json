@@ -1620,6 +1620,10 @@
       "executable": false,
       "sha256": "8f445fa75d0f5c606feb1228d0d7b87fc4bf2270cfbe7634b1018b0d02b570e4"
     },
+    "loop/scenarios/sidebar-leftovers.mjs": {
+      "executable": false,
+      "sha256": "ec346d2f6e01b2ed48ae7f309b3d39f0186f119b6d7096eb3c7112c8b989f321"
+    },
     "loop/scenarios/small-controls.mjs": {
       "executable": false,
       "sha256": "111b3fd0a1d288b74e4d84937b75eaa25597178e522e7137dedf269b38c82731"
