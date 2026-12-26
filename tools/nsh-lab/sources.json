@@ -1452,6 +1452,10 @@
       "executable": false,
       "sha256": "e99802c59db68365710be5637db3098107a53ec21602adae735b977334996892"
     },
+    "loop/scenarios/model-card.mjs": {
+      "executable": false,
+      "sha256": "d9811af4010db4d58b8691285ae32253739a70e7207b0cefc37a1f881565072b"
+    },
     "loop/scenarios/more-actions-sheet.mjs": {
       "executable": false,
       "sha256": "01850da45f8e435deeaa499e20bb4e82d564cc7292b743fd01576c5ade9fb95f"
@@ -1467,6 +1471,10 @@
     "loop/scenarios/panel-tabs.mjs": {
       "executable": false,
       "sha256": "641656352f82a9ed146330428d4874f56e37cbf37a3b7dfbb406c2f1cbfe7e31"
+    },
+    "loop/scenarios/paste-choice.mjs": {
+      "executable": false,
+      "sha256": "93af9e66cd31ccb1d077704c081fe73f8609fca5832137b6378691979f80a096"
     },
     "loop/scenarios/permission-deny-reason.mjs": {
       "executable": false,
@@ -1492,6 +1500,10 @@
       "executable": false,
       "sha256": "d2ed28709baf77d7605710f36fc3b5ff27afa8b51bcf2b6df987d7f1ff7be3ef"
     },
+    "loop/scenarios/provider-forms.mjs": {
+      "executable": false,
+      "sha256": "2cc109989036ba7c95c4ad0fa6a07378c5fdc857207a90fd6c15701a373d6e0f"
+    },
     "loop/scenarios/recovery.mjs": {
       "executable": false,
       "sha256": "0f9e49a86c7fa0420e6deedb87960d6d45e0adb602fd891ea8244598038b6197"
@@ -1515,6 +1527,10 @@
     "loop/scenarios/saved-workflow-pages.mjs": {
       "executable": false,
       "sha256": "15a2aa61b592b54cdbe2b1d758558af28fdc3ee8ca09d5894ce28903d08c4e80"
+    },
+    "loop/scenarios/script-rows.mjs": {
+      "executable": false,
+      "sha256": "53c702adbc0e752957b3c5ad6ff8267d699190b713633b0409564a10907dbe58"
     },
     "loop/scenarios/select.mjs": {
       "executable": false,
@@ -1627,6 +1643,10 @@
     "loop/scenarios/unsaved-page.mjs": {
       "executable": false,
       "sha256": "26a2afcd9771a865904ee68c5ccae2cfa322739d7e07ee64f4b0bfcdb7d02099"
+    },
+    "loop/scenarios/usage-credentials.mjs": {
+      "executable": false,
+      "sha256": "cbf8e0dc70bd6f1f087ab862a7d59413562f0cc0b031f3a8b53994b9a9a48053"
     },
     "loop/scenarios/usage-quiet.mjs": {
       "executable": false,
