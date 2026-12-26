@@ -5,11 +5,12 @@ import type { Handlers } from "./handlers";
 import { modifiersOf, NO_MODIFIERS, positions } from "./payloads";
 import { guestTakes } from "./pieces/hosts";
 import type { PageTouches, TouchPhase } from "./seam";
+import { hasSelection } from "./selection";
 import { isField, isInside, pathOf } from "./walk";
 
 const TAPS = ["onPress", "onPressDown", "onPressUp"];
 const LONG_PRESS_MS = 500;
-const TOUCH_MOVES_BY = 10;
+const MOVES_BY = 10;
 const PAN_STARTS_AT = 6;
 const VELOCITY_MS = 100;
 
@@ -235,7 +236,10 @@ export function createPress(page: Handlers) {
       event.preventDefault();
       setPan(pan, by);
     }
-    if (!pointer.cancelled && distance > TOUCH_MOVES_BY && (pointer.type === "touch" || responder)) cancelPress(pointer);
+    if (distance > MOVES_BY) {
+      clearTimeout(pointer.timer);
+      if (!pointer.cancelled && (pointer.type === "touch" || responder)) cancelPress(pointer);
+    }
   };
 
   const up = (event: PageEvent, cancelled: boolean) => {
@@ -269,7 +273,7 @@ export function createPress(page: Handlers) {
       return chosen.taken;
     }
     const { press } = last;
-    if (press && !last.held && !last.cancelled && !press.$page!.disabled && path.includes(press) && page.hears(press, "onPress")) page.call(press, "onPress", pressedAt(press, event, event.detail));
+    if (press && !last.held && !last.cancelled && !press.$page!.disabled && path.includes(press) && page.hears(press, "onPress") && !hasSelection(press)) page.call(press, "onPress", pressedAt(press, event, event.detail));
     return chosen.taken || last.pan !== undefined;
   };
 

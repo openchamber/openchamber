@@ -11,7 +11,8 @@
 
 Rules that are easy to break:
 
-- `onPress` comes from the browser's `click`, never from `pointerup`, so a screen reader's press works. A long press, a drag, a responder and a finger that moved 10 px cancel it.
+- `onPress` comes from the browser's `click`, never from `pointerup`, so a screen reader's press works. A long press, `drag()`, a pan, a responder and a finger that moved 10 px cancel it. A mouse may move inside what it presses, as in a browser, but a press that leaves text selected in it is none (React's `hasTextSelectionInside`). The engine drops every press that moved 10 px, also on a button, where React presses. A pointer that moved 10 px starts no long press.
+- The nearer of a control and a `selectable` view decides: selectable text inside a control can be selected, the label of a control inside selectable text cannot. Otherwise a quick second click would select a word of the label, and that and the next press would be lost.
 - A mouse press moves the focus as a browser does: to the nearest stop around it, without a ring, and away from the field or stop that had it when there is none. It stays where it is inside `focusable={false}`. A control that calls `preventDefault` on `mousedown` places the focus itself. A ring shows only if the last input was a key.
 - Nothing inside a disabled view is pressed, and neither is what is around that view when the press was on a control inside.
 - A part of the engine (`pieces/hosts.md`) comes before the page elements around it. `guestTakes(target, kind)` asks whether a view inside takes a press, wheel, menu or file drag; if it does, the elements around hear nothing. Everything around hears a key after the part, with `defaultPrevented` if the part captured it, but not one typed into a field, editor or terminal. Focus, hover and touches pass through, and a listener around a scroller inside observes its wheel. A page root inside a part is the page again: `partAround` takes the nearer of the two.

@@ -10,6 +10,11 @@ export function clearSelection(element: PageElement): void {
   if (selection?.rangeCount && selection.getRangeAt(0).intersectsNode(element)) selection.removeAllRanges();
 }
 
+export function hasSelection(element: PageElement): boolean {
+  const selection = selectionOf(element);
+  return !!selection?.rangeCount && !selection.isCollapsed && (element.contains(selection.anchorNode) || element.contains(selection.focusNode));
+}
+
 export function selectAll(element: PageElement): void {
   let area = element;
   for (let around: PageElement | null = element; around; around = around.parentNode) if (around.$page?.selectable) area = around;

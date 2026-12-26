@@ -48,7 +48,7 @@ const focused = (side) => side.evaluate(`(() => { let n = document.activeElement
 const query = ({ sessions }) => `?session=${sessions.main}&settings=general&page-dom=settings`
 /** Other parts of the page layer (popover, menu, dialog) build their scenarios with it too. */
 export const scenario = (name, source, run) => ({ name, query, run: async (side, tools) => {
-  const nsh = side.kind === "nsh"
+  const nsh = side.kind !== "react"
   if (nsh) {
     await side.waitText("Running work", { timeoutMs: 30_000 })
     // The page can load itself once more as it opens, and takes a harness built too early with it.
@@ -116,6 +116,30 @@ export const scenarios = [
     await on.press("x"); await on.is("a key typed later shows it", [true, true], ring)
     await on.is("and is no second focus", ["focus", "ENGINE onKeyDown"])
     await on.does("refs.plain.blur(); refs.plain.focus()"); await on.is("and so does focus() after a key", [true, true], ring)
+  }),
+  scenario("drag", ({ box, el, say }) => [
+    box("row", { onPress: say("row") }),
+    box("slow", { onLongPress: say("held"), delayLongPress: 200, onPress: say("slow") }),
+    el("view", { id: "message", onPress: say("message"), style: { alignSelf: "flex-start" } }, el("view", { selectable: true }, el("text", { id: "reads" }, "some words to read and to select"))),
+    el("text", { id: "words", selectable: true, onPress: say("words"), style: { alignSelf: "flex-start" } }, "some words to read and to select"),
+    el("view", { selectable: true, style: { alignSelf: "flex-start", flexDirection: "row", gap: 8 } }, el("text", { id: "beside" }, "words beside"), el("view", { role: "button", onPress: say("lab", (e) => e.clickCount) }, el("text", { id: "label" }, "label of a button"))),
+    el("view", { onPress: say("card"), style: { alignSelf: "flex-start" } }, el("view", { selectable: true }, el("text", {}, "words around"), el("view", { role: "button", onPress: say("inside", (e) => e.clickCount) }, el("text", { id: "inside" }, "a button inside")))),
+  ], async (on) => {
+    const pressed = async () => (await on.heard()).filter((each) => !each.startsWith("ENGINE"))
+    const selected = on.reads("return getSelection().toString().length > 0")
+    await on.drag("row", { x: 40, steps: 4 }); await on.is("a control is pressed, as a click in a browser", ["row"], pressed)
+    await on.drag("slow", { x: 40, steps: 4, ms: 500 }); await on.is("a mouse that moved holds nothing down", ["slow"], pressed)
+    for (const [id, name] of [["reads", "message"], ["words", "words"]]) {
+      await on.drag(id, { x: 40, steps: 4 }); await on.is(`${id}: selecting is no press`, [], pressed); await on.is(`${id}: selected`, true, selected)
+      await on.click(id); await on.is(`${id}: a click on what is selected only lets go of it`, [], pressed); await on.is(`${id}: nothing selected`, false, selected)
+      await on.click(id); await on.is(`${id}: the next one is a press`, [name], pressed)
+    }
+    for (const [id, name] of [["label", "lab"], ["inside", "inside"]]) {
+      await on.double(id); await on.is(`${id}: quick clicks in selectable text both press`, [`${name} 1`, `${name} 2`], pressed)
+      await on.wait(700); await on.click(id); await on.is(`${id}: and so does the next`, [`${name} 1`], pressed)
+    }
+    await on.drag("beside", { x: 110, steps: 6 }); await on.is("words selected up to a button", true, selected); await on.is("press nothing", [], pressed)
+    await on.click("label"); await on.is("and the button is pressed at once", ["lab 1"], pressed)
   }),
   scenario("mouse", ({ box, el, say }) => [
     el("view", { id: "row", onMouseEnter: say("in row"), onMouseLeave: say("out row"), style: { padding: 8 } }, box("a", { onMouseEnter: say("in a", (e) => e.pointerType), onMouseLeave: say("out a") }), box("b", { onMouseMove: say("move b", (e) => Math.round(e.position.y)), onMouseUp: say("up b", (e) => e.button) })),

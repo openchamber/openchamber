@@ -1514,7 +1514,7 @@
     },
     "loop/scenarios/page-events.mjs": {
       "executable": false,
-      "sha256": "1513a3606b5fb647abdc42c7ad14da5007c7be737a81ec0643b9fac4040744d9"
+      "sha256": "f2d295b70c8f652e405cec163e96ef829e1ef2194b60f68ebdcfc549f16c49bf"
     },
     "loop/scenarios/page-field.mjs": {
       "executable": false,
