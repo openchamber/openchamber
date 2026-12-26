@@ -1,0 +1,53 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -14744,7 +14744,22 @@
+     return true;
+   }
+ 
++  /** A tap that closes the modal it is in must not also click what the modal
++   * covered: the press ends at `pointerup`, and the browser makes its mouse
++   * events of the tap after that, where the finger was. A modal is the only
++   * such view: a tap that swaps a view for a field in place counts on them
++   * for the field's focus and the keyboard. */
++  keepTapInModal(e) {
++    if (e.pointerType !== "touch") return;
++    const modal = this.ancestors(e.target).find((view) => view._kind === "modal");
++    if (!modal) return;
++    e.target.addEventListener("touchend", (end) => {
++      if (end.cancelable && (modal._leaving || !modal.isConnected)) end.preventDefault();
++    }, { once: true, passive: false });
++  }
++
+   pointerDown(e) {
++    this.keepTapInModal(e);
+     this.cancelledClick = undefined;
+     this.lastPointer = e.pointerType;
+     // The field this press makes the app focus, if any (`mouseDown`).
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -2394,6 +2394,25 @@
+   delete globalThis.window;
+ });
+ 
++test("a tap that closes its modal keeps the browser from clicking what was under it", () => {
++  const { player } = fakePlayer();
++  const tap = (kind, change, pointerType = "touch") => {
++    let ended = null, prevented = false;
++    const target = { addEventListener: (type, listener) => { if (type === "touchend") ended = listener; } };
++    const layer = { _kind: kind, isConnected: true };
++    player.ancestors = () => [target, layer];
++    player.keepTapInModal({ target, pointerType });
++    Object.assign(layer, change);
++    ended?.({ cancelable: true, preventDefault: () => { prevented = true; } });
++    return prevented;
++  };
++  assert.equal(tap("modal", { _leaving: true }), true, "a modal that is animating out");
++  assert.equal(tap("modal", { isConnected: false }), true, "a modal that left at once");
++  assert.equal(tap("modal", {}), false, "a modal that stays: its fields take the focus");
++  assert.equal(tap("view", { isConnected: false }), false, "a view swapped for a field in place");
++  assert.equal(tap("modal", { _leaving: true }, "mouse"), false, "a mouse");
++});
++
+ test("a click outside a field ends its editing, unless in an input or a focusable={false} view", () => {
+   const { player } = fakePlayer();
+   player.editable = () => false;

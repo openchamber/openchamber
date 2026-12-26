@@ -46,6 +46,7 @@ export type ComposerApi = EditorFilesApi & {
   collapseFullscreen: () => void;
   send: (direct?: boolean) => void;
   pickFiles: () => Promise<void>;
+  pickPhoto: () => Promise<void>;
   redirectKey: (event: KeyEvent) => boolean;
   insertText: (text: string) => void;
   setText: (text: string) => void;
@@ -73,8 +74,10 @@ export type ComposerFooterControls = {
   canSend: () => boolean;
   hasContent: () => boolean;
   length: () => number;
+  attachmentFilenames: () => string[];
   send: () => void;
   pickFiles: () => Promise<void>;
+  pickPhoto: () => Promise<void>;
   insertText: (text: string) => void;
   setNotice: (text: string | null) => void;
   /** A file drag is over the composer. */
@@ -155,6 +158,7 @@ export type ComposerProps = {
   onAttachmentsChange?: (attachments: Attachment[]) => void;
   onCompositionChange?: (composing: string | null) => void;
   onReady?: (api: ComposerApi) => void;
+  inputShown?: boolean;
   testID?: string;
 };
 
@@ -225,8 +229,10 @@ export function Composer(props: ComposerProps) {
     canSend,
     hasContent,
     length: () => draft().length,
+    attachmentFilenames: () => pool().map((file) => file.filename),
     send: () => send(),
     pickFiles: files.pickFiles,
+    pickPhoto: files.pickPhoto,
     insertText: insertAtCaret,
     setNotice: (text) => notice.set(text),
     dragging,
@@ -244,6 +250,7 @@ export function Composer(props: ComposerProps) {
     collapseFullscreen: () => { if (untracked(expanded)) setExpanded(false, false); },
     send: (direct) => send(direct),
     pickFiles: files.pickFiles,
+    pickPhoto: files.pickPhoto,
     redirectKey: (event) => {
       const { control, alt, platform: command } = event.modifiers;
       if (!untracked(visible) || untracked(focused) || control || alt || command || [...event.key].length !== 1) return false;

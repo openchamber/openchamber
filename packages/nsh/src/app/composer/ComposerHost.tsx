@@ -32,6 +32,7 @@ import { clearSessionGoal, setSessionGoal } from "../goals/goal-actions";
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable, observeSessionGoal } from "../goals/goal-state";
 import { sessionCommandOf } from "./session-commands";
+import { createAttachSheet } from "./attach-sheet";
 import { imageSaveMode } from "./attachment-preview";
 import { removeReceivedPageReference } from "./received-page-context";
 import type { ChatRequests } from "./chat-requests";
@@ -120,9 +121,11 @@ export function ComposerHost(props: ComposerHostProps) {
     repositoryProvider, mobileModelAgentRow, startStarter,
   } = sendingState;
 
+  const inputShown = signal(true);
   const editor = (
     <Composer
       bare
+      inputShown={inputShown()}
       mobile={IS_MOBILE}
       heightLimit={phoneHeight?.limit}
       expanded={IS_MOBILE ? undefined : expandedComposer()}
@@ -233,10 +236,20 @@ export function ComposerHost(props: ComposerHostProps) {
   };
 
   const picking = signal(false);
-  const pickFiles = () => {
+  const holdWhilePicking = (picked: Promise<void> | undefined) => {
+    if (!picked) return;
     picking.set(true);
-    void controls()?.pickFiles().finally(() => picking.set(false));
+    void picked.finally(() => picking.set(false));
   };
+  const pickFiles = () => holdWhilePicking(controls()?.pickFiles());
+  const openGitHubPicker = () => controls()?.setNotice(t("common.unavailable"));
+  const attachSheet = IS_MOBILE ? createAttachSheet({
+    repositoryProvider, pickFiles,
+    pickPhoto: () => holdWhilePicking(controls()?.pickPhoto()),
+    openGitHubPicker: () => { toast.info(t("common.unavailable")); },
+    dropFocusReturn: () => mobileShell?.cancelOverlayCloseRestore(),
+  }) : undefined;
+  const openAttachSheet = attachSheet?.show ?? pickFiles;
   const send = () => controls()?.send();
 
   const goalEnabled = select(useUIStore, (state) => state.sessionGoalEnabled);
@@ -310,7 +323,7 @@ export function ComposerHost(props: ComposerHostProps) {
     dictationHeightLimit: dictation.heightLimit, mobileDictation: IS_MOBILE ? dictation.overlay : undefined, desktopDictation: IS_MOBILE ? undefined : dictation.overlay,
     mobileModelControls: IS_MOBILE ? modelControlsProps : undefined,
     get mobileHolders() {
-      return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: picking(), draftPickerOpen: mobileDraftPicker() !== null };
+      return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: attachSheet?.open() === true, systemPickerOpen: picking(), draftPickerOpen: mobileDraftPicker() !== null };
     },
     onExpandMobile: () => mobileShell?.expand(),
     radius: Number.parseFloat(classes.radius),
@@ -372,6 +385,8 @@ export function ComposerHost(props: ComposerHostProps) {
       return parallelRun.strip();
     },
     editorSlot: editor,
+    onEditorShown: inputShown.set,
+    get attachmentFilenames() { return controls()?.attachmentFilenames() ?? []; },
     dictationHeightHostRef: editorNode,
     get contextRows() {
       return hasContext() ? (
@@ -425,8 +440,8 @@ export function ComposerHost(props: ComposerHostProps) {
         escapeStops: !IS_MOBILE,
         ...dictation.footer(),
         repositoryProvider: repositoryProvider() ?? undefined,
-        onOpenGitHubPicker: () => controls()?.setNotice(t("common.unavailable")),
-        onOpenAttachSheet: pickFiles,
+        onOpenGitHubPicker: openGitHubPicker,
+        onOpenAttachSheet: openAttachSheet,
         btwSelection: btwSelection(),
         modelSessionId: btwComposerId(),
         waitingForOpenCode: false,
@@ -446,8 +461,8 @@ export function ComposerHost(props: ComposerHostProps) {
         iconSizeClass: classes.iconSizeClass,
         sendIconSizeClass: classes.sendIconSizeClass,
         stopIconSizeClass: classes.stopIconSizeClass,
-        onOpenGitHubPicker: () => controls()?.setNotice(t("common.unavailable")),
-        onOpenAttachSheet: pickFiles,
+        onOpenGitHubPicker: openGitHubPicker,
+        onOpenAttachSheet: openAttachSheet,
         followUpBehavior: queue.followUp(),
         ...dictation.pill(),
       };
@@ -474,6 +489,7 @@ export function ComposerHost(props: ComposerHostProps) {
     <View testID={props.testID ?? "composer-host"} onLayout={phoneHeight?.onLayout} class={draftCentered() ? "w-full flex-1 justify-center" : expandedComposer() ? "flex w-full min-h-0 flex-1 flex-col" : "w-full"}>
       {form}
       {attachmentPreview.view}
+      {attachSheet?.view()}
       {sessionCommands.view}
       {() => IS_MOBILE && props.draft ? <MobileDraftTargetSheets {...draftTargets()} openPicker={mobileDraftPicker()} onOpenPickerChange={mobileDraftPicker.set} /> : null}
     </View>

@@ -82,6 +82,11 @@ describe("SessionActivityDuration", () => {
     expect(name()).toBe("Last turn took 12s");
   });
 
+  test("a row that names only its session shows the start the app keeps for it", async () => {
+    const app = await openUnit(unit, { clock: { time: 100_000 } }, { stored: "true" });
+    expect(app.accessibility(`id:${unit}-stored`)?.name).toBe("Active for 7s");
+  });
+
   for (const interaction of interactions) {
     test(`${interaction.id} shows the accessible description on hover`, async () => {
       const app = await openUnit(unit);

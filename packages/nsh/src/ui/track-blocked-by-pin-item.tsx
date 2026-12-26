@@ -24,11 +24,11 @@ export function TrackBlockedByPinItem(props: TrackBlockedByPinItemProps) {
         testID={props.testID}
         accessibilityLabel={inlineHint ? `${label} ${inlineHint}` : label}
       >
-        <Icon name="eye" testID={id("icon")} class="me-1 size-3.5 text-muted-foreground" />
+        <Icon name="eye" testID={id("icon")} class={`me-1 ${props.touch ? "size-4" : "size-3.5"} text-muted-foreground`} />
         <View class="min-w-0 max-w-64 shrink flex-col text-start">
           <Text testID={id("label")}>{label}</Text>
           {inlineHint === undefined ? null : (
-            <Text testID={id("inline-hint")} class="whitespace-normal text-[12px] leading-[17px]">
+            <Text testID={id("inline-hint")} class="whitespace-normal text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">
               {inlineHint}
             </Text>
           )}

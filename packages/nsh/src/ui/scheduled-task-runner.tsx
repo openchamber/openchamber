@@ -31,7 +31,7 @@ export function ScheduledTaskRunnerLine(props: ScheduledTaskRunnerLineProps) {
   };
 
   return () => shown() ? (
-    <View testID={props.testID} class="min-w-0 flex-row items-center gap-1 text-[12px] leading-[17px] text-muted-foreground">
+    <View testID={props.testID} class="min-w-0 flex-row items-center gap-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
       <Image testID={props.testID && `${props.testID}-icon`} src={icons.server} accessibilityElementsHidden class="size-3 shrink-0 tint-current" />
       <Text class="min-w-0 shrink truncate antialiased">{label()}</Text>
     </View>

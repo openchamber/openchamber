@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { hasRightToLeftText, isolateInsertedText } from "@/lib/i18n/textDirection";
@@ -15,6 +15,7 @@ type Starter = { submitText: string; ref: { type: "command" | "skill" } };
 
 export type DraftWelcomeProps = {
   exiting?: boolean;
+  startersHidden?: boolean;
   projectLabel?: string | null;
   draftHeading?: string;
   requestPresetSubmit?: (text: string, type: "command" | "skill") => void;
@@ -49,23 +50,26 @@ export function DraftWelcome(props: DraftWelcomeProps) {
     ?? (projectLabel() ? template("chat.emptyState.draftTitleWithProject") : template("chat.emptyState.draftTitle"));
 
   return (
-    <View
+    <Scroll
       testID={props.testID}
       class={cx(
-        "min-h-0 flex-1 flex-col items-center justify-center px-6 transition-opacity duration-[120ms] ease-out motion-reduce:transition-none",
+        "min-h-0 flex-1 transition-opacity duration-[120ms] ease-out motion-reduce:transition-none",
         props.exiting && "pointer-events-none opacity-0",
       )}
+      contentClass="min-h-full flex-col items-center justify-center px-6"
     >
       <View testID={id("heading")} role="header" class="w-full items-center">
         {renderDraftTitle(heading(), projectLabel(), id("project"))}
       </View>
-      <DraftPresetChips
-        testID={id("starters")}
-        onSubmit={(starter: Starter) => props.requestPresetSubmit?.(starter.submitText, starter.ref.type)}
-        draftStarters={props.draftStarters}
-        deviceIsMobile={props.deviceIsMobile}
-        class="mt-8 max-w-md"
-      />
-    </View>
+      <View class={cx("w-full items-center", props.startersHidden && "hidden")} accessibilityElementsHidden={props.startersHidden ? true : undefined}>
+        <DraftPresetChips
+          testID={id("starters")}
+          onSubmit={(starter: Starter) => props.requestPresetSubmit?.(starter.submitText, starter.ref.type)}
+          draftStarters={props.draftStarters}
+          deviceIsMobile={props.deviceIsMobile}
+          class="mt-8 max-w-md"
+        />
+      </View>
+    </Scroll>
   );
 }

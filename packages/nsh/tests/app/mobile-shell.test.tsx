@@ -117,3 +117,23 @@ test("a found update adds the sessions sheet button, which opens the update page
   await app.waitFor("id:ms-surface-update");
   await app.waitFor("id:update-page");
 });
+
+test("the header's title opens the recent sessions and a press on one selects it", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.waitFor("text:Alpha root");
+  await app.press("id:ms-header-title");
+  await app.waitFor("id:ms-header-switcher-panel >> text:Beta first");
+  await app.press("id:ms-header-switcher-panel >> text:Beta first");
+  expect(line(app.texts(), "log:")).toContain("store:select:b1");
+});
+
+test("the AI name button in the sheet's rename form can be pressed once the chat was read", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:seed-sessions");
+  await app.press("id:ms-header-sessions");
+  await app.waitFor("text:Beta first");
+  await app.longPress("text:Beta first");
+  await app.press(`text:${t("sessions.sidebar.session.menu.rename")}`);
+  await app.waitFor("role:textbox");
+  await app.waitUntil(() => app.accessibility(`label:${t("sessions.aiRename.action")}`)?.state?.disabled !== true);
+});

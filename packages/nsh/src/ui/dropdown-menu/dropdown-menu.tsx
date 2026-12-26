@@ -254,6 +254,7 @@ export function DropdownMenuLabel(props: { label: string; inset?: boolean; meta?
 export type DropdownMenuItemProps = {
   label?: string;
   icon?: IconName;
+  iconClass?: string;
   children?: JSX.Element;
   variant?: "default" | "destructive";
   inset?: boolean;
@@ -292,7 +293,7 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
         accessibilityState={{ selected: tracked.hasFocus(), expanded: props.expanded }}
         class={[DROPDOWN_MENU_ITEM_CLASS, props.inset ? "ps-8" : "", props.class].filter(Boolean).join(" ")}
       >
-        {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground group-data-destructive:text-destructive" /> : null}
+        {props.icon ? <Icon name={props.icon} class={`${props.iconClass ?? "size-3.5"} text-muted-foreground group-data-destructive:text-destructive`} /> : null}
         {props.label === undefined ? props.children : <Text>{props.label}</Text>}
       </MenuItem>
     </View>

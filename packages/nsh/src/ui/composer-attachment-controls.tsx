@@ -41,15 +41,21 @@ const later = (run: () => void) => {
   requestAnimationFrame(() => run());
 };
 
+export const repositoryDescriptorOf = (
+  registered: ReadonlyMap<string, SourceControlProviderDescriptor>,
+  provider: string | null | undefined,
+): SourceControlProviderDescriptor => {
+  const id = provider ?? "github";
+  const known = registered.get(id);
+  if (known) return known;
+  const fallback = unknownProviderDescriptor(id);
+  return id === "github" ? { ...fallback, label: "GitHub", icon: { sprite: "github" } } : fallback;
+};
+
 export function ComposerAttachmentControls(props: ComposerAttachmentControlsProps) {
   const registeredProviders = select(useSourceControlProviderRegistry, (state) => state.byId);
-  const repositoryDescriptor = () => {
-    const id = props.repositoryProvider ?? "github";
-    const registered = props.sourceControlProvider?.(id) ?? registeredProviders().get(id);
-    if (registered) return registered;
-    const fallback = unknownProviderDescriptor(id);
-    return id === "github" ? { ...fallback, label: "GitHub", icon: { sprite: "github" } } : fallback;
-  };
+  const repositoryDescriptor = () => props.sourceControlProvider?.(props.repositoryProvider ?? "github")
+    ?? repositoryDescriptorOf(registeredProviders(), props.repositoryProvider);
   const filesOnly = () => props.filesOnly === true;
   const control = computed(() => props.onOpenMobileSheet && !filesOnly() ? "sheet" : props.isVSCode || filesOnly() ? "files" : "menu");
   const hasSettings = computed(() => Boolean(props.onOpenSettings));

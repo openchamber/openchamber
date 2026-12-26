@@ -3,6 +3,7 @@ import { computed, effect, signal, Text } from "nsh";
 import { formatSessionActivityDuration } from "@/components/session/sessionActivityDurationFormat";
 import { getRecordedTurnDurationMs } from "@/lib/sessionTurnMetadata";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useSessionActivityTimingStore } from "@/sync/session-activity-timing";
 
 import { select } from "../state/bind";
 import { t, translate } from "../lib/i18n";
@@ -20,7 +21,10 @@ export type SessionActivityDurationProps = {
 };
 
 export function SessionActivityDuration(props: SessionActivityDurationProps) {
-  const active = () => props.running && props.startedAt !== undefined;
+  const timedStart = select(useSessionActivityTimingStore, (state) => state.startedAt.get(props.sessionId));
+  const measured = select(useSessionActivityTimingStore, (state) => state.settledMs.get(props.sessionId));
+  const startedAt = () => props.startedAt ?? timedStart();
+  const active = () => props.running && startedAt() !== undefined;
   const paused = ClockPaused();
   const second = clockStep(active, "second");
   const now = signal(Date.now());
@@ -34,9 +38,9 @@ export function SessionActivityDuration(props: SessionActivityDurationProps) {
   // (getRecordedTurnDurationMs), which is the only source once a turn has settled.
   const recorded = select(useGlobalSessionsStore, (state) => getRecordedTurnDurationMs(state.entityById.get(props.sessionId)));
   const durationMs = computed(() => {
-    if (!props.running) return props.settledMs ?? recorded();
-    const startedAt = props.startedAt;
-    return startedAt === undefined ? undefined : Math.max(0, now() - startedAt);
+    if (!props.running) return props.settledMs ?? recorded() ?? measured();
+    const start = startedAt();
+    return start === undefined ? undefined : Math.max(0, now() - start);
   });
   const visible = computed(() => durationMs() !== undefined);
   const label = computed(() => {

@@ -1,5 +1,7 @@
 import { cleanup, host, platform, signal, View } from "nsh";
 
+import { useSessionActivityTimingStore } from "@/sync/session-activity-timing";
+
 import { showLocale } from "../../src/lib/i18n";
 import { PauseClock } from "../../src/ui/pause-clock";
 import { SessionActivityDuration } from "../../src/ui/session-activity-duration";
@@ -21,6 +23,15 @@ function LiveDuration() {
         startedAt={startedAt}
         settledMs={12_000}
       />
+    </View>
+  );
+}
+
+function StoredDuration() {
+  useSessionActivityTimingStore.setState({ startedAt: new Map([["stored", Date.now() - 7_400]]) });
+  return (
+    <View class="self-start flex-row items-center p-4">
+      <SessionActivityDuration testID="session-activity-duration-stored" sessionId="stored" className={sessionActivityDurationClass} running />
     </View>
   );
 }
@@ -48,6 +59,7 @@ function DurationRows() {
 
 export function SessionActivityDurationFixture() {
   if (host.params.reportPlatform) probe(`platform:${platform.os}`)();
+  if (host.params.stored) return <StoredDuration />;
   if (host.params.live) return <LiveDuration />;
   const ready = signal(host.params.english === true || host.params.english === "true");
   if (!ready()) void showLocale(sessionActivityDurationLocale).then((loaded) => ready.set(loaded));

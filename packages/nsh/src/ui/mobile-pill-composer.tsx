@@ -107,7 +107,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
               />
             </View>
             <View testID={testID("prompt")} role="button" onPress={expand} class="h-full min-w-0 flex-1 flex-row items-center px-1.5">
-              <Text class={cx("min-w-0 truncate text-start text-[16px] leading-[23px]", props.message.trim() ? "text-foreground" : "text-muted-foreground/40")}>
+              <Text class={cx("min-w-0 shrink truncate text-start text-[16px] leading-[23px]", props.message.trim() ? "text-foreground" : "text-muted-foreground/40")}>
                 {props.message.trim()
                   ? props.messageContent ?? props.message
                   : props.sessionId || props.newSessionDraftOpen

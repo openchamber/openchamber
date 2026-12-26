@@ -55,8 +55,8 @@ export type BrowserEmptyStateProps = {
 };
 
 const REFRESH_INTERVAL_MS = 2_000;
-const MICRO = "text-[12px] leading-[17px]";
-const LABEL = "text-[13.5px] leading-[20px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const EMPTY_SERVERS = { groups: [], hiddenCount: 0, hasAnnouncements: false };
 const READY_EMPTY: DevServerDiscovery = { kind: "ready", servers: [] };
 
@@ -244,7 +244,7 @@ export function BrowserEmptyState(props: BrowserEmptyStateProps) {
     <View testID={props.testID} class="absolute inset-0 flex-col items-center justify-center gap-5 overflow-hidden bg-background p-6 text-center antialiased">
       <OpenChamberLogo width={110} height={110} label={t("openChamberLogo.aria.logo")} class="shrink-0 opacity-20" />
       <View class="max-w-full shrink-0 flex-col gap-1">
-        <Text testID={id("title")} class="text-[14px] leading-[20px] text-foreground">{t("contextPanel.browser.empty")}</Text>
+        <Text testID={id("title")} class="text-[14px] leading-[20px] text-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("contextPanel.browser.empty")}</Text>
         <Text testID={id("hint")} class={`${MICRO} text-muted-foreground`}>{t("contextPanel.browser.emptyHint")}</Text>
       </View>
       <If when={hasServers()}>

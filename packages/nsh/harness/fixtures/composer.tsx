@@ -45,6 +45,11 @@ export function ComposerFixture() {
   host.on<{ text: string; attachments: Attachment[] }>("composer.restore", (message) => api?.setDraft(message));
   host.on<string>("dictation.hear", (text) => dictationInsert?.(text));
   host.on("composer.focus", () => api?.focus());
+  const photo = () => ({ name: "photo.png", mimeType: "image/png", size: 3, file: new File([new Uint8Array([1, 2, 3])], "photo.png", { type: "image/png" }) });
+  const inputShown = signal(host.params.withoutInput !== "1");
+  host.on("composer.attachPhoto", () => api?.attach([photo()]));
+  host.on<string>("composer.restoreSelected", (text) => api?.setDraft({ text, attachments: [] }, true));
+  host.on("composer.showInput", () => inputShown.set(true));
   host.on<{ id: number; steps: ImeStep[] }>("ime.compose", ({ id, steps }) => {
     void (async () => {
       try {
@@ -86,6 +91,53 @@ export function ComposerFixture() {
     void Storage.setItem(SENT_KEY, JSON.stringify(summary));
   };
 
+  const composer = (
+    <Composer
+      inputShown={inputShown()}
+      onLargePasteOfferChange={(choice) => offer.set(choice)}
+      bare={host.params.bare === "true"}
+      textOnly={host.params.textOnly === "1"}
+      files={fixtureFiles}
+      commands={fixtureCommands}
+      skills={fixtureSkills}
+      snippets={fixtureSnippets}
+      agents={fixtureAgents}
+      sessions={fixtureSessions}
+      history={() => ({
+        values: [...(host.params.history === "none" ? [] : fixtureHistory.map((text) => ({ text, attachments: [] }))), ...sent],
+        identity: "fixture",
+      })}
+      onExpandedChange={(next) => expanded.set(next)}
+      onDecorations={
+        host.params.decorations === "record"
+          ? (list) => void Storage.setItem(DECORATIONS_KEY, JSON.stringify(list))
+          : undefined
+      }
+      autoFocus
+      onSend={record}
+      onReady={(ready) => (api = ready)}
+      onDraftChange={(text) => {
+        arrivals.push({ at: TextProbe.now(), length: text.length });
+        if (host.params.recordDraft === "1") void Storage.setItem(DRAFT_KEY, text);
+      }}
+      onCompositionChange={(text) => {
+        compositions.push(text);
+        void Storage.setItem(COMPOSITION_KEY, JSON.stringify(compositions));
+      }}
+      dictation={{
+        active: dictating,
+        start: (insert) => {
+          dictationInsert = insert;
+          dictating.set(true);
+        },
+        stop: () => {
+          dictationInsert = undefined;
+          dictating.set(false);
+        },
+      }}
+    />
+  );
+
   return (
     <View testID="fixture" class="w-full flex-1 bg-background" onKeyDown={(event) => api?.redirectKey(event)}>
       <View class={expanded() ? "h-0 overflow-hidden" : "flex-1 min-h-0 overflow-hidden"}>
@@ -103,49 +155,7 @@ export function ComposerFixture() {
             onChoose={(action, chosen) => choice().resolve(action, chosen)}
             onTypeThrough={(text) => choice().resolve("inline", true, text)} />}
         </If>
-        <Composer
-          onLargePasteOfferChange={(choice) => offer.set(choice)}
-          bare={host.params.bare === "true"}
-          textOnly={host.params.textOnly === "1"}
-          files={fixtureFiles}
-          commands={fixtureCommands}
-          skills={fixtureSkills}
-          snippets={fixtureSnippets}
-          agents={fixtureAgents}
-          sessions={fixtureSessions}
-          history={() => ({
-            values: [...(host.params.history === "none" ? [] : fixtureHistory.map((text) => ({ text, attachments: [] }))), ...sent],
-            identity: "fixture",
-          })}
-          onExpandedChange={(next) => expanded.set(next)}
-          onDecorations={
-            host.params.decorations === "record"
-              ? (list) => void Storage.setItem(DECORATIONS_KEY, JSON.stringify(list))
-              : undefined
-          }
-          autoFocus
-          onSend={record}
-          onReady={(ready) => (api = ready)}
-          onDraftChange={(text) => {
-            arrivals.push({ at: TextProbe.now(), length: text.length });
-            if (host.params.recordDraft === "1") void Storage.setItem(DRAFT_KEY, text);
-          }}
-          onCompositionChange={(text) => {
-            compositions.push(text);
-            void Storage.setItem(COMPOSITION_KEY, JSON.stringify(compositions));
-          }}
-          dictation={{
-            active: dictating,
-            start: (insert) => {
-              dictationInsert = insert;
-              dictating.set(true);
-            },
-            stop: () => {
-              dictationInsert = undefined;
-              dictating.set(false);
-            },
-          }}
-        />
+        <If when={inputShown()}>{composer}</If>
       </View>
       <Toaster />
     </View>

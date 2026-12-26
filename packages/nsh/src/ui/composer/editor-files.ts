@@ -12,7 +12,7 @@ import { t } from "../../lib/i18n";
 import { toast } from "../toast";
 import { intakeFile, isDocument, MAX_ATTACHMENT_BYTES, tooLargeMessage, type Intake, type SaveMode } from "./attachment-intake";
 import { allocateComposerAttachmentId, assignAttachmentFilenames, citationOf, mimeTypeOf, nextPastedContextFilename, reserveAttachmentIds, type Attachment, type IncomingFile } from "./attachments";
-import { pickComposerFiles } from "./file-picker";
+import { pickComposerFiles, pickComposerPhoto } from "./file-picker";
 import { isLargePaste } from "./largePaste";
 import { createPastedIds, type PastedId, type TextChange } from "./triggers";
 
@@ -162,6 +162,13 @@ export function createEditorFiles(options: EditorFilesOptions) {
     if (!isCurrent()) return;
     if (picked.tooLarge) toast.error(tooLargeMessage(picked.tooLarge));
     attach(picked.files, "pick", "", isCurrent);
+  };
+
+  const pickPhoto = async () => {
+    if (options.textOnly()) return;
+    const isCurrent = draftGuard();
+    const photo = await pickComposerPhoto();
+    if (isCurrent()) attach(photo, "pick", "", isCurrent);
   };
 
   const attachText = (pasted: string, over: Span) => edit(() => {
@@ -325,6 +332,7 @@ export function createEditorFiles(options: EditorFilesOptions) {
       options.addCited(attachments);
     },
     pickFiles,
+    pickPhoto,
     onPaste,
     offered: () => offer() !== null,
     closeOffer: () => offer.set(null),

@@ -23,7 +23,7 @@ export type ScrollToBottomButtonProps = {
   testID?: string;
 };
 
-const ACTION_HEIGHT = "h-[26px]";
+const ACTION_HEIGHT = "h-[26px] max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 

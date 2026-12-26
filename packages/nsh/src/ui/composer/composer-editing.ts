@@ -338,13 +338,36 @@ export function createComposerEditing(props: ComposerProps) {
 
   const notifyAttachments = () => props.onAttachmentsChange?.(untracked(pool));
 
+  const hasInput = () => input !== undefined && input !== null && untracked(() => props.inputShown) !== false;
+  const insertionRange = () => {
+    if (hasInput()) return selection;
+    const end = untracked(draft).length;
+    return { start: end, end };
+  };
+
+  const writeWithoutInput = (text: string, over: { from: number; to: number }, selected?: { start: number; end: number }) => {
+    const before = untracked(draft);
+    const next = before.slice(0, over.from) + text + before.slice(over.to);
+    const end = over.from + text.length;
+    draft.set(next);
+    moveSelection(selected ?? { start: end, end });
+    decorate(next, null);
+    props.onDraftChange?.(next, mentionEntries());
+    hearChange();
+  };
+
   const write = (text: string, { over, pasted, focus, select: selected }: EditorWrite = {}) => {
-    if (focus) input?.focus();
+    if (!input || !hasInput()) {
+      const { start, end } = insertionRange();
+      writeWithoutInput(text, over ?? { from: start, to: end }, selected);
+      return;
+    }
+    if (focus) input.focus();
     programmatic = true;
     if (pasted !== undefined) pastedText = pasted;
-    if (over) input?.setSelection(over.from, over.to);
-    input?.insertText(text);
-    if (selected) input?.setSelection(selected.start, selected.end);
+    if (over) input.setSelection(over.from, over.to);
+    input.insertText(text);
+    if (selected) input.setSelection(selected.start, selected.end);
   };
   const insertAtCaret = (text: string) => edit(() => {
     write(text);
@@ -384,7 +407,7 @@ export function createComposerEditing(props: ComposerProps) {
 
   const files = createEditorFiles({
     text: () => untracked(draft),
-    selection: () => selection,
+    selection: insertionRange,
     attachments: () => untracked(pool),
     addAttachments: (added) => {
       pool.update((current) => [...current, ...added]);

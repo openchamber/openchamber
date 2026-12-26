@@ -145,6 +145,7 @@ function MenuAction(props: { action: RowAction; testID?: string }) {
   return <ContextMenuItem
     testID={props.testID}
     icon={props.action.icon}
+    iconClass="me-1 size-4"
     label={props.action.label}
     disabled={props.action.disabled}
     variant={props.action.tone === "destructive" ? "destructive" : undefined}
@@ -244,6 +245,7 @@ export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
     return current.secondName;
   };
   const rename = (indent: () => number, className?: string) => <MobileSessionRenameForm
+    inTitleLine={className !== undefined}
     testID={id("rename")} initialTitle={work()?.title ?? ""} indent={indent()} className={className}
     placeholder={work()?.branch ?? work()?.spaceName ?? t("sessions.sidebar.work.rename.placeholder")}
     onCancel={stopRename} onSubmit={(next: string) => { stopRename(); void props.work?.saveTitle(next); }}
@@ -372,6 +374,7 @@ export function MobileRunRow(props: MobileRunRowProps) {
   /> : null;
   const title = () => <Text testID={id("title")} class={cx(TITLE, active() ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE)}>{run().title}</Text>;
   const rename = (indent: () => number, className?: string) => <MobileSessionRenameForm
+    inTitleLine={className !== undefined}
     testID={id("rename")} initialTitle={run().title} indent={indent()} className={className}
     onSubmit={(next: string) => { stopRename(); void props.work?.rename(next); }} onCancel={stopRename}
   />;

@@ -9,3 +9,8 @@ export async function pickComposerFiles(maxSize: number): Promise<{ files: Incom
     : []);
   return { files, tooLarge: picked.find((file) => file.status === "tooLarge")?.name };
 }
+
+export async function pickComposerPhoto(): Promise<IncomingFile[]> {
+  const [picked] = await Picker.pickImages({ multiple: false, format: "current" }).catch(() => []);
+  return picked ? [{ name: picked.file.name, mimeType: picked.file.type, size: picked.file.size, file: picked.file }] : [];
+}

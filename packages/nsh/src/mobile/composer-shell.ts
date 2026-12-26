@@ -20,6 +20,7 @@ export type MobileComposerHolders = {
   promptHistorySearchOpen: boolean;
   isDragging: boolean;
   choicePending: boolean;
+  systemPickerOpen: boolean;
 };
 
 /** React splits the holders: these also count as an overlay, so closing them returns focus to the editor. */
@@ -27,7 +28,7 @@ export const overlayHolders = (holders: Partial<MobileComposerHolders>) =>
   Boolean(holders.controlsPanelOpen || holders.attachMenuOpen || holders.referencePickerOpen);
 
 export const anyHolder = (holders: Partial<MobileComposerHolders>) =>
-  Boolean(overlayHolders(holders) || holders.draftPickerOpen || holders.promptHistorySearchOpen || holders.isDragging || holders.choicePending);
+  Boolean(overlayHolders(holders) || holders.draftPickerOpen || holders.promptHistorySearchOpen || holders.isDragging || holders.choicePending || holders.systemPickerOpen);
 
 type Hold = { holders: () => Partial<MobileComposerHolders> };
 
@@ -44,6 +45,10 @@ type Hold = { holders: () => Partial<MobileComposerHolders> };
 const RECENT_BLUR_MS = 800;
 const RESTORE_FOCUS_MS = 180;
 const COLLAPSE_MS = 250;
+
+const composersInUse = signal<readonly (() => boolean)[]>([]);
+
+export const phoneComposerInUse = () => composersInUse().some((inUse) => inUse());
 
 export function createMobileComposerShell(options: Options) {
   const expanded = signal(untracked(options.alwaysExpanded));
@@ -86,7 +91,12 @@ export function createMobileComposerShell(options: Options) {
     }, COLLAPSE_MS);
     return () => clearTimeout(timer);
   });
-  cleanup(() => { disposed = true; });
+  const inUse = () => focused() || (expanded() && !options.alwaysExpanded());
+  composersInUse.set([...untracked(composersInUse), inUse]);
+  cleanup(() => {
+    disposed = true;
+    composersInUse.set(untracked(composersInUse).filter((other) => other !== inUse));
+  });
 
   return {
     expanded,

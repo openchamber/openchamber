@@ -1,8 +1,10 @@
-import { colorScheme, computed, View } from "nsh";
+import { colorScheme, computed, View, windowSize } from "nsh";
 import { useContext } from "react";
 
 import { useDraftHeading } from "@/components/chat/useDraftHeading";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
+import { useTabletLayout } from "@/lib/device";
+import { useHardwareKeyboard } from "@/lib/hardwareKeyboard";
 import { getDefaultTheme } from "@/lib/theme/themes";
 import { useInputStore } from "@/sync/input-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -10,6 +12,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../../lib/i18n";
+import { phoneComposerInUse } from "../../mobile/composer-shell";
 import { select, snapshot } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { DraftTargetSelectors } from "../../ui/draft-target-selectors";
@@ -40,6 +43,11 @@ export function DraftScreen(props: DraftScreenProps) {
   const isMobile = select(useUIStore, (state) => state.isMobile);
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
   const theme = () => themeSystem()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark");
+
+  const tablet = useHook(() => useTabletLayout());
+  const hardwareKeyboard = useHook(() => useHardwareKeyboard());
+  const roomForStarters = () => tablet().enabled && (windowSize().height >= windowSize().width || hardwareKeyboard());
+  const startersHidden = computed(() => isMobile() && phoneComposerInUse() && !roomForStarters());
 
   const target = computed<DraftTarget>(() => deriveDraftTarget({
     projects: projects(),
@@ -72,6 +80,7 @@ export function DraftScreen(props: DraftScreenProps) {
       <DraftWelcome
         testID={part("welcome")}
         exiting={props.exiting}
+        startersHidden={startersHidden()}
         projectLabel={target().projectLabel}
         draftHeading={heading()}
         requestPresetSubmit={(text, type) => useInputStore.getState().requestPresetSubmit(text, type)}

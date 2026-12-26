@@ -73,21 +73,21 @@ function SwitcherRow(props: {
         <View class="min-w-0 flex-1 flex-col">
           <Text
             testID={props.testID ? `${props.testID}-title` : undefined}
-            class={cx("truncate whitespace-nowrap text-start text-[13.5px] leading-[20px]", !active && "text-foreground")}
+            class={cx("truncate whitespace-nowrap text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]", !active && "text-foreground")}
           >
             {session.title?.trim() || t("sessions.sidebar.session.untitled")}
           </Text>
           {props.meta ? (
-            <Text testID={props.testID ? `${props.testID}-meta` : undefined} class="truncate whitespace-nowrap text-[12px] leading-[17px] text-muted-foreground">
+            <Text testID={props.testID ? `${props.testID}-meta` : undefined} class="truncate whitespace-nowrap text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {props.meta}
             </Text>
           ) : null}
         </View>
         {isStreaming || showUnreadDot ? <SessionActivityIndicator state={state.turnActivity ?? "unread"} /> : null}
         {showActivityDuration ? (
-          <SessionActivityDuration sessionId={session.id} running={isStreaming} className="text-[12px] leading-[17px]" />
+          <SessionActivityDuration sessionId={session.id} running={isStreaming} className="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" />
         ) : props.timeLabel ? (
-          <Text testID={props.testID ? `${props.testID}-time` : undefined} class="shrink-0 text-[12px] leading-[17px] tabular-nums text-muted-foreground">
+          <Text testID={props.testID ? `${props.testID}-time` : undefined} class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums text-muted-foreground">
             {props.timeLabel}
           </Text>
         ) : null}
@@ -182,7 +182,7 @@ export function MobileSessionSwitcher(props: MobileSessionSwitcherProps) {
         >
           <OverlayScroll fitContent class="min-h-0 shrink" scrollClass="w-full" contentClass="flex-col gap-0.5">
             {items.length === 0 ? (
-              <Text testID={id("empty")} class="px-3 py-6 text-center text-muted-foreground">
+              <Text testID={id("empty")} class="px-3 py-6 text-center text-[13.5px] leading-[20px] text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">
                 {t("sessions.switcher.empty")}
               </Text>
             ) : (

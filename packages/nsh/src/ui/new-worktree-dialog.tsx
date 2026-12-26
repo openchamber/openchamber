@@ -116,7 +116,7 @@ function iconIsAvailable(name: string): name is keyof typeof icons {
 
 function WorktreeField(props: { title: string; children: JSX.Element }) {
   return <View class="gap-2">
-    <Text role="header" accessibilityLevel={3} class="text-[12.5px] leading-[18px] font-semibold text-foreground">{props.title}</Text>
+    <Text role="header" accessibilityLevel={3} class="text-[12.5px] leading-[18px] font-semibold text-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{props.title}</Text>
     {props.children}
   </View>;
 }

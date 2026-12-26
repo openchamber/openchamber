@@ -8,6 +8,7 @@ import { t } from "../lib/i18n";
 import type { createMobileComposerShell, MobileComposerHolders } from "../mobile/composer-shell";
 import type { Attachment } from "./composer/attachments";
 import { trace } from "../testbuild/trace";
+import { findAttachmentCitationRanges } from "@/components/chat/attachmentCitations";
 import { withAttachmentChips } from "./attachment-citation-chips";
 import { BtwPanel } from "./btw-panel";
 import { composerColumnPadding } from "./composer-floating-panel";
@@ -107,6 +108,7 @@ export type ComposerFormProps = {
    * attachments, drops, pastes and completions); the form keeps the surface, footer and draft rows.
    */
   editorSlot?: JSX.Element;
+  onEditorShown?: (shown: boolean) => void;
   footer: Omit<Footer, "testID" | "isMobile" | "isVSCode" | "sessionId" | "directory" | "newSessionDraftOpen" | "radius" |
     "hasContent" | "canSend" | "canAbort" | "canQueueFollowUp" | "onPrimaryAction" | "onAbort" | "onPickLocalFiles" | "onRunInParallel" | "isBtw">;
   pill: Pick<Pill, "message" | "footerIconButtonClass" | "iconSizeClass" | "sendIconSizeClass" | "stopIconSizeClass" |
@@ -133,7 +135,7 @@ export type ComposerFormProps = {
   isDragging?: boolean;
   isInternalDrag?: boolean;
   mobileShell?: ReturnType<typeof createMobileComposerShell>;
-  mobileHolders?: Partial<Pick<MobileComposerHolders, "controlsPanelOpen" | "attachMenuOpen" | "draftPickerOpen" | "referencePickerOpen" | "promptHistorySearchOpen">>;
+  mobileHolders?: Partial<Pick<MobileComposerHolders, "controlsPanelOpen" | "attachMenuOpen" | "systemPickerOpen" | "draftPickerOpen" | "referencePickerOpen" | "promptHistorySearchOpen">>;
   ref?: (view: ViewRef | null) => void;
   dropZoneRef?: (view: ViewRef | null) => void;
   dictationHeightHostRef?: (view: ViewRef | null) => void;
@@ -148,6 +150,9 @@ export type ComposerFormProps = {
 };
 
 const noop = () => undefined;
+
+const pillContent = (message: string, filenames: readonly string[]) =>
+  withAttachmentChips(message, filenames, "pill", undefined, { attachmentCitationRanges: findAttachmentCitationRanges(message, [...filenames]) });
 
 function FocusRelease(props: { onRelease: () => void }) {
   cleanup(props.onRelease);
@@ -207,6 +212,7 @@ function ComposerForm(props: ComposerFormProps) {
     : props.mobileComment ? "comment"
     : mobilePill() ? "pill"
     : "editor";
+  effect(() => props.onEditorShown?.(composerVariant() === "editor"));
   const editorMinHeight = () => {
     const height = props.dictationContentHeight;
     return height != null && !expanded() ? Math.min(height, props.dictationHeightLimit ?? height) : undefined;
@@ -256,7 +262,7 @@ function ComposerForm(props: ComposerFormProps) {
           }}
           {composerVariant() === "pill" ? (
             <MobilePillComposer
-              {...props.pill} messageContent={withAttachmentChips(props.pill.message, props.attachmentFilenames ?? [], "pill")}
+              {...props.pill} messageContent={pillContent(props.pill.message, props.attachmentFilenames ?? [])}
               sessionId={props.sessionId} newSessionDraftOpen={props.newSessionDraftOpen} hasContent={props.hasContent && !props.pendingFirstSend}
               isVSCode={props.isVSCode} canAbort={props.canAbort} canQueueFollowUp={canQueueFollowUp()} offline={props.offline}
               topRow={props.composerTopRows} attachments={props.contextRows ? <View class="px-3 pt-1">{props.contextRows}</View> : null}

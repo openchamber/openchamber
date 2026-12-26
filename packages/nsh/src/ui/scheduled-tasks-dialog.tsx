@@ -129,7 +129,7 @@ function ScheduledTaskNote(props: { message: string; tone: "warning" | "error" |
     error: "border-status-error-border bg-status-error-background text-status-error",
   }[props.tone];
   return (
-    <View testID={props.testID} class={cx("mt-3 flex-row items-start gap-2 rounded-md border p-2 text-[12px] leading-[17px]", toneClass, props.dimmed && "opacity-60")}>
+    <View testID={props.testID} class={cx("mt-3 flex-row items-start gap-2 rounded-md border p-2 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]", toneClass, props.dimmed && "opacity-60")}>
       <Icon name={props.tone === "error" ? "error-warning" : props.tone === "warning" ? "time" : "information"} class="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <Text class="min-w-0 shrink break-words">{props.message}</Text>
     </View>
@@ -403,7 +403,7 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
 
   const projectSelector = () => (
     <View class="items-start gap-1">
-      <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("sessions.scheduledTasks.dialog.project.label")}</Text>
+      <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("sessions.scheduledTasks.dialog.project.label")}</Text>
       <Select
         testID={id("project")}
         label={selectedProjectLabel()}
@@ -473,28 +473,28 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
     return (
       <View testID={id(`task-${task.id}`)} class="rounded-lg border border-border p-4 transition-opacity">
         <View class={cx("min-w-0", !task.enabled && "opacity-60")}>
-          <Text testID={card("name")} class="truncate text-[14px] leading-[20px] font-semibold text-foreground">{task.name}</Text>
-          <Text class="truncate text-[12px] leading-[17px] text-muted-foreground">{props.formatSchedule ? props.formatSchedule(task.schedule) : task.schedule.cron ?? task.schedule.kind}</Text>
+          <Text testID={card("name")} class="truncate text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{task.name}</Text>
+          <Text class="truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.formatSchedule ? props.formatSchedule(task.schedule) : task.schedule.cron ?? task.schedule.kind}</Text>
           <View
-            class="min-w-0 flex-row items-center gap-1 text-[12px] leading-[17px] text-muted-foreground"
+            class="min-w-0 flex-row items-center gap-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
             tooltip={task.execution.useDefaults ? undefined : <Text>{`${task.execution.providerID ?? ""}/${task.execution.modelID ?? ""}`}</Text>}
           >
             {modelLine(task)}
           </View>
           {task.targetSessionId ? (
-            <Text class="truncate text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {`${t("sessions.scheduledTasks.editor.targetSession")}: ${props.sessionTitle?.(task.targetSessionId) || sessions().get(task.targetSessionId)?.title || task.targetSessionId}`}
             </Text>
           ) : null}
           {task.loopFile ? (
-            <Text class="truncate text-[12px] leading-[17px] text-muted-foreground" tooltip={<Text>{task.loopFile}</Text>}>
+            <Text class="truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" tooltip={<Text>{task.loopFile}</Text>}>
               {t("sessions.scheduledTasks.dialog.loopFile.note", { file: task.loopFile })}
             </Text>
           ) : null}
           <ScheduledTaskRunnerLine task={task} devices={props.accountDevices ?? null} />
         </View>
 
-        <View class={cx("mt-3 flex-row flex-wrap items-center gap-x-5 gap-y-1 text-[12px] leading-[17px] text-muted-foreground", !task.enabled && "opacity-60")}>
+        <View class={cx("mt-3 flex-row flex-wrap items-center gap-x-5 gap-y-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground", !task.enabled && "opacity-60")}>
           <View class="flex-row items-center gap-1.5">
             <Icon name="timer" class="h-3.5 w-3.5" />
             <Text class="font-medium text-foreground">{t("sessions.scheduledTasks.dialog.nextRun.label")}</Text>
@@ -545,7 +545,7 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
 
         <View class="mt-4 flex-row flex-wrap items-center justify-between gap-2">
           <View class="flex-row items-center gap-1">
-            <View class={cx("flex-row items-center gap-2 text-[12px] leading-[17px] font-medium", task.enabled ? "text-foreground" : "text-muted-foreground", isBusy && "opacity-50")}>
+            <View class={cx("flex-row items-center gap-2 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium", task.enabled ? "text-foreground" : "text-muted-foreground", isBusy && "opacity-50")}>
               <Checkbox
                 testID={card("enabled")}
                 checked={task.enabled}
@@ -606,12 +606,12 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
   const tasksList = () => (
     <View testID={id("list")} class="min-h-[280px]">
       {() => (loading() ? (
-        <View testID={id("loading")} class="flex-row items-center gap-2 text-[12.5px] leading-[18px] text-muted-foreground">
+        <View testID={id("loading")} class="flex-row items-center gap-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           <Icon name="loader-4" class="h-4 w-4 animate-spin" />
           <Text>{t("sessions.scheduledTasks.dialog.loading")}</Text>
         </View>
       ) : tasks().length === 0 ? (
-        <Text testID={id("empty")} class="rounded-lg border border-dashed border-border p-4 text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={id("empty")} class="rounded-lg border border-dashed border-border p-4 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {selectedProjectID() ? t("sessions.scheduledTasks.dialog.empty.noTasks") : t("sessions.scheduledTasks.dialog.empty.selectProject")}
         </Text>
       ) : (
@@ -641,8 +641,8 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
   return [
     props.layout === "mobile" ? (
       <View testID={props.testID} class="h-full min-h-0">
-        <ScrollableOverlay outerClass="min-h-0 flex-1" class="gap-4 px-4 py-4" disableHorizontal>
-          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("sessions.scheduledTasks.dialog.description")}</Text>
+        <ScrollableOverlay outerClass="min-h-0 flex-1" class="px-4 py-4" contentClass="flex-col gap-4" disableHorizontal>
+          <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("sessions.scheduledTasks.dialog.description")}</Text>
           {projectSelector()}
           {tasksList()}
         </ScrollableOverlay>

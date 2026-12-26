@@ -193,7 +193,13 @@ export function MobileHeader(props: MobileHeaderProps): JSX.Element {
         </View>
       </View>
       <MobileSessionSwitcher
-        {...props.switcherProps}
+        items={props.switcherProps?.items}
+        isTabletLayout={props.switcherProps?.isTabletLayout}
+        anchorLeft={props.switcherProps?.anchorLeft}
+        rowState={props.switcherProps?.rowState}
+        useRowState={props.switcherProps?.useRowState}
+        timeLabel={props.switcherProps?.timeLabel}
+        onShown={() => props.switcherProps?.onShown?.()}
         testID={part("switcher")}
         open={switcherOpen()}
         onClose={() => switcherOpen.set(false)}

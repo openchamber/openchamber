@@ -6,6 +6,7 @@ import { openMobileSession, renameMobileSession, runMobileSubtreeAction, selectM
 import { MOBILE_TREE_GEOMETRY } from "@/apps/mobileSidebar/mobileSidebarGeometry";
 import { getSessionDirectory } from "@/apps/mobileSessionFields";
 import { usePendingRequests } from "@/apps/usePendingRequests";
+import { useSessionAiRenameAction } from "@/components/session/useSessionAiRenameAction";
 import { collectSessionWorkInWork } from "@/components/session/sidebar/works/sidebarWorks";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
 import { normalizePath } from "@/lib/pathNormalization";
@@ -109,6 +110,8 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
   const hasTurnDuration = useHook(() => useHasSessionTurnDuration(props.row.node.session.id, turnActivity() !== null));
   const unread = useHook(() => useSessionUnread(props.row.node.session.id));
   const markedUnread = useHook(() => useSessionMarkedUnread(props.row.node.session.id));
+  const namingShown = select(useMobileSidebarRowsStore, (state) => state.revealedKey === props.row.key || state.renamingKey === props.row.key);
+  const aiRename = useHook(() => useSessionAiRenameAction(props.row.node.session.id, props.row.node.session.directory, namingShown()));
   const showSubagentSessions = select(useSessionDisplayStore, (state) => state.showSubagentSessions);
   const folderGoneLabel = useHook(() => useFolderGoneLabel(props.row.archived ? null : props.row.node.session.directory));
   const badgeDirectory = () => directory() || normalizePath(props.row.groupDirectory);
@@ -125,7 +128,7 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
     if (target) openBlockingRequestTarget(target, (sessionId, targetDirectory) => openMobileSession(sessionId, targetDirectory, projectId, () => props.close?.()));
   };
   return <MobileSessionRow row={props.row} geometry={props.geometry} toggleParent={props.toggleParent} close={props.close}
-    sessionActions={SESSION_ACTIONS} leadActions={LEAD_ACTIONS} projectLeads={projectLeads()} rowStore={ROW_STORE} swipe={rowSwipe(props.row.key)}
+    sessionActions={SESSION_ACTIONS} leadActions={LEAD_ACTIONS} projectLeads={projectLeads()} rowStore={ROW_STORE} swipe={rowSwipe(props.row.key)} aiRename={aiRename()}
     pinned={pinned()} pinnedInWork={pinnedInWork()} sessionsInWork={sessionsInWork()} isChatDirectory={isChatDirectoryPath(directory())} folderGoneLabel={folderGoneLabel()}
     unread={unread()} markedUnread={markedUnread()} turnActivity={turnActivity()} hasTurnDuration={hasTurnDuration()}
     pendingRequests={pendingRequests()} openPendingRequest={openPendingRequest} guestActions={guests.entries()} runGuestAction={guests.run} />;

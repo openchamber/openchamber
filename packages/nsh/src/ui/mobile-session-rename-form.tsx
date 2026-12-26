@@ -12,6 +12,7 @@ export type MobileSessionRenameFormProps = {
   initialTitle: string;
   indent: number;
   className?: string;
+  inTitleLine?: boolean;
   aiRename?: ReturnType<typeof useSessionAiRenameAction>;
   placeholder?: string;
   onSubmit: (title: string) => void;
@@ -60,8 +61,8 @@ export function MobileSessionRenameForm(props: MobileSessionRenameFormProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const classes = computed(() => {
     const root = new Set(props.className?.split(/\s+/));
-    const buttonSize = root.delete("[&_button]:size-6") ? "size-6" : "size-8";
-    const iconSize = root.delete("[&_button>svg]:size-3.5") ? "size-3.5" : "size-4";
+    const buttonSize = root.delete("[&_button]:size-6") || props.inTitleLine ? "size-6" : "size-8";
+    const iconSize = root.delete("[&_button>svg]:size-3.5") || props.inTitleLine ? "size-3.5" : "size-4";
     if (root.delete("typography-ui-label")) root.add("text-[13.5px] leading-[20px]");
     if (root.delete("h-[1lh]")) root.add("h-5");
     const className = cx("min-w-0 flex-1 flex-row items-center gap-2", root.has("pe-0") ? "" : "pe-2",

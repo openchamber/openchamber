@@ -49,6 +49,8 @@ import { TimelineProjectName } from "./session-timeline-row-body";
 import { toast } from "./toast";
 import { TrackBlockedByPinItem } from "./track-blocked-by-pin-item";
 
+const MENU_ICON = "me-1 size-4";
+
 type SessionRowModel = Extract<SessionSidebarRow, { kind: "session" }>;
 type SessionTurnActivity = "running" | "workflow" | "subagent" | "shell" | "image" | "pullRequest" | "extensionWait";
 type AiRename = ReturnType<typeof useSessionAiRenameAction>;
@@ -341,6 +343,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
   );
   const renameForm = (indent: () => number, className?: string) => (
     <MobileSessionRenameForm
+      inTitleLine={className !== undefined}
       testID={id("rename")}
       initialTitle={title()}
       indent={indent()}
@@ -461,11 +464,11 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
         unread={isSessionUnread(readSession())}
         toggleSessionRead={(_sessionId, unread) => toggleSessionMenuRead(session(), unread, directory())}
       />
-      <ContextMenuItem testID={id("menu-rename")} icon="edit" onSelect={() => props.rowStore?.startRename(props.row.key)} label={t("sessions.sidebar.session.menu.rename")} />
+      <ContextMenuItem testID={id("menu-rename")} icon="edit" iconClass={MENU_ICON} onSelect={() => props.rowStore?.startRename(props.row.key)} label={t("sessions.sidebar.session.menu.rename")} />
       <If when={pin()}>{(action) => (
         <ContextMenuItem
           testID={id("menu-pin")}
-          icon={action().pinned ? "unpin" : "pushpin"}
+          icon={action().pinned ? "unpin" : "pushpin"} iconClass={MENU_ICON}
           onSelect={() => action().onToggle()}
           label={action().pinned ? t("sessions.sidebar.session.menu.unpin") : t("sessions.sidebar.session.menu.pin")}
         />
@@ -473,7 +476,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
       <If when={work()} else={<If when={pinBlocksWork()}><TrackBlockedByPinItem Item={ContextMenuItem} touch /></If>}>{(action) => (
         <ContextMenuItem
           testID={id("menu-work")}
-          icon={action().inWork ? "check" : "eye"}
+          icon={action().inWork ? "check" : "eye"} iconClass={MENU_ICON}
           onSelect={() => action().onToggle()}
           label={action().inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
         />
@@ -481,7 +484,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
       <If when={topLevel() && !operatorChild()}>
         <ContextMenuItem
           testID={id("menu-lead")}
-          icon="lead"
+          icon="lead" iconClass={MENU_ICON}
           onSelect={() => { void props.leadActions?.setSessionLead(session().id, directory() || null, !leadAvatar()).catch(() => toast.error(t("sessions.sidebar.session.lead.failed"))); }}
           label={leadAvatar() ? t("sessions.sidebar.session.menu.stopLead") : t("sessions.sidebar.session.menu.makeLead")}
         />
@@ -491,13 +494,13 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
       <If when={operatorChild()}>
         <ContextMenuItem
           testID={id("menu-take-over")}
-          icon="user"
+          icon="user" iconClass={MENU_ICON}
           onSelect={() => { void props.leadActions?.takeOverSession(session().id, directory() || null).catch(() => toast.error(t("sessions.sidebar.session.takeOver.failed"))); }}
           label={t("sessions.sidebar.session.menu.takeOver")}
         />
       </If>
-      <ContextMenuItem testID={id("menu-copy-link")} icon="link" onSelect={() => { void copySessionLink(session().id); }} label={t("sessions.sidebar.session.menu.copySessionLink")} />
-      <ContextMenuItem testID={id("menu-archive")} icon="archive" onSelect={() => { void props.sessionActions?.runMobileSubtreeAction("archive", session()); }} label={t("sessions.sidebar.bulkActions.archive")} />
+      <ContextMenuItem testID={id("menu-copy-link")} icon="link" iconClass={MENU_ICON} onSelect={() => { void copySessionLink(session().id); }} label={t("sessions.sidebar.session.menu.copySessionLink")} />
+      <ContextMenuItem testID={id("menu-archive")} icon="archive" iconClass={MENU_ICON} onSelect={() => { void props.sessionActions?.runMobileSubtreeAction("archive", session()); }} label={t("sessions.sidebar.bulkActions.archive")} />
       {(props.guestActions ?? []).length > 0 ? <ContextMenuSeparator /> : null}
       {(props.guestActions ?? []).map((entry) => (
         <ContextMenuItem onSelect={() => props.runGuestAction?.(entry)}>

@@ -274,8 +274,8 @@ export function MobileProjectHeader(props: {
         <MobileRowMenu
           menu={(
             <>
-              <ContextMenuItem testID={testID("menu-new-session")} icon="add" label={t("sessions.sidebar.project.actions.newSession")} onSelect={props.onNewSession} />
-              <ContextMenuItem testID={testID("menu-new-lead")} icon="lead" label={t("sessions.sidebar.project.actions.newLead")} onSelect={props.onNewLead} />
+              <ContextMenuItem testID={testID("menu-new-session")} icon="add" iconClass="me-1 size-4" label={t("sessions.sidebar.project.actions.newSession")} onSelect={props.onNewSession} />
+              <ContextMenuItem testID={testID("menu-new-lead")} icon="lead" iconClass="me-1 size-4" label={t("sessions.sidebar.project.actions.newLead")} onSelect={props.onNewLead} />
             </>
           )}
         >

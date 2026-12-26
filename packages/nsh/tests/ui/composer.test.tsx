@@ -74,6 +74,30 @@ describe("Composer", () => {
     expect(app.value(INPUT)).toBe("Keep this draft");
   });
 
+  test("a photo attached while the composer shows no input, as in the phone's closed composer, stays in the draft", async () => {
+    const app = await openUnit("composer", {}, { withoutInput: "1" });
+    await app.host.send("composer.attachPhoto", null);
+    await app.host.send("composer.showInput", null);
+    await app.waitUntil(() => (app.value(INPUT) ?? "").includes("photo"));
+    await app.press("id:send");
+    await app.waitUntil(() => sent(app).length === 1);
+    expect(sent(app)[0].attachments.map((file) => file.mimeType)).toEqual(["image/png"]);
+  });
+
+  for (const [how, put] of [
+    ["restored with its text selected", (app: App) => app.host.send("composer.restoreSelected", "fix the login")],
+    ["put there by the app", (app: App) => app.host.send("composer.fill", "fix the login")],
+  ] as const) {
+    test(`a photo attached while no input is shown goes after a draft ${how}`, async () => {
+      const app = await openUnit("composer", {}, { withoutInput: "1" });
+      await put(app);
+      await app.host.send("composer.attachPhoto", null);
+      await app.host.send("composer.showInput", null);
+      await app.waitUntil(() => (app.value(INPUT) ?? "").includes("photo"));
+      expect(app.value(INPUT)?.trim()).toBe("fix the login [photo.png]");
+    });
+  }
+
   test("a size warning from the previous draft does not appear after Send", async () => {
     const oldFile = { status: "tooLarge", name: "old-draft.bin", type: "application/octet-stream", size: 21 * 1024 * 1024, file: null };
     let finishOldPick: (() => void) | undefined;
