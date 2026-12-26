@@ -6,7 +6,8 @@
 //!
 //! Direct runtimes dial the WebSocket here (a small RFC 6455 client over the
 //! app's TLS roots, no new dependency), with the window's bearer and request
-//! headers, never in the URL. Relay runtimes hand each connection to the
+//! headers, never in the URL, and only after the server on that very connection
+//! has given the id this window's server has ([`identified`]). Relay runtimes hand each connection to the
 //! app's UI, which carries its bytes through the E2EE relay
 //! (`relayDevTunnelListen` / `relayDevTunnelPost`), as Electron's
 //! `relay-dev-tunnel.mjs` does. Listeners bind `127.0.0.1` only.
@@ -29,6 +30,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const RELAY_READY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HEALTH_BYTES: usize = 64 * 1024;
 const MAX_FRAME: u64 = 16 * 1024 * 1024;
 const RELAY_QUEUE_LIMIT: usize = 8 * 1024 * 1024;
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC11B65";
@@ -122,14 +124,15 @@ impl DevTunnel {
         if let Some(existing) = tunnels().lock().map_err(|_| "tunnels: lock poisoned")?.listeners.get(&key) {
             return Ok(json!({ "localPort": existing.local_port, "reused": true }).to_string());
         }
+        let server_id = crate::sync::switch::server_id();
         let local_port = listen(&key, String::new(), move |socket, registered| {
-            let (target, mut headers) = (target.clone(), headers.clone());
+            let (target, mut headers, server_id) = (target.clone(), headers.clone(), server_id.clone());
             if let Some(hub) = &hub {
                 let Ok(own) = own_headers(hub, &headers) else { return };
                 headers.extend(own);
             }
             std::thread::spawn(move || {
-                let _ = pipe(socket, &target, &headers);
+                let _ = pipe(socket, &target, &headers, &server_id);
                 drop(registered);
             });
         })?;
@@ -475,7 +478,7 @@ trait Duplex: Read + Write + Send {}
 impl<T: Read + Write + Send> Duplex for T {}
 
 #[cfg(target_arch = "wasm32")]
-fn pipe(_: TcpStream, _: &Target, _: &[(String, String)]) -> Result<(), String> {
+fn pipe(_: TcpStream, _: &Target, _: &[(String, String)], _: &str) -> Result<(), String> {
     Err("Tunnels are not available in a page".into())
 }
 
@@ -486,24 +489,8 @@ fn random16() -> [u8; 16] {
 
 /// One local connection piped through one WebSocket until either end ends.
 #[cfg(not(target_arch = "wasm32"))]
-fn pipe(local: TcpStream, target: &Target, headers: &[(String, String)]) -> Result<(), String> {
-    let address = (target.host.as_str(), target.port)
-        .to_socket_addrs()
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("The runtime's host has no address")?;
-    let tcp = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
-    tcp.set_nodelay(true).map_err(|e| e.to_string())?;
-    tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT)).map_err(|e| e.to_string())?;
-    let control = tcp.try_clone().map_err(|e| e.to_string())?;
-    let mut stream: Box<dyn Duplex> = if target.tls {
-        let config = net_trust::rustls_client_config().ok_or("No TLS roots")?;
-        let name = rustls::pki_types::ServerName::try_from(target.host.clone()).map_err(|_| "Invalid TLS host name")?;
-        let connection = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
-        Box::new(rustls::StreamOwned::new(connection, tcp))
-    } else {
-        Box::new(tcp)
-    };
+fn pipe(local: TcpStream, target: &Target, headers: &[(String, String)], server_id: &str) -> Result<(), String> {
+    let (control, mut stream) = identified(target, headers, server_id)?;
     let leftover = handshake(&mut stream, target, headers)?;
     control.set_read_timeout(Some(Duration::from_millis(50))).map_err(|e| e.to_string())?;
     let ws = Arc::new(Mutex::new(stream));
@@ -540,6 +527,28 @@ fn pipe(local: TcpStream, target: &Target, headers: &[(String, String)]) -> Resu
     let _ = local_out.shutdown(if result.is_ok() { Shutdown::Write } else { Shutdown::Both });
     let _ = control.shutdown(Shutdown::Both);
     result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dial(target: &Target) -> Result<(TcpStream, Box<dyn Duplex>), String> {
+    let address = (target.host.as_str(), target.port)
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or("The runtime's host has no address")?;
+    let tcp = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+    tcp.set_nodelay(true).map_err(|e| e.to_string())?;
+    tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT)).map_err(|e| e.to_string())?;
+    let control = tcp.try_clone().map_err(|e| e.to_string())?;
+    let stream: Box<dyn Duplex> = if target.tls {
+        let config = net_trust::rustls_client_config().ok_or("No TLS roots")?;
+        let name = rustls::pki_types::ServerName::try_from(target.host.clone()).map_err(|_| "Invalid TLS host name")?;
+        let connection = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
+        Box::new(rustls::StreamOwned::new(connection, tcp))
+    } else {
+        Box::new(tcp)
+    };
+    Ok((control, stream))
 }
 
 /// The runtime's frames to the local socket until either end ends.
@@ -586,27 +595,22 @@ fn forward(
     Ok(())
 }
 
+/// `target`'s address as a `Host` header names it.
 #[cfg(not(target_arch = "wasm32"))]
-fn handshake(stream: &mut Box<dyn Duplex>, target: &Target, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
-    let key = crate::open_in::base64(&random16());
+fn authority(target: &Target) -> String {
     let host = if target.host.contains(':') { format!("[{}]", target.host) } else { target.host.clone() };
     let default_port = if target.tls { 443 } else { 80 };
-    let host = if target.port == default_port { host } else { format!("{host}:{}", target.port) };
-    let mut request = format!(
-        "GET {} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n",
-        target.path
-    );
-    for (name, value) in headers {
-        request.push_str(&format!("{name}: {value}\r\n"));
-    }
-    request.push_str("\r\n");
-    stream.write_all(request.as_bytes()).and_then(|()| stream.flush()).map_err(|e| e.to_string())?;
+    if target.port == default_port { host } else { format!("{host}:{}", target.port) }
+}
+
+/// Reads an answer's head into `response` and returns where its body begins.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_head(stream: &mut Box<dyn Duplex>, response: &mut Vec<u8>) -> Result<usize, String> {
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-    let mut response = Vec::new();
     let mut buffer = [0u8; 4096];
-    let end = loop {
+    loop {
         if let Some(at) = response.windows(4).position(|w| w == b"\r\n\r\n") {
-            break at + 4;
+            return Ok(at + 4);
         }
         if response.len() > MAX_HEADER_BYTES || Instant::now() > deadline {
             return Err("The tunnel's handshake failed".into());
@@ -616,7 +620,113 @@ fn handshake(stream: &mut Box<dyn Duplex>, target: &Target, headers: &[(String, 
             return Err("The tunnel's handshake failed".into());
         }
         response.extend_from_slice(&buffer[..read]);
+    }
+}
+
+/// A connection to `target` whose server has given itself `server_id`, before any credential goes
+/// there: another server may have taken the address or the SSH tunnel's port. A proxy in front that
+/// lets nobody ask without the machine's own headers gets those, never the token. A server that
+/// closes after each answer is dialled once more, right away. Empty `server_id`: it gave none.
+#[cfg(not(target_arch = "wasm32"))]
+fn identified(target: &Target, headers: &[(String, String)], server_id: &str) -> Result<(TcpStream, Box<dyn Duplex>), String> {
+    let mut way = dial(target)?;
+    if server_id.is_empty() {
+        return Ok(way);
+    }
+    let door: Vec<_> = headers.iter().filter(|(name, _)| !["authorization", "cookie"].contains(&name.to_ascii_lowercase().as_str())).cloned().collect();
+    let (mut named, mut kept) = ask_id(&mut way.1, target, &[]).unwrap_or((None, false));
+    if named.is_none() && !door.is_empty() {
+        if !kept {
+            way = dial(target)?;
+        }
+        (named, kept) = ask_id(&mut way.1, target, &door)?;
+    }
+    if named.as_deref() != Some(server_id) {
+        return Err("Another server answers at this address now".into());
+    }
+    if kept { Ok(way) } else { dial(target) }
+}
+
+/// The id the server on `stream` gives itself, and whether the connection can carry another request.
+#[cfg(not(target_arch = "wasm32"))]
+fn ask_id(stream: &mut Box<dyn Duplex>, target: &Target, headers: &[(String, String)]) -> Result<(Option<String>, bool), String> {
+    let mut request = format!("GET /health HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n", authority(target));
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).and_then(|()| stream.flush()).map_err(|e| e.to_string())?;
+    let mut response = Vec::new();
+    let end = read_head(stream, &mut response)?;
+    let head = String::from_utf8_lossy(&response[..end]).to_ascii_lowercase();
+    let field = |name: &str| head.lines().filter_map(|line| line.split_once(':')).find(|(key, _)| key.trim() == name).map(|(_, value)| value.trim().to_owned());
+    let chunked = field("transfer-encoding").is_some_and(|value| value.contains("chunked"));
+    let length = field("content-length").and_then(|value| value.parse::<usize>().ok());
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let mut buffer = [0u8; 4096];
+    let mut ended = false;
+    let (body, used) = loop {
+        let raw = &response[end..];
+        let whole = if chunked { unchunked(raw)? } else { length.filter(|length| raw.len() >= *length).map(|length| (raw[..length].to_vec(), length)) };
+        if let Some(whole) = whole {
+            break whole;
+        }
+        if ended {
+            break (if chunked || length.is_some() { Vec::new() } else { raw.to_vec() }, raw.len());
+        }
+        if raw.len() > MAX_HEALTH_BYTES || Instant::now() > deadline {
+            return Err("The server did not say who it is".into());
+        }
+        let read = stream.read(&mut buffer).map_err(|e| e.to_string())?;
+        ended = read == 0;
+        response.extend_from_slice(&buffer[..read]);
     };
+    let kept = !ended && head.starts_with("http/1.1") && response.len() == end + used && !field("connection").is_some_and(|value| value.contains("close"));
+    let ok = head.split(' ').nth(1) == Some("200");
+    let named = serde_json::from_slice::<Value>(&body).ok().filter(|_| ok).and_then(|answer| answer.get("serverId")?.as_str().map(str::to_owned));
+    Ok((named, kept))
+}
+
+/// A whole chunked body at the start of `raw` and its length there; `None` until all of it is there.
+#[cfg(not(target_arch = "wasm32"))]
+fn unchunked(raw: &[u8]) -> Result<Option<(Vec<u8>, usize)>, String> {
+    let line_end = |from: usize| raw.get(from..)?.windows(2).position(|w| w == b"\r\n").map(|at| from + at);
+    let (mut body, mut at) = (Vec::new(), 0);
+    while let Some(end) = line_end(at) {
+        let size = std::str::from_utf8(&raw[at..end]).ok().and_then(|line| usize::from_str_radix(line.split(';').next()?.trim(), 16).ok())
+            .filter(|size| *size <= MAX_HEALTH_BYTES).ok_or("The server did not say who it is")?;
+        at = end + 2;
+        if size == 0 {
+            while let Some(end) = line_end(at) {
+                if end == at {
+                    return Ok(Some((body, end + 2)));
+                }
+                at = end + 2;
+            }
+            return Ok(None);
+        }
+        let Some(chunk) = raw.get(at..at + size) else { return Ok(None) };
+        body.extend_from_slice(chunk);
+        at += size + 2;
+    }
+    Ok(None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn handshake(stream: &mut Box<dyn Duplex>, target: &Target, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
+    let key = crate::open_in::base64(&random16());
+    let host = authority(target);
+    let mut request = format!(
+        "GET {} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n",
+        target.path
+    );
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).and_then(|()| stream.flush()).map_err(|e| e.to_string())?;
+    let mut response = Vec::new();
+    let end = read_head(stream, &mut response)?;
     let head = String::from_utf8_lossy(&response[..end]);
     let mut lines = head.split("\r\n");
     if !lines.next().is_some_and(|status| status.starts_with("HTTP/1.1 101")) {
@@ -721,6 +831,58 @@ mod tests {
         assert!(super::own_headers(&hub, &[]).is_err());
     }
 
+
+    /// The requests a stub server got while a tunnel to it opened: path, token, door header.
+    /// It answers `/health` through `answer(door)` and refuses the tunnel.
+    fn requests_of_a_tunnel(server_id: &str, answer: fn(&str) -> &'static str) -> Vec<(String, String, String)> {
+        use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, sync::{Arc, Mutex}};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let seen: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut socket in listener.incoming().flatten() {
+                let log = log.clone();
+                std::thread::spawn(move || {
+                    let (mut request, mut byte) = (Vec::new(), [0u8; 1]);
+                    while socket.read(&mut byte).is_ok_and(|read| read == 1) {
+                        request.push(byte[0]);
+                        if !request.ends_with(b"\r\n\r\n") { continue }
+                        let text = String::from_utf8(std::mem::take(&mut request)).unwrap();
+                        let field = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)).unwrap_or_default().to_owned();
+                        let (path, door) = (text.split(' ').nth(1).unwrap().to_owned(), field("X-Door: "));
+                        let reply = if path == "/health" { answer(&door) } else { "HTTP/1.1 403 No\r\nConnection: close\r\n\r\n" };
+                        log.lock().unwrap().push((path, field("Authorization: "), door));
+                        let _ = socket.write_all(reply.as_bytes());
+                        if reply.contains("Connection: close") { return }
+                    }
+                });
+            }
+        });
+        let target = websocket_target(&format!("http://{address}"), 5173, None).unwrap();
+        let headers = [("Authorization".to_owned(), "Bearer box".to_owned()), ("X-Door".to_owned(), "key".to_owned())];
+        assert!(super::pipe(TcpStream::connect(address).unwrap(), &target, &headers, server_id).is_err());
+        let seen = seen.lock().unwrap().clone();
+        seen
+    }
+
+    #[test]
+    fn a_tunnel_gives_its_credentials_only_to_the_server_that_named_itself() {
+        let ask = |token: &str, door: &str| ("/health".to_owned(), token.to_owned(), door.to_owned());
+        let tunnel = ("/api/dev-tunnel?port=5173".to_owned(), "Bearer box".to_owned(), "key".to_owned());
+        let other = |_: &str| "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"serverId\":\"other\"}";
+        assert_eq!(requests_of_a_tunnel("mine", other), [ask("", "")]);
+        let mine = |_: &str| "HTTP/1.1 200 OK\r\nContent-Length: 19\r\n\r\n{\"serverId\":\"mine\"}";
+        assert_eq!(requests_of_a_tunnel("mine", mine), [ask("", ""), tunnel.clone()]);
+        let closing = |_: &str| "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"serverId\":\"mine\"}";
+        assert_eq!(requests_of_a_tunnel("mine", closing), [ask("", ""), tunnel.clone()]);
+        let gated = |door: &str| match door {
+            "key" => "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"ser\r\ne\r\nverId\":\"mine\"}\r\n0\r\n\r\n",
+            _ => "HTTP/1.1 403 No\r\nContent-Length: 0\r\n\r\n",
+        };
+        assert_eq!(requests_of_a_tunnel("mine", gated), [ask("", ""), ask("", "key"), tunnel.clone()]);
+        assert_eq!(requests_of_a_tunnel("", other), [tunnel], "a server that never named itself is not asked");
+    }
 
     #[test]
     fn frames_round_trip() {

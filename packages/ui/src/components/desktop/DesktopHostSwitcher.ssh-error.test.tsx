@@ -23,7 +23,7 @@ mock.module('@/components/ui', () => ({ toast: { success() {}, error() {} } }));
 const ids = ['error', 'idle', 'ready', 'degraded', 'master_connecting'];
 const connected: string[] = [];
 const switches: Parameters<typeof import('@/lib/runtime-switch').switchRuntimeEndpoint>[0][] = [];
-const opened: { url: string; clientToken: string | null }[] = [];
+const opened: string[] = [];
 const saved: { hosts: { id: string; url: string; clientToken?: string }[]; defaultHostId: string | null }[] = [];
 let failHostRead = false;
 let releaseConnect: (() => void) | null = null;
@@ -48,8 +48,8 @@ mock.module('@/lib/desktopHosts', () => ({
   desktopHostsSet: async (config: (typeof saved)[number]) => { saved.push(config); },
   desktopLocalClientTokenGet: async () => '',
   desktopHostProbe: async () => ({ status: 'ok', latencyMs: 1 }),
-  desktopOpenNewWindowAtUrl: async (url: string, options: { clientToken: string | null }) => {
-    opened.push({ url, clientToken: options.clientToken });
+  desktopOpenNewWindowForHost: async (id: string) => {
+    opened.push(id);
     if (holdOpen) await new Promise<void>((resolve) => { releaseOpen = resolve; });
   },
 }));
@@ -138,7 +138,7 @@ test('opening an idle SSH instance in a new window waits for the tunnel, opens o
     holdConnect = false;
     holdOpen = true;
     await act(async () => { releaseConnect?.(); });
-    expect(opened).toEqual([{ url: 'http://localhost:4321/', clientToken: 'token-idle' }]);
+    expect(opened).toEqual(['idle']);
     expect(openButton()?.disabled).toBe(true);
     expect(starButton()?.disabled).toBe(false);
 

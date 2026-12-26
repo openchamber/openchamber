@@ -30,6 +30,7 @@ export interface DevTunnelTarget {
 }
 
 export interface DevTunnelOpenOptions extends DevTunnelTarget {
+  serverId?: string;
   headers?: OutgoingHttpHeaders;
 }
 

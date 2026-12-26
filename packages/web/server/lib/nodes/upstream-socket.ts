@@ -24,6 +24,7 @@ export interface UpstreamSocket {
 }
 
 export interface SocketTarget {
+  compress?: boolean | undefined;
   pathWithQuery: string;
   protocols: string[];
   sendOrigin: boolean;
@@ -42,7 +43,7 @@ export const sendableCloseCode = (code: number) => (
   (code >= 1000 && code <= 1014 && !RESERVED_CLOSE_CODES.has(code)) || (code >= 3000 && code <= 4999) ? code : NORMAL_CLOSE
 );
 
-const asMessage = (data: RawData, binary: boolean): SocketMessage => {
+export const asMessage = (data: RawData, binary: boolean): SocketMessage => {
   const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
   return binary ? { data: bytes, binary } : { data: bytes.toString('utf8'), binary };
 };
@@ -75,14 +76,15 @@ const createInbox = () => {
   };
 };
 
-export const openWsUpstream = ({ url, protocols, headers, createConnection, lookup }: {
+export const openWsUpstream = ({ url, protocols, headers, createConnection, lookup, compress = false }: {
   url: string;
   protocols: string[];
   headers: OutgoingHttpHeaders;
   createConnection?: (() => Duplex) | undefined;
   lookup?: ClientRequestArgs['lookup'];
+  compress?: boolean | undefined;
 }, Socket: typeof WebSocket = WebSocket) => new Promise<UpstreamSocket>((resolve, reject) => {
-  const options: ClientOptions = { headers, handshakeTimeout: OPEN_TIMEOUT_MS, perMessageDeflate: false, followRedirects: false };
+  const options: ClientOptions = { headers, handshakeTimeout: OPEN_TIMEOUT_MS, perMessageDeflate: compress, followRedirects: false };
   let handedOver = false;
   if (createConnection) {
     options.createConnection = () => {

@@ -135,9 +135,13 @@ const privateOnlyLookup = (hostname: string, options: dns.LookupOptions, callbac
 
 const reachable = (error: Error) => (error instanceof NodeError ? error : new NodeError('node_unreachable', `The machine could not be reached: ${failureMessage(error)}`, { cause: failureCode(error) }));
 
-const socketConnection = ({ host, origin, dial, routeHeaders = {} }: { host: string; origin: string; dial: Dial; routeHeaders?: OutgoingHttpHeaders }): RouteConnection => {
+export const withoutCredentials = <Value>(headers: Record<string, Value>): Record<string, Value> => Object.fromEntries(
+  Object.entries(headers).filter(([name]) => !['authorization', 'cookie'].includes(name.toLowerCase())),
+);
+
+const socketConnection = ({ host, origin, dial, routeHeaders = {}, asksBareFirst = false }: { host: string; origin: string; dial: Dial; routeHeaders?: OutgoingHttpHeaders; asksBareFirst?: boolean }): RouteConnection => {
   const authority = new URL(origin).host;
-  const sockets = createMachineSockets({ dial, headers: { ...routeHeaders, host: authority } });
+  const sockets = createMachineSockets({ dial, headers: { ...(asksBareFirst ? withoutCredentials(routeHeaders) : routeHeaders), host: authority }, bareHeaders: asksBareFirst ? { host: authority } : null });
   return {
     host,
     request: async ({ method, path: requestPath, headers = {}, body = null, timeoutMs, signal }) => {
@@ -155,6 +159,7 @@ const socketConnection = ({ host, origin, dial, routeHeaders = {} }: { host: str
         protocols: target.protocols,
         headers: { ...routeHeaders, ...socketHeaders(target, origin) },
         createConnection: () => socket,
+        compress: target.compress,
       }).catch((error: Error) => {
         socket.destroy();
         throw error;
@@ -171,15 +176,15 @@ export const nodeRequestSignal = (timeoutMs: number | undefined, signal?: AbortS
   return signal ? AbortSignal.any([signal, deadline]) : deadline;
 };
 
-const directConnection = ({ url, headers: routeHeaders = {} }: DirectRoute): RouteConnection => {
+const directConnection = ({ url, headers: routeHeaders = {} }: DirectRoute, forWindow = false): RouteConnection => {
   const parsed = new URL(url);
   const secure = parsed.protocol === 'https:';
   const host = parsed.hostname.replace(/^\[|\]$/g, '');
-  if (!secure && net.isIP(host) && !isPrivateAddress(host)) throw new NodeError('https_required', 'Over plain http the hub talks only to an address on your own network');
+  if (!forWindow && !secure && net.isIP(host) && !isPrivateAddress(host)) throw new NodeError('https_required', 'Over plain http the hub talks only to an address on your own network');
   const port = parsed.port ? Number(parsed.port) : secure ? 443 : 80;
   let session: Buffer | undefined;
   const dial = () => {
-    if (!secure) return quiet(net.connect({ host, port, lookup: privateOnlyLookup, noDelay: true, keepAlive: true, keepAliveInitialDelay: KEEP_ALIVE_DELAY_MS }));
+    if (!secure) return quiet(net.connect({ host, port, lookup: forWindow ? dns.lookup : privateOnlyLookup, noDelay: true, keepAlive: true, keepAliveInitialDelay: KEEP_ALIVE_DELAY_MS }));
     const socket = quiet(tls.connect({ host, port, ALPNProtocols: ['http/1.1'], session, servername: net.isIP(host) ? '' : host }));
     socket.on('session', (given) => { session = given; });
     socket.on('error', () => { session = undefined; });
@@ -189,7 +194,13 @@ const directConnection = ({ url, headers: routeHeaders = {} }: DirectRoute): Rou
     });
     return socket;
   };
-  return socketConnection({ host: parsed.host, origin: `${parsed.protocol}//${parsed.host}`, dial, routeHeaders });
+  return socketConnection({ host: parsed.host, origin: `${parsed.protocol}//${parsed.host}`, dial, routeHeaders, asksBareFirst: forWindow });
+};
+
+export const openWindowConnection = ({ url, headers, serverId }: { url: string; headers: Record<string, string>; serverId: string }): RouteConnection => {
+  const connection = directConnection({ kind: 'direct', url, headers }, true);
+  if (serverId) connection.expect?.(serverId);
+  return connection;
 };
 
 const forwardConnection = (route: ForwardRoute, open: DesktopForward | null): RouteConnection => socketConnection({

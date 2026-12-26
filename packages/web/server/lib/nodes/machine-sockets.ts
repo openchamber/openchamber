@@ -100,7 +100,7 @@ const idleTimeOf = (response: IncomingMessage) => {
   return hint === undefined ? IDLE_MS : Math.min(IDLE_MS, Number(hint) * 1_000 - 1_000);
 };
 
-export const createMachineSockets = ({ dial, headers }: { dial: Dial; headers: OutgoingHttpHeaders }) => {
+export const createMachineSockets = ({ dial, headers, bareHeaders = null }: { dial: Dial; headers: OutgoingHttpHeaders; bareHeaders?: OutgoingHttpHeaders | null }) => {
   const live = new Set<Duplex>();
   const idle = new Map<Duplex, ReturnType<typeof setTimeout>>();
   const waiting: (() => void)[] = [];
@@ -123,20 +123,42 @@ export const createMachineSockets = ({ dial, headers }: { dial: Dial; headers: O
     }).catch(reject).finally(() => signal?.removeEventListener('abort', aborted));
   });
 
+  const identify = async (socket: Duplex, asked: OutgoingHttpHeaders, signal: AbortSignal) => {
+    const kept = keptOpen(socket);
+    const serverId = await namedServer(await exchange(socket, { path: '/health', headers: { ...asked, 'accept-encoding': 'identity' }, signal }));
+    return { serverId, kept };
+  };
+
+  const identifyBare = async (socket: Duplex, asked: OutgoingHttpHeaders, signal: AbortSignal) => {
+    try {
+      return await identify(socket, asked, signal);
+    } catch {
+      signal.throwIfAborted();
+      socket.destroy();
+      return { serverId: null, kept: false };
+    }
+  };
+
   const connect = async (signal: AbortSignal | undefined): Promise<Opened> => {
-    const socket = await open(signal);
+    let socket = await open(signal);
     if (expected === null) return { socket, reusable: true };
     const deadline = AbortSignal.timeout(IDENTITY_TIMEOUT_MS);
-    const kept = keptOpen(socket);
+    const limit = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    let kept = false;
     try {
-      const serverId = await namedServer(await exchange(socket, { path: '/health', headers: { ...headers, 'accept-encoding': 'identity' }, signal: signal ? AbortSignal.any([signal, deadline]) : deadline }));
-      if (serverId === null) throw new NodeError('node_unreachable', 'No OpenChamber answered on this route');
-      if (serverId !== expected) throw new NodeError('server_mismatch', 'A different OpenChamber answers on this route now');
+      let answer = await (bareHeaders ? identifyBare(socket, bareHeaders, limit) : identify(socket, headers, limit));
+      if (answer.serverId === null && bareHeaders) {
+        if (!await answer.kept) socket = await open(limit);
+        answer = await identify(socket, headers, limit);
+      }
+      if (answer.serverId === null) throw new NodeError('node_unreachable', 'No OpenChamber answered on this route');
+      if (answer.serverId !== expected) throw new NodeError('server_mismatch', 'A different OpenChamber answers on this route now');
+      kept = await answer.kept;
     } catch (error) {
       socket.destroy();
       throw error;
     }
-    return await kept ? { socket, reusable: true } : { socket: await open(signal), reusable: false };
+    return kept ? { socket, reusable: true } : { socket: await open(signal), reusable: false };
   };
 
   const slot = (signal: AbortSignal | undefined) => {

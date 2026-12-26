@@ -129,6 +129,68 @@ describe('dev tunnel end to end', () => {
     expect(response.body).toBe('v6:/page');
   });
 
+  const startServer = async (serverId, { gate = null } = {}) => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+      const opened = !gate || req.headers['x-gate'] === gate;
+      seen.push({ url: req.url, token: req.headers.authorization, gate: req.headers['x-gate'] });
+      res.writeHead(opened ? 200 : 403).end(opened ? JSON.stringify({ serverId }) : 'gate'.repeat(20_000));
+    });
+    const sockets = trackSockets(server);
+    const tunnels = new WebSocketServer({ noServer: true });
+    server.on('upgrade', (req, socket, head) => {
+      seen.push({ url: req.url, token: req.headers.authorization, gate: req.headers['x-gate'] });
+      tunnels.handleUpgrade(req, socket, head, (ws) => ws.once('message', () => {
+        ws.send(Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'), () => ws.close());
+      }));
+    });
+    const port = await listen(server);
+    started.push(stopServer(server, sockets));
+    return { seen, baseUrl: `http://127.0.0.1:${port}` };
+  };
+  const credentials = { Authorization: 'Bearer window', 'X-Gate': 'open' };
+  const openTunnel = async (baseUrl, serverId) => {
+    const client = createDevTunnelClient({ logger: { warn: () => {} } });
+    started.push(() => client.closeAll());
+    return (await client.open({ baseUrl, port: 5173, headers: credentials, serverId })).localPort;
+  };
+
+  test('gives no credentials to another server that took the saved address', async () => {
+    const stranger = await startServer('other');
+    await expect(httpGet(await openTunnel(stranger.baseUrl, 'mine'))).rejects.toThrow();
+    expect(stranger.seen).toEqual([{ url: '/health', token: undefined, gate: undefined }]);
+  });
+
+  test('names the server first, then tunnels with the credentials', async () => {
+    const mine = await startServer('mine');
+    expect((await httpGet(await openTunnel(mine.baseUrl, 'mine'))).body).toBe('ok');
+    expect(mine.seen).toEqual([{ url: '/health', token: undefined, gate: undefined }, { url: '/api/dev-tunnel?port=5173', token: 'Bearer window', gate: 'open' }]);
+  });
+
+  test('shows a gateway its own header, and the token only to the server behind it', async () => {
+    const gated = await startServer('mine', { gate: 'open' });
+    expect((await httpGet(await openTunnel(gated.baseUrl, 'mine'))).body).toBe('ok');
+    expect(gated.seen.map(({ url, token, gate }) => [url.split('?')[0], token, gate])).toEqual([
+      ['/health', undefined, undefined], ['/health', undefined, 'open'], ['/api/dev-tunnel', 'Bearer window', 'open'],
+    ]);
+  });
+
+  test('two machines saved at one address keep their own tunnels, credentials and expected server', async () => {
+    const taken = await startServer('b');
+    const client = createDevTunnelClient({ logger: { warn: () => {} } });
+    started.push(() => client.closeAll());
+    const target = { baseUrl: taken.baseUrl, port: 5173 };
+    const b = await client.open({ ...target, headers: { Authorization: 'Bearer b' }, serverId: 'b' });
+    const a = await client.open({ ...target, headers: { Authorization: 'Bearer a', Cookie: 'gate=a' }, serverId: 'a' });
+    expect(a.reused).toBe(false);
+    await expect(httpGet(a.localPort)).rejects.toThrow();
+    expect((await httpGet(b.localPort)).body).toBe('ok');
+    expect(taken.seen.map(({ token }) => token)).toEqual([undefined, undefined, 'Bearer b']);
+    expect((await client.open({ ...target, headers: { Authorization: 'Bearer b' }, serverId: 'b' })).reused).toBe(true);
+    expect(client.close(target)).toBe(true);
+    expect(client.list()).toEqual([]);
+  });
+
   test('drops a connection that floods a handshake that never completes', async () => {
     // A host that accepts the TCP connection and then says nothing: the
     // WebSocket handshake hangs, which is when buffering could run away.

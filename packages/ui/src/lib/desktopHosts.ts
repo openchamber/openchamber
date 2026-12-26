@@ -120,14 +120,20 @@ const readRefusal = async (response: Response): Promise<MachineRefusal | null> =
 
 const healthServerIdSchema = z.object({ serverId: z.string().min(1) });
 
-const answersAs = async (directUrl: string, serverId: string): Promise<boolean> => {
+export const readServerId = async (request: () => Promise<Response>): Promise<string | undefined> => {
   try {
-    const response = await fetchBypassingRuntimeBridge(`${directUrl}/health`, { redirect: 'error', signal: AbortSignal.timeout(PAIRING_REDEEM_TIMEOUT_MS) });
-    return response.ok && healthServerIdSchema.safeParse(await response.json().catch(() => null)).data?.serverId === serverId;
+    const response = await request();
+    return response.ok ? healthServerIdSchema.safeParse(await response.json()).data?.serverId : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 };
+
+const serverIdAt = (directUrl: string, headers: Record<string, string> = {}) => readServerId(
+  () => fetchBypassingRuntimeBridge(`${directUrl.replace(/\/+$/, '')}/health`, { headers, redirect: 'error', signal: AbortSignal.timeout(PAIRING_REDEEM_TIMEOUT_MS) }),
+);
+
+const answersAs = async (directUrl: string, serverId: string): Promise<boolean> => await serverIdAt(directUrl) === serverId;
 
 const redeemRequest = (body: DesktopRedeemBody, requestHeaders: Record<string, string> | undefined): RequestInit => {
   const headers = new Headers(requestHeaders);
@@ -200,10 +206,10 @@ const newHostId = (): string => (typeof crypto !== 'undefined' && typeof crypto.
   ? crypto.randomUUID()
   : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
-const upsertRedeemedHost = (
+const upsertRedeemedHost = async (
   hosts: DesktopHost[],
   redeemed: { label?: string; directUrl?: string; relay?: DesktopHostRelay; token: string; instanceId?: string; requestHeaders?: Record<string, string> },
-): DesktopHostImport => {
+): Promise<DesktopHostImport> => {
   const { relay, directUrl } = redeemed;
   const url = directUrl || (relay ? relayHostDisplayUrl(relay.serverId) : null);
   if (!url) throw new Error('pairing-missing-transport');
@@ -212,6 +218,9 @@ const upsertRedeemedHost = (
       relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
     ));
   const hostId = existing?.id || newHostId();
+  const requestHeaders = redeemed.requestHeaders ?? existing?.requestHeaders;
+  const serverId = existing?.serverId && (relay?.serverId ?? (directUrl && await serverIdAt(directUrl, requestHeaders)) ?? existing.serverId);
+  const sameServer = !serverId || serverId === existing?.serverId;
   const nextHost: DesktopHost = {
     ...existing,
     id: hostId,
@@ -219,9 +228,10 @@ const upsertRedeemedHost = (
     url,
     apiUrl: directUrl,
     clientToken: redeemed.token,
-    relay: relay ?? existing?.relay,
+    relay: relay ?? (sameServer ? existing?.relay : undefined),
+    serverId,
     instanceId: redeemed.instanceId ?? existing?.instanceId,
-    requestHeaders: redeemed.requestHeaders ?? existing?.requestHeaders,
+    requestHeaders,
   };
   return {
     hostId,

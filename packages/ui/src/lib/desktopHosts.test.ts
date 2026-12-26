@@ -109,6 +109,21 @@ describe('importDesktopHostPairing', () => {
     }
   });
 
+  test('pairing again with a reinstalled server at the same address saves who answers there now', async () => {
+    const host = await serveTestHttp((request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify(request.url === '/health' ? { serverId: 'new' } : { clientToken: 'issued-token' }));
+    });
+    try {
+      const url = host.url.toString().replace(/\/$/, '');
+      const saved = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
+      const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(headerLink(url), [saved]));
+      expect(imported.hosts).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'new' }]);
+    } finally {
+      host.close();
+    }
+  });
+
   test('never follows a redirect with the link headers and saves nothing', async () => {
     const elsewhere: string[] = [];
     const other = await serveTestHttp((request, response) => {

@@ -341,6 +341,11 @@ pub(crate) fn connection_number() -> u64 {
     connection::current()
 }
 
+/// The id the server of now gave itself when this connection was made, empty when it gave none.
+pub(crate) fn server_id() -> String {
+    SERVERS.with_borrow(|servers| servers.get(&connection::current()).map(|(_, id)| id.clone())).unwrap_or_default()
+}
+
 /// Refuses work that a screen began on another connection than the one of now.
 pub(crate) fn same_connection(number: Option<f64>) -> Result<(), String> {
     if number.is_none_or(|number| number == now_of(app_window::id()).0) { Ok(()) } else { Err(MOVED.into()) }

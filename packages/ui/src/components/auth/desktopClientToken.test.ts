@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { serveTestHttp } from '@/lib/test-http-server';
 
 const windowTarget = new EventTarget();
 Object.defineProperty(globalThis, 'window', {
@@ -78,6 +79,37 @@ describe('a token issued by signing in on a machine reached through the relay', 
       expect(savedAsLocal).toBe(false);
     } finally {
       deactivateRelayTunnel();
+      Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
+      Reflect.deleteProperty(window, '__OPENCHAMBER_DESKTOP__');
+    }
+  });
+});
+
+describe('signing in at an address two saved machines share', () => {
+  test('saves the token and the server that answers for the window\'s own machine only', async () => {
+    const answers = await serveTestHttp((_request, response) => { response.end(JSON.stringify({ serverId: 'server-a-new' })); });
+    const url = answers.url.origin;
+    const hosts = [
+      { id: 'b', label: 'B', url, clientToken: 'token-b', serverId: 'server-b' },
+      { id: 'a', label: 'A', url, clientToken: 'refused', serverId: 'server-a' },
+    ];
+    let saved: Array<{ id: string; clientToken?: string; serverId?: string }> = [];
+    Object.assign(window, {
+      __OPENCHAMBER_ELECTRON__: { runtime: 'electron' },
+      __OPENCHAMBER_DESKTOP__: {
+        invoke: async (command: string, args?: { input?: { hosts?: typeof saved } }) => {
+          if (command === 'desktop_hosts_get') return { hosts, defaultHostId: 'a', initialHostChoiceCompleted: true, localOrigin: 'http://127.0.0.1:1' };
+          if (command === 'desktop_hosts_set') saved = args?.input?.hosts ?? [];
+          return null;
+        },
+      },
+    });
+    try {
+      switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey: 'host:a' });
+      expect(await applyDesktopClientToken('signed-in', captureRuntimeIdentity(), {})).toBe(true);
+      expect(saved.map(({ id, clientToken, serverId }) => [id, clientToken, serverId])).toEqual([['b', 'token-b', 'server-b'], ['a', 'signed-in', 'server-a-new']]);
+    } finally {
+      answers.close();
       Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
       Reflect.deleteProperty(window, '__OPENCHAMBER_DESKTOP__');
     }
