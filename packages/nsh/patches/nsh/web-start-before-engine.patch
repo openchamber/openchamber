@@ -1,0 +1,793 @@
+diff --git a/crates/nsh-platform-web/web/browser/early.js b/crates/nsh-platform-web/web/browser/early.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c6570a9c76aba47da305bd761877719882663de
+--- /dev/null
++++ b/crates/nsh-platform-web/web/browser/early.js
+@@ -0,0 +1,256 @@
++// The app's code runs while the engine still loads (`options.early`). What it
++// asks of the engine meanwhile waits here and is done, in the same order,
++// once the engine is there (`engage`). What needs an answer at once gets it
++// from the page: the environment, the theme's tokens, and what the app itself
++// gives for its native exports (`__nsh_start.answers`).
++
++// Nodes made before the engine have ids of their own, below zero.
++const NODE_OPS = new Set([300, 301]);
++// Those that name a node by its id.
++const ID_OPS = new Set([307, 313, 314, 316]);
++// Those whose answer nobody can wait for: without the engine they are refused.
++const LATER = new Set([302, 303, 305, 306, 307, 309, 314, 315, 206, 404, 405, 407, 408, 409, 451, 500, 505, 601, 702, 1007]);
++
++/** The engine's `environment` event as the page can tell it by itself. */
++export function pageEnvironment(player) {
++  const page = player.environment();
++  const [top, right, bottom, left] = page.safeArea;
++  const [width, height] = player.size;
++  const sizeClass = length => (length < 600 ? "compact" : "regular");
++  const cycle = page.regional.hourCycle;
++  return {
++    window: { width, height }, safeArea: { top, right, bottom, left }, reservedRegions: [],
++    titleBar: { height: 0, left: 0, right: 0 }, keyboard: { height: page.keyboard, duration: 0.25 },
++    colorScheme: player.dark ? "dark" : "light", fontScale: page.fontScale, rtl: page.rtl,
++    reduceMotion: page.reduceMotion, pixelRatio: page.pixelRatio, screenReader: false, locale: page.locale,
++    host: page.host, lifecycle: page.lifecycle, shaders: page.shaders, wakeCount: 0,
++    network: { online: true, kind: "unknown", expensive: false, constrained: false, cellularData: "unknown", ...page.network },
++    horizontalSizeClass: sizeClass(width), verticalSizeClass: sizeClass(height),
++    localeSettings: {
++      languages: page.languages, timeZone: page.timeZone, hourCycle: cycle ?? "h12",
++      firstDayOfWeek: page.regional.firstDay ?? 7, measurementSystem: "us", temperatureUnit: "fahrenheit",
++    },
++    platform: { name: "web", os: "web", idiom: page.idiom, desktop: page.idiom === "desktop", appleKeyboard: page.appleKeyboard },
++  };
++}
++
++// Exports that no engine in a browser has: the app asks whether they are there.
++const NEVER = new Set(["Instances"]);
++
++/** `nsh_engine::local_storage_prefix`: where the app's storage lies in `localStorage`. */
++function storagePrefix(appId, url) {
++  if (appId && !appId.includes(":")) return `nsh:${appId}:`;
++  const path = new URL(url).pathname;
++  return `nsh:${path.slice(0, path.lastIndexOf("/") + 1)}:`;
++}
++
++export function createEarly(player, realm, { params, appId }) {
++  const RealmPromise = realm.Promise;
++  let waiting = true, values, reactive, invokeNow, ready, answers = {}, refused = new Set();
++  let nextNode = -1, nextToken = 1, theme = null, builtTheme = null;
++  const journal = [], standIns = [], derived = new Map();
++  // What an early call gave instead of the engine's answer, by that answer.
++  const bound = new Map(), tokens = new WeakMap();
++  // Page elements that stand in the root, by the view that holds them.
++  const standing = new Map();
++
++  const token = () => { const made = { early: nextToken++ }; tokens.set(made, null); return made; };
++  const real = (op, value) => {
++    if (typeof value === "number") return ID_OPS.has(op) && bound.has(value) ? bound.get(value) : value;
++    return value !== null && typeof value === "object" && tokens.has(value) ? tokens.get(value) : value;
++  };
++  // The arguments of a call to the engine, for what was made before it.
++  const resolve = (op, args) => {
++    for (let i = 0; i < args.length; i++) {
++      const given = real(op, args[i]);
++      if (given !== args[i]) { args = args.slice(); args[i] = given; }
++    }
++    return args;
++  };
++  const later = run => { journal.push({ run, owner: reactive?.getOwner() ?? null }); };
++  const themeToken = (name, dark) => {
++    const value = theme?.cssVars?.[dark ? "dark" : "light"]?.[name] ?? theme?.cssVars?.theme?.[name];
++    return value === undefined ? undefined : value;
++  };
++  const readTheme = json => { try { return JSON.parse(json); } catch { return null; } };
++
++  const invoke = (op, args) => {
++    if (NODE_OPS.has(op)) {
++      const id = nextNode--, node = values.makeNode(id, op === 301);
++      later(() => {
++        // The engine names the node it makes: that name is this node's.
++        const { makeNode } = values;
++        values.makeNode = made => {
++          bound.set(id, made);
++          values.nodeIds.set(node, made);
++          values.nodes.set(made, values.nodes.get(id));
++          return node;
++        };
++        try { invokeNow(op, args); } finally { values.makeNode = makeNode; }
++      });
++      return node;
++    }
++    if (LATER.has(op)) { later(() => invokeNow(op, resolve(op, args))); return undefined; }
++    switch (op) {
++      case 200: return [];
++      case 308: { const shown = token(); later(() => { tokens.set(shown, invokeNow(op, resolve(op, args))); }); return shown; }
++      // A node whose owner went stays until the engine can say it is free.
++      case 316: return false;
++      case 402: return themeToken(args[0], args[1]);
++      case 403: theme = builtTheme = readTheme(args[0]); later(() => invokeNow(op, args)); return undefined;
++      case 406: theme = args[0] ?? builtTheme; later(() => invokeNow(op, args)); return undefined;
++      case 430: return [false, params ?? {}];
++      case 501: return { motions: {}, curves: [], types: [], properties: [], presets: {} };
++      case 504: return [];
++      case 507: {
++        // The engine gives equal derived values one node; so does this.
++        const [operation] = args, key = JSON.stringify([operation[0], ...operation.slice(2)]);
++        const id = derived.get(key) ?? operation[1];
++        if (id === operation[1]) { derived.set(key, id); later(() => invokeNow(op, args)); }
++        return id;
++      }
++      case 700: { const gesture = token(); later(() => { tokens.set(gesture, invokeNow(op, args)); }); return gesture; }
++      case 1000: return false;
++      default: throw new Error(`the engine is still loading and op ${op} needs its answer`);
++    }
++  };
++
++  // Calls of native exports.
++  const promised = run => new RealmPromise((resolve, reject) => {
++    later(() => { try { resolve(run()); } catch (error) { reject(error); } });
++  });
++  const standIn = (namespaces, specifier, name) => {
++    const target = function () {}, members = new Map();
++    const engine = () => namespaces.get(specifier)?.[name];
++    const member = key => {
++      let call = members.get(key);
++      if (!call) members.set(key, call = (...args) => {
++        const run = () => {
++          const object = engine();
++          if (typeof object?.[key] !== "function") throw new TypeError(`${name}.${key} is not a function`);
++          return object[key](...args);
++        };
++        if (!waiting) return run();
++        const answer = answers[name]?.[key];
++        if (answer) return answer(...args);
++        if (refused.has(`${name}.${key}`)) throw new Error(`${name}.${key} answers at once and the engine is still loading`);
++        if (key !== "on") return promised(run);
++        // `on` gives what stops listening.
++        let stop = null, stopped = false;
++        later(() => { if (!stopped) stop = run(); });
++        return () => { stopped = true; stop?.(); };
++      });
++      return call;
++    };
++    return new Proxy(target, {
++      get(_, key) {
++        if (!waiting) { const object = engine(), value = object?.[key]; return typeof value === "function" ? value.bind(object) : value; }
++        if (typeof key === "symbol" || key === "then" || key in Function.prototype) return Reflect.get(target, key);
++        return member(key);
++      },
++      apply(_, __, args) {
++        if (!waiting) return engine()(...args);
++        const answer = answers[name];
++        if (typeof answer === "function") return answer(...args);
++        // A component is drawn once the engine is there.
++        if (/^[A-Z]/.test(name)) return () => (ready() ? reactive.untracked(() => engine()(...args)) : null);
++        return promised(() => {
++          const run = engine();
++          if (typeof run !== "function") throw new TypeError(`${specifier} has no ${name}`);
++          return run(...args);
++        });
++      },
++      construct() { throw new Error(`${name} is made by the engine, which is still loading`); },
++    });
++  };
++
++  return {
++    get waiting() { return waiting; },
++    invoke, resolve,
++    attach(graph) {
++      ({ values, reactive } = graph);
++      ready = reactive.signal(false);
++    },
++    /** Puts stand-ins for the exports the app imports and nobody has yet. */
++    fill(namespaces, nativeExports) {
++      for (const [specifier, names] of Object.entries(nativeExports)) {
++        if (specifier === "nsh:rt") continue; // All of it is the page's own.
++        const namespace = namespaces.get(specifier) ?? Object.create(null);
++        namespaces.set(specifier, namespace);
++        for (const name of names) {
++          if (name === "default" || name in namespace || NEVER.has(name)) continue;
++          namespace[name] = standIn(namespaces, specifier, name);
++          standIns.push([namespace, name, namespace[name]]);
++        }
++      }
++    },
++    /** What the page's own modules put into `namespaces`, to put back over the engine's. */
++    keep(namespaces) {
++      const own = [];
++      const held = new Set(standIns.map(([namespace, name]) => namespace[name]));
++      for (const namespace of new Set(namespaces.values())) {
++        for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(namespace))) {
++          if (descriptor.configurable && !held.has(descriptor.value)) own.push([namespace, name, descriptor]);
++        }
++      }
++      return () => {
++        for (const [object, name, descriptor] of own) {
++          const native = object[name], mine = descriptor.value;
++          Object.defineProperty(object, name, descriptor);
++          // An element's statics (`Input.x`) are the engine's.
++          if (typeof mine === "function" && typeof native === "function" && native !== mine) {
++            for (const key of Object.keys(native)) if (!(key in mine)) mine[key] = native[key];
++          }
++        }
++      };
++    },
++    /** Whether view `id` is not made yet; `run` gets its real id once it is. */
++    waits(id, run) {
++      if (id >= 0) return false;
++      const made = bound.get(id);
++      if (made !== undefined) run(made); else later(() => run(bound.get(id)));
++      return true;
++    },
++    /** The page's element for view `id` stands in the root until the engine has the view, and after. */
++    hold(id, element) {
++      if (id >= 0) return false;
++      const made = bound.get(id);
++      if (element === null) {
++        standing.get(id)?.remove();
++        standing.delete(id);
++        if (made !== undefined) player.standIn(made, null);
++        return true;
++      }
++      standing.set(id, element);
++      player.root.append(element);
++      if (made !== undefined) player.standIn(made, element); else later(() => { if (standing.has(id)) player.standIn(bound.get(id), standing.get(id)); });
++      return true;
++    },
++    /** The API of the app's side (`__nsh_start`). */
++    app: Object.freeze({
++      ready: () => ready(),
++      waiting: () => waiting,
++      answers(table, needsEngine) { answers = table; refused = new Set(needsEngine); },
++      /** Runs `run` once the engine is there, in the order of what was asked of it. */
++      whenReady(run) { if (waiting) later(run); else run(); },
++      storagePrefix: storagePrefix(appId, player.baseURL),
++    }),
++    /** The engine is there: `now` calls it, `refresh` brings its exports in, `settle` has it take a turn. */
++    engage(now, refresh, settle, report) {
++      invokeNow = now;
++      for (const [namespace, name, made] of standIns) if (namespace[name] === made) delete namespace[name];
++      waiting = false;
++      refresh();
++      reactive.batch(() => {
++        for (const { run, owner } of journal) {
++          try { reactive.runWithOwner(owner, () => reactive.untracked(run)); } catch (error) { report(error); }
++        }
++        journal.length = 0;
++      });
++      // Exports that answer nothing (`Data.connect`) are run by the engine's
++      // next turn. What starts now that it is there may count on them.
++      settle();
++      ready.set(true);
++    },
++  };
++}
+diff --git a/crates/nsh-platform-web/web/browser/early.test.mjs b/crates/nsh-platform-web/web/browser/early.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8a9c89b7e119713fba7dccd0ccc3a8fc0ff6d27
+--- /dev/null
++++ b/crates/nsh-platform-web/web/browser/early.test.mjs
+@@ -0,0 +1,138 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { createEarly } from "./early.js";
++import { createReactive } from "./reactive.js";
++import { createDom } from "./dom.js";
++import { Values } from "./values.js";
++
++// An app that runs before its engine. `engine` answers each op afterwards.
++function start({ engine = () => undefined, needsEngine = [], answers = {} } = {}) {
++  const calls = [], held = [], errors = [];
++  const player = {
++    baseURL: "https://app.test/chat/index.html",
++    root: { append: element => held.push(["root", element]) },
++    standIn: (id, element) => held.push([id, element]),
++  };
++  const early = createEarly(player, globalThis, { appId: "app" });
++  const call = (op, args) => (early.waiting ? early.invoke(op, args) : now(op, early.resolve(op, args)));
++  const values = new Values();
++  let next = 10;
++  const now = (op, args) => {
++    calls.push([op, args]);
++    return op === 300 ? values.makeNode(next++, false) : engine(op, args);
++  };
++  const reactive = createReactive(call, () => true, values);
++  early.attach({ values, reactive });
++  const dom = createDom(call, values, reactive, () => true, () => {});
++  early.app.answers(answers, needsEngine);
++  return {
++    early, values, reactive, dom, call, calls, held, errors,
++    engage: (refresh, settle) => early.engage(now, refresh ?? (() => {}), settle ?? (() => {}), error => errors.push(error)),
++  };
++}
++
++test("views made before the engine are made by it in the same order, and stay the same nodes", () => {
++  const { early, values, call, calls, engage } = start();
++  const first = call(300, ["view"]), second = call(300, ["text"]);
++  call(302, [first, second]);
++  call(314, [values.nodeIds.get(second), "focus"]);
++  assert.ok(values.nodeIds.get(first) < 0);
++  assert.deepEqual(calls, []);
++
++  engage();
++  assert.equal(values.nodeIds.get(first), 10);
++  assert.equal(values.nodes.get(11), values.nodes.get(values.nodeIds.get(second)));
++  assert.deepEqual(calls.map(([op]) => op), [300, 300, 302, 314]);
++  assert.deepEqual(calls[3][1], [11, "focus"]);
++  assert.equal(early.waiting, false);
++});
++
++test("an op whose answer is needed at once is refused while the engine loads", () => {
++  const { call } = start();
++  assert.throws(() => call(999, []), /still loading and op 999/);
++});
++
++test("one failed op does not keep the others from the engine", () => {
++  const { call, calls, errors, engage } = start({ engine: (op) => { if (op === 405) throw new Error("no such thing"); } });
++  call(405, []);
++  call(407, ["after"]);
++  engage();
++  assert.deepEqual(errors.map(error => error.message), ["no such thing"]);
++  assert.deepEqual(calls.at(-1), [407, ["after"]]);
++});
++
++test("a native export answers by what the app gives, waits, or is refused by its name", async () => {
++  const native = { Data: { status: () => "native", open: async id => `opened ${id}`, version: () => 7 } };
++  const { early, engage } = start({ answers: { Data: { status: () => "page" } }, needsEngine: ["Data.version"] });
++  const namespaces = new Map();
++  early.fill(namespaces, { native: ["Data"], "nsh:rt": ["element"] });
++  assert.equal(namespaces.has("nsh:rt"), false);
++  const { Data } = namespaces.get("native");
++  assert.equal(Data.status(), "page");
++  assert.throws(() => Data.version(), /Data\.version answers at once/);
++  const opened = Data.open("one");
++
++  engage(() => namespaces.set("native", native));
++  assert.equal(await opened, "opened one");
++  assert.equal(Data.status(), "native");
++  assert.equal(Data.version(), 7);
++});
++
++test("calls to native exports keep their order, and `on` can be ended before the engine", () => {
++  const heard = [];
++  const native = { Data: { connect: () => heard.push("connect"), open: () => heard.push("open"), on: name => { heard.push(name); return () => heard.push(`${name} ended`); } } };
++  const { early, engage } = start();
++  const namespaces = new Map();
++  early.fill(namespaces, { native: ["Data"] });
++  const { Data } = namespaces.get("native");
++  Data.connect();
++  Data.on("never")();
++  const end = Data.on("change");
++  Data.open();
++  engage(() => namespaces.set("native", native));
++  assert.deepEqual(heard, ["connect", "change", "open"]);
++  end();
++  assert.equal(heard.at(-1), "change ended");
++});
++
++test("a page element stands in the root at once and is held by its view later", () => {
++  const { early, held, values, call, engage } = start();
++  const kept = values.nodeIds.get(call(300, ["view"])), gone = values.nodeIds.get(call(300, ["view"]));
++  const element = { remove: () => held.push(["removed"]) };
++  assert.equal(early.hold(kept, element), true);
++  assert.equal(early.hold(gone, element), true);
++  assert.equal(early.hold(gone, null), true);
++  assert.deepEqual(held, [["root", element], ["root", element], ["removed"]]);
++  engage();
++  assert.deepEqual(held.slice(3), [[10, element]]);
++  assert.equal(early.hold(12, element), false);
++});
++
++test("what names a view made early gets the engine's id for it, in order", () => {
++  const { early, values, call, engage } = start();
++  const id = values.nodeIds.get(call(300, ["view"])), told = [];
++  assert.equal(early.waits(id, made => told.push(["first", made])), true);
++  assert.equal(early.waits(id, made => told.push(["second", made])), true);
++  assert.deepEqual(told, []);
++  engage();
++  assert.deepEqual(told, [["first", 10], ["second", 10]]);
++  assert.equal(early.waits(10, () => told.push("never")), false);
++});
++
++test("the theme's tokens are read from the theme the app gave", () => {
++  const { call } = start();
++  call(403, [JSON.stringify({ cssVars: { theme: { "font-sans": "Inter" }, light: { background: "#fff" }, dark: { background: "#000" } } })]);
++  assert.equal(call(402, ["background", true]), "#000");
++  assert.equal(call(402, ["background", false]), "#fff");
++  assert.equal(call(402, ["font-sans", true]), "Inter");
++  assert.equal(call(402, ["unknown", true]), undefined);
++});
++
++test("the engine takes a turn with what waited before anything counts on it", () => {
++  const { early, calls, engage, call } = start();
++  let seen;
++  call(407, ["waited"]);
++  engage(undefined, () => { seen = [early.app.ready(), calls.length]; });
++  assert.deepEqual(seen, [false, 1]);
++  assert.equal(early.app.ready(), true);
++});
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+index 757745e924a187af8d2a23657a149114c5411fd7..7365ca780f0aa4d83e1dce50a4397f14dc6faf62 100644
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -1,3 +1,4 @@
++import { createEarly, pageEnvironment } from "./early.js";
+ import { createWebPage } from "./page.js";
+ import { bindBrowserExports } from "./values.js";
+ 
+@@ -118,9 +119,13 @@ export function createBrowserHost(player) {
+       const watchers = [];
+       const urls = [...owned];
+       const active = () => running;
++      // The app may start before the engine is there (`early.js`).
++      let early = null;
++      const direct = (op, args) => values.call(wasmCall, op, args);
+       const call = (op, args) => {
+         if (!active()) throw new Error("the app was disposed");
+-        return values.call(wasmCall, op, args);
++        if (early === null) return direct(op, args);
++        return early.waiting ? early.invoke(op, args) : direct(op, early.resolve(op, args));
+       };
+       const requestPump = () => { if (active()) player.requestPump(); };
+       const report = error => { try { player.showError(error?.stack ?? String(error)); } catch { console.error(error); } };
+@@ -254,12 +259,14 @@ export function createBrowserHost(player) {
+           createCanvas, createAnimation, createNavigation, createKeymap, createEnvironment, createI18n,
+           createHost, createStandard, createResource, createLists, configureAPIs, createHot } = scope;
+         values = new Values();
+-        values.trace = () => player.wasm.nsh_browser_trace();
++        if (!player.wasm) early = player.early = createEarly(player, realm, { params, appId });
++        values.trace = () => player.wasm?.nsh_browser_trace();
+         values.report = report;
+         current.values = values;
+         current.imports = values.imports(() => player.wasm.memory);
+-        player.wasm.nsh_browser_initialize();
++        if (!early) player.wasm.nsh_browser_initialize();
+         const reactive = createReactive(call, active, values);
++        early?.attach({ values, reactive });
+         const dom = createDom(call, values, reactive, active, requestPump);
+         dom.setBase(player.baseURL);
+         const hot = app.hot = createHot(reactive, report);
+@@ -272,7 +279,7 @@ export function createBrowserHost(player) {
+         const i18n = createI18n(reactive, call, env);
+         dom.rt.i18n = i18n.setup;
+         dom.rt.font = (uri, family) => call(404, [uri, family]);
+-        stopped.push(() => dom.dispose(), () => modules?.dispose(), () => host?.dispose(), () => animation?.dispose(), () => player.wasm.nsh_stop(), () => player.wasm.nsh_browser_dispose());
++        stopped.push(() => dom.dispose(), () => modules?.dispose(), () => host?.dispose(), () => animation?.dispose(), () => player.wasm?.nsh_stop(), () => player.wasm?.nsh_browser_dispose());
+         const event = (name, args) => {
+           if (!active()) return;
+           switch (name) {
+@@ -295,8 +302,9 @@ export function createBrowserHost(player) {
+             default: throw new Error(`browser host event is not implemented: ${name}`);
+           }
+         };
+-        call(400, [event]);
+-        call(401, [appId, capabilities]);
++        const begin = () => {
++        direct(400, [event]);
++        direct(401, [appId, capabilities]);
+         player.begin(width, settings => {
+           player.withStrings([settings], (p, l) => player.wasm.nsh_environment(p, l));
+           // `host.params`: what the page gives the app to start with.
+@@ -305,6 +313,12 @@ export function createBrowserHost(player) {
+           if (delay === -2) throw new Error("browser engine startup failed");
+           return delay;
+         }, true);
++        };
++        if (early) {
++          player.prepare();
++          early.changed = () => env.update(pageEnvironment(player));
++          early.changed();
++        } else begin();
+         // The engine's clock and a test session's sockets (`testing.js`),
+         // and `fetch` through the engine's network for the app's files and
+         // a test session's HTTP (`fetch.js`), in the realm's place before
+@@ -312,6 +326,14 @@ export function createBrowserHost(player) {
+         const network = !!player.testing;
+         scope.installTesting(realm, call, { active, wake: requestPump, network });
+         scope.installFetch(realm, call, { active, wake: requestPump, network, base: player.siteBase });
++        if (early) {
++          // The app's files, which are the engine's to read, come from their address.
++          const { fetch: engineFetch } = realm;
++          realm.fetch = (input, init) => {
++            const uri = early.waiting && (typeof input === "string" || input instanceof realm.URL) ? String(input) : "";
++            return uri.startsWith("asset:") ? fetch(player.asset(uri), init) : engineFetch(input, init);
++          };
++        }
+         lists = createLists(call, values, reactive, dom, active, requestPump);
+         const list = dom.component("List", lists.render);
+         dom.rt.list = list;
+@@ -322,11 +344,15 @@ export function createBrowserHost(player) {
+         dom.setMeasure((node, what) => modules.measure(node, what));
+         animation = createAnimation(call, active, requestPump, env);
+         const nsh = modules.exports.get("nsh") ?? {};
+-        const canvas = createCanvas(call, reactive, dom, active, requestPump, (op, receiver, args) => modules.request(op, receiver, args));
+-        canvas.Canvas = dom.component("Canvas", canvas.Canvas);
+-        Object.assign(nsh, animation.api, canvas, { PanResponder: gestures.PanResponder });
++        const canvas = () => {
++          const made = createCanvas(call, reactive, dom, active, requestPump, (op, receiver, args) => modules.request(op, receiver, args));
++          made.Canvas = dom.component("Canvas", made.Canvas);
++          return made;
++        };
++        Object.assign(nsh, animation.api, early ? null : canvas(), { PanResponder: gestures.PanResponder });
+         Object.assign(nsh, reactive, env.api, { List: list, mount: dom.mount, resource: createResource(call, reactive, active, requestPump), keymap: createKeymap(call, reactive, dom, env.api.platform, requestPump, hot) });
+-        host = createHost(call, reactive, dom, env, active, nsh.host);
++        const platformHost = nsh.host ?? {};
++        host = createHost(call, reactive, dom, env, active, platformHost);
+         nsh.host = host.host;
+         configureAPIs(nsh, modules, dom, active, env, {
+           // The pump is woken first, so the batch of this turn, with the
+@@ -344,12 +370,14 @@ export function createBrowserHost(player) {
+         // Where the app is the page, `setUrl` takes a URL of the page's
+         // origin, resolved once against the site's base
+         // (`player.addressBase`).
+-        if (nsh.UrlScheme && player.history) {
++        const ownAddress = () => {
++          if (!nsh.UrlScheme || !player.history) return;
+           scope.configureAddress(nsh.UrlScheme, {
+             base: () => player.addressBase(),
+             origin: location.origin,
+           });
+-        }
++        };
++        if (!early) ownAddress();
+         const base = modules.exports.get("nsh/base");
+         if (base) Object.assign(base, createNavigation(reactive, dom, env, animation.api));
+ 
+@@ -375,6 +403,34 @@ export function createBrowserHost(player) {
+         namespaces.set("nsh/keymap", { keymap: nsh.keymap });
+         namespaces.set("nsh/animated", animation.api);
+         namespaces.set("nsh/gesture", { PanResponder: gestures.PanResponder });
++        let engaged = null;
++        if (early) {
++          early.fill(namespaces, nativeExports);
++          const restore = early.keep(namespaces);
++          Object.defineProperty(realm, "__nsh_start", { value: early.app, configurable: true });
++          const engage = async () => {
++            await player.engineLoaded;
++            if (!active()) return;
++            player.wasm.nsh_browser_initialize();
++            begin();
++            early.engage(direct, () => {
++              delete nsh.host;
++              modules.refresh();
++              Object.assign(platformHost, nsh.host);
++              for (const [name, value] of Object.entries(platformHost)) if (!(name in host.host)) host.host[name] = value;
++              ownAddress();
++              const { motions, curves } = direct(501, []);
++              Object.assign(animation.api.motions, motions);
++              for (const [curve, param, initial] of curves) animation.api.Easing[curve] = param === null ? { curve, mode: "in" } : (value = initial) => ({ curve, param: value, mode: "in" });
++              restore();
++              Object.assign(nsh, canvas());
++              for (const watcher of watchers) watcher();
++            }, () => player.call(w => w.nsh_pump()), report);
++            requestPump();
++          };
++          engaged = engage();
++          engaged.catch(error => rejectLoad?.(error));
++        }
+         // Namespace imports and development bundles need the full module
+         // catalog too. One map covers these and the late-bound exports of
+         // published chunks, including browsers that accept only one map.
+@@ -402,6 +458,7 @@ export function createBrowserHost(player) {
+         script.onerror = () => rejectLoad?.(new Error("could not load the app realm"));
+         doc.head.append(script);
+         await finished;
++        await engaged;
+         if (!active()) throw new Error("the app was disposed");
+         rejectLoad = null;
+         player.startedApp();
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 25e305fbf96b0f4e3888a61b11a56a0db2887851..f46b6d2fde7f30c09e89fcccac2f6714ec0444a1 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -362,6 +362,9 @@ const KEYFRAMES = `
+ /* The keyboard focus shows as the app draws it (focus: styles), as
+    on the desktop backends: no ring of the browser's or the runtime's. */
+ .nsh-v:focus { outline: none; }
++/* Over an element of the page that stands in the root for it (standIn). */
++.nsh-v[data-nsh-stands] { pointer-events: none; }
++.nsh-v[data-nsh-stands] > * { pointer-events: auto; }
+ /* A stacking context, so Chromium keeps what a scroll view paints as one piece: without one, a letter typed anywhere walks every view of the page again. */
+ .nsh-scroll { overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; isolation: isolate; }
+ .nsh-scroll { touch-action: pan-x pan-y; }
+@@ -1516,10 +1519,33 @@ function frameViewport(frame, colorScheme) {
+ /** Loads the runtime and makes a player in `container`. */
+ export async function createPlayer(container, options = {}) {
+   const player = new Player(container, options);
+-  await player.load(options.wasm ?? new URL("nsh.wasm", import.meta.url));
++  const engine = player.load(options.wasm ?? new URL("nsh.wasm", import.meta.url));
++  if (!startsEarly(options)) await engine;
++  else {
++    // The app's code runs while the engine loads; `run` reports its failure.
++    engine.catch(() => {});
++    player.engineInstance = engine;
++    player.engineLoaded = engine.then(() => player.earlySidesLoaded());
++    player.engineLoaded.catch(() => {});
++    await player.openBrowserHost();
++    player.openPage();
++  }
+   return player;
+ }
+ 
++/** Whether the app's code starts before the engine is there (`early.js`):
++ * `options.early`, else what the page's `<meta name="nsh-early">` says. Its
++ * content lists what the address's `page-dom` has to name for it in one load;
++ * `data-on` is the default. */
++function startsEarly(options) {
++  if (options.early !== undefined) return options.early;
++  const meta = document.querySelector('meta[name="nsh-early"]');
++  const asked = new URLSearchParams(location.search).get("page-dom");
++  if (asked === null) return meta?.dataset.on !== undefined;
++  const on = asked.split(",");
++  return (meta?.content ?? "shell,sidebar").split(",").every((name) => on.includes(name));
++}
++
+ /** A CSS color as `#rrggbb`, `#rrggbbaa` or `rgba(r,g,b,a)` (what the
+  * animator writes) in 0..1 components. */
+ function parseCssColor(value) {
+@@ -2527,6 +2553,10 @@ class Player {
+     }
+     // Host events sent before the app runs (`begin`).
+     this.hostEvents = [];
++    this.sideLoads = new Map();
++    // Side modules compiled ahead (`prefetchSides`) or kept by a load
++    // whose needs failed (`instantiateSide`), by name.
++    this.sideModules = new Map();
+     if (!embedded) document.documentElement.classList.add("nsh-page");
+   }
+ 
+@@ -2749,8 +2779,7 @@ class Player {
+       };
+     }
+     if (WebAssembly.Module.imports(module).some(entry => entry.module === "nsh_browser")) {
+-      const { createBrowserHost } = await import("./browser/runtime.js");
+-      this.browserHost = createBrowserHost(this);
++      await this.openBrowserHost();
+       imports.nsh_browser = this.browserHost.imports;
+     }
+     imports.__wbindgen_placeholder__ && (imports.__wbindgen_placeholder__.__wbindgen_describe = () => {});
+@@ -2759,10 +2788,6 @@ class Player {
+     this.wasm.nsh_enable_mount_wire_v1?.();
+     // What side modules import (`main`): the instance's own exports.
+     this.mainExports = instance.exports;
+-    this.sideLoads = new Map();
+-    // Side modules compiled ahead (`prefetchSides`) or kept by a load
+-    // whose needs failed (`instantiateSide`), by name.
+-    this.sideModules = new Map();
+     this.trapped = false;
+     // The glue's own setup (its view of the memory, wasm-bindgen's tables)
+     // before any of the app's code runs.
+@@ -2779,6 +2804,20 @@ class Player {
+     // Relative request URLs (`fetch("/api")`) are the page's, as in the
+     // browser, as it was when the player started.
+     this.withStrings([this.baseURL], (p, l) => this.wasm.nsh_set_base_url(p, l));
++    this.openPage();
++  }
++
++  /** The host of the app's JavaScript, once. */
++  openBrowserHost() {
++    return this.hostOpening ??= import("./browser/runtime.js").then(({ createBrowserHost }) => {
++      this.browserHost = createBrowserHost(this);
++    });
++  }
++
++  /** What listens to the page, once: before the engine when the app starts early. */
++  openPage() {
++    if (this.pageOpen) return;
++    this.pageOpen = true;
+     new ResizeObserver(() => this.resized()).observe(this.root);
+     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+       if (this.options.dark === undefined) this.setDark(e.matches);
+@@ -2787,6 +2826,28 @@ class Player {
+     this.installInput();
+   }
+ 
++  /** What `begin` settles for the page, for an app that starts early. */
++  prepare() {
++    this.idiom = this.options.idiom ?? this.testIdiom ?? this.measureIdiom();
++    this.reported = JSON.stringify(this.environment());
++    this.updateRootClasses();
++  }
++
++  /** The side modules asked for before the engine was there. */
++  async earlySidesLoaded() {
++    while (this.earlySides?.length) await Promise.all(this.earlySides.splice(0));
++  }
++
++  /** The element that stands in the root for view `id` (`early.js`). The view
++   * lies over it for what the engine draws beside it (its menus), and lets
++   * the pointer through; null ends that. */
++  standIn(id, element) {
++    const views = this.standIns ??= new Map();
++    if (element === null) views.delete(id); else views.set(id, element);
++    const view = this.views.get(id);
++    if (view) view.toggleAttribute("data-nsh-stands", element !== null);
++  }
++
+   // Side modules --------------------------------------------------------
+ 
+   /**
+@@ -2801,6 +2862,20 @@ class Player {
+    * before a chunk that needs them runs (its `prepareChunk`).
+    */
+   loadSides(names, table) {
++    // Before the engine nothing waits for them; the engine's start does.
++    if (!this.wasm && this.pageOpen && names?.length) {
++      for (const name of names) {
++        if (this.sideModules.has(name)) continue;
++        const compiled = this.compileSide(table[name].url);
++        // The load that needs it tries again, and reports.
++        compiled.catch(() => {});
++        this.sideModules.set(name, compiled);
++      }
++      const load = this.engineInstance.then(() => this.loadSides(names, table));
++      load.catch(() => {});
++      (this.earlySides ??= []).push(load);
++      return Promise.resolve();
++    }
+     return Promise.all((names ?? []).map((name) => this.loadSide(name, table)));
+   }
+ 
+@@ -3679,7 +3754,7 @@ class Player {
+    * a later one comes from).
+    */
+   call(f) {
+-    if (this.trapped) return;
++    if (this.trapped || !this.wasm) return;
+     if (this.depth > 0) {
+       (this.deferred ??= []).push(f);
+       return;
+@@ -3972,12 +4047,14 @@ class Player {
+     const json = JSON.stringify(this.environment());
+     if (json === this.reported) return;
+     this.reported = json;
++    if (!this.wasm) this.early?.changed();
+     this.call(() => this.withStrings([json], (p, l) => this.wasm.nsh_environment(p, l)));
+   }
+ 
+   setDark(dark) {
+     this.dark = dark;
+     this.updateRootClasses();
++    if (!this.wasm) this.early?.changed();
+     this.call((w) => w.nsh_set_dark(dark ? 1 : 0));
+   }
+ 
+@@ -4376,6 +4453,7 @@ class Player {
+   // An element of the page as the content of a view (`dom.js`, page DOM),
+   // which may not have been made yet; null lets go of it.
+   holdElement(id, element) {
++    if (this.early?.hold(id, element)) return;
+     const elements = this.heldElements ??= new Map();
+     if (element === null) { elements.get(id)?.remove(); elements.delete(id); return; }
+     elements.set(id, element);
+@@ -4442,6 +4520,7 @@ class Player {
+    * places, clips and stacks it, rather than in its parent of the engine's
+    * tree; null lets go of it. */
+   placeView(id, element) {
++    if (this.early?.waits(id, (made) => this.placeView(made, element))) return;
+     const places = this.placedViews ??= new Map();
+     if (element === null) places.delete(id);
+     else places.set(id, element);
+@@ -4450,6 +4529,8 @@ class Player {
+   /** Page DOM: scroll view `id` stands for `scroller` of the page. It draws
+    * nothing; its offset is the scroller's, both ways. Returns its end. */
+   mirrorScroll(id, scroller) {
++    let end = null;
++    if (this.early?.waits(id, (made) => { end ??= this.mirrorScroll(made, scroller); })) return () => { end?.(); end = () => {}; };
+     (this.mirroredScrolls ??= new Map()).set(id, scroller);
+     const report = () => { const el = this.views.get(id); if (el) this.scrolled(el); };
+     const ended = () => { const el = this.views.get(id); if (el) this.scrollEnded(el); };
+@@ -4496,6 +4577,7 @@ class Player {
+ 
+   // What `op_a` writes to view `id` goes to an element of the page too (`dom.js`, page DOM).
+   followView(id, element) {
++    if (this.early?.waits(id, (made) => this.followView(made, element))) return;
+     const followers = this.followers ??= new Map();
+     if (element === null) { followers.delete(id); return; }
+     followers.set(id, element);
+@@ -4569,6 +4651,7 @@ class Player {
+     this.views.set(id, el);
+     const held = this.heldElements?.get(id);
+     if (held) el.append(held);
++    if (this.standIns?.has(id)) el.toggleAttribute("data-nsh-stands", true);
+   }
+ 
+   op_i([, parentId, childId, beforeId]) {

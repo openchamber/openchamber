@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "n
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
+import { namesEarlyStart } from "./web-early.mjs";
 import { listSharedSides } from "./web-sides.mjs";
 import { requestStartOf } from "./web-start-site.mjs";
 
@@ -64,7 +65,7 @@ const written = html
   .replace(tag, () => match[1] + encoded + match[3])
   .replace(manifestLink, () => `${touchIcons}${manifestLink} crossorigin="use-credentials"`)
   .replace("</head>", `<script src="${splashFile}"></script>\n<meta name="openchamber-documents" content="${documents}">\n</head>`);
-writeFileSync(index, written);
+writeFileSync(index, namesEarlyStart(written, readFileSync("src/web/page/surfaces.ts", "utf8")));
 requestStartOf(site);
 const output = readFileSync(index);
 if (existsSync(index + ".gz")) writeFileSync(index + ".gz", gzipSync(output));

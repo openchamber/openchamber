@@ -80,6 +80,7 @@ import { DetachedPanelRail } from "../../ui/detached-panel-rail";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
 import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
 import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
+import { EngineArea, EngineLayer } from "../../web/page/start/engine-part";
 import { Header } from "../../ui/header";
 import { rem } from "../../ui/root-size";
 import { Sidebar, sidebarOpenWidth } from "../../ui/sidebar";
@@ -510,12 +511,14 @@ export function AppShell(props: AppShellProps) {
     >
       {isMobile() ? null : <ShortcutBridge />}
       {isMobile() ? null : <GlobalShortcuts />}
+      <EngineLayer>
       {isMobile() ? null : <NumberShortcuts rail={railProps} />}
       {projectActionsDialogOpen() ? <ProjectActionsDialog runner={actionRunner()} runStartedByAgentByActionId={actionAgentBadges()} /> : null}
       <SharedTrustConfirmHost />
       <ErrorBoundary><AccountConsentHost testID={part(props.testID, "account-consent")} /></ErrorBoundary>
       <ErrorBoundary><MachineWorkHost testID={part(props.testID, "machine-work")} /></ErrorBoundary>
       <ErrorBoundary><SessionDialogsHost testID={part(props.testID, "session-dialogs")} /></ErrorBoundary>
+      </EngineLayer>
       <TitlebarLeftControls
         testID={part(props.testID, "titlebar")}
         toggleSidebarShortcut={shortcutLabel("toggle_sidebar")}
@@ -540,6 +543,7 @@ export function AppShell(props: AppShellProps) {
             {() => props.renderSidebar ? props.renderSidebar({ listControlsSlot }) : props.sidebar}
           </Sidebar>
         ) : null}
+        <EngineArea class="relative min-w-0 flex-1">
         <View class="relative min-w-0 flex-1 flex-col">
           <Header
             testID={part(props.testID, "header")}
@@ -630,6 +634,7 @@ export function AppShell(props: AppShellProps) {
             ) : null}
           </View>
         </View>
+        </EngineArea>
       </View>
       <ZoneDropOverlay testID={part(props.testID, "zone-drop")} drag={zoneDrag.overlay.drag} hovered={zoneDrag.overlay.hovered} pointer={zoneDrag.overlay.pointer} />
     </View>

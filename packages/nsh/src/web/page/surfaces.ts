@@ -14,7 +14,10 @@ const SURFACES = {
 
 export type Surface = keyof typeof SURFACES;
 
-export function pageDraws(surface: Surface, seam: PageSeam): boolean {
-  const asked = new URLSearchParams(seam.root.ownerDocument.defaultView.location.search).get("page-dom");
-  return asked === null ? SURFACES[surface] : asked.split(",").includes(surface);
+export function asksFor(surface: Surface, search: string): boolean {
+  const asked = new URLSearchParams(search).get("page-dom");
+  const on = (name: Surface) => asked === null ? SURFACES[name] : asked.split(",").includes(name);
+  return on(surface) && (surface !== "shell" || on("sidebar"));
 }
+
+export const pageDraws = (surface: Surface, seam: PageSeam): boolean => asksFor(surface, seam.root.ownerDocument.defaultView.location.search);

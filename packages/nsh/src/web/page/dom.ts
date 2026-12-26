@@ -148,7 +148,8 @@ export type PageSize = { target: PageElement; contentRect: PageRect; borderBoxSi
 export type PageStyle = Record<"direction" | "fontFamily" | "lineHeight" | "display" | "flexDirection" | "width" | "height" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight", string>;
 
 export type PageWindow = {
-  readonly location: { search: string; origin: string };
+  readonly location: { search: string; origin: string; href: string };
+  readonly localStorage: { readonly length: number; key(index: number): string | null; getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   readonly CSSStyleSheet: new () => PageSheet;
   readonly MutationObserver: new (changed: () => void) => { observe(target: PageElement, options: { childList: boolean }): void; disconnect(): void };
   readonly DOMParser: new () => { parseFromString(text: string, type: string): { documentElement: PageElement } };
@@ -157,5 +158,13 @@ export type PageWindow = {
   getSelection(): { readonly anchorNode: PageNode | null; readonly focusNode: PageNode | null; readonly isCollapsed: boolean } | null;
   readonly CSS: { supports(name: string, value: string): boolean };
   getComputedStyle(element: PageElement): PageStyle;
-  fetch(url: string): Promise<{ text(): Promise<string> }>;
+  fetch(url: string, init?: { method: string; headers: Record<string, string>; redirect: "manual"; body?: Uint8Array }): Promise<PageAnswer>;
+};
+
+export type PageAnswer = {
+  readonly type: string;
+  readonly status: number;
+  readonly headers: { forEach(each: (value: string, name: string) => void): void };
+  text(): Promise<string>;
+  arrayBuffer(): Promise<ArrayBuffer>;
 };

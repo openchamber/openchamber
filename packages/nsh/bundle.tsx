@@ -1,3 +1,4 @@
+import "./src/web/page/start";
 import { mount, platform, signal, Text, View } from "nsh";
 import { Application, currentWindow, isAvailable, Window } from "nsh/desktop";
 import { Data, DesktopNative, DesktopServer } from "openchamber-native";

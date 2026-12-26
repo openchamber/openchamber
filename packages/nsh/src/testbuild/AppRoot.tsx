@@ -58,6 +58,9 @@ import { loadMarkdownRenderer } from "../ui/markdown-renderer";
 import { Toaster } from "../ui/sonner";
 import { OpenCodeUpdateToast } from "../ui/open-code-update-toast";
 import { OPENCODE_UPDATE_HOST } from "../app/opencode-update-host";
+import { PageRoot } from "../web/page/page-root";
+import { inPage } from "../web/page/seam";
+import { EngineLayer } from "../web/page/start/engine-part";
 import { forgetConnection } from "./TestBuild";
 import { useTestBuildDesktopShell } from "./desktop-shell";
 import { useWebNotificationStream } from "@/hooks/useWebNotificationStream";
@@ -145,8 +148,9 @@ export function AppRoot(props: { onShowWired: () => void }) {
       ?? routeDirectory()
       ?? status().project;
   });
-  const sidebarReady = signal(untracked(chromeReady));
-  const sidebarNative = signal<SidebarNative | undefined | null>(untracked(chromeReady) ? undefined : null);
+  const sidebarFirst = untracked(chromeReady) || inPage();
+  const sidebarReady = signal(sidebarFirst);
+  const sidebarNative = signal<SidebarNative | undefined | null>(sidebarFirst ? undefined : null);
   if (untracked(sidebarNative) === null) {
     void workspaceNative().then((native) => sidebarNative.set(native), () => sidebarNative.set(undefined));
     followNativeLists(() => sidebarNative() ?? null);
@@ -379,13 +383,15 @@ export function AppRoot(props: { onShowWired: () => void }) {
         chromeReady={chromeReady}
         onOpenAppMenu={(point) => void desktopBridge()?.invoke("desktop_show_app_menu", { ...point, locale: locale() })}
         renderSidebar={(slot) => sidebarReady() && sidebarNative() !== null ? (
-          <SidebarScreen
-            testID="sidebar"
-            native={untracked(sidebarNative) ?? undefined}
-            listControlsSlot={slot.listControlsSlot}
-            onSelectSession={openSession}
-            onAddProject={() => sessionEvents.requestDirectoryDialog()}
-          />
+          <PageRoot surface="sidebar">{() => (
+            <SidebarScreen
+              testID="sidebar"
+              native={untracked(sidebarNative) ?? undefined}
+              listControlsSlot={slot.listControlsSlot}
+              onSelectSession={openSession}
+              onAddProject={() => sessionEvents.requestDirectoryDialog()}
+            />
+          )}</PageRoot>
         ) : null}
         center={<>{center()}{() => {
           const MultirunScreen = multirun()?.MultirunScreen;
@@ -394,6 +400,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
         restoreContextPanelOwner={() => { void restoreLastActiveSession({ refresh: false }); }}
         contextPanels={contextPanels}
       />
+      <EngineLayer>
       {() => {
         const hosts = dialogs();
         if (!hosts) return null;
@@ -416,6 +423,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
       }}
       <Toaster />
       <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />
+      </EngineLayer>
     </View>
     </CommentsProvider>
     </FireworksProvider>

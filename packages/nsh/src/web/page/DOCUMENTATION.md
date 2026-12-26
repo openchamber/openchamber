@@ -23,6 +23,16 @@ A piece is a function that `layer.ts` calls once with the layer's kit (`piece.ts
 
 `pieces/index.ts` already names every planned piece, some of them still empty. Lines added next to each other clash in the landing queue, so for a new piece land its empty file and its line in the index first.
 
+## Start before the engine
+
+With `shell` and `sidebar` on, the app runs while the engine still loads, and the window's frame and sidebar are drawn by the page alone. `shell` does nothing without `sidebar`. The engine's side is `patches/nsh/web-start-before-engine.md`.
+
+- `bundle.tsx` imports `start/` first. It answers for the native exports until the engine is there: storage, texts, the connection and requests to the app's own server. An export that answers without a promise must have an answer in `start/index.ts` or stand in `start/needs-engine.ts`, which refuses it by name. The type check fails on one that is in neither.
+- Calls that give a promise, such as opening a session, wait and keep their order. A click made early takes effect once the engine is there.
+- `EngineArea` is a place in the page for what the engine draws. `EngineLayer` is for dialogs and other parts that lie over the whole window. Both are empty until the engine is there, and both only return their children on a surface that is off.
+- A `PageRoot` inside another adds nothing of its own.
+- Session rows come from the engine's store, so the lists are empty until it is there.
+
 ## Rules of the stylesheet
 
 `utilities.generated.json` has a rule for each class word in `src`. A new word fails the lint rule `openchamber/nsh-class-without-rule` until you run this in your landing copy and bring both generated files back, `src/web/page/utilities.generated.json` and `tests/ui/page-classes.cases.json`:
