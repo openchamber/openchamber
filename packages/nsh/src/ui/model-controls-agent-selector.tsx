@@ -158,7 +158,7 @@ export function createAgentSelector(controls: ModelControlsState, modelParts: Mo
           onPress={canSelectAgent() ? () => setActiveMobilePanel("agent") : undefined}
           delayLongPress={LONG_PRESS_MS}
           onLongPress={canSelectAgent() ? () => mobileTooltipOpen.set("agent") : undefined}
-          class={cx("-my-[5px] min-w-0 shrink-0 flex-row items-center gap-1.5 transition-colors", buttonHeight(), canSelectAgent() ? "hover:opacity-70" : "opacity-60")}
+          class={cx("-my-[5px] min-w-0 max-[1025px]:pointer-coarse:min-w-9 shrink-0 flex-row items-center gap-1.5 transition-colors", buttonHeight(), canSelectAgent() ? "hover:opacity-70" : "opacity-60")}
         >
           {!agentSelectionReady() ? (
             <>

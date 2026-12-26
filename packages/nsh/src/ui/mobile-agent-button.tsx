@@ -66,7 +66,7 @@ export function MobileAgentButton(props: MobileAgentButtonProps) {
       onPress={() => props.onCycleAgent()}
       onLongPress={() => props.onOpenAgentPanel()}
       delayLongPress={LONG_PRESS_MS}
-      class={`h-9 -my-[5px] min-h-0 min-w-0 shrink flex-row items-center rounded-[9px] text-[16px] leading-[23px] font-medium antialiased hover:bg-interactive-hover ${unavailableText() ? "gap-1" : ""} ${props.className ?? ""}`}
+      class={`h-9 -my-[5px] min-h-0 min-w-0 max-[1025px]:pointer-coarse:min-w-9 shrink flex-row items-center rounded-[9px] text-[16px] leading-[23px] font-medium antialiased hover:bg-interactive-hover ${unavailableText() ? "gap-1" : ""} ${props.className ?? ""}`}
       tooltip={<Text class="rounded-sm bg-surface-elevated px-1 text-[12px] text-surface-elevated-foreground">{title()}</Text>}
     >
       {unavailableText() ? (
