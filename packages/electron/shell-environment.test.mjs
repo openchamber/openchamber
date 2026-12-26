@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { watch } from 'node:fs';
+import { realpathSync, watch } from 'node:fs';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ test('concurrent callers await one complete environment and later calls reuse it
       assert.deepEqual(args, ['-il', '-c', 'echo __OPENCHAMBER_ENV__; env -0 && echo __OPENCHAMBER_ENV_END__']);
       assert.equal(options.timeout, 5000);
       assert.equal(options.windowsHide, true);
+      assert.equal(options.cwd, os.homedir());
       return new Promise(resolve => { complete = resolve; });
     },
   });
@@ -151,6 +152,18 @@ const warmExec = (shell, args) => new Promise(resolve => {
   // Best effort: a warm-up that cannot spawn must not take the file down with
   // an unhandled error, because the probe below still reports the failure.
   spawn(shell, args, { stdio: 'ignore' }).once('close', resolve).once('error', resolve);
+});
+
+test('real probe starts in the home directory', { skip: process.platform === 'win32' }, async t => {
+  const shell = await withShell(t, 'printf "PROBE_CWD=%s\\0" "$(pwd -P)"\n');
+  const load = createShellEnvironmentLoader({ env: { SHELL: shell } });
+  assert.equal((await load())?.PROBE_CWD, realpathSync(os.homedir()));
+});
+
+test('falls back to the process cwd when the probe cwd is unavailable', { skip: process.platform === 'win32' }, async t => {
+  const shell = await withShell(t, 'printf "PROBE_OK=yes\\0"\n');
+  const load = createShellEnvironmentLoader({ env: { SHELL: shell }, cwd: path.join(path.dirname(shell), 'missing') });
+  assert.deepEqual(await load(), { PROBE_OK: 'yes' });
 });
 
 test('real slow shell leaves the event loop responsive and stdin closed', { skip: process.platform === 'win32' }, async t => {
