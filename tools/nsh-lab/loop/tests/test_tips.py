@@ -94,6 +94,16 @@ class TipTests(unittest.TestCase):
         os.utime(last, (time.time() - 7 * 3600,) * 2)
         self.assertTrue(after(waiting=crowd), "a day without a record is worse")
 
+    def test_a_base_says_what_it_is_at_while_it_is_being_made(self):
+        w = self.w
+        self.assertIsNone(w.being_made())
+        with w.build.locked(w.ROOT / "seal.lock"):
+            self.assertEqual(w.being_made()["step"], "its start")
+            w.now_at(NEXT, "React")
+            made = w.being_made()
+            self.assertEqual((made["commit"], made["step"], made["seconds"] < 5), (NEXT, "React", True))
+        self.assertIsNone(w.being_made(), "one that was killed leaves its note behind")
+
     def test_a_record_that_has_to_wait_leaves_its_task(self):
         w, task = self.w, self.w.TIPS / NEXT / "record.json"
         with patch.object(w.shutil, "disk_usage", lambda _: SimpleNamespace(free=100 * 2**30)), patch.object(w, "unit") as unit, \

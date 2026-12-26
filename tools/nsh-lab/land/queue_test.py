@@ -236,6 +236,12 @@ class Queue(unittest.TestCase):
             pass
         return self.finish(processes)
 
+    def put(self, path, job):
+        """In one step, as the queue does it: its players read these files all the time, and half a file ends them."""
+        part = path.with_suffix(".test")
+        part.write_text(json.dumps(job))
+        part.replace(path)
+
     def queue(self, changes):
         return self.together(**{name: lambda name=name, change=change: self.submit(name, *([change] if isinstance(change, str) else change)) for name, change in changes.items()})
 
@@ -243,22 +249,25 @@ class Queue(unittest.TestCase):
         loop = self.top / "nsh-loop/kit/worker.py"
         loop.parent.mkdir(parents=True)
 
-        def said(base, failed=0):
-            loop.write_text(f"print({json.dumps({'sealed': [base], 'failed': failed})!r})\n")
+        def said(base, failed=0, **more):
+            loop.write_text(f"print({json.dumps({'sealed': [base], 'failed': failed, **more})!r})\n")
             shown = subprocess.run([str(self.home / "land"), "status"], env=self.env, check=True, stdout=subprocess.PIPE).stdout.decode()
-            return [line for line in shown.splitlines() if line.startswith("B") and "ase" in line.lower()]
+            return [line for line in shown.splitlines() if line.startswith("B") and "ase" in line.lower() or "repare" in line.lower()]
         base = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
         self.submit("a", "one").communicate()
         tip = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
         self.assertEqual(said(tip), [f"Base:    {tip[:10]}, the newest landing"])
         self.assertEqual(said(base), [f"Base:    {base[:10]}, 0 min and 1 landings behind the branch"])
         self.assertIn("2 tries to prepare a newer one failed in a row", said(base, 2)[1])
+        self.assertEqual(said(base, making={"commit": tip, "step": "React's own web build", "seconds": 480})[1], f"  Being prepared: {tip[:10]}, at React's own web build for 8 min")
+        self.assertEqual(len(said(base, making=None)), 1, "it may start in a moment")
         hub, old = str(self.hub), f"{int(time.time()) - 1500} +0000"
         made = subprocess.run(["git", "-C", hub, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "port/nsh^{tree}", "-p", base, "-m", "old"], check=True, text=True,
                               stdout=subprocess.PIPE, env={**os.environ, "GIT_COMMITTER_DATE": old}).stdout.strip()
         self.git("update-ref", "refs/heads/port/nsh", made, cwd=self.hub)
         (self.home / "rounds.jsonl").unlink()
         self.assertIn("lacks 1 landings, the oldest from 25 min ago. No try has failed", said(base)[1])
+        self.assertIn("NOTHING PREPARES A NEWER ONE", said(base, making=None)[1])
 
     def test_the_loop_forgets_a_copy_that_landed_or_was_dropped(self):
         loop, calls = self.top / "nsh-loop/kit/worker.py", self.top / "calls"
@@ -1010,7 +1019,7 @@ class Queue(unittest.TestCase):
             job = json.loads(path.read_text())
             name = job["message"][-1]  # Its author too: the same one with the same scenario would count as played again.
             jobs[name] = path, {**job, "session": name}
-            path.write_text(json.dumps({**job, "session": name, "after": time.time() + 3600 * (name in "ab")}))
+            self.put(path, {**job, "session": name, "after": time.time() + 3600 * (name in "ab")})
         history = self.home / "replays/history.jsonl"
 
         def notes(count):
@@ -1024,10 +1033,17 @@ class Queue(unittest.TestCase):
         self.assertEqual(sorted((note["message"][5:], note["result"]) for note in notes(2)), [("c", "same"), ("e", "same")])
         for name in "ab":
             path, job = jobs[name]
-            path.write_text(json.dumps({**job, "at": job["at"] - 4000}))
+            self.put(path, {**job, "at": job["at"] - 4000, "after": time.time() + 3600})
+        # Both are late before one may play. Without that a player could take b as an ordinary pair, between the look for late ones and its choice.
+        notes(4)
+        for name in "ab":
+            path = jobs[name][0]
+            while "late" not in (job := json.loads(path.read_text())):
+                time.sleep(0.05)  # The note comes first.
+            self.put(path, {**job, "after": 0})
         notes = notes(6)
         found = [(note["message"][5:], note["result"]) for note in notes[2:]]
-        self.assertEqual(found[:2], [("a", "dropped"), ("b", "dropped")])
+        self.assertEqual(sorted(found[:2]), [("a", "dropped"), ("b", "dropped")])
         # A later landing changed the file of a and was the same.
         self.assertEqual(sorted(found[2:]), [("a", "covered"), ("b", "differs")])
         last = next(note for note in notes if note["result"] == "differs")
@@ -1096,7 +1112,7 @@ class Queue(unittest.TestCase):
         for path in (self.home / "replays").glob("*/job.json"):
             job = json.loads(path.read_text())
             if job["message"].endswith("a"):
-                path.write_text(json.dumps({**job, "session": "another", "at": time.time() - 4000}))
+                self.put(path, {**job, "session": "another", "at": time.time() - 4000})
         self.prepare_the_tip()
         path = self.home / "replays/history.jsonl"
         for _ in range(600):

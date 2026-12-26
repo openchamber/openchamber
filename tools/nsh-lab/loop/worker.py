@@ -444,7 +444,9 @@ class Place:
         started, log = time.time(), self.folder / "logs" / f"{name}.log"
         log.parent.mkdir(exist_ok=True)
         with log.open("wb") as output:
-            code = self.run(command, cwd, stdout=output, stderr=output)
+            # Everybody waits for a new base. On 26 December its React took 6 to 9 minutes at the usual weight, with 0.85 of a processor at a load of 44.
+            # Less than what `timed` gives, and nobody waits for a rehearsal.
+            code = self.run(command, cwd, ("-p", "CPUWeight=500") if self.folder.parent == TIPS and self.folder != REHEARSAL else (), stdout=output, stderr=output)
         if code == KILLED and (killed_for_memory(self.folder / "ended") or spoiled(self, True, not (self.folder / "ended").exists())):
             sys.exit(KILLED)
         if code:
@@ -3247,7 +3249,7 @@ def plain_changes(git, last, commit):
     return None
 
 
-def refit(git, commit, stage, place, source, units):
+def refit(git, commit, stage, place, source, units, at=lambda step: None):
     """Makes the stage from the last tip and what landed since, as a place does with an edit. Most landings change no Rust, and a
     package of the same Rust takes minutes that nothing here needs. Whether that was possible."""
     if not (TIPS / "current").exists():
@@ -3256,7 +3258,9 @@ def refit(git, commit, stage, place, source, units):
     paths = plain_changes(git, last, commit)
     if paths is None:
         return False
+    at("waiting for memory")
     line.enter("tip", place, units)
+    at("the last base with the new files")
     old = TIPS / last
     stage.mkdir()
     # A copy: the overlay would write through a link into the last tip. As root, for the marks of deleted files.
@@ -3417,6 +3421,23 @@ def unpack(git, commit, source):
     subprocess.run(["tar", "x", "-C", str(source)], stdin=archive.stdout, check=True)
 
 
+def now_at(commit, step):
+    """For `land status`: what the preparing of a base does. A base that takes 20 minutes looked from there like one that nobody prepares."""
+    with contextlib.suppress(OSError):
+        build.write(ROOT / "making.json", json.dumps({"commit": commit, "step": step, "since": time.time()}))
+
+
+def being_made():
+    """The step of the base that is being prepared and its seconds. None if nothing prepares one."""
+    with build.locked(ROOT / "seal.lock", fcntl.LOCK_SH | fcntl.LOCK_NB) as free:
+        if free:
+            return None
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        made = json.loads((ROOT / "making.json").read_text())
+        return {"commit": made["commit"], "step": made["step"], "seconds": time.time() - made["since"]}
+    return {"commit": "", "step": "its start", "seconds": 0}
+
+
 def make_tip(commit, stage, cleanup, name, unit_name):
     """Makes the stage of a tip, up to its publishing."""
     git = ["git", "-C", str(LAND / "repo")]
@@ -3429,22 +3450,27 @@ def make_tip(commit, stage, cleanup, name, unit_name):
     # The build and what runs in the mounted stage. The build makes no scope of its own, so that it is measured here.
     units = [unit_name, f"{place.unit}_command"]
     fitted = False
+    at = (lambda step: now_at(commit, step)) if name == "seal" else lambda step: None
     if not (stage / "built").exists():
         if stage.exists():
             place.close()
         try:
-            fitted = refit(git, commit, stage, place, source, units)
+            fitted = refit(git, commit, stage, place, source, units, at)
         except (Exception, SystemExit) as error:
             print(f"The last tip could not be brought up to date, so this one is built whole: {error!r}", flush=True)
             if stage.exists():
                 place.close()
     if not fitted and (stage / "built").exists():
+        at("waiting for memory")
         line.enter("seal", place, units)
     elif not fitted:
         unpack(git, commit, source)
+        at("waiting for its Rust, which compiles since before the landing")
         wait_for_ahead(commit)
+        at("waiting for memory")
         cleanup.enter_context(build.wanted(compiled_rust(source)[0]))  # Or a cleanup could delete it while this waits.
         line.enter("seal", place, units, disk=0 if compiled_rust(source)[1] else layer_room(source))
+        at("Rust, package and types")
         subprocess.run([str(BUILD), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "types", "package", f"test={TIP_TEST}"], env=MEASURED, check=True)
         shutil.rmtree(source)
         (stage / "built").touch()
@@ -3459,13 +3485,16 @@ def make_tip(commit, stage, cleanup, name, unit_name):
         units.mkdir(parents=True, exist_ok=True)
         subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
     if not fitted:
+        at("React's own web build")
         print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
         line.past_peak(place)  # Rust and React are built, and those take the most.
+        at("sessions and types")
         print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
         print(f"Types {place.quiet('types', TYPES):.0f}s", flush=True)
     tree = subprocess.run([*git, "rev-parse", f"{commit}^{{tree}}"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
     build.write(stage / "tip.json", json.dumps({"tree": tree, "rust": rust_of(place)}))
     stop_unit(place.unit)
+    at("sharing files with the last base")
     if not fitted:
         (stage / "out" / APP).rename(stage / "site")
     for left in ("out", "work", "logs"):
@@ -3491,6 +3520,7 @@ def seal(commit):
         if (ROOT / "desired").exists() and (ROOT / "desired").read_text().strip() != commit:
             return
         stage = TIPS / f".{commit}"
+        now_at(commit, "its start")
         if not (TIPS / commit).exists():
             failed = ROOT / "seal-failed.json"
             tries = json.loads(failed.read_text())["tries"] if failed.exists() else 0
@@ -3500,6 +3530,7 @@ def seal(commit):
                 build.write(failed, json.dumps({"commit": commit, "tries": tries + 1, "why": str(error)}))
                 raise
             failed.unlink(missing_ok=True)
+        now_at(commit, "publishing and deleting old bases")
         try:
             keep_landings(commit)  # Before bases go. Never for a rehearsal, whose kit may never land.
         except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
@@ -4037,7 +4068,7 @@ def main():
         with contextlib.suppress(FileNotFoundError, ValueError, KeyError):
             leaving = there and json.loads((WORK / name / "state.json").read_text())["tip"] in json.loads(LEAVING.read_text())
         print(json.dumps({"place": there, "leave": leaving, "crowded": shutil.disk_usage(ROOT).free < CROWDED * 2**30, "sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
-                          "failed": failed.get("tries", 0), "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
+                          "failed": failed.get("tries", 0), "making": being_made(), "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
         return 0
     WORK.mkdir(parents=True, exist_ok=True)
     if own:

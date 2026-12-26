@@ -184,7 +184,15 @@ def turn():
 def fetch():
     with (ROOT / "fetch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        git("fetch", "-q", "origin", f"+refs/heads/{BRANCH}:{TIP}")
+        for left in (2, 1, 0):
+            try:
+                git("fetch", "-q", "origin", f"+refs/heads/{BRANCH}:{TIP}")
+                break
+            except Refused as error:
+                # `git worktree add` gives a new copy a HEAD of zeros for a moment, and a fetch that sees it gives up.
+                if not left or "bad object worktrees/" not in str(error):
+                    raise
+                time.sleep(0.3)
     return git("rev-parse", TIP)
 
 
@@ -2758,14 +2766,15 @@ def refresh(copy, change, commit):
 
 
 def bases():
-    """The bases that the loop has ready, the newest first, and how many tries to make one have failed since. None if the worker does not say."""
+    """The bases that the loop has ready, the newest first, how many tries to make one have failed since, and what one that is being made does.
+    None if the worker does not say."""
     try:
         settings = config()
         loop = Path(settings["root"]).parent / "nsh-loop"
         asked = subprocess.run([*settings["ssh"], settings["host"], f"cd {shlex.quote(str(loop))} && exec timeout -k 5 15 python3 -B kit/worker.py copy tips"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True).stdout
         known = json.loads(asked)
-        return known["sealed"], known.get("failed", 0)
+        return known["sealed"], known.get("failed", 0), known.get("making", {})
     except (Refused, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return None
 
@@ -2789,9 +2798,11 @@ def about_base(tip):
     known = bases()
     if not known:
         return ["Base:    the build server did not say which base is ready"]
-    base, failed = landed_base(known[0], tip), known[1]
+    base, failed, making = landed_base(known[0], tip), *known[1:]
+    doing = "" if making == {} else "NOTHING PREPARES A NEWER ONE; the sweep starts it within minutes, and if this line stays, tell the lab's owner" if not making \
+        else f"Being prepared: {making['commit'][:10] or 'the next one'}, at {making['step']} for {making['seconds'] / 60:.0f} min"
     if not base:
-        return ["BASE BEHIND: no base of this branch is ready, so new copies cannot start"]
+        return [f"BASE BEHIND: no base of this branch is ready, so new copies cannot start. {doing}".rstrip()]
     missing = git("rev-list", "--first-parent", f"{base}..{tip}").splitlines()
     if not missing:
         return [f"Base:    {base[:10]}, the newest landing"]
@@ -2802,6 +2813,8 @@ def about_base(tip):
     since = min((one["ended"] for one in rounds if one["outcome"] == "landed" and one["ended"] >= made), default=made)
     late = max(0, int(time.time() - since) // 60)
     lines = [f"Base:    {base[:10]}, {late} min and {len(missing)} landings behind the branch"]
+    if making or doing and late >= 5:
+        lines.append(f"  {doing}")
     if late > BASE_LATE or len(missing) > BASE_BEHIND or failed > 1:
         lines.append(f"BASE BEHIND: new copies start from {base[:10]}, which lacks {len(missing)} landings, the oldest from {late} min ago. "
                      + (f"{failed} tries to prepare a newer one failed in a row; see ~/oc-workers/nsh-loop/seal.log on the build server" if failed else "No try has failed"))
