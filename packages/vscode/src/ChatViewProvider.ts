@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { VSCodeDevicePreferences } from '../../ui/src/lib/vscodeDevicePreferences';
 import { createTrustReviewDelivery } from './opencodeTrust';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
 import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
@@ -396,6 +397,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       type: 'command',
       command: 'settingsSynced',
       payload: settings,
+    });
+  }
+
+  public notifyDevicePreferencesSynced(changes: VSCodeDevicePreferences): void {
+    this._view?.webview.postMessage({
+      type: 'command',
+      command: 'devicePreferencesSynced',
+      payload: changes,
     });
   }
 

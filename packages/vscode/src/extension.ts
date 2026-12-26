@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { VSCodeDevicePreferences } from '../../ui/src/lib/vscodeDevicePreferences';
 import { ChatViewProvider } from './ChatViewProvider';
 import { SessionEditorPanelProvider } from './SessionEditorPanelProvider';
 import { createOpenCodeManager, type OpenCodeManager } from './opencode';
@@ -231,6 +232,13 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('openchamber.internal.settingsSynced', (settings: unknown) => {
       chatViewProvider?.notifySettingsSynced(settings);
       sessionEditorProvider?.notifySettingsSynced(settings);
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('openchamber.internal.devicePreferencesSynced', (changes: VSCodeDevicePreferences) => {
+      chatViewProvider?.notifyDevicePreferencesSynced(changes);
+      sessionEditorProvider?.notifyDevicePreferencesSynced(changes);
     })
   );
 
