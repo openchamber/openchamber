@@ -18,6 +18,7 @@ type FollowUpHost = Omit<SessionPromptHost, "giveBack"> & {
   reviewing: () => boolean;
   pageWaiting: () => boolean;
   asking: () => boolean;
+  lacksModel: () => boolean;
   waiting: () => { permissions: readonly PermissionRequest[]; forms: readonly FormRequest[] };
 };
 
@@ -68,7 +69,9 @@ export function createFollowUpSend(host: FollowUpHost) {
     prompt: (id: string, message: ComposerMessage, direct: boolean): boolean => untracked(() => {
       if (dismissing) return false;
       const how = { direct, shell: host.isShell() };
-      if (!how.shell && promptCommandOf(message.text, true)) {
+      const command = !how.shell && promptCommandOf(message.text, true);
+      if ((command || followsAs(how) !== "queue") && host.lacksModel()) return false;
+      if (command) {
         send(id, message, {});
         return true;
       }
@@ -76,7 +79,7 @@ export function createFollowUpSend(host: FollowUpHost) {
       dismissThenDeliver(id, message, how);
       return true;
     }),
-    sendRest: (id: string) => untracked(() => { if (!host.reviewing()) send(id, null, { queued: queue.rest() }); }),
+    sendRest: (id: string) => untracked(() => { if (!host.reviewing() && !host.lacksModel()) send(id, null, { queued: queue.rest() }); }),
     sendQueued: (id: string, messageId: string) => untracked(() => {
       if (host.reviewing()) return;
       const queued = queue.one(messageId);

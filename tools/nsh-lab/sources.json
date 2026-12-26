@@ -1492,6 +1492,10 @@
       "executable": false,
       "sha256": "44c13a6fc893a07137dba6ff6b1f3cbc7f451788f3baa243b06bc6c8f111e502"
     },
+    "loop/scenarios/phone-sheets.mjs": {
+      "executable": false,
+      "sha256": "68c9858f464498f78edf595c11c546e460c50b3601e98da51a60583a23a78424"
+    },
     "loop/scenarios/picture-names.mjs": {
       "executable": false,
       "sha256": "758a8a87564fd64e6485631e6709f2132a7ee66711f3661a89680c4a27650185"
@@ -1539,6 +1543,10 @@
     "loop/scenarios/select.mjs": {
       "executable": false,
       "sha256": "9d9650487dc835d5cb346cba1ff977eb00a50c5b772ef5ef7f40b3858de3bd44"
+    },
+    "loop/scenarios/send-while-loading.mjs": {
+      "executable": false,
+      "sha256": "2109ec4cdae29ecf4a923b3dce94289454f5bf0bf4957afd15aabf55605c4380"
     },
     "loop/scenarios/session-context.mjs": {
       "executable": false,

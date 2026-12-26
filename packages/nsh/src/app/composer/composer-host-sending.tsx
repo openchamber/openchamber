@@ -30,7 +30,7 @@ import { MobileModelButton } from "../../ui/mobile-model-button";
 import { ModelControls } from "../../ui/model-controls";
 import { toast } from "../../ui/toast";
 import { createAttachmentPreview } from "./attachment-preview";
-import { markOutsideComposerPick } from "./composer-choices";
+import { markOutsideComposerPick, storePicks } from "./composer-choices";
 import { createComposerDictationHost } from "./composer-dictation-host";
 import { bindComposerAddress, bindComposerFocus } from "./composer-focus";
 import type { ComposerHostDraft } from "./composer-host-draft";
@@ -42,6 +42,7 @@ import { createParallelRun } from "./parallel-run";
 import { addPendingFiles, showPendingRestore } from "./pending-draft";
 import { createPhoneHeight } from "./phone-height";
 import { returnPrompt } from "./returned-prompts";
+import { lacksModel } from "./send-failure";
 import { stopSession } from "./stop-take-back";
 
 export function createComposerSending(draftState: ComposerHostDraft, targetState: ComposerHostTargets, props: ComposerHostProps) {
@@ -110,7 +111,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
 
   const submitPreset = (text: string, type: "command" | "skill") => {
     const editor = draftState.composer;
-    if (!editor) return;
+    if (!editor || (!blocked() && lacksModel(storePicks().model))) return;
     const typed = editor.text().trim();
     const preset = typed ? `${text}${type === "command" ? " " : "\n"}${typed}` : text;
     setEditorText(editor, preset);
@@ -183,7 +184,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
     const pending = pendingDraftSubmit();
     const draftId = props.draft ? newDraft().draftId : null;
     if (!editor || pending === null) return;
-    if (draftId === pending.draftId && (!choices.modelReady() || draftDefaultsPending())) return;
+    if (draftId === pending.draftId && (!choices.catalogLoaded() || !choices.modelPicked() || draftDefaultsPending())) return;
     untracked(() => {
       const text = useInputStore.getState().consumePendingDraftSubmit(draftId);
       if (!text) return;

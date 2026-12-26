@@ -237,16 +237,10 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     return () => { current = false; };
   });
 
-  // Send, Enter and the starters wait for a model the catalog holds (choices.modelReady), as
-  // React's submit refuses a message without one.
   const blocked = () => {
     if (chatActionUnavailable()) return true;
-    if (!choices.modelReady()) return true;
     if (props.draft) {
-      const directory = targetDirectory();
-      const worktree = completedWorktree();
-      return (directory === "" && newDraft().target !== "chat") || starting() || draftDefaultsPending() ||
-        (worktree !== null && choices.worktreeCatalog(worktree) === "waiting");
+      return (targetDirectory() === "" && newDraft().target !== "chat") || starting();
     }
     const id = props.sessionId;
     if (id && btwActive()) {

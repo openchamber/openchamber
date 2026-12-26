@@ -35,6 +35,7 @@ const openDraftComposer = (hooks: {
   projectFolder?: string;
   agentLoadFails?: boolean;
   holdAttachment?: boolean;
+  models?: "loading" | "none";
 }) => {
   const names = new Map<string, string>();
   const nameOf = (id: string) => {
@@ -52,6 +53,7 @@ const openDraftComposer = (hooks: {
       ...(hooks.projectFolder ? { projectFolder: hooks.projectFolder } : {}),
       ...(hooks.agentLoadFails ? { agentLoadFails: "1" } : {}),
       ...(hooks.holdAttachment ? { holdAttachment: "1" } : {}),
+      models: hooks.models ?? "",
     } },
     modules: {
       "openchamber-native": {
@@ -339,13 +341,10 @@ describe("a new-session draft with comments", () => {
       expect(probeCount(app, `permission:${directory}`)).toBeGreaterThan(0);
       expect(probeCount(app, `permission:${root}`)).toBe(0);
       if (sendWhilePending) await app.waitUntil(() => probeCount(app, `providers:${directory}`) === 1);
+      if (!sendWhilePending) await app.press(SEND);
       expect(app.enabled(SEND)).toBe(false);
       expect(registered).toEqual([]);
       await app.press("id:release-catalog");
-      if (!sendWhilePending) {
-        await app.waitUntil(() => app.enabled(SEND));
-        await app.press(SEND);
-      }
 
       await app.waitUntil(() => selections.length === 1);
       expect(registered).toEqual([{ id: "ses_new_1", directory }]);
@@ -375,8 +374,6 @@ describe("a new-session draft with comments", () => {
     await app.waitUntil(() => probeCount(app, "worktree-finished") === 1);
     await app.press("id:release-catalog");
     await app.waitUntil(() => probeCount(app, "agent-load-pending") === 1);
-    expect(app.enabled(SEND)).toBe(false);
-
     await app.press("id:fail-agent-load");
     await app.waitUntil(() => app.enabled(SEND));
     await app.press("id:composer-model-model-trigger");
@@ -397,6 +394,25 @@ describe("a new-session draft with comments", () => {
     expect(registered).toEqual([{ id: "ses_new_2", directory }]);
     expect(selections).toEqual([{ agent: null, model: "alternate-provider/alternate-model", variant: "high" }]);
     expect(probeCount(app, "agent-load-pending")).toBe(1);
+  });
+
+  test("a new chat goes out with the remembered model while the model list loads", async () => {
+    const selections: Selection[] = [];
+    const app = await openDraftComposer({ models: "loading", selection: (selection) => { selections.push(selection); }, prompt: () => {} });
+    await app.type(INPUT, "Do not wait");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => selections.length === 1);
+    expect(selections[0]?.model).toBe("openchamber/auto");
+  });
+
+  test("a new chat without a model says so and keeps the text", async () => {
+    const prompts: Prompt[] = [];
+    const app = await openDraftComposer({ models: "none", prompt: (prompt) => { prompts.push(prompt); } });
+    await app.type(INPUT, "Keep me");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.texts().includes(t("chat.chatInput.toast.noModelSelected")));
+    expect(app.value(INPUT)).toBe("Keep me");
+    expect(prompts).toEqual([]);
   });
 
   test("a Quick worktree send waiting for its catalog keeps the session defaults after the draft is replaced", async () => {

@@ -35,7 +35,9 @@ import { imageSaveMode } from "./attachment-preview";
 import { removeReceivedPageReference } from "./received-page-context";
 import type { ChatRequests } from "./chat-requests";
 import { QueuedMessagesHost } from "./queued-messages-host";
+import { storePicks } from "./composer-choices";
 import { drafts } from "./composer-host-model";
+import { lacksModel } from "./send-failure";
 import { createComposerDraft } from "./composer-host-draft";
 import { createComposerTargets } from "./composer-host-targets";
 import { createComposerSending } from "./composer-host-sending";
@@ -187,7 +189,7 @@ export function ComposerHost(props: ComposerHostProps) {
         const guestRoute = guestRouteFor(message.text);
         if (guestRoute) return submitGuest(message, guestRoute);
         if (blocked()) return false;
-        if (props.draft) return start(message);
+        if (props.draft) return !lacksModel(storePicks().model) && start(message);
         if (id && btwActive()) return sendBtw(id, message);
         if (!id || sessionFolder.holdsSend() || !followUp.prompt(id, message, how.direct)) return false;
         props.scrollToBottomOnSend?.();
@@ -404,9 +406,6 @@ export function ComposerHost(props: ComposerHostProps) {
         waitingForOpenCode: false,
         modelControlsProps,
         parallelRun: parallelRun.footer(),
-        // React refuses the send with "Select a provider and model before sending."; the disabled
-        // Send says so in its tooltip.
-        sendLabel: choices.sendBlockedReason() ? t("chat.chatInput.toast.noModelSelected") : undefined,
         goalProps,
         followUpBehavior: queue.followUp(),
       };

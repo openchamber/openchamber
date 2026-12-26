@@ -111,6 +111,8 @@ useConfigStore.setState({
     return true;
   },
 });
+if (host.params.models === "loading") useConfigStore.setState({ providersLoaded: false, agentsLoaded: false, providers: [], agents: [] });
+if (host.params.models === "none") useConfigStore.setState({ providers: [], currentProviderId: "", currentModelId: "" });
 const getConfig = opencodeClient.getConfig.bind(opencodeClient);
 opencodeClient.getConfig = async (directory) => directory === nestedDirectory && nestedDirectory !== null
   ? { default_agent: "nested-agent", model: "nested-provider/nested-model" }

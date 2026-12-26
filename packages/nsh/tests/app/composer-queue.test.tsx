@@ -9,15 +9,17 @@ const SEND = "label:Send message";
 
 const openComposer = async (params: Record<string, string> = {}, refuse: (text: string) => boolean = () => false) => {
   const sent: string[] = [];
+  const models: (string | null)[] = [];
   const app = await open("./composer-queue-app.tsx", {
     platform: "macos", width: 1280, height: 900, host: { params },
-    modules: { "openchamber-native": { "Data.prompt": (_session: string, text: string) => {
+    modules: { "openchamber-native": { "Data.prompt": (_session: string, text: string, _files: object[], _agent: string | null, model: string | null) => {
       sent.push(text);
+      models.push(model);
       if (refuse(text)) throw new Error("The model is not allowed");
     } } },
   });
   await app.waitFor("id:composer-form-footer");
-  return { app, sent };
+  return { app, sent, models };
 };
 
 const submit = async (app: App, text: string) => {
@@ -213,6 +215,41 @@ describe("what the chat waits on", () => {
     await app.waitFor("id:composer-auto-review");
     await submit(app, "Then the tests");
     await app.waitFor(await rowOf(app, 0, "text"));
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("Return without a loaded model list", () => {
+  test("sends while the list loads", async () => {
+    const { app, sent } = await openComposer({ idle: "1", models: "loading" });
+    await submit(app, "Do not wait");
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent).toEqual(["Do not wait"]);
+    expect(app.value(INPUT)).toBe("");
+    expect(shows(app, t("chat.chatInput.toast.noModelSelected"))).toBe(false);
+  });
+
+  test("sends this chat's own pick while the list reloads behind another chat's model", async () => {
+    const { app, sent, models } = await openComposer({ idle: "1" });
+    await app.press("id:pick-then-reload");
+    await submit(app, "With my model");
+    await app.waitUntil(() => sent.length === 1);
+    expect(models).toEqual(["live-provider/live-model"]);
+  });
+
+  test("says that no model is selected and keeps the text", async () => {
+    const { app, sent } = await openComposer({ idle: "1", models: "none" });
+    await submit(app, "Keep me");
+    await app.waitUntil(() => shows(app, t("chat.chatInput.toast.noModelSelected")));
+    expect(app.value(INPUT)).toBe("Keep me");
+    expect(sent).toEqual([]);
+  });
+
+  test("gives the text back with a reason when a working session has no model to queue for", async () => {
+    const { app, sent } = await openComposer({ models: "none" });
+    await submit(app, "Then the tests");
+    await app.waitUntil(() => shows(app, t("chat.queuedMessage.toast.queueFailed")));
+    await app.waitUntil(() => app.value(INPUT) === "Then the tests");
     expect(sent).toEqual([]);
   });
 });

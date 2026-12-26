@@ -11,9 +11,11 @@ import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore"
 import { useMessageQueueStore, type QueuedMessage } from "@/stores/messageQueueStore";
 import { applyExtensionWaits } from "@/sync/extension-waits";
 import { applyPrWatches } from "@/sync/pr-watch";
+import { useSelectionStore } from "@/sync/selection-store";
 
 import { probe } from "../../harness/probe";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
+import { markOutsideComposerPick } from "../../src/app/composer/composer-choices";
 import { select } from "../../src/state/bind";
 import { setStreamingSession } from "../../src/state/sync-bridge";
 import { Button } from "../../src/ui/button";
@@ -33,9 +35,11 @@ installComposerSync(DIRECTORY, [{
 const activateLiveCatalog = () => {
   useConfigStore.setState({ ...catalogFor("live"), activeDirectoryKey: DIRECTORY, settingsDefaultsLoaded: true });
 };
-useConfigStore.setState({ activateDirectory: async () => activateLiveCatalog() });
+useConfigStore.setState({ activateDirectory: async () => { if (!host.params.models) activateLiveCatalog(); } });
 useDirectoryStore.getState().setDirectory(DIRECTORY, { showOverlay: false });
 activateLiveCatalog();
+if (host.params.models === "loading") useConfigStore.setState({ providersLoaded: false, agentsLoaded: false, providers: [], agents: [] });
+if (host.params.models === "none") useConfigStore.setState({ providers: [], currentProviderId: "", currentModelId: "" });
 useMessageQueueStore.setState({ followUpBehavior: host.params.followUp === "steer" ? "steer" : "queue" });
 setStreamingSession(SESSION, host.params.idle !== "1");
 
@@ -107,6 +111,12 @@ mount(() => (
     <Button testID="hold-revert" label="Hold the next revert" onPress={() => { releaseRevert = holdNextRevert(); }} />
     <Button testID="release-revert" label="Let the revert through" onPress={() => releaseRevert()} />
     <Button testID="refuse-queue" label="Refuse the next queue request" onPress={() => { refuseNext = true; }} />
+    <Button testID="pick-then-reload" label="Pick a model, then reload behind another chat's" onPress={() => {
+      useSelectionStore.getState().saveSessionAgentSelection(SESSION, "live-agent");
+      useSelectionStore.getState().saveSessionModelSelection(SESSION, "live-provider", "live-model");
+      markOutsideComposerPick(SESSION);
+      useConfigStore.setState({ providersLoaded: false, providers: [], currentProviderId: "other-provider", currentModelId: "other-model" });
+    }} />
     <Button testID="add-comment" label="Add comment" onPress={() => useInlineCommentDraftStore.getState().addDraft(target, {
       source: "file", fileLabel: "src/app.ts", startLine: 3, endLine: 5, code: "const answer = 41", language: "ts", text: "Rename this",
     })} />

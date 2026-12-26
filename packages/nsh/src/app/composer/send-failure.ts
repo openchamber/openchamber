@@ -39,3 +39,9 @@ export function reportSendFailure(error: Error, hasAttachments: boolean): void {
   const message = sendFailureMessage(error, hasAttachments);
   if (message !== null) toast.error(message);
 }
+
+export function lacksModel(model: string | null): boolean {
+  if (model !== null) return false;
+  toast.error(t("chat.chatInput.toast.noModelSelected"));
+  return true;
+}

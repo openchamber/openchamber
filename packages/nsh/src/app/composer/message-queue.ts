@@ -20,7 +20,7 @@ import { getRuntimeKey } from "../../state/runtime-switch";
 import type { ComposerMessage } from "../../ui/composer/Composer";
 import { toast } from "../../ui/toast";
 import { takeGoalArm } from "../goals/armed-goal";
-import { storePicks } from "./composer-choices";
+import { storePicks, type StorePicks } from "./composer-choices";
 import { contextItems, takeComposerContext } from "./composer-context";
 import { holdPendingParts, takePendingParts } from "./held-parts";
 import { MentionReadError, prepareMentionAttachments } from "./mention-attachments";
@@ -40,12 +40,12 @@ export type MessageQueueHost = ComposerTargets & Pick<SessionPromptHost, "drafts
 const store = () => useMessageQueueStore.getState();
 const NONE: readonly QueuedMessage[] = [];
 
-function sendConfigOf(picks: { agent: string | null; model: string | null }): QueuedMessageSendConfig | null {
-  const { currentProviderId, currentModelId } = useConfigStore.getState();
-  if (!currentProviderId || !currentModelId) return null;
-  const shown = storePicks();
+function sendConfigOf(picks: StorePicks): QueuedMessageSendConfig | undefined {
+  const shown = picks.model === null ? storePicks() : picks;
+  const slash = shown.model?.indexOf("/") ?? -1;
+  if (!shown.model || slash <= 0) return undefined;
   const config: QueuedMessageSendConfig = {
-    providerID: currentProviderId, modelID: currentModelId, agent: shown.agent ?? undefined, variant: shown.variant ?? undefined,
+    providerID: shown.model.slice(0, slash), modelID: shown.model.slice(slash + 1), agent: shown.agent ?? undefined, variant: shown.variant ?? undefined,
   };
   if (picks.model === null) config.keepSessionModel = true;
   if (picks.agent === null) config.keepSessionAgent = true;
@@ -97,7 +97,7 @@ export function createMessageQueue(host: MessageQueueHost) {
     const queue = target();
     const picks = choices.picks(id);
     const sendConfig = sendConfigOf(picks);
-    if (!queue || !sendConfig) return false;
+    if (!queue) return false;
     const { agents } = useConfigStore.getState();
     const agentNames = agents.map((agent) => agent.name);
     const from = origin();
@@ -117,7 +117,7 @@ export function createMessageQueue(host: MessageQueueHost) {
       files.push(...mentioned.map((file) => queuedFile(file, true)));
       const { text, agentMention, skills } = await readOutgoingText(message.text, message.confirmedMentions ?? [], queue.directory, agents);
       assertRuntime();
-      const attachments = await attachedFilesForModel({ providerID: sendConfig.providerID, modelID: sendConfig.modelID }, files, queue.directory, isCurrent);
+      const attachments = sendConfig ? await attachedFilesForModel({ providerID: sendConfig.providerID, modelID: sendConfig.modelID }, files, queue.directory, isCurrent) : files;
       const captured: QueuedContextPart[] = (await contextItems(context))
         .flatMap(({ text: part, metadata }) => metadata ? [{ kind: "context" as const, text: part, metadata }] : []);
       await ahead;

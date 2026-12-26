@@ -44,17 +44,20 @@ export function storePicks(state = useConfigStore.getState()): StorePicks {
   };
 }
 
-function modelReady(state: Config): boolean {
-  const { currentProviderId: providerId, currentModelId: modelId } = state;
-  if (!state.providersLoaded || !providerId || !modelId) return false;
-  return isAutoModel(providerId, modelId)
-    || state.providers.some((provider) => provider.id === providerId && provider.models.some((model) => model.id === modelId));
+/** While the list loads, the store can still hold the chat shown before; a chat's own unsent pick is saved with the chat. */
+function savedPicks(sessionId: string): StorePicks {
+  const selections = useSelectionStore.getState();
+  const model = selections.getSessionModelSelection(sessionId);
+  if (!model) return storePicks();
+  const agent = selections.getSessionAgentSelection(sessionId);
+  const variant = agent ? selections.getAgentModelVariantForSession(sessionId, agent, model.providerId, model.modelId) : null;
+  return { agent, model: `${model.providerId}/${model.modelId}`, variant: variant ?? null };
 }
 
 function scopedWorktreePicks(directory: string): StorePicks {
   const config = useConfigStore.getState();
-  if (config.activeDirectoryKey !== directory || !modelReady(config)) return SESSION_DEFAULTS;
   const picks = storePicks(config);
+  if (config.activeDirectoryKey !== directory || !config.providersLoaded || picks.model === null) return SESSION_DEFAULTS;
   if (config.agentsLoaded) return picks;
   const variants = listModelVariantIds(config.getCurrentModel()?.variants);
   return { ...picks, agent: null, variant: picks.variant && variants.includes(picks.variant) ? picks.variant : null };
@@ -432,7 +435,7 @@ export function createComposerChoices(
     // Exactly what the footer resolved: the store holds the shown session's selection (restored on
     // the switch above, then resolved by the store's own rules on an agent or model pick), and a
     // prompt only ever goes to the shown session.
-    const shown = storePicks();
+    const shown = storeReady() ? storePicks() : savedPicks(sessionId);
     const slash = shown.model?.indexOf("/") ?? -1;
     if (shown.model && slash > 0) {
       settlements.set(`${sessionId}\n${revision}`, useSelectionStore.getState().captureSessionSelectionSentSettlement(
@@ -456,14 +459,9 @@ export function createComposerChoices(
     ? storeAgents().filter((item) => !item.hidden).map((item) => ({ name: item.name, description: item.description ?? undefined }))
     : choices().agents.map((item) => ({ name: item.name, description: item.description ?? undefined }));
 
-  /** React submits a draft another surface asked for only once the catalog and a model are known. */
-  /**
-   * A message can go out only with a model the loaded catalog holds, as React's submit refuses one
-   * without a provider and model (useComposerSubmission: "noModelSelected") and its external
-   * submits wait for the catalog (useComposerExternalSubmits). A persisted model the catalog no
-   * longer has is never sent: the composer waits for the store to resolve another.
-   */
-  const hasModel = select(useConfigStore, modelReady);
+  const modelPicked = select(useConfigStore, (state) => storePicks(state).model !== null);
+  const providersLoaded = select(useConfigStore, (state) => state.providersLoaded);
+  const catalogLoaded = select(useConfigStore, (state) => state.providersLoaded && state.agentsLoaded);
   const activeCatalogDirectory = select(useConfigStore, (state) => state.activeDirectoryKey);
   const agentsLoaded = select(useConfigStore, (state) => state.agentsLoaded);
   const failedWorktreeAgents = signal<string | null>(null);
@@ -483,17 +481,13 @@ export function createComposerChoices(
     return () => { current = false; };
   });
   const worktreeCatalog = (target: string) => {
-    if (activeCatalogDirectory() !== target || !hasModel()) return "waiting";
+    if (activeCatalogDirectory() !== target || !providersLoaded() || !modelPicked()) return "waiting";
     if (agentsLoaded()) return "ready";
     return failedWorktreeAgents() === target ? "model-only" : "waiting";
   };
   const worktreePicks = (target: string) => worktreeCatalog(target) === "waiting" ? SESSION_DEFAULTS : scopedWorktreePicks(target);
 
-  /** Why nothing can be sent although the catalog loaded: no model, or one the catalog lost. */
-  const noSendableModel = select(useConfigStore, (state) => state.providersLoaded);
-  const sendBlockedReason = (): string | null => (noSendableModel() && !hasModel() ? "no-model" : null);
-
-  return { choices, readiness, controls, picks, sent, agents, modelReady: hasModel, worktreeCatalog, worktreePicks, sendBlockedReason };
+  return { choices, readiness, controls, picks, sent, agents, modelPicked, catalogLoaded, worktreeCatalog, worktreePicks };
 }
 
 export type ComposerChoices = ReturnType<typeof createComposerChoices>;

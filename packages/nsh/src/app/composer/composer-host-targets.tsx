@@ -28,6 +28,7 @@ import { chatActionUnavailable } from "../connection/action-availability";
 import { getProjectDisplayLabel, selectDraftDirectory, selectDraftProject } from "../draft/draft-target";
 import { createDraftQuickWorktree } from "../draft/quick-worktree";
 import { createBtwSelection, picksOfBtw } from "./btw-selection";
+import { storePicks } from "./composer-choices";
 import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
 import type { ComposerHostDraft } from "./composer-host-draft";
 import { btwFailure, drafts, hasMessage, NO_OPTIONS, sessionKey, type DraftPicker, type RootBranch } from "./composer-host-model";
@@ -37,7 +38,7 @@ import { createMessageQueue } from "./message-queue";
 import { createPermissionControl } from "./permission-control";
 import { readPrompt } from "./prompt-commands";
 import { promptFiles } from "./prompt-files";
-import { reportSendFailure } from "./send-failure";
+import { lacksModel, reportSendFailure } from "./send-failure";
 import { reviewLoopRunning } from "./session-wait-strips";
 
 export function createComposerTargets(draftState: ComposerHostDraft, props: ComposerHostProps, { hasContext }: { hasContext: () => boolean }) {
@@ -58,6 +59,7 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
   const reviewing = reviewLoopRunning(props);
   const followUp = createFollowUpSend({
     ...targets, drafts, choices, sessionKey, queue, working, reviewing, pageWaiting, asking: requests.asking, directory: () => props.directory,
+    lacksModel: () => lacksModel(storePicks().model),
     key, isShell: () => composerMode() === "shell", isShown: (from) => draftState.mounted && key() === from,
     waiting: requests.waitingOnSend,
     recordHistory: promptHistory.record,
@@ -135,6 +137,7 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
     const sendKey = key();
     const runtimeKey = getRuntimeKey();
     const picks = btwPicks();
+    if (lacksModel(picks.model ?? null)) return false;
     const context = takeComposerContext(untracked(inlineTarget));
     if (panel.pending) {
       const panels = useBtwStore.getState();

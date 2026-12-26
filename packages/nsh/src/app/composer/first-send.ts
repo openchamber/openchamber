@@ -68,9 +68,11 @@ export function createFirstSend(host: FirstSendHost) {
     const sendKey = draftSendKey(sentDraft.draftId);
     const pendingWorktree = sentDraft.pendingWorktreeRequestId ?? null;
     const completedDirectory = completedWorktree();
-    const automaticPicksReady = !draftDefaultsDirectory() || defaultsHydration() === "applied";
-    const picks = pendingWorktree ? null
-      : !automaticPicksReady && (!completedDirectory || defaultsCatalogReady()) ? explicitDraftPicks()
+    const defaults = draftDefaultsDirectory() ? defaultsHydration() : "applied";
+    const waits = (completedDirectory !== null && choices.worktreeCatalog(completedDirectory) === "waiting")
+      || (sentDraft.target !== "chat" && defaults === "pending" && defaultsCatalogReady());
+    const picks = pendingWorktree || waits ? null
+      : defaults === "failed" ? explicitDraftPicks()
         : completedDirectory ? choices.worktreePicks(completedDirectory) : choices.picks(null);
     const unconfirmedIdentity = draftIdentity();
     const token = drafts.sent(draftKey, sendKey);
