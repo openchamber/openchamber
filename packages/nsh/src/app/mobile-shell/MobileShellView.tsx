@@ -287,7 +287,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   holdKnowledgeRecordings(workspaceOpen, knowledge);
   const drawer = () => {
     const request = changes();
-    return <ErrorBoundary><MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)}
+    return <ErrorBoundary><PageRoot surface="context" over>{() => <MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)}
       tab={tab()} onTabChange={tab.set} registerPreviewBackHandler={(handler) => { previewBack = handler; }}
       pendingChangesDiff={request && "diff" in request ? request.diff : null} pendingChangesCommit={request && "commit" in request ? request.commit : null}
       onOpenPlan={plan.set} onOpenReceivedPage={received.set} variant="drawer" covered={Boolean(plan() || received() || guestPage() || active())}
@@ -306,7 +306,7 @@ export function MobileShellView(props: MobileShellViewProps) {
       guestTabs={guestTabs()} clearGuestBadge={(guestId) => snapshot(useGuestBadgeStore).clearBadge(guestId)}
       notesProps={knowledge()}
       renderStatus={(pane) => <MobileWorkspaceStatus testID={id("status")} sessionId={props.sessionId} directory={props.directory}
-        visible={pane.visible} onLeave={pane.onLeave} sectionsDialogOpen={pane.sectionsDialogOpen} onSectionsDialogOpenChange={pane.onSectionsDialogOpenChange} />} /></ErrorBoundary>;
+        visible={pane.visible} onLeave={pane.onLeave} sectionsDialogOpen={pane.sectionsDialogOpen} onSectionsDialogOpenChange={pane.onSectionsDialogOpenChange} />} />}</PageRoot></ErrorBoundary>;
   };
 
   return <MobileAppScope actions={actions}>

@@ -37,6 +37,7 @@ import { Tooltip } from "./tooltip";
 import { TrackerItemView } from "./tracker-item-view";
 import { WorkflowsPanel } from "./workflows-panel";
 import { ZoneMoveMenuItems } from "./zone-move-menu-items";
+import { PageRoot } from "../web/page/page-root";
 import type { TabDragOut } from "./zone-drag";
 
 type PanelTab = { tab: ContextPanelTab; item: SortableTabsStripProps["items"][number] };
@@ -282,10 +283,17 @@ export function ContextPanel(props: ContextPanelProps) {
     else props.onResizeEnd?.(size, "zone");
   };
   let focusSink: ViewRef | undefined;
-  let previouslyOpen = open();
+  const sinkTakesFocus = signal(false);
+  let previouslyOpen = false;
+  let focusing = 0;
+  cleanup(() => cancelAnimationFrame(focusing));
   effect(() => {
     const now = open();
-    if (now && !previouslyOpen) focusSink?.focus();
+    if (now !== previouslyOpen) cancelAnimationFrame(focusing);
+    if (now && !previouslyOpen) {
+      sinkTakesFocus.set(true);
+      focusing = requestAnimationFrame(() => focusSink?.focus());
+    }
     if (!now) {
       stopFollowing();
       liveSize.set(null);
@@ -359,7 +367,8 @@ export function ContextPanel(props: ContextPanelProps) {
         ? { height: open() ? size() : closedSize(), maxHeight: "100%" }
         : { width: open() ? size() : closedSize(), maxWidth: "100%" }}
     >
-      <View class="absolute size-0 overflow-hidden" ref={(ref) => { focusSink = ref; }} focusable accessibilityElementsHidden />
+      <PageRoot surface="context">{() => <>
+      <View class="absolute size-0 overflow-hidden" ref={(ref) => { focusSink = ref; }} focusable={sinkTakesFocus()} onBlur={() => sinkTakesFocus.set(false)} />
       {open() && !center() ? (
         <View
           testID={id("resize")}
@@ -507,6 +516,7 @@ export function ContextPanel(props: ContextPanelProps) {
           ) : null}
         </View>
       ) : null}
+      </>}</PageRoot>
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import { cleanup, computed, createAnimatedValue, effect, signal, Text, untracked, View } from "nsh";
-import type { InputRef, JSX } from "nsh";
+import type { InputRef, JSX, ScrollRef } from "nsh";
 
 import { referencePickerItemKey } from "@/components/references/referencePickerItems";
 import type { ReferencePickerSelection } from "@/components/references/referencePickerItems";
@@ -18,7 +18,7 @@ import { NewWorktreeDialog } from "./new-worktree-dialog";
 import { ReferenceBrowserList, ReferenceBrowserSearch } from "./reference-browser";
 import type { ReferenceBrowserKeyEvent } from "./reference-browser";
 import { ReferencePreview } from "./reference-preview";
-import { ScrollableOverlay } from "./scrollable-overlay";
+import { forgetScroll, ScrollableOverlay } from "./scrollable-overlay";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
 import { SourceBoardAcrossNote } from "./source-board-across-note";
 import { SourceBoardActions, SourceBoardPullLinks, SourceBoardReviewDraft, SourceBoardStateMenuItems } from "./source-board-actions";
@@ -491,6 +491,19 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
   const listTitle = () => tracker()
     ? t("sourceBoard.list.tracker", { provider: browser().trackerDescriptor.name })
     : t(`sourceBoard.list.repository.${browser().term}`, { provider: browser().descriptor.label });
+  let listScroll: ScrollRef | undefined;
+  let listedKind = browser().repositoryKind;
+  const listMemory = computed(() => {
+    const kind = browser().repositoryKind;
+    const { scopeKey } = props.active;
+    if (kind !== listedKind) {
+      forgetScroll(scopeKey);
+      queueMicrotask(() => listScroll?.scrollTo({ y: 0, animated: false }));
+    }
+    listedKind = kind;
+    return scopeKey;
+  });
+  effect(() => { listMemory(); });
   const acrossRoot = computed(() => browser().across ? browser().directory : null);
   const list = () => <ReferenceBrowserList browser={browser()} label={listTitle()} multiselectable={false}
     onOpenSettings={props.board.onOpenSettings ?? NOOP} onShow={() => listOpen.set(false)}
@@ -563,8 +576,8 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
         <View class="shrink-0 gap-2 border-b border-edge px-3 py-2">{tabs}{search}</View>
       </>}
       {() => !isPreview() && discoveryFailed() ? <PinnedDiscoveryError retry={props.active.retryPinnedDiscovery} /> : null}
-      <ErrorBoundary><ScrollableOverlay outerClass="min-h-0 flex-1" class={isPreview() ? "px-4 py-3" : undefined}
-        disableHorizontal memoryKey={isPreview() ? undefined : props.active.scopeKey}
+      <ErrorBoundary><ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="min-h-0 flex-1" class={isPreview() ? "px-4 py-3" : undefined}
+        disableHorizontal memoryKey={isPreview() ? undefined : listMemory()}
       >{isPreview() ? preview : list}</ScrollableOverlay></ErrorBoundary>
       {dialogs}
     </>;
@@ -580,13 +593,13 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
         {() => dropdown() ? <>
           <View accessible={false} class="absolute inset-0 z-10" onPress={() => listOpen.set(false)} />
           <View testID={id("dropdown")} class="absolute inset-x-2 top-1 z-20 h-[448px] max-h-[75%] overflow-hidden rounded-xl bg-popover">
-            <ScrollableOverlay outerClass="min-h-0 flex-1" disableHorizontal>{list}</ScrollableOverlay>
+            <ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="min-h-0 flex-1" disableHorizontal>{list}</ScrollableOverlay>
           </View>
         </> : null}
       </View> : <View class="min-h-0 flex-1 flex-row">
         <View testID={id("list")} class="min-h-0 min-w-[280px] max-w-[60%] shrink-0" style={{ width: listWidth() ?? props.board.listWidth ?? "41.666%" }}
           onLayout={({ bounds }) => measuredList.set(bounds.size.width)}
-        ><ScrollableOverlay outerClass="h-full min-h-0" disableHorizontal>{list}</ScrollableOverlay></View>
+        ><ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="h-full min-h-0" disableHorizontal>{list}</ScrollableOverlay></View>
         <View class="relative w-px shrink-0 bg-edge">
           <ResizeHandle id={id("resize")} rtl={rtl()} width={() => listWidth() ?? (measuredList() || width() * 5 / 12)} change={updateWidth} />
         </View>

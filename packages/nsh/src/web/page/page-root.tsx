@@ -24,6 +24,11 @@ export function drawnFor<Place extends object, T>(place: Place, render: () => T)
   return !seam || seam.paged() === onPage ? render() : seam.within(onPage, render);
 }
 
+export function drawnOn<T>(surface: Surface, render: () => T): T {
+  const seam = pageSeam();
+  return !seam || seam.paged() || !pageDraws(surface, seam) ? render() : seam.within(true, render);
+}
+
 export function PageRoot(props: { surface: Surface; over?: boolean; children: () => JSX.Element }) {
   const seam = pageSeam();
   if (!seam || seam.paged() || !pageDraws(props.surface, seam)) return props.children();

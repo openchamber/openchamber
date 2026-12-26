@@ -5,6 +5,7 @@ import { isExternalHttpUrl } from "@/lib/externalUrlSafety";
 
 import type { BrowserFrameContentProps } from "../ui/browser-frame";
 import { pageSeam } from "../web/page/seam";
+import { elementOf } from "../web/page/view-ref";
 
 const FRAME_SANDBOX = "allow-scripts allow-forms allow-same-origin allow-popups";
 const OWN_PAGE_SANDBOX = "allow-scripts allow-forms allow-popups";
@@ -29,7 +30,9 @@ export function PageFrame(props: BrowserFrameContentProps) {
     frame.setAttribute("style", "position:absolute;inset:0;width:100%;height:100%;border:none;background:#fff");
     frame.addEventListener("load", () => props.onLoad());
     frame.src = src;
-    seam.hold(view, frame);
+    const box = elementOf(view);
+    if (box) box.appendChild(frame);
+    else seam.hold(view, frame);
   };
   return <View class="absolute inset-0" ref={hold} />;
 }

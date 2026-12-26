@@ -209,7 +209,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const id = () => item().id;
     const selected = () => id() === props.activeId;
     const iconOnly = () => pill() && Boolean(item().icon) && (props.iconOnly || (props.inactiveTabsIconOnly && !selected()));
-    const tabPadding = () => (compact() ? narrowTrack() : iconOnly() && !scrollable()) ? "px-2" : "px-3";
+    const tabPadding = () => (pill() && (compact() || !props.intrinsicWidth) && narrowTrack()) || (!compact() && iconOnly() && !scrollable()) ? "px-2" : "px-3";
     const label = () => item().labelFolder ? `${item().labelFolder}/${item().label}` : item().label;
     const closable = () => item().closable !== false && !!props.onClose;
     const closeLabel = () => item().closeLabel ?? props.closeLabel(item().label);
@@ -337,7 +337,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
                 : "-bottom-px h-[3px] rounded-t-[2px] bg-foreground"}`} />
             ) : null}
             {item().icon ? (
-              <View accessibilityElementsHidden class={`size-4 shrink-0 items-center justify-center${compact() && !selected() ? " text-muted-foreground" : ""} transition-opacity`}
+              <View accessibilityElementsHidden class={`size-4 shrink-0 items-center justify-center${selected() || (pill() && hovered()) ? "" : " text-muted-foreground"} transition-opacity`}
                 style={{ opacity: closable() && (closeAtRest() || hovered()) ? 0 : 1 }}
               >{item().icon}</View>
             ) : null}

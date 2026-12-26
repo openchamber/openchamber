@@ -2,6 +2,7 @@ import { computed, effect, Image, inputModality, platform, signal, Text, View } 
 
 import type { DevServerDiscovery } from "@/lib/browser/devServers";
 
+import { touchType } from "../host/touch-type";
 import { direction, getInlineStartSide, t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
@@ -316,7 +317,7 @@ export function BrowserEmptyState(props: BrowserEmptyStateProps) {
               testID={id("show-hidden")}
               variant="link"
               size="xs"
-              class={`mt-2 h-[17px] shrink-0 self-start px-2 py-0 ${MICRO} text-muted-foreground`}
+              class={`mt-2 ${touchType() ? "h-[23px]" : "h-[17px]"} shrink-0 self-start px-2 py-0 ${MICRO} text-muted-foreground`}
               label={showHiddenLabel()}
               onPress={() => {
                 if (props.hiddenPorts === undefined) hidden.set([]);

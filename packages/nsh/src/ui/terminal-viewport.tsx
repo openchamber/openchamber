@@ -498,6 +498,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
       <ContextMenu
         open={menuOpen() && canOpenMenu()}
         disabled={!canOpenMenu()}
+        class="h-full w-full"
         triggerTestID={props.testID}
         triggerClass={`relative h-full w-full overflow-hidden ${props.className ?? ""}`}
         onOpenChange={(open, reason) => {

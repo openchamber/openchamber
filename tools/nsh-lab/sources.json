@@ -1516,6 +1516,14 @@
       "executable": false,
       "sha256": "4e2b03cd0ed987b6fd80afd2394b2104e3af50df90df58eb5745cadef9a05f8e"
     },
+    "loop/scenarios/page-board.mjs": {
+      "executable": false,
+      "sha256": "9928df19706c276e1b239cf1ef3c24959b005213aeffeb4557eb7faed838c122"
+    },
+    "loop/scenarios/page-context.mjs": {
+      "executable": false,
+      "sha256": "9f04027ff7f0b1cc25d6bf6d11999869d74785c7c1dd60285e7c8a48f0867737"
+    },
     "loop/scenarios/page-controls.mjs": {
       "executable": false,
       "sha256": "bcdc58079e1c54d2f9176532cf94a6056f55deed513855624d90029cfe484afc"

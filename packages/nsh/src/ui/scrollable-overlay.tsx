@@ -7,6 +7,7 @@ import { ScrollShadow } from "./scroll-shadow";
 import type { ScrollShadowVisibility } from "./scroll-shadow";
 
 const memory = new Map<string, number>();
+export const forgetScroll = (memoryKey: string): void => { memory.delete(memoryKey); };
 
 export type ScrollableOverlayProps = {
   class?: string;

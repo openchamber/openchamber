@@ -506,7 +506,7 @@ export function AppShell(props: AppShellProps) {
   return (
     <ZoneDragContext.Provider value={zoneDrag}>
     <KeptPanesContext.Provider value={panes}>
-    <KeptPanesOwner panes={panes} />
+    <EngineLayer><KeptPanesOwner panes={panes} /></EngineLayer>
     <View
       testID={props.testID}
       class="relative h-full flex-row bg-background"

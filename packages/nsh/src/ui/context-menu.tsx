@@ -26,6 +26,7 @@ export type ContextMenuProps = {
   open?: boolean;
   onOpenChange?: (open: boolean, reason: ContextMenuOpenChangeReason) => void;
   disabled?: boolean;
+  class?: string;
   popupClass?: string;
   alignOffset?: number;
   triggerClass?: string;
@@ -106,6 +107,7 @@ export function ContextMenu(props: ContextMenuProps) {
   return (
     <BaseContextMenu
       testID={props.testID}
+      class={props.class}
       open={open()}
       disabled={props.disabled}
       presentation="popover"

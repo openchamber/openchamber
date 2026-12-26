@@ -43,6 +43,7 @@ import { PauseClock } from "../../ui/pause-clock";
 import { toast } from "../../ui/toast";
 import { useContextFileTabDrafts } from "../../ui/use-context-file-tab-drafts";
 import { ZoneDragContext } from "../../ui/zone-drag";
+import { drawnOn } from "../../web/page/page-root";
 import type { TabDragOut } from "../../ui/zone-drag";
 import { LeadSurface } from "../lead/lead-panel";
 import { ReceivedPagesSurface, WorkflowsSurface } from "../surfaces";
@@ -207,9 +208,9 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
         tab,
         item: {
           ...text,
-          icon: surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: tab.id === active?.id, visible: isOpen() }),
+          icon: drawnOn("context", () => surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: tab.id === active?.id, visible: isOpen() })),
           closeLabel: t("contextPanel.tab.closeTabAria", { label: text.label }),
-          accessory: unsavedMark(tab, tab.id === active?.id),
+          accessory: drawnOn("context", () => unsavedMark(tab, tab.id === active?.id)),
         },
       };
     });
@@ -318,7 +319,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   const guestsPanelOpen = memo(() => zoneView().isOpen || isZoneDisplaced(directoryKey(), zone()));
   const keptBrowsers = memo(() => (zoneOfMode(placement() ?? {}, "browser") === zone() ? panes.browserPanes() : [])
     .map((pane) => ({ key: pane.key, active: pane.id === shownTabId() && pane.directory === directoryKey() })));
-  const keptContent = (
+  const keptContent = () => (
     <>
     <Each of={keptGuests()} key={(pane) => pane.key}>
       {(pane) => (
@@ -355,7 +356,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   });
 
   const bodyShown = signal(untracked(isOpen));
-  const toolbar = createContextPanelHeaderSlot();
+  const toolbar = drawnOn("context", createContextPanelHeaderSlot);
   panes.join(ownZone, {
     directory,
     detached: () => props.detached === true,
@@ -409,7 +410,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       modeLabel={pluginLabel()}
       modeIcon={modeIcon()}
       retainedContent={retainedContent()}
-      keptContent={keptContent}
+      keptContent={keptContent()}
       keepsBody={keptBrowsers().length > 0}
       fileVisibility={{
         tree: treeVisible(),

@@ -20,7 +20,7 @@ import { PaneDialogsContext } from "../../ui/pane-dialogs";
 import { TabDragOutContext } from "../../ui/zone-drag";
 import type { TabDragOut } from "../../ui/zone-drag";
 import { PaneZoneContext } from "../../ui/zone-pane";
-import { drawnHere } from "../../web/page/page-root";
+import { drawnHere, PageRoot } from "../../web/page/page-root";
 import { RegisterFileTabClose } from "../files/tab-close";
 import type { CloseFileTabs } from "../files/tab-close";
 import { liveBrowserTabs } from "../browser/live-tabs";
@@ -240,5 +240,5 @@ export function KeptPanesOwner(props: { panes: KeptPanes }) {
     const kept = pinned().flatMap((pane) => (pane.directory === undefined ? [] : [{ key: pane.key, id: pane.tab.id, directory: pane.directory }]));
     untracked(() => panes.browserPanes.set(kept));
   });
-  return <Each of={pinned()} key={(pane) => pane.key}>{(pane) => <KeptPane panes={panes} pane={pane()} />}</Each>;
+  return <PageRoot surface="context" over>{() => <Each of={pinned()} key={(pane) => pane.key}>{(pane) => <KeptPane panes={panes} pane={pane()} />}</Each>}</PageRoot>;
 }

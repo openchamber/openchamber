@@ -38,6 +38,7 @@ import { TerminalView } from "./terminal-view";
 import { WaitingReceivedPagesBadge } from "./waiting-received-pages-badge";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { typography } from "./typography";
+import { onFingerLift } from "../web/page/finger-lift";
 import { PageRoot } from "../web/page/page-root";
 
 export type MobileGuestTab = {
@@ -192,12 +193,17 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
     const owner = props.edgeSwipeOwner?.(event, !rtl()) ?? "drawer";
     if (owner !== "content") gesture = { x: event.pageX, y: event.pageY, touch: event.identifier, strict: owner === "content-end" };
   };
-  const touchEnd = (event: GestureResponderEvent) => {
+  let hearsLift = false;
+  const finishSwipe = (by: { x: number; y: number }) => {
     const start = gesture;
     gesture = null;
-    if (!start || event.identifier !== start.touch || !props.open) return;
-    const dx = (event.pageX - start.x) * (rtl() ? -1 : 1);
-    if (dx >= (start.strict ? 140 : 64) && Math.abs(event.pageY - start.y) <= dx * (start.strict ? 0.4 : 0.7)) props.onClose();
+    if (!start || !props.open) return;
+    const dx = by.x * (rtl() ? -1 : 1);
+    if (dx >= (start.strict ? 140 : 64) && Math.abs(by.y) <= dx * (start.strict ? 0.4 : 0.7)) props.onClose();
+  };
+  const touchEnd = (event: GestureResponderEvent) => {
+    if (gesture && event.identifier !== gesture.touch) gesture = null;
+    if (gesture) finishSwipe({ x: event.pageX - gesture.x, y: event.pageY - gesture.y });
   };
   const body = () => <>
     <View testID={id("header")} class={MOBILE_HEADER_CLASS}>
@@ -274,10 +280,10 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   return () => panel() ? <View testID={id("panel")} class="h-full min-h-0 flex-col bg-background text-foreground">{body()}</View> :
     <Dialog open={visible()} animation="none" testID={id("dialog")} accessibilityLabel={t("mobile.header.openWorkspaceAria")}
       closeOnEscape={false} closeOnBackdropPress={false} class="absolute inset-0">
-      <View class={`h-full flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}
+      <View ref={(view) => { hearsLift = onFingerLift(view, finishSwipe); }} class={`h-full flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}
         accessibilityElementsHidden={!props.open} style={{ paddingTop: fullWindowDialogTopInset(insets().top), paddingLeft: insets().left, paddingRight: insets().right,
           paddingBottom: Math.max(insets().bottom, keyboardFrame().height), ...slide.style() }}
-        onTouchStartCapture={touchStart} onTouchEndCapture={touchEnd} onTouchCancelCapture={() => { gesture = null; }}>
+        onTouchStartCapture={touchStart} onTouchEndCapture={touchEnd} onTouchCancelCapture={() => { if (!hearsLift) gesture = null; }}>
         {body()}
       </View>
     </Dialog>;
