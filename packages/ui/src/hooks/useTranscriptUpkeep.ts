@@ -67,15 +67,11 @@ export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, previewe
         cancel = afterDelay(UPKEEP_INTERVAL_MS, check);
         return () => cancel();
     }, [hidden, refreshing, sessionId, shown]);
-    const onApplied = React.useCallback((applied: number, { complete, atEnd }: { readonly complete: boolean; readonly atEnd: boolean }) => {
+    const onApplied = React.useCallback((applied: number, atEnd: boolean) => {
         const started = startedRef.current;
         if (started?.revision !== applied) return;
         atEndRef.current = atEnd;
-        if (complete) recordTranscript(sessionId, started.version);
-        else {
-            startedRef.current = { ...started, revision: applied + 1 };
-            setRevision(applied + 1);
-        }
+        recordTranscript(sessionId, started.version);
     }, [sessionId]);
     return React.useMemo(() => hidden && revision > 0 ? { revision, onApplied } : null, [hidden, onApplied, revision]);
 };

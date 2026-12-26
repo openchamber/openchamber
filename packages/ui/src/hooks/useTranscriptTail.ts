@@ -57,7 +57,7 @@ export const useTranscriptTail = ({ enabled, sessionId, directory, messages, ent
     const shownMetadata = publishedOf(sessionId);
 
     const catchUp = (): boolean => {
-        if (!sameMessages(shownMessages, readMessages())) return false;
+        if (!hub.isDrawn() || !sameMessages(shownMessages, readMessages())) return false;
         const lead = messages.some((message) => isLeadProjection(message.info));
         if (lead && !samePublications(shownMetadata, publishedOf(sessionId))) return false;
         const parts = readParts(ids);
@@ -68,10 +68,9 @@ export const useTranscriptTail = ({ enabled, sessionId, directory, messages, ent
         if (!changed.every((id) => own.includes(id) || staysHidden(id))) return false;
         if (!entry || !changed.some((id) => own.includes(id))) return true;
         if (!own.every((id) => buildSameRows({ [id]: shownParts[id] }, { [id]: parts[id] }))) return false;
-        const islands = hub.getSnapshot();
         liveTail.set(buildLiveStreamingEntry(entry, { livePartsByMessageId: parts, showTurnChangedFiles, mergeHiddenUserTurns: true }));
         liveTail.notify();
-        return islands === hub.getSnapshot();
+        return hub.isDrawn();
     };
 
     // external: https://react.dev/reference/react/Activity a hidden Activity runs neither layout nor passive effects; insertion effects still run with its commits.

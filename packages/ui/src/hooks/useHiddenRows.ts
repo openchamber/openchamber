@@ -7,7 +7,7 @@ import { onIdle } from '@/lib/timing/onIdle';
 
 const UPKEEP_TIMEOUT_MS = 1000;
 
-export type HiddenRowsReport = (list: TimelineListHandle, handle: MessageListHandle, islandsChanged: boolean) => void;
+export type HiddenRowsReport = (list: TimelineListHandle, handle: MessageListHandle) => void;
 
 export const useHiddenRows = ({ onHiddenRows, takeHiddenRows, listRef, handle, liveTail, hub, onDrawn }: {
     onHiddenRows: HiddenRowsReport | undefined;
@@ -21,14 +21,19 @@ export const useHiddenRows = ({ onHiddenRows, takeHiddenRows, listRef, handle, l
     // external: https://react.dev/reference/react/Activity a hidden Activity runs neither layout nor passive effects; insertion effects still run with its commits.
     React.useInsertionEffect(() => {
         if (!onHiddenRows) return;
-        return onIdle(() => {
+        let cancelReport = () => {};
+        const cancelIdle = onIdle(() => {
             const list = listRef.current;
             if (!list || !takeHiddenRows()) return;
-            const islands = hub.getSnapshot();
             liveTail.notify();
-            const islandsChanged = islands !== hub.getSnapshot();
-            if (!islandsChanged) onDrawn();
-            onHiddenRows(list, handle, islandsChanged);
+            cancelReport = hub.whenDrawn(() => {
+                onDrawn();
+                onHiddenRows(list, handle);
+            });
         }, UPKEEP_TIMEOUT_MS, 1);
+        return () => {
+            cancelIdle();
+            cancelReport();
+        };
     });
 };
