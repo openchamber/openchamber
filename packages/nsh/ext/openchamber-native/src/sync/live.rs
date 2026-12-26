@@ -302,6 +302,10 @@ pub(super) fn note_retry_body(data: &Value) {
     *retry_body().0.borrow_mut() = body.map(|(id, body)| (id.to_owned(), body.to_owned()));
 }
 
+pub(super) fn forget_retry_body() {
+    *retry_body().0.borrow_mut() = None;
+}
+
 fn retry_record(id: &str, retry: &model::Retry) -> String {
     let body = retry_body().0.borrow().as_ref().filter(|(of, _)| of == id).map(|(_, body)| serde_json::json!({ "body": body }));
     serde_json::json!({

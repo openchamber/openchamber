@@ -215,6 +215,14 @@ pub(super) fn close_window(window: u32) {
     }
 }
 
+/// Stops every open stream, when the app leaves their server.
+pub(crate) fn close_all() {
+    let open: Vec<OpenStream> = open_streams().lock().map(|mut streams| streams.drain().map(|(_, stream)| stream).collect()).unwrap_or_default();
+    for stream in open {
+        stream.abort.abort();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

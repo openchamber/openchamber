@@ -92,7 +92,7 @@ export class DrivenApp {
     const frames = new Map(state.windows.map((window) => [window.number, window.frame]));
     return tree.filter((element) => {
       const frame = frames.get(element.window);
-      if (!frame) return false;
+      if (!frame) return element.frame[2] > 0 && element.frame[3] > 0;
       const [x, y] = middle(element.frame);
       return element.frame[2] > 0 && element.frame[3] > 0
         && x >= frame[0] && x <= frame[0] + frame[2] && y >= frame[1] && y <= frame[1] + frame[3];

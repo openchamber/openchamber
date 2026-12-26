@@ -2,11 +2,11 @@ use std::future::Future;
 
 use nsh_core::prelude::*;
 
-use super::{Drain, Store, fail, history_tail, publish_open_transcript, with_store};
+use super::{Drain, Store, connection, fail, history_tail, publish_open_transcript, with_store};
 
 pub(super) fn reread_open_session() {
     if let Some(read) = open_read() {
-        spawn(read);
+        connection::spawn(read);
     }
 }
 

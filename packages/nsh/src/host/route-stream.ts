@@ -27,9 +27,17 @@ export function acceptsEventStream(headers: Headers): boolean {
   return (headers.get("accept") ?? "").toLowerCase().includes("text/event-stream");
 }
 
-export async function streamedRoute(path: string, headers: readonly RouteStreamHeader[], expectedBase: string | null, signal: AbortSignal | null): Promise<Response> {
+export async function streamedRoute(path: string, headers: readonly RouteStreamHeader[], expectedBase: string | null, connection: number, signal: AbortSignal | null): Promise<Response> {
   if (signal?.aborted) throw abortReason(signal);
-  const id = await Routes.openStream(path, [...headers], expectedBase);
+  return streamedAnswer(await Routes.openStream(path, [...headers], expectedBase, connection), signal);
+}
+
+export async function ownServerWork(signal: AbortSignal): Promise<Response> {
+  if (signal.aborted) throw abortReason(signal);
+  return streamedAnswer(await Routes.openWorkStream(), signal);
+}
+
+async function streamedAnswer(id: number, signal: AbortSignal | null): Promise<Response> {
   let closed = false;
   const close = () => {
     if (closed) return;

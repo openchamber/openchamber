@@ -1,6 +1,7 @@
-import { platform } from "nsh";
+import { platform, untracked } from "nsh";
 import { Routes } from "openchamber-native";
 
+import { serverConnection } from "../app/connection/server-connection";
 import { getRuntimeApiBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { terminalTrace, terminalTraceRuntime, terminalTraceUrl } from "../testbuild/terminal-trace";
 import { readModelList } from "./model-list";
@@ -59,6 +60,10 @@ function aborted(signal: AbortSignal) {
 
 async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit | undefined, origin: string | undefined, runtimeBase: string): Promise<Response> {
   const target = new URL(route.path, PARSE_BASE);
+  const connection = untracked(serverConnection).number;
+  const refuseLeftServer = () => {
+    if (untracked(serverConnection).number !== connection) throw new DOMException("The app moved to another server.", "AbortError");
+  };
   const request = input instanceof Request ? new Request(input, init) : new Request(target, init);
   const initNamesSignal = init !== undefined && "signal" in init;
   const signal = initNamesSignal ? (init.signal ?? null) : input instanceof Request ? input.signal : null;
@@ -92,20 +97,23 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
     bytes = new Uint8Array(await request.arrayBuffer());
   }
   if (signal?.aborted) throw aborted(signal);
+  refuseLeftServer();
   const fileDownload = pathname === "/api/fs/raw" && target.searchParams.get("download") === "true";
   // The generated SDK subscribes without an Accept header. Buffering this never-ending response blocks the event reader.
   const eventStream = pathname === "/api/event";
   if (method === "GET" && (eventStream || MACHINE_STREAM.test(pathname)) && platform.os === "web") return hostFetch(input, init);
   if (method === "GET" && (fileDownload || eventStream || acceptsEventStream(request.headers))) {
     if (CONTROL_STREAM.test(pathname) && !browserPreviewAvailable) target.searchParams.delete("browser");
-    return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, signal);
+    return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, connection, signal);
   }
   if (method === "GET" && pathname === "/api/openchamber/models-metadata") {
     const shared = await sendUnlessAborted(() => sharedModelList(expectedBase), signal);
+    refuseLeftServer();
     if (shared) return Response.json(shared);
   }
-  const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase);
+  const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase, connection);
   const answer = await sendUnlessAborted(send, signal);
+  refuseLeftServer();
   const responseHeaders = new Headers();
   for (const header of answer.headers) responseHeaders.append(header.name, header.value);
   const empty = method === "HEAD" || NO_BODY_STATUS.has(answer.status);

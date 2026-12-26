@@ -55,6 +55,9 @@ export function followNativeConnection(): void {
       }
     });
   });
+  cleanup(useConfigStore.subscribe((store) => {
+    if (store.isConnected && untracked(state) === "down") useConfigStore.setState({ isConnected: false, connectionPhase: "reconnecting" });
+  }));
   const refused = memo(() => nativeStatus().state === "down" && /\b401\b/.test(nativeStatus().error));
   effect(() => {
     if (refused()) untracked(() => observeRuntimeAuthResponse("/api/event", 401));

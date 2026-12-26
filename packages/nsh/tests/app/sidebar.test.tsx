@@ -18,6 +18,17 @@ test("the sidebar reads the projects store: no projects asks to add one, project
   await app.waitFor("text:Beta");
 });
 
+test("in the desktop app the sidebar has the server menu, and its two-press shortcut opens and closes it", async () => {
+  const app = await openSidebar({ platform: "macos", width: 1000, height: 1400, host: { params: { desktop: true } } });
+  await app.waitFor("id:sb-servers");
+  expect(app.count("id:sb-servers-hosts")).toBe(0);
+  for (const shown of [1, 0]) {
+    await app.keyboard.press("mod+k");
+    await app.keyboard.press("i");
+    await app.waitUntil(() => app.count("id:sb-servers-hosts") === shown);
+  }
+});
+
 test("each project loads its sessions, Git, archived sessions once, and the OpenCode project list loads once", async () => {
   const app = await openSidebar();
   await app.press("id:seed");

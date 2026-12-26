@@ -1,0 +1,246 @@
+diff --git a/crates/nsh-platform-macos/src/net.rs b/crates/nsh-platform-macos/src/net.rs
+index d215a65..0c249e4 100644
+--- a/crates/nsh-platform-macos/src/net.rs
++++ b/crates/nsh-platform-macos/src/net.rs
+@@ -1,5 +1,7 @@
+ //! `fetch` on `NSURLSession`: the system's HTTP stack (HTTP/2 and 3, system
+-//! proxies, cookies, App Transport Security), shared by every surface.
++//! proxies, App Transport Security), shared by every surface. It keeps and
++//! sends no cookies, as on Linux and Windows: a cookie belongs to a host
++//! whatever its port, so one server on this Mac would get another's.
+ //!
+ //! Data tasks report to a session delegate: the response head, then the
+ //! body as it arrives (suspending the task is the back pressure). A
+@@ -104,13 +106,16 @@ impl UrlSessionNetwork {
+     fn new() -> Self {
+         let session = |follow| {
+             let delegate = Delegate::new(follow);
+-            // SAFETY: a default configuration (the shared cookie storage
+-            // and cache, like the shared session) and a delegate; the
+-            // session keeps the delegate alive and calls it on its own
+-            // serial queue.
++            // SAFETY: a default configuration (the shared cache, like the
++            // shared session) without a cookie storage, which nil turns
++            // off, and a delegate; the session copies the configuration,
++            // keeps the delegate alive and calls it on its own serial
++            // queue.
+             unsafe {
++                let configuration = NSURLSessionConfiguration::defaultSessionConfiguration();
++                let _: () = msg_send![&configuration, setHTTPCookieStorage: None::<&NSObject>];
+                 NSURLSession::sessionWithConfiguration_delegate_delegateQueue(
+-                    &NSURLSessionConfiguration::defaultSessionConfiguration(),
++                    &configuration,
+                     Some(ProtocolObject::from_ref(&*delegate)),
+                     None,
+                 )
+--- a/crates/nsh-platform-macos/src/image.rs
++++ b/crates/nsh-platform-macos/src/image.rs
+@@ -294,7 +294,8 @@ fn cache_headers(response: &NSHTTPURLResponse) -> CacheHeaders {
+ }
+ 
+ /// Downloads with the shared `NSURLSession`: the system's proxies,
+-/// authentication and App Transport Security apply. The core loader keeps
++/// authentication and App Transport Security apply, its cookies do not. The
++/// core loader keeps
+ /// the policy; this keeps its limits: every redirect checked
+ /// ([`nsh_core::image::loader::redirect`]), at most
+ /// [`nsh_core::image::loader::MAX_BYTES`], a [`nsh_core::image::loader::TIMEOUT`]
+@@ -316,6 +317,9 @@ impl Transport for UrlSession {
+         let delegate: Retained<ImageDownload> = unsafe { msg_send![super(delegate), init] };
+         let request = NSMutableURLRequest::requestWithURL(&ns);
+         request.setTimeoutInterval(TIMEOUT.as_secs_f64());
++        // As `fetch` ([`crate::net`]): the shared session would send another
++        // port's cookies, and keep the answer's.
++        request.setHTTPShouldHandleCookies(false);
+         if get.cached {
+             // The disk cache answers for these: the shared URL cache must not
+             // serve a copy it never saw (nor hide a revalidation's 304).
+@@ -2260,9 +2264,119 @@ fn natural(own: Natural, source: Option<&ImageSource>) -> (f32, f32) {
+ #[cfg(test)]
+ mod tests {
+     use nsh_core::geometry::Points;
++    use objc2::runtime::AnyClass;
++    use objc2_foundation::{NSArray, NSDictionary};
+ 
+     use super::*;
+ 
++    /// A cookie belongs to a host whatever its port, so one that a server
++    /// on this Mac set would go to any other one there.
++    #[test]
++    fn a_download_sends_and_keeps_no_cookies() {
++        use std::io::{Read, Write};
++        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let base = format!("http://{}", listener.local_addr().unwrap());
++        let (asked, heard) = mpsc::channel::<String>();
++        std::thread::spawn(move || {
++            for stream in listener.incoming() {
++                let mut stream = stream.unwrap();
++                let (mut request, mut part) = (Vec::new(), [0; 4096]);
++                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
++                    match stream.read(&mut part) {
++                        Ok(read) if read > 0 => request.extend_from_slice(&part[..read]),
++                        _ => break,
++                    }
++                }
++                let request = String::from_utf8_lossy(&request).to_lowercase();
++                let status = if request.starts_with("get /first") {
++                    "302 Found\r\nLocation: /second"
++                } else {
++                    "200 OK"
++                };
++                asked.send(request).ok();
++                let _ = write!(
++                    stream,
++                    "HTTP/1.1 {status}\r\nSet-Cookie: nsh_answer=1; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
++                );
++            }
++        });
++        let request = || {
++            heard
++                .recv_timeout(Duration::from_secs(20))
++                .expect("the server was asked")
++        };
++        // SAFETY: Foundation's documented NSHTTPCookieStorage API.
++        let (storage, own) = unsafe {
++            let class = |name| AnyClass::get(name).expect("Foundation");
++            let storage: Retained<AnyObject> =
++                msg_send![class(c"NSHTTPCookieStorage"), sharedHTTPCookieStorage];
++            let headers = NSDictionary::from_slices(
++                &[&*NSString::from_str("Set-Cookie")],
++                &[&*NSString::from_str("nsh_other=secret; Path=/")],
++            );
++            // Of another port: the storage does not tell ports apart.
++            let other = NSURL::URLWithString(&NSString::from_str("http://127.0.0.1:9/")).unwrap();
++            let own: Retained<NSArray<AnyObject>> = msg_send![
++                class(c"NSHTTPCookie"),
++                cookiesWithResponseHeaderFields: &*headers,
++                forURL: &*other
++            ];
++            for cookie in own.iter() {
++                let _: () = msg_send![&storage, setCookie: &*cookie];
++            }
++            (storage, own)
++        };
++        let kept = || {
++            // SAFETY: as above.
++            let cookies: Option<Retained<NSArray<AnyObject>>> =
++                unsafe { msg_send![&storage, cookies] };
++            let mut names = Vec::new();
++            for cookie in cookies.iter().flat_map(|cookies| cookies.iter()) {
++                let name: Retained<NSString> = unsafe { msg_send![&cookie, name] };
++                names.push(name.to_string());
++            }
++            names.join(" ")
++        };
++        assert_eq!(own.len(), 1);
++
++        // What the shared session does by itself, so that the check below
++        // is not empty.
++        let url = NSURL::URLWithString(&NSString::from_str(&format!("{base}/plain"))).unwrap();
++        NSURLSession::sharedSession()
++            .dataTaskWithRequest(&NSURLRequest::requestWithURL(&url))
++            .resume();
++        assert!(request().contains("nsh_other=secret"));
++
++        let (access, cancelled) = (Access::all(), std::sync::atomic::AtomicBool::new(false));
++        let fetched = UrlSession
++            .get(Get {
++                url: &format!("{base}/first"),
++                headers: &[],
++                cached: true,
++                access: &access,
++                cancelled: &cancelled,
++                progress: &mut |_, _| {},
++            })
++            .unwrap();
++        assert_eq!((fetched.status, fetched.redirects.len()), (200, 1));
++        for path in ["get /first", "get /second"] {
++            let request = request();
++            assert!(request.starts_with(path), "{request}");
++            assert!(!request.contains("cookie:"), "{request}");
++        }
++
++        // What a video would send.
++        assert!(kept().contains("nsh_other"));
++        crate::net::forget_shared_cookies();
++        assert!(!kept().contains("nsh_"), "{}", kept());
++        NSURLSession::sharedSession()
++            .dataTaskWithRequest(&NSURLRequest::requestWithURL(&url))
++            .resume();
++        assert!(!request().contains("cookie:"));
++        std::thread::sleep(Duration::from_millis(500));
++        assert!(!kept().contains("nsh_"), "{}", kept());
++    }
++
+     const SVG_ICON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#000"/></svg>"##;
+     const SVG_LOGO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="24" height="24" fill="#f00"/><rect x="24" width="24" height="24" fill="#00f"/></svg>"##;
+ 
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -1671,6 +1671,8 @@ impl VideoHost {
+             self.emitter.emit(EventKind::Error, || error(message));
+             return;
+         };
++        // The player sends the shared storage's cookies whatever the port.
++        crate::net::before_playback();
+         // What `playerWithURL:` makes, step by step.
+         // SAFETY: AVFoundation's documented API.
+         let player: Option<Retained<AnyObject>> = unsafe {
+--- a/crates/nsh-platform-macos/src/net.rs
++++ b/crates/nsh-platform-macos/src/net.rs
+@@ -21,10 +21,10 @@ use nsh_engine::{
+ use objc2::{
+     AnyThread, DefinedClass, define_class, msg_send,
+     rc::{Retained, autoreleasepool},
+-    runtime::{NSObject, ProtocolObject},
++    runtime::{AnyClass, AnyObject, NSObject, ProtocolObject},
+ };
+ use objc2_foundation::{
+-    NSCachedURLResponse, NSData, NSError, NSHTTPURLResponse, NSInputStream, NSMutableURLRequest,
++    NSArray, NSCachedURLResponse, NSData, NSError, NSHTTPURLResponse, NSInputStream, NSMutableURLRequest,
+     NSObjectProtocol, NSOutputStream, NSStream, NSString, NSURL, NSURLRequest,
+     NSURLRequestCachePolicy, NSURLResponse, NSURLSession, NSURLSessionConfiguration,
+     NSURLSessionDataDelegate, NSURLSessionDataTask, NSURLSessionDelegate,
+@@ -40,6 +40,32 @@ pub(crate) fn network() -> Arc<dyn Network> {
+         .clone()
+ }
+ 
++/// Called before anything AVFoundation plays, video or audio.
++pub(crate) fn before_playback() {
++    static COOKIES: std::sync::Once = std::sync::Once::new();
++    COOKIES.call_once(forget_shared_cookies);
++}
++
++/// Empties the cookie storage the process shares and lets nothing into it
++/// again. AVFoundation sends from it whatever fits the host, whatever the
++/// port, and has no option to turn that off. Cookies an earlier build of the
++/// app kept there are on disk until then.
++pub(crate) fn forget_shared_cookies() {
++    let Some(class) = AnyClass::get(c"NSHTTPCookieStorage") else {
++        return;
++    };
++    // SAFETY: Foundation's documented NSHTTPCookieStorage API, which is
++    // thread-safe; 1 is NSHTTPCookieAcceptPolicyNever.
++    unsafe {
++        let storage: Retained<AnyObject> = msg_send![class, sharedHTTPCookieStorage];
++        let _: () = msg_send![&storage, setCookieAcceptPolicy: 1usize];
++        let kept: Option<Retained<NSArray<AnyObject>>> = msg_send![&storage, cookies];
++        for cookie in kept.iter().flat_map(|kept| kept.iter()) {
++            let _: () = msg_send![&storage, deleteCookie: &*cookie];
++        }
++    }
++}
++
+ /// Bytes the bound stream pair buffers between the writer and the task.
+ const BODY_BUFFER: usize = 64 << 10;
+ 
+--- a/crates/nsh-platform-macos/src/system.rs
++++ b/crates/nsh-platform-macos/src/system.rs
+@@ -868,6 +868,7 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
+         ),
+         Command::Audio(command) => surface.control(|c| {
+             let base = surface.asset_base.borrow().clone();
++            crate::net::before_playback();
+             crate::audio::command(&surface.audio, c, command, base.as_ref())
+         }),
+         Command::Notification(command) => {

@@ -1,0 +1,75 @@
+import "../../src/host/install";
+
+import { mount, signal, Text, View } from "nsh";
+import { Data, DesktopHosts, DesktopSsh } from "openchamber-native";
+
+import { encodePairingConnectionPayload, buildPairingConnectionPayload } from "@/lib/connectionPayload";
+
+import { activateHost, pairAndActivate } from "../../src/app/connection/host-actions";
+import { HostSwitcher } from "../../src/app/connection/host-switcher";
+import { followServerConnection } from "../../src/app/connection/server-connection";
+import { installDesktopShell } from "../../src/host/window";
+import { switchRuntimeEndpoint } from "../../src/state/runtime-switch";
+import { toasterOf } from "../../src/ui/toast";
+
+const FIRST = "http://first.test";
+const saved = signal("");
+const opened = signal(false);
+const sshReadable = signal(true);
+
+const save = (host: Record<string, string>) => DesktopHosts.saveHost(JSON.stringify(host));
+const saveA = (token: string) => save({ id: "a", label: "A", url: "http://a.test", clientToken: token });
+DesktopHosts.setDefault("local");
+DesktopSsh.setInstances(JSON.stringify({ instances: [{ id: "box", sshCommand: "ssh box" }] }));
+save({ id: "box", label: "Box", url: "http://127.0.0.1:4100", clientToken: "token-box" });
+save({ id: "b", label: "B", url: "http://b.test", clientToken: "token-b" });
+saveA("token-a");
+
+installDesktopShell({
+  invoke: async (command: string, args: { url?: string; clientToken?: string } = {}) => {
+    if (command === "desktop_host_probe") return JSON.parse(await DesktopHosts.probe(args.url ?? "", args.clientToken ?? "", "{}", "", 5000));
+    if (command === "desktop_hosts_get") return JSON.parse(DesktopHosts.get());
+    if (command === "desktop_ssh_instances_get") {
+      if (!sshReadable()) throw new Error("The SSH machines could not be read");
+      return JSON.parse(DesktopSsh.instances());
+    }
+    return null;
+  },
+}, { electron: { runtime: "electron", arch: "arm64", trayEnabled: false, nativeFrame: false, transparentWindow: false }, platform: "darwin" });
+Data.connect(FIRST, null, "token-first");
+switchRuntimeEndpoint({ apiBaseUrl: FIRST, runtimeKey: "local" });
+
+const link = encodePairingConnectionPayload(buildPairingConnectionPayload({
+  pairingId: "pair",
+  secret: "secret",
+  label: "Paired",
+  candidates: [{ type: "lan", url: "http://paired.test", priority: 1 }],
+}));
+
+const steps = {
+  open: () => opened.set(true),
+  "ssh-unreadable": () => sshReadable.set(false),
+  renew: () => saveA("token-renewed"),
+  pair: () => void pairAndActivate(link),
+  dead: () => {
+    save({ id: "dead", url: "http://me:hunter2@dead.test" });
+    void activateHost("dead");
+  },
+  read: () => saved.set(DesktopHosts.get()),
+};
+
+function App() {
+  followServerConnection();
+  return (
+    <View class="flex-1">
+      {Object.entries(steps).map(([id, onPress]) => (
+        <View testID={id} role="button" onPress={onPress} class="h-6 w-32"><Text>{id}</Text></View>
+      ))}
+      <Text testID="saved">{() => `saved=${saved()}`}</Text>
+      <Text testID="toasts">{() => `toasts=${JSON.stringify(toasterOf().contents())}`}</Text>
+      <HostSwitcher testID="hosts" embedded open={opened()} onOpenChange={(open) => opened.set(open)} />
+    </View>
+  );
+}
+
+mount(App);

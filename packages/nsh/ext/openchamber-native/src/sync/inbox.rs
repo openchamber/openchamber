@@ -130,7 +130,7 @@ pub(super) fn refresh(reset: bool) {
     }
     let Some((session, server, directory)) = followed else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
-    spawn(async move {
+    super::connection::spawn(async move {
         let route = folder_route(&format!("/api/session/{}/inbox", encode(&session)), &directory);
         let answer = hub_get(&server, &route).await;
         let (latest, changed) = with_store(|store| (store.chat.inbox_reads, store.chat.inbox_changed)).unzip();

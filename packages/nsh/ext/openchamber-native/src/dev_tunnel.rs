@@ -113,12 +113,21 @@ impl DevTunnel {
         let directory = upstream_directory(&upstream)?;
         let target = websocket_target(&base_url, port, directory.as_deref())?;
         let headers = checked_headers(&headers)?;
+        // The window's own server brings its credentials itself; TSX does not hold them.
+        let hub = crate::sync::hub();
+        if hub.as_ref().is_some_and(|hub| hub.base != base_url.trim().trim_end_matches('/')) {
+            return Err(crate::sync::switch::MOVED.into());
+        }
         let key = format!("direct|{}|{upstream}|{port}", base_url.trim());
         if let Some(existing) = tunnels().lock().map_err(|_| "tunnels: lock poisoned")?.listeners.get(&key) {
             return Ok(json!({ "localPort": existing.local_port, "reused": true }).to_string());
         }
         let local_port = listen(&key, String::new(), move |socket, registered| {
-            let (target, headers) = (target.clone(), headers.clone());
+            let (target, mut headers) = (target.clone(), headers.clone());
+            if let Some(hub) = &hub {
+                let Ok(own) = own_headers(hub, &headers) else { return };
+                headers.extend(own);
+            }
             std::thread::spawn(move || {
                 let _ = pipe(socket, &target, &headers);
                 drop(registered);
@@ -218,6 +227,13 @@ impl DevTunnel {
             _ => {}
         }
     }
+}
+
+/// The credentials of `hub` that `given` does not name, or an error once the way to it is closed.
+fn own_headers(hub: &opencode_kit::client::Server, given: &[(String, String)]) -> Result<Vec<(String, String)>, &'static str> {
+    let auth = hub.auth_header_for_url(&format!("{}/api/dev-tunnel", hub.base))?;
+    Ok(auth.map(|auth| ("Authorization".to_owned(), auth.to_owned())).into_iter().chain(hub.request_headers().iter().cloned())
+        .filter(|(name, _)| !given.iter().any(|(taken, _)| taken.eq_ignore_ascii_case(name))).collect())
 }
 
 fn checked_port(port: u32) -> Result<u16, String> {
@@ -352,6 +368,21 @@ fn close_listener(key: &str) -> Option<u16> {
         }
     }
     Some(listener.local_port)
+}
+
+/// Closes every listener and its connections: they carry the credentials of the server the app leaves.
+pub(crate) fn close_all() {
+    let keys: Vec<String> = tunnels().lock().map(|tunnels| tunnels.listeners.keys().cloned().collect()).unwrap_or_default();
+    for key in keys {
+        close_listener(&key);
+    }
+    if let Ok(mut tunnels) = tunnels().lock() {
+        for connection in tunnels.relay.drain().map(|(_, connection)| connection) {
+            let _ = connection.socket.shutdown(Shutdown::Both);
+        }
+        tunnels.events.clear();
+        tunnels.queued_bytes = 0;
+    }
 }
 
 fn relay_accept(socket: TcpStream, registered: Registered, window: &str, remote_port: u16, upstream: &str) {
@@ -676,6 +707,21 @@ fn parse_frame(bytes: &[u8]) -> Result<Option<(u8, Vec<u8>, usize)>, String> {
 #[cfg(test)]
 mod tests {
     use super::{checked_headers, frame, parse_frame, upstream_directory, websocket_target};
+
+    #[test]
+    fn a_tunnel_carries_its_own_servers_credentials_while_the_way_there_is_open() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let open = Arc::new(AtomicBool::new(true));
+        let hub = opencode_kit::client::Server::anonymous("http://box.test").with_authorization("Bearer box")
+            .with_request_headers(vec![("X-Door".into(), "box".into())])
+            .while_open({ let open = open.clone(); move || open.load(Ordering::Acquire) });
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(super::own_headers(&hub, &[]).unwrap(), [pair("Authorization", "Bearer box"), pair("X-Door", "box")]);
+        assert_eq!(super::own_headers(&hub, &[pair("authorization", "Bearer given")]).unwrap(), [pair("X-Door", "box")]);
+        open.store(false, Ordering::Release);
+        assert!(super::own_headers(&hub, &[]).is_err());
+    }
+
 
     #[test]
     fn frames_round_trip() {

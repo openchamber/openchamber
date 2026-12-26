@@ -1,6 +1,7 @@
 import { BrowserNative, DevTunnel } from "openchamber-native";
 import { z } from "zod";
 
+import { subscribeRuntimeInstanceEnded } from "../state/runtime-switch";
 import type { DesktopArgs } from "./bridge";
 import type { DesktopValue } from "./shell";
 
@@ -64,6 +65,14 @@ function dropSpacePort(space: string, port: number): Promise<void> {
   if (!spacePorts.get(space)?.delete(port)) return Promise.resolve();
   return applySpacePreview(space);
 }
+
+subscribeRuntimeInstanceEnded(() => {
+  for (const [space, ports] of spacePorts) {
+    if (ports.size === 0) continue;
+    ports.clear();
+    void applySpacePreview(space).catch((error: Error) => console.warn(`[desktop] space preview rules: ${error.message}`));
+  }
+});
 
 const closedPorts = z.array(remotePort);
 

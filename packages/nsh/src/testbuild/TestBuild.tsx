@@ -10,6 +10,8 @@ import { probeMobileServer } from "../app/mobile-connect/server-probe";
 import { readMobileSavedConnections } from "../app/mobile-connect/saved-connections";
 import { phoneSurface } from "../host/phone-surface";
 import { currentTitleBar, windowDragEnabled } from "../host/title-bar";
+import { openDefaultHost } from "../app/connection/host-actions";
+import { serverConnection } from "../app/connection/server-connection";
 import { status } from "../sources/desktop-data";
 import { switchRuntimeEndpoint } from "../state/runtime-switch";
 import { Button } from "../ui/button";
@@ -112,6 +114,7 @@ export async function connectTestBuild(): Promise<void> {
       console.info("[startup] Starting the test app's own server");
       if (!(await connectOwnServer())) throw new Error("The bundled server is unavailable.");
       console.info("[startup] Local server ready; opening event stream");
+      await openDefaultHost();
     } else if (!(await connectOwnServer())) {
       await connectFirst();
     }
@@ -146,7 +149,7 @@ export async function rememberProject(project: string): Promise<void> {
   if (saved) await Storage.setItem(CONNECTION_KEY, JSON.stringify({ ...saved, project }));
 }
 
-const streamOpen = (current: Status) => current.state === "open";
+const streamOpen = (current: Status) => current.state === "open" || serverConnection().auth;
 
 export function createConnectedRuntimeGate(readStatus: () => Status, onOpen?: (status: Status) => void, isReady: (status: Status) => boolean = streamOpen): () => boolean {
   const opened = signal(false);
@@ -161,11 +164,14 @@ export function createConnectedRuntimeGate(readStatus: () => Status, onOpen?: (s
     // connection opens; the runtime switch they listen for makes them read it again, as
     // React's stores do when the desktop app connects to its server.
     const server = current.server;
+    const { key, number, ssh } = untracked(serverConnection);
     queueMicrotask(() => {
       switchRuntimeEndpoint({
         // The bridge (src/host/fetch.ts) sends a request only when this base is the native connection's.
         apiBaseUrl: server,
-        runtimeKey: /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(server) ? "local" : server,
+        runtimeKey: key ? key : /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(server) ? "local" : server,
+        sshForwarded: ssh,
+        instance: number,
       });
       onOpen?.(current);
       opened.set(true);

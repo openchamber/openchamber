@@ -415,7 +415,7 @@ pub(super) fn schedule_expiry() {
         Some(delay)
     }).flatten();
     let Some(mut delay) = delay else { return };
-    spawn(async move {
+    super::connection::spawn(async move {
         loop {
             timer(delay).await;
             let next = with_store(|store| {

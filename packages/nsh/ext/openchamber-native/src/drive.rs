@@ -226,9 +226,10 @@ mod platform {
     /// the front one.
     fn window(app: &NSApplication, request: &Value) -> Result<Retained<NSWindow>, String> {
         if let Some(number) = request["window"].as_i64() {
-            return ordered(app)
-                .into_iter()
-                .find(|window| window.windowNumber() as i64 == number)
+            return app
+                .windows()
+                .iter()
+                .find(|window| window.isVisible() && window.windowNumber() as i64 == number)
                 .ok_or_else(|| format!("No visible window {number}"));
         }
         app.keyWindow().or_else(|| ordered(app).into_iter().next()).ok_or_else(|| "No window is open".into())
@@ -330,8 +331,12 @@ mod platform {
         };
         post(NSEventType::MouseMoved, 0)?;
         for clicks in 1..=count {
-            post(down, clicks)?;
-            post(up, clicks)?;
+            if request["phase"] != "up" {
+                post(down, clicks)?;
+            }
+            if request["phase"] != "down" {
+                post(up, clicks)?;
+            }
         }
         Ok(Value::Null)
     }

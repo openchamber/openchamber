@@ -259,6 +259,14 @@ pub(crate) fn close_window(window: u32) {
     });
 }
 
+/// Empties this window's stores when the app leaves the server their sessions are on.
+pub(crate) fn forget_window() {
+    for slot in [Slot::Main, Slot::Side] {
+        store_of(slot).borrow_mut().close();
+    }
+    MISSED.with_borrow_mut(HashSet::clear);
+}
+
 /// The live values of `part_id`, once a store has the part: made the
 /// first time a view asks (views run with the reactive graph entered). A
 /// part view names only its part, so the open session's store answers

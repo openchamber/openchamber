@@ -1,0 +1,179 @@
+diff --git a/crates/opencode-kit/src/client.rs b/crates/opencode-kit/src/client.rs
+index a4df331..ee199e2 100644
+--- a/crates/opencode-kit/src/client.rs
++++ b/crates/opencode-kit/src/client.rs
+@@ -173,6 +173,10 @@ pub struct Server {
+     /// it bypasses the shared cached agent in [`Server::agent`]).
+     pub base: String,
+     pub(crate) auth: Option<String>,
++    /// Headers every request to this server carries besides `auth` ([`Server::with_request_headers`]).
++    pub(crate) request_headers: std::sync::Arc<[(String, String)]>,
++    /// Whether `base` still leads to this server ([`Server::while_open`]).
++    open: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+     #[cfg(target_arch = "wasm32")]
+     pub(crate) openchamber_websocket: bool,
+     desktop_auth: Option<(String, String, std::sync::Arc<dyn Fn() -> bool + Send + Sync>)>,
+@@ -221,7 +225,7 @@ impl Server {
+             .map(|p| p.trim().to_owned())
+             .filter(|p| !p.is_empty())
+             .map(|p| format!("Basic {}", base64(format!("opencode:{p}").as_bytes())));
+-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth, media_refs: false, remote_files: false, desktop_auth: None,
++        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth, request_headers: [].into(), open: None, media_refs: false, remote_files: false, desktop_auth: None,
+             #[cfg(target_arch = "wasm32")]
+             openchamber_websocket: false,
+         }
+@@ -230,7 +234,7 @@ impl Server {
+     /// `base` with no password (not even the environment's), for a caller that brings its own.
+     pub fn anonymous(base: &str) -> Server {
+         let clean = base.trim_end_matches('/').to_owned();
+-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth: None, media_refs: false, remote_files: false, desktop_auth: None,
++        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth: None, request_headers: [].into(), open: None, media_refs: false, remote_files: false, desktop_auth: None,
+             #[cfg(target_arch = "wasm32")]
+             openchamber_websocket: false,
+         }
+@@ -257,6 +261,7 @@ impl Server {
+     }
+ 
+     pub(crate) fn request_auth(&self, path: &str) -> Result<Option<&str>, &'static str> {
++        if !self.is_open() { return Err("The way to this server is closed"); }
+         let Some((origin, auth, ready)) = &self.desktop_auth else { return Ok(self.auth.as_deref()) };
+         if self.base != *origin || !path.starts_with('/') {
+             return Err("Desktop sidecar origin mismatch");
+@@ -270,6 +275,7 @@ impl Server {
+         if let Some((origin, _, _)) = &self.desktop_auth {
+             return self.request_auth(url.strip_prefix(origin).ok_or("Desktop sidecar origin mismatch")?);
+         }
++        if !self.is_open() { return Err("The way to this server is closed"); }
+         Ok(self.auth.as_deref())
+     }
+ 
+@@ -284,6 +290,36 @@ impl Server {
+         self
+     }
+ 
++    /// Sends `headers` with every request to this server, as a proxy in front of it may ask (an access
++    /// service's client id, say). An `Authorization` among them is dropped: `auth` alone names it.
++    pub fn with_request_headers(mut self, headers: Vec<(String, String)>) -> Server {
++        self.request_headers = headers.into_iter().filter(|(name, _)| !name.eq_ignore_ascii_case("authorization")).collect();
++        self
++    }
++
++    /// The headers of [`Server::with_request_headers`], for a caller that owns its HTTP exchange.
++    pub fn request_headers(&self) -> &[(String, String)] {
++        &self.request_headers
++    }
++
++    /// Asks `open` before every request and sends nothing once it answers false: a forwarded port
++    /// may belong to another server by then. Added to a condition it already has.
++    pub fn while_open(mut self, open: impl Fn() -> bool + Send + Sync + 'static) -> Server {
++        let before = self.open.take();
++        self.open = Some(std::sync::Arc::new(move || before.as_ref().is_none_or(|before| before()) && open()));
++        self
++    }
++
++    pub fn is_open(&self) -> bool {
++        self.open.as_ref().is_none_or(|open| open())
++    }
++
++    /// The headers of [`Server::with_request_headers`] that `own`, a request's headers, don't name.
++    pub(crate) fn request_headers_beside<'a>(&'a self, own: &'a [(&str, &str)]) -> impl Iterator<Item = (&'a str, &'a str)> {
++        self.request_headers.iter().map(|(name, value)| (name.as_str(), value.as_str()))
++            .filter(|(name, _)| !own.iter().any(|(taken, _)| taken.eq_ignore_ascii_case(name)))
++    }
++
+     /// Uses `password` (a token from a connect link, say) in place of the one `new` found.
+     pub fn with_password(mut self, password: &str) -> Server {
+         let next = Some(format!("Basic {}", base64(format!("opencode:{}", password.trim()).as_bytes())));
+diff --git a/crates/opencode-kit/src/client/http.rs b/crates/opencode-kit/src/client/http.rs
+index ec1c8d2..cf224ad 100644
+--- a/crates/opencode-kit/src/client/http.rs
++++ b/crates/opencode-kit/src/client/http.rs
+@@ -311,6 +311,9 @@ impl Server {
+         for (k, v) in headers {
+             req = req.header(*k, *v);
+         }
++        for (k, v) in self.request_headers_beside(headers) {
++            req = req.header(k, v);
++        }
+         // Avoid allocating a request-level config when no timeout override is requested so
+         // `RustlsConnector`'s agent-level `OnceLock` cache populates on the first HTTPS call.
+         match timeout {
+diff --git a/crates/opencode-kit/src/client/preview.rs b/crates/opencode-kit/src/client/preview.rs
+index 1840c06..c680a34 100644
+--- a/crates/opencode-kit/src/client/preview.rs
++++ b/crates/opencode-kit/src/client/preview.rs
+@@ -397,6 +397,9 @@ impl Server {
+                 req = req.header(*name, *value);
+             }
+         }
++        for (name, value) in self.request_headers_beside(headers) {
++            req = req.header(name, value);
++        }
+         let Ok(mut resp) = req.call() else {
+             return false;
+         };
+@@ -458,6 +461,9 @@ impl Server {
+             if let Some(r) = range {
+                 req = req.header("Range", r);
+             }
++            for (name, value) in self.request_headers_beside(&[]) {
++                req = req.header(name, value);
++            }
+             let Ok(r) = req.call() else {
+                 return false;
+             };
+@@ -470,6 +476,9 @@ impl Server {
+             if let Some(r) = range {
+                 req = req.header("Range", r);
+             }
++            for (name, value) in self.request_headers_beside(&[]) {
++                req = req.header(name, value);
++            }
+             let Ok(r) = req.call() else {
+                 return false;
+             };
+diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/client/sse.rs
+index 5917d68..2491bec 100644
+--- a/crates/opencode-kit/src/client/sse.rs
++++ b/crates/opencode-kit/src/client/sse.rs
+@@ -403,6 +403,9 @@ impl Server {
+         if let Some(a) = self.request_auth("/api/event").map_err(|error| down(WireKind::Shape(error.into())))? {
+             req = req.header("Authorization", a);
+         }
++        for (name, value) in self.request_headers_beside(&[]) {
++            req = req.header(name, value);
++        }
+         if let Some(cursor) = stream.cursor() {
+             req = req.header("Last-Event-ID", &cursor);
+         }
+diff --git a/crates/opencode-kit/src/client/streams.rs b/crates/opencode-kit/src/client/streams.rs
+index a401b4d..f7729b5 100644
+--- a/crates/opencode-kit/src/client/streams.rs
++++ b/crates/opencode-kit/src/client/streams.rs
+@@ -167,6 +167,9 @@ fn answers(server: &Server) -> Result<(), WireError> {
+     if let Some(a) = server.request_auth("/api/info").map_err(|error| WireError::new("GET", "/api/info", crate::wire_error::WireKind::Shape(error.into())))? {
+         req = req.header("Authorization", a);
+     }
++    for (name, value) in server.request_headers_beside(&[]) {
++        req = req.header(name, value);
++    }
+     req.call().map(drop).map_err(|e| WireError::new("GET", "/api/info", transport(e)))
+ }
+ 
+diff --git a/crates/opencode-kit/src/model/mod.rs b/crates/opencode-kit/src/model/mod.rs
+index d57dbd9..59a83b2 100644
+--- a/crates/opencode-kit/src/model/mod.rs
++++ b/crates/opencode-kit/src/model/mod.rs
+@@ -578,6 +578,12 @@ fn record_synthetic(id: &str, wire: &Value) {
+     synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), record.to_string().into());
+ }
+ 
++/// Drops everything kept by message id: another server may use the same ids.
++pub fn forget_messages() {
++    synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).clear();
++    retain_user_messages(&|_| false);
++}
++
+ /// What the stores beside `Message::User` keep by message id (its files, creation times, mentions,
+ /// path attachments, comments), kept only for the messages `keep` names: an app that lets go of a
+ /// transcript calls it, so those go too. A message parsed again fills them again.

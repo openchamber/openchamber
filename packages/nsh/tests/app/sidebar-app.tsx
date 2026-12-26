@@ -9,6 +9,8 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useUpdateStore } from "@/stores/useUpdateStore";
+import { installDesktopShell } from "../../src/host/window";
+import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -166,6 +168,7 @@ function App() {
 
   return (
     <View class="h-[600px] w-[320px]">
+      {host.params.desktop === true ? <ShortcutBridge /> : null}
       <Text>{`restored:${[...readActiveSessionByProject().entries()].map(([project, session]) => `${project}=${session}`).join(",")}`}</Text>
       <Text>{settings()}</Text>
       <Text>{`stored:${stored()}`}</Text>
@@ -197,5 +200,8 @@ function App() {
   );
 }
 
+if (host.params.desktop === true) {
+  installDesktopShell({ invoke: async () => null }, { electron: { runtime: "electron", arch: "arm64", trayEnabled: false, nativeFrame: false, transparentWindow: false }, platform: "darwin" });
+}
 installScreenProviders("/work/alpha");
 mount(App);

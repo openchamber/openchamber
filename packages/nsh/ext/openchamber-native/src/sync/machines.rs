@@ -194,6 +194,15 @@ thread_local! {
     static CORE: std::cell::RefCell<Core> = std::cell::RefCell::new(Core::default());
 }
 
+/// Drops the machines of the server the app leaves. Ticks and sequence numbers keep growing.
+pub(super) fn forget_server() {
+    let settled = with_core(|core| {
+        *core = Core { tick: core.tick, seq: core.seq, global: core.tick, settled: core.settled, ..Core::default() };
+        core.settled as f64
+    });
+    global::<MachineFeed>().set(MachineFeed { settled, ..MachineFeed::default() });
+}
+
 fn with_core<R>(f: impl FnOnce(&mut Core) -> R) -> R {
     CORE.with(|core| f(&mut core.borrow_mut()))
 }
@@ -242,7 +251,7 @@ async fn read(path: &'static str, machine: Option<String>) -> Option<Value> {
 /// Reads every machine again; returns the read's tick.
 pub(crate) fn read_global() -> u64 {
     let tick = with_core(Core::start);
-    spawn(async move {
+    super::connection::spawn(async move {
         let nodes = read(GLOBAL_PATH, None).await;
         update(|core| core.global(tick, nodes.as_ref()));
     });
@@ -251,7 +260,7 @@ pub(crate) fn read_global() -> u64 {
 
 fn read_head(node: String) {
     let tick = with_core(Core::start);
-    spawn(async move {
+    super::connection::spawn(async move {
         let nodes = read(HEAD_PATH, Some(node.clone())).await;
         update(|core| {
             core.head(&node, tick, nodes.as_ref());

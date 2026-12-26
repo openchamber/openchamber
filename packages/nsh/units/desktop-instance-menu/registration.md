@@ -36,7 +36,7 @@ import { DesktopInstanceMenuFixture } from "./desktop-instance-menu";
 - `isDesktopShell?: boolean` — `isDesktopShell()` (`lib/desktop`). Absent: nothing is drawn.
 - `resolveCurrentInstance?: () => Promise<{ label, isLocal }>` — `isDesktopLocalOriginActive`, `desktopHostsGet`, `withLocalDesktopHost`, `resolveCurrentDesktopHost`, `redactSensitiveUrl`. Absent: Local.
 - `checkRemoteUpdate?: () => Promise<UpdateInfo>` — the `/api/openchamber/update-check` read with `parseUpdateCheckResponse` (`stores/useUpdateStore`). Absent: no check.
-- `toggleShortcutKey?: string` (an NSH keymap combo), `toggleShortcutLabel?: string` — `useKeybinds({ toggle_services_menu })` and `formatShortcutForDisplay(getEffectiveShortcutCombo(...))`. Absent: no shortcut, an empty label in the tooltip.
+- `toggleShortcutLabel?: string` — `formatShortcutForDisplay(getEffectiveShortcutCombo("toggle_services_menu", ...))`. Absent: an empty label in the tooltip. The menu registers `toggle_services_menu` in `shortcutRegistry` itself, as React's `useKeybinds` does.
 - `updateMessage?: UpdateMessage` — the message function the landed `UpdateDialog` takes. Absent: no update dialog.
 
 ## Needs from other units

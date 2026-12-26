@@ -17,9 +17,10 @@ const option = (name) => {
 const app = option("--app");
 const profile = option("--profile");
 if (!app || !profile) {
-  console.error("Usage: node seed-profile.mjs --app <OpenChamber NSH Test.app> --profile <new settings folder> [--keys-stdin]\n--keys-stdin reads {\"opencode\":\"...\",\"zai-coding-plan\":\"...\"} and prints none of it.");
+  console.error("Usage: node seed-profile.mjs --app <OpenChamber NSH Test.app> --profile <new settings folder> [--keys-stdin] [--named <word before every chat>]\n--keys-stdin reads {\"opencode\":\"...\",\"zai-coding-plan\":\"...\"} and prints none of it.");
   process.exit(2);
 }
+const named = option("--named") ? `${option("--named")} ` : "";
 process.umask(0o077);
 const settings = resolve(profile);
 if (existsSync(join(settings, "settings.json"))) throw new Error(`${settings} already holds a profile`);
@@ -57,9 +58,9 @@ try {
     await request("POST", `/api/integration/${integration}/connect/key`, { key, label: "NSH test app" });
   }
   const now = Date.now();
-  await importChat("Release notes and scrolling", now - 3 * 3_600_000, 120);
-  await importChat("Refactor the date parser", now - 26 * 3_600_000, 40);
-  await importChat("Short question", now - 50 * 3_600_000, 2);
+  await importChat(`${named}Release notes and scrolling`, now - 3 * 3_600_000, 120);
+  await importChat(`${named}Refactor the date parser`, now - 26 * 3_600_000, 40);
+  await importChat(`${named}Short question`, now - 50 * 3_600_000, 2);
 } finally {
   child.kill("SIGTERM");
   await new Promise((done) => (child.exitCode === null ? child.once("exit", done) : done()));

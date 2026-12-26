@@ -6,6 +6,8 @@ use nsh_core::prelude::*;
 use nsh_core::runtime::{WebSocketConnection, open_paired_socket};
 use opencode_kit::client::{ForwardedAnswer, Server};
 
+use crate::sync::switch::{on_own_server, same_connection};
+
 /// One header of a bridged request or of the server's answer.
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct RouteHeader {
@@ -85,8 +87,8 @@ impl Routes {
     /// Opens the terminal upgrade on the connected hub with its HTTP origin.
     /// The resolver's URL may carry a short-lived credential, so handshake
     /// tracing and raw connector errors must not expose it.
-    pub async fn terminal_socket(url: String, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
-        let base = Self::connected_base().ok_or("not connected")?;
+    pub async fn terminal_socket(url: String, connection: Option<f64>, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
+        let base = socket_base(connection)?;
         let origin = WebOrigin::parse(&base).map_err(|_| "Invalid native hub origin")?.to_string();
         let ws_origin = format!("ws{}", &origin["http".len()..]);
         let route = url.strip_prefix(&ws_origin).ok_or("Terminal socket has a different origin")?;
@@ -100,46 +102,34 @@ impl Routes {
             declared: socket_capabilities(&origin, "/api/terminal/ws")?,
             granted: sys.access.granted.clone(),
         });
-        let socket = open_paired_socket(url, origin, sys)
-            .await
+        let socket = still_there(connection, open_paired_socket(url, origin, sys)).await?
             .map_err(|_| "Terminal socket connection refused")?;
-        if Self::connected_base().as_deref() != Some(base.as_str()) {
-            return Err("The native connection changed before the terminal opened".into());
-        }
         Ok(Instance::new(socket))
     }
 
-    pub async fn guest_surface_socket(url: String, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
-        let base = Self::connected_base().ok_or("not connected")?;
+    pub async fn guest_surface_socket(url: String, connection: Option<f64>, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
+        let base = socket_base(connection)?;
         let origin = WebOrigin::parse(&base).map_err(|_| "Invalid native hub origin")?.to_string();
         let path = guest_surface_socket_path(&base, &origin, &url)?;
         sys.access = Arc::new(Access {
             declared: socket_capabilities(&origin, path)?,
             granted: sys.access.granted.clone(),
         });
-        let socket = open_paired_socket(url, origin, sys)
-            .await
+        let socket = still_there(connection, open_paired_socket(url, origin, sys)).await?
             .map_err(|_| "Guest surface socket connection refused")?;
-        if Self::connected_base().as_deref() != Some(base.as_str()) {
-            return Err("The native connection changed before the guest surface opened".into());
-        }
         Ok(Instance::new(socket))
     }
 
-    pub async fn dictation_socket(url: String, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
-        let base = Self::connected_base().ok_or("not connected")?;
+    pub async fn dictation_socket(url: String, connection: Option<f64>, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
+        let base = socket_base(connection)?;
         let origin = WebOrigin::parse(&base).map_err(|_| "Invalid native hub origin")?.to_string();
         let path = dictation_socket_path(&base, &origin, &url)?;
         sys.access = Arc::new(Access {
             declared: socket_capabilities(&origin, path)?,
             granted: sys.access.granted.clone(),
         });
-        let socket = open_paired_socket(url, origin, sys)
-            .await
+        let socket = still_there(connection, open_paired_socket(url, origin, sys)).await?
             .map_err(|_| "Dictation socket connection refused")?;
-        if Self::connected_base().as_deref() != Some(base.as_str()) {
-            return Err("The native connection changed before the dictation socket opened".into());
-        }
         Ok(Instance::new(socket))
     }
 
@@ -150,10 +140,12 @@ impl Routes {
     /// `content-type`, the conditional ones and `last-event-id` go. An error
     /// status is an answer; it rejects before `Data.connect`, for a method
     /// other than GET, HEAD, POST, PUT, PATCH and DELETE, for a path that is
-    /// not one, and when the transport fails.
-    pub async fn request(method: String, path: String, headers: Vec<RouteHeader>, body: Option<Vec<u8>>, expected_base: Option<String>) -> Result<RouteAnswer, String> {
+    /// not one, and when the transport fails. With `connection` (`ServerConnection.number`) it
+    /// also rejects once the app is on another one, also at the same address.
+    pub async fn request(method: String, path: String, headers: Vec<RouteHeader>, body: Option<Vec<u8>>, expected_base: Option<String>, connection: Option<f64>) -> Result<RouteAnswer, String> {
         let method = route_method(&method)?;
         let path = route_path(&path)?.to_owned();
+        same_connection(connection)?;
         let server = crate::sync::hub().ok_or("not connected")?;
         if expected_base.as_deref().is_some_and(|base| base != server.base) {
             return Err("The native connection changed before the request was sent".into());
@@ -169,13 +161,22 @@ impl Routes {
     /// heartbeat the server sends, ends it as `error`. Rejects before
     /// `Data.connect` and for an invalid path. The web supports file downloads
     /// here; live event feeds have their own browser reader.
-    pub fn open_stream(path: String, headers: Vec<RouteHeader>, expected_base: Option<String>) -> Result<u32, String> {
+    pub fn open_stream(path: String, headers: Vec<RouteHeader>, expected_base: Option<String>, connection: Option<f64>) -> Result<u32, String> {
         let path = route_path(&path)?.to_owned();
+        same_connection(connection)?;
         let server = crate::sync::hub().ok_or("not connected")?;
         if expected_base.as_deref().is_some_and(|base| base != server.base) {
             return Err("The native connection changed before the stream was opened".into());
         }
         open_route_stream(server, path, forwarded_headers(headers))
+    }
+
+    /// Streams whether this machine's own server has work (`/api/desktop/work`), also while the
+    /// windows show another server: this machine stays awake for its own work.
+    pub fn open_work_stream() -> Result<u32, String> {
+        let own = crate::server_service::ready_origin().and_then(|origin| crate::sync::own_server(&origin).ok());
+        let server = own.or_else(|| on_own_server().then(crate::sync::hub).flatten()).ok_or("not connected")?;
+        open_route_stream(server, "/api/desktop/work".into(), Vec::new())
     }
 
     /// The stream's next steps, in order, waiting for at least one: `open`
@@ -189,6 +190,19 @@ impl Routes {
     pub fn close_stream(id: u32) {
         close_route_stream(id);
     }
+}
+
+/// The base a socket opens on, while the connection it was asked for is still the one and its way open.
+fn socket_base(connection: Option<f64>) -> Result<String, String> {
+    same_connection(connection)?;
+    let server = crate::sync::hub().ok_or("not connected")?;
+    if server.is_open() { Ok(server.base) } else { Err("The connection to the server is closed".into()) }
+}
+
+/// What `work` gave, unless the app left the server it is for while it was under way.
+async fn still_there<T>(connection: Option<f64>, work: impl std::future::Future<Output = T>) -> Result<T, String> {
+    let done = work.await;
+    same_connection(connection).map(|()| done)
 }
 
 fn dictation_socket_path<'a>(base: &str, origin: &str, url: &'a str) -> Result<&'a str, String> {
@@ -327,6 +341,27 @@ fn answer_of(answer: ForwardedAnswer) -> RouteAnswer {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn a_socket_that_opened_after_the_app_left_its_server_is_not_handed_out() {
+        use std::{future::Future, pin::pin, task::{Context, Poll, Waker}};
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = nsh_core::prelude::Registry::new();
+        registry.setup(|| {
+            use crate::sync::switch::{ServerConnection, show};
+            show(ServerConnection { number: 1.0, ..Default::default() });
+            let answer = |leaves: bool| {
+                let opening = async move { if leaves { show(ServerConnection { number: 2.0, ..Default::default() }) } };
+                match pin!(super::still_there(Some(1.0), opening)).as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                    Poll::Ready(answer) => answer,
+                    Poll::Pending => panic!("it waits"),
+                }
+            };
+            assert_eq!(answer(false), Ok(()));
+            assert_eq!(answer(true), Err(crate::sync::switch::MOVED.into()));
+        });
+        core.set_components(registry);
+    }
+
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;

@@ -14,6 +14,7 @@ export const INSTALL_LINK_TYPES: ReadonlySet<string> = new Set(["extensions", "t
 
 const LOCAL_HOST_ID = "local";
 const HOST_RUNTIME_KEY_PREFIX = "host:";
+const SERVER_PLACE = /~\d+$/;
 
 export type DeepLink = {
   type: string;
@@ -65,7 +66,8 @@ export function runtimeKeyForDeepLinkHost(hostId: string | null): string {
 
 export function linkRuntimeKey(runtimeKey: string): string {
   const key = runtimeKey.trim();
-  if (!key || key === LOCAL_HOST_ID || key.startsWith(HOST_RUNTIME_KEY_PREFIX)) return key;
+  if (key.startsWith(HOST_RUNTIME_KEY_PREFIX)) return key.replace(SERVER_PLACE, "");
+  if (!key || key === LOCAL_HOST_ID) return key;
   let hash = 0x811c9dc5;
   for (let index = 0; index < key.length; index += 1) {
     hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193) >>> 0;
@@ -73,10 +75,14 @@ export function linkRuntimeKey(runtimeKey: string): string {
   return `${HOST_RUNTIME_KEY_PREFIX}server-${hash.toString(16).padStart(8, "0")}`;
 }
 
+export function leadsTo(runtimeKey: string, names: readonly string[]): boolean {
+  return names.map(linkRuntimeKey).includes(linkRuntimeKey(runtimeKey));
+}
+
 export function deepLinkHostForRuntimeKey(runtimeKey: string | null | undefined): string {
   const key = runtimeKey?.trim() ?? "";
   if (key === LOCAL_HOST_ID) return LOCAL_HOST_ID;
-  return key.startsWith(HOST_RUNTIME_KEY_PREFIX) ? key.slice(HOST_RUNTIME_KEY_PREFIX.length) : "";
+  return key.startsWith(HOST_RUNTIME_KEY_PREFIX) ? key.slice(HOST_RUNTIME_KEY_PREFIX.length).replace(SERVER_PLACE, "") : "";
 }
 
 export function sessionDeepLinkTarget(link: DeepLink): SessionLinkTarget {

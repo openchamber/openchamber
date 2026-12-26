@@ -10,6 +10,7 @@ import { AccountSignIn, type AccountSignInProps } from "./account-sign-in";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { DesktopHostSwitcherInline } from "./desktop-host-switcher-inline";
+import type { HostSwitcherComponent } from "./host-switcher-props";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { icons } from "./icons";
@@ -27,6 +28,7 @@ export type GatePasskeyStatus = { enabled: boolean; hasPasskeys: boolean };
 export type SessionAuthHost = {
   skipAuth?: boolean;
   showHostSwitcher?: boolean;
+  HostSwitcher?: HostSwitcherComponent;
   localWindowTrusted?: () => boolean;
   checkStatus: (signal: AbortSignal) => Promise<GateStatus>;
   submitPassword: (password: string, trustDevice: boolean, signal: AbortSignal) => Promise<GateStatus>;
@@ -63,16 +65,16 @@ export function AuthShell(props: ShellProps) {
   );
 }
 
-function HostSwitcher() {
+function HostSwitcher(props: { list?: HostSwitcherComponent; testID?: string }) {
   return (
     <View class="w-full max-w-xs">
-      <DesktopHostSwitcherInline />
+      <DesktopHostSwitcherInline HostSwitcher={props.list} testID={part(props.testID, "servers")} />
       <Text class={`${MICRO} mt-1 text-center text-muted-foreground`}>{t("sessionAuth.locked.hostSwitcherHint")}</Text>
     </View>
   );
 }
 
-function ErrorScreen(props: { rateLimited: boolean; retryAfter?: number; showHostSwitcher: boolean; onRetry: () => void; testID?: string }) {
+function ErrorScreen(props: { rateLimited: boolean; retryAfter?: number; showHostSwitcher: boolean; hosts?: HostSwitcherComponent; onRetry: () => void; testID?: string }) {
   const minutes = () => props.retryAfter ? Math.ceil(props.retryAfter / 60) : 1;
   return (
     <AuthShell testID={props.testID}>
@@ -88,7 +90,7 @@ function ErrorScreen(props: { rateLimited: boolean; retryAfter?: number; showHos
           </Text>
         </View>
         <Button testID={part(props.testID, "retry")} class="w-full max-w-xs" label={t("sessionAuth.error.retry")} onPress={props.onRetry} />
-        {!props.rateLimited && props.showHostSwitcher ? <HostSwitcher /> : null}
+        {!props.rateLimited && props.showHostSwitcher ? <HostSwitcher list={props.hosts} testID={props.testID} /> : null}
       </View>
     </AuthShell>
   );
@@ -388,7 +390,7 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
           </View>
         ) : null}
         <HostAccountSignIn reported={account()} tunnel={tunnel()} />
-        {props.auth?.showHostSwitcher ? <HostSwitcher /> : null}
+        {props.auth?.showHostSwitcher ? <HostSwitcher list={props.auth.HostSwitcher} testID={props.testID} /> : null}
       </View>
     </AuthShell>
   );
@@ -413,7 +415,7 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
     const current = screen();
     if (current === "locked") return locked();
     if (current === "error" || current === "rate-limited") {
-      return <ErrorScreen testID={props.testID} rateLimited={current === "rate-limited"} retryAfter={retryAfter()} showHostSwitcher={props.auth?.showHostSwitcher === true} onRetry={() => { resetRetry(); void check(); }} />;
+      return <ErrorScreen testID={props.testID} rateLimited={current === "rate-limited"} retryAfter={retryAfter()} showHostSwitcher={props.auth?.showHostSwitcher === true} hosts={props.auth?.HostSwitcher} onRetry={() => { resetRetry(); void check(); }} />;
     }
     if (current === "pending") return <View testID={props.testID} class="w-full flex-1 bg-background" />;
     return (

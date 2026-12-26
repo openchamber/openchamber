@@ -4,7 +4,7 @@ import type { App, OpenOptions } from "nsh/test";
 
 import { DESKTOP_LOG, type DesktopLogEntry } from "../../harness/desktop/DesktopHarness";
 import type { DesktopArgs } from "../../src/desktop";
-import { linkRuntimeKey, linksFromLaunchArgs, parseDeepLink, sessionDeepLinkTarget, sessionLinkForNotification, setDeepLinkScheme } from "../../src/desktop/links";
+import { leadsTo, linkRuntimeKey, linksFromLaunchArgs, parseDeepLink, sessionDeepLinkTarget, sessionLinkForNotification, setDeepLinkScheme } from "../../src/desktop/links";
 import { applicationMenu } from "../../src/desktop/menu";
 import { trayMenu, trayTooltip, type TrayAction } from "../../src/desktop/tray";
 
@@ -148,8 +148,13 @@ describe("desktop bridge: deep links", () => {
     expect(linkRuntimeKey("http://10.0.0.6:3000")).not.toBe(key);
     expect(linkRuntimeKey("local")).toBe("local");
     expect(linkRuntimeKey("host:mac")).toBe("host:mac");
+    const replaced = parseDeepLink(sessionLinkForNotification({ sessionId: "ses_a", runtimeKey: "host:mac~1" }));
+    expect(replaced && sessionDeepLinkTarget(replaced).runtimeKey).toBe(linkRuntimeKey("host:mac~1"));
     const link = parseDeepLink(sessionLinkForNotification({ sessionId: "ses_a", runtimeKey: key }));
     expect(link && sessionDeepLinkTarget(link).runtimeKey).toBe(key);
+    const here = ["http://10.0.0.5:3000", "host:mac~1"];
+    expect([key, "http://10.0.0.5:3000", "host:mac~1", "host:mac", "host:mac~2"].map((made) => leadsTo(made, here))).toEqual([true, true, true, true, true]);
+    expect(["host:other", "local", linkRuntimeKey("http://10.0.0.6:3000")].map((made) => leadsTo(made, here))).toEqual([false, false, false]);
   });
 
   test("an install link keeps only an https address", async () => {

@@ -5,6 +5,8 @@ import { z } from "zod";
 import { readContextPart } from "@/lib/messages/contextParts";
 import type { Message, Metadata, Part } from "@/lib/opencode/model";
 
+import { subscribeRuntimeInstanceEnded } from "../state/runtime-switch";
+
 export type PendingPrompt = {
   sessionId: string;
   message: MessageShell;
@@ -164,6 +166,16 @@ export function admitPendingPrompt(messageId: string): void {
     refreshWorking();
   }, ECHO_GRACE_MS);
 }
+
+subscribeRuntimeInstanceEnded(() => {
+  pending.set([]);
+  contexts.set([]);
+  inbox.set({ sessionId: "", items: [] });
+  texts.clear();
+  pictures.clear();
+  drawn.clear();
+  refreshWorking();
+});
 
 export function notePendingPromptDrawn(messageId: string): void {
   drawn.add(messageId);

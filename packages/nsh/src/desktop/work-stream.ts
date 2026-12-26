@@ -1,4 +1,4 @@
-import { streamedRoute } from "../host/route-stream";
+import { ownServerWork } from "../host/route-stream";
 import type { WatchWork } from "./keep-awake";
 
 const FIRST_RETRY_MS = 1_000;
@@ -7,7 +7,7 @@ const SILENCE_MS = 15_000;
 const HEARTBEAT = 3;
 
 async function readWork(signal: AbortSignal, onByte: () => void, report: (working: boolean | null) => void): Promise<void> {
-  const response = await streamedRoute("/api/desktop/work", [], null, signal);
+  const response = await ownServerWork(signal);
   if (!response.ok || response.headers.get("content-type") !== "application/octet-stream" || !response.body) return;
   const reader = response.body.getReader();
   for (let step = await reader.read(); !step.done; step = await reader.read()) {

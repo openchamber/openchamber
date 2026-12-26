@@ -24,10 +24,16 @@ fn default_wasm_fetch_policy_refuses_attachment_routes() {
 }
 
 fn request(stream: &TcpStream) -> (String, String, Vec<u8>) {
+    let (line, auth, _, body) = request_with_door(stream);
+    (line, auth, body)
+}
+
+fn request_with_door(stream: &TcpStream) -> (String, String, String, Vec<u8>) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let mut auth = String::new();
+    let mut door = String::new();
     let mut length = 0;
     loop {
         let mut header = String::new();
@@ -39,13 +45,16 @@ fn request(stream: &TcpStream) -> (String, String, Vec<u8>) {
         if key.eq_ignore_ascii_case("authorization") {
             auth = value.trim().into();
         }
+        if key.eq_ignore_ascii_case("x-door") {
+            door = value.trim().into();
+        }
         if key.eq_ignore_ascii_case("content-length") {
             length = value.trim().parse().unwrap();
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    (line, auth, body)
+    (line, auth, door, body)
 }
 
 fn reply(mut stream: TcpStream, json: &str) {
@@ -60,18 +69,20 @@ fn reply(mut stream: TcpStream, json: &str) {
 #[test]
 fn binary_attachment_uses_the_session_nodes_tmp_and_authenticated_bytes() {
     let hub = TcpListener::bind("127.0.0.1:0").unwrap();
-    let server = Server::anonymous(&format!("http://{}", hub.local_addr().unwrap())).with_password("fixture");
+    let server = Server::anonymous(&format!("http://{}", hub.local_addr().unwrap())).with_password("fixture")
+        .with_request_headers(vec![("X-Door".into(), "open".into())]);
     let expected = server.auth_header().unwrap().to_owned();
     let worker = std::thread::spawn(move || {
         let (info, _) = hub.accept().unwrap();
-        let (get, auth, _) = request(&info);
+        let (get, auth, info_door, _) = request_with_door(&info);
         let tmp = if get.contains(SCOPE) { "/node/tmp" } else { "/hub/tmp" };
         reply(info, &format!(r#"{{"paths":{{"tmp":"{tmp}"}}}}"#));
         let (write, _) = hub.accept().unwrap();
-        let (post, write_auth, body) = request(&write);
+        let (post, write_auth, write_door, body) = request_with_door(&write);
         reply(write, r#"{"data":{"path":"/node/tmp/receipt.zip"}}"#);
         assert_eq!(auth, expected);
         assert_eq!(write_auth, expected);
+        assert_eq!([info_door, write_door], ["open", "open"]);
         assert!(
             get.starts_with(&format!("GET /api/info?{SCOPE} ")),
             "unscoped temp lookup: {get}"

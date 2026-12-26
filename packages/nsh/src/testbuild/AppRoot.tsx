@@ -33,7 +33,7 @@ import { sessions as listed, status, transcript as live } from "../sources/deskt
 import { readableServer } from "../state/connection-bridge";
 import { followFilesystemHome } from "../sources/filesystem-home";
 import { desktopBridge } from "../desktop";
-import { linkRuntimeKey } from "../desktop/links";
+import { leadsTo } from "../desktop/links";
 import { locale } from "../lib/i18n";
 import { bridgePackagesUi } from "../state/app-bridges";
 import { useAccountStoreConnection } from "@/hooks/useAccountStoreConnection";
@@ -272,8 +272,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   effect(() => registerMenuActions({ switchProject: (path) => Data.switchProject(path) }));
 
   const openShellSession = (target: ShellSession) => {
-    const connected = [linkRuntimeKey(status().server), linkRuntimeKey(getRuntimeKey())];
-    if (target.runtimeKey && !connected.includes(target.runtimeKey)) {
+    if (target.runtimeKey && !leadsTo(target.runtimeKey, [status().server, getRuntimeKey()])) {
       console.warn(`[test build] session link for another server (${target.runtimeKey}) ignored`);
       return;
     }

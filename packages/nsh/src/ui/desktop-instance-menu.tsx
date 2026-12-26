@@ -1,11 +1,13 @@
-import { cleanup, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 
 import type { UpdateInfo } from "@/lib/desktop";
 import { subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
+import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
 import { DesktopHostSwitcherDialog } from "./desktop-host-switcher";
+import type { HostSwitcherComponent } from "./host-switcher-props";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { TooltipContent, TooltipView } from "./tooltip";
@@ -16,9 +18,9 @@ export type DesktopInstance = { label: string; isLocal: boolean };
 export type DesktopInstanceMenuProps = {
   class?: string;
   isDesktopShell?: boolean;
+  HostSwitcher?: HostSwitcherComponent;
   resolveCurrentInstance?: () => Promise<DesktopInstance>;
   checkRemoteUpdate?: () => Promise<UpdateInfo>;
-  toggleShortcutKey?: string;
   toggleShortcutLabel?: string;
   updateMessage?: UpdateMessage;
   testID?: string;
@@ -111,24 +113,21 @@ function DesktopInstanceMenuContent(props: DesktopInstanceMenuProps) {
     void checkRemoteUpdate();
   };
 
+  const Switcher = untracked(() => props.HostSwitcher) ?? DesktopHostSwitcherDialog;
   const setOpen = (next: boolean) => {
     open.set(next);
     if (next) void refreshCurrentInstance();
   };
 
-  effect(() => {
-    const key = props.toggleShortcutKey;
-    if (!key) return;
-    return keymap.bind(key, () => {
-      if (open()) {
-        open.set(false);
-        return;
-      }
-      const ui = useUIStore.getState();
-      if (!ui.isSidebarOpen) ui.setSidebarOpen(true);
-      setOpen(true);
-    }, { when: "always" });
-  });
+  cleanup(shortcutRegistry.register("toggle_services_menu", () => {
+    if (untracked(open)) {
+      open.set(false);
+      return;
+    }
+    const ui = useUIStore.getState();
+    if (!ui.isSidebarOpen) ui.setSidebarOpen(true);
+    setOpen(true);
+  }));
 
   const status = () => {
     const info = updateInfo();
@@ -185,7 +184,7 @@ function DesktopInstanceMenuContent(props: DesktopInstanceMenuProps) {
             </View>
           </View>
         ) : null}
-        <DesktopHostSwitcherDialog embedded open={open()} onOpenChange={() => undefined} onHostSwitched={() => open.set(false)} />
+        <Switcher testID={sub(props.testID, "hosts")} embedded open={open()} onOpenChange={(next) => open.set(next)} onHostSwitched={() => open.set(false)} />
       </DropdownMenu>
       {props.updateMessage ? (
         <UpdateDialog

@@ -16,7 +16,7 @@ import { NewPinListDialog } from "./new-pin-list-dialog";
 import { NewWorktreeDialog } from "./new-worktree-dialog";
 import { ProjectEditDialog } from "./project-edit-dialog";
 import { SessionProjectCollection } from "./session-project-collection";
-import { SidebarFooter } from "./sidebar-footer";
+import { SidebarFooter, type SidebarFooterProps } from "./sidebar-footer";
 import { SidebarHeader } from "./sidebar-header";
 import { SidebarSearchEmptyState } from "./sidebar-search-empty-state";
 import { toast } from "./toast";
@@ -60,6 +60,7 @@ type SidebarActions = Pick<CollectionActions, "setActiveProjectIdOnly" | "setSes
 };
 
 export type SessionSidebarProps = {
+  desktopInstanceMenuProps?: SidebarFooterProps["desktopInstanceMenuProps"];
   isVisible?: boolean;
   mobileVariant?: boolean;
   onSessionSelected?: (sessionId: string) => void;
@@ -345,7 +346,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
         expandAll={expandAll}
       />
       {collection()}
-      <SidebarFooter testID={part("footer")} onOpenSettings={openSettings} onOpenUpdate={() => void openUpdate()} showRuntimeButtons={!isVSCode()} showUpdateButton={showUpdate()} />
+      <SidebarFooter testID={part("footer")} onOpenSettings={openSettings} onOpenUpdate={() => void openUpdate()} showRuntimeButtons={!isVSCode()} showUpdateButton={showUpdate()} desktopInstanceMenuProps={props.desktopInstanceMenuProps} />
       {() => {
         const update = hasUpdate() ? untracked(() => props.update) : undefined;
         if (!update) return null;

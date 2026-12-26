@@ -1,7 +1,7 @@
 import { appInfo, effect, openUrl, untracked, wakeCount } from "nsh";
 import { Menu, windows } from "nsh/desktop";
 import type { WindowRef } from "nsh/desktop";
-import { DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh, SystemIdle } from "openchamber-native";
+import { DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh, ServerSwitch, SystemIdle } from "openchamber-native";
 import { z } from "zod";
 import type { WebAPIsOptions } from "@web/api";
 
@@ -12,6 +12,7 @@ import { relayTunnelBridge, tunnelCommands, type RelayMessage, type RelayTunnelE
 import { externalUrl } from "./external-url";
 import { QUAKE_UNASSIGNED, quakeHeight } from "./hotkeys";
 import { keepAwakeArgs } from "./keep-awake";
+import { deepLinkHostForRuntimeKey } from "./links";
 import { menuShortcutsSchema } from "./menu";
 import { traySnapshotSchema } from "./tray";
 import { windowRequest } from "./window-request";
@@ -308,10 +309,6 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
     ["desktop_collect_local_diagnostics", command(none, () => ({ events: [], coverage: [{ source: "desktop shell", status: "unavailable" }] }))],
     ["desktop_get_lan_address", command(none, () => DesktopNative.lanAddress())],
     ["desktop_hosts_get", command(none, () => parseJson(DesktopHosts.get()))],
-    ["desktop_hosts_set", command(z.object({ input: jsonValue.optional(), config: jsonValue.optional() }), ({ input, config }) => {
-      DesktopHosts.set(JSON.stringify(input ?? config ?? {}));
-      return null;
-    })],
     ["desktop_local_client_token_get", command(none, () => DesktopHosts.localClientToken())],
     ["desktop_install_id_get", command(none, () => DesktopHosts.installId(crypto.randomUUID()))],
     ["desktop_host_probe", command(z.object({ url: text, clientToken: text, requestHeaders: headersArg, expectedServerId: text }), async (args) => {
@@ -323,7 +320,7 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
       parseJson(await DesktopHosts.passwordLogin(args.url, args.password, args.trustDevice, JSON.stringify(args.requestHeaders), DesktopHosts.installId(crypto.randomUUID())))
     ))],
     ["desktop_host_update_server", command(z.object({ hostId: text }), async ({ hostId }) => parseJson(await DesktopHosts.updateServer(hostId)))],
-    ["desktop_switch_to_local", command(none, () => false)],
+    ["desktop_switch_to_local", command(none, async () => ["switched", "superseded"].includes((await ServerSwitch.switchTo("local")).status))],
     ["desktop_ssh_instances_get", command(none, () => parseJson(DesktopSsh.instances()))],
     ["desktop_ssh_instances_set", command(z.object({ config: jsonValue.optional(), input: jsonValue.optional() }), ({ config, input }) => {
       DesktopSsh.setInstances(JSON.stringify(config ?? input ?? { instances: [] }));
@@ -400,13 +397,13 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
     }));
     handlers.set("desktop_open_host_session", command(z.object({ runtimeKey: text, sessionId: text, messageId: text }), ({ runtimeKey, sessionId, messageId }) => {
       if (!runtimeKey || !sessionId) throw new Error("runtimeKey and sessionId are required");
-      const hostId = runtimeKey === "local" ? "local" : runtimeKey.startsWith("host:") ? runtimeKey.slice(5) : "";
+      const hostId = deepLinkHostForRuntimeKey(runtimeKey);
       if (!hostId || (hostId !== "local" && DesktopHosts.remoteMachinesBlocked())) return { opened: false };
       openHostWindow({ hostId, sessionId, messageId: messageId || undefined });
       return { opened: true };
     }));
     const hostOf = (runtimeKey: string) => {
-      const hostId = runtimeKey === "local" ? "local" : runtimeKey.startsWith("host:") ? runtimeKey.slice(5) : "";
+      const hostId = deepLinkHostForRuntimeKey(runtimeKey);
       return hostId && (hostId === "local" || !DesktopHosts.remoteMachinesBlocked()) ? hostId : null;
     };
     handlers.set("desktop_open_host_workflow_run", command(z.object({ runtimeKey: text, runId: text, directory: text }), ({ runtimeKey, runId, directory }) => {

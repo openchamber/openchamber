@@ -354,6 +354,43 @@ fn upsert<T: PartialEq>(entries: &mut Vec<T>, same_key: impl Fn(&T) -> bool, nex
     }
 }
 
+/// Empties what was read from the server the app leaves. Read numbers and revisions keep growing,
+/// so nothing that began before can pass for current.
+pub(super) fn forget_server() {
+    READS.with_borrow_mut(|reads| *reads = Reads { next: reads.next, ..Reads::default() });
+    SESSION_EVENTS.with_borrow_mut(|log| *log = Log::default());
+    FIRST_ROOT_PAGE.with_borrow_mut(|preview| *preview = None);
+    publish(Projects::default());
+    publish(WorkspaceSettings::default());
+    publish(SessionsByDirectory::default());
+    publish(ArchivedSessions::default());
+    publish(GitByDirectory::default());
+    publish(OpencodeProjects::default());
+    publish(CachedChildLinks::default());
+    let revision = global::<SessionMetadataChanges>().with_untracked(|changes| changes.revision);
+    publish(SessionMetadataChanges { items: Vec::new(), revision });
+    invalidate_terminals();
+    invalidate_themes();
+}
+
+#[cfg(test)]
+pub(super) fn fill_for_test() {
+    begin(Resource::Git, "/first");
+    publish(Projects { loaded: true, items: Vec::new() });
+    publish(SessionsByDirectory { entries: vec![DirectorySessions { directory: "/first".into(), items: Vec::new(), cursor: None }] });
+    publish(ArchivedSessions { entries: vec![DirectorySessions { directory: "/first".into(), items: Vec::new(), cursor: None }] });
+    publish(OpencodeProjects { loaded: true, items: Vec::new() });
+}
+
+#[cfg(test)]
+pub(super) fn is_empty_for_test() -> bool {
+    READS.with_borrow(|reads| reads.pending.is_empty())
+        && global::<Projects>().with_untracked(|value| *value == Projects::default())
+        && global::<SessionsByDirectory>().with_untracked(|value| value.entries.is_empty())
+        && global::<ArchivedSessions>().with_untracked(|value| value.entries.is_empty())
+        && global::<OpencodeProjects>().with_untracked(|value| *value == OpencodeProjects::default())
+}
+
 /// Project and directory snapshots read by the screens on demand.
 #[module]
 pub struct Workspace;
@@ -488,6 +525,7 @@ impl Workspace {
 
     /// Refreshes screen settings and the project catalogue from the same snapshot.
     pub async fn load_settings() -> Result<(), String> {
+        super::connection::bound(async move {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let id = begin(Resource::Settings, "");
         let answer: Result<SettingsDocument, String> = hub_get(&server, "/api/config/settings").await
@@ -500,10 +538,12 @@ impl Workspace {
             });
         }
         Ok(())
+        }).await?
     }
 
     /// Loads active sessions for directory bootstrap without waiting on sidebar enrichment.
     pub async fn load_sessions(directory: String) -> Result<(), String> {
+        super::connection::bound(async move {
         let mut joined = false;
         while let Some(active) = READS.with_borrow_mut(|reads| {
             if !reads.pending.contains_key(&(Resource::Sessions, directory.clone())) {
@@ -520,22 +560,23 @@ impl Workspace {
         }
         let failed = load_sidebar_session_pages(vec![directory], false).await?;
         failed.into_iter().next().map_or(Ok(()), |directory| Err(format!("Could not load sessions for {directory}")))
+        }).await?
     }
 
     /// Loads the sidebar's ordered active scopes before starting background reads.
     pub async fn load_sidebar_sessions(directories: Vec<String>) -> Result<Vec<String>, String> {
-        load_sidebar_session_pages(directories, true).await
+        super::connection::bound(load_sidebar_session_pages(directories, true)).await?
     }
 
     /// Makes the selected project's first active rows visible while topology loads.
     pub async fn load_sidebar_preview(directory: String) -> Result<(), String> {
-        read_sidebar_preview(directory).await
+        super::connection::bound(read_sidebar_preview(directory)).await?
     }
 
     /// Refreshes both sidebar lists, reporting an error if either read failed.
     /// For a machine, supply the hub's `/nodes/<id>/...` directory key.
     pub async fn refresh_sessions(directory: String) -> Result<(), String> {
-        let failed = load_sidebar_session_pages(vec![directory], true).await?;
+        let failed = super::connection::bound(load_sidebar_session_pages(vec![directory], true)).await??;
         failed.into_iter().next().map_or(Ok(()), |directory| Err(format!("Could not refresh sessions for {directory}")))
     }
 
@@ -547,6 +588,7 @@ impl Workspace {
     /// Reads the child sessions of each parent and adds them to
     /// `sessions()` under their own directory, beside the roots.
     pub async fn load_children(parent_ids: Vec<String>) -> Result<(), String> {
+        super::connection::bound(async move {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let started = read_mark();
         let mut children = Vec::new();
@@ -604,6 +646,7 @@ impl Workspace {
         }
         publish(state);
         Ok(())
+        }).await?
     }
 
     /// OpenCode's own projects (id and worktree), once `load_opencode_projects` read them.
@@ -613,15 +656,18 @@ impl Workspace {
 
     /// Reads OpenCode's project list through the hub.
     pub async fn load_opencode_projects() -> Result<(), String> {
+        super::connection::bound(async move {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let response = hub_get(&server, "/api/project").await?;
         let items = opencode_projects_of(&response).ok_or("project list has no data array")?;
         publish(OpencodeProjects { loaded: true, items });
         Ok(())
+        }).await?
     }
 
     /// Reads Git status and worktrees for one directory through the hub.
     pub async fn load_git(directory: String) -> Result<(), String> {
+        super::connection::bound(async move {
         if directory.is_empty() {
             return Err("a project directory is required".into());
         }
@@ -638,6 +684,7 @@ impl Workspace {
             publish(state);
         }
         Ok(())
+        }).await?
     }
 }
 
@@ -802,7 +849,7 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
         })).flatten();
         let (send, receive) = oneshot::channel();
         let directory = key.1.clone();
-        spawn(async move {
+        super::connection::spawn(async move {
             if let Some(result) = read_pending_root_pages(&server, &(Resource::Sessions, directory), id, index.as_deref(), preview).await {
                 let _ = send.send(result);
             }
@@ -1046,7 +1093,7 @@ pub(super) fn session_directory_changed(directory: String) {
     let loaded = global::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory))
         || global::<ArchivedSessions>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory));
     if loaded {
-        spawn(async move { let _ = Workspace::refresh_sessions(directory).await; });
+        super::connection::spawn(async move { let _ = Workspace::refresh_sessions(directory).await; });
     }
 }
 

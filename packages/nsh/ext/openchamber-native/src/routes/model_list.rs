@@ -109,13 +109,20 @@ impl ModelList {
 }
 
 struct Read {
-    base: String,
+    /// The connection it was read on: an address may lead to another server later.
+    connection: u64,
     at: Instant,
     models: Arc<Packed>,
 }
 
 /// The list as it was last read.
 static LAST: Mutex<Option<Read>> = Mutex::new(None);
+
+fn kept(connection: u64) -> Option<Arc<Packed>> {
+    LAST.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        .filter(|read| read.connection == connection && read.at.elapsed() < FRESH)
+        .map(|read| read.models.clone())
+}
 
 /// The list of models, read from the server once for all windows.
 #[module]
@@ -130,19 +137,19 @@ impl SharedModels {
         if expected_base.is_some_and(|base| base != server.base) {
             return Err("The native connection changed before the request was sent".into());
         }
-        let known = LAST.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
-            .filter(|read| read.base == server.base && read.at.elapsed() < FRESH)
-            .map(|read| read.models.clone());
-        if let Some(models) = known {
+        let connection = crate::sync::switch::connection_number();
+        if let Some(models) = kept(connection) {
             return Ok(ModelList(models));
         }
-        let base = server.base.clone();
         let answer = super::send_route(server, "GET", "/api/openchamber/models-metadata".to_owned(), Vec::new(), None).await?;
         if answer.status != 200 {
             return Err(format!("the server answered {}", answer.status));
         }
         let models = Arc::new(crate::sync::off_thread(move || read(&answer.body)).await?.ok_or("not a list of models")?);
-        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(Read { base, at: Instant::now(), models: models.clone() });
+        if connection != crate::sync::switch::connection_number() {
+            return Err(crate::sync::switch::MOVED.into());
+        }
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(Read { connection, at: Instant::now(), models: models.clone() });
         Ok(ModelList(models))
     }
 }
@@ -153,6 +160,14 @@ mod tests {
 
     fn models(list: &Value) -> Option<Packed> {
         read(list.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_list_is_kept_for_the_connection_it_was_read_on() {
+        let models = Arc::new(models(&serde_json::json!({ "p": { "models": { "a": {} } } })).unwrap());
+        *LAST.lock().unwrap() = Some(Read { connection: 4, at: Instant::now(), models });
+        assert!(kept(4).is_some() && kept(5).is_none());
+        *LAST.lock().unwrap() = None;
     }
 
     #[test]

@@ -15,6 +15,8 @@
 
 mod attachments;
 mod choices;
+mod connection;
+pub(crate) mod switch;
 mod discover;
 mod history_cache;
 mod history_tail;
@@ -393,6 +395,7 @@ pub(crate) fn window_closed(window: u32) {
     crate::transcript::store::close_window(window);
     with_store(|store| store.close_window(window));
     history_cache::schedule_expiry();
+    switch::window_closed(window);
     app_window::close(window);
     app_window::left(window);
 }
@@ -488,7 +491,7 @@ impl Data {
     }
 
     pub async fn read_session_again(id: String) {
-        open_read::read_again(id).await;
+        let _ = connection::bound(open_read::read_again(id)).await;
     }
 
     /// The settled end of a session held in memory, for the next visit's first paint.
@@ -519,7 +522,7 @@ impl Data {
     /// Reads the end of a session likely to be opened next, so that opening it shows its history at once.
     /// Does nothing for one already held. Settles when the read is over, whatever became of it.
     pub async fn read_ahead(session: String) {
-        read_ahead::read(session).await;
+        let _ = connection::bound(read_ahead::read(session)).await;
     }
 
     /// The newest history page of `session` as the server sent it, if it was read a moment ago.
@@ -536,7 +539,7 @@ impl Data {
     /// Prepends one older page to the open session. Duplicate clicks and
     /// requests for a session that has already been left do nothing.
     pub async fn load_older(session: String) -> Result<(), String> {
-        load_older_history(session).await
+        connection::bound(load_older_history(session)).await?
     }
 
     /// Follows session `id` beside the open one: reads its latest messages
@@ -658,10 +661,15 @@ impl Data {
             return Err("choose a project for the new session".into());
         }
         let model = choices::model_ref(model, variant)?;
+        let number = connection::current();
+        let here = || if connection::is_current(number) { Ok(()) } else { Err(switch::MOVED.to_owned()) };
         let files = attachments::files(&server, &directory, attachments).await?;
+        here()?;
         let prompt = opencode_kit::prompt::Prompt { text, files, agent: agent.filter(|a| !a.is_empty()), model, ..Default::default() };
         let made = start_session(server, directory.clone(), metadata, prompt).await?;
         let id = made.id.to_string();
+        // The session is on the server left behind; its id means nothing on this one.
+        here()?;
         register(id.clone(), directory);
         open(id.clone());
         Ok(id)
@@ -739,12 +747,11 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
     }
     #[cfg(target_arch = "wasm32")]
     leaving::watch();
-    update_status(|status| *status = Status { state: "connecting".into(), server: server.clone(), project: project.clone(), error: String::new() });
     let client = if sidecar {
         match sidecar_client(&server) {
             Ok(client) => client,
             Err(error) => {
-                update_status(|status| status.error = error.into());
+                update_status(|status| *status = Status { state: "connecting".into(), server: server.clone(), project: project.clone(), error: error.into() });
                 return;
             }
         }
@@ -754,6 +761,18 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             None => Server::new(&server),
         }
     };
+    connect_client(client, project);
+}
+
+/// Connects this window's group to `client`'s server. A connection it had ends first, and nothing
+/// of that server stays.
+fn connect_client(client: Server, project: String) {
+    connection::begin();
+    if with_store(|_| ()).is_some() {
+        forget_server();
+    }
+    let server = client.base.clone();
+    update_status(|status| *status = Status { state: "connecting".into(), server: server.clone(), project: project.clone(), error: String::new() });
     #[cfg(target_arch = "wasm32")]
     let client = client.with_openchamber_websocket();
     let notify = Arc::new(Notify::new());
@@ -765,17 +784,62 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             notify.notify_one();
         })
     };
-    let (_requests, _writes, inbox) = opencode_kit::client::connect(client.clone(), wake);
-    STORE.with(|store| *store.borrow_mut() = Some(Store::new(client, project)));
+    let (_requests, _writes, inbox) = opencode_kit::client::connect(while_connected(client.clone()), wake);
+    let closed = with_store(|store| std::mem::take(&mut store.closed)).unwrap_or_default();
+    STORE.with(|store| *store.borrow_mut() = Some(Store { closed, ..Store::new(client, project) }));
     // Windows opened before there was a connection.
     for window in app_window::open() {
         app_window::run_for(window, || with_store(|_| ()));
     }
     list_sessions();
-    spawn(pump(inbox, notify));
+    receive(inbox, notify);
     if let Some(server) = with_store(|store| store.server.clone()) {
-        spawn(control_sync::follow(server));
+        connection::spawn(control_sync::follow(server));
     }
+}
+
+/// Applies what a server sends for as long as its connection is the one of now.
+fn receive(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
+    connection::spawn(pump(inbox, notify));
+}
+
+/// `client` for the threads that outlive a switch: it sends nothing once the app left its server.
+fn while_connected(client: Server) -> Server {
+    client.while_open(connection::lasting())
+}
+
+/// Empties everything read from the server the app leaves, in every window.
+fn forget_server() {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::dev_tunnel::close_all();
+        crate::routes::close_all_streams();
+    }
+    batch(|| {
+        each_window(|| {
+            if let Some(owner) = with_store(|store| std::mem::take(&mut store.chat).text_owner).flatten() {
+                nsh_core::element::after_render(move || owner.dispose());
+            }
+            crate::transcript::store::forget_window();
+            live::forget_retry_body();
+            sessions().set(Sessions::default());
+            window_global::<OpenTranscript>().set(OpenTranscript::default());
+            window_global::<TranscriptState>().set(TranscriptState::default());
+            window_global::<inbox::InboxPrompts>().set(inbox::InboxPrompts::default());
+            for slot in [permissions::Slot::Open, permissions::Slot::Side] {
+                permissions::asks(slot).set(permissions::PermissionAsks::default());
+            }
+            bump_side_forms();
+        });
+        workspace::forget_server();
+        machines::forget_server();
+        model::forget_messages();
+    });
+}
+
+/// The app's own server at `origin`, with the bearer bound to that origin.
+pub(crate) fn own_server(origin: &str) -> Result<Server, &'static str> {
+    sidecar_client(origin)
 }
 
 #[cfg(feature = "desktop-sidecar-bearer")]
@@ -938,7 +1002,7 @@ fn refresh_side_revert() {
         side.revert_revision += 1;
         Some((store.server.clone(), side.transcript.session.clone(), store.chat.side_revision, side.revert_revision))
     }).flatten() else { return };
-    spawn(async move {
+    connection::spawn(async move {
         let path = format!("/api/session/{}", encode(&session));
         let Ok(value) = hub_get(&server, &path).await else { return };
         let info = value.get("data").unwrap_or(&value);
@@ -965,7 +1029,7 @@ fn reread_side() {
         store.chat.side_requested += 1;
         Some((store.server.clone(), id, store.chat.side_revision, store.chat.side_requested, plan))
     }).flatten() else { return };
-    spawn(async move {
+    connection::spawn(async move {
         let result = history_tail::read_window(server, &id, &plan, || {
             with_store(|store| store.chat.side_revision == revision && store.chat.side_requested == ticket) == Some(true)
         }).await;
@@ -1251,7 +1315,7 @@ fn list_sessions() {
         return;
     };
     let started = workspace::read_mark();
-    spawn(async move {
+    connection::spawn(async move {
         let mut path = format!("/api/session?parentID=null&archived=false&order=desc&limit={SESSION_LIMIT}");
         if !project.is_empty() {
             path.push_str("&directory=");
@@ -2024,7 +2088,7 @@ fn refresh_open_revert(reconnected: bool) {
         store.chat.paging.revert_pending = true;
         Some((store.server.clone(), session, store.chat.revert_revision, store.chat.revert.clone()))
     }).flatten() else { return };
-    spawn(async move {
+    connection::spawn(async move {
         let path = format!("/api/session/{}", encode(&session));
         let expected_session = session.clone();
         let fetched = async {
@@ -2623,6 +2687,174 @@ mod tests {
         // What a closed window still awaits finds nothing open, and leaves nothing behind.
         second(&|| assert_eq!(with_store(|store| store.chat.transcript.is_none()), Some(true)));
         assert_eq!(with_store(|store| (store.windows(), store.holds_history("second"))), Some((vec![0], true)));
+        STORE.with(|store| *store.borrow_mut() = None);
+    }
+
+    /// The thread that reads the old server's stream may still hand over what it had read.
+    #[test]
+    fn what_the_old_server_still_sends_changes_nothing_after_a_switch() {
+        use super::{Incoming, Status, connection, status, update_status};
+        thread_local! {
+            static SEEN: std::cell::RefCell<Vec<(String, String, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn server(state: &str) {
+            connection::begin();
+            STORE.with(|store| *store.borrow_mut() = Some(store_with_open("open")));
+            update_status(|now| *now = Status { state: state.into(), ..Status::default() });
+        }
+        async fn after_an_event(old: &std::sync::mpsc::Sender<Incoming>, notify: &super::Notify) {
+            // After a switch nobody may be left to take them.
+            let _ = old.send(Incoming::Event { ty: "session.step.started".into(), data: json!({"sessionID": "open", "assistantMessageID": "of the old one"}) });
+            let _ = old.send(Incoming::Failed("of the old one".into()));
+            notify.notify_one();
+            for _ in 0..8 {
+                let mut waited = false;
+                std::future::poll_fn(|cx| {
+                    if std::mem::replace(&mut waited, true) { return std::task::Poll::Ready(()); }
+                    cx.waker().wake_by_ref();
+                    std::task::Poll::Pending
+                }).await;
+            }
+            let messages = with_store(|store| store.chat.transcript.as_ref().map_or(0, |transcript| transcript.messages.len())).unwrap();
+            let now = status().get_untracked();
+            SEEN.with_borrow_mut(|seen| seen.push((now.state, now.error, messages)));
+        }
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = Registry::new();
+        registry.setup(|| {
+            nsh_core::prelude::spawn(async {
+                server("first");
+                let (old, inbox) = std::sync::mpsc::channel();
+                let notify = std::sync::Arc::new(super::Notify::new());
+                super::receive(inbox, notify.clone());
+                after_an_event(&old, &notify).await;
+                server("second");
+                after_an_event(&old, &notify).await;
+            });
+        });
+        core.set_components(registry);
+        core.run_component_tasks();
+        assert_eq!(SEEN.take(), [("first".into(), "of the old one".into(), 1), ("second".into(), String::new(), 0)]);
+        STORE.with(|store| *store.borrow_mut() = None);
+    }
+
+    #[test]
+    fn leaving_a_server_empties_every_window() {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = Registry::new();
+        registry.setup(check_server_switch);
+        core.set_components(registry);
+    }
+
+    fn check_server_switch() {
+        use crate::app_window::run_for;
+        use super::{connection, permissions, workspace};
+        STORE.with(|store| *store.borrow_mut() = None);
+        let first = || Server::anonymous("http://127.0.0.1:9").with_authorization("Bearer first");
+        super::connect_client(first(), "/first".into());
+        let old = connection::current();
+        for (window, session) in [(0, "one"), (4, "two")] {
+            run_for(window, || {
+                super::open(session.into());
+                with_store(|store| store.merge_tail(user_page("secret")));
+                Drain { changed_from: Some(0), ..Drain::default() }.publish();
+                super::sessions().set(super::Sessions { items: vec![Default::default()], loaded: true });
+                assert_eq!(window_global::<OpenTranscript>().get_untracked().session, session);
+            });
+        }
+        workspace::fill_for_test();
+        assert!(!workspace::is_empty_for_test());
+        let note = json!({ "data": [{ "id": "msg_note", "type": "synthetic", "text": "secret", "time": { "created": 1 } }] });
+        opencode_kit::model::parse_wire_page(note.to_string().as_bytes()).unwrap();
+        assert!(super::model::synthetic_record("msg_note").is_some());
+
+        // The same address: only the number tells the connections apart.
+        super::connect_client(Server::anonymous("http://127.0.0.1:9"), String::new());
+        assert!(!connection::is_current(old));
+        assert!(workspace::is_empty_for_test());
+        assert!(super::model::synthetic_record("msg_note").is_none());
+        assert_eq!(with_store(|store| store.server.auth_header().map(str::to_owned)), Some(None));
+        for window in [0, 4] {
+            run_for(window, || {
+                assert_eq!(window_global::<OpenTranscript>().get_untracked(), OpenTranscript::default());
+                assert_eq!(super::sessions().get_untracked(), super::Sessions::default());
+                assert!(store_of(Slot::Main).borrow().session().is_none());
+                assert!(permissions::asks(permissions::Slot::Open).get_untracked().items.is_empty());
+                assert_eq!(super::status().get_untracked().project, "");
+                assert_eq!(with_store(|store| (store.chat.transcript.is_none(), store.holds_history("one"))), Some((true, false)));
+            });
+        }
+        super::window_closed(4);
+        STORE.with(|store| *store.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_session_started_during_a_switch_reaches_neither_server() {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = Registry::new();
+        registry.setup(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            runtime.block_on(check_start_during_a_switch());
+        });
+        core.set_components(registry);
+    }
+
+    async fn check_start_during_a_switch() {
+        use std::io::{Read, Write};
+        STORE.with(|store| *store.borrow_mut() = None);
+        // One address for both servers, as with a forwarded port used again.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (uploading, upload) = tokio::sync::oneshot::channel::<()>();
+        let (switched, go_on) = std::sync::mpsc::channel::<()>();
+        let (seen, requests) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let mut uploading = Some(uploading);
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                // The whole request: closing on unread bytes resets the connection.
+                let mut asked = Vec::new();
+                let whole = |asked: &[u8]| {
+                    let text = String::from_utf8_lossy(asked).to_lowercase();
+                    let Some(end) = text.find("\r\n\r\n") else { return false };
+                    let length = text.lines().find_map(|line| line.strip_prefix("content-length:")?.trim().parse::<usize>().ok());
+                    text.contains("\r\n0\r\n\r\n") || (!text.contains("transfer-encoding: chunked") && asked.len() >= end + 4 + length.unwrap_or(0))
+                };
+                while !whole(&asked) {
+                    let mut part = [0; 4096];
+                    match stream.read(&mut part) {
+                        Ok(read) if read > 0 => asked.extend_from_slice(&part[..read]),
+                        _ => break,
+                    }
+                }
+                let line = String::from_utf8_lossy(&asked).lines().next().unwrap_or_default().to_owned();
+                if line.starts_with("GET /api/event") {
+                    continue;
+                }
+                let writes = line.contains("/fs/write");
+                if writes && let Some(uploading) = uploading.take() {
+                    let _ = uploading.send(());
+                    let _ = go_on.recv();
+                }
+                let _ = seen.send(line);
+                let body = if writes { r#"{"data":{"path":"/tmp/a.zip"}}"# } else { r#"{"paths":{"tmp":"/tmp"},"data":{"id":"ses_new"}}"# };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+        super::connect_client(Server::anonymous(&base), "/work".into());
+        let file = super::attachments::PromptAttachment { filename: "a.zip".into(), mime: "application/zip".into(), size: 1.0, bytes: vec![1], restored_url: None };
+        let mut start = std::pin::pin!(super::Data::start("hi".into(), vec![file], None, None, None, None, None));
+        let mut upload = std::pin::pin!(upload);
+        std::future::poll_fn(|cx| {
+            assert!(start.as_mut().poll(cx).is_pending());
+            upload.as_mut().poll(cx).map(|_| ())
+        }).await;
+        super::connect_client(Server::anonymous(&base), "/work".into());
+        switched.send(()).unwrap();
+        assert_eq!(start.await, Err(super::switch::MOVED.into()));
+        assert!(with_store(|store| store.chat.transcript.is_none()) == Some(true));
+        let writes: Vec<String> = requests.try_iter().filter(|line| line.starts_with("POST /api/session")).collect();
+        assert!(writes.is_empty(), "{writes:?}");
         STORE.with(|store| *store.borrow_mut() = None);
     }
 

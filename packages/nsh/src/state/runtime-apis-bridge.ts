@@ -1,4 +1,4 @@
-import { Notifications, platform } from "nsh";
+import { Notifications, platform, untracked } from "nsh";
 import { createWebAPIs } from "@web/api";
 import { Routes, WebFileDownload } from "openchamber-native";
 
@@ -9,12 +9,13 @@ import { disposeTerminalInputTransport, setTerminalSocketOpener } from "@/lib/te
 import type { RelayTunnelWebSocket } from "@/lib/relay/tunnel-client";
 import { getActiveRelayTunnel } from "@/lib/relay/runtime-tunnel";
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket";
+import { serverConnection } from "../app/connection/server-connection";
 import { desktopBridge } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
 import { pickThemeFile } from "../desktop/theme-file";
 import { status } from "../sources/desktop-data";
 import { provide, provideToEveryHook } from "./hooks/use-hook";
-import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointWillChange } from "./runtime-switch";
+import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointWillChange, subscribeRuntimeInstanceEnded } from "./runtime-switch";
 import { terminalTrace, terminalTraceBytes, terminalTraceRuntime, terminalTraceUrl, traceInputAllowed } from "../testbuild/terminal-trace";
 
 
@@ -66,13 +67,14 @@ function isTerminalWriteFrame(frame: string | Uint8Array): boolean {
 type SocketKind = "terminal" | "guest-surface" | "dictation";
 
 const connectSocket = {
-  terminal: (url: string) => Routes.terminalSocket(url),
-  "guest-surface": (url: string) => Routes.guestSurfaceSocket(url),
-  dictation: (url: string) => Routes.dictationSocket(url),
+  terminal: (url: string, connection: number) => Routes.terminalSocket(url, connection),
+  "guest-surface": (url: string, connection: number) => Routes.guestSurfaceSocket(url, connection),
+  dictation: (url: string, connection: number) => Routes.dictationSocket(url, connection),
 };
 
 export function openConnectedSocket(url: string, kind: SocketKind): RelayTunnelWebSocket {
   const currentRuntime = captureRuntimeInstance();
+  const server = untracked(serverConnection).number;
   const trace = kind === "terminal" ? terminalTrace() : undefined;
   const safeUrl = trace ? terminalTraceUrl(url) : undefined;
   if (trace) {
@@ -93,6 +95,7 @@ export function openConnectedSocket(url: string, kind: SocketKind): RelayTunnelW
   const finish = (code: number, reason = "") => {
     if (state === 3) return;
     state = 3;
+    forgetInstanceEnd();
     trace?.log("stream.close", { url: safeUrl, code });
     socket.onclose?.({ code, reason });
   };
@@ -134,8 +137,9 @@ export function openConnectedSocket(url: string, kind: SocketKind): RelayTunnelW
       void connection.close(code, reason).then(() => finish(code, reason), () => finish(1006));
     },
   };
+  const forgetInstanceEnd = subscribeRuntimeInstanceEnded(() => socket.close());
   void (async () => {
-    connection = await connectSocket[kind](url);
+    connection = await connectSocket[kind](url, server);
     if (state !== 0 || !currentRuntime()) {
       await connection.close();
       finish(1000);

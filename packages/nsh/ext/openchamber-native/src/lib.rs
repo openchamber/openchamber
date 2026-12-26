@@ -66,6 +66,7 @@ pub use perf::Perf;
 pub use secure_store::SecureStore;
 pub use system_idle::SystemIdle;
 pub use sync::{Data, Machines, MessageText, Workspace};
+pub use sync::switch::{ServerConnection, ServerSwitch, SwitchOutcome};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
 pub use transcript::{PartImage, PartText, PatchDiff, ToolDiff, ToolOutput, Transcript};
 
@@ -99,6 +100,7 @@ fn native(registry: &mut Registry) {
         .module::<DevTunnel>()
         .module::<DesktopOpenIn>()
         .module::<Data>()
+        .module::<ServerSwitch>()
         .module::<Workspace>()
         .module::<Machines>()
         .module::<TextProbe>()

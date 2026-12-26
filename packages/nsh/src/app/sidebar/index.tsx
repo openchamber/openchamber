@@ -1,6 +1,7 @@
 import { cleanup, Clipboard, effect, openUrl, signal, untracked } from "nsh";
 
 import { isDesktopShell } from "@/lib/desktop";
+import { formatShortcutForDisplay, getEffectiveShortcutCombo } from "@/lib/shortcuts";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { closeNewFolderRequest, useNewFolderRequest } from "@/components/session/sidebar/folders/newFolderRequest";
 import { effectiveSearchScope, useSearchScopes } from "@/components/search/searchScopes";
@@ -27,6 +28,8 @@ import { LeadAppearanceHost, type LeadAppearanceRequest } from "../../ui/lead-ap
 import type { UpdateMessage } from "../../ui/update-dialog";
 import { SessionSidebar, type SessionSidebarProps } from "../../ui/session-sidebar";
 import { appUpdate } from "../app-update";
+import { HostSwitcher, resolveCurrentHost } from "../connection/host-switcher";
+import { checkRemoteServerUpdate } from "../connection/remote-server-update";
 import { WorktreeCreator } from "../projects/lazy-dialogs";
 import { projectSettingsSupport } from "../projects/project-settings-support";
 import { sidebarActions } from "./actions";
@@ -128,6 +131,16 @@ export function SidebarScreen(props: SidebarScreenProps) {
   });
   const app = appUpdate();
   const header = sidebarHeader({ pages, projects, registeredProjects: registered, showPages, draftMatchCount: sidebar.draftMatchCount });
+  const shortcuts = select(useUIStore, (state) => state.shortcutOverrides);
+  const instanceMenu: NonNullable<SessionSidebarProps["desktopInstanceMenuProps"]> = {
+    testID: props.testID ? `${props.testID}-servers` : undefined,
+    isDesktopShell: isDesktopShell(),
+    HostSwitcher,
+    resolveCurrentInstance: resolveCurrentHost,
+    checkRemoteUpdate: checkRemoteServerUpdate,
+    updateMessage: updateText,
+    get toggleShortcutLabel() { return formatShortcutForDisplay(getEffectiveShortcutCombo("toggle_services_menu", shortcuts())); },
+  };
   const sidebarView = {
     get activeProjectId() { return activeProjectId(); },
     get homeDirectory() { return filesystemHome()?.home ?? null; },
@@ -155,6 +168,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
         onSessionSelected={props.onSelectSession}
         listControlsSlot={props.listControlsSlot}
         header={header()}
+        desktopInstanceMenuProps={instanceMenu}
         update={{
           ...app.dialog(),
           available: app.store().available,

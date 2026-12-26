@@ -179,6 +179,9 @@ fn upload_native(server: &Server, scope: &str, name: &str, bytes: &[u8], timeout
     if let Some(auth) = auth {
         request = request.header("Authorization", auth);
     }
+    for (name, value) in server.request_headers() {
+        request = request.header(name, value);
+    }
     let mut response = request.send(bytes).map_err(|error| format!("Upload failed: {error}"))?;
     if !(200..300).contains(&response.status().as_u16()) {
         return Err(format!("Upload refused (HTTP {})", response.status().as_u16()));

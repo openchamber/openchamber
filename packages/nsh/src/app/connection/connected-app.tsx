@@ -22,6 +22,8 @@ import { InitializationRecovery } from "../../ui/initialization-recovery";
 import { OpenCodeCompatibilityGate } from "../../ui/open-code-compatibility-gate";
 import { SessionAuthGate } from "../../ui/session-auth-gate";
 import { webUpdate } from "../web-update";
+import { remoteSessionAuth } from "./remote-session-auth";
+import { onAnotherServer } from "./server-connection";
 import { ServerOutage } from "./server-outage";
 import { initRetryExhausted, retryInitialization } from "./startup-initialization";
 import { webSessionAuth } from "./web-session-auth";
@@ -115,7 +117,7 @@ function StartedApp(props: { children?: JSX.Element }) {
 export function ConnectedApp(props: { children?: JSX.Element }) {
   bridgeTheme();
   cleanup(startConnectionRecoveryWatch());
-  const auth = platform.os === "web" ? webSessionAuth() : null;
+  const auth = platform.os === "web" ? webSessionAuth() : onAnotherServer() ? remoteSessionAuth() : null;
   return (
     <View class="relative flex-1">
       {auth ? (

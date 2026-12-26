@@ -1,5 +1,6 @@
 import "./src/host/install";
 import { computed, effect, host, platform, signal, Storage, Text, untracked, View } from "nsh";
+import type { JSX } from "nsh";
 import { Application } from "nsh/desktop";
 import { DesktopNative, DesktopServer, Perf } from "openchamber-native";
 
@@ -7,11 +8,13 @@ import { ChatScreen } from "./src/chat/ChatScreen";
 import { desktopBridge, otherWindows, startDesktopShell, useDesktopBridge } from "./src/desktop";
 import { setDeepLinkScheme } from "./src/desktop/links";
 import { runUpdaterProbe } from "./src/desktop/updater-probe";
-import { appWindowId, opensWindows, windowRequest } from "./src/desktop/window-request";
+import { appWindowId, opensWindows, windowRequest, type MiniChatRequest } from "./src/desktop/window-request";
 import { emitToPackagesUi } from "./src/host/window";
 import { direction, initializeLocale } from "./src/lib/i18n";
 import { MobileChat } from "./src/mobile/MobileChat";
 import { ConnectedApp } from "./src/app/connection/connected-app";
+import { followHostLinks } from "./src/app/connection/host-actions";
+import { followServerConnection, shownConnection } from "./src/app/connection/server-connection";
 import { followInterfaceScale } from "./src/app/interface-scale";
 import { loadSurface } from "./src/app/load-surface";
 import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "./src/host/title-bar";
@@ -80,11 +83,16 @@ export function Shell() {
   useDesktopBridge();
   if (!replay) enterDesktopShell();
   void startAppConnection();
+  if (!replay) followServerConnection();
+  if (desktopShell && !replay && !windowRequest) followHostLinks();
   if (windowRequest) {
     effect(() => {
       if (status().state !== "idle") discovering.set(false);
     });
   }
+  const openedOn = untracked(shownConnection);
+  const miniChatRequest = (): MiniChatRequest => windowRequest?.kind === "mini-chat" && untracked(shownConnection) === openedOn
+    ? windowRequest : { kind: "mini-chat", sessionId: null, directory: null, projectId: null };
   const miniChat = loadSurface(() => windowRequest?.kind === "mini-chat", () => import("./src/app/mini-chat"));
   const mobileShell = loadSurface(() => !replay && phoneSurface(), () => import("./src/app/mobile-shell"));
   effect(() => {
@@ -92,6 +100,10 @@ export function Shell() {
   });
   const view = computed(() => (discovering() ? "discovering" : needsConnection() || connectionFailed() ? "connect" : !everConnected() ? "discovering" : page() === "wired" ? "wired" : "app"));
   const startupFailed = () => !everConnected() && (Boolean(discoveryError()) || status().state === "down");
+  const connected = (screen: () => JSX.Element) => () => {
+    if (shownConnection() === null) return <DiscoveringScreen />;
+    return untracked(() => <ConnectedApp>{screen()}</ConnectedApp>);
+  };
   const liveScreen = () => (
     <View style={{ direction: direction() }} class="flex-1 bg-background text-[1rem] leading-[1.5] font-normal text-foreground antialiased">
       {view() === "discovering" ? (
@@ -119,15 +131,15 @@ export function Shell() {
       ) : phoneSurface() ? (
         (() => {
           const MobileShell = mobileShell()?.MobileShell;
-          return MobileShell ? <ConnectedApp><MobileShell /></ConnectedApp> : <DiscoveringScreen />;
+          return MobileShell ? connected(() => <MobileShell />)() : <DiscoveringScreen />;
         })()
       ) : windowRequest?.kind === "mini-chat" ? (
         (() => {
           const MiniChatRoot = miniChat()?.MiniChatRoot;
-          return MiniChatRoot ? <ConnectedApp><MiniChatRoot request={windowRequest} /></ConnectedApp> : <DiscoveringScreen />;
+          return MiniChatRoot ? connected(() => <MiniChatRoot request={miniChatRequest()} />)() : <DiscoveringScreen />;
         })()
       ) : (
-        <ConnectedApp><AppRoot onShowWired={() => page.set("wired")} /></ConnectedApp>
+        connected(() => <AppRoot onShowWired={() => page.set("wired")} />)()
       )}
     </View>
   );

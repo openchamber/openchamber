@@ -73,6 +73,7 @@ export type DesktopHostSwitcherDialogProps = {
   editing?: DesktopHostSwitcherEdit | null;
   switchModal?: DesktopHostSwitcherModal;
   hasLocalOrigin?: boolean;
+  hidesOpenInNewWindow?: boolean;
   onRefresh?: () => void;
   onSwitch?: (hostId: string) => void;
   onConnectSsh?: (hostId: string) => void;
@@ -264,7 +265,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
           >
             <Icon name={host.isDefault ? "star-fill" : "star"} class="size-4" />
           </IconAction>
-          <IconAction
+          {props.hidesOpenInNewWindow ? null : <IconAction
             testID={part(`window-${host.id}`)}
             label={t("desktopHostSwitcher.actions.openInNewWindowAria")}
             tooltip={blocked ? t("desktopHostSwitcher.state.instanceUnreachable") : t("desktopHostSwitcher.actions.openInNewWindow")}
@@ -273,7 +274,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
             class={blocked ? "text-muted-foreground/30" : "text-muted-foreground hover:text-foreground"}
           >
             {host.opening ? <Spinner class="size-4" /> : <Icon name="window" class="size-4" />}
-          </IconAction>
+          </IconAction>}
         </View>
       </View>
     );

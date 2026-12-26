@@ -1,13 +1,15 @@
 import { isDesktopShell } from "@/lib/desktop";
-import { signal, Text } from "nsh";
+import { signal, Text, untracked } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { DesktopHostSwitcherDialog } from "./desktop-host-switcher";
+import type { HostSwitcherComponent } from "./host-switcher-props";
 import { Icon } from "./icon";
 
 export type DesktopHostSwitcherInlineProps = {
   isDesktopShell?: boolean;
+  HostSwitcher?: HostSwitcherComponent;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   testID?: string;
@@ -19,6 +21,7 @@ export function DesktopHostSwitcherInline(props: DesktopHostSwitcherInlineProps)
     if (props.open === undefined) ownOpen.set(open);
     props.onOpenChange?.(open);
   };
+  const Switcher = untracked(() => props.HostSwitcher) ?? DesktopHostSwitcherDialog;
   const label = () => t("desktopHostSwitcher.actions.switchInstance");
 
   return () => props.isDesktopShell ?? isDesktopShell() ? (
@@ -34,7 +37,7 @@ export function DesktopHostSwitcherInline(props: DesktopHostSwitcherInlineProps)
         <Icon name="server" class="h-4 w-4" />
         <Text>{label()}</Text>
       </Button>
-      <DesktopHostSwitcherDialog
+      <Switcher
         open={props.open ?? ownOpen()}
         onOpenChange={setOpen}
         testID={props.testID && `${props.testID}-dialog`}

@@ -211,6 +211,12 @@ fn current() -> Option<Arc<Session>> {
         .filter(|session| !session.closed.load(Ordering::SeqCst))
 }
 
+/// The address of the app's own server while it is ready.
+pub(crate) fn ready_origin() -> Option<String> {
+    let service = service().lock().ok()?;
+    service.port.filter(|_| service.phase == "ready").map(|port| format!("http://127.0.0.1:{port}"))
+}
+
 #[cfg(feature = "desktop-sidecar-bearer")]
 pub(crate) fn local_client_token(origin: &str) -> Option<String> {
     let service = service().lock().ok()?;

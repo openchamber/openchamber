@@ -14,12 +14,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_core::{platform::HttpRequest, prelude::*};
+use nsh_core::{platform::{HttpCache, HttpRequest}, prelude::*};
 use serde_json::{Map, Value, json};
+
+use crate::{ssh::Way, sync::switch::{SwitchOutcome, Target}};
+use opencode_kit::client::Server;
 
 const LOCAL_HOST_ID: &str = "local";
 const STORE: &str = "desktop-hosts.json";
 const INSTALL_ID: &str = "desktop-install-id";
+/// On the entry of an SSH machine: where it led when it gave its token. The entry's address is a port
+/// of this Mac, so without its machine it leads nowhere.
+const SSH_PLACE: &str = "sshPlace";
+/// On an entry whose address is this Mac and that is no SSH machine: its credentials were given for
+/// that address itself. Earlier builds did not say so, and theirs may be of a lost SSH machine.
+const OWN_ADDRESS: &str = "ownAddress";
+const SWITCH_PROBE: Duration = Duration::from_secs(10);
 
 /// The saved machines and the app's own install identity.
 #[module]
@@ -38,8 +48,13 @@ impl DesktopHosts {
         } else {
             store.get("defaultHostId").cloned().unwrap_or(Value::Null)
         };
+        let mut hosts = store.get("hosts").cloned().unwrap_or(json!([]));
+        for host in hosts.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+            host.remove(SSH_PLACE);
+            host.remove(OWN_ADDRESS);
+        }
         Ok(json!({
-            "hosts": store.get("hosts").cloned().unwrap_or(json!([])),
+            "hosts": hosts,
             "defaultHostId": default,
             "initialHostChoiceCompleted": store.get("initialHostChoiceCompleted").cloned().unwrap_or(Value::Bool(false)),
             "remoteMachinesBlocked": blocked,
@@ -47,28 +62,51 @@ impl DesktopHosts {
         .to_string())
     }
 
-    /// Saves `desktop_hosts_set`'s input (JSON): each host sanitized as the
-    /// Electron app's `buildStoredHostEntry`, the default host (this
-    /// machine while the policy blocks others), the first-choice flag and,
-    /// when given, the local client token.
-    pub fn set(input: String) -> Result<(), String> {
-        let input: Value = serde_json::from_str(&input).map_err(|_| "Invalid hosts configuration".to_owned())?;
+    /// Saves one machine (JSON), sanitized as the Electron app's `buildStoredHostEntry`, and leaves the
+    /// others as they are now: the caller's copy of the list may be old. It becomes the default when
+    /// there is none yet.
+    pub fn save_host(host: String) -> Result<(), String> {
+        let host: Value = serde_json::from_str(&host).map_err(|_| "Invalid host".to_owned())?;
+        let mut host = stored_host(&host).ok_or("Invalid host")?;
+        let id = host["id"].clone();
         let mut store = read_store()?;
-        if let Some(hosts) = input.get("hosts").and_then(Value::as_array) {
-            store.insert("hosts".into(), Value::Array(hosts.iter().filter_map(stored_host).collect()));
+        mark_own_address(&mut host);
+        let hosts = store.entry("hosts").or_insert_with(|| json!([])).as_array_mut().ok_or("Invalid hosts configuration")?;
+        match hosts.iter_mut().find(|saved| saved.get("id") == Some(&id)) {
+            Some(saved) => {
+                // Credentials the caller changed were not given by that SSH machine.
+                if let Some(at) = saved.get(SSH_PLACE) {
+                    let same = Credentials::of(saved) == Credentials::of(&host);
+                    host[SSH_PLACE] = if same { at.clone() } else { json!("") };
+                }
+                *saved = host;
+            }
+            None => hosts.insert(0, host),
         }
-        let default = text(input.get("defaultHostId"));
-        let default = if enterprise::remote_machines_blocked() { Some(LOCAL_HOST_ID.to_owned()) } else { default };
-        store.insert("defaultHostId".into(), default.map(Value::String).unwrap_or(Value::Null));
-        if let Some(done) = input.get("initialHostChoiceCompleted").and_then(Value::as_bool) {
-            store.insert("initialHostChoiceCompleted".into(), Value::Bool(done));
+        if text(store.get("defaultHostId")).is_none() {
+            store.insert("defaultHostId".into(), if enterprise::remote_machines_blocked() { json!(LOCAL_HOST_ID) } else { id });
         }
-        if let Some(token) = input.get("localClientToken") {
-            match text(Some(token)) {
-                Some(token) => store.insert("localClientToken".into(), Value::String(token)),
-                None => store.remove("localClientToken"),
-            };
+        store.insert("initialHostChoiceCompleted".into(), Value::Bool(true));
+        write_store(&store)
+    }
+
+    /// Forgets machine `id` with its credentials and leaves the others as they are now.
+    pub fn remove_host(id: String) -> Result<(), String> {
+        let mut store = read_store()?;
+        if let Some(hosts) = store.get_mut("hosts").and_then(Value::as_array_mut) {
+            hosts.retain(|host| host.get("id").and_then(Value::as_str) != Some(id.as_str()));
         }
+        if text(store.get("defaultHostId")).as_deref() == Some(id.as_str()) {
+            store.insert("defaultHostId".into(), json!(LOCAL_HOST_ID));
+        }
+        write_store(&store)
+    }
+
+    /// Makes machine `id` the one the app opens with, this machine without one.
+    pub fn set_default(id: Option<String>) -> Result<(), String> {
+        let mut store = read_store()?;
+        let id = if enterprise::remote_machines_blocked() { Some(LOCAL_HOST_ID.to_owned()) } else { id };
+        store.insert("defaultHostId".into(), id.map(Value::String).unwrap_or(Value::Null));
         write_store(&store)
     }
 
@@ -110,6 +148,9 @@ impl DesktopHosts {
         timeout_ms: u32,
     ) -> Result<String, String> {
         if enterprise::remote_machines_blocked() {
+            return Ok(json!({ "status": "unreachable", "latencyMs": 0 }).to_string());
+        }
+        if !may_carry(&url, client_token.trim(), &request_headers) {
             return Ok(json!({ "status": "unreachable", "latencyMs": 0 }).to_string());
         }
         let started = Instant::now();
@@ -175,25 +216,11 @@ impl DesktopHosts {
         if enterprise::remote_machines_blocked() {
             return Err(enterprise::REFUSAL.into());
         }
-        let store = read_store()?;
-        let host = store
-            .get("hosts")
-            .and_then(Value::as_array)
-            .and_then(|hosts| {
-                hosts.iter().find(|host| host.get("id").and_then(Value::as_str) == Some(host_id.as_str()))
-            })
-            .cloned();
-        let Some(host) = host else { return Ok(json!({ "status": "failed", "error": null }).to_string()) };
-        let Some(base) =
-            text(host.get("apiUrl")).or_else(|| text(host.get("url"))).and_then(|url| normalize_host_url(&url))
-        else {
+        let Some((base, credentials)) = update_target(&host_id) else {
             return Ok(json!({ "status": "failed", "error": null }).to_string());
         };
         let mut request = HttpRequest::post(join(&base, "/api/openchamber/update-install"), b"{}".to_vec());
-        request.headers = headers(
-            &host.get("requestHeaders").map(Value::to_string).unwrap_or_default(),
-            &text(host.get("clientToken")).unwrap_or_default(),
-        );
+        request.headers = headers(&credentials.headers, &credentials.token);
         request.headers.push(("Content-Type".into(), "application/json".into()));
         request.follow_redirects = false;
         let Some(Ok(response)) = with_deadline(fetch(request), Duration::from_secs(30)).await else {
@@ -212,32 +239,373 @@ impl DesktopHosts {
     }
 }
 
-async fn probe_status(url: &str, client_token: &str, request_headers: &str, expected_server_id: &str) -> &'static str {
-    let Some(base) = normalize_host_url(url) else { return "unreachable" };
-    let expected = expected_server_id.trim();
-    if !expected.is_empty() {
-        let mut request = HttpRequest::get(join(&base, "/health"));
-        request.headers = vec![("Accept".into(), "application/json".into())];
-        request.follow_redirects = false;
-        if let Ok(response) = fetch(request).await {
-            let status = response.status();
-            if (300..400).contains(&status) || response.head.redirected {
-                return "wrong-service";
-            }
-            if response.ok() {
-                let reported = serde_json::from_slice::<Value>(&response.body)
-                    .ok()
-                    .and_then(|payload| text(payload.get("serverId")));
-                if reported.is_some_and(|reported| reported != expected) {
-                    return "wrong-service";
-                }
+/// Where machine `id` is asked to update its server, and with what: an SSH machine through its own
+/// open tunnel only.
+fn update_target(id: &str) -> Option<(String, Credentials)> {
+    let entry = saved_host(id).ok()??;
+    if over_ssh(id, Some(&entry)).ok()? {
+        let (address, place) = crate::ssh::ready_at(id)?;
+        Some((address, Credentials::given_at(&entry, &place)))
+    } else {
+        Some((entry_address(&entry)?, Credentials::of(&entry)))
+    }
+}
+
+/// Whether machine `id` is reached over SSH. An entry that is marked so but has no SSH machine (its
+/// list was deleted or restored in part) must not be taken for a server at that address.
+fn over_ssh(id: &str, entry: Option<&Value>) -> Result<bool, String> {
+    let listed = crate::ssh::is_saved(id)?;
+    if !listed && entry.is_some_and(|entry| entry.get(SSH_PLACE).is_some()) {
+        return Err("This SSH machine is missing from the list of SSH machines".into());
+    }
+    Ok(listed)
+}
+
+/// The machine `id` ready to be connected to: its tunnel open and its server asked, or why not.
+/// The credential comes from the saved entry and is sent to that entry's own address only.
+pub(crate) async fn switch_target(id: &str, wanted: &impl Fn() -> bool) -> Result<Target, SwitchOutcome> {
+    if id == LOCAL_HOST_ID {
+        let origin = crate::server_service::ready_origin()
+            .ok_or_else(|| SwitchOutcome::refused("unreachable", "The local OpenChamber server is not ready"))?;
+        let client = crate::sync::own_server(&origin).map_err(|error| SwitchOutcome::refused("unreachable", error))?;
+        return Ok(Target { client, auth: false, ssh: false, server_id: String::new(), still: Box::new(|| true) });
+    }
+    if enterprise::remote_machines_blocked() {
+        return Err(SwitchOutcome::refused("policy", enterprise::REFUSAL));
+    }
+    let saved = saved_host(id).map_err(|error| SwitchOutcome::refused("missing", error))?;
+    let ssh = over_ssh(id, saved.as_ref()).map_err(|error| SwitchOutcome::refused("missing", error))?;
+    let Some(entry) = saved.clone().or_else(|| ssh.then(|| json!({}))) else {
+        return Err(SwitchOutcome::refused("missing", "This server is no longer saved"));
+    };
+    let way = if ssh {
+        crate::ssh::open_tunnel(id, wanted).await.map_err(|error| SwitchOutcome::refused("ssh", error))?
+    } else {
+        let url = entry_address(&entry)
+            .ok_or_else(|| SwitchOutcome::refused("relay", "This build cannot connect through the relay yet"))?;
+        Way { url, place: None, open: std::sync::Arc::new(|| true) }
+    };
+    let address = way.url.as_str();
+    // The place is the one this tunnel leads to: the saved one may have changed while it opened.
+    let credentials_of = {
+        let place = way.place.clone();
+        move |entry: &Value| match &place {
+            Some(place) => Credentials::given_at(entry, place),
+            None => Credentials::of(entry),
+        }
+    };
+    let credentials = credentials_of(&entry);
+    // What was read above may have changed while the tunnel opened or the server was asked.
+    let still = {
+        let (id, credentials, open) = (id.to_owned(), credentials.clone(), way.open.clone());
+        move || open() && !enterprise::remote_machines_blocked()
+            && saved_host(&id).is_ok_and(|now| over_ssh(&id, now.as_ref()) == Ok(ssh) && now.is_some() == saved.is_some()
+                && now.is_none_or(|now| credentials_of(&now) == credentials && (ssh || entry_address(&now) == entry_address(&entry))))
+    };
+    let Credentials { token, headers, server_id } = &credentials;
+    let ask = async {
+        if !still() {
+            return ("changed", None);
+        }
+        // A server that does not answer here is not an old one without an id: nobody knows who it is.
+        let reported = match reported_server_id(address, headers).await {
+            Ok(reported) => reported,
+            Err(status) => return (status, None),
+        };
+        if !still() {
+            return ("changed", None);
+        }
+        (probe_as(address, token, headers, server_id, &reported, &still).await, reported)
+    };
+    let (status, reported) = with_deadline(ask, SWITCH_PROBE).await.unwrap_or(("unreachable", None));
+    if matches!(status, "unreachable" | "wrong-service" | "incompatible") && still() {
+        return Err(SwitchOutcome::refused(status, ""));
+    }
+    let client = host_client(&way, token, headers);
+    Ok(Target { client, auth: status == "auth", ssh, server_id: reported.unwrap_or_default(), still: Box::new(still) })
+}
+
+/// What goes to a saved machine alone.
+#[derive(Clone, Default, PartialEq)]
+struct Credentials {
+    token: String,
+    headers: String,
+    server_id: String,
+}
+
+impl Credentials {
+    fn of(entry: &Value) -> Self {
+        Self {
+            token: text(entry.get("clientToken")).unwrap_or_default(),
+            headers: entry.get("requestHeaders").map(Value::to_string).unwrap_or_default(),
+            server_id: text(entry.get("serverId")).unwrap_or_default(),
+        }
+    }
+
+    /// What an SSH machine that leads to `place` gets of `entry`: nothing that was given elsewhere.
+    fn given_at(entry: &Value, place: &str) -> Self {
+        if entry.get(SSH_PLACE).and_then(Value::as_str) == Some(place) { Self::of(entry) } else { Self::default() }
+    }
+}
+
+fn saved_host(id: &str) -> Result<Option<Value>, String> {
+    Ok(read_store()?.get("hosts").and_then(Value::as_array)
+        .and_then(|hosts| hosts.iter().find(|host| host.get("id").and_then(Value::as_str) == Some(id))).cloned())
+}
+
+fn entry_address(entry: &Value) -> Option<String> {
+    text(entry.get("apiUrl")).or_else(|| text(entry.get("url"))).and_then(|url| normalize_host_url(&url))
+}
+
+/// `url` without the name and password it may carry: an address is shown and written into messages.
+fn without_login(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_owned() };
+    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+    let host = rest[..end].rfind('@').map_or(rest, |at| &rest[at + 1..]);
+    format!("{scheme}://{host}")
+}
+
+/// The key TSX keeps the data of machine `id` under. A server that took another's place at the same
+/// address gets a key of its own. One without an id gets a new key at every connection: a draft it
+/// was not sent waits under the key, and would go to whoever has that key next.
+pub(crate) fn runtime_key(id: &str, server_id: &str) -> String {
+    if id == LOCAL_HOST_ID {
+        return LOCAL_HOST_ID.into();
+    }
+    match known_server(id, server_id) {
+        Some(0) => format!("host:{id}"),
+        Some(number) => format!("host:{id}~{number}"),
+        None => {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_nanos());
+            format!("host:{id}~{now}")
+        }
+    }
+}
+
+/// Which of the servers seen as machine `id` this one is, kept in the file; `None` for one without
+/// an id, or when that cannot be read or kept.
+fn known_server(id: &str, server_id: &str) -> Option<usize> {
+    if server_id.is_empty() {
+        return None;
+    }
+    let mut store = read_store().ok()?;
+    let known = store.entry("servers").or_insert_with(|| json!({}));
+    if !known.is_object() {
+        *known = json!({});
+    }
+    let mut seen = known.get(id).and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(number) = seen.iter().position(|seen| seen == server_id) {
+        return Some(number);
+    }
+    seen.push(json!(server_id));
+    let number = seen.len() - 1;
+    known[id] = Value::Array(seen);
+    write_store(&store).ok()?;
+    Some(number)
+}
+
+/// Whether `token` and `request_headers` may go to `url`: what is saved with an SSH machine goes
+/// through its own tunnel only, to the place it is for.
+pub(crate) fn may_carry(url: &str, token: &str, request_headers: &str) -> bool {
+    let carried = serde_json::from_str::<Value>(request_headers).ok()
+        .filter(|headers| headers.as_object().is_some_and(|headers| !headers.is_empty()));
+    if token.is_empty() && carried.is_none() {
+        return true;
+    }
+    let Ok(store) = read_store() else { return false };
+    let hosts = store.get("hosts").and_then(Value::as_array).into_iter().flatten();
+    hosts.filter(|host| (!token.is_empty() && text(host.get("clientToken")).as_deref() == Some(token))
+        || (carried.is_some() && host.get("requestHeaders") == carried.as_ref())).all(|host| {
+        let id = host.get("id").and_then(Value::as_str).unwrap_or_default();
+        match over_ssh(id, Some(host)) {
+            Ok(false) => true,
+            Ok(true) => crate::ssh::ready_at(id).is_some_and(|(at, place)| {
+                Credentials::given_at(host, &place) == Credentials::of(host) && join(&at, "") == join(url.trim(), "")
+            }),
+            Err(_) => false,
+        }
+    })
+}
+
+/// Drops the entries of the SSH machines `removed`, and the credentials of those that now lead to
+/// another place (`moved`): the token was given by the server that was there before.
+pub(crate) fn forget_tunnels(removed: &[String], moved: &[String]) -> Result<(), String> {
+    let mut store = read_store()?;
+    let Some(hosts) = store.get_mut("hosts").and_then(Value::as_array_mut) else { return Ok(()) };
+    let before = hosts.clone();
+    let one_of = |host: &Value, ids: &[String]| host.get("id").and_then(Value::as_str).is_some_and(|id| ids.iter().any(|gone| gone == id));
+    hosts.retain(|host| !one_of(host, removed));
+    for host in hosts.iter_mut().filter(|host| one_of(host, moved)) {
+        if let Some(host) = host.as_object_mut() {
+            for key in ["clientToken", "requestHeaders", "serverId"] {
+                host.remove(key);
             }
         }
+    }
+    if *hosts == before { Ok(()) } else { write_store(&store) }
+}
+
+/// Signs in to the saved machine `id`, which the windows reach through `client`, and keeps the client
+/// token it gives.
+pub(crate) async fn sign_in(id: &str, client: &Server, password: String, trust: bool, install_id: String) -> &'static str {
+    let address = client.base.clone();
+    sign_in_with(id, client, async |headers| DesktopHosts::password_login(address, password, trust, headers, install_id).await).await
+}
+
+pub(crate) async fn sign_in_with(id: &str, client: &Server, login: impl AsyncFnOnce(String) -> Result<String, String>) -> &'static str {
+    let address = client.base.as_str();
+    let saved = |store: &Map<String, Value>| store.get("hosts").and_then(Value::as_array)
+        .and_then(|hosts| hosts.iter().find(|host| host.get("id").and_then(Value::as_str) == Some(id))).cloned();
+    let Ok(before) = read_store().map(|store| saved(&store)) else { return "error" };
+    let Ok(tunnel) = over_ssh(id, before.as_ref()) else { return "error" };
+    let led_to = if tunnel { crate::ssh::ready_at(id).map(|(_, place)| place) } else { None };
+    if id == LOCAL_HOST_ID || (before.is_none() && !tunnel) {
+        return "error";
+    }
+    // The entry may name another server by now, and another machine's tunnel may have come up on
+    // the same port: the address alone does not tell them apart, `client` does.
+    let still_there = |entry: &Option<Value>| {
+        let place = if tunnel {
+            crate::ssh::ready_at(id).filter(|(_, place)| led_to.as_ref() == Some(place)).map(|(at, _)| at)
+        } else {
+            entry.as_ref().and_then(entry_address)
+        };
+        client.is_open() && place.is_some_and(|place| join(&place, "") == join(address, ""))
+    };
+    if !still_there(&before) {
+        return "error";
+    }
+    let request_headers = before.as_ref().map(|entry| match &led_to {
+        Some(place) => Credentials::given_at(entry, place),
+        None => Credentials::of(entry),
+    }).unwrap_or_default().headers;
+    let Ok(answer) = login(request_headers).await else {
+        return "error";
+    };
+    let answer: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
+    let Some(token) = text(answer.get("token")) else {
+        return match answer.get("status").and_then(Value::as_u64) {
+            Some(401) => "locked",
+            Some(429) => "rate-limited",
+            _ => "error",
+        };
+    };
+    let Ok(mut store) = read_store() else { return "error" };
+    if !still_there(&saved(&store)) {
+        return "error";
+    }
+    keep_token(&mut store, id, address, token, led_to.as_deref());
+    if write_store(&store).is_ok() { "ok" } else { "error" }
+}
+
+/// Puts `token` into machine `id`'s entry. An SSH machine gets its entry here, as the Electron
+/// app's `updateHostRuntime` makes one.
+/// `led_to` is where that machine leads now.
+fn keep_token(store: &mut Map<String, Value>, id: &str, address: &str, token: String, led_to: Option<&str>) {
+    let hosts = store.entry("hosts").or_insert_with(|| json!([]));
+    let Some(hosts) = hosts.as_array_mut() else { return };
+    let known = hosts.iter().position(|host| host.get("id").and_then(Value::as_str) == Some(id)).unwrap_or_else(|| {
+        hosts.push(json!({ "id": id, "label": crate::ssh::label(id), "url": address, "apiUrl": address }));
+        hosts.len() - 1
+    });
+    let Some(entry) = hosts[known].as_object_mut() else { return };
+    if let Some(place) = led_to {
+        // What an earlier place was given does not go to this one along with the new token.
+        if entry.get(SSH_PLACE).and_then(Value::as_str) != Some(place) {
+            entry.remove("requestHeaders");
+            entry.remove("serverId");
+        }
+        entry.insert(SSH_PLACE.into(), json!(place));
+    }
+    entry.insert("clientToken".into(), Value::String(token));
+    mark_own_address(&mut hosts[known]);
+}
+
+/// Says that the credentials of `host`, just given by the user, are for its address on this Mac.
+fn mark_own_address(host: &mut Value) {
+    if host.get(SSH_PLACE).is_none() && Credentials::of(host) != Credentials::default()
+        && entry_address(host).is_some_and(|address| is_this_mac(&address))
+    {
+        host[OWN_ADDRESS] = Value::Bool(true);
+    }
+}
+
+/// Whether the normalized address `url` is this Mac, where the ports of tunnels are.
+fn is_this_mac(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())];
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => authority.split(':').next().unwrap_or(authority),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    match host.parse::<std::net::IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(ip) => ip.is_loopback() || ip.is_unspecified(),
+        Err(_) => host == "localhost" || host.ends_with(".localhost"),
+    }
+}
+
+/// The connection to a saved machine with its own token and headers, and no others: `Server::new`
+/// would fall back to a password from the environment. It sends nothing once `way` leads elsewhere.
+fn host_client(way: &Way, token: &str, request_headers: &str) -> Server {
+    let (address, open) = (way.url.as_str(), way.open.clone());
+    let client = Server::anonymous(address.split(['?', '#']).next().unwrap_or(address))
+        .with_request_headers(headers(request_headers, "").into_iter().filter(|(name, _)| name != "Accept").collect())
+        .while_open(move || open());
+    if token.is_empty() { client } else { client.with_authorization(&format!("Bearer {token}")) }
+}
+
+async fn probe_status(url: &str, client_token: &str, request_headers: &str, expected_server_id: &str) -> &'static str {
+    let reported = if expected_server_id.trim().is_empty() { Ok(None) } else { reported_server_id(url, request_headers).await };
+    // A tunnel may end between two requests, and any program may take its port.
+    let still = || may_carry(url, client_token.trim(), request_headers);
+    match reported {
+        Err("wrong-service") => "wrong-service",
+        _ if !still() => "unreachable",
+        // Only shown in the list: the version request below says what is wrong.
+        reported => probe_as(url, client_token, request_headers, expected_server_id, &reported.unwrap_or_default(), &still).await,
+    }
+}
+
+/// The id the server at `url` gives itself; `None` when it answers without one. Asked with the
+/// machine's saved headers, which a proxy in front of it may need, and without its token. `Err` is
+/// the status of a server that did not say: a redirect leads to something else.
+async fn reported_server_id(url: &str, request_headers: &str) -> Result<Option<String>, &'static str> {
+    let base = normalize_host_url(url).ok_or("unreachable")?;
+    let mut request = HttpRequest::get(join(&base, "/health"));
+    request.headers = headers(request_headers, "");
+    request.follow_redirects = false;
+    // Another server may be at this address since it was asked last.
+    request.cache = HttpCache::NoStore;
+    let response = fetch(request).await.map_err(|_| "unreachable")?;
+    if (300..400).contains(&response.status()) || response.head.redirected {
+        return Err("wrong-service");
+    }
+    if !response.ok() {
+        return Err("unreachable");
+    }
+    Ok(serde_json::from_slice::<Value>(&response.body).ok().and_then(|payload| text(payload.get("serverId"))))
+}
+
+/// Asks the server at `url` with the credentials, before each request only while `still` holds.
+async fn probe_as(
+    url: &str,
+    client_token: &str,
+    request_headers: &str,
+    expected_server_id: &str,
+    reported: &Option<String>,
+    still: &impl Fn() -> bool,
+) -> &'static str {
+    let Some(base) = normalize_host_url(url) else { return "unreachable" };
+    let expected = expected_server_id.trim();
+    if !expected.is_empty() && reported.as_ref().is_some_and(|id| id != expected) {
+        return "wrong-service";
     }
     let get = |path: &str| {
         let mut request = HttpRequest::get(join(&base, path));
         request.headers = headers(request_headers, client_token);
         request.follow_redirects = false;
+        request.cache = HttpCache::NoStore;
         fetch(request)
     };
     let Ok(version) = get("/api/version").await else { return "unreachable" };
@@ -250,6 +618,9 @@ async fn probe_status(url: &str, client_token: &str, request_headers: &str, expe
     let verdict = classify_version(&serde_json::from_slice::<Value>(&version.body).unwrap_or(Value::Null));
     if verdict != "ok" {
         return verdict;
+    }
+    if !still() {
+        return "unreachable";
     }
     let Ok(session) = get("/auth/session").await else { return "unreachable" };
     if matches!(session.status(), 401 | 403) {
@@ -324,7 +695,7 @@ fn headers(request_headers: &str, client_token: &str) -> Vec<(String, String)> {
 }
 
 /// The Electron app's `normalizeHostUrl`: an http or https URL without its
-/// fragment.
+/// fragment, and without a login.
 fn normalize_host_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let (scheme, rest) = trimmed.split_once("://")?;
@@ -334,9 +705,9 @@ fn normalize_host_url(raw: &str) -> Option<String> {
     if rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
-    let without_fragment = trimmed.split('#').next().unwrap_or(trimmed);
+    let without_fragment = without_login(trimmed.split('#').next().unwrap_or(trimmed));
     let has_path = rest.contains('/');
-    Some(if has_path { without_fragment.to_owned() } else { format!("{without_fragment}/") })
+    Some(if has_path { without_fragment } else { format!("{without_fragment}/") })
 }
 
 fn join(base: &str, path: &str) -> String {
@@ -358,7 +729,7 @@ fn stored_host(entry: &Value) -> Option<Value> {
     let relay = entry.get("relay").and_then(stored_relay);
     let url = text(entry.get("url")).and_then(|url| normalize_host_url(&url));
     let api_url = text(entry.get("apiUrl")).and_then(|url| normalize_host_url(&url));
-    let label = text(entry.get("label"));
+    let label = text(entry.get("label")).map(|label| without_login(&label));
     match (&url, &relay) {
         (Some(url), _) => {
             stored.insert("label".into(), Value::String(label.unwrap_or_else(|| url.clone())));
@@ -420,7 +791,57 @@ fn data_path(name: &str) -> Result<PathBuf, String> {
     Ok(dir.join(name))
 }
 
+thread_local! {
+    /// The list of an app without a data folder (a headless run), for as long as it runs.
+    static UNSAVED: std::cell::RefCell<Map<String, Value>> = std::cell::RefCell::default();
+}
+
+/// The saved machines. Entries of an earlier build may hold a login in their address; it leaves the
+/// file here.
 fn read_store() -> Result<Map<String, Value>, String> {
+    let mut store = read_saved()?;
+    let mut dropped = false;
+    for host in store.get_mut("hosts").and_then(Value::as_array_mut).into_iter().flatten() {
+        for key in ["label", "url", "apiUrl"] {
+            let Some(held) = host.get(key).and_then(Value::as_str) else { continue };
+            let clean = without_login(held);
+            if clean != held {
+                host[key] = Value::String(clean);
+                dropped = true;
+            }
+        }
+    }
+    // An entry of an SSH machine without the mark is from an earlier build: nobody can say which place
+    // its token is from. When its machine is not listed any more, it looks like a server at a port of
+    // this Mac, where anything may listen now, so it loses what it was given and asks to sign in.
+    let hosts = || store.get("hosts").and_then(Value::as_array).into_iter().flatten();
+    if hosts().any(|host| host.get(SSH_PLACE).is_none()) && let Ok(machines) = crate::ssh::saved_ids() {
+        for host in store.get_mut("hosts").and_then(Value::as_array_mut).into_iter().flatten() {
+            let listed = host.get("id").and_then(Value::as_str).is_some_and(|id| machines.iter().any(|machine| machine == id));
+            let doubtful = host.get(OWN_ADDRESS).is_none() && Credentials::of(host) != Credentials::default()
+                && entry_address(host).is_some_and(|address| is_this_mac(&address));
+            let Some(host) = host.as_object_mut().filter(|host| !host.contains_key(SSH_PLACE)) else { continue };
+            if listed {
+                host.insert(SSH_PLACE.into(), json!(""));
+                dropped = true;
+            } else if doubtful {
+                for key in ["clientToken", "requestHeaders", "serverId"] {
+                    host.remove(key);
+                }
+                dropped = true;
+            }
+        }
+    }
+    if dropped && let Err(error) = write_store(&store) {
+        eprintln!("openchamber: the saved machines were not rewritten: {error}");
+    }
+    Ok(store)
+}
+
+fn read_saved() -> Result<Map<String, Value>, String> {
+    if nsh_core::data_dir().is_none() {
+        return Ok(UNSAVED.with_borrow(Map::clone));
+    }
     let path = data_path(STORE)?;
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| format!("{} is not valid JSON", path.display())),
@@ -430,6 +851,10 @@ fn read_store() -> Result<Map<String, Value>, String> {
 }
 
 fn write_store(store: &Map<String, Value>) -> Result<(), String> {
+    if nsh_core::data_dir().is_none() {
+        UNSAVED.set(store.clone());
+        return Ok(());
+    }
     let path = data_path(STORE)?;
     let bytes = serde_json::to_vec_pretty(store).map_err(|error| error.to_string())?;
     write_private(&path, &bytes)
@@ -615,6 +1040,32 @@ pub(crate) mod enterprise {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// What the servers of a test answer, by path, and what they were asked.
+    static ANSWERS: std::cell::Cell<fn(&str) -> (u16, &'static str)> = const { std::cell::Cell::new(|_| (404, "")) };
+    static ASKED: std::cell::RefCell<Vec<String>> = std::cell::RefCell::default();
+}
+
+/// In place of the engine's network, which a test of this crate does not have.
+#[cfg(test)]
+async fn fetch(request: HttpRequest) -> Result<HttpResponse, String> {
+    assert_eq!(request.cache, HttpCache::NoStore, "{}", request.url);
+    ASKED.with_borrow_mut(|asked| asked.push(format!("{} {:?}", request.url, request.headers)));
+    let path = request.url.splitn(4, '/').nth(3).unwrap_or_default();
+    let (status, body) = ANSWERS.get()(path);
+    let head = nsh_core::element::HttpHead { status, status_text: String::new(), url: request.url.clone(), redirected: false, headers: Vec::new() };
+    Ok(HttpResponse { head, body: body.into() })
+}
+
+/// Replaces the list of machines in a test.
+#[cfg(test)]
+pub(crate) fn set_hosts(hosts: Value) {
+    let mut store = read_store().unwrap();
+    store.insert("hosts".into(), hosts);
+    write_store(&store).unwrap();
+}
+
+#[cfg(test)]
 mod tests {
     use serde_json::json;
 
@@ -628,7 +1079,281 @@ mod tests {
         assert!(valid_flags(&json!({ "permissionModes": ["safety"], "permissionDefaultMode": "safety" })));
     }
 
-    use super::{classify_version, headers, normalize_host_url, stored_host};
+    #[test]
+    fn an_ssh_machine_that_leads_elsewhere_keeps_its_entry_without_credentials() {
+        use super::{forget_tunnels, read_store, write_store};
+        let given = |id: &str| json!({ "id": id, "label": id, "clientToken": id, "requestHeaders": { "X-Door": id }, "serverId": id });
+        write_store(json!({ "hosts": [given("gone"), given("moved"), given("kept")] }).as_object().unwrap()).unwrap();
+        forget_tunnels(&["gone".into()], &["moved".into()]).unwrap();
+        assert_eq!(read_store().unwrap()["hosts"], json!([{ "id": "moved", "label": "moved" }, given("kept")]));
+    }
+
+    #[test]
+    fn saving_one_machine_leaves_the_others_as_they_are_now() {
+        use super::{DesktopHosts, read_store, set_hosts};
+        let host = |id: &str, token: &str| json!({ "id": id, "label": id, "url": format!("http://{id}.test/"), "apiUrl": format!("http://{id}.test/"), "clientToken": token });
+        set_hosts(json!([host("a", "old"), host("removed", "r")]));
+        // Meanwhile `a` signed in again and `removed` went.
+        set_hosts(json!([host("a", "new"), host("removed", "r")]));
+        DesktopHosts::remove_host("removed".into()).unwrap();
+        DesktopHosts::save_host(host("paired", "p").to_string()).unwrap();
+        DesktopHosts::set_default(Some("a".into())).unwrap();
+        DesktopHosts::save_host(host("paired", "p2").to_string()).unwrap();
+        let store = read_store().unwrap();
+        assert_eq!(store["hosts"], json!([host("paired", "p2"), host("a", "new")]));
+        assert_eq!(store["defaultHostId"], json!("a"));
+    }
+
+    #[test]
+    fn a_server_gets_only_the_drafts_that_were_written_on_it() {
+        use super::{UNSAVED, runtime_key};
+        assert_eq!(runtime_key("local", "one"), "local");
+        assert_eq!(runtime_key("a", "one"), "host:a");
+        assert_eq!(runtime_key("a", "two"), "host:a~1");
+        assert_eq!(runtime_key("a", "one"), "host:a");
+
+        // A is seen without an id first, then B answers at its address and has one.
+        let nameless = [runtime_key("b", ""), runtime_key("b", "")];
+        let named = runtime_key("b", "B");
+        assert_eq!(named, "host:b");
+        let later = runtime_key("b", "");
+        assert!(nameless[0] != nameless[1] && !nameless.contains(&named) && !nameless.contains(&later) && later != named);
+        UNSAVED.with_borrow_mut(|store| store.clear());
+    }
+
+    #[test]
+    fn an_entry_whose_ssh_machine_is_not_listed_is_no_server_of_its_own() {
+        use super::{Credentials, DesktopHosts, may_carry, over_ssh, read_store, saved_host, set_hosts, update_target};
+        use crate::ssh::DesktopSsh;
+        let url = "http://127.0.0.1:4100/";
+        let machine = json!({ "instances": [{ "id": "box", "sshCommand": "ssh box", "remoteOpenchamber": { "mode": "external", "preferredPort": 3000 } }] });
+        DesktopSsh::set_instances(machine.to_string()).unwrap();
+        // Saved by an earlier build: which place gave this token is not known.
+        set_hosts(json!([{ "id": "box", "label": "Box", "url": url, "clientToken": "box", "requestHeaders": { "X-Door": "box" } }, { "id": "plain", "url": "http://p.test/", "clientToken": "p" }]));
+        let entry = || saved_host("box").unwrap().unwrap();
+        assert_eq!(over_ssh("box", Some(&entry())), Ok(true));
+        assert_eq!(Credentials::given_at(&entry(), &crate::ssh::place_text("box").unwrap()).token, "");
+
+        let mut store = read_store().unwrap();
+        super::keep_token(&mut store, "box", url, "new".into(), crate::ssh::place_text("box").as_deref());
+        super::write_store(&store).unwrap();
+        assert_eq!(Credentials::given_at(&entry(), &crate::ssh::place_text("box").unwrap()).token, "new");
+        assert_eq!(entry().get("requestHeaders"), None);
+        assert!(!DesktopHosts::get().unwrap().contains("sshPlace"));
+
+        // The list changed without the app: another place, then no list at all.
+        crate::ssh::set_list(json!({ "instances": [{ "id": "box", "sshCommand": "ssh elsewhere", "remoteOpenchamber": { "preferredPort": 3000 } }] }));
+        assert_eq!(Credentials::given_at(&entry(), &crate::ssh::place_text("box").unwrap()).token, "");
+        crate::ssh::set_list(json!({}));
+        assert!(over_ssh("box", Some(&entry())).is_err() && update_target("box").is_none());
+        assert!(!may_carry(url, "new", "{}") && may_carry("http://p.test/", "p", "{}"));
+        // Renaming it does not make it a server of its own either.
+        DesktopHosts::save_host(json!({ "id": "box", "label": "New name", "url": url, "clientToken": "new" }).to_string()).unwrap();
+        assert!(over_ssh("box", Some(&entry())).is_err());
+        assert_eq!(update_target("plain").map(|(base, credentials)| (base, credentials.token)), Some(("http://p.test/".into(), "p".into())));
+        set_hosts(json!([]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_behind_ssh_is_asked_to_update_through_its_open_tunnel_only() {
+        use super::{keep_token, read_store, update_target, write_store};
+        use crate::ssh::{end_tunnel, hold_tunnel, place_text};
+        hold_tunnel("update", "ssh box", "http://127.0.0.1:4100");
+        let mut store = read_store().unwrap();
+        keep_token(&mut store, "update", "http://127.0.0.1:4100", "box".into(), place_text("update").as_deref());
+        store["hosts"][0]["requestHeaders"] = json!({ "X-Door": "box" });
+        write_store(&store).unwrap();
+        let asked = || update_target("update").map(|(base, credentials)| (base, credentials.token, credentials.headers));
+        assert_eq!(asked(), Some(("http://127.0.0.1:4100".into(), "box".into(), r#"{"X-Door":"box"}"#.into())));
+        end_tunnel("update");
+        assert_eq!(asked(), None);
+    }
+
+    const VERSION: &str = r#"{"status":"ok","openchamberVersion":"2.9.0","compatibility":{"capabilities":["api.runtime-url.v1"],"apiVersion":1,"minClientApiVersion":1}}"#;
+
+    fn target_of(id: &str, wanted: impl Fn() -> bool) -> Result<super::Target, super::SwitchOutcome> {
+        super::ASKED.take();
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(super::switch_target(id, &wanted))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tunnel_gets_the_token_of_the_place_it_leads_to_and_only_while_it_is_open() {
+        use super::{ANSWERS, ASKED, read_store, write_store};
+        use crate::ssh::{end_tunnel, hold_tunnel, place_text, set_list, set_phase};
+        let url = "http://127.0.0.1:4100";
+        let list = |command: &str| json!({ "instances": [{ "id": "way", "sshCommand": command, "remoteOpenchamber": { "mode": "external", "preferredPort": 3000 } }] });
+        ANSWERS.set(|path| (200, if path == "health" { r#"{"serverId":"s"}"# } else { VERSION }));
+        hold_tunnel("way", "ssh a", url);
+        let give = |token: &str| {
+            let mut store = read_store().unwrap();
+            keep_token(&mut store, "way", url, token.into(), place_text("way").as_deref());
+            write_store(&store).unwrap();
+        };
+
+        give("of-a");
+        let target = target_of("way", || true).ok().unwrap();
+        assert!(ASKED.with_borrow(|asked| asked.iter().any(|line| line.contains("api/version") && line.contains("of-a"))));
+        assert!(target.ssh && !target.auth && target.server_id == "s" && (target.still)() && target.client.is_open());
+        end_tunnel("way");
+        assert!(!(target.still)() && !target.client.is_open());
+
+        // The token is of b. The list says a when the tunnel starts, and b again before it is up.
+        hold_tunnel("way", "ssh a", url);
+        set_list(list("ssh b"));
+        give("of-b");
+        set_list(list("ssh a"));
+        set_phase("way", "forwarding");
+        let target = target_of("way", || {
+            set_list(list("ssh b"));
+            set_phase("way", "ready");
+            true
+        });
+        assert!(target.is_ok());
+        let asked = ASKED.take();
+        assert!(!asked.is_empty() && !asked.iter().any(|line| line.contains("of-b")), "{asked:?}");
+        end_tunnel("way");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_list_sends_nothing_to_a_port_whose_tunnel_ended_between_two_requests() {
+        use super::{ANSWERS, ASKED, read_store, write_store};
+        use crate::ssh::{end_tunnel, hold_tunnel, place_text};
+        let url = "http://127.0.0.1:4100";
+        let probe = || {
+            hold_tunnel("list", "ssh a", url);
+            let mut store = read_store().unwrap();
+            keep_token(&mut store, "list", url, "of-list".into(), place_text("list").as_deref());
+            write_store(&store).unwrap();
+            ASKED.take();
+            let status = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
+                .block_on(super::probe_status(url, "of-list", "{}", "s"));
+            (status, ASKED.take().iter().map(|line| line.contains("of-list")).collect::<Vec<_>>())
+        };
+        const HEALTH: (u16, &str) = (200, r#"{"serverId":"s"}"#);
+        ANSWERS.set(|path| if path == "health" { HEALTH } else { (200, VERSION) });
+        assert_eq!(probe(), ("ok", vec![false, true, true]));
+        ANSWERS.set(|path| {
+            if path == "health" { end_tunnel("list"); HEALTH } else { (200, VERSION) }
+        });
+        assert_eq!(probe(), ("unreachable", vec![false]));
+        ANSWERS.set(|path| {
+            if path == "health" { HEALTH } else { end_tunnel("list"); (200, VERSION) }
+        });
+        assert_eq!(probe(), ("unreachable", vec![false, true]));
+    }
+
+    #[test]
+    fn a_token_an_earlier_build_kept_for_a_port_of_this_mac_is_not_sent_without_its_ssh_machine() {
+        use super::{ANSWERS, ASKED, DesktopHosts, may_carry, read_saved, read_store, saved_host, update_target, write_store};
+        let given = |id: &str, url: &str| json!({ "id": id, "label": id, "url": url, "apiUrl": url, "clientToken": "old", "requestHeaders": { "X-Door": "old" }, "serverId": "s" });
+        for (list, url) in [
+            (json!({}), "http://127.0.0.1:4100/"),
+            (json!({ "instances": [{ "id": "another", "sshCommand": "ssh box" }] }), "http://localhost:4100/"),
+            (json!({}), "http://[::1]:4100/"),
+        ] {
+            crate::ssh::set_list(list);
+            write_store(json!({ "hosts": [given("lost", url), given("far", "http://far.test/")] }).as_object().unwrap()).unwrap();
+            assert_eq!(update_target("lost").unwrap().1.token, "");
+            assert!(!format!("{:?}", read_saved().unwrap()["hosts"][0]).contains("old"));
+            assert_eq!(saved_host("far").unwrap().unwrap(), given("far", "http://far.test/"));
+
+            ANSWERS.set(|path| if path == "health" { (200, "{}") } else { (401, "") });
+            assert!(target_of("lost", || true).is_ok_and(|target| target.auth), "it asks to sign in");
+            assert!(!ASKED.take().iter().any(|line| line.contains("old")));
+
+            // Signed in again, now for the address itself.
+            let mut store = read_store().unwrap();
+            keep_token(&mut store, "lost", url, "new".into(), None);
+            write_store(&store).unwrap();
+            assert_eq!(update_target("lost").unwrap().1.token, "new");
+            assert!(may_carry(url, "new", "{}") && !DesktopHosts::get().unwrap().contains("ownAddress"));
+        }
+        DesktopHosts::save_host(given("typed", "http://127.0.0.1:4200/").to_string()).unwrap();
+        assert_eq!(saved_host("typed").unwrap().unwrap()["clientToken"], "old");
+        crate::ssh::set_list(json!({}));
+    }
+
+    #[test]
+    fn a_server_that_answers_something_else_about_itself_is_nobody_known() {
+        use super::{ANSWERS, ASKED, set_hosts};
+        set_hosts(json!([{ "id": "odd", "url": "http://odd.test/", "clientToken": "odd" }]));
+        ANSWERS.set(|_| (302, VERSION));
+        assert!(target_of("odd", || true).is_err_and(|refused| refused.status == "wrong-service"));
+        let asked = ASKED.take();
+        assert!(asked.len() == 1 && !asked[0].contains("Bearer"), "{asked:?}");
+        ANSWERS.set(|path| (200, if path == "health" { "<html>ok</html>" } else { VERSION }));
+        assert!(target_of("odd", || true).is_ok_and(|target| target.server_id.is_empty()));
+        ANSWERS.set(|_| (200, "<html>ok</html>"));
+        assert!(target_of("odd", || true).is_err_and(|refused| refused.status == "wrong-service"));
+        set_hosts(json!([]));
+    }
+
+    #[test]
+    fn a_login_in_an_address_is_neither_shown_nor_kept_nor_used() {
+        use super::{DesktopHosts, entry_address, read_saved, write_store};
+        write_store(json!({ "hosts": [{ "id": "old", "label": "https://me:pass@box.test/", "url": "https://me:pass@box.test/", "apiUrl": "https://me:pass@box.test/" }] }).as_object().unwrap()).unwrap();
+        assert!(!DesktopHosts::get().unwrap().contains("pass"));
+        assert!(!format!("{:?}", read_saved().unwrap()).contains("pass"));
+        DesktopHosts::save_host(json!({ "id": "new", "url": "https://me:pass@new.test" }).to_string()).unwrap();
+        let saved = read_saved().unwrap();
+        assert_eq!(saved["hosts"][0], json!({ "id": "new", "label": "https://new.test/", "url": "https://new.test/", "apiUrl": "https://new.test/" }));
+        for (saved, shown) in [
+            ("https://me:pass@box.test/app", "https://box.test/app"),
+            ("https://me@box.test", "https://box.test/"),
+            ("http://box.test/a@b?c=@d", "http://box.test/a@b?c=@d"),
+            ("http://box.test#a@evil.test", "http://box.test/"),
+        ] {
+            assert_eq!(entry_address(&json!({ "url": saved })).as_deref(), Some(shown));
+        }
+    }
+
+    use std::sync::Arc;
+
+    use super::{Way, classify_version, headers, host_client, keep_token, normalize_host_url, stored_host};
+
+    #[test]
+    fn a_new_token_goes_to_its_own_entry_only() {
+        let mut store = json!({ "hosts": [{ "id": "a", "clientToken": "one" }, { "id": "b", "clientToken": "two" }] });
+        let store = store.as_object_mut().unwrap();
+        keep_token(store, "b", "http://b", "three".into(), None);
+        assert_eq!(store["hosts"], json!([{ "id": "a", "clientToken": "one" }, { "id": "b", "clientToken": "three" }]));
+    }
+
+    #[test]
+    fn a_saved_machine_gets_its_own_credentials_and_nobody_elses() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            (0..2).map(|_| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut seen = String::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" { break; }
+                    seen.push_str(&line.to_lowercase());
+                }
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+                seen
+            }).collect::<Vec<_>>()
+        });
+        let way = Way { url: address.clone(), place: None, open: Arc::new(|| true) };
+        let saved = r#"{"X-Access-Id":"door","Authorization":"Bearer stolen"}"#;
+        assert!(host_client(&Way { url: address.clone(), place: None, open: Arc::new(|| false) }, "oc_client_one", saved).get("/api/info").is_err());
+        host_client(&way, "oc_client_one", saved).get("/api/info").unwrap();
+        host_client(&way, "", "").get("/api/info").unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen[0].contains("authorization: bearer oc_client_one") && seen[0].contains("x-access-id: door"));
+        assert!(!seen[0].contains("stolen"));
+        assert!(!seen[1].contains("authorization") && !seen[1].contains("x-access-id"));
+        let shown = format!("{:?}", host_client(&way, "oc_client_one", saved));
+        assert!(!shown.contains("oc_client_one") && !shown.contains("door"));
+    }
 
     #[test]
     fn keeps_only_http_urls_without_their_fragment() {

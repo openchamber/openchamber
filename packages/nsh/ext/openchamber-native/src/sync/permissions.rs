@@ -137,7 +137,7 @@ pub(super) fn refresh(slot: Slot, reset: bool) {
     }
     let Some((session, server, directory)) = followed(slot) else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
-    spawn(async move {
+    super::connection::spawn(async move {
         let route = folder_route(&format!("/api/session/{}/permission", encode(&session)), &directory);
         let result = hub_get(&server, &route).await.and_then(|answer| {
             let data = answer.get("data").unwrap_or(&answer);

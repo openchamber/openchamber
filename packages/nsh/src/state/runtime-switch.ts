@@ -42,6 +42,8 @@ const UNINITIALIZED_RUNTIME_KEY = "url:default";
 
 const endpoint = signal({ apiBaseUrl: "", runtimeKey: "" });
 let instanceGeneration = 0;
+let activeInstance = 0;
+const instanceEnded = new Set<() => void>();
 let activeSshForwarded: boolean | null = null;
 const willChange = new Set<RuntimeListener>();
 const changed = new Set<RuntimeListener>();
@@ -106,6 +108,7 @@ export const switchRuntimeEndpoint = (options: {
   requestHeaders?: Record<string, string> | null;
   relay?: unknown;
   sshForwarded?: boolean;
+  instance?: number;
 }): void => {
   const apiBaseUrl = options.apiBaseUrl.trim();
   const previousApiBaseUrl = untracked(getRuntimeApiBaseUrl);
@@ -115,7 +118,12 @@ export const switchRuntimeEndpoint = (options: {
   const sshForwarded = options.sshForwarded ?? (apiBaseUrl === previousApiBaseUrl && key === previousRuntimeKey && isSshForwardedRuntime());
   const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey: key, previousRuntimeKey, privateRelay: Boolean(options.relay) };
   announce(WILL_CHANGE_EVENT, willChange, detail);
-  if (runtimeChanged) instanceGeneration += 1;
+  const instance = options.instance ?? activeInstance;
+  if (runtimeChanged || instance !== activeInstance) {
+    activeInstance = instance;
+    instanceGeneration += 1;
+    for (const end of [...instanceEnded]) end();
+  }
   activeSshForwarded = sshForwarded;
   endpoint.set({ apiBaseUrl, runtimeKey: key });
   shareWithOpaqueFrame(apiBaseUrl);
@@ -141,6 +149,11 @@ function listen(type: string, listeners: Set<RuntimeListener>, callback: Runtime
   host.addEventListener(type, listener);
   return () => host.removeEventListener(type, listener);
 }
+
+export const subscribeRuntimeInstanceEnded = (callback: () => void): (() => void) => {
+  instanceEnded.add(callback);
+  return () => instanceEnded.delete(callback);
+};
 
 export const subscribeRuntimeEndpointWillChange = (callback: RuntimeListener): (() => void) => listen(WILL_CHANGE_EVENT, willChange, callback);
 
