@@ -974,7 +974,7 @@
     },
     "land/land": {
       "executable": true,
-      "sha256": "e3b71662e2ee2836000319d38e1e8cc40891d4c9b64898d8b938cf54278e26af"
+      "sha256": "40e946569aac31a1d825400d370a6e4c2ed63b2c239bcb5b90b9b8b1aa84ca3e"
     },
     "land/land.py": {
       "executable": true,

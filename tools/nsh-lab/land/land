@@ -3,5 +3,7 @@
 set -eu
 home=${NSH_LAND_HOME:-$HOME/.openchamber-nsh/land}
 branch=refs/remotes/origin/port/nsh
-code=$(git -C "$home/repo" show "${NSH_LAND_SOURCE:-$branch}:tools/nsh-lab/land/land.py"; printf x)
-exec /usr/bin/env python3 -c "${code%x}" "$@"
+# Python reads the code from Git by itself: Linux takes no argument over 128 KB, and land.py is larger.
+exec /usr/bin/env python3 -c 'import subprocess, sys
+exec(compile(subprocess.run(["git", "-C", sys.argv.pop(1), "show", sys.argv.pop(1)], stdout=subprocess.PIPE, check=True).stdout, "<string>", "exec"))' \
+  "$home/repo" "${NSH_LAND_SOURCE:-$branch}:tools/nsh-lab/land/land.py" "$@"
