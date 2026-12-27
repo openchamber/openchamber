@@ -12,6 +12,7 @@ import { createPress } from "./press";
 import { defineProps } from "./props";
 import type { PageSeam } from "./seam";
 import { createSelection } from "./selection";
+import { listenForCopy } from "./copy";
 import { isField, mark } from "./walk";
 
 const TOUCH = /^on(Touch|(Start|Move)ShouldSetResponder|Responder)/;
@@ -36,6 +37,7 @@ export function createEvents(seam: PageSeam, observe: (element: PageElement) => 
   const hover = createHover(page);
   const files = createFileDrop(page);
   const selection = createSelection(page);
+  listenForCopy(root);
   const wheel = createWheel(page, keys.scrollerOf);
   page.connect(seam.input({
     ...files,

@@ -30,6 +30,7 @@ export interface PageEvent {
   deltaY: number;
   deltaMode: number;
   dataTransfer: PageTransfer | null;
+  readonly clipboardData?: { getData(type: string): string; setData(type: string, value: string): void } | null;
   getCoalescedEvents?(): readonly PageEvent[];
   preventDefault(): void;
   stopPropagation(): void;
@@ -216,9 +217,10 @@ export interface PageStyle {
   overflowX: string;
   overflowY: string;
   direction: string;
+  whiteSpace: string;
 }
 
-export type PageRange = { getBoundingClientRect(): PageRect; intersectsNode(node: PageNode): boolean; toString(): string; selectNodeContents(node: PageNode): void; setEnd(node: PageNode, offset: number): void; readonly startContainer: PageNode; readonly startOffset: number; cloneRange(): PageRange };
+export type PageRange = { getBoundingClientRect(): PageRect; intersectsNode(node: PageNode): boolean; toString(): string; selectNodeContents(node: PageNode): void; setEnd(node: PageNode, offset: number): void; readonly startContainer: PageNode; readonly startOffset: number; readonly endContainer: PageNode; readonly endOffset: number; cloneRange(): PageRange };
 
 export type PageSelection = {
   readonly rangeCount: number;

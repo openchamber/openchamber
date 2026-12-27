@@ -1,0 +1,739 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -887,6 +887,8 @@
+             }
+             el
+         })
++        // OpenChamber's composer pastes a copy so marked as its plain text.
++        .copy_as("within data-openchamber-copy")
+         .app_class(move || props.classes.with(|c| c.root.clone()))
+         .inline_style(move || {
+             props
+@@ -1693,7 +1695,7 @@
+                         ColumnAlign::Right => column.items_end(),
+                         ColumnAlign::Left | ColumnAlign::None => column,
+                     };
+-                    self.part(column, Part::Paragraph).into_element()
++                    self.part(column, Part::Paragraph).copy_as("p").into_element()
+                 }
+                 None => {
+                     let reads = direction::of_paragraph(content);
+@@ -1709,10 +1711,10 @@
+                         _ => BODY_SIZE - BLOCK_GAP,
+                     };
+                     match self.parted(content, key, tail, (above, BODY_SIZE - BLOCK_GAP), &dress_piece) {
+-                        Some(column) => self.part(column, Part::Paragraph).into_element(),
++                        Some(column) => self.part(column, Part::Paragraph).copy_as("p").into_element(),
+                         None => {
+                             let parts: Vec<Part> = std::iter::once(Part::Paragraph).chain(task.take()).collect();
+-                            self.parts(dress(self.paragraph(content, key, tail)), &parts).into_element()
++                            self.parts(dress(self.paragraph(content, key, tail)), &parts).copy_as("p").into_element()
+                         }
+                     }
+                 }
+@@ -1749,7 +1751,7 @@
+                         .letter_spacing(px(h.size * h.tracking))
+                         .mt(px(h.margin_top(before)))
+                         .role(AccessibilityRole::Header);
+-                    return self.parts(el, &[Part::Heading, part]).into_element();
++                    return self.parts(el, &[Part::Heading, part]).copy_as(format!("h{level}")).into_element();
+                 }
+                 let el = self
+                     .with_line(h.size * h.line, || {
+@@ -1764,7 +1766,7 @@
+                     .mt(px(h.margin_top(before)))
+                     .role(AccessibilityRole::Header);
+                 self.strong_in.set(strong_in);
+-                self.parts(el, &[Part::Heading, part]).into_element()
++                self.parts(el, &[Part::Heading, part]).copy_as(format!("h{level}")).into_element()
+             }
+             Block::Blockquote {
+                 children,
+@@ -1798,7 +1800,7 @@
+                         quote
+                     }
+                 };
+-                self.part(quote, Part::Blockquote).into_element()
++                self.part(quote, Part::Blockquote).copy_as("blockquote").into_element()
+             }
+             Block::Blockquote {
+                 children,
+@@ -1875,6 +1877,7 @@
+                         .my(px(BODY_SIZE * 1.6 - BLOCK_GAP)),
+                     Part::Rule,
+                 )
++                .copy_as("hr")
+                 .into_element(),
+             Block::Details {
+                 open,
+@@ -1939,6 +1942,7 @@
+             parts.push(Part::LooseList);
+         }
+         self.parts(column.gap(px(ITEM_GAP)), &parts)
++            .copy_as(if ordered { "ol" } else { "ul" })
+     }
+ 
+     fn list_rows(
+@@ -2170,6 +2174,12 @@
+                 Part::UnorderedListItem
+             };
+             self.parts(row, &[Part::ListItem, kind])
++                .copy_as(match item.checked {
++                    Some(true) => "li checked".to_owned(),
++                    Some(false) => "li open".to_owned(),
++                    None if ordered => format!("li {}", start as usize + i),
++                    None => "li".to_owned(),
++                })
+                 .child(before)
+                 .child(if loose {
+                     self.parts(content, &[Part::ListItemContent, Part::LooseListItemContent])
+@@ -2380,6 +2390,7 @@
+                 .child(self.chrome(view()).child(title));
+             return self
+                 .parts(self.blocks(column, children, key, tail), &[Part::Blockquote, Part::Alert, part])
++                .copy_as("blockquote")
+                 .into_element();
+         }
+         if is_terminal() {
+@@ -2442,6 +2453,7 @@
+             .bg(move || tint().opacity(0.08));
+         let row = laid_out(row, direction::of_blocks(children));
+         self.parts(row, &[Part::Blockquote, Part::Alert, part])
++            .copy_as("blockquote")
+             .child(self.part(icon, Part::AlertIcon))
+             .child(self.blocks(column, children, key, tail))
+             .into_element()
+@@ -2668,7 +2680,7 @@
+                         .when(self.selectable, |t| t.select_text()),
+                     tail,
+                 );
+-                let body = self.part(body, Part::CodeBlockCode);
++                let body = self.part(body, Part::CodeBlockCode).copy_as(copied_code(&code().language));
+                 match wrap {
+                     true => body.w_full().min_w_0().into_element(),
+                     false => body.into_element(),
+@@ -2735,7 +2747,7 @@
+                     .px(px(16.0))
+                     .py(px(14.0))
+                     .child(texts);
+-                let column = self.part(column, Part::CodeBlockCode);
++                let column = self.part(column, Part::CodeBlockCode).copy_as(copied_code(&code().language));
+                 match wrap {
+                     true => column.w_full().min_w_0().into_element(),
+                     false => column.into_element(),
+@@ -2756,8 +2768,9 @@
+         // line's top (the code's top padding is the column's, by its part).
+         let numbers = self.code_line_numbers.then(|| {
+             let cx = self.clone();
++            // Not in a selection: a copy is the code alone.
+             self.part(
+-                view()
++                self.chrome(view())
+                     .relative()
+                     .flex_none()
+                     .font_family(mono_font)
+@@ -3131,6 +3144,7 @@
+                 super::document::inline_text(content, &mut name);
+                 let content = self.grid_content(content, &format!("{key}.{r}.{c}"), end, align(c), r == 0);
+                 self.grid_cell(r, line, c, span, columns)
++                    .copy_as(copied_cell(r, c, span, align(c)))
+                     .label(name)
+                     .child(content)
+                     .into_element()
+@@ -3195,7 +3209,7 @@
+                     let cx = cx.clone();
+                     let text_key = format!("{key}.{r}.{c}");
+                     let alignment = align.get(c).copied().unwrap_or_default();
+-                    let cell = cx.grid_cell(r, line, c, 1, columns);
++                    let cell = cx.grid_cell(r, line, c, 1, columns).copy_as(copied_cell(r, c, 1, alignment));
+                     cells.push(
+                         cell.child(dynamic(move || {
+                             item.with(|record| {
+@@ -3353,7 +3367,7 @@
+             })
+             .when(fit && !self.streaming, |v| v.whitespace_normal())
+             .when((!fit || self.streaming) && !self.table_cell_wrap, |v| v.whitespace_nowrap());
+-        let grid = self.part(frame, Part::TableGrid).children(grid);
++        let grid = self.part(frame, Part::TableGrid).copy_as("table").children(grid);
+         let table = view()
+             .flex_col()
+             .text_size(px(TABLE_SIZE))
+@@ -3547,7 +3561,8 @@
+                 .child(name)
+                 .when(level.is_some(), |row| row.items_center()),
+             parts,
+-        );
++        )
++        .copy_as("summary");
+         // The content is made each time it opens, its tasks counted from
+         // the same place each time; what follows counts on after them.
+         let cx = self.clone();
+@@ -3563,6 +3578,7 @@
+             cx.blocks(view().flex_col().gap(px(BLOCK_GAP)), &children, &key, tail)
+         };
+         self.part(view().flex_col().gap(px(ITEM_GAP * 2.0)), Part::Details)
++            .copy_as("details")
+             .child(summary)
+             .child(when(move || shown.get(), body))
+             .into_element()
+@@ -4535,6 +4551,25 @@
+         count += u32::from(may_break(c, next, BROWSER));
+     }
+     count
++}
++
++/// What a code block is in a copy's HTML ([`Element::copy_as`]).
++fn copied_code(language: &Option<String>) -> String {
++    match language.as_deref().and_then(|l| l.split_whitespace().next()) {
++        Some(language) => format!("pre {language}"),
++        None => "pre".to_owned(),
++    }
++}
++
++/// What a table's cell at row `r` and column `c` is in a copy's HTML.
++fn copied_cell(r: usize, c: usize, span: usize, align: ColumnAlign) -> String {
++    let tag = if r == 0 { "th" } else { "td" };
++    match align {
++        ColumnAlign::Center => format!("{tag} {r} {c} {span} center"),
++        ColumnAlign::Right => format!("{tag} {r} {c} {span} right"),
++        ColumnAlign::Left => format!("{tag} {r} {c} {span} left"),
++        ColumnAlign::None => format!("{tag} {r} {c} {span}"),
++    }
+ }
+ 
+ /// Code in text: monospace, smaller, on a rounded background (the text's
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -8543,6 +8543,13 @@
+                     flags |= dirty::VIEW_PROPS;
+                 }
+             }
++            Prop::CopyAs(value) => {
++                let props = node.props.get_or_insert_default();
++                if props.copy_as != value {
++                    props.copy_as = value;
++                    flags |= dirty::VIEW_PROPS;
++                }
++            }
+             Prop::ContinuesText(value) => {
+                 let props = node.props.get_or_insert_default();
+                 if props.continues_text != value {
+diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
+--- a/crates/nsh-core/src/element/builder.rs
++++ b/crates/nsh-core/src/element/builder.rs
+@@ -1190,6 +1190,19 @@
+         self
+     }
+ 
++    /// What the view is in the `text/html` a browser's copy takes with the
++    /// selection: positioned boxes say nothing of the list, table or code
++    /// they draw. A tag, then what it needs (the web player's `copiedHtml`
++    /// lists them); `"within NAME"` names the attribute of the element
++    /// around a copy that stays inside the view. It draws nothing and other
++    /// platforms ignore it. Internal: only the base components (`TextView`)
++    /// and views around them use it; not part of the public API.
++    #[doc(hidden)]
++    fn copy_as(mut self, html: impl Into<std::sync::Arc<str>>) -> Self {
++        super::host::set(self.node(), Prop::CopyAs(Some(html.into())));
++        self
++    }
++
+     /// Hands the view's position among its siblings to its children: their
+     /// `first:`, `last:`, `odd:`, `even:` and `only:` classes read the
+     /// view's place, not theirs among its children. For a view that only
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -4348,6 +4348,10 @@
+     /// them ([`crate::selection`]). Set by components
+     /// (`Element::continues_text`), never by JS.
+     ContinuesText(bool),
++    /// What the view is in the HTML of a copy: a tag and its details
++    /// (`"li"`, `"ol"`, `"td 2 0 1 right"`). Set by components
++    /// (`Element::copy_as`), never by JS.
++    CopyAs(Option<Arc<str>>),
+     /// The view's children take its own position among its siblings
+     /// (`first:`, `last:`, `odd:`, `even:`, `only:`), not theirs among
+     /// its children: a node that only wraps its content. Set by
+diff --git a/crates/nsh-core/src/props.rs b/crates/nsh-core/src/props.rs
+--- a/crates/nsh-core/src/props.rs
++++ b/crates/nsh-core/src/props.rs
+@@ -582,6 +582,8 @@
+     /// and a double or triple click selects across them
+     /// ([`crate::selection::SelectionTexts::continues`]).
+     pub continues_text: bool,
++    /// What the view is in the HTML of a copy (`Element::copy_as`).
++    pub copy_as: Option<Arc<str>>,
+     /// `ios={{ scrollEdgeElement }}`: the scroll view the view floats
+     /// over and the edge of it the view sits at. Resolved by the core from
+     /// the element the app names; `None` when it names none or that element
+diff --git a/crates/nsh-core/src/selection.rs b/crates/nsh-core/src/selection.rs
+--- a/crates/nsh-core/src/selection.rs
++++ b/crates/nsh-core/src/selection.rs
+@@ -1649,7 +1649,7 @@
+ /// selection leaves out before it (`chrome`, its content and frame): that
+ /// text when it is a short marker drawn on the text's first row, to its
+ /// left (a list item's `•`, `2.` or `a)`, or a longer number such as
+-/// `1000.` or `xviii.`). A backend listing an area's
++/// `1000.` or `xviii.`). Digits alone are a line's number, not a marker. A backend listing an area's
+ /// texts calls it with the unselectable text it passed last.
+ pub fn marker_of(
+     chrome: Option<&(String, Bounds<Points>)>,
+@@ -1660,8 +1660,8 @@
+     let number = text.strip_suffix('.').is_some_and(|n| {
+         n.bytes().all(|b| b.is_ascii_digit()) || n.bytes().all(|b| b"ivxlcdm".contains(&b))
+     });
+-    let short =
+-        !text.is_empty() && (text.chars().count() <= 4 || number) && !text.contains('\n');
++    let digits = text.bytes().all(|b| b.is_ascii_digit());
++    let short = !digits && (text.chars().count() <= 4 || number) && !text.contains('\n');
+     let beside = at.right() <= frame.left() + Points(1.0)
+         && at.top() < frame.top() + Points(24.0)
+         && frame.top() < at.bottom();
+@@ -2840,6 +2840,15 @@
+                  <b><i>this</i></b></p><p>\u{2022} <i>one &amp; two</i></p>"
+             )
+         );
++    }
++
++    #[test]
++    fn a_line_number_is_no_marker() {
++        let at = |x: f32| Bounds::new(point(px(x), px(0.0)), size(px(10.0), px(20.0)));
++        let beside = |text: &str| marker_of(Some(&(text.to_owned(), at(0.0))), at(20.0));
++        assert_eq!(beside("12"), None);
++        assert_eq!(beside("12."), Some("12.".to_owned()));
++        assert_eq!(beside("\u{2022}"), Some("\u{2022}".to_owned()));
+     }
+ 
+     #[test]
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -992,6 +992,10 @@
+     if p.continues_text {
+         s.push_str(",\"continuesText\":true");
+     }
++    // What it is in a copy's HTML (`copiedHtml`).
++    if let Some(html) = &p.copy_as {
++        let _ = write!(s, ",\"copyAs\":{}", json_str(html));
++    }
+     // A shown overlay's place in the Tab order: after this view
+     // (`overlayTab`).
+     if let Some(after) = p.tab_after {
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -1141,6 +1141,213 @@
+   });
+ }
+ 
++/** The characters HTML gives a meaning, escaped. */
++const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
++
++/** Families of fixed-width characters: text in one is code. */
++const CODE_FONT = /mono|menlo|consolas|courier/i;
++
++/** Views that hold text in a copy; any other text is a block of its own. */
++const TEXT_BLOCKS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "summary", "pre"]);
++
++/** The `[text, href]` parts of the characters of `run` from `from` to `to`:
++ * a link's are in an element of their own (`fillRun`). */
++function linkedParts(run, from, to) {
++  const out = [];
++  let at = 0;
++  for (const child of run.childNodes) {
++    const text = child.textContent;
++    const part = text.slice(Math.max(0, from - at), Math.max(0, to - at));
++    if (part) out.push([part, child.localName === "a" ? child.getAttribute("href") : null]);
++    at += text.length;
++  }
++  return out;
++}
++
++/** The opening and closing tags of a block of a copy (`copyAs`). */
++function copiedTags({ tag, more, parts }) {
++  switch (tag) {
++    case "pre": return [more[0] ? `<pre><code class="language-${escapeHtml(more[0])}">` : "<pre><code>", "</code></pre>"];
++    // Its first item here can be a later one of the list.
++    case "ol": {
++      const first = parts[0]?.more?.[0];
++      return [/^\d+$/.test(first) && first !== "1" ? `<ol start="${first}">` : "<ol>", "</ol>"];
++    }
++    case "li": {
++      const task = more[0] === "checked" || more[0] === "open";
++      return [task ? `<li><input type="checkbox" disabled=""${more[0] === "checked" ? ' checked=""' : ""}> ` : "<li>", "</li>"];
++    }
++    case "td":
++    case "th": {
++      const span = Number(more[2]) > 1 ? ` colspan="${Number(more[2])}"` : "";
++      return [`<${tag}${span}${more[3] ? ` style="text-align: ${escapeHtml(more[3])}"` : ""}>`, `</${tag}>`];
++    }
++    case "details": return ['<details open="">', "</details>"];
++    case "hr": return ["<hr>", ""];
++    default: return [`<${tag}>`, `</${tag}>`];
++  }
++}
++
++/** A block's characters: `[text, marks]` in order, the marks (`strong`,
++ * `a href="…"`) open across parts that share them. */
++function copiedText(parts, code) {
++  let out = "";
++  let open = [];
++  const mark = (next) => {
++    let shared = 0;
++    while (shared < open.length && open[shared] === next[shared]) shared++;
++    for (const name of open.slice(shared).reverse()) out += `</${name.split(" ")[0]}>`;
++    for (const name of next.slice(shared)) out += `<${name}>`;
++    open = next;
++  };
++  for (const [text, marks] of parts) {
++    if (code) out += escapeHtml(text);
++    else {
++      mark(marks);
++      out += escapeHtml(text).replaceAll("\n", "<br>");
++    }
++  }
++  mark([]);
++  return out;
++}
++
++/** A block of a copy and what is in it, as HTML. */
++function copiedBlock(block) {
++  const [before, after] = copiedTags(block);
++  let out = "";
++  let text = [];
++  const flush = () => {
++    out += copiedText(text, block.tag === "pre");
++    text = [];
++  };
++  // The one paragraph of a list's item or a cell is its text.
++  const paragraphs = block.parts.filter((part) => part.tag === "p");
++  const bare = ["li", "td", "th", "summary"].includes(block.tag) && paragraphs.length === 1 ? paragraphs[0] : null;
++  // A cell without text has no run here: the others keep their columns. The
++  // row a copy begins in starts at its first cell, as a browser's does.
++  let column = block.begins ? Number(block.parts[0]?.more?.[1]) : 0;
++  for (const part of block.parts) {
++    if (Array.isArray(part)) {
++      text.push(part);
++      continue;
++    }
++    flush();
++    if (block.tag === "tr") {
++      for (; column < Number(part.more[1]); column++) out += `<${part.tag}></${part.tag}>`;
++      column += Number(part.more[2]) || 1;
++    }
++    out += part === bare ? copiedText(part.parts, false) : copiedBlock(part);
++  }
++  flush();
++  return before + out + after;
++}
++
++/**
++ * What a copy of text gives other programs beside its plain text: the
++ * selection as HTML (`text/html`), as a browser copies a page. The runs are
++ * positioned boxes, so the structure comes from what their views say they
++ * are (`copyAs`, `Element::copy_as`):
++ *
++ * - `p`, `h1` to `h6`, `blockquote`, `ul`, `ol`, `table`, `details`, `summary` and `hr`;
++ * - `li` with its number, or `checked` or `open` for a task;
++ * - `td` and `th` with their row, column, columns spanned and alignment;
++ * - `pre` with its language;
++ * - `within NAME`: a copy that stays inside the view is in an element with that attribute.
++ *
++ * Any other text is a paragraph, or code when all of it is fixed-width, and
++ * lines close to each other are one (`joins`). Only what was copied is in
++ * it: no controls and no classes. Null for nothing but code, which an editor
++ * takes as plain text. `pieces` is what {@link Player.selectedText} took.
++ */
++function copiedHtml(pieces, root) {
++  const paths = new Map();
++  /** The blocks around text `el`, outermost first, and the view its copy is `within`. */
++  const pathOf = (el) => {
++    if (paths.has(el)) return paths.get(el);
++    const path = { steps: [], within: null };
++    for (let at = el; at && at !== root; at = at.parentElement) {
++      const [tag, ...more] = at._props?.copyAs?.split(" ") ?? [];
++      if (tag === "within") path.within ??= { view: at, name: more[0] };
++      else if (tag) {
++        path.steps.unshift({ key: at, tag, more });
++        // A grid's cells are beside each other: their row is a number.
++        if (tag === "td" || tag === "th") {
++          const part = tag === "th" ? "thead" : "tbody", table = at.parentElement._id;
++          path.steps.unshift({ key: `${table} ${part}`, tag: part, more: [] }, { key: `${table} ${more[0]}`, tag: "tr", more: [] });
++        }
++      }
++    }
++    if (!TEXT_BLOCKS.has(path.steps.at(-1)?.tag)) {
++      const code = [...el.querySelectorAll(":scope > .nsh-run")].every((run) => CODE_FONT.test(getComputedStyle(run).fontFamily));
++      path.steps.push({ key: el, tag: code ? "pre" : "p", more: [], loose: true });
++    }
++    paths.set(el, path);
++    return path;
++  };
++  const rules = [...root.querySelectorAll(".nsh-copy-rule")];
++  const follows = (a, b) => a.compareDocumentPosition(b) & 4;
++  const top = { parts: [] };
++  const blocks = [];
++  let open = [];
++  let last = null;
++  let within;
++  for (const { run, text, kind, joins, from, to } of pieces) {
++    const el = run.parentNode;
++    const { steps, within: view } = pathOf(el);
++    if (!last) within = view;
++    else if (within?.view !== view?.view) within = null;
++    if (el !== last) {
++      const block = open.at(-1);
++      const next = steps.at(-1);
++      let shared = 0;
++      while (shared < open.length && open[shared].key === steps[shared]?.key) shared++;
++      const goesOn = last && (joins === "on" || shared === steps.length
++        || (block.loose && next.loose && block.tag === next.tag && joins !== "block" && shared === steps.length - 1));
++      if (goesOn) {
++        const ended = block.tag === "pre" && block.parts.at(-1)?.[0].endsWith("\n");
++        if (joins !== "on" && !ended) block.parts.push([block.tag !== "pre" && joins === "beside" ? " " : "\n", []]);
++      } else {
++        open = open.slice(0, shared);
++        const around = open.at(-1) ?? top;
++        // A rule holds no text: those the selection passed, in their place.
++        if (last) for (const rule of rules) if (follows(last, rule) && follows(rule, el)) around.parts.push({ tag: "hr", more: [], parts: [] });
++        for (const step of steps.slice(shared)) {
++          const made = { ...step, parts: [], begins: !last };
++          (open.at(-1) ?? top).parts.push(made);
++          open.push(made);
++        }
++        blocks.push(open.at(-1));
++      }
++      last = el;
++    }
++    const block = open.at(-1);
++    // A list numbers its own items.
++    if (kind === "marker" && open.some(({ tag }) => tag === "li")) continue;
++    if (kind !== "run" || block.tag === "pre") {
++      block.parts.push([text, kind === "run" ? [] : block.parts.at(-1)?.[1] ?? []]);
++      continue;
++    }
++    const style = getComputedStyle(run);
++    const marks = [];
++    // A heading's own weight is not emphasis.
++    if (Number(style.fontWeight) >= 600 && !/^(h\d|th)$/.test(block.tag)) marks.push("strong");
++    if (style.fontStyle === "italic") marks.push("em");
++    if (style.textDecorationLine.includes("line-through")) marks.push("del");
++    if (CODE_FONT.test(style.fontFamily)) marks.push("code");
++    for (const [part, href] of linkedParts(run, from, to)) {
++      const shown = part.replaceAll(ATTACHMENT, "");
++      if (shown) block.parts.push([shown, href == null ? marks : [`a href="${escapeHtml(href)}"`, ...marks]]);
++    }
++  }
++  if (!blocks.length || blocks.every(({ tag }) => tag === "pre") && blocks.length === 1) return null;
++  // Part of one text goes on in the text it is pasted into.
++  const alone = blocks.length === 1;
++  const out = alone ? copiedText(blocks[0].parts, false) : top.parts.map(copiedBlock).join("");
++  if (!within) return out;
++  const tag = alone ? "span" : "div";
++  return `<${tag} ${within.name}="">${out}</${tag}>`;
++}
++
+ /** The text node and offset of character `offset` of a run. */
+ function runPoint(run, offset) {
+   const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+@@ -5943,6 +6150,8 @@
+     el.classList.toggle("nsh-inert", pe === "none");
+     el.classList.toggle("nsh-box-none", pe === "box-none");
+     el.classList.toggle("nsh-area", !!props.selectableView);
++    // A rule has no text for a copy to find it by (`copiedHtml`).
++    el.classList.toggle("nsh-copy-rule", props.copyAs === "hr");
+     // `hitSlop`, as [top, right, bottom, left]: the box around the view `.nsh-slop` draws for the hit test.
+     const [top, right, bottom, left] = (props.hitSlop ?? [0, 0, 0, 0]).map((v) => Math.max(0, v));
+     const slop = top || right || bottom || left ? `${-top}px ${-right}px ${-bottom}px ${-left}px` : null;
+@@ -13790,7 +13999,8 @@
+       chrome = null;
+       if (chromeArea !== area) continue;
+       const text = c.textContent.trim();
+-      if (!text || ([...text].length > 4 && !/^(\d+|[ivxlcdm]+)\.$/.test(text)) || text.includes("\n")) continue;
++      // Digits alone are a line's number.
++      if (!text || /^\d+$/.test(text) || ([...text].length > 4 && !/^(\d+|[ivxlcdm]+)\.$/.test(text)) || text.includes("\n")) continue;
+       const scale = area.offsetHeight ? area.getBoundingClientRect().height / area.offsetHeight : 1;
+       const at = c.getBoundingClientRect();
+       const frame = el.getBoundingClientRect();
+@@ -13811,18 +14021,22 @@
+    * are left out, as the native platforms copy. */
+   copyText(e) {
+     if (e.target.closest?.(".nsh-field")) return;
+-    const out = this.selectedText();
++    const pieces = [];
++    const out = this.selectedText(null, null, pieces);
+     // Nothing selectable selected, or hidden characters only: the
+     // clipboard keeps what it has.
+     if (!out) return;
+     e.preventDefault();
+     e.clipboardData.setData("text/plain", out);
++    const html = copiedHtml(pieces, this.root);
++    if (html) e.clipboardData.setData("text/html", html);
+   }
+ 
+   /** The selected text as {@link copyText} copies it, or null when nothing
+    * selectable in this player is selected; within `only` (an element)
+-   * when given, of `given` (a range) instead of the selection when given. */
+-  selectedText(only = null, given = null) {
++   * when given, of `given` (a range) instead of the selection when given.
++   * `pieces` takes what it is made of, for {@link copiedHtml}. */
++  selectedText(only = null, given = null, pieces = null) {
+     let range = given;
+     if (!range) {
+       const sel = getSelection();
+@@ -13859,22 +14073,26 @@
+       const start = run._start + from, end = run._start + Math.max(from, to);
+       covered.set(run.parentNode, span ? [Math.min(span[0], start), Math.max(span[1], end)] : [start, end]);
+     }
+-    const write = (run, s) => {
++    const write = (run, s, kind = "text", from, to) => {
+       if (!s) return;
+       found = true;
++      let joins = "same";
+       const area = this.areaOf(run.parentNode);
+       if (last !== run.parentNode) {
+         const box = area ? run.parentNode.getBoundingClientRect() : null;
+         const cells = rows.at(-1)?.cells;
+         if (last && area && area === lastArea && run.parentNode._props?.continuesText) {
+           cells[cells.length - 1] = cells.at(-1).replace(/\n$/, "");
++          joins = "on";
+         } else if (last && area && area === lastArea && box.top < lastBox.bottom && lastBox.top < box.bottom) {
+           cells[cells.length - 1] = cells.at(-1).replace(/\n$/, "");
+           cells.push("");
++          joins = "beside";
+         } else {
+           const scale = area && area.offsetHeight ? area.getBoundingClientRect().height / area.offsetHeight : 1;
+           const gap = !!last && !!area && area === lastArea && (box.top - lastBox.bottom) / scale >= BLOCK_BREAK - 0.5;
+           rows.push({ cells: [""], gap });
++          joins = gap || area !== lastArea ? "block" : "line";
+         }
+         last = run.parentNode;
+         lastArea = area;
+@@ -13882,6 +14100,7 @@
+       }
+       const cells = rows.at(-1).cells;
+       cells[cells.length - 1] += s;
++      pieces?.push({ run, text: s, kind, joins, from, to });
+     };
+     let markers = null;
+     for (const [run, text, from, to] of reached) {
+@@ -13890,7 +14109,7 @@
+       if (from === 0 && from < to) {
+         markers ??= this.listMarkers();
+         const marker = markers.get(run.parentNode);
+-        if (marker && run === run.parentNode.querySelector(".nsh-run")) write(run, marker + " ");
++        if (marker && run === run.parentNode.querySelector(".nsh-run")) write(run, marker + " ", "marker");
+       }
+       const copies = (before) => span ? copiesAround(run.parentNode._copyTexts, run._run, before, span[0], span[1]) : "";
+       write(run, copies(true));
+@@ -13900,11 +14119,11 @@
+         // but is not copied; the line's break after it still is.
+         if (getComputedStyle(run).visibility !== "hidden") {
+           const part = text.slice(from, to);
+-          write(run, this.areaOf(run.parentNode) ? part.replaceAll(ATTACHMENT, "") : part);
++          write(run, this.areaOf(run.parentNode) ? part.replaceAll(ATTACHMENT, "") : part, "run", from, to);
+         }
+       }
+       write(run, copies(false));
+-      if (from < to && to === text.length && run._after) write(run, run._after);
++      if (from < to && to === text.length && run._after) write(run, run._after, "break");
+     }
+     if (!found) return null;
+     let out = "";
+diff --git a/crates/nsh-platform-web/web/selection-browser.test.mjs b/crates/nsh-platform-web/web/selection-browser.test.mjs
+--- a/crates/nsh-platform-web/web/selection-browser.test.mjs
++++ b/crates/nsh-platform-web/web/selection-browser.test.mjs
+@@ -215,3 +215,90 @@
+     assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
+   } finally { await rm(dir, { recursive: true, force: true }); }
+ });
++
++// Positioned boxes say nothing of the list, table or code they draw: a copy
++// takes that from `copyAs`, and gives a rich field what a page would.
++test('a copy gives the structure its views name as HTML', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-copied-html-browser-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player };').toString('base64');
++    await writeFile(join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><style>
++      #root div { position:relative; } .nsh-run { user-select:text; white-space:pre; font:16px/20px sans-serif; }
++      .gap { height:10px; } .row { display:flex; } .off { user-select:none; }
++      .bold { font-weight:700; } .code { font-family:monospace; }
++    </style><div id="root"><div id="area" class="nsh-area"></div></div>
++    <script type="module">
++      import { Player } from '${module}';
++      try {
++        const root = document.querySelector('#root');
++        const area = document.querySelector('#area');
++        let id = 1;
++        const view = (copyAs, ...children) => {
++          const el = document.createElement('div');
++          el._id = id++;
++          if (copyAs) el._props = { copyAs };
++          if (copyAs === 'hr') el.className = 'nsh-copy-rule';
++          el.append(...children);
++          return el;
++        };
++        const run = (text, look = '', after = '') => {
++          const el = document.createElement('span');
++          el.className = 'nsh-run ' + look;
++          el._after = after;
++          el.append(text);
++          return el;
++        };
++        const link = (text, href) => Object.assign(document.createElement('a'), { textContent: text, href });
++        const text = (copyAs, ...runs) => {
++          const el = view(copyAs, ...runs);
++          el.classList.add('nsh-selectable');
++          return el;
++        };
++        const gap = () => Object.assign(document.createElement('div'), { className: 'gap' });
++        const linked = run('to ');
++        linked.append(link('a <page>', 'https://a.test/?x=1&y=2'));
++        const words = text('p', run('Go '), linked, run(' now', 'bold'));
++        const third = text('p', run('three'));
++        const code = text('pre ts', run('if (a < b)', 'code', '\\n'), run('  go()', 'code'));
++        const cell = text('', run('pears'));
++        const loose = text('', run('Said later'));
++        const number = view('', run('7'));
++        area.append(
++          view('within data-mine', words, gap(), view('hr'), gap(),
++            view('ol', view('li 2', text('p', run('two'))), view('li 3', third, view('ul', view('li checked', text('p', run('deep', 'code'))))))),
++          gap(), view('within data-mine', view('', number, code), gap(),
++            view('table', view('th 0 0 1', text('', run('Name', 'bold'))), view('th 0 1 1'), view('th 0 2 1', text('', run('Count'))), view('td 1 0 2 right', cell), view('td 1 2 1', text('', run('3'))), view('td 2 0 1'), view('td 2 1 1', text('', run('late'))))),
++          gap(), loose,
++        );
++        const player = Object.create(Player.prototype);
++        player.root = root;
++        const at = (el, end) => { const all = [...el.querySelectorAll('.nsh-run')]; const node = (end ? all.at(-1) : all[0]); return [end ? node.lastChild : node.firstChild, end ? node.lastChild.length : 0]; };
++        const copied = (from, to) => {
++          getSelection().setBaseAndExtent(...at(from, false), ...at(to, true));
++          const given = {};
++          player.copyText({ target: from, preventDefault() {}, clipboardData: { setData(type, value) { given[type] = value; } } });
++          return given;
++        };
++        const same = (got, want, what) => { if (got !== want) throw Error(what + ': ' + got); };
++        const link1 = '<a href="https://a.test/?x=1&amp;y=2">a &lt;page&gt;</a>';
++        same(copied(words, words)['text/html'], '<span data-mine="">Go to ' + link1 + '<strong> now</strong></span>', 'part of one text');
++        same(copied(code, code)['text/html'], undefined, 'code alone');
++        same(copied(code, code)['text/plain'], 'if (a < b)\\n  go()', 'the plain code');
++        same(copied(words, third)['text/html'], '<div data-mine=""><p>Go to ' + link1 + '<strong> now</strong></p><hr><ol start="2"><li>two</li><li>three</li></ol></div>', 'a list');
++        const all = copied(third, loose);
++        same(all['text/html'], '<ol start="3"><li>three<ul><li><input type="checkbox" disabled="" checked=""> <code>deep</code></li></ul></li></ol>'
++          + '<pre><code class="language-ts">if (a &lt; b)\\n  go()</code></pre>'
++          + '<table><thead><tr><th>Name</th><th></th><th>Count</th></tr></thead><tbody><tr><td colspan="2" style="text-align: right">pears</td><td>3</td></tr><tr><td></td><td>late</td></tr></tbody></table><p>Said later</p>', 'across views');
++        document.body.dataset.result = 'passed';
++      } catch (e) { document.body.dataset.result = 'failed: ' + e.message; }
++    </script>`);
++    const html = execFileSync(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
++      '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=1000',
++      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
++      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 1024 * 1024 });
++    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
++  } finally {
++    await rm(dir, { recursive: true, force: true });
++  }
++});

@@ -5,7 +5,6 @@ declare module "../dom" {
   interface PageEvent {
     readonly defaultPrevented: boolean;
     getModifierState?(name: string): boolean;
-    readonly clipboardData?: { getData(type: string): string } | null;
     composedPath(): readonly PageElement[];
   }
   interface PageElement {
