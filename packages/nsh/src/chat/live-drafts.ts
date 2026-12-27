@@ -181,6 +181,17 @@ export function createLiveDrafts() {
         errors.set(next);
       }
     },
+    hand(from: string, left: Pick<LiveDraft, "text" | "attachments">, handed: Pick<LiveDraft, "text" | "attachments">, to: string): void {
+      const source = drafts.get(from) ?? empty();
+      const within = (part: Pick<LiveDraft, "text" | "attachments">): LiveDraft =>
+        ({ text: part.text, attachments: [...part.attachments], confirmedMentions: (source.confirmedMentions ?? []).filter((entry) => isMentionEntryInText(entry, part.text)) });
+      drafts.set(to, merge(drafts.get(to) ?? empty(), within(handed)));
+      const rest = within(left);
+      if (isEmpty(rest)) drafts.delete(from);
+      else drafts.set(from, rest);
+      persist(to);
+      persist(from);
+    },
     isSending(session: string): boolean {
       return sending().has(session);
     },

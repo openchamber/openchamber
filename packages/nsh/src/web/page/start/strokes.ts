@@ -18,8 +18,8 @@ declare module "../dom" {
   }
   interface PageWindow {
     readonly KeyboardEvent: new (type: string, init: { key: string; code: string; shiftKey: boolean; bubbles: boolean; composed: boolean; cancelable: boolean }) => PageEvent;
-    addEventListener(type: string, listener: (event: PageEvent) => void): void;
-    removeEventListener(type: string, listener: (event: PageEvent) => void): void;
+    addEventListener(type: string, listener: (event: PageEvent) => void, capture?: boolean): void;
+    removeEventListener(type: string, listener: (event: PageEvent) => void, capture?: boolean): void;
   }
 }
 
@@ -38,7 +38,7 @@ export const isText = ({ key, pasted }: Stroke): boolean => pasted === true || [
 
 export function strokeOf(event: PageEvent, apple: boolean): Stroke | null {
   const { key, code, shiftKey: shift } = event;
-  if (event.metaKey || event.isComposing) return null;
+  if (event.metaKey || event.isComposing || event.keyCode === 229) return null;
   if (event.ctrlKey || event.altKey) {
     const writes = event.getModifierState?.("AltGraph") || (apple && !event.ctrlKey);
     return writes && [...key].length === 1 ? { key, code, shift } : null;

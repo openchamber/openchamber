@@ -7,11 +7,14 @@ import { getRuntimeKey } from "../../state/runtime-switch";
 import type { ComposerApi } from "../../ui/composer/Composer";
 import { moveComposerContext } from "./composer-context";
 import { flushOnLeaving } from "./flush-on-leaving";
+import type { createStartText } from "./start-text";
 
 type ShownDraft = { id: string; draftId: number | null; runtimeKey: string; directory: string; btw: boolean };
 
 export function followShownDraft(options: {
   drafts: ReturnType<typeof createLiveDrafts>;
+  startText: ReturnType<typeof createStartText> | null;
+  newChat: () => boolean;
   key: () => string;
   draftId: () => number | null;
   directory: () => string;
@@ -38,9 +41,10 @@ export function followShownDraft(options: {
       drafts.bind(id, createChatDraftIdentity(runtimeKey, directory, session));
       if (previous?.id === id && previous.directory === directory) return;
       options.onOtherDraft();
-      if (id !== "") drafts.move("", id);
       const sameNewChat = previous !== null && draftId !== null && previous.draftId === draftId;
-      if (sameNewChat && previous.runtimeKey === runtimeKey) {
+      const moveHere = () => {
+        if (id !== "") drafts.move("", id);
+        if (!sameNewChat || previous.runtimeKey !== runtimeKey) return;
         drafts.move(previous.id, id);
         if (previous.directory && directory) {
           moveComposerContext(
@@ -49,12 +53,15 @@ export function followShownDraft(options: {
             runtimeKey,
           );
         }
-      }
+      };
+      if (options.startText && options.newChat()) options.startText.showsDraft(id, moveHere);
+      else moveHere();
+      const typedAtStart = !options.newChat() && session !== null && options.startText?.showsChat(id, session) === true;
       const composer = options.composer();
       const carried = previous?.id === id || sameNewChat ? composer?.text() ?? "" : "";
       if (carried !== "" && carried === drafts.draft(id).text) return;
       composer?.resetDraft();
-      show(id, carried === "" && !btw && !previous?.btw);
+      show(id, !typedAtStart && carried === "" && !btw && !previous?.btw);
     };
     untracked(() => {
       showOther();

@@ -26,7 +26,7 @@ export type Answers = Partial<NativeAnswers> & {
   UrlScheme?: Partial<typeof UrlScheme>;
 };
 
-type EngineStart = {
+export type EngineStart = {
   ready(): boolean;
   waiting(): boolean;
   answers(table: Answers, needsEngine: readonly string[]): void;

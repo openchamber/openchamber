@@ -12,6 +12,7 @@ export interface PageEvent {
   clientY: number;
   key: string;
   code: string;
+  keyCode: number;
   repeat: boolean;
   altKey: boolean;
   ctrlKey: boolean;
@@ -32,6 +33,7 @@ export interface PageEvent {
   getCoalescedEvents?(): readonly PageEvent[];
   preventDefault(): void;
   stopPropagation(): void;
+  stopImmediatePropagation(): void;
 }
 
 export type PageTransfer = {

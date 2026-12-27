@@ -6,6 +6,7 @@ import { eventMatchesShortcut } from "@/lib/shortcuts/bindings";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
+import { readLastActiveSession } from "@/sync/last-session-cache";
 import { getAdmissionNavigationRevision, useSessionUIStore } from "@/sync/session-ui-store";
 
 import { typedKey } from "../../lib/typing-keys";
@@ -14,7 +15,7 @@ import { dialogOpen } from "../../ui/dialog/open-dialogs";
 import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
 import type { PageEvent } from "../../web/page/dom";
 import { pageSeam } from "../../web/page/seam";
-import { engineStart } from "../../web/page/start/engine";
+import { engineStart, type EngineStart } from "../../web/page/start/engine";
 import { focusOf, isInDialog, isText, pastedIn, strike, strokeOf, takesText, type Stroke } from "../../web/page/start/strokes";
 import { routedSession } from "../web-session-route";
 import { composerOnScreen, holdTypedKeys } from "./composer-key-redirect";
@@ -104,10 +105,19 @@ export function saveInChat(chat: string, text: string): boolean {
   return true;
 }
 
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph"]);
+
+const STARTED: Pick<EngineStart, "waiting" | "whenReady" | "claim" | "keep"> = {
+  waiting: () => false,
+  whenReady: (run) => run(),
+  claim: () => undefined,
+  keep: (typed) => typed(false),
+};
+
 export function keepTypedAhead(dialogAsked: () => boolean): void {
-  const start = engineStart();
+  const start = engineStart() ?? STARTED;
   const seam = pageSeam();
-  if (!start?.waiting() || !seam) return;
+  if (!seam) return;
   const document = seam.root.ownerDocument;
   const page = document.defaultView;
   const apple = isMacOS();
@@ -119,7 +129,13 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
   let readyAt = 0;
   let dialogFocusedAt = 0;
   let composerTyped = false;
+  let striking = false;
+  let endsChord = false;
   let timer: ReturnType<typeof setInterval> | undefined;
+
+  const adrift = () => document.activeElement === document.body;
+  const typesOn = () => composerTyped && adrift();
+  const isComposer = (target: ReturnType<typeof focusOf>): target is NonNullable<typeof target> => takesText(target) && target.matches("[contenteditable]") && !isInDialog(target);
 
   const placeNow = (): Place | null => {
     if (dialogAsked()) return { kind: "dialog" };
@@ -148,7 +164,8 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
     for (const stroke of strokes) {
       if (wrote && !isText(stroke)) return;
       queue.shift();
-      strike(page, field, stroke);
+      striking = true;
+      try { strike(page, field, stroke); } finally { striking = false; }
       wrote = true;
       if (!isText(stroke) || focusOf({ document }) !== field) return;
     }
@@ -176,7 +193,7 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
     }
     if (!isShown(place)) return;
     if (!composerTyped && !isText(run[0]) || run[0].key === "Escape") { queue.shift(); return; }
-    const writes = takesText(focus) && focus.matches("[contenteditable]") && !isInDialog(focus);
+    const writes = isComposer(focus);
     if (dialogAsked() || dialogOpen() || menuOpen() || (takesText(focus) && !writes)) {
       const text = textOf(run);
       if (text) composerOnScreen()?.add(text);
@@ -194,6 +211,7 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
     clearInterval(timer);
     places.stop();
     release();
+    page.removeEventListener("keydown", queueBehind, true);
     page.removeEventListener("keydown", pressed);
     page.removeEventListener("paste", pasted);
   };
@@ -208,7 +226,8 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
     }
     settle(last);
     const place = placeNow();
-    if (last || (!queue.length && !from && !homeless.length && place !== null && isShown(place))) stop();
+    const opensLastChat = place?.kind === "chat" && place.chat === null && Date.now() - readyAt < HOMELESS_MS && readLastActiveSession(getRuntimeKey()) !== null;
+    if (last || (!opensLastChat && !queue.length && !from && !homeless.length && place !== null && isShown(place))) stop();
   };
 
   const keep = (stroke: Stroke, event: PageEvent) => {
@@ -219,31 +238,49 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
         const at = moved ? placeNow() : place;
         if (at) queue.push({ place: at, stroke });
       }, stroke.pasted || stroke.key === "Escape" ? undefined : event);
-    } else if (place && (queue.length || !isShown(place))) queue.push({ place, stroke });
+    } else if (place && (queue.length || !isShown(place) || adrift())) queue.push({ place, stroke });
     else return;
     if (isText(stroke)) {
       hasText = true;
-      if (document.activeElement !== document.body) document.activeElement?.blur();
+      if (!adrift() && !isComposer(focusOf({ document }))) document.activeElement?.blur();
     }
-    if (hasText) event.preventDefault();
+    if (hasText || typesOn()) event.preventDefault();
   };
-  const isTakenElsewhere = (event: PageEvent) => event.defaultPrevented || takesText(event.composedPath()[0] ?? null)
+  const isLost = (event: PageEvent, stroke: Stroke) => isText(stroke) && adrift() && (stroke.pasted === true || (!event.altKey && !endsChord && !isAppShortcut(event)));
+  const isTakenElsewhere = (event: PageEvent, stroke: Stroke) => (event.defaultPrevented && !isLost(event, stroke))
+    || (takesText(event.composedPath()[0] ?? null) && !adrift())
     || (!dialogAsked() && (dialogOpen() || menuOpen()));
+  const queueBehind = (event: PageEvent) => {
+    if (striking || !queue.length || start.waiting() || dialogAsked() || dialogOpen() || menuOpen()) return;
+    const place = placeNow();
+    const stroke = strokeOf(event, apple);
+    if (!stroke || !place || !isShown(place) || !isComposer(event.composedPath()[0] ?? null)) return;
+    queue.push({ place, stroke });
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
   const pressed = (event: PageEvent) => {
+    if (striking) return;
+    handle(event);
+    if (!MODIFIERS.has(event.key)) endsChord = event.defaultPrevented && (event.ctrlKey || event.metaKey);
+  };
+  const handle = (event: PageEvent) => {
     if (start.waiting() && !strokeOf(event, apple) && isAppShortcut(event)) {
       if (event.repeat) event.preventDefault();
       else start.claim(event);
       return;
     }
-    const stroke = isTakenElsewhere(event) ? null : strokeOf(event, apple);
-    if (!stroke || (stroke.key === " " && !hasText)) return;
+    const stroke = strokeOf(event, apple);
+    if (stroke && isText(stroke) && isComposer(event.composedPath()[0] ?? null)) composerTyped = true;
+    if (!stroke || isTakenElsewhere(event, stroke) || (stroke.key === " " && !hasText && !typesOn())) return;
     keep(stroke, event);
   };
   const pasted = (event: PageEvent) => {
-    const stroke = isTakenElsewhere(event) ? null : pastedIn(event);
-    if (stroke) keep(stroke, event);
+    const stroke = striking ? null : pastedIn(event);
+    if (stroke && !isTakenElsewhere(event, stroke)) keep(stroke, event);
   };
 
+  page.addEventListener("keydown", queueBehind, true);
   page.addEventListener("keydown", pressed);
   page.addEventListener("paste", pasted);
   const release = holdTypedKeys(() => {

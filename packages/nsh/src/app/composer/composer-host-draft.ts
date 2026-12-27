@@ -63,7 +63,10 @@ import { createSendChecks } from "./send-checks";
 import { createSessionCommandSend } from "./session-command-send";
 import { createSessionFolder } from "./session-folder";
 import { followShownDraft } from "./shown-draft";
+import { createStartText } from "./start-text";
 import { recoverInterruptedSends } from "./unconfirmed-sends";
+
+const startText = createStartText(drafts);
 
 export function createComposerDraft(props: ComposerHostProps, { openBtw, followDictation }: { openBtw: (parentId: string, argument: string, attachments: ComposerMessage["attachments"], clearEditor: boolean) => boolean; followDictation: Parameters<typeof createFirstSend>[0]["followMoved"] }) {
   const IS_MOBILE = untracked(phoneSurface);
@@ -289,7 +292,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   };
 
   followShownDraft({
-    drafts, key, show, session: composerSession, btw: btwActive,
+    drafts, key, show, startText: isMiniChatWindow() ? null : startText, newChat: () => props.draft, session: composerSession, btw: btwActive,
     draftId: () => props.draft ? defaultsDraftId() : null,
     directory: () => props.draft ? draftDirectory() : targetDirectory(),
     composer: () => composer ?? null,
