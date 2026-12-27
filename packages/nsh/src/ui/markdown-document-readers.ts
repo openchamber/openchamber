@@ -1,14 +1,19 @@
 import { MarkdownMediaOwner } from "@/components/chat/markdown/markdown-media-context";
 import { resolveMarkdownImageSource } from "@/components/chat/markdown/markdownImageAssets";
+import { resolveMarkdownDocumentReference } from "@/components/views/files/previews/useMarkdownLocalAssets";
 import { refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth";
 import { getRuntimeUrlResolver } from "@/lib/runtime-url";
 
+import { isForeignNetworkPath } from "./markdown-file-references";
 import type { MediaAsset } from "./markdown-renderer-model";
 import type { MarkdownMediaReaders } from "./markdown-renderer-impl";
 
 type DocumentAssets = { filePath: string; workspaceRoot: string | null };
 
 async function read(documentAssets: DocumentAssets | undefined, source: string, signal: AbortSignal, video = false): Promise<MediaAsset> {
+  if (documentAssets && isForeignNetworkPath(resolveMarkdownDocumentReference(documentAssets.filePath, source), documentAssets.filePath)) {
+    throw new Error("Document source is unavailable");
+  }
   const owner = new MarkdownMediaOwner({ mode: "document", directory: documentAssets?.workspaceRoot ?? "", documentAssets });
   const release = () => owner.dispose();
   signal.addEventListener("abort", release, { once: true });

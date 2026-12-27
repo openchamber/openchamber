@@ -11,6 +11,9 @@ function MarkdownAppLink() {
       <SimpleMarkdownRenderer content="[Editor](zed://file/a.rs)" />
       <SimpleMarkdownRenderer content="[Site](https://example.test/a)" />
       <SimpleMarkdownRenderer content="[Shell](ms-msdt:/id)" />
+      <SimpleMarkdownRenderer content="[Share](smb://files.example.test/share)" />
+      <SimpleMarkdownRenderer content="[Office](ms-officecmd:x)" />
+      <SimpleMarkdownRenderer content="[Windows share](cifs://files.example.test/share)" />
       <AppQuestions />
     </View>
   );

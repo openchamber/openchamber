@@ -2,7 +2,9 @@
 
 An app with `"openUrl": true` could open any scheme but seven. An address in a
 text the app did not write could then start a system tool (`ms-msdt:`,
-`search-ms:`), place a call or reach the app's own scheme.
+`ms-officecmd:`), sign in to a stranger's server (`smb:`,
+`cifs:`), place a call or
+reach the app's own scheme.
 
 `check_url` now refuses every scheme OpenChamber reserves
 (`packages/sdk/src/external-addresses.ts`) besides its own. It stands in front

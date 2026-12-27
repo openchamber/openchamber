@@ -26,6 +26,13 @@ const DRIVE = /^[A-Za-z]:[\\/]/;
 const MAX_CONFIRMATIONS = 80;
 const MAX_CODE_LENGTH = 200_000;
 
+const networkServer = (path: string) => /^\/{2,}([^/]+)/.exec(normalizeReferencePath(path))?.[1]?.toLowerCase();
+
+export const isForeignNetworkPath = (path: string, directory: string): boolean => {
+  const server = networkServer(path);
+  return server !== undefined && (server === "?" || server === "." || server !== networkServer(directory));
+};
+
 function referencePath(raw: string, purpose: ReferencePurpose, source: ReferenceSource) {
   const isFileUrl = /^\s*file:/i.test(raw);
   const candidate = isFileUrl ? localPathFromFileUrl(raw) : raw;
@@ -79,6 +86,7 @@ export function createMarkdownFileReferences(options: MarkdownFileOptions) {
     const reference = referencePath(raw, purpose, source);
     if (!reference) return null;
     const absolute = toAbsoluteFilePath(directory, reference.path, { preserveWhitespace: reference.explicit });
+    if (isForeignNetworkPath(absolute, directory)) return null;
     return { ...reference, resolvedPath: options.routePath(absolute) };
   };
 

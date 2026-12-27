@@ -20,4 +20,7 @@ test("a document's own pictures are read beside it, also inside a link, and draw
   await app.waitUntil(() => ["natural", "linked", ...Object.keys(sizes)].every((name) => app.count(`label:${name}`) === 2) && drawn().wide?.[1] === 200);
   expect(drawn()).toEqual(sizes);
   expect([...asked].sort()).toEqual(["/project/badge.png", "/project/docs/near.png"]);
+  await app.press("text:Foreign file");
+  await app.press("text:Own file");
+  await app.waitFor("text:Opened: /project/docs/guide.md");
 });

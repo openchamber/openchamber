@@ -156,7 +156,7 @@ diff --git a/crates/nsh-core/src/open_url.rs b/crates/nsh-core/src/open_url.rs
 index ef5c3e8..49c761a 100644
 --- a/crates/nsh-core/src/open_url.rs
 +++ b/crates/nsh-core/src/open_url.rs
-@@ -26,24 +26,61 @@ use crate::url_host::ParsedUrl;
+@@ -26,24 +26,64 @@ use crate::url_host::ParsedUrl;
  /// The longest URL opened, in bytes (a `mailto:` link with a body fits).
  pub const MAX_URL_LEN: usize = 16 * 1024;
  
@@ -187,9 +187,12 @@ index ef5c3e8..49c761a 100644
 +    "wss",
 +    "ftp",
 +    "ftps",
++    "smb",
++    "cifs",
 +    // Tools of the system that take commands from an address.
 +    "intent",
 +    "ms-msdt",
++    "ms-officecmd",
 +    "search",
 +    "search-ms",
 +    "shell",
@@ -224,7 +227,7 @@ index ef5c3e8..49c761a 100644
  pub fn check_url(url: &str) -> Result<(), String> {
      if url.len() > MAX_URL_LEN {
          return Err(format!(
-@@ -74,6 +111,27 @@ pub fn check_url(url: &str) -> Result<(), String> {
+@@ -74,6 +114,27 @@ pub fn check_url(url: &str) -> Result<(), String> {
      Ok(())
  }
  
@@ -252,7 +255,7 @@ index ef5c3e8..49c761a 100644
  /// Why an app may not open `url`: what its `openUrl` rejects with when
  /// the `openUrl` capability does not grant the URL's scheme
  /// ([`JsError::access_denied`](crate::element::JsError::access_denied),
-@@ -617,9 +675,9 @@ mod tests {
+@@ -617,9 +678,9 @@ mod tests {
              "https://example.com/a?b=c#d",
              "http://localhost:8080",
              "mailto:ada@example.com?subject=Hi%20there",
@@ -264,7 +267,7 @@ index ef5c3e8..49c761a 100644
              "lb://router/stock/700.HK",
          ] {
              assert_eq!(check_url(url), Ok(()), "{url}");
-@@ -651,4 +709,40 @@ mod tests {
+@@ -651,4 +712,40 @@ mod tests {
          let long = format!("https://example.com/{}", "a".repeat(MAX_URL_LEN));
          assert!(check_url(&long).is_err());
      }

@@ -34,7 +34,7 @@ import { cardTableClasses, chatTextClasses, filePreviewClasses, filePreviewStyle
 import type { MarkdownVariant } from "./markdown-classes";
 import { drawnAlertTitle, mayHaveAlerts, REACT_BLOCK_GAP, withAlertTitles } from "./markdown-alerts";
 import { documentMediaReaders } from "./markdown-document-readers";
-import { createMarkdownFileReferences } from "./markdown-file-references";
+import { createMarkdownFileReferences, isForeignNetworkPath } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
 import { drawnDisclosureSpace, mayHaveListDisclosures, withDisclosureSpace } from "./markdown-list-disclosures";
 import { mayEndWithQuote, startsWithQuote } from "./markdown-quote-edges";
@@ -313,7 +313,8 @@ export function MarkdownContent(props: MarkdownContentProps) {
     if (href.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(href)) return false;
     let reference = href.split(/[?#]/, 1)[0] ?? "";
     try { reference = decodeURIComponent(reference); } catch { /* A literal percent is valid in a path. */ }
-    assets.onOpenFile(toAbsoluteFilePath(assets.filePath.slice(0, assets.filePath.lastIndexOf("/") + 1) || "/", reference));
+    const path = toAbsoluteFilePath(assets.filePath.slice(0, assets.filePath.lastIndexOf("/") + 1) || "/", reference);
+    if (!isForeignNetworkPath(path, assets.filePath)) assets.onOpenFile(path);
     return true;
   };
   const pressLink = (files: ReturnType<typeof fileReferences>, event: TextViewLinkPressEvent) => {
