@@ -25,6 +25,7 @@ import { webUpdate } from "../web-update";
 import { followPageTitle } from "./page-title";
 import { remoteSessionAuth } from "./remote-session-auth";
 import { onAnotherServer } from "./server-connection";
+import { followOpenCodeDefaults } from "./opencode-defaults";
 import { ServerOutage } from "./server-outage";
 import { initRetryExhausted, retryInitialization } from "./startup-initialization";
 import { webSessionAuth } from "./web-session-auth";
@@ -107,6 +108,7 @@ function LiveInitializationRecovery() {
 
 function StartedApp(props: { children?: JSX.Element }) {
   followNativeConnection();
+  followOpenCodeDefaults();
   retryCatalogs();
   if (platform.os === "web") {
     previewConnectedProject(untracked(status));
