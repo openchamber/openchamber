@@ -8,7 +8,6 @@ import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { UNREAD_REPLY_TOP_GAP } from "../../chat/open-position";
 import type { ChatRequests } from "../composer/chat-requests";
 import { composerRecording } from "../composer/composer-recording";
 import { LeadStrip } from "../lead/lead-strip";
@@ -29,7 +28,7 @@ import ChatEmptyState from "../../ui/chat-empty-state";
 import { ChatScrollFadeEnd } from "../../ui/chat-scroll-fade-end";
 import { ChatScrollFadeTop } from "../../ui/chat-scroll-fade-top";
 import { activeThemeBackdrop } from "../../state/theme-backdrop";
-import { ChatSearchBar, type ChatSearchBarProps } from "../../ui/chat-search-bar";
+import { ChatSearchBar } from "../../ui/chat-search-bar";
 import { ForkSessionDialog } from "../../ui/fork-session-dialog";
 import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
@@ -46,6 +45,7 @@ import { createSelectionImage } from "./selection-image";
 import type { ChatData } from "./chat-data";
 import { chatPlaceholder } from "./chat-placeholder";
 import { createKeptChats } from "./kept-chats";
+import { createSearchScrollNode } from "./search-scroll-node";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { ColumnApprovals, columnInset } from "./column-approvals";
@@ -84,10 +84,6 @@ export type ChatColumnProps = {
   testID?: string;
 };
 
-const noop = () => undefined;
-
-type SearchScrollNode = NonNullable<ChatSearchBarProps["scrollNode"]>;
-
 export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const chat = createChatColumn(props);
   const {
@@ -114,43 +110,12 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     },
   } : undefined;
 
-  // React's giveUp: a message whose match is not drawn is still brought into view.
-  const showMessageOf = (request: Parameters<SearchScrollNode["showSearchMatch"]>[0]) => {
-    const messageId = request.target.messageId;
-    const row = transcript.rowOfMessage(messageId);
-    const rowKey = row >= 0 ? transcript.rows()[row]?.key : undefined;
-    if (rowKey === undefined) return;
-    request.takeViewport();
-    if (chat.view) chat.view.holdAnchor({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP });
-    else transcript.scrollToRowAt(row, UNREAD_REPLY_TOP_GAP);
-  };
-
-  // The search bar's scroll node: React's showSearchMatch on the native rows. The match is found by
-  // counting in Rust, its part's row is brought in, and the view holds the match in the middle.
-  const searchScrollNode: SearchScrollNode = {
-    showSearchMatch: (request) => {
-      const messageId = request.target.messageId;
-      const match = request.sessionId === props.sessionId ? transcript.search.place(messageId, request.terms, request.place) : null;
-      const row = match ? transcript.rowOfTextPart(messageId, match.partId) : -1;
-      const rowKey = row >= 0 ? transcript.rows()[row]?.key : undefined;
-      if (!match || rowKey === undefined) {
-        if (request.sessionId === props.sessionId) showMessageOf(request);
-        request.onNotFound();
-        return noop;
-      }
-      request.takeViewport();
-      const release = chat.view?.holdMatch({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP }, match) ?? noop;
-      if (!chat.view) transcript.scrollToRowAt(row, UNREAD_REPLY_TOP_GAP);
-      const frame = requestAnimationFrame(() => {
-        request.onShown({ key: `m:${messageId}`, part: match.partId, row, order: match.order });
-      });
-      return () => {
-        cancelAnimationFrame(frame);
-        release();
-      };
-    },
-    paintSearchHighlights: transcript.search.paint,
-  };
+  const searchScrollNode = createSearchScrollNode({
+    transcript,
+    sessionId: () => props.sessionId,
+    view: () => chat.view,
+    loadUntilMessage: entry.loadUntilMessage,
+  });
 
   const timelineWidth = signal(0);
   const focusedTranscript = signal<{ shown: () => boolean } | null>(null);

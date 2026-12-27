@@ -20,12 +20,12 @@ import { toast } from "../../ui/toast";
 import { unreadReplyStart } from "../../ui/unread-reply-start";
 import type { ChatData } from "./chat-data";
 import { startVisit, type Visit } from "./visit-baseline";
+import { createMessageLoad, loadOlderUntil, nextFrame, type MessageLoadOutcome } from "./load-until";
 
 const REMEMBERED_OLDER_PAGES = 3;
 const REMEMBERED_PLACE_WAIT_MS = 800;
 const LATE_REPLY_STILL_FRAMES = 3;
 const LATE_REPLY_MAX_FRAMES = 30;
-const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 let openedSincePageLoad = false;
 
@@ -62,6 +62,7 @@ export function createEntryPosition(input: {
   const { data, transcript, hasOlder } = input;
   let entry: Entry | null = null;
   let linkShowing: MessageLink | null = null;
+  const search = createMessageLoad();
   let olderRequest: { sessionId: string; result: Promise<void> } | null = null;
   const findingPlace = signal(false);
   const needsHistory = signal(false);
@@ -109,23 +110,13 @@ export function createEntryPosition(input: {
     return request.result;
   };
 
-  const loadOlderUntil = async (isShown: () => boolean, maxPages: number, isCurrent: () => boolean): Promise<boolean> => {
-    const sessionId = input.sessionId();
-    for (let pages = 0; isCurrent(); pages += 1) {
-      if (isShown()) return true;
-      if (!sessionId || pages >= maxPages || !hasOlder()) return false;
-      const first = transcript.firstMessageId();
-      try {
-        await loadOlder(sessionId);
-      } catch (error) {
-        console.warn("[history] Could not load older messages:", error);
-        return false;
-      }
-      await nextFrame();
-      if (transcript.firstMessageId() === first) return isCurrent() && isShown();
-    }
-    return false;
-  };
+  const loadUntil = (isShown: () => boolean, maxPages: number, isCurrent: () => boolean) => loadOlderUntil({
+    sessionId: input.sessionId,
+    waiting: () => data.opened().cacheOnly === true || data.opened().loadingOlder === true,
+    hasOlder,
+    loadOlder,
+    firstMessageId: transcript.firstMessageId,
+  }, isShown, maxPages, isCurrent);
 
   const showLinkedMessage = async (link: MessageLink, current: Entry) => {
     const { messageId } = link;
@@ -136,7 +127,7 @@ export function createEntryPosition(input: {
     if (!found && messageId !== null) {
       const state = await data.checkMessage?.(current.sessionId, messageId, input.directory()) ?? "unknown";
       const maxPages = link.source === "link" || state === "exists" ? Infinity : REMEMBERED_OLDER_PAGES;
-      found = state !== "missing" && await loadOlderUntil(isShown, maxPages, isCurrent);
+      found = state !== "missing" && await loadUntil(isShown, maxPages, isCurrent);
     }
     if (!isCurrent()) return;
     const view = input.view();
@@ -159,6 +150,7 @@ export function createEntryPosition(input: {
       needsHistory.set(true);
       return;
     }
+    search.interrupt();
     linkShowing = link;
     current.taken = true;
     void showLinkedMessage(link, current).finally(() => {
@@ -170,7 +162,7 @@ export function createEntryPosition(input: {
   const readBackTo = (remembered: RowAnchor, current: Entry) => {
     current.older = "reading";
     const isCurrent = () => entry === current && !current.taken && !current.decided;
-    void loadOlderUntil(() => transcript.indexOfAnchor(remembered) >= 0, REMEMBERED_OLDER_PAGES, isCurrent).then(() => {
+    void loadUntil(() => transcript.indexOfAnchor(remembered) >= 0, REMEMBERED_OLDER_PAGES, isCurrent).then(() => {
       current.older = "read";
       if (isCurrent()) show();
     });
@@ -252,12 +244,31 @@ export function createEntryPosition(input: {
     showRowsWhenSettled(current);
   };
 
+  const loadUntilMessage = (messageId: string, on: MessageLoadOutcome): (() => void) => {
+    const current = entry;
+    const directory = input.directory();
+    if (!current) {
+      on.missing();
+      return () => undefined;
+    }
+    if (linkShowing) settleMessageFocus(linkShowing);
+    current.taken = true;
+    current.decided = true;
+    if (data.opened().cacheOnly === true) needsHistory.set(true);
+    return search.start(async (isSearching) => {
+      const isCurrent = () => isSearching() && entry === current && input.sessionId() === current.sessionId;
+      const state = await data.checkMessage?.(current.sessionId, messageId, directory) ?? "unknown";
+      return state !== "missing" && loadUntil(() => transcript.rowOfMessage(messageId) >= 0, Infinity, isCurrent);
+    }, on);
+  };
+
   return {
     sessionId: () => entry?.sessionId ?? null,
     findingPlace,
     needsHistory,
     enter(sessionId: string) {
       leave();
+      search.interrupt();
       showRows();
       beginSessionVisit(sessionId);
       const inMemory = data.persisted === undefined || (openedSincePageLoad && ((input.loaded() && data.opened().cacheOnly !== true) || data.wasReadAhead?.(sessionId) === true));
@@ -286,11 +297,13 @@ export function createEntryPosition(input: {
     },
     close() {
       leave();
+      search.forget();
       entry = null;
       showRows();
     },
     takeViewport() {
       showRows();
+      search.interrupt();
       if (!entry) return;
       entry.decided = true;
       entry.taken = true;
@@ -303,5 +316,6 @@ export function createEntryPosition(input: {
     },
     show,
     loadOlder,
+    loadUntilMessage,
   };
 }
