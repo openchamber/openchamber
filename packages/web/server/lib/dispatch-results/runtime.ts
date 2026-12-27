@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
-import { createDispatchResultStore, markIdleHandovers } from './store.js';
+import { createDispatchResultStore, mayBeIdleHandover, settleIdleHandovers } from './store.js';
 import { createTeamStanding, type LeadReportSources } from './team-standing.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { createOwnWork, type OwnWorkSources } from './own-work.js';
@@ -128,7 +128,7 @@ export interface DispatchResultsOptions extends LeadReportSources {
 type WatchedSession =
   | { kind: 'running'; title: string; ownerId: string | null; archived: boolean; active: ReadonlySet<string>; report: SessionReport | null }
   | { kind: 'deleted' }
-  | { kind: 'ended'; title: string; records: unknown[]; ownerId: string | null; archived: boolean; active: ReadonlySet<string>; report: SessionReport | null; newestIdleId: string | null; context: (idleId: string) => Promise<string | undefined> };
+  | { kind: 'ended'; title: string; records: unknown[]; inbox: unknown[] | null; ownerId: string | null; archived: boolean; active: ReadonlySet<string>; report: SessionReport | null; newestIdleId: string | null; context: (idleId: string) => Promise<string | undefined> };
 
 interface ReadyResult {
   entry: DispatchEntry;
@@ -250,6 +250,7 @@ export function createDispatchResultsRuntime({
         const session = await readRecord(sessionId);
         return session ? { kind: 'running', title: session.title?.trim() ?? '', ownerId: ownerKeyOfSession({ metadata: session.metadata }), archived: Boolean(session.time?.archived), active, report: sessionReportMetadataSchema.safeParse(session.metadata).data ?? null } : null;
       }
+      const inbox = pendingFor(sessionId).some(mayBeIdleHandover) ? await readInbox(sessionId) : null;
       let page = await readPage();
       const session = page && await readRecord(sessionId);
       if (!page || !session) return null;
@@ -274,7 +275,7 @@ export function createDispatchResultsRuntime({
         readings.set(idleId, reading);
         return reading;
       };
-      return { kind: 'ended', title: session.title?.trim() ?? '', records, ownerId: ownerKeyOfSession({ metadata: session.metadata }), archived: Boolean(session.time?.archived), active, report, newestIdleId, context };
+      return { kind: 'ended', title: session.title?.trim() ?? '', records, inbox, ownerId: ownerKeyOfSession({ metadata: session.metadata }), archived: Boolean(session.time?.archived), active, report, newestIdleId, context };
     } catch (error) {
       if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
       return null;
@@ -548,14 +549,14 @@ export function createDispatchResultsRuntime({
       }
       const watched = await readWatchedSession(sessionId);
       if (watched === null) return retryLater(sessionId);
-      if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
       if (watched.kind !== 'deleted') {
+        await releaseBeforeDropping(sessionId, watched);
         const following = new Set(pendingFor(sessionId).filter((entry) => entry.follow).map((entry) => entry.id));
-        await persist([...reconcileFollowers(sessionId, watched.ownerId, watched.archived), ...markIdleHandovers(pendingFor(sessionId), watched.kind === 'ended' ? watched.records : [])]);
+        await persist(reconcileFollowers(sessionId, watched.ownerId, watched.archived));
         for (const entry of pendingFor(sessionId)) if (entry.follow && !following.has(entry.id)) void upgradeChild(entry);
       }
       if (watched.kind === 'ended' && !watched.archived) for (const entry of sendable(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
-      let holdMs: number | undefined;
+      let holdMs = watched.kind === 'ended' ? await settleIdleHandovers(pendingFor(sessionId), watched, now(), persist) : undefined;
       if (watched.kind === 'running') {
         if (watched.archived) for (const entry of pendingFor(sessionId)) nothingRunsSince.delete(entry.id);
         for (const entry of watched.archived ? [] : sendable(sessionId)) {
@@ -590,7 +591,6 @@ export function createDispatchResultsRuntime({
           }
         }
       }
-
       const ready: ReadyResult[] = [];
       for (const entry of sendable(sessionId).filter((candidate) => watched.kind === 'deleted' || !candidate.follow)) {
         const outcome = watched.kind === 'deleted'

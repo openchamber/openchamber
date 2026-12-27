@@ -108,7 +108,7 @@ its optional runtime behavior; passing `undefined` preserves the existing timeou
 
 ## Entry and persistence
 
-`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, reportId?, follow?, awaitingTurn?, targetIdleId?, held?, watching?, outgoing?, reportAt?, silent?, waiting?, episode?, interim?, promptedAt?, checkIn?, reminded?, unreported?, statusNote? }` in
+`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, reportId?, follow?, awaitingTurn?, targetIdleId?, held?, watching?, outgoing?, reportAt?, silent?, waiting?, episode?, interim?, promptedAt?, handedIdle?, checkIn?, reminded?, unreported?, statusNote? }` in
 `<data-dir>/dispatch-results.json`, written atomically through a serialized
 write chain, owner-readable only. A file lock serializes writers across server
 processes. Each write updates only the entries changed by that operation and
@@ -357,9 +357,14 @@ accepted at 200 too. A session handed over while idle has nothing to answer yet,
 so its entry, new or reused, is also marked `handedIdle` unless it still owes an
 answer, and counts as `stopped` until a prompt goes to it; otherwise the lead's
 batch waited its full time for a turn nobody had asked for. `awaitingTurn` still
-keeps its place at 200 until its next answer went out. A tick marks an entry
-stored without the mark when the idle session has an idle record, no turn after
-the baseline and no `promptedAt`. An entry stored before
+keeps its place at 200 until its next answer went out. An entry can lack the
+mark: an older server stored it, or dropped the field when it rewrote the file.
+A tick adds it to a local entry when the session is idle, its inbox, read before
+its history, holds no prompt, its history shows no open turn and none after the
+baseline, and `dispatchedAt` and `promptedAt` are 30 seconds old, so no prompt can
+be on its way. Until then, and while the inbox cannot be read, it looks again
+every 30 seconds. A session from an OpenCode version that wrote no idle records
+has no open turn when its newest reply finished before the hand-over. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.

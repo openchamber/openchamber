@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import type { SessionActivityProbe } from '../opencode/session-activity.js';
 import { mergeAsked } from './asked.js';
-import { idleRecordSchema } from './assignment.js';
 import type { DispatchEntry } from './runtime.js';
 import { hasUnendedTurn, turnsAfter } from './turns.js';
 
@@ -27,14 +27,26 @@ export const hasSettled = (entry: DispatchEntry) => owesNothing({
   ...entry, waiting: undefined, awaitingTurn: entry.handedIdle ? undefined : entry.awaitingTurn,
 });
 
-const isUnmarkedHandover = (entry: DispatchEntry, records: unknown[]) => entry.awaitingTurn && !entry.handedIdle && !entry.promptedAt && !entry.asked
-  && hasSettled({ ...entry, handedIdle: true }) && !hasUnendedTurn(records) && turnsAfter(records, entry).length === 0;
+const PROMPT_GRACE_MS = 30_000;
+const promptSchema = z.object({ type: z.literal('user') });
 
-export const markIdleHandovers = (entries: readonly DispatchEntry[], records: unknown[]) => {
-  if (!records.some((record) => idleRecordSchema.safeParse(record).success)) return [];
-  const marked = entries.filter((entry) => isUnmarkedHandover(entry, records));
-  for (const entry of marked) entry.handedIdle = true;
-  return marked.map(({ id }) => id);
+export const holdsPrompt = (inbox: unknown[] | null | undefined) => Boolean(inbox?.some((item) => promptSchema.safeParse(item).success));
+
+export const mayBeIdleHandover = (entry: DispatchEntry) => Boolean(entry.awaitingTurn) && !entry.handedIdle && !entry.remoteOwner;
+
+interface IdleSession {
+  records: unknown[];
+  inbox: unknown[] | null;
+}
+
+export const settleIdleHandovers = async (entries: readonly DispatchEntry[], { records, inbox }: IdleSession, now: number, persist: (ids: string[]) => Promise<void>) => {
+  if (holdsPrompt(inbox)) return undefined;
+  const quiet = entries.filter((entry) => mayBeIdleHandover(entry) && hasSettled({ ...entry, handedIdle: true })
+    && !hasUnendedTurn(records, entry.dispatchedAt) && turnsAfter(records, entry).length === 0);
+  const settled = quiet.filter(({ dispatchedAt, promptedAt = 0 }) => inbox && now - Math.max(dispatchedAt, promptedAt) >= PROMPT_GRACE_MS);
+  for (const entry of settled) entry.handedIdle = true;
+  await persist(settled.map(({ id }) => id));
+  return settled.length < quiet.length ? PROMPT_GRACE_MS : undefined;
 };
 
 const awaitTurn = (entry: DispatchEntry, handedIdle: boolean | undefined) => {
