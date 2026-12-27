@@ -13,6 +13,8 @@ import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projectio
 import { parseSquadInput } from './input.js';
 import { createWorkerAccess } from './worker-access.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
+import { landingNote } from '../landing/submit.js';
+import { createSquadLandings, type LandingPort, type Submission } from './landing.js';
 import type { SquadNote } from '../watch/contracts.js';
 import { shown, shownId, shownNote, storedId } from './names.js';
 import { poolStatus, type UsageOf } from './status.js';
@@ -32,6 +34,7 @@ interface Options {
   ownerDirectory: (session: string) => Promise<string>;
   usageOf?: UsageOf | undefined;
   events?: PoolEvents | undefined;
+  landings?: (() => LandingPort | undefined) | undefined;
 }
 
 const USAGE_TIMEOUT_MS = 15_000;
@@ -78,6 +81,7 @@ export function createPoolRuntime(options: Options) {
     return Boolean(owner);
   }
 
+  const landings = createSquadLandings({ port: () => options.landings?.(), get: store.get, finishedSince: store.finishedSince, update, wake });
   const supervision = createSupervision({ update, wake, events: options.events, runsCommand: options.local.runsCommand });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
@@ -346,11 +350,12 @@ export function createPoolRuntime(options: Options) {
     }
   }
 
-  function receiveReport(session: string, id: string, input: ReturnType<typeof readWorkerReport>, remote?: Remote, poolFence?: string, poolReportId?: string) {
-    const { artifacts, help, map, ...body } = input;
+  function receiveReport(session: string, id: string, input: ReturnType<typeof readWorkerReport>, remote?: Remote, poolFence?: string, poolReportId?: string, submission: Submission = { undo: () => {} }) {
+    const { artifacts, help, map, land, ...body } = input;
     const fence = remote?.fence ?? z.string().min(1).parse(poolFence);
     const reportId = z.string().min(1).max(512).optional().parse(remote?.reportId ?? poolReportId);
     let duplicate = false;
+    let item = '';
     let learned: { directory: string; areas: string[]; source: string } | undefined;
     const accepted = update(id, pool => {
       const task = pool.tasks.find(t => t.state === 'running' && t.attempt?.fence === fence);
@@ -364,8 +369,10 @@ export function createPoolRuntime(options: Options) {
       if (attempt.report) throw new OpenChamberControlError('Your final report for this attempt is already accepted. Nothing more to send, end your turn.', 409);
       if (attempt.delivered || attempt.resolution) return false;
       if (map) assertArea(task.area ?? [], map);
+      if (land !== undefined) landings.attach(task, submission);
       attempt.sessionId = session;
-      learned = { directory: pool.directory, areas: task.area ?? [], source: `${shownId(id)}/${task.key}` };
+      item = `${shownId(id)}/${task.key}`;
+      learned = { directory: pool.directory, areas: task.area ?? [], source: item };
       if (reportId) (attempt.reportIds ??= []).push(reportId);
       const report: Report = { ...body, knowledge: body.knowledge ?? [], tasks: body.tasks ?? [] };
       if (help) {
@@ -397,6 +404,7 @@ export function createPoolRuntime(options: Options) {
     });
     if (duplicate) return { accepted: true };
     if (!accepted) throw new OpenChamberControlError('Only the active worker may report for this attempt', 403);
+    if (land === undefined && !help && !input.question && ['done', 'failed'].includes(input.state ?? 'done')) landings.withoutLand(item);
     supervision.reported(fence);
     if (!remote && artifacts?.length) discardStagedArtifacts(fence, artifacts);
     if (map && learned) {
@@ -405,7 +413,18 @@ export function createPoolRuntime(options: Options) {
       }).catch((error) => console.warn('[squad] Could not save map corrections:', reason(error)));
       if (!map.area && !learned.areas.length) return { accepted: true, note: 'map was not saved: this task had no area map.' };
     }
-    return { accepted: true };
+    return { accepted: true, ...(submission.land && { land: landingNote(submission.land) }) };
+  }
+
+  async function takeReport(session: string, id: string, raw: JsonValue, fence?: string, reportId?: string) {
+    const input = readWorkerReport(raw);
+    const submission = await landings.submit(session, id, input, fence, reportId);
+    try {
+      return receiveReport(session, id, input, undefined, fence, reportId, submission);
+    } catch (error) {
+      submission.undo();
+      throw error;
+    }
   }
 
   function workerAction(session: string, id: string, action: string, raw: JsonValue, remote?: Remote, poolFence?: string, poolReportId?: string) {
@@ -419,7 +438,10 @@ export function createPoolRuntime(options: Options) {
       if (directory) await areaMaps.assertKnown(directory, areasNamed(z.json().optional().parse(input.squad)));
     };
     if (['squad.knowledge', 'squad.message', 'squad.messages', 'squad.status', 'squad.result', 'report.send'].includes(action)) {
-      if (action === 'report.send') await checkAreas(store.get(id())?.directory);
+      if (action === 'report.send') {
+        await checkAreas(store.get(id())?.directory);
+        return takeReport(owner, id(), z.json().parse(input.squad ?? {}), z.string().optional().parse(input.poolFence), z.string().optional().parse(input.poolReportId));
+      }
       return workerAction(owner, id(), action, z.json().parse(input.squad ?? {}), undefined,
         z.string().optional().parse(input.poolFence), z.string().optional().parse(input.poolReportId));
     }
@@ -483,5 +505,5 @@ export function createPoolRuntime(options: Options) {
   const nodes = () => store.plans().flatMap(p => p.workers.flatMap(worker => worker.machine?.nodeId ?? []));
   const executing = (poolId: string) => store.plans(poolId).flatMap(p => p.workers.flatMap(worker =>
     live.has(worker.fence) ? [{ sessionId: worker.sessionId, machine: worker.machine }] : []));
-  return { list, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, details: store.details };
+  return { list, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, landings, details: store.details };
 }

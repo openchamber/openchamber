@@ -128,7 +128,19 @@ const areaFields = (input: Fields) => {
   return input;
 };
 
-const reportFields = (input: Fields) => {
+const LAND_NAMES = Object.entries({ dir: 'directory', path: 'directory', copy: 'directory', worktree: 'directory', commitMessage: 'message', commit: 'message', arguments: 'args' });
+
+const landFields = (given: Value): Value => {
+  const land = parsed(given);
+  if (!isFields(land)) return land;
+  const fields = { ...land };
+  for (const [from, to] of LAND_NAMES) rename(fields, from, to);
+  if (isString(fields.args)) fields.args = parsed(fields.args) ?? null;
+  return fields;
+};
+
+const reportFields = (given: Fields) => {
+  const input = given.land === undefined ? given : { ...given, land: landFields(given.land) };
   const map = parsed(input.map);
   if (!isFields(map)) return input;
   const learned = { ...map };
@@ -170,6 +182,18 @@ const boardFields = (input: Fields) => {
   if (named && input.item === undefined && judged === undefined) rename(input, named, 'item');
   if (Array.isArray(input.item) && input.item.length === 1) [input.item] = input.item;
   if (judged !== undefined) input.judged = isString(judged) ? judged.split(/[\s,]+/).filter(Boolean) : judged;
+  return input;
+};
+
+const LANDING_FIELDS = ['branch', 'proof', 'command', 'minutes', 'copies', 'parallel', 'directory', 'off'];
+
+const landingFields = (input: Fields) => {
+  const landing = parsed(input.landing);
+  const named = BOARD_ITEM_NAMES.find((name) => isString(input[name]));
+  if (named && input.item === undefined && input.decision !== undefined) rename(input, named, 'item');
+  if (input.item !== undefined || (landing !== undefined && !isFields(landing))) return input;
+  const merged = { ...take(input, LANDING_FIELDS), ...landing };
+  if (Object.keys(merged).length > 0) input.landing = merged;
   return input;
 };
 
@@ -238,6 +262,7 @@ const watchFields = (input: Fields) => {
 
 const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
   'lead.board': boardFields,
+  'lead.landing': landingFields,
   'lead.brief': leadFields,
   'lead.digest': leadFields,
   'wait.start': waitFields,

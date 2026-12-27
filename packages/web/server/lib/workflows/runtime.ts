@@ -783,5 +783,6 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, pendingWorkflowNodes, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, hasRunnableWork, shutdown: engine.shutdown };
+  const proposeToUser = (input: Pick<WorkflowInput, 'script'>, { sessionId, directory }: { sessionId: string; directory: string }) => propose(input, { sessionId, directory });
+  return { executeAction, proposeToUser, status: ({ runId }: RunInput) => status({ runId }), approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, pendingWorkflowNodes, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, hasRunnableWork, shutdown: engine.shutdown };
 };

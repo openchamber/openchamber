@@ -1,10 +1,12 @@
 import type { SqliteConnection } from '../message-search/sqlite.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
+import type { LandingView } from '../landing/runtime.js';
 import { shownId, storedId } from '../pools/names.js';
 import { boardInput, inputError, type Board, type BoardItem } from './contracts.js';
+import { copiesLines, landingDetails, landingItems } from './landing-items.js';
 import { runDetails, sessionDetails, taskDetails } from './details.js';
 import { applyMark, canJudge, createMarks } from './marks.js';
-import { boardText, itemText, summaryText } from './render.js';
+import { boardText, itemText, summaryText, type ItemDetails } from './render.js';
 import { runItem, type Run } from './run-items.js';
 import { sessionItems, type Team } from './session-items.js';
 import { squadItems, type Squad } from './squad-items.js';
@@ -13,8 +15,10 @@ export interface BoardSources {
   readTeam: (owner: string) => Promise<Team>;
   readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string> };
   readRuns: (owner: string) => Promise<readonly Run[]>;
+  readLandings?: ((owner: string) => Promise<LandingView>) | undefined;
 }
 interface Options extends BoardSources {
+  judged?: ((owner: string, items: readonly string[]) => void) | undefined;
   database: () => SqliteConnection;
   createError: (message: string, status: number) => Error;
   now?: () => number;
@@ -22,6 +26,7 @@ interface Options extends BoardSources {
 type Input = Pick<ControlInput, 'item' | 'judged'>;
 
 const NO_SQUADS: ReturnType<BoardSources['readSquads']> = { squads: [], closedTasks: 0, followUps: new Set() };
+const NO_LANDINGS: LandingView = { records: [], copies: [], branches: new Map() };
 const REFUSED_SHOWN = 5;
 
 const waysToName = (given: string) => [given, given.replace(/^pool_/, 'squad_'), given.replace(/^[0-9a-f]{12}:/, '')];
@@ -36,7 +41,7 @@ const find = (items: readonly BoardItem[], given: string) => {
   return byKey.length === 1 ? byKey : [];
 };
 
-export const createWorkBoard = ({ readTeam, readSquads, readRuns, database, createError, now = Date.now }: Options) => {
+export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, judged: onJudged, database, createError, now = Date.now }: Options) => {
   const marks = createMarks(database);
 
   const gather = async (owner: string) => {
@@ -46,21 +51,23 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, database, crea
       unread.push(what);
       return null;
     };
-    const [team, squads, runs] = await Promise.all([
+    const [team, squads, runs, landings] = await Promise.all([
       readTeam(owner).catch(failed('sessions')),
       Promise.resolve().then(() => readSquads(owner)).catch(failed('squads')),
       readRuns(owner).catch(failed('workflow runs')),
+      readLandings?.(owner).catch(failed('landings')),
     ]);
-    return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], unread };
+    return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], landings: landings ?? NO_LANDINGS, unread };
   };
 
-  const project = (owner: string, { team, squads, closedTasks, followUps, runs, unread }: Awaited<ReturnType<typeof gather>>): Board => {
+  const project = (owner: string, { team, squads, closedTasks, followUps, runs, landings, unread }: Awaited<ReturnType<typeof gather>>): Board => {
     const at = now();
     const judged = marks.read(owner);
-    const items = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.map(runItem)]
-      .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over' } : applyMark(item, judged.get(item.id))));
+    const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.map(runItem)]
+      .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over' } : item));
+    const items = landingItems(found, landings).map((item) => applyMark(item, judged.get(item.id)));
     return {
-      at, items, closedTasks, unread, complete: team?.complete ?? true,
+      at, items, closedTasks, unread, copies: copiesLines(landings, at), complete: team?.complete ?? true,
       spend: { tokens: team?.totals.tokens ?? null, cost: team?.totals.cost ?? null, missing: team?.totals.missingTokens ?? 0, own: team?.totals.lead.tokens ?? null },
     };
   };
@@ -79,7 +86,10 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, database, crea
         refused.push(found.length > 1 ? `${given} has no finished task that only needs a mark` : single);
       }
     }
-    if (accepted.size) marks.save(owner, [...accepted.values()], now());
+    if (accepted.size) {
+      marks.save(owner, [...accepted.values()], now());
+      onJudged?.(owner, [...accepted.keys()]);
+    }
     return [
       ...(accepted.size ? [`Marked as judged: ${accepted.size}.`] : []),
       ...(refused.length ? [`Not marked: ${refused.slice(0, REFUSED_SHOWN).join('; ')}${refused.length > REFUSED_SHOWN ? `; and ${refused.length - REFUSED_SHOWN} more` : ''}.`] : []),
@@ -98,14 +108,15 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, database, crea
     const [item] = found;
     if (!item) throw createError(`No item ${given} on your board. An id is squad_…/task-key, ses_… or wf_…; lead.board with no parameters shows them.`, 404);
     if (found.length > 1) throw createError(`${given} is a whole squad. Name one task, such as {item:"${item.id}"}, or read squad.status.`, 400);
+    const text = (details: ItemDetails) => itemText(item, landingDetails(details, item, sources.landings, at), at);
     const run = sources.runs.find(({ id }) => id === item.id);
-    if (run) return itemText(item, runDetails(run), at);
+    if (run) return text(runDetails(run));
     for (const { pool } of sources.squads) {
       const task = pool.tasks.find(({ key }) => item.id === `${shownId(pool.poolId)}/${key}`);
-      if (task) return itemText(item, taskDetails(pool, task, item), at);
+      if (task) return text(taskDetails(pool, task, item));
     }
     if (!sources.team) throw createError('Could not read your sessions just now. Try again.', 503);
-    return itemText(item, sessionDetails(database, owner, sources.team, item), at);
+    return text(sessionDetails(database, owner, sources.team, item));
   };
 
   const execute = async (owner: string, input: Input) => {
@@ -117,9 +128,10 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, database, crea
     const board = project(owner, sources);
     if (!judged) return { board: boardText(board) };
     const notes = judge(owner, board.items, judged);
+    if (readLandings) sources.landings = await readLandings(owner).catch(() => sources.landings);
     return { board: boardText(project(owner, sources), notes) };
   };
 
-  return { execute, summary: async (owner: string) => summaryText(project(owner, await gather(owner))) };
+  return { execute, items: async (owner: string) => project(owner, await gather(owner)).items, summary: async (owner: string) => summaryText(project(owner, await gather(owner))) };
 };
 export type WorkBoard = ReturnType<typeof createWorkBoard>;

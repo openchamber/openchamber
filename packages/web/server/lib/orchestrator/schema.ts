@@ -3,6 +3,18 @@ CREATE TABLE area_maps(project TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NU
 CREATE TABLE area_map_sessions(session TEXT PRIMARY KEY, project TEXT NOT NULL, areas TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 
+export const landingSchema = `
+CREATE TABLE landing_projects(project TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE landing_records(id TEXT PRIMARY KEY, project TEXT NOT NULL, item TEXT NOT NULL, owner TEXT NOT NULL,
+  state TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE INDEX landing_by_state ON landing_records(state);
+CREATE INDEX landing_by_item ON landing_records(item);
+CREATE INDEX landing_by_owner ON landing_records(owner);
+CREATE TABLE landing_copies(project TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE landing_lease(id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, start TEXT);
+CREATE TABLE landing_limits(id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+`;
+
 export const directionSchema = `
 CREATE TABLE lead_directions(owner TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,id));
 CREATE TABLE lead_workers(owner TEXT NOT NULL,member TEXT NOT NULL,parent TEXT NOT NULL,session TEXT NOT NULL,

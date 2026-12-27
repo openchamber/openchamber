@@ -738,6 +738,8 @@ describe('workflow runtime', () => {
     expect(agents.started).toEqual([]);
 
     allowed = true;
+    const asked = await runtime.proposeToUser({ script: script("return agent('never')") }, { sessionId: waiting.parentSessionId ?? 'ses_parent', directory: '/project' });
+    expect(asked.state).toBe('awaiting-approval');
     const started = await act('workflow.run', { script: script("return agent('one')") });
     expect(started).toMatchObject({ state: 'running', note: expect.stringContaining('started without waiting for approval') });
     expect((await finished(started.runId)).state).toBe('completed');

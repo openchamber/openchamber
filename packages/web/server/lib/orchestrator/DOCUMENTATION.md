@@ -46,3 +46,5 @@ Version 10 adds the empty `area_maps` and `area_map_sessions` tables
 
 Version 11 adds `board_marks`, what an owner has judged on its board
 (`../work-board/`). It starts empty.
+
+Version 12 adds the `landing_` tables (`../landing/`). They start empty.

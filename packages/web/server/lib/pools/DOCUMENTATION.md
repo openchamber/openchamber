@@ -273,6 +273,12 @@ A failure sends the findings to the author and queues a fresh check within
 keeps its own report and evidence, so a follow-up links to a specific finding
 even after a later correction. Only the owner can link across its squads.
 
+A final report can hand the worker's copy over with `land` (`../landing/`).
+`landing.ts` links the task to that record. Until it is on the branch the task is
+open: dependents wait for it, except a `result` dependency and its check, and the
+squad does not finish. A returned change requeues the task with the log and does
+not use up `maxRework`. Work the owner has to judge first gets `requireAcceptance`.
+
 At the correction limit `squad.resolve` names the escalated attempt so a
 replayed decision cannot grant another retry. Cancellation skips its blocked
 dependents and preserves independent work. Completion releases the scheduler.

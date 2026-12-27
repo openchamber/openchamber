@@ -84,7 +84,7 @@ it('adds the board marks to a version 10 file and keeps its records', () => {
   journal.add('owner', { topic: 'Schedule', decision: 'Wait', reason: 'Review' }, 1);
   journal.close();
   const old = loadSqliteOpener()(join(directory, 'openchamber.sqlite'));
-  old.exec('DROP TABLE board_marks; PRAGMA user_version=10');
+  old.exec('DROP TABLE landing_projects; DROP TABLE landing_records; DROP TABLE landing_copies; DROP TABLE landing_lease; DROP TABLE landing_limits; DROP TABLE board_marks; PRAGMA user_version=10');
   old.close();
   const upgraded = createLeadJournal(directory, Error);
   try {
@@ -94,5 +94,24 @@ it('adds the board marks to a version 10 file and keeps its records', () => {
     expect(upgraded.database().all('SELECT * FROM board_marks')).toEqual([]);
   } finally {
     upgraded.close();
+  }
+});
+
+it('adds the landing tables to a version 11 file and keeps its records', () => {
+  const journal = createLeadJournal(directory, Error);
+  journal.add('owner', { topic: 'Schedule', decision: 'Wait', reason: 'Review' }, 1);
+  journal.database().run("INSERT INTO board_marks VALUES('owner','ses_a',1,1)");
+  journal.close();
+  const old = loadSqliteOpener()(join(directory, 'openchamber.sqlite'));
+  old.exec('DROP TABLE landing_projects; DROP TABLE landing_records; DROP TABLE landing_copies; DROP TABLE landing_lease; DROP TABLE landing_limits; PRAGMA user_version=11');
+  old.close();
+  const db = openOrchestrator(directory);
+  try {
+    expect(db.get('PRAGMA user_version').user_version).toBe(12);
+    expect(db.get('SELECT item FROM board_marks').item).toBe('ses_a');
+    expect(db.get('SELECT count(*) AS n FROM lead_decisions').n).toBe(1);
+    expect(db.all('SELECT * FROM landing_records')).toEqual([]);
+  } finally {
+    db.close();
   }
 });

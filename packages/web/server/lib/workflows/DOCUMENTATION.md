@@ -149,7 +149,8 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
    and the proposing session a lead, the run is admitted as if approved
    instead: its first save is already `running`, its first log line says it
    started without approval, and the answer says so. A failed first save
-   publishes no run.
+   publishes no run. `proposeToUser` ignores both settings and always waits:
+   `../landing/` asks with it before commands may run without a person.
 2. The chat draws the run as a card in place of the call, with Run and Don't
    run; the work-status panel offers the same. Approve starts it; decline ends
    it as `declined`.

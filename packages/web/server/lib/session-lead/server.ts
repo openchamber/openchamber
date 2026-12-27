@@ -4,11 +4,9 @@ import { readSessionModel } from '../session-warming/runtime.js';
 import { createLeadActions } from './actions.js';
 import { createPublications } from './publication.js';
 import { createPublishReminder } from './publish-reminder.js';
-import { automationsSchema, createWakeGuard, runsSchema, schedulesSchema, teamSchema, waitsSchema, watchesSchema } from './wake-guard.js';
 import { createLeadBriefEntry } from './brief-entry.js';
 import { createLeadBriefStore } from './brief-store.js';
 import { createLeadHandover } from './handover.js';
-import { archivedWithOverlay } from '../session-index/index.js';
 import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
 import { dropInheritedReportRule, inheritedFromParentPatch } from '../openchamber-sessions/fork-inheritance.js';
 import { readLead, type LeadDigest } from './metadata.js';
@@ -25,6 +23,7 @@ import { createStrategy } from './strategy.js';
 import { DEFAULT_LANGUAGE, resolveLanguage, type Language } from '../walkthrough/languages.js';
 import { createLeadTeam, type TeamSources } from './team.js';
 import { createTeamStatus, type TeamStatusSources } from './team-status.js';
+import type { LandingRuntime } from '../landing/runtime.js';
 import { createWorkBoard, type BoardSources } from '../work-board/board.js';
 import { observedTeam, ownSessionsSchema } from '../work-board/observe.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
@@ -47,6 +46,7 @@ interface WorkflowApprovalSettings {
 }
 
 interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamStatusSources, Partial<Pick<BoardSources, 'readSquads' | 'readRuns'>>, Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads' | 'readArchiveOverlay' | 'runInArchiveQueue'> {
+  landing?: () => Pick<LandingRuntime, 'view' | 'judged' | 'execute' | 'turnEnded'>;
   entries: (owner: string) => Iterable<IndexedSession>;
   hide: (id: string) => void;
   complete: () => boolean;
@@ -70,7 +70,7 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamSta
 export const createSessionLeadServer = ({
   hide, readPool, readWaits, readPoolStatus, readSquads = () => ({ squads: [], closedTasks: 0, followUps: new Set() }), readRuns = async () => [], hasLeads = () => true,
   indexed, ready, isQuiet, listPools, readWatch, pendingRequests, broadcast, entries, complete, executing,
-  dataDir,
+  dataDir, landing,
   readSessionMetadata,
   updateMetadata,
   hasAvailableIcon,
@@ -303,6 +303,7 @@ export const createSessionLeadServer = ({
   const readTeam = createTeamStatus({ journal, directions, roster, steps, isHeld: team.isHeld, complete, readWaits, readPoolStatus });
   const board = createWorkBoard({
     readSquads, readRuns, createError, database: journal.database,
+    readLandings: landing && ((owner) => landing().view(owner)), judged: (owner, items) => landing?.().judged(owner, items),
     readTeam: async (owner) => {
       if (await isLead(owner)) return readTeam(owner, readLead(await readSessionMetadata(owner, { directory: '' }))?.digest);
       const own = ownSessionsSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: owner }));
@@ -311,6 +312,10 @@ export const createSessionLeadServer = ({
   });
   const actions = createLeadActions({
     board,
+    landing: async (owner, input) => {
+      if (!landing) throw createError('Landing is not available on this server', 503);
+      return landing().execute(owner, input);
+    },
     directions, changedOverview: overviewChanged,
     changedBrief: sessionId => broadcast?.({ type: 'openchamber:lead-brief-changed', properties: { sessionId } }),
     answerAdmitted,
@@ -337,31 +342,6 @@ export const createSessionLeadServer = ({
     briefs,
     handOver: handover.handOver,
     createError,
-  });
-
-  const readControl = (action: string, contextSessionId: string, directory: string) => executeControl(action, {}, directory, { contextSessionId });
-  const wakeGuard = createWakeGuard({
-    isLead: eligible,
-    isIdle: async (id, directory) => {
-      if (await runtime.isBusy(id)) return false;
-      const session = await openCode(directory).session.get({ sessionID: id }, { signal: AbortSignal.timeout(10_000) });
-      if (session.revert || archivedWithOverlay(id, session.time.archived ?? null, await readArchiveOverlay()) != null) return false;
-      return (await openCode(directory).session.inbox.list({ sessionID: id }, { signal: AbortSignal.timeout(10_000) })).length === 0;
-    },
-    readTeam: async (id) => teamSchema.parse(await actions.execute('lead.team', {}, id)),
-    readRuns: async (id, directory) => runsSchema.parse(await readControl('workflow.list', id, directory)),
-    readWaits: async (id, directory) => waitsSchema.parse(await readControl('wait.list', id, directory)),
-    readWatches: async (id, directory) => watchesSchema.parse(await readControl('watch.list', id, directory)),
-    readSchedules: async (id, directory) => schedulesSchema.parse(await readControl('schedule.list', id, directory)),
-    readAutomations: async () => {
-      const response = await fetch(buildOpenCodeUrl('/api/experimental/automation', ''), { headers: getOpenCodeAuthHeaders(), signal: AbortSignal.timeout(10_000) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.json();
-      return automationsSchema.parse(Array.isArray(body) ? body : body?.data);
-    },
-    send: async (sessionID, directory, message) => {
-      await openCode(directory).session.synthetic({ sessionID, delivery: 'steer', resume: true, ...message }, { signal: AbortSignal.timeout(15_000) });
-    },
   });
 
   const refreshBriefEntry = async (sessionId: string) => {
@@ -401,7 +381,7 @@ export const createSessionLeadServer = ({
     observeReview: reviews.observe,
     observeDelegations: directions.observeDelegations,
     isLead,
-    boardSummary: board.summary,
+    boardSummary: board.summary, boardItems: board.items,
     readRemoteTeam: (owner: string) => directions.remoteTeam(owner, team.isBusy),
     inventoryChanged: (change?: SessionIndexChange) => {
       if (change?.before && !change.after) steps.delete(change.before.id);
@@ -467,7 +447,7 @@ export const createSessionLeadServer = ({
     dropNode: (id: string) => safely(() => team.dropNode(id)),
     remotePending: (id: string) => safely(() => team.remotePending(id)),
     needsRemoteStatus: (node: string, id: string) => !roster.known(`${node}:${id}`) && Boolean(roster.parent(`${node}:${id}`)),
-    stop: () => { recovery?.abort(); clearTimeout(activityRetry); publications.stop(); wakeGuard.stop(); runtime.stop(); safely(team.disconnect); journal.close(); },
+    stop: () => { recovery?.abort(); clearTimeout(activityRetry); publications.stop(); runtime.stop(); safely(team.disconnect); journal.close(); },
     actions: { ...actions, eligible },
     processPayload: (event: TranslatedEvent, directory: string) => {
       runtime.processPayload(event, directory);
@@ -475,7 +455,7 @@ export const createSessionLeadServer = ({
         const owner = 'sessionID' in event.properties && asNonEmptyString(event.properties.sessionID);
         if (owner) publications.idle(owner);
         const stopped = 'aborted' in event.properties && event.properties.aborted === true;
-        if (owner && event.type === 'session.idle' && !stopped) wakeGuard.turnEnded(owner, directory);
+        if (owner && event.type === 'session.idle' && !stopped) safely(() => landing?.().turnEnded(owner));
       }
       if (hasLeads() || event.type === 'session.deleted') safely(() => team.observe(event));
     },

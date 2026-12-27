@@ -228,7 +228,8 @@ the user can want independently:
   states where it stands as its turn ends: `state` (`done`, `waiting`,
   `needs-decision`, `failed`) with `summary`, plus `waitingFor`, `minutes`
   and `waitingOn` (the ids the wait is bound to) for a wait, `question` for
-  a decision, `waitOver` when an earlier wait has ended and `map` for what the
+  a decision, `waitOver` when an earlier wait has ended, `land` to hand over
+  the copy that holds the changes (`../landing/`) and `map` for what the
   session's area map lacked or had wrong (`../area-maps/`)
   (`../openchamber-control/session-report.ts`). A report that cannot reach
   the server (no connection at all) is sent again every half second for up

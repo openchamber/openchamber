@@ -122,12 +122,15 @@ constructor retains its existing `Object.assign` behavior.
   absent when the records could not be read), which ties the report to the
   turn it was made in. The metadata broadcast takes it to every client. Dispatch
   results deliver by it (`../dispatch-results/DOCUMENTATION.md`, *Delivery by
-  status*); the calling session comes from OpenCode, never from the payload. `session.archive` archives only
+  status*); the calling session comes from OpenCode, never from the payload. `land` hands
+  the session's copy to `../landing/`: it is checked before the report is stored
+  and joins the queue after, so a refusal leaves neither. `session.archive` archives only
   such a session of the caller (`403` for any other), so an agent never
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
   (`../session-lead/guidance.ts`). `lead.brief` and
-  `lead.digest`, `lead.decisions`, `lead.team` and `lead.board` go to `../session-lead/` (`leadActions`).
+  `lead.digest`, `lead.decisions`, `lead.team`, `lead.board` and
+  `lead.landing` (`../landing/actions.ts`) go through `../session-lead/` (`leadActions`).
   The user reads `lead.overview` and `lead.readBrief`, requests `lead.refreshOverview` while viewing
   it and opts into independent review through `lead.strategy`.
 - `session-folders.ts` runs `folder.list`, `folder.create` and `folder.move`

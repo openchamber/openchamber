@@ -15,7 +15,7 @@ export const createMarks = (database: () => SqliteConnection) => ({
   },
 });
 
-const JUDGED = new Map<BoardItem['state'], BoardItem['state']>([['submitted', 'landed'], ['stopped', 'dropped']]);
+const JUDGED = new Map<BoardItem['state'], BoardItem['state']>([['submitted', 'landed'], ['stopped', 'dropped'], ['unsubmitted', 'dropped']]);
 
 export const canJudge = ({ state, settledBy }: BoardItem) => JUDGED.has(state) && !settledBy;
 

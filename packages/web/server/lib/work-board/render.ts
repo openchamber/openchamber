@@ -14,7 +14,9 @@ const oldestFirst = (items: BoardItem[]) => items.sort((a, b) => (a.since ?? 0) 
 const groups = (board: Board) => ({
   decisions: oldestFirst(inState(board, 'needs decision')),
   judge: newestFirst(inState(board, 'submitted')),
-  stopped: oldestFirst([...inState(board, 'stopped'), ...inState(board, 'working').filter(({ stuck }) => stuck)]),
+  stopped: oldestFirst([...inState(board, 'stopped'), ...['working', 'returned'].flatMap((state) => board.items.filter((item) => item.state === state && item.stuck))]),
+  unsubmitted: oldestFirst(inState(board, 'unsubmitted')),
+  moving: oldestFirst([...inState(board, 'proving'), ...inState(board, 'landing'), ...inState(board, 'returned').filter(({ stuck }) => !stuck)]),
   working: oldestFirst(inState(board, 'working').filter(({ stuck }) => !stuck)),
 });
 
@@ -62,8 +64,9 @@ const section = (title: string, items: BoardItem[], now: number, room: number) =
 };
 
 const counted = (board: Board) => {
-  const { decisions, judge, stopped, working } = groups(board);
-  return `${judge.length} to judge, ${stopped.length} stopped or stuck, ${decisions.length} need a decision, ${working.length} working.`;
+  const { decisions, judge, stopped, working, moving, unsubmitted } = groups(board);
+  const landing = [...(moving.length ? [`${moving.length} on the way to the branch`] : []), ...(unsubmitted.length ? [`${unsubmitted.length} not submitted`] : [])];
+  return `${[`${judge.length} to judge`, `${stopped.length} stopped or stuck`, `${decisions.length} need a decision`, `${working.length} working`, ...landing].join(', ')}.`;
 };
 
 const gaps = ({ complete, unread }: Board) => [
@@ -81,16 +84,16 @@ const closing = (board: Board) => {
     `Counts: ${count('planned')} planned, ${count('ready')} ready, ${count('landed') + board.closedTasks} landed, ${count('dropped')} dropped.`,
     ...(first?.since ? [`Ready the longest: ${first.id}, ${age(first.since, board.at)}: ${oneLine(first.why ?? '', 160)}.`] : []),
     `Spent: ${total.length ? total.join(', ') : 'unknown'}${missing ? ` (${missing} sessions report no usage)` : ''}${own === null ? '' : `, and ${number(own)} tokens by you`}.`,
-    ...gaps(board),
+    ...board.copies, ...gaps(board),
   ].join('\n');
 };
 
 export const boardText = (board: Board, notes: readonly string[] = []) => {
-  const { decisions, judge, stopped, working } = groups(board);
+  const { decisions, judge, stopped, working, moving, unsubmitted } = groups(board);
   const sections: [string, BoardItem[]][] = [
     ['Need a decision', decisions],
     ['To judge (mark what you judged with judged:["id"]; a squad id marks its tasks that need no other call)', judge],
-    ['Stopped or stuck', stopped], ['Working', working],
+    ['Stopped or stuck', stopped], ['Ended with changes nobody submitted', unsubmitted], ['On the way to the branch, nothing to do', moving], ['Working', working],
   ];
   const filled = sections.filter(([, items]) => items.length > 0);
   const top = [...notes.map((note) => oneLine(note, 600)), ...(filled.length ? [] : [board.items.length ? 'Nothing needs you and nothing runs.' : 'The board is empty: this session runs no ownWork sessions, squads or workflows.'])];
@@ -105,7 +108,7 @@ export const boardText = (board: Board, notes: readonly string[] = []) => {
 };
 
 export const summaryText = (board: Board) => {
-  const { decisions, stopped, judge } = groups(board);
+  const { decisions, stopped, judge, unsubmitted } = groups(board);
   const named = (label: string, items: BoardItem[]) => {
     if (!items.length) return [];
     const more = items.length > NAMED ? `; and ${items.length - NAMED} more` : '';
@@ -113,7 +116,8 @@ export const summaryText = (board: Board) => {
   };
   return [
     counted(board), ...gaps(board), ...named('Need a decision', decisions), ...named('Stopped or stuck', stopped),
-    ...(judge.length || decisions.length || stopped.length ? ['Details: lead.board.'] : []),
+    ...named('Ended with changes nobody submitted', unsubmitted), ...board.copies,
+    ...(judge.length || decisions.length || stopped.length || unsubmitted.length ? ['Details: lead.board.'] : []),
   ].join('\n').slice(0, SUMMARY_LIMIT);
 };
 

@@ -56,6 +56,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'lead.brief': [...session, 'brief', 'edits', 'strands'],
   'lead.publish': [],
   'lead.board': ['item', 'judged'],
+  'lead.landing': ['landing', 'item', 'decision', 'reason'],
   'lead.team': [],
   'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'directionId', 'before'],
   'lead.digest': [...session, 'questions', 'tracks', 'news', 'suggestions'],
@@ -119,7 +120,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'workflow.save': ['script', 'overwrite'],
   'workflow.list': [],
   'workflow.answer': ['answer'],
-  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver', 'map'],
+  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver', 'map', 'land'],
 }));
 
 const DISPATCH_ACTIONS = new Set(['session.create', 'session.send', 'session.fork']);

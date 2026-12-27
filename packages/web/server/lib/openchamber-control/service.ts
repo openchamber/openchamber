@@ -111,7 +111,7 @@ export interface ControlDependencies {
   onPageWaitChange?: NonNullable<Parameters<typeof createPageAnswers>[0]>['onWaitChange'];
   readPendingRequests?: () => { [sessionID: string]: PendingRequests };
   showPlan?: KnowledgeDependencies['showPlan'];
-  dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
+  dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null; landings?: Parameters<typeof createSessionListing>[0]['landings'];
   watchRuntime?: Pick<ReturnType<typeof createWatchRuntime>, 'execute'>;
   prWatch?: WaitActionRequest['prWatch'];
   extensionWaits?: WaitActionRequest['extensionWaits'] | null;
@@ -229,7 +229,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     now = Date.now,
     isHiddenSession = () => false,
     sessionFoldersStore = null,
-    resolveWorktreeRoot, machineWork = null,
+    resolveWorktreeRoot, machineWork = null, landings,
   } = dependencies;
 
   const wait = (duration: number, signal?: AbortSignal) => {
@@ -397,7 +397,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     isHiddenSession,
     workMembership,
     assertSessionExists,
-    sessionService, updateSessionMetadata, boundWaits: dispatchResults,
+    sessionService, updateSessionMetadata, boundWaits: dispatchResults, landings,
   });
 
   const setWorkState = async (input: ControlInput, contextSessionId: string | undefined, state: 'open' | 'done') => {

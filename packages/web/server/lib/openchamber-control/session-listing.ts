@@ -38,6 +38,7 @@ interface SessionListingDependencies {
   assertSessionExists: (client: ControlClient, sessionID: string) => Promise<ListedSessionRecord>;
   sessionService: Pick<ReturnType<typeof createOpenChamberSessionService>, 'archive'>;
   updateSessionMetadata: SessionReportDependencies['updateSessionMetadata'];
+  landings?: SessionReportDependencies['landings'];
   boundWaits: { readWork: NonNullable<SessionReportDependencies['readWork']>; boundWait: (sessionId: string) => WatchedItem[] | null } | null;
 }
 
@@ -55,12 +56,14 @@ export const createSessionListing = ({
   sessionService,
   updateSessionMetadata,
   boundWaits,
+  landings,
 }: SessionListingDependencies) => {
   const FILTERED_PAGE_SIZE = 200;
   const { report } = createSessionReport({
     updateSessionMetadata,
     readSession: async (sessionID) => assertSessionExists(await getClient(), sessionID),
     readWork: boundWaits?.readWork,
+    landings,
     readLastIdleId: async (sessionID) => {
       const page = await (await getClient()).message.list({ sessionID, limit: 100, order: 'desc' });
       return (Array.isArray(page?.data) ? page.data : []).find((record) => record?.type === 'idle')?.id ?? null;

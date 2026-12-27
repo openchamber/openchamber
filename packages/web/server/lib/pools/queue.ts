@@ -24,7 +24,7 @@ export function projection(pool: Pool) {
     blocked: count('blocked'), questions: tasks.flatMap(t => t.question ? [{ key: t.key, question: t.question }] : []) };
 }
 
-const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
+export const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
 
 export function dependenciesFor(pool: Pool, item: Item) {
   const keys = new Set(item.dependsOn);
@@ -52,7 +52,7 @@ export function dependencyMet(pool: Pool, item: Item, key: string) {
   if (condition === 'result' && canAnalyze(pool, task)) {
     return task.outcome !== 'blocked' && task.outcome !== 'ready';
   }
-  return task.accepted !== false && (task.outcome === 'pass' || (!task.outcome && condition === 'accepted'));
+  return !task.landing?.open && task.accepted !== false && (task.outcome === 'pass' || (!task.outcome && condition === 'accepted'));
 }
 
 export function resourcesFor(item: Item) {
@@ -129,6 +129,7 @@ function requeue(task: Item) {
   task.accepted = false;
   delete task.escalated;
   delete task.closed;
+  delete task.landing;
   delete task.outcome;
   delete task.question;
   delete task.finishedAt;
@@ -416,6 +417,7 @@ function cancelAfter(pool: Pool, item: Item, reason: string) {
 
 function cancelBranch(pool: Pool, item: Item, reason: string) {
   cancelAfter(pool, item, reason);
+  delete item.landing;
   delete item.escalated;
   delete item.question;
   (item.decisions ??= []).push({ action: 'cancel', by: pool.owner, at: Date.now(), attempt: item.attempts, reason });
@@ -423,7 +425,7 @@ function cancelBranch(pool: Pool, item: Item, reason: string) {
   if (pool.state !== 'done') finish(pool);
 }
 
-function rework(author: Item, verifier: Item | undefined, reason: string, authorized = false) {
+export function rework(author: Item, verifier: Item | undefined, reason: string, authorized = false) {
   const count = author.reworks ?? 0;
   if (!authorized && count >= (verifier?.maxRework ?? author.maxRework ?? 2)) return false;
   author.reworks = count + 1;
@@ -437,9 +439,9 @@ function rework(author: Item, verifier: Item | undefined, reason: string, author
   return true;
 }
 
-function finish(pool: Pool) {
+export function finish(pool: Pool) {
   if (pool.state === 'stopping' && !pool.tasks.some(t => t.attempt)) pool.state = 'stopped';
-  else if (pool.tasks.every(t => t.state === 'done' || t.state === 'cancelled')) pool.state = 'done';
+  else if (pool.tasks.every(t => (t.state === 'done' && (!t.landing?.open || t.closed)) || t.state === 'cancelled')) pool.state = 'done';
   else return;
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'result',
     text: completionNote(pool) });
@@ -454,7 +456,7 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     'After all jobs end, use state done for completed work. Give a short summary and evidence. Findings are observations [{id,title,detail}]. A study can succeed with findings. For a verdict use outcome pass, fail or partial. A negative audit is done with outcome fail. Use state failed without a verdict for a technical failure. For a decision send state needs-decision and question. Plain text never submits a report.',
     `To request another worker, finish your jobs and send openchamber_report with state:"needs-decision". If the tool lists help, include summary and help:{task:"specific subtask and expected result",reason:"why another worker is needed"}. Otherwise use question:"${helpPrefix} specific subtask and expected result" and summary:"why another worker is needed". End the turn. Only the owner assigns help. Continue from Owner answer and Inputs when resumed.`,
     item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
-      : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request.',
+      : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request. When finished changes in your copy have to reach the branch, add land:{directory:"/absolute/path/of/your/copy",message:"commit message"} instead of landing them yourself or waiting: OpenChamber proves and lands them. If it refuses because landing is off, send the report without land.',
     item.verifies ? `Independently verify ${item.verifies}. Require direct evidence for pass. Give reproducible findings for fail.` : '',
     phase ? `Only perform phase ${phase.name}: ${phase.brief}. ${more ? 'Report outcome ready with evidence when this phase ends. The scheduler starts the next phase.' : 'This is the final phase.'}` : '',
     `Resources reserved only during this turn: ${resourcesFor(item).join(', ') || 'none'}.`,
@@ -484,7 +486,7 @@ export type Blocker =
   | { reason: 'squad-limit'; running: number; limit: number }
   | { reason: 'role-limit'; role: string; running: number; limit: number }
   | { reason: 'worker'; worker: string; key: string }
-  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing' }
+  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing' | 'landing' }
   | { reason: 'resource'; name: string; squadId: string; key?: string | undefined };
 
 export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
@@ -501,7 +503,8 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   const occupied = running.find(t => (worker && t.attempt?.worker === worker) || (t.replyTo ?? t.key) === source);
   if (occupied) found.push({ reason: 'worker', worker: worker ?? source, key: occupied.key });
   for (const key of dependenciesFor(pool, item)) {
-    const state = pool.tasks.find(t => t.key === key)?.state ?? 'missing';
+    const task = pool.tasks.find(t => t.key === key);
+    const state = task?.state === 'done' && task.accepted && task.landing?.open ? 'landing' : task?.state ?? 'missing';
     if (!dependencyMet(pool, item, key)) found.push({ reason: 'dependency', key, state });
   }
   for (const name of resourcesFor(item)) {

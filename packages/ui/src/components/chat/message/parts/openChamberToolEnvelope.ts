@@ -673,6 +673,7 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'workflow.answer': 'chat.toolPart.openchamber.action.workflowAnswer',
   'lead.publish': 'chat.toolPart.openchamber.action.leadPublish',
   'lead.board': 'chat.toolPart.openchamber.action.leadBoard',
+  'lead.landing': 'chat.toolPart.openchamber.action.leadLanding',
   'lead.team': 'chat.toolPart.openchamber.action.leadTeam',
   'lead.decisions': 'chat.toolPart.openchamber.action.leadDecisions',
   'browser.hover': 'chat.toolPart.openchamber.action.browserHover',

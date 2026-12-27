@@ -104,8 +104,7 @@ entries (`../session-knowledge/`), the control service routes the actions
 ### The team as the lead reads it
 
 `lead.board` (`../work-board/`) is what the lead reads. `lead.team`
-(`team-status.ts`) is the data under its sessions, for scripts and the wake
-guard. It answers only the calling lead, about itself. It
+(`team-status.ts`) is the data under its sessions, for scripts. It answers only the calling lead, about itself. It
 is a projection over injected reads: `inventory` and `held` requests, the live
 roster, recorded reports and assignments, the dispatch entries and the open
 Squads. It writes nothing and calls no model.
@@ -779,14 +778,12 @@ What reports cannot show (idleness, the age of a wait, spend) the lead reads
 in `lead.board` when woken and at moments it sets with a timer wait. The
 server still checks in with a child whose wait runs long
 (`../dispatch-results/`), so the lead needs no watchdog over single agents.
-Conditions across them (a queue that grows, a landing that idles, finished work
-nobody submitted) only the lead can name, and it watches them with a script
-wait. `wake-guard.ts` backs that up: when a lead ends a turn with agents, squads
-or workflow runs at work and no wait, watch of its own, schedule or automation
-aimed at it, it gets one message asking to set a wait or say why none is needed.
-It asks again only for new work and at most once in 4 hours. Asking for every
-new agent was rejected: on the measured history that is 123 extra turns in four
-days, against 20. For a duty with no end the rules name a scheduled task with a check
+Finished work that waits for a place on the branch, copies with changes nobody
+submitted and waits past their limit are the server's to notice
+(`../landing/`). A message used to ask a lead to set a wait whenever it ended a
+turn with work running; it is gone, because the lead then became the watcher
+of queues the server can read itself. A script wait remains for a condition only
+the lead can name. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check
 finds nothing, which a wait that the lead re-arms each time would.
 

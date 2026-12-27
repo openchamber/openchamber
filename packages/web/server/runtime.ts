@@ -153,7 +153,7 @@ import { createLaterPages } from './lib/openchamber-control/later-pages.js';
 import { createMergeFollowRuntime } from './lib/github/merge-follow.js';
 import { createWorkflowAgentSessions } from './lib/workflows/agent-session.js';
 import { createWorkflowServices } from './lib/workflows/services.js';
-import { createPoolServer } from './lib/pools/server.js';
+import { createPoolServer } from './lib/pools/server.js'; import { shownId } from './lib/pools/names.js'; import { createLandingServer } from './lib/landing/server.js';
 import { isWorkflowTriggerOwner } from './lib/workflows/triggers/runtime.js';
 import { createWebhookServerOptions } from './lib/workflows/webhooks/server-options.js';
 import { createWaitingPageAnnouncer } from './lib/opencode/waiting-page-announcer.js';
@@ -1076,7 +1076,7 @@ const { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRunti
   dataDir: OPENCHAMBER_DATA_DIR, index: () => sessionIndexRuntime, quiet: quietCompaction, broadcast: broadcastOpenChamberUiEvent,
   readStoredSessionMetadata, updateSessionMetadataWith, persistSessionMetadataPatch,
   pendingRequests: sessionRuntime.getPendingBlockingRequestsSnapshot,
-  pools: (): LeadPools => poolRuntime, readRuns: (sessionId) => workflowRuntime.list({ sessionId }),
+  pools: (): LeadPools => poolRuntime, landing: () => landingRuntime, readRuns: (sessionId) => workflowRuntime.list({ sessionId }),
   readWatch: (id, after): ReturnType<OverviewSources['readWatch']> => watchRuntime.readQuota(id, after),
   resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
   executeControl: (...args) => openChamberControlService.execute(...args),
@@ -1274,8 +1274,8 @@ const workflowRuntime = createWorkflowServices({
   extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, openCodeHub: globalMessageStreamHub,
   webhooks: createWebhookServerOptions({ crypto, relayKeyStore, readSettings: readSettingsFromDiskMigrated }),
 });
-const poolRuntime = createPoolServer(OPENCHAMBER_DATA_DIR, workflowAgentSessions, workflowRuntime, openCodeSessionClient, readSettingsFromDiskMigrated, (id, pool) => { sessionLead.poolChanged(id, pool); }, (id) => sessionIndexRuntime.index.get(id), globalMessageStreamHub, watchRuntime.reports.acceptNote);
-setWorkflowAgentResultHandler(poolRuntime.receive);
+const poolRuntime = createPoolServer(OPENCHAMBER_DATA_DIR, workflowAgentSessions, workflowRuntime, openCodeSessionClient, readSettingsFromDiskMigrated, (id, pool) => { sessionLead.poolChanged(id, pool); if (pool) landingRuntime.squadChanged(shownId(pool.poolId)); }, (id) => sessionIndexRuntime.index.get(id), globalMessageStreamHub, watchRuntime.reports.acceptNote, () => landingRuntime);
+setWorkflowAgentResultHandler(poolRuntime.receive); const landingRuntime = createLandingServer({ dataDir: OPENCHAMBER_DATA_DIR, workflows: workflowRuntime, squads: () => poolRuntime.landings, boardItems: sessionLead.boardItems, note: watchRuntime.reports.acceptNote, post: workflowAgentSessions.postSynthetic, archiveState: (id) => openChamberSessionService.sessionArchive.archiveState(id), directoryOf: (id) => openChamberControlService.resolveSessionDirectory(id), environment: () => openCodeLifecycleRuntime.getManagedOpenCodeProcessEnv() ?? { ...process.env, PATH: buildAugmentedPath() }, index: () => sessionIndexRuntime.index, client: openCodeSessionClient, readMetadata: readStoredSessionMetadata });
 const sharePageServices = startSharePages({
   crypto, fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR, relayKeyStore, readSettings: readSettingsFromDiskMigrated,
   postSynthetic: workflowAgentSessions.postSynthetic,
@@ -1287,7 +1287,7 @@ globalMessageStreamHub.subscribeStatus((status) => {
   if (status?.type !== 'connect') return;
   void workflowRuntime.deliverPending();
   void workflowRuntime.resumeInterrupted();
-  poolRuntime.wake();
+  poolRuntime.wake(); landingRuntime.start();
   void sharePagesRuntime.poll();
 });
 
@@ -2006,7 +2006,7 @@ const sessionDraftsStore = createSessionDraftsStore({ fsPromises, path, opencham
 const accountSync = createAccountSyncServer({ dataDir: OPENCHAMBER_DATA_DIR, keys: accounts.keys, isIdle: () => getActiveSessionCount() === 0, broadcast: broadcastOpenChamberUiEvent, readPolicy: () => readEnterprisePolicy(), adapters: (device) => createAccountSyncAdapters({
   dataDir: OPENCHAMBER_DATA_DIR, homeDir: os.homedir(), openCodeConfigDir: OPENCODE_CONFIG_DIR, openchamberVersion: OPENCHAMBER_VERSION, gitBinary: resolveGitBinaryForSpawn, settingsRuntime, projectIdentityRuntime, projectWorktrees: async (directory) => (await getWorktrees(directory)).flatMap((worktree) => worktree.path ?? []), projectContextRuntime, agentMemoryRuntime, environmentStore, themeRuntime, magicPromptRuntime, pluginSwitchStore, refreshPluginSwitches: async () => { await managedConfigRuntime?.refreshManagedConfigFile(); }, projectConfigRuntime, scheduledTasksRuntime, deviceId: device.deviceId, sessionFoldersStore, sessionDraftsStore, sessionIndex: { state: () => sessionIndexRuntime.index.state(), entries: () => sessionIndexRuntime.index.entries(), subscribe: sessionIndexRuntime.subscribe }, machineIdentity: async () => ({ name: readServerLabel(), serverId: relayServiceInstance ? await relayServiceInstance.getServerId().catch(() => null) : null }), watchCredentials: (notify) => globalMessageStreamHub.subscribeEvent(({ payload }) => { if (isRecord(payload) && (payload.type === 'credential.updated' || payload.type === 'credential.switched')) notify(); }) }, device) });
 const openChamberControlService = createOpenChamberControlService({
-  sessionFoldersStore, isHiddenSession: (sessionID, record) => hiddenSessions.has(sessionID, record),
+  sessionFoldersStore, landings: landingRuntime, isHiddenSession: (sessionID, record) => hiddenSessions.has(sessionID, record),
   chatsScope: scheduledChatsScope,
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
   updateSessionMetadata: updateSessionMetadataWith,
@@ -2113,7 +2113,7 @@ const { gracefulShutdown, trackServerConnections } = createGracefulShutdownRunti
   autoReviewRuntime,
   prWatchRuntime,
   extensionWaitsRuntime,
-  laterPagesRuntime, sessionLead,
+  laterPagesRuntime, sessionLead, landingRuntime,
   messageQueueRuntime,
   mergeFollowRuntime,
   dispatchResultsRuntime,

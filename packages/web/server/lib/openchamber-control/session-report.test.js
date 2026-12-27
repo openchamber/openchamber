@@ -6,7 +6,7 @@ import { createSessionReport } from './session-report.js';
 
 const CHILD = { openchamber: { kind: 'operator-child', parentID: 'ses_lead' } };
 
-const setup = (metadata = CHILD, { parentID, lastIdleId = 'msg_idle', readWork, now = () => 1_000 } = {}) => {
+const setup = (metadata = CHILD, { parentID, lastIdleId = 'msg_idle', readWork, landings, now = () => 1_000 } = {}) => {
   const session = { id: 'ses_child', location: { directory: '/repo' }, metadata };
   if (parentID) session.parentID = parentID;
   const sessions = { ses_child: session };
@@ -14,6 +14,7 @@ const setup = (metadata = CHILD, { parentID, lastIdleId = 'msg_idle', readWork, 
   const { report } = createSessionReport({
     now,
     readWork,
+    landings,
     readSession: async (sessionId) => sessions[sessionId],
     readLastIdleId: async () => {
       if (lastIdleId instanceof Error) throw lastIdleId;
@@ -157,6 +158,50 @@ describe('openchamber_report', () => {
     await refused({ state: 'needs-decision', summary: 'Two ways' }, 'needs-decision needs question');
     await refused({ state: 'done' }, 'Fix it and call openchamber_report again');
     expect(writes).toEqual([]);
+  });
+
+  describe('land', () => {
+    const land = { directory: '/copy', message: 'fix: a' };
+    const desk = (refusal) => {
+      const calls = [];
+      return { calls, landings: {
+        prepare: async (given, submitter) => {
+          if (refusal) throw new Error(refusal);
+          calls.push(['prepare', given, submitter]);
+          return { judgedByLead: false };
+        },
+        insert: () => calls.push(['insert']), discard: async () => calls.push(['discard']), withoutLand: (item) => calls.push(['withoutLand', item]),
+      } };
+    };
+
+    it('goes to the queue only after the report was written', async () => {
+      const { calls, landings } = desk();
+      const { report, writes } = setup(CHILD, { landings });
+      await expect(report({ state: 'done', summary: 'Fixed', land }, 'ses_child')).resolves.toMatchObject({ accepted: true, note: expect.stringContaining('Do not wait or watch') });
+      expect(writes).toHaveLength(1);
+      expect(calls).toEqual([['prepare', land, { item: 'ses_child', owner: 'ses_lead', worker: 'ses_child', title: 'Fixed', directory: '/repo' }], ['insert']]);
+    });
+
+    it('leaves nothing written when it is refused, and nothing queued when the report is', async () => {
+      const refused = setup(CHILD, { landings: desk('Nothing was submitted').landings });
+      await expect(refused.report({ state: 'done', summary: 'Fixed', land }, 'ses_child')).rejects.toThrow('Nothing was submitted');
+      await expect(refused.report({ state: 'waiting', summary: 'x', waitingFor: 'x', minutes: 1, land }, 'ses_child')).rejects.toThrow(/only with finished work/);
+      await expect(setup().report({ state: 'done', summary: 'Fixed', land }, 'ses_child')).rejects.toThrow(/only on the machine/);
+      expect(refused.writes).toEqual([]);
+      const { calls, landings } = desk();
+      const { report } = createSessionReport({ landings, readSession: async () => ({ id: 'ses_child', metadata: CHILD }), readLastIdleId: async () => null, updateSessionMetadata: async () => ({ changed: false }) });
+      await expect(report({ state: 'done', summary: 'Fixed', land }, 'ses_child')).rejects.toMatchObject({ statusCode: 403 });
+      expect(calls.map(([name]) => name)).toEqual(['prepare', 'discard']);
+    });
+
+    it('says when a final report left the changes out', async () => {
+      const { calls, landings } = desk();
+      const { report } = setup(CHILD, { landings });
+      await report({ state: 'needs-decision', summary: 'x', question: 'y' }, 'ses_child');
+      expect(calls).toEqual([]);
+      await report({ state: 'failed', summary: 'x' }, 'ses_child');
+      expect(calls).toEqual([['withoutLand', 'ses_child']]);
+    });
   });
 
   it('refuses a session no other agent runs, and a call without a session', async () => {

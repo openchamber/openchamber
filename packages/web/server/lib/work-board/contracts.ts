@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const ITEM_STATES = ['planned', 'ready', 'working', 'submitted', 'needs decision', 'stopped', 'landed', 'dropped'] as const;
+export const ITEM_STATES = ['planned', 'ready', 'working', 'submitted', 'proving', 'landing', 'returned', 'unsubmitted', 'needs decision', 'stopped', 'landed', 'dropped'] as const;
 export type ItemState = typeof ITEM_STATES[number];
 
 export interface BoardItem {
@@ -19,6 +19,7 @@ export interface BoardItem {
   cost: number | null;
   resultAt: number | null;
   settledBy?: string | undefined;
+  free?: boolean | undefined;
   sessionId: string | null;
 }
 
@@ -28,6 +29,7 @@ export interface Placed {
   why: string | null;
   stuck?: boolean;
   settledBy?: string;
+  free?: boolean;
 }
 
 export interface Spend {
@@ -44,6 +46,7 @@ export interface Board {
   closedTasks: number;
   spend: Spend;
   unread: string[];
+  copies: string[];
 }
 
 const EXAMPLE = 'Read the whole board with no parameters, one item with {item:"squad_…/build"}, or mark finished work you have judged with {judged:["ses_…","squad_…/build"]}.';

@@ -12,7 +12,9 @@ projection over what other modules store. The only thing it owns is the
 - States: `planned` (a dependency is unmet), `ready` (waits only for a slot, a
   lock or a pause), `working` (also while it waits on its own build or timer),
   `submitted`, `needs decision`, `stopped` (ended without a result or failed),
-  `landed`, `dropped`. A stuck item is `working` with `stuck: true`, listed
+  `landed`, `dropped`. Work handed over with `land` (`../landing/`) adds
+  `proving` (also while it waits in the queue), `landing`, `returned` (its author
+  has it back) and `unsubmitted` (it ended with changes nobody submitted). A stuck item is `working` with `stuck: true`, listed
   with the stopped ones. A session is stuck by the rule that wakes its lead
   (`isHung`): it waits, and for at least 2 hours and 4 times its first estimate.
   A session in a turn is never stuck by the age of its wait.
@@ -28,6 +30,10 @@ projection over what other modules store. The only thing it owns is the
   a mark. `judged` marks the rest. A blocked task and a pass that waits for
   acceptance cannot be marked (`settledBy`): only the squad call releases the
   work behind them.
+- The landing record decides over the source of an item, except where the
+  source needs the owner: a question stays a question. Judging an item that lands
+  only after acceptance starts its landing.
+- Copies with changes that no agent claims are one line per project.
 - A mark holds through the time of the result it saw (`through`). A newer
   result puts the item back.
 - A follow-up task takes over only the attempt it names, also from a closed

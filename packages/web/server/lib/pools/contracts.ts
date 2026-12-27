@@ -75,8 +75,11 @@ export const report = z.strictObject({
 export const helpPrefix = '[squad-help]';
 export const workerReport = report.extend({
   help: z.strictObject({ task: text.max(3900), reason: text.max(3900) }).optional(),
-  artifacts: artifactInputs.optional(), map: learnedSchema.optional(), knowledge: facts.optional(), tasks: tasks.optional(),
+  artifacts: artifactInputs.optional(), map: learnedSchema.optional(), knowledge: facts.optional(), tasks: tasks.optional(), land: z.json().optional(),
 }).superRefine((value, context) => {
+  if (value.land !== undefined && ((value.state && value.state !== 'done') || (value.outcome && value.outcome !== 'pass') || value.question || value.help)) {
+    context.addIssue({ code: 'custom', message: 'land goes only with finished work: state done, and outcome pass or no outcome.' });
+  }
   if (value.help && (value.state !== 'needs-decision' || value.question || value.target || value.tasks?.length || value.outcome)) {
     context.addIssue({ code: 'custom', message: 'Request help with state needs-decision, summary and help:{task,reason}. Only the owner can assign the helper.' });
   }
@@ -140,6 +143,7 @@ export const itemSchema = task.extend({
   machine: z.object({ nodeId: z.string(), name: z.string() }).nullable().optional(),
   sessionId: z.string().optional(), model: model.optional(), attempts: z.number().int().default(0),
   queuedAt: time, startedAt: time, finishedAt: time, spent: spent.optional(),
+  landing: z.object({ id: z.string(), open: z.boolean() }).optional(),
   accepted: z.boolean().optional(), closed: text.optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
   linkedFinding: findings.element.optional(),
   history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional() })).optional(),

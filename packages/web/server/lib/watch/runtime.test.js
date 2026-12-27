@@ -230,8 +230,10 @@ describe('a lead that started no watch', () => {
     const note = { id: 'squad-note', squad: 'squad_1', kind: 'result', text: 'All 3 tasks are done' };
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
+    expect(await runtime.reports.acceptNote(owner, { id: 'limit', squad: 'ses_slow', kind: 'limit', text: 'Waits for 5 h' })).toBe(true);
     await later(2);
-    expect(sent.map(({ metadata }) => metadata.count)).toEqual([6]);
+    expect(sent.map(({ metadata }) => metadata.count)).toEqual([7]);
+    expect(sent[0].text).toContain('\nses_slow (overdue): Waits for 5 h');
     expect(sent[0].text).toContain('Squad squad_1 (done): All 3 tasks are done');
     expect(sent[0].text.match(/\(stopped without a result(: error)?\)/g)).toEqual(['(stopped without a result: error)', '(stopped without a result)', '(stopped without a result)']);
     expect(runtime.reports.pendingChildren(owner)).toEqual([]);

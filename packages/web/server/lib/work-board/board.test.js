@@ -265,3 +265,49 @@ it('lists a session past its estimate as working until its wait counts as hung',
   expect(stuck).not.toContain('ses_late');
   expect(working).toContain('waits for the landing, 110 min so far, first estimate 45 min');
 });
+
+const record = (item, extra) => ({
+  id: `land_${item}`, project: '/project', item, owner, state: 'queued', at: NOW - 20 * MINUTE, worker: 'ses_a', title: 'Fix the draft', directory: '/copy', message: 'fix', args: [],
+  submitted: NOW - 30 * MINUTE, snapshot: 'a', tree: 'b', returns: 0, runs: 0, turns: 0, outbox: [], ...extra,
+});
+const landingsOf = (records, copies = []) => async () => ({ records, copies, branches: new Map([['/project', 'main']]) });
+
+it('shows where each submitted item is, and only a decision asks for the owner', async () => {
+  const keys = ['proves', 'waits', 'back', 'stuck', 'unsent', 'arrived'];
+  const pool = squad(keys.map((key) => ({ key })), { limit: 6 });
+  for (const _ of keys) claim(pool, new Map());
+  for (const key of keys) finish(pool, key, { summary: 'Made it', outcome: 'pass' });
+  const readLandings = landingsOf([
+    record(idOf(pool, 'proves'), { state: 'proving' }), record(idOf(pool, 'waits')),
+    record(idOf(pool, 'stuck'), { state: 'decision', why: 'the proof ended with exit code 1', returns: 3, log: '/log' }),
+    record(idOf(pool, 'unsent'), { state: 'unsubmitted', why: 'its copy still holds changes' }),
+    record(idOf(pool, 'arrived'), { state: 'landed', commit: '0123456789abcdef', at: NOW, endedAt: NOW }),
+    record('ses_lost', { state: 'decision', why: 'it conflicts with main in a.ts', returns: 3 }),
+  ], [{ project: '/project', at: NOW, total: 9, changed: [{ path: '/c/old', touched: NOW - 200 * MINUTE }, { path: '/c/new', touched: NOW - MINUTE }] }]);
+  const work = board({ pools: [pool], readLandings });
+  const text = (await work.execute(owner, {})).board;
+  const parts = sections(text);
+  expect(parts['Need a decision']).toContain(idOf(pool, 'stuck'));
+  expect(parts['Need a decision']).toContain('did not land: the proof ended with exit code 1');
+  expect(parts['Need a decision']).toContain('ses_lost');
+  expect(parts['On the way to the branch, nothing to do']).toContain(idOf(pool, 'proves'));
+  expect(parts['On the way to the branch, nothing to do']).toContain('waits in the landing queue');
+  expect(parts['Ended with changes nobody submitted']).toContain(idOf(pool, 'unsent'));
+  expect(parts['To judge']).toBeUndefined();
+  expect(text).toContain('Copies nobody claims in /project: 2 of 9 hold changes');
+  expect(text).toContain('1 for over an hour');
+  const summary = await work.summary(owner);
+  expect(summary).toContain('2 on the way to the branch, 1 not submitted');
+  const { item } = await work.execute(owner, { item: idOf(pool, 'stuck') });
+  for (const part of ['returned 3 times', 'log /log', 'decision:"retry"', 'squad.rework']) expect(item).toContain(part);
+  expect((await work.execute(owner, { item: idOf(pool, 'arrived') })).item).toContain('0123456789abcdef');
+});
+
+it('tells landing what the owner judged', async () => {
+  const pool = squad([{ key: 'audit' }]);
+  claim(pool, new Map());
+  finish(pool, 'audit', { summary: 'Done', outcome: 'fail' });
+  const judged = vi.fn();
+  await board({ pools: [pool], judged, readLandings: landingsOf([]) }).execute(owner, { judged: ['audit', 'ses_nobody'] });
+  expect(judged.mock.calls).toEqual([[owner, [idOf(pool, 'audit')]]]);
+});

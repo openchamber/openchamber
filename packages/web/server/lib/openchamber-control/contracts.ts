@@ -140,6 +140,8 @@ export interface ControlInput {
   compact?: unknown;
   locale?: unknown;
   item?: unknown;
+  landing?: unknown;
+  land?: unknown;
   judged?: unknown;
   topic?: unknown;
   decision?: unknown;

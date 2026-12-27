@@ -28,7 +28,7 @@ const queued = ({ waitingFor = [], queuedAt }: TaskStatus): Placed => {
   const since = queuedAt ?? null;
   const dependencies = waitingFor.filter(({ reason }) => reason === 'dependency');
   if (dependencies.length) return { state: 'planned', since, why: `waits for ${dependencies.map(blockerText).join(', ')}` };
-  return { state: 'ready', since, why: waitingFor.length ? waitingFor.map(blockerText).join('; ') : 'starts as soon as the scheduler takes it' };
+  return { state: 'ready', since, free: waitingFor.every(({ reason }) => reason === 'resource'), why: waitingFor.length ? waitingFor.map(blockerText).join('; ') : 'starts as soon as the scheduler takes it' };
 };
 
 const waitText = ({ updates = [], waitSince }: NonNullable<Item['attempt']>, now: number) => {
