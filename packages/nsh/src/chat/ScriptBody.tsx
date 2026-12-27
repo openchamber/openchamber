@@ -42,7 +42,7 @@ function Command(props: { text: string }) {
   return <Text class="select-text whitespace-pre-wrap break-words font-mono text-[12px] leading-[26px] text-foreground/90" style={{ writingDirection: "ltr" }}>{props.text}</Text>;
 }
 
-function ScriptDetails(props: { id: string; input?: ToolInput; code?: string; result?: (() => JSX.Element) | null; onInspect: () => void }) {
+export function ScriptDetails(props: { id: string; input?: ToolInput; code?: string; result?: (() => JSX.Element) | null; onInspect: () => void }) {
   const shown = signal<Detail>("input");
   const open = signal(false);
   const choose = (next: Detail) => {

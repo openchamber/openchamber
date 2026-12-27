@@ -34,7 +34,8 @@ export const getToolIcon = (
 ) => {
   const { icon, iconSrc } = resolveToolIcon(toolName, presentation, authenticatedAsset);
   if (iconSrc) return <GuestIcon testID={testID} icon={resolveGuestIconName(icon)} iconSrc={iconSrc} class={TOOL_ICON_CLASS} />;
-  return <Icon testID={testID} name={isIconName(icon) ? icon : "tools"} class={TOOL_ICON_CLASS} />;
+  if (!isIconName(icon)) return <GuestIcon testID={testID} icon={resolveGuestIconName(icon)} class={TOOL_ICON_CLASS} />;
+  return <Icon testID={testID} name={icon} class={TOOL_ICON_CLASS} />;
 };
 
 const getToolIconName = (toolName: string): IconName => {

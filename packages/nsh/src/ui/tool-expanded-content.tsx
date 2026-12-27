@@ -22,6 +22,7 @@ import { toAbsoluteFilePath } from "@/lib/path-utils";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
+import type { GuestCardOpener } from "./guest-tool-card";
 import { cx } from "./class-names";
 import { CommandOutput } from "./command-output";
 import { DiffViewToggle } from "./diff-view-toggle";
@@ -74,6 +75,7 @@ export type ToolExpandedContentProps = {
   isExpanded: boolean;
   onShowPopup?: (content: ToolPopupContent) => void;
   presentation: GuestToolRule | null;
+  opener?: GuestCardOpener | null;
   headerActionsSlot: HeaderActionsSlot | null;
   delegateHeaderTooltips?: boolean;
   data?: ToolExpandedContentData;
@@ -266,7 +268,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
   const scrolledOutput = (forced: boolean) => (
     <ToolScrollableTextOutput
       output={coerceToText(output())} part={props.part} metadata={metadata()} input={input()}
-      presentation={forced ? props.presentation : undefined} onShowPopup={forced ? props.onShowPopup : undefined}
+      presentation={forced ? props.presentation : undefined} opener={forced ? props.opener : undefined} onShowPopup={forced ? props.onShowPopup : undefined}
       isStreaming={!forced && isStreamingBash()}
     />
   );

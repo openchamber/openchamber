@@ -11,6 +11,7 @@ import { directoryKeyOn, locationOf } from "@/lib/locations/location";
 import type { Message, ToolPart } from "@/lib/opencode/model";
 import { isExecuteTool, isFileChangeTool, isPatchTool, isShellTool, isSkillTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
 import { toAbsoluteFilePath } from "@/lib/path-utils";
+import { getRuntimeUrlResolver } from "@/lib/runtime-url";
 import { getToolMetadata } from "@/lib/toolHelpers";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -25,13 +26,14 @@ import { rowTooltip } from "../ui/row-tooltip";
 import { BlockBody } from "../ui/tool-block-line";
 import { ToolDuration } from "../ui/tool-duration";
 import { ToolExpandedContent } from "../ui/tool-expanded-content";
-import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
+import { getToolIcon, resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
 import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "../ui/tool-row-text";
 import { TooltipView } from "../ui/tooltip-hold";
 import { readToolState } from "./activity-summary";
 import { CallStop } from "./call-stop";
 import { ExpandedShell } from "./ExpandedShell";
 import { countText } from "./FoldLabel";
+import { createGuestCall, GuestCallBody } from "./guest-tool-call";
 import { McpAppRow } from "./McpAppRows";
 import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
 import { scriptPart } from "./script-part";
@@ -58,6 +60,7 @@ export function ToolRow(props: {
   let header: ViewRef | undefined;
   const mobileActions = useMobileAppActions();
   const state = computed(() => readToolState(NativeTranscript.toolState, row().partId));
+  const guest = createGuestCall(row, () => props.sessionID?.() ?? "");
   const taskAgent = () => subagentAgent(state().input) ?? "subagent";
   const subagent = createSubagentCall({ row, sessionID: props.sessionID, directory: props.directory, siblingCalls: props.siblingCalls, working: props.working });
   const taskSession = subagent.session;
@@ -133,15 +136,25 @@ export function ToolRow(props: {
   });
   const script = computed(() => {
     const current = row();
-    return isExecuteTool(current.tool) ? scriptPresentation(scriptPart(current, false), props.directory(), translate) : undefined;
+    return isExecuteTool(current.tool) && !guest.call() ? scriptPresentation(scriptPart(current, false), props.directory(), translate) : undefined;
   });
-  const toolTitle = () => script()?.title
+  const toolTitle = () => guest.header()?.title ?? script()?.title
     ?? (isTodoWriteTool(row().tool) ? t("chat.workStatus.section.tasks") : getToolMetadata(row().tool).displayName);
   const detail = computed((): ToolRowDetail | null => {
     const current = row();
     if (current.questionCount !== undefined) return null;
     const { input, metadata } = state();
     const ran = script();
+    const called = guest.call();
+    const subtitle = guest.header()?.subtitle;
+    if (subtitle) return { kind: "text", text: subtitle };
+    if (called?.script) {
+      const { tool, state: { input: given } } = called.part;
+      const reason = inputText(given.description);
+      if (reason) return { kind: "reason", text: reason };
+      const described = toolDescription(tool, given, metadata);
+      return described?.kind === "text" ? { kind: "text", text: described.value } : null;
+    }
     const justified = input?.description;
     if (ran) {
       const reason = inputText(justified);
@@ -189,6 +202,15 @@ export function ToolRow(props: {
         filePanelDirectory={props.filePanelDirectory?.()} entries={files()} onInspect={props.onInspect} />}
     </If>
   );
+  const guestBody = () => (
+    <If when={guest.call()}>
+      {(call) => (
+        <BlockBody onToggle={props.onToggle}>
+          <GuestCallBody call={call()} partId={row().partId} directory={props.directory()} onInspect={() => props.onInspect?.()} />
+        </BlockBody>
+      )}
+    </If>
+  );
   const scriptBody = () => (
     <BlockBody onToggle={props.onToggle}>
       <ScriptDetailsBody row={row()} sessionId={props.sessionID?.() ?? ""} directory={props.directory()} onInspect={() => props.onInspect?.()}
@@ -220,8 +242,12 @@ export function ToolRow(props: {
   const patchEntries = computed(() => patchedFiles(row().tool, state().metadata, props.directory()));
   // SAFETY: without a guest presentation resolveToolIcon returns only its own IconName names.
   const toolIcon = () => resolveToolIcon(script()?.tool ?? row().tool).icon as IconName;
+  const guestIcon = () => {
+    const call = guest.call();
+    return call ? getToolIcon(call.part.tool, call.rule, getRuntimeUrlResolver().authenticatedAsset) : null;
+  };
   const glyph = () => (
-    <RowGlyph icon={toolIcon()} iconClass={TOOL_ICON_CLASS} open={row().open}
+    <RowGlyph icon={toolIcon()} art={guestIcon()} iconClass={TOOL_ICON_CLASS} open={row().open}
       expandable={row().expandable} error={row().status === "error"} class="h-5 text-foreground/90" />
   );
   const title = () => (
@@ -257,7 +283,7 @@ export function ToolRow(props: {
           {(id) => <OpenSubtaskButton sessionId={id()} agent={taskAgent()} agentLabel={taskAgent().charAt(0).toUpperCase() + taskAgent().slice(1)}
             isMobile={useUIStore((ui) => ui.isMobile)} openSubtask={openSubtask} />}
         </If>
-        <If when={row().duration}>
+        <If when={guest.call()?.script ? null : row().duration}>
           {(duration) => <Text class={`${toolRowText()} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
         </If>
         <If when={row().runningSince}>
@@ -293,8 +319,8 @@ export function ToolRow(props: {
         </View>
       </If>
       </View>
-      <If when={isExecuteTool(row().tool)} else={<If when={row().open}>{body}</If>}>
-        <Disclosure id={row().key} open={row().open}>{scriptBody()}</Disclosure>
+      <If when={isExecuteTool(row().tool)} else={<If when={row().open}><If when={guest.drawsBody()} else={body()}>{guestBody()}</If></If>}>
+        <Disclosure id={row().key} open={row().open}><If when={guest.drawsBody()} else={scriptBody()}>{guestBody()}</If></Disclosure>
       </If>
       <Each of={row().mcpApps ?? []} key={(app) => `${props.sessionID?.() ?? ""}:${row().partId}:${app.key}:${app.resourceUri}`}>
         {(app) => <McpAppRow view={app()} directory={props.directory()} sessionID={props.sessionID?.() ?? ""} />}

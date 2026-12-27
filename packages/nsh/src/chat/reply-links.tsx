@@ -1,4 +1,4 @@
-import { context, untracked } from "nsh";
+import { computed, context, untracked } from "nsh";
 import type { Modifiers } from "nsh";
 
 import { useComposerTarget } from "@/components/chat/chatColumnSession";
@@ -11,9 +11,10 @@ import { isDesktopLocalOriginActive, isDesktopShell, openDesktopPath } from "@/l
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useChatGuestScopeColumn } from "@/hooks/useChatGuestScopeColumn";
 import { useGuestScopeOf } from "@/hooks/useGuestScopeSync";
-import { ChatGuestScopeContext, GuestMachineContext } from "@/lib/guests/machine-scope-context";
+import { ChatGuestScopeContext, GuestMachineContext, useGuestsHere } from "@/lib/guests/machine-scope-context";
 import { nodeIdOfLocation } from "@/lib/locations/location";
 import { claimGuestUrl, useGuestLinkRules } from "@/lib/guests/links";
+import { rulesForCatalog, type GuestToolRule } from "@/lib/guests/tool-presentation";
 import { startFileDownload } from "@/lib/fileDownloadManager";
 import { useI18n } from "@/lib/i18n";
 import { I18nContext } from "@/lib/i18n/react-context";
@@ -38,6 +39,7 @@ export type ReplyLinkActions = {
   press: PressReplyLink;
   directory: () => string;
   namesItself: (url: string) => boolean;
+  guestToolRules?: () => readonly GuestToolRule[];
 };
 
 export const ReplyLinks = context<ReplyLinkActions | null>(null);
@@ -59,6 +61,7 @@ export function createReplyLinks(directory: () => string, sessionId: () => strin
     openChatLink: useOpenChatLink(directory()),
     revealPath: useRevealMarkdownPath(),
     guestLinks: useGuestLinkRules(),
+    guestToolRules: rulesForCatalog(useGuestsHere()),
     guestAttachTarget: useComposerTarget(),
     t: useI18n().t,
   }), [
@@ -66,6 +69,8 @@ export function createReplyLinks(directory: () => string, sessionId: () => strin
     provide(GuestMachineContext, () => chatScope().nodeId),
     provide(ChatGuestScopeContext, chatScope),
   ]);
+
+  const guestToolRules = computed(() => react().guestToolRules);
 
   const openFile = async (url: string, folder: string, external: boolean) => {
     const file = resolveMarkdownFile(url, folder, "click", "href");
@@ -103,5 +108,5 @@ export function createReplyLinks(directory: () => string, sessionId: () => strin
 
   const namesItself = (url: string) => classifyMarkdownHref(url, { directory: directory(), fileNavigation: true }, react().revealPath).probeHref;
 
-  return { press, directory, namesItself, dialog: appLink.dialog };
+  return { press, directory, namesItself, guestToolRules, dialog: appLink.dialog };
 }

@@ -1,4 +1,4 @@
-import { platform, signal, Text, View } from "nsh";
+import { context, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { GuestTone } from "@openchamber/sdk";
@@ -37,10 +37,13 @@ const STATUS_TONE_CLASS = {
 
 const MICRO = "text-[12px] leading-[17px]";
 const META = "text-[12.5px] leading-[18px]";
-const CODE = "font-mono text-[12px] leading-[18px]";
+const CODE = "font-mono text-[12px]";
+
 const FIELD_MIN_WIDTH = 140;
 const FIELD_GAP_X = 16;
 const WIDE_LIST = 420;
+
+export const CardLabelLeading = context("leading-[18px]");
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
@@ -97,6 +100,7 @@ function Fields(props: { fields: GuestToolCardView["fields"]; testID?: string })
 }
 
 function SingleCard(props: { card: GuestToolCardView; opener: GuestCardOpener | null; testID?: string }) {
+  const labelLeading = CardLabelLeading();
   const card = () => props.card;
   const hasOpen = () => props.opener !== null && card().open !== null;
   const hasHeader = () => card().label !== null || card().status !== null;
@@ -107,7 +111,7 @@ function SingleCard(props: { card: GuestToolCardView; opener: GuestCardOpener | 
       {hasHeader() ? (
         <View testID={part(props.testID, "header")} class={cx("flex-row items-center gap-2 px-3 py-2", hasBody() && "border-b border-edge")}>
           <View class="min-w-0 flex-1" tooltip={rowTooltip(card().label)}>
-            <Text class={cx("truncate text-start text-muted-foreground", CODE)}>{card().label}</Text>
+            <Text class={cx("truncate text-start text-muted-foreground", CODE, labelLeading)}>{card().label}</Text>
           </View>
           {() => {
             const status = card().status;
@@ -157,6 +161,7 @@ function SingleCard(props: { card: GuestToolCardView; opener: GuestCardOpener | 
 }
 
 function ListRow(props: { row: GuestToolCardView; last: boolean; wide: boolean; opener: GuestCardOpener | null; testID?: string }) {
+  const labelLeading = CardLabelLeading();
   const row = () => props.row;
   const field = () => row().fields[0];
   const fieldTitle = () => {
@@ -177,7 +182,7 @@ function ListRow(props: { row: GuestToolCardView; last: boolean; wide: boolean; 
     >
       {row().label !== null ? (
         <View class="max-w-[35%] shrink-0" tooltip={rowTooltip(row().label)}>
-          <Text class={cx("truncate text-muted-foreground", CODE)}>{row().label}</Text>
+          <Text class={cx("truncate text-muted-foreground", CODE, labelLeading)}>{row().label}</Text>
         </View>
       ) : null}
       <View class={cx("min-w-0 flex-1", touch && "min-w-32")} tooltip={rowTooltip(fieldLeads() ? fieldTitle() : row().title)}>
