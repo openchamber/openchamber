@@ -128,10 +128,10 @@ const differences = [], moved = []
 const TRIES = 3
 /** React starts on a new chat and deletes that chat's folder when the scenario's own chat opens. If it was still reading the
  * folder, it logs this and nothing else is wrong. A pair with a page error has no verdict, so the scenario starts over instead.
- * Not when another app failed too: starting over would hide that. */
+ * Not when another app failed too: starting over would hide that. What the unedited branch throws is no failure. */
 const LEFT = /^\[bootstrap\] environment initialization failed for (\S+\/oc-data\/chats\/[\d-]+\/session-[\da-f-]+) OpencodeApiError: \S+ failed: Location not found: \1\s/
 const lostRace = ({ react, ...others }) => react?.messages.length > 0 && react.error === undefined && react.messages.every((message) => LEFT.test(message))
-  && Object.values(others).every(({ error, messages }) => error === undefined && !messages.length)
+  && Object.entries(others).every(([kind, { error, messages }]) => error === undefined && (kind === "tip" || !messages.length))
 // `loop try` starts Chrome while the page is still being bundled, and writes this file when it is there.
 if (option("wait")) {
   while (!existsSync(option("wait"))) await wait(50)
@@ -180,6 +180,11 @@ try {
         }
       }
       if (result.messages.length) {
+        // The unedited branch throws where the change is the cure. Its other notes and movements stand, and its row shows what it threw.
+        if (kind === "tip") {
+          if (attempt === 1) notes[kind].set("page errors", JSON.stringify(result.messages))
+          return
+        }
         if (attempt > 1) broken ||= `try ${attempt} had page errors in ${kind}: ${result.messages.join("; ").slice(0, 500)}`
         else {
           errors++

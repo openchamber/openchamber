@@ -18,7 +18,7 @@ A small change (`small` in `land.py`: looks, wording, components, their stands o
 
 Markdown, `land/`, `loop/tests/` and `sources.json` need no pair (`UNPLAYED`): no scenario opens them.
 
-Nothing that is not the change's own fault sends an author back. `finish` repeats a step that the server broke off, twice. When the pair differs, it plays once more with the branch beside it, and a difference that the branch has too does not count. A test that comes and goes is told and does not stop the landing. `loop/tests/quarantine.json` names the tests that did so for several authors, each with its owner: their failures count only for whoever edits the test file. In the queue, a refused push goes twice more.
+Nothing that is not the change's own fault sends an author back. `finish` repeats a step that the server broke off, twice. When the pair differs, it plays once more with the branch beside it, and a difference that the branch has too does not count. What the branch alone throws there does not count either, and if a step stops on the branch alone, the pair before it stands. A test that comes and goes is told and does not stop the landing. `loop/tests/quarantine.json` names the tests that did so for several authors, each with its owner: their failures count only for whoever edits the test file. In the queue, a refused push goes twice more.
 
 A change to how the web app starts (`WEB_START` in `land.py`: `src/web/page/start/`, `bundle.tsx`, `App.tsx`, `AppContent.tsx` and what builds the start) is refused until its author names the proof with `--pair SCENARIO` or `--test FILE...`, on `land finish` or `land submit`. The pair or the tests have to be of these files. The commit then ends with `Checked by:` and their names.
 

@@ -2790,7 +2790,9 @@ def finish(args):
         options_sides, first = args.sides or args.before, []
         def compared(code):
             proof = read_json(receipt)
-            if first and not proof and code == 11:
+            # The client answers 1 for every pair without a verdict and leaves the reason in `broke`.
+            broke = read_json(ROOT / "broke" / receipt.name) if first and not proof and code == 1 else None
+            if broke and broke.get("causes") and all(cause["side"] == "tip" for cause in broke["causes"]):
                 # A step can fail on the branch alone, such as a click on what this change adds. The pair before it stands.
                 print("The branch cannot play this scenario to its end, so the pair without it counts", flush=True)
                 write_json(receipt, first[0])

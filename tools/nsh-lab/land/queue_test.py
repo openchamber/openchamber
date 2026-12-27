@@ -79,8 +79,13 @@ if sys.argv[1] in ("test", "pair"):
     git("add", "-A")
     tree = git("write-tree")
     git("reset", "-q")
+    if "breaks" in words and "react,nsh,tip" in words:  # What `evidence` in the loop leaves behind.
+        (home / "pairs" / f"{tree}.json").unlink(missing_ok=True)
+        (home / "broke").mkdir(exist_ok=True)
+        (home / "broke" / f"{tree}.json").write_text(json.dumps(dict(copy=Path.cwd().name, arguments=[Path(sys.argv[2]).name], causes=[dict(side="nsh" if "both" in words else "tip", kind="error")])))
+        sys.exit(1)
     pictures = home / "pictures-of-a-pair"
-    options, differs = sys.argv[3:], "differs" in words or "alike" in words
+    options, differs = sys.argv[3:], any(word in words for word in ("differs", "alike", "breaks"))
     sides = ["react", "nsh"] + (["tip"] if "react,nsh,tip" in words else [])
     if "--sides" in options:  # The real receipt leaves them out too.
         at = options.index("--sides")
@@ -1108,7 +1113,7 @@ if "sh" in sys.argv:
             subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
         if text:
             (copy / "packages/nsh/src/a.ts").write_text(text + "\n")
-        for scenario in ("a", "b", "lost", "differs", "alike", "slow"):
+        for scenario in ("a", "b", "lost", "differs", "alike", "slow", "breaks", "breaks-both"):
             (self.top / f"{scenario}.mjs").touch()
         options = [str(self.top / option) if option.endswith(".mjs") else option for option in options]
         steps.unlink(missing_ok=True)
@@ -1659,6 +1664,13 @@ if "sh" in sys.argv:
                 if expected is not None:
                     self.assertIn(steps, (expected, [step for step in expected if not step.startswith("pair")]), said)
                 self.assertIn(word, said)
+        self.assertEqual(len(self.landed()), 1)
+
+    def test_a_step_that_only_the_branch_cannot_play_does_not_hide_the_differences(self):
+        self.pairs()
+        for name, text, word, kept in (("breaks.mjs", "new", "reported differences", 1), ("breaks-both.mjs", "newer", "did not come to its end", 0)):
+            code, said, _ = self.finish_with("whole", text, "--pair", name)
+            self.assertEqual((code, word in said, len(list((self.home / "pairs").glob("*.json"))), len(list((self.home / "broke").glob("*.json")))), (1, True, 1, 1 - kept), said)
         self.assertEqual(len(self.landed()), 1)
 
     def test_neither_chance_nor_what_the_branch_shows_too_stops_a_landing(self):
