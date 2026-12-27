@@ -153,7 +153,7 @@ A file's name has no chip around it, so it is narrower than other inline code, a
 
 KaTeX's stylesheet sets formulas 1.21 times the size of the text around them. The chat asks for the same through [`TextViewFormulaSizes`](patches/nsh/text-view-formula-sizes.md).
 
-The context panel moves the focus to a hidden view when it opens, as React does. That view is one clear pixel: the web engine gives no focus to a view without an area. It must take the pointer too: macOS, Linux and Windows give no focus to a view with `pointer-events-none`. The panel takes the focus one frame after it opens, so a terminal that asks for the focus first cancels that frame (`src/ui/panel-focus.ts`).
+The context panel moves the focus to a hidden view when it opens, as React does. That view is one clear pixel: the web engine gives no focus to a view without an area. It must take the pointer too: macOS, Linux and Windows give no focus to a view with `pointer-events-none`. The panel asks for the focus in the effect that sees it open, not a frame later as React does, so a file or a terminal inside always asks after it and keeps the focus. macOS reports a new focus some time after the request, so waiting for that report to call off a later request of the panel loses the race.
 
 Letters typed outside a text field go to the end of the message. Until the field reports its focus, the draft is still the text from before the first letter, so only that letter places the caret and the rest follow it.
 
