@@ -3375,7 +3375,6 @@
 ":where(.group\\/knowledge:is(:focus-visible,:has(:focus-visible))) .group-has-focus-visible\\/knowledge\\:pointer-events-auto:not(:where(.group\\/knowledge:is(:focus-visible,:has(:focus-visible)) .group\\/knowledge:not(:is(:focus-visible,:has(:focus-visible))) .group-has-focus-visible\\/knowledge\\:pointer-events-auto)){pointer-events:auto}",
 ":where(.group[data-destructive]) .group-data-destructive\\:text-destructive:not(:where(.group[data-destructive] .group:not([data-destructive]) .group-data-destructive\\:text-destructive)){color:var(--p-destructive)}",
 ".selection\\:bg-interactive-selection::selection,.selection\\:bg-interactive-selection *::selection{background-color:var(--p-interactive-selection)}",
-".selection\\:bg-interactive-selection\\/45::selection,.selection\\:bg-interactive-selection\\/45 *::selection{background-color:color-mix(in oklab,var(--p-interactive-selection) 45%,transparent)}",
 ".placeholder\\:text-muted-foreground\\/60::placeholder{color:color-mix(in oklab,var(--p-muted-foreground) 60%,transparent)}",
 ".placeholder\\:text-surface-muted-foreground\\/60::placeholder{color:color-mix(in oklab,var(--p-surface-muted-foreground) 60%,transparent)}",
 ".placeholder\\:text-composer-placeholder::placeholder{color:var(--p-composer-placeholder)}",

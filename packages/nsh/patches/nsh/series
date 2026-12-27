@@ -250,3 +250,4 @@ web-copy-html.patch
 web-app-focus-keeps-showing.patch
 web-menu-key-middle.patch
 text-view-cell-disclosures.patch
+web-field-selection-color.patch

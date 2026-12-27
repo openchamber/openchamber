@@ -1,0 +1,147 @@
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index 2e2b261..df0b5ab 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1050,12 +1050,14 @@ fn input_json(c: &InputConfig) -> String {
+     if !c.direction_set {
+         s.push_str(",\"direction\":\"auto\"");
+     }
++    input::selection_json(&mut s, c);
+     s.push('}');
+     s
+ }
+ 
+ /// The CSS of a field's text: its style, direction, alignment, line height,
+-/// the placeholder's color (`--ph`) and the caret's.
++/// the placeholder's color (`--ph`), the caret's and the selection's
++/// (`--nsh-selection`).
+ fn field_css(c: &InputConfig) -> String {
+     let mut css = text_css(&c.style, None, false);
+     css.push_str(if c.rtl { "direction:rtl;" } else { "direction:ltr;" });
+@@ -1076,6 +1078,7 @@ fn field_css(c: &InputConfig) -> String {
+     if let Some(c) = c.caret_color {
+         let _ = write!(css, "caret-color:{};", css_color(c));
+     }
++    input::selection_css(&mut css, c, css_color);
+     if input::shows_nothing(c) {
+         css.push_str("opacity:0;");
+     }
+diff --git a/crates/nsh-platform-web/src/encode/input.rs b/crates/nsh-platform-web/src/encode/input.rs
+index 5c3558a..b244bdc 100644
+--- a/crates/nsh-platform-web/src/encode/input.rs
++++ b/crates/nsh-platform-web/src/encode/input.rs
+@@ -47,6 +47,25 @@ pub(crate) fn shows_nothing(c: &InputConfig) -> bool {
+     c.caret_hidden && c.style.color.0 & 0xff == 0 && c.placeholder.is_empty()
+ }
+ 
++/// Tells the page that a field has a color for its selection
++/// (`.nsh-field-selection`). Without one the browser's own stays.
++pub(crate) fn selection_json(out: &mut String, c: &InputConfig) {
++    if c.selection_color.is_some() {
++        out.push_str(",\"selectionColor\":true");
++    }
++}
++
++/// That color, in the class of the field's text.
++pub(crate) fn selection_css(
++    out: &mut String,
++    c: &InputConfig,
++    css_color: impl Fn(Color) -> String,
++) {
++    if let Some(color) = c.selection_color {
++        let _ = write!(out, "--nsh-selection:{};", css_color(color));
++    }
++}
++
+ /// An input's decorations as the JSON `nsh.js` draws them (`op_idc`): one
+ /// object per range with the props' names, and only what is set; colors as
+ /// `css_color` writes them.
+@@ -139,6 +158,28 @@ mod tests {
+         assert!(!shows_nothing(&c));
+     }
+ 
++    #[test]
++    // InputConfig is non-exhaustive outside nsh-core.
++    #[allow(clippy::field_reassign_with_default)]
++    fn a_field_sends_its_selection_color_only_when_it_has_one() {
++        let sent = |c: &InputConfig| {
++            let (mut json, mut css) = (String::new(), String::new());
++            selection_json(&mut json, c);
++            selection_css(&mut css, c, |color| format!("#{:08x}", color.0));
++            (json, css)
++        };
++        let mut c = InputConfig::default();
++        assert_eq!(sent(&c), (String::new(), String::new()));
++        c.selection_color = Some(Color(0x1122_332b));
++        assert_eq!(
++            sent(&c),
++            (
++                ",\"selectionColor\":true".to_owned(),
++                "--nsh-selection:#1122332b;".to_owned()
++            )
++        );
++    }
++
+     #[test]
+     // InputDecoration is non-exhaustive outside nsh-core.
+     #[allow(clippy::field_reassign_with_default)]
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 64c6268..b20b778 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -533,6 +533,8 @@ img.nsh-fill { pointer-events: none; }
+   background-position: center; mask-size: contain; mask-repeat: no-repeat; mask-position: center; }
+ .nsh-input-chip-selected { background-color: Highlight !important; color: HighlightText !important; }
+ .nsh-ph::placeholder { color: var(--ph); opacity: 1; }
++/* The runs of an inline editor are elements of their own. */
++.nsh-field-selection::selection, .nsh-field-selection *::selection { background: var(--nsh-selection); }
+ .nsh-field { position: absolute; border: 0; outline: none; background: transparent; padding: 0; margin: 0;
+   resize: none; font: inherit; color: inherit; -webkit-user-select: text; user-select: text; }
+ .nsh-selectable, .nsh-selectable * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+@@ -8885,7 +8887,7 @@ class Player {
+   // Inputs
+ 
+   /** A field; `css` is the class of its text (font, color, alignment,
+-   * line height, placeholder and caret colors). */
++   * line height, placeholder, caret and selection colors). */
+   op_in([, id, config, css], decorated, reset) {
+     const el = this.view(id);
+     if (!el) return;
+@@ -8993,6 +8995,7 @@ class Player {
+     this.fieldLimit(field);
+     el._config = config;
+     field.classList.toggle("nsh-ph", !!config.placeholderColor);
++    field.classList.toggle("nsh-field-selection", !!config.selectionColor);
+     // A built-in bar of the app's takes the textarea's indicator's place.
+     field.classList.toggle("nsh-noindicator", !!config.noIndicator);
+     this.inputScrolled(el, field);
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 74fb9a4..2232572 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -829,6 +829,25 @@ test("input autoCorrect sets spellcheck and the autocorrect attribute on both fi
+   }
+ });
+ 
++test("a field paints its selection itself only while it has a color for it, on both field kinds", () => {
++  const { player } = fakePlayer();
++  const classes = new Set();
++  const field = {
++    classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
++    getAttribute: () => null,
++    setAttribute() {},
++    removeAttribute() {},
++  };
++  player.view = () => ({ _field: field, getAttribute: () => null });
++  for (const multiline of [false, true]) {
++    field.tagName = multiline ? "TEXTAREA" : "INPUT";
++    for (const selectionColor of [true, undefined]) {
++      player.op_in(["in", 1, { multiline, selectionColor }, null]);
++      assert.equal(classes.has("nsh-field-selection"), !!selectionColor);
++    }
++  }
++});
++
+ test("an input that turns multiline keeps the user's text, edit count, selection and focus", () => {
+   const savedDocument = globalThis.document;
+   const { player } = fakePlayer();

@@ -7,6 +7,7 @@ import type { ComposerLanguageContext } from "@/components/chat/composer/languag
 
 import { cx } from "./class-names";
 import { decorationsFor } from "./composer/decorations";
+import { EDITOR_COLORS } from "./composer/field-colors";
 
 export interface ComposerSelection {
   start: number;
@@ -271,7 +272,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
         pasteBehavior="report"
         scrollbar={contentHeight() > height()}
         class={cx(
-          "w-full pe-3 ps-px text-surface-elevated-foreground placeholder:text-surface-muted-foreground/60 selection:bg-interactive-selection/45",
+          "w-full pe-3 ps-px",
+          EDITOR_COLORS,
           props.class,
           props.contentClassName,
         )}

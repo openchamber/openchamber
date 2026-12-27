@@ -20,6 +20,7 @@ import { TINT, FooterButton, SuggestionRow } from "./composer-parts";
 import type { ComposerCompletion } from "./composer-model";
 import { createComposerEditing } from "./composer-editing";
 import { createComposerKeys } from "./composer-keys";
+import { FIELD_COLORS } from "./field-colors";
 const COMMIT_SETTLE_MS = 50;
 const AUTO_CORRECT = platform.os === "windows" || platform.os === "ios" || platform.os === "android";
 
@@ -511,7 +512,7 @@ export function Composer(props: ComposerProps) {
               else if (suggestionPlacement()) moveHighlight(key === "p" ? -1 : 1);
             }}
             onPaste={files.onPaste}
-            class={`pe-3 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} text-surface-foreground placeholder:text-surface-muted-foreground/60 caret-surface-foreground`}
+            class={`pe-3 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} ${FIELD_COLORS}`}
             style={expanded() ? { flexGrow: 1 } : { height: editorHeight() }}
           />
         </View>
