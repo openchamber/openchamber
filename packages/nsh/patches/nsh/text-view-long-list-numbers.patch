@@ -1,0 +1,84 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 7321263..fefca1c 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -2310,9 +2310,9 @@ impl Cx {
+                         std::borrow::Cow::Borrowed(bullet(0))
+                     };
+                     // Match `nsh_core::selection::marker_of` and `SelectionModel`:
+-                    // copies prepend markers up to 4 chars, and an empty item has no
+-                    // selected characters to take one.
+-                    let marker = if !plain.is_empty() && marker.chars().count() <= 4 {
++                    // copies prepend a bullet or a number of any length, and an
++                    // empty item has no selected characters to take one.
++                    let marker = if !plain.is_empty() {
+                         format!("{marker} ")
+                     } else {
+                         String::new()
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+index 8d123c4..9afda16 100644
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -2022,7 +2022,8 @@ fn DeferredOrderedList() -> impl IntoElement {
+ 
+ const BREAK_LIST_ITEMS: usize = 128;
+ const BREAK_LIST_ITEM: usize = 100;
+-const BREAK_LIST_START: u32 = 7;
++// The numbers pass from three digits to four within the list.
++const BREAK_LIST_START: u32 = 950;
+ 
+ fn break_list_document(ordered: bool) -> nsh_base::text_view::Document {
+     use nsh_base::text_view::{Block, Document, Inline, ListItem};
+diff --git a/crates/nsh-core/src/selection.rs b/crates/nsh-core/src/selection.rs
+index 9d269d6..7f6e2f2 100644
+--- a/crates/nsh-core/src/selection.rs
++++ b/crates/nsh-core/src/selection.rs
+@@ -1648,8 +1648,8 @@ pub const BLOCK_BREAK: Points = Points(8.0);
+ /// The marker of a text whose frame is `frame`, given the last text that
+ /// selection leaves out before it (`chrome`, its content and frame): that
+ /// text when it is a short marker drawn on the text's first row, to its
+-/// left (a list item's `•`, `2.` or `a)`, or a Roman numeral such as
+-/// `xviii.`). A backend listing an area's
++/// left (a list item's `•`, `2.` or `a)`, or a longer number such as
++/// `1000.` or `xviii.`). A backend listing an area's
+ /// texts calls it with the unselectable text it passed last.
+ pub fn marker_of(
+     chrome: Option<&(String, Bounds<Points>)>,
+@@ -1657,11 +1657,11 @@ pub fn marker_of(
+ ) -> Option<String> {
+     let (text, at) = chrome?;
+     let text = text.trim();
+-    let roman = text
+-        .strip_suffix('.')
+-        .is_some_and(|n| n.bytes().all(|b| b"ivxlcdm".contains(&b)));
++    let number = text.strip_suffix('.').is_some_and(|n| {
++        n.bytes().all(|b| b.is_ascii_digit()) || n.bytes().all(|b| b"ivxlcdm".contains(&b))
++    });
+     let short =
+-        !text.is_empty() && (text.chars().count() <= 4 || roman) && !text.contains('\n');
++        !text.is_empty() && (text.chars().count() <= 4 || number) && !text.contains('\n');
+     let beside = at.right() <= frame.left() + Points(1.0)
+         && at.top() < frame.top() + Points(24.0)
+         && frame.top() < at.bottom();
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 970465e..79d1a65 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -13584,7 +13584,7 @@ class Player {
+    * `nsh_core::selection::marker_of`): the last unselectable text of its
+    * area before it, when that is short (up to 4 characters, one line) and
+    * drawn to its left on its first row (a list item's `•`, `2.` or `a)`), or
+-   * a Roman numeral such as `xviii.`. */
++   * a longer number such as `1000.` or `xviii.`. */
+   listMarkers() {
+     const out = new Map();
+     let chrome = null;
+@@ -13604,7 +13604,7 @@ class Player {
+       chrome = null;
+       if (chromeArea !== area) continue;
+       const text = c.textContent.trim();
+-      if (!text || ([...text].length > 4 && !/^[ivxlcdm]+\.$/.test(text)) || text.includes("\n")) continue;
++      if (!text || ([...text].length > 4 && !/^(\d+|[ivxlcdm]+)\.$/.test(text)) || text.includes("\n")) continue;
+       const scale = area.offsetHeight ? area.getBoundingClientRect().height / area.offsetHeight : 1;
+       const at = c.getBoundingClientRect();
+       const frame = el.getBoundingClientRect();
