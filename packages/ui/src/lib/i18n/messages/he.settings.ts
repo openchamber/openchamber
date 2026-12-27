@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["he"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'שמירת קבצים מצורפים כקבצים',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'לא לשמור',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'רק תמונות שהודבקו',
@@ -2288,7 +2290,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': 'אוטומטי',
   'settings.openchamber.visual.field.editorFontSize': 'גודל גופן העורך',
   'settings.openchamber.visual.field.codeFont': 'גופן קוד',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'במצב ארגוני משתמשים בגופני המערכת: השאר נטענים מ-CDN ציבורי.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "גופני אינטרנט ציבוריים אינם זמינים במצב Enterprise. גופני מערכת, גופנים מקומיים וגופני שרת ממשיכים לפעול.",
   'settings.openchamber.visual.field.selectCodeFontAria': 'בחירת גופן קוד',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'איפוס גופן הקוד',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'איפוס גודל גופן המסוף',

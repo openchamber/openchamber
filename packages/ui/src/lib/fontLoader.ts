@@ -1,4 +1,6 @@
 import { CODE_FONT_OPTION_MAP, UI_FONT_OPTION_MAP, type FontFaceSource, type MonoFontOption, type UiFontOption } from '@/lib/fontOptions';
+import { hostedFontFamily, hostedFontId } from '@/lib/fontOptions';
+import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeRuntime } from './desktop';
 import { fetchBypassingRuntimeBridge } from './runtime-fetch';
 import { waitAtMost } from './timing/waitAtMost';
@@ -8,6 +10,13 @@ const loadedFaces = new Map<string, { family: string; file: FaceFile }>();
 const embedCSSByFace = new Map<string, Promise<string>>();
 const PENDING_FACE_WAIT_MS = 2_000;
 const pendingFaces = new Map<string, Promise<void>>();
+const hostedFaces = new Map<string, { family: string; face: FontFace; bytes: ArrayBuffer; mime: string }>();
+const hostedFontDataURLs = new Map<string, Promise<string>>();
+const pendingHostedFaces = new Map<string, { epoch: number; promise: Promise<HostedFontLoadStatus> }>();
+let selectedHostedFontIds = new Set<string>();
+let hostedFontEpoch = 0;
+
+type HostedFontLoadStatus = 'loaded' | 'not-found' | 'unsupported';
 
 interface FaceFile {
   weight: string;
@@ -114,19 +123,126 @@ const loadSource = (source: FontFaceSource | undefined) => {
   return Promise.all(faceFiles(source).map((file) => loadFace(source.family, file))).then(() => undefined);
 };
 
-export const loadUiFont = (font: UiFontOption) => loadSource(UI_FONT_OPTION_MAP[font]?.source);
+const removeHostedFace = (id: string) => {
+  const loaded = hostedFaces.get(id);
+  if (loaded && globalThis.document?.fonts) globalThis.document.fonts.delete(loaded.face);
+  hostedFaces.delete(id);
+  hostedFontDataURLs.delete(id);
+};
 
-export const loadMonoFont = (font: MonoFontOption) => loadSource(CODE_FONT_OPTION_MAP[font]?.source);
+const loadHostedFont = (id: string): Promise<HostedFontLoadStatus> => {
+  if (hostedFaces.has(id)) return Promise.resolve('loaded');
+  const pending = pendingHostedFaces.get(id);
+  if (pending) return pending.promise;
+  if (!globalThis.document?.fonts || !globalThis.FontFace) {
+    return Promise.resolve('unsupported');
+  }
+  const api = getRegisteredRuntimeAPIs()?.hostedFonts;
+  if (!api) return Promise.resolve('unsupported');
+  const epoch = hostedFontEpoch;
+  const loading = Promise.resolve().then(() => api.read(id)).then(async (result): Promise<HostedFontLoadStatus> => {
+    if (epoch !== hostedFontEpoch || !selectedHostedFontIds.has(id)) return 'unsupported';
+    if (result.status !== 'ok') return result.status;
+    const family = hostedFontFamily(id);
+    const bytes = result.bytes;
+    const face = new FontFace(family, bytes, { style: 'normal', display: 'swap' });
+    document.fonts.add(face);
+    try {
+      await face.load();
+    } catch (error) {
+      document.fonts.delete(face);
+      console.warn(`Failed to load hosted font: ${id}`, error);
+      return 'unsupported';
+    }
+    if (epoch !== hostedFontEpoch || !selectedHostedFontIds.has(id)) {
+      document.fonts.delete(face);
+      return 'unsupported';
+    }
+    hostedFaces.set(id, { family, face, bytes, mime: result.mime });
+    return 'loaded';
+  }).catch((error): HostedFontLoadStatus => {
+    console.warn(`Failed to read hosted font: ${id}`, error);
+    return 'unsupported';
+  }).finally(() => {
+    if (pendingHostedFaces.get(id)?.epoch === epoch) pendingHostedFaces.delete(id);
+  });
+  pendingHostedFaces.set(id, { epoch, promise: loading });
+  return loading;
+};
+
+export const syncHostedFonts = async (fonts: readonly (UiFontOption | MonoFontOption)[]) => {
+  const ids = new Set(fonts.flatMap((font) => hostedFontId(font) ?? []));
+  selectedHostedFontIds = ids;
+  for (const id of hostedFaces.keys()) if (!ids.has(id)) removeHostedFace(id);
+  const results = await Promise.all([...ids].map(async (id) => [id, await loadHostedFont(id)] as const));
+  return new Map(results);
+};
+
+export const unloadHostedFont = (id: string) => {
+  selectedHostedFontIds.delete(id);
+  removeHostedFace(id);
+};
+
+export const resetHostedFonts = () => {
+  hostedFontEpoch += 1;
+  selectedHostedFontIds = new Set();
+  for (const id of hostedFaces.keys()) removeHostedFace(id);
+  pendingHostedFaces.clear();
+  hostedFontDataURLs.clear();
+};
+
+const loadHostedFontDirectly = (id: string) => {
+  selectedHostedFontIds.add(id);
+  return loadHostedFont(id).then(() => undefined);
+};
+
+export const loadUiFont = (font: UiFontOption) => {
+  const id = hostedFontId(font);
+  return id ? loadHostedFontDirectly(id) : loadSource(UI_FONT_OPTION_MAP[font]?.source);
+};
+
+export const loadMonoFont = (font: MonoFontOption) => {
+  const id = hostedFontId(font);
+  return id ? loadHostedFontDirectly(id) : loadSource(CODE_FONT_OPTION_MAP[font]?.source);
+};
+
+const fontDataURL = (bytes: ArrayBuffer, mime: string): Promise<string> => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const data = reader.result;
+    if (data === null || data instanceof ArrayBuffer) reject(new Error('Unable to encode font'));
+    else resolve(data);
+  };
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(new Blob([bytes], { type: mime }));
+}).catch(() => '');
+
+const hostedFontDataURL = (id: string, bytes: ArrayBuffer, mime: string) => {
+  const cached = hostedFontDataURLs.get(id);
+  if (cached) return cached;
+  const encoding = fontDataURL(bytes, mime).then((data) => {
+    if (!data) hostedFontDataURLs.delete(id);
+    return data;
+  });
+  hostedFontDataURLs.set(id, encoding);
+  return encoding;
+};
 
 export const loadedAppFontCSS = async (stacks: readonly string[]): Promise<string> => {
   const families = new Set(stacks.flatMap((stack) =>
     stack.split(',').map((name) => name.trim().replace(/^(['"])(.*)\1$/, '$2').toLowerCase()),
   ));
-  const loading = [...pendingFaces.values()];
+  const loading = [...pendingFaces.values(), ...[...pendingHostedFaces.values()].map(({ promise }) => promise)];
   if (loading.length > 0) {
     await waitAtMost(PENDING_FACE_WAIT_MS, Promise.all(loading));
   }
   const matched = Array.from(loadedFaces.entries()).filter(([, { family }]) => families.has(family.toLowerCase()));
   const css = await Promise.all(matched.map(([key, { family, file }]) => embedCSSFor(key, family, file)));
-  return css.filter(Boolean).join('\n');
+  const hosted = await Promise.all([...hostedFaces.entries()]
+    .filter(([, { family }]) => families.has(family.toLowerCase()))
+    .map(async ([id, { family, bytes, mime }]) => {
+      const data = await hostedFontDataURL(id, bytes, mime);
+      return data ? `@font-face{font-family:${JSON.stringify(family)};src:url("${data}");}` : '';
+    }));
+  return [...css, ...hosted].filter(Boolean).join('\n');
 };

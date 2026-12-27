@@ -261,6 +261,7 @@ describe('client CORS headers', () => {
       const headers = preflight(origin, 'x-token,x-openchamber-machine-head,x-openchamber-settings-global');
       expect(headers['Access-Control-Allow-Headers'].toLowerCase()).toContain('x-openchamber-settings-global');
       expect(headers['Access-Control-Allow-Headers'].toLowerCase()).toContain('x-openchamber-machine-head');
+      expect(headers['Access-Control-Allow-Headers'].toLowerCase()).toContain('x-openchamber-font-name');
       expect(headers['Access-Control-Allow-Origin']).toBe(origin);
       expect(headers['Access-Control-Allow-Headers']).not.toContain('x-token');
       expect(headers['Access-Control-Allow-Headers']).toContain('Authorization');
@@ -275,6 +276,7 @@ describe('client CORS headers', () => {
     const dev = preflight('http://localhost:5180', 'x-token', { allowLocalDevOrigins: true });
     expect(dev['Access-Control-Allow-Origin']).toBe('http://localhost:5180');
     expect(dev['Access-Control-Allow-Headers']).not.toContain('x-token');
+    expect(dev['Access-Control-Allow-Headers'].toLowerCase()).toContain('x-openchamber-font-name');
   });
 
   test('falls back to the fixed list when nothing or something malformed is requested', () => {

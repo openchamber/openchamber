@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["ko"],
   'settings.openchamber.visual.field.attachmentSaveMode': '첨부 항목을 파일로 저장',
   'settings.openchamber.visual.field.attachmentSaveMode.none': '저장하지 않음',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '붙여넣은 이미지만',
@@ -2300,7 +2302,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': '자동',
   'settings.openchamber.visual.field.editorFontSize': '에디터 폰트 크기',
   'settings.openchamber.visual.field.codeFont': '코드 폰트',
-  'settings.openchamber.visual.field.webFontsEnterprise': '엔터프라이즈 모드에서는 시스템 글꼴을 사용합니다. 다른 글꼴은 공개 CDN에서 불러오기 때문입니다.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Enterprise 모드에서는 공개 웹 폰트를 사용할 수 없습니다. 시스템, 로컬 및 서버 폰트는 계속 작동합니다.",
   'settings.openchamber.visual.field.selectCodeFontAria': '코드 폰트 선택',
   'settings.openchamber.visual.actions.resetCodeFontAria': '코드 폰트 초기화',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': '터미널 폰트 크기 초기화',

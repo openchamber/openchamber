@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["en"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Save attachments as files',
   'settings.openchamber.visual.field.attachmentSaveMode.none': "Don't save",
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Only pasted images',
@@ -2317,7 +2319,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': 'Auto',
   'settings.openchamber.visual.field.editorFontSize': 'Editor font size',
   'settings.openchamber.visual.field.codeFont': 'Code font',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'Enterprise mode uses system fonts: the others load from a public CDN.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Public web fonts are unavailable in Enterprise mode. System, local and server fonts still work.",
   'settings.openchamber.visual.field.selectCodeFontAria': 'Select code font',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'Reset code font',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'Reset terminal font size',

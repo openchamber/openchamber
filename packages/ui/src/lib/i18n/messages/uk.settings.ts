@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["uk"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Зберігати вкладення як файли',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Не зберігати',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Лише вставлені зображення',
@@ -2300,7 +2302,7 @@ export const settingsDict = {
   "settings.openchamber.visual.option.terminalShell.auto": "Автоматично",
   "settings.openchamber.visual.field.editorFontSize": "Розмір шрифту редактора",
   "settings.openchamber.visual.field.codeFont": "Шрифт коду",
-  "settings.openchamber.visual.field.webFontsEnterprise": "У режимі enterprise використовуються системні шрифти: інші завантажуються з публічного CDN.",
+  "settings.openchamber.visual.field.webFontsEnterprise": "Загальнодоступні вебшрифти недоступні в режимі Enterprise. Системні, локальні та серверні шрифти працюють.",
   "settings.openchamber.visual.field.selectCodeFontAria": "Вибрати шрифт коду",
   "settings.openchamber.visual.actions.resetCodeFontAria": "Скинути шрифт коду",
   "settings.openchamber.visual.actions.resetTerminalFontSizeAria": "Скинути розмір шрифту терміналу",

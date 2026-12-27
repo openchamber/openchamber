@@ -1,6 +1,9 @@
 import { expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { loadedAppFontCSS, loadMonoFont, loadUiFont } from './fontLoader';
+import { loadedAppFontCSS, loadMonoFont, loadUiFont, resetHostedFonts, syncHostedFonts } from './fontLoader';
+import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import type { RuntimeAPIs } from '@/lib/api/types';
+import { hostedFontOption, hostedFontFamily } from './fontOptions';
 
 test('loads screen fonts without waiting for the export copy, and exports the loaded stacks as self-contained CSS', async () => {
   const browser = new Window();
@@ -67,6 +70,99 @@ test('loads screen fonts without waiting for the export copy, and exports the lo
   } finally {
     fetchFont.mockRestore();
     Object.assign(globalThis, { document, FontFace, FileReader, Response, Blob });
+    await browser.happyDOM.abort();
+  }
+});
+
+test('loads only selected server fonts from authenticated ArrayBuffers, embeds them for image export, and removes them on fallback', async () => {
+  interface TestFontFace { load(): Promise<TestFontFace> }
+  const browser = new Window();
+  const originals = {
+    document: globalThis.document,
+    FontFace: globalThis.FontFace,
+    FileReader: globalThis.FileReader,
+    Blob: globalThis.Blob,
+  };
+  const registered = new Set<TestFontFace>();
+  const deleted: TestFontFace[] = [];
+  Object.defineProperty(browser.document, 'fonts', {
+    value: {
+      add: (face: TestFontFace) => registered.add(face),
+      delete: (face: TestFontFace) => { deleted.push(face); return registered.delete(face); },
+    },
+  });
+  const sources: Array<string | BufferSource> = [];
+  const readAsDataURL = spyOn(browser.FileReader.prototype, 'readAsDataURL');
+  Object.assign(globalThis, {
+    document: browser.document,
+    FontFace: class {
+      constructor(_family: string, source: string | BufferSource) { sources.push(source); }
+      async load() { return this; }
+    },
+    FileReader: browser.FileReader,
+    Blob: browser.Blob,
+  });
+  const id = '1234567890abcdef1234567890abcdef';
+  const failedEncodingId = '11111111111111111111111111111111';
+  const rejectedId = '22222222222222222222222222222222';
+  const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
+  const read = async (fontId: string) => {
+    if (fontId === rejectedId) throw new Error('server unavailable');
+    if (fontId === id || fontId === failedEncodingId) return { status: 'ok' as const, bytes, mime: 'font/woff2' };
+    return { status: 'not-found' as const };
+  };
+  // SAFETY: this loader test calls only the hosted-font capability supplied here.
+  registerRuntimeAPIs({ hostedFonts: { read } } as RuntimeAPIs);
+
+  try {
+    const option = hostedFontOption(id);
+    const result = await syncHostedFonts([option]);
+    expect(result.get(id)).toBe('loaded');
+    expect(sources).toHaveLength(1);
+    expect(sources[0]).toBe(bytes);
+    expect(registered.size).toBe(1);
+
+    const css = await loadedAppFontCSS([`"${hostedFontFamily(id)}", system-ui`]);
+    expect(css).toContain(`font-family:"${hostedFontFamily(id)}"`);
+    expect(css).toContain('data:font/woff2;base64,AQIDBA==');
+    expect(await loadedAppFontCSS([`"${hostedFontFamily(id)}", system-ui`])).toBe(css);
+    expect(readAsDataURL).toHaveBeenCalledTimes(1);
+
+    const missingId = 'abcdef1234567890abcdef1234567890';
+    const missing = await syncHostedFonts([hostedFontOption(missingId)]);
+    expect(missing.get(missingId)).toBe('not-found');
+    expect(deleted).toHaveLength(1);
+    expect(registered.size).toBe(0);
+
+    await syncHostedFonts([option]);
+    expect(registered.size).toBe(1);
+    resetHostedFonts();
+    expect(registered.size).toBe(0);
+    expect(deleted).toHaveLength(2);
+
+    await loadUiFont(option);
+    expect(registered.size).toBe(1);
+    resetHostedFonts();
+    await loadMonoFont(option);
+    expect(registered.size).toBe(1);
+
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const rejected = await syncHostedFonts([hostedFontOption(rejectedId)]);
+      expect(rejected.get(rejectedId)).toBe('unsupported');
+      expect(await loadedAppFontCSS([`"${hostedFontFamily(rejectedId)}", system-ui`])).toBe('');
+    } finally {
+      warn.mockRestore();
+    }
+
+    await syncHostedFonts([hostedFontOption(failedEncodingId)]);
+    Object.assign(globalThis, { FileReader: class { constructor() { throw new Error('encoding failed'); } } });
+    expect(await loadedAppFontCSS([`"${hostedFontFamily(failedEncodingId)}", system-ui`])).toBe('');
+  } finally {
+    resetHostedFonts();
+    registerRuntimeAPIs(null);
+    readAsDataURL.mockRestore();
+    Object.assign(globalThis, originals);
     await browser.happyDOM.abort();
   }
 });

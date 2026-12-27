@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { customFontStack } from './fontOptions';
+import { customFontStack, hostedFontId, hostedFontOption, isMonoFontOption, isUiFontOption } from './fontOptions';
 
 const fallback = 'ui-monospace, "SFMono-Regular", monospace';
 
@@ -20,4 +20,14 @@ test('empty entries are dropped and characters that could end the value are stri
 test('a value with no usable family returns the fallback alone', () => {
   expect(customFontStack('  , ; {} ', fallback)).toBe(fallback);
   expect(customFontStack('', fallback)).toBe(fallback);
+});
+
+test('server font options carry only generated IDs', () => {
+  const id = '1234567890abcdef1234567890abcdef';
+  const option = hostedFontOption(id);
+  expect(hostedFontId(option)).toBe(id);
+  expect(isUiFontOption(option)).toBe(true);
+  expect(isMonoFontOption(option)).toBe(true);
+  expect(isUiFontOption('hosted:../../font')).toBe(false);
+  expect(isMonoFontOption('hosted:not-an-id')).toBe(false);
 });

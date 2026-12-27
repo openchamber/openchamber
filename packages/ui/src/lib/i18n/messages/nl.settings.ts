@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["nl"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Bijlagen als bestanden opslaan',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Niet opslaan',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Alleen geplakte afbeeldingen',
@@ -2290,7 +2292,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': 'Auto',
   'settings.openchamber.visual.field.editorFontSize': 'Lettergrootte van de editor',
   'settings.openchamber.visual.field.codeFont': 'Lettertype voor code',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'De enterprise-modus gebruikt systeemlettertypen: de andere worden van een openbaar CDN geladen.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Openbare weblettertypen zijn niet beschikbaar in de Enterprise-modus. Systeem-, lokale en serverlettertypen blijven werken.",
   'settings.openchamber.visual.field.selectCodeFontAria': 'Kies het lettertype voor code',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'Lettertype voor code terugzetten',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'Lettergrootte van de terminal terugzetten',

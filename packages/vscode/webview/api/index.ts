@@ -6,6 +6,7 @@ import { createVSCodeGitAPI } from './git';
 import { createVSCodeActionsAPI } from './vscode';
 import { createVSCodeSourceControlAPI } from './source-control';
 import { createVSCodeNotificationsAPI } from './notifications';
+import { createVSCodeHostedFontsAPI } from './hosted-fonts';
 
 const terminalUnsupported = async (): Promise<never> => {
   throw new Error('Terminal is not supported in the VS Code runtime');
@@ -24,6 +25,7 @@ const createStubTerminalAPI = (): TerminalAPI => ({
 });
 
 export const createVSCodeAPIs = (): RuntimeAPIs => ({
+  hostedFonts: createVSCodeHostedFontsAPI(),
   runtime: { platform: 'vscode', isDesktop: false, isVSCode: true, label: 'VS Code Extension' },
   terminal: createStubTerminalAPI(),
   git: createVSCodeGitAPI(),

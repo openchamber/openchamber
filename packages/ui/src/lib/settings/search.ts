@@ -29,7 +29,7 @@ import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
 import { PANEL_SIDES_SEARCH_ITEMS } from './search-panel-sides';
 import { GIT_SEARCH_ITEMS } from './search-git';
-import { APPEARANCE_SPACING_SEARCH_ITEMS, LOCALE_SEARCH_ITEMS } from './search-appearance';
+import { APPEARANCE_SPACING_SEARCH_ITEMS, HOSTED_FONT_SEARCH_ITEMS, LOCALE_SEARCH_ITEMS } from './search-appearance';
 import { TOUR_SEARCH_ITEM } from './search-tour';
 
 type SettingsSearchTitle =
@@ -56,7 +56,7 @@ export const shortcutSearchItemId = (actionId: string): string => `shortcuts.act
 
 const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   TOUR_SEARCH_ITEM,
-  ...LOCALE_SEARCH_ITEMS,
+  ...LOCALE_SEARCH_ITEMS, ...HOSTED_FONT_SEARCH_ITEMS,
   {
     id: 'appearance.color-mode',
     page: 'appearance',

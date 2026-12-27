@@ -39,7 +39,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { setSessionOpener } from '@/sync/session-navigation';
 import { SyncProvider } from '@/sync/sync-context';
 import { SyncAppEffects } from './AppEffects';
-import { useAppFontEffects } from './useAppFontEffects';
+import { useAppFontEffects } from '@/hooks/useAppFontEffects';
 import { connectVSCodeSettingsNavigation } from './vscodeSettingsNavigation';
 
 const loadSettingsView = () => import('@/components/views/SettingsView').then((module) => module.SettingsView);

@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["de"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Anhänge als Dateien speichern',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Nicht speichern',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Nur eingefügte Bilder',
@@ -2227,7 +2229,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.terminalFontSize': 'Schriftgröße des Terminals',
   'settings.openchamber.visual.field.editorFontSize': 'Schriftgröße des Editors',
   'settings.openchamber.visual.field.codeFont': 'Schriftart für Code',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'Im Enterprise-Modus werden Systemschriften verwendet: Die anderen werden von einem öffentlichen CDN geladen.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Öffentliche Web-Schriftarten sind im Enterprise-Modus nicht verfügbar. System-, lokale und Server-Schriftarten funktionieren weiterhin.",
   'settings.openchamber.visual.field.selectCodeFontAria': 'Schriftart für Code auswählen',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'Schriftart für Code zurücksetzen',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'Schriftgröße des Terminals zurücksetzen',

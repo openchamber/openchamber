@@ -29,6 +29,12 @@ const loadReactDom = async () => {
 };
 const { createRoot } = await loadReactDom();
 
+const deferred = <Value,>() => {
+  let resolve!: (value: Value) => void;
+  const promise = new Promise<Value>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
 // SAFETY: This render path only reads the optional terminal methods, so no other runtime API can be called.
 const runtimeAPIs = { terminal: {} } as RuntimeAPIs;
 
@@ -38,14 +44,18 @@ describe('OpenChamberVisualSettings', () => {
   let root: Root;
   let initialAnimatedActivityIndicators: boolean;
   let initialChatLineHeight: number;
+  let initialUiFont: ReturnType<typeof useUIStore.getState>['uiFont'];
+  let initialMonoFont: ReturnType<typeof useUIStore.getState>['monoFont'];
   let globalDescriptors: Map<string, PropertyDescriptor | undefined>;
 
-  const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'localStorage', 'sessionStorage', 'IS_REACT_ACT_ENVIRONMENT'];
+  const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'File', 'localStorage', 'sessionStorage', 'IS_REACT_ACT_ENVIRONMENT'];
 
   beforeEach(() => {
     windowInstance = new Window();
     initialAnimatedActivityIndicators = useSessionDisplayStore.getState().animatedActivityIndicators;
     initialChatLineHeight = useUIStore.getState().chatLineHeight;
+    initialUiFont = useUIStore.getState().uiFont;
+    initialMonoFont = useUIStore.getState().monoFont;
     globalDescriptors = new Map(globalNames.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
     Object.assign(globalThis, {
       window: windowInstance,
@@ -53,6 +63,7 @@ describe('OpenChamberVisualSettings', () => {
       HTMLElement: windowInstance.HTMLElement,
       Element: windowInstance.Element,
       Node: windowInstance.Node,
+      File: windowInstance.File,
       localStorage: windowInstance.localStorage,
       sessionStorage: windowInstance.sessionStorage,
       IS_REACT_ACT_ENVIRONMENT: true,
@@ -67,7 +78,7 @@ describe('OpenChamberVisualSettings', () => {
       await act(async () => root.unmount());
     } finally {
       useSessionDisplayStore.setState({ animatedActivityIndicators: initialAnimatedActivityIndicators });
-      useUIStore.setState({ chatLineHeight: initialChatLineHeight });
+      useUIStore.setState({ chatLineHeight: initialChatLineHeight, uiFont: initialUiFont, monoFont: initialMonoFont });
       windowInstance.close();
       for (const [name, descriptor] of globalDescriptors) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -105,6 +116,16 @@ describe('OpenChamberVisualSettings', () => {
     if (!element) throw new Error(`Missing setting: ${id}`);
     return element;
   };
+
+  const renderFonts = (apis: RuntimeAPIs) => act(async () => root.render(
+    <RuntimeAPIContext.Provider value={apis}>
+      <ThemeSystemProvider>
+        <I18nProvider>
+          <OpenChamberVisualSettings visibleSettings={['fontSize', 'terminalFontSize']} />
+        </I18nProvider>
+      </ThemeSystemProvider>
+    </RuntimeAPIContext.Provider>,
+  ));
 
   for (const commit of ['Enter', 'blur'] as const) {
     test(`typing a chat line height digit by digit saves only the finished number on ${commit}`, async () => {
@@ -157,5 +178,174 @@ describe('OpenChamberVisualSettings', () => {
       'Decrease value Spacing density',
       'Increase value Spacing density',
     ]);
+  });
+
+  test('uploads, offers and deletes a server font, falling back when it was selected', async () => {
+    const font = {
+      id: '1234567890abcdef1234567890abcdef',
+      name: 'Demo Mono.woff2',
+      family: 'Demo Mono',
+      format: 'woff2' as const,
+      size: 2048,
+      uploadedAt: 1234,
+    };
+    let uploadedName = '';
+    let removed = '';
+    const apis: RuntimeAPIs = {
+      ...runtimeAPIs,
+      hostedFonts: {
+        list: async () => ({ status: 'available' as const, fonts: [] }),
+        upload: async (file: File) => { uploadedName = file.name; return font; },
+        read: async () => ({ status: 'not-found' as const }),
+        remove: async (id: string) => { removed = id; return { removed: true }; },
+      },
+    };
+    await renderFonts(apis);
+    await act(async () => {});
+    expect(field('appearance.hosted-fonts').textContent).toContain('No server fonts uploaded');
+
+    const input = field('appearance.hosted-fonts').querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('Missing hosted font input');
+    const file = new File([new Uint8Array([0x77, 0x4f, 0x46, 0x32])], font.name, { type: 'font/woff2' });
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })));
+    expect(uploadedName).toBe(font.name);
+    expect(field('appearance.hosted-fonts').textContent).toContain('Demo Mono');
+    expect(field('appearance.hosted-fonts').textContent).toContain('WOFF2 · 2.0 KB');
+
+    const option = `hosted:${font.id}` as const;
+    await act(async () => useUIStore.setState({ uiFont: option, monoFont: option }));
+    expect(host.textContent).toContain('Demo Mono');
+
+    const deleteButton = [...field('appearance.hosted-fonts').querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Delete'));
+    if (!deleteButton) throw new Error('Missing hosted font delete button');
+    await act(async () => deleteButton.click());
+    expect(removed).toBe(font.id);
+    expect(useUIStore.getState().uiFont).toBe('system');
+    expect(useUIStore.getState().monoFont).toBe('system-mono');
+    expect(field('appearance.hosted-fonts').textContent).toContain('No server fonts uploaded');
+  });
+
+  test('shows a list failure without presenting it as an empty server', async () => {
+    const apis: RuntimeAPIs = {
+      ...runtimeAPIs,
+      hostedFonts: {
+        list: async () => { throw new Error('offline'); },
+        upload: async () => { throw new Error('not used'); },
+        read: async () => ({ status: 'not-found' }),
+        remove: async () => ({ removed: false }),
+      },
+    };
+    await renderFonts(apis);
+    await act(async () => {});
+    const text = field('appearance.hosted-fonts').textContent ?? '';
+    expect(text).toContain("Couldn't load server fonts.");
+    expect(text).not.toContain('No server fonts uploaded.');
+  });
+
+  test('does not enforce a client-side font size limit', async () => {
+    let uploads = 0;
+    const apis: RuntimeAPIs = {
+      ...runtimeAPIs,
+      hostedFonts: {
+        list: async () => ({ status: 'available', fonts: [] }),
+        upload: async (file) => {
+          uploads += 1;
+          return { id: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', name: file.name, family: 'Large', format: 'woff2', size: file.size, uploadedAt: 1 };
+        },
+        read: async () => ({ status: 'not-found' }),
+        remove: async () => ({ removed: false }),
+      },
+    };
+    await renderFonts(apis);
+    await act(async () => {});
+    const input = field('appearance.hosted-fonts').querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('Missing hosted font input');
+    const file = new File([new Uint8Array([1])], 'Large.woff2', { type: 'font/woff2' });
+    Object.defineProperty(file, 'size', { configurable: true, value: 25 * 1024 * 1024 + 1 });
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })));
+    expect(uploads).toBe(1);
+    expect(field('appearance.hosted-fonts').textContent).toContain('Large');
+    expect(field('appearance.hosted-fonts').textContent).not.toContain('Up to');
+  });
+
+  test('shows the structured server reason when an upload fails', async () => {
+    const apis: RuntimeAPIs = {
+      ...runtimeAPIs,
+      hostedFonts: {
+        list: async () => ({ status: 'available', fonts: [] }),
+        upload: async () => { throw new Error('Font storage is unavailable'); },
+        read: async () => ({ status: 'not-found' }),
+        remove: async () => ({ removed: false }),
+      },
+    };
+    await renderFonts(apis);
+    await act(async () => {});
+    const input = field('appearance.hosted-fonts').querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('Missing hosted font input');
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([new Uint8Array([1])], 'Rejected.woff2')] });
+    await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })));
+    expect(field('appearance.hosted-fonts').textContent).toContain('Font storage is unavailable');
+    expect(field('appearance.hosted-fonts').textContent).not.toContain('No server fonts uploaded.');
+  });
+
+  test('clears the old host immediately and ignores stale upload and delete completions', async () => {
+    const fontA = { id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', name: 'Host A.woff2', family: 'Host A', format: 'woff2' as const, size: 100, uploadedAt: 1 };
+    const fontB = { id: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', name: 'Host B.woff2', family: 'Host B', format: 'woff2' as const, size: 100, uploadedAt: 2 };
+    const fontC = { id: 'cccccccccccccccccccccccccccccccc', name: 'Host C.woff2', family: 'Host C', format: 'woff2' as const, size: 100, uploadedAt: 3 };
+    const staleUpload = { id: 'dddddddddddddddddddddddddddddddd', name: 'Old Upload.woff2', family: 'Old Upload', format: 'woff2' as const, size: 100, uploadedAt: 4 };
+    const secondList = deferred<{ status: 'available'; fonts: (typeof fontB)[] }>();
+    const thirdList = deferred<{ status: 'available'; fonts: (typeof fontC)[] }>();
+    const uploadDone = deferred<typeof staleUpload>();
+    const removeDone = deferred<{ removed: boolean }>();
+    let lists = 0;
+    const apis: RuntimeAPIs = {
+      ...runtimeAPIs,
+      hostedFonts: {
+        list: async () => {
+          lists += 1;
+          if (lists === 1) return { status: 'available', fonts: [fontA] };
+          return lists === 2 ? secondList.promise : thirdList.promise;
+        },
+        upload: async () => uploadDone.promise,
+        read: async () => ({ status: 'not-found' }),
+        remove: async () => removeDone.promise,
+      },
+    };
+    await renderFonts(apis);
+    await act(async () => {});
+    expect(field('appearance.hosted-fonts').textContent).toContain('Host A');
+
+    const input = field('appearance.hosted-fonts').querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('Missing hosted font input');
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([new Uint8Array([1])], 'Pending.woff2')] });
+    await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })));
+    await act(async () => window.dispatchEvent(new window.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} })));
+    const text = field('appearance.hosted-fonts').textContent ?? '';
+    expect(text).not.toContain('Host A');
+    expect(text).toContain('Loading server fonts');
+    expect(text).not.toContain('No server fonts uploaded');
+
+    await act(async () => uploadDone.resolve(staleUpload));
+    expect(field('appearance.hosted-fonts').textContent).not.toContain('Old Upload');
+    await act(async () => secondList.resolve({ status: 'available', fonts: [fontB] }));
+    expect(field('appearance.hosted-fonts').textContent).toContain('Host B');
+
+    const optionB = `hosted:${fontB.id}` as const;
+    await act(async () => useUIStore.setState({ uiFont: optionB, monoFont: optionB }));
+    const deleteButton = [...field('appearance.hosted-fonts').querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Delete'));
+    if (!deleteButton) throw new Error('Missing hosted font delete button');
+    await act(async () => deleteButton.click());
+    await act(async () => window.dispatchEvent(new window.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} })));
+    const optionC = `hosted:${fontC.id}` as const;
+    await act(async () => useUIStore.setState({ uiFont: optionC, monoFont: optionC }));
+    await act(async () => removeDone.resolve({ removed: true }));
+    expect(useUIStore.getState().uiFont).toBe(optionC);
+    expect(useUIStore.getState().monoFont).toBe(optionC);
+    await act(async () => thirdList.resolve({ status: 'available', fonts: [fontC] }));
+    expect(field('appearance.hosted-fonts').textContent).toContain('Host C');
   });
 });

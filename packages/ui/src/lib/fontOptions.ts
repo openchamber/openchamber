@@ -1,8 +1,9 @@
 import type { I18nKey } from '@/lib/i18n';
 
-export type UiFontOption = 'inter' | 'fixel' | 'geist-sans' | 'atkinson-hyperlegible' | 'source-sans-3' | 'roboto' | 'noto-sans' | 'dm-sans' | 'manrope' | 'system' | 'custom';
+type HostedFontOption = `hosted:${string}`;
+export type UiFontOption = 'inter' | 'fixel' | 'geist-sans' | 'atkinson-hyperlegible' | 'source-sans-3' | 'roboto' | 'noto-sans' | 'dm-sans' | 'manrope' | 'system' | 'custom' | HostedFontOption;
 
-export type MonoFontOption = 'jetbrains-mono' | 'fira-code' | 'geist-mono' | 'commit-mono' | 'source-code-pro' | 'cascadia-code' | 'roboto-mono' | 'iosevka' | 'system-mono' | 'custom';
+export type MonoFontOption = 'jetbrains-mono' | 'fira-code' | 'geist-mono' | 'commit-mono' | 'source-code-pro' | 'cascadia-code' | 'roboto-mono' | 'iosevka' | 'system-mono' | 'custom' | HostedFontOption;
 
 interface FontsourceFaceSource {
     family: string;
@@ -178,11 +179,21 @@ export const DEFAULT_MONO_FONT: MonoFontOption = 'system-mono';
 
 export const CUSTOM_FONT_ID = 'custom';
 
+const HOSTED_FONT_OPTION = /^hosted:([a-f0-9]{32})$/;
+
+export const hostedFontOption = (id: string): HostedFontOption => `hosted:${id}`;
+
+export const hostedFontId = (option: string): string | null => option.match(HOSTED_FONT_OPTION)?.[1] ?? null;
+
+export const hostedFontFamily = (id: string): string => `OpenChamber Hosted ${id}`;
+
+export const hostedFontStack = (id: string, fallback: string): string => `"${hostedFontFamily(id)}", ${fallback}`;
+
 export const isUiFontOption = (value: unknown): value is UiFontOption =>
-    value === CUSTOM_FONT_ID || (typeof value === 'string' && value in UI_FONT_OPTION_MAP);
+    value === CUSTOM_FONT_ID || (typeof value === 'string' && (value in UI_FONT_OPTION_MAP || HOSTED_FONT_OPTION.test(value)));
 
 export const isMonoFontOption = (value: unknown): value is MonoFontOption =>
-    value === CUSTOM_FONT_ID || (typeof value === 'string' && value in CODE_FONT_OPTION_MAP);
+    value === CUSTOM_FONT_ID || (typeof value === 'string' && (value in CODE_FONT_OPTION_MAP || HOSTED_FONT_OPTION.test(value)));
 
 export const customFontStack = (list: string, fallback: string): string => {
     const families = list

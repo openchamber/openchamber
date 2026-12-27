@@ -1163,6 +1163,8 @@ and the colour field shows them as a selected swatch until the user picks again.
 
 ## Appearance: color mode and theme list
 
+Appearance keeps server-hosted font management beside the interface and code font pickers. The manager lists metadata first and fetches no font bytes. A failed list stays an error rather than becoming an empty list. Switching runtimes clears the old list before loading the new one and drops completions from the previous runtime. Selecting a server font makes the app load that one file through the authenticated runtime API; deleting a selected font resets the affected picker to its system default.
+
 `openchamber/ThemeAppearancePicker.tsx` owns the color mode cards and the
 theme list; `openchamber/ThemeSchematic.tsx` draws the app on the cards.
 

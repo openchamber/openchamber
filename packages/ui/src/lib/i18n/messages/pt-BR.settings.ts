@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["pt-BR"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Salvar anexos como arquivos',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Não salvar',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Só imagens coladas',
@@ -2300,7 +2302,7 @@ export const settingsDict = {
   "settings.openchamber.visual.option.terminalShell.auto": "Automático",
   "settings.openchamber.visual.field.editorFontSize": "Tamanho base do editor",
   "settings.openchamber.visual.field.codeFont": "Fonte do código",
-  "settings.openchamber.visual.field.webFontsEnterprise": "O modo enterprise usa as fontes do sistema: as outras são carregadas de uma CDN pública.",
+  "settings.openchamber.visual.field.webFontsEnterprise": "Fontes web públicas não estão disponíveis no modo Enterprise. Fontes do sistema, locais e do servidor continuam funcionando.",
   "settings.openchamber.visual.field.selectCodeFontAria": "Selecionar fonte do código",
   "settings.openchamber.visual.actions.resetCodeFontAria": "Redefinir fonte do código",
   "settings.openchamber.visual.actions.resetTerminalFontSizeAria": "Redefinir tamanho base do terminal",

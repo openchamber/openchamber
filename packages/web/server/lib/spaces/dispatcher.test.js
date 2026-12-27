@@ -587,6 +587,7 @@ describe('space dispatcher', () => {
     const directory = encodeURIComponent(`/spaces/${ID}/repo`);
     for (const [target, code] of [
       [`/api/config/settings?directory=${directory}`, 'host_only_route'],
+      [`/api/appearance/fonts?directory=${directory}`, 'host_only_route'],
       [`/api/provider?directory=${directory}`, 'host_only_route'],
       [`/api/tracker/linear/items/list?directory=${directory}`, 'host_only_route'],
       [`/api/git/worktrees?directory=${directory}`, 'refused_across_boundary'],
@@ -660,6 +661,7 @@ describe('space dispatcher', () => {
     await start();
     const cases = [
       ['/config/settings', 'host_only_route'],
+      ['/appearance/fonts', 'host_only_route'],
       ['/provider', 'host_only_route'],
       ['/github/repos', 'host_only_route'],
       ['/tracker/linear/auth/status', 'host_only_route'],

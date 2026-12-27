@@ -36,3 +36,12 @@ export const APPEARANCE_SPACING_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['chat', 'line height', 'leading', 'spacing', 'messages'],
   },
 ];
+
+export const HOSTED_FONT_SEARCH_ITEMS = [{
+  id: 'appearance.hosted-fonts',
+  page: 'appearance',
+  titleKey: 'settings.openchamber.visual.hostedFonts.title',
+  descriptionKey: 'settings.openchamber.visual.hostedFonts.description',
+  keywords: ['font', 'server', 'upload', 'woff', 'woff2', 'ttf', 'otf'],
+  isAvailable: (ctx) => !ctx.isVSCode,
+}] as const satisfies readonly SettingsSearchItem[];
