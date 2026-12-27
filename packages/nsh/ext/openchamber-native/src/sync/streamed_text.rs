@@ -188,7 +188,7 @@ impl StreamedText {
         epoch: u64,
         messages: &mut [Message],
     ) {
-        for message in messages {
+        for message in messages.iter_mut() {
             let Some(step) = open_step(message) else { continue };
             let id = step.id.clone();
             if epoch != self.epoch {
@@ -220,7 +220,35 @@ impl StreamedText {
             if let Message::Assistant(step) = message { edit_text(step, ordinal, |text| full.clone_into(text)); }
             if let Some(Message::Assistant(step)) = at.and_then(|at| transcript.messages.get_mut(at)) { edit_text(step, ordinal, |text| full.clone_into(text)); }
         }
+        for message in messages {
+            let followed_live = ready && !gapped.as_ref().is_some_and(|steps| steps.contains(message.id()));
+            seal_followed(transcript, message, followed_live);
+        }
     }
+}
+
+/// React's `projectAssistantContent`: in a page, a text with anything after it in its step has ended.
+/// React reads no page while the stream tells the step whole (`followed_live`), so there the stream ends its text.
+fn seal_followed(transcript: &KitTranscript, message: &mut Message, followed_live: bool) {
+    if open_step(message).is_none() { return; }
+    let Message::Assistant(step) = message else { return };
+    let at = find(transcript, &step.id);
+    let (created, last) = (step.created, step.parts.len().saturating_sub(1));
+    let mut ordinal = 0;
+    step.parts.update_each(|index, part| {
+        let model::Part::Text { text, completed } = part else { return false };
+        let shown = at.and_then(|at| text_at(transcript, at, ordinal));
+        ordinal += 1;
+        if index >= last || text.is_empty() || completed.get().is_some() { return false; }
+        if let Some((local, ended)) = shown {
+            if followed_live && !ended { return false; }
+            // The merge keeps a local text that ended, unless the page has more of it.
+            if ended && (local.len() >= text.len() || !text.starts_with(local)) { return false; }
+            if local.starts_with(text.as_str()) { local.clone_into(text); }
+        }
+        *completed = model::OptTimestamp::some(created);
+        true
+    });
 }
 
 fn edit(transcript: &mut KitTranscript, data: &Value, change: impl FnOnce(&mut String)) -> Option<usize> {
@@ -380,6 +408,60 @@ mod tests {
                 assert_eq!(chat.text(), deltas.concat(), "{cut} {landed}");
             }
         }
+    }
+
+    fn land_before_a_call(chat: &mut Chat, epoch: u64, text: &str) {
+        let page = json!({"id": chat.id, "type": "assistant", "time": {"created": 1}, "content": [
+            {"type": "text", "text": text},
+            {"type": "tool", "id": "call_held", "name": "read", "time": {"created": 1}, "state": {"status": "streaming", "input": "{"}},
+        ]});
+        let mut messages = vec![model::parse_message(&page).unwrap()];
+        chat.stream.land(&mut chat.transcript, &mut chat.gapped, chat.ready, epoch, &mut messages);
+        match chat.gapped.as_mut() {
+            Some(steps) => chat.transcript.merge_caught(messages, steps),
+            None => chat.transcript.merge(messages),
+        }
+        chat.ready = true;
+    }
+
+    fn first_text_ended(chat: &Chat) -> bool {
+        super::text_at(&chat.transcript, chat.transcript.messages.len() - 1, 0).unwrap().1
+    }
+
+    #[test]
+    fn a_text_followed_by_a_call_has_ended_in_a_chat_opened_mid_turn() {
+        let mut chat = Chat::new("msg_opened_mid_turn");
+        land_before_a_call(&mut chat, 0, "Reading the notes.");
+        assert!(first_text_ended(&chat));
+        assert_eq!(chat.text(), "Reading the notes.");
+        chat.send("session.text.ended", &json!({"text": "Reading the notes. Done."}));
+        assert_eq!(chat.text(), "Reading the notes. Done.");
+
+        let mut last = Chat::new("msg_opened_mid_text");
+        last.land(0, "Reading the");
+        assert!(!first_text_ended(&last));
+    }
+
+    #[test]
+    fn a_page_that_ends_a_text_keeps_the_longer_copy_of_it() {
+        let mut chat = Chat::new("msg_sealed_behind");
+        chat.ready = true;
+        chat.send("session.step.started", &json!({}));
+        chat.send("session.text.started", &json!({}));
+        chat.say("Reading the notes.");
+        land_before_a_call(&mut chat, 0, "Reading the notes.");
+        assert!(!first_text_ended(&chat), "the stream tells when this text ends");
+        chat.gapped = Some(chat.transcript.open_steps());
+        land_before_a_call(&mut chat, 0, "Reading");
+        assert!(first_text_ended(&chat));
+        assert_eq!(chat.text(), "Reading the notes.");
+
+        let mut early = Chat::new("msg_sealed_early");
+        early.stream.restart();
+        land_before_a_call(&mut early, 0, "Reading");
+        let epoch = early.stream.epoch();
+        land_before_a_call(&mut early, epoch, "Reading the notes.");
+        assert_eq!(early.text(), "Reading the notes.");
     }
 
     #[test]
