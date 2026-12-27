@@ -10,6 +10,7 @@ import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
+import { resolveSvgVariables } from "./svg-variables";
 
 type Renderers = Pick<MermaidRenderers, "renderMermaidASCII" | "renderMermaidSVG">;
 type ToolbarSlot = (buttons: (() => JSX.Element) | null) => void;
@@ -71,37 +72,9 @@ function resolvePalette(svg: string, theme?: MarkdownPresentation["theme"]) {
   return svg;
 }
 
-function mixedColor(foreground: string, background: string, amount: number) {
-  const channels = [1, 3, 5].map((offset) => {
-    const from = Number.parseInt(background.slice(offset, offset + 2), 16);
-    const to = Number.parseInt(foreground.slice(offset, offset + 2), 16);
-    return Math.round(from + (to - from) * amount).toString(16).padStart(2, "0");
-  });
-  return `#${channels.join("")}`;
-}
-
 function imageSource(svg: string, theme?: MarkdownPresentation["theme"]) {
-  const { surface, primary, interactive } = theme?.colors ?? {};
-  const fg = surface?.foreground ?? token(PALETTE.fg);
-  const bg = surface?.elevated ?? token(PALETTE.bg);
-  const muted = surface?.mutedForeground ?? token(PALETTE.muted);
-  const colors = {
-    text: fg,
-    "text-sec": muted,
-    "text-muted": muted,
-    "text-faint": mixedColor(fg, bg, 0.25),
-    line: muted,
-    arrow: primary?.base ?? token(PALETTE.accent),
-    "node-fill": surface?.muted ?? token(PALETTE.surface),
-    "node-stroke": interactive?.border ?? token(PALETTE.border),
-    "group-fill": bg,
-    "group-hdr": mixedColor(fg, bg, 0.05),
-    "inner-stroke": mixedColor(fg, bg, 0.12),
-    "key-badge": mixedColor(fg, bg, 0.10),
-  };
-  let drawable = resolvePalette(svg, theme).replace(/@import\s+url\([^)]*\);/g, "");
-  for (const [name, color] of Object.entries(colors)) drawable = drawable.replaceAll(`var(--_${name})`, color);
-  return `data:image/svg+xml,${encodeURIComponent(drawable)}`;
+  const drawable = resolvePalette(svg, theme).replace(/@import\s+url\([^)]*\);/g, "");
+  return `data:image/svg+xml,${encodeURIComponent(resolveSvgVariables(drawable))}`;
 }
 
 function pinch(event: GestureResponderEvent) {
