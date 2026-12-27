@@ -1,0 +1,93 @@
+diff --git a/crates/nsh-base/src/diff/files.rs b/crates/nsh-base/src/diff/files.rs
+--- a/crates/nsh-base/src/diff/files.rs
++++ b/crates/nsh-base/src/diff/files.rs
+@@ -186,9 +186,10 @@
+     new_at: usize,
+     /// The index of its first hunk header among all the files'.
+     header_at: usize,
+-    /// Its first hunk starts at the file's first line on both sides: no
+-    /// line is hidden above it.
+-    at_top: bool,
++    /// For each hunk, whether lines of the file are hidden between it and
++    /// the hunk before it (or the file's start). None are when it follows on
++    /// or stands earlier in the file than the one before it.
++    hides: Vec<bool>,
+ }
+ 
+ /// A patch's files joined into two texts.
+@@ -274,12 +275,12 @@
+             false => DiffModel::joined(&old, &new, patch_changes(file)),
+         };
+         let mut headers = Vec::with_capacity(file.hunks.len());
+-        let mut at_top = false;
++        let mut hides = Vec::with_capacity(file.hunks.len());
++        let (mut old_end, mut new_end) = (0, 0);
+         let places = file.hunks.iter().zip(firsts).zip(file.text_starts());
+         for ((hunk, (old_first, new_first)), (old_line, new_line)) in places {
+-            if headers.is_empty() {
+-                at_top = old_first == 0 && new_first == 0;
+-            }
++            hides.push(old_first > old_end || new_first > new_end);
++            (old_end, new_end) = (old_first + hunk.old_count, new_first + hunk.new_count);
+             headers.push(Header {
+                 old: old_line,
+                 new: new_line,
+@@ -340,7 +341,7 @@
+             old_at,
+             new_at,
+             header_at,
+-            at_top,
++            hides,
+             model,
+             old,
+             new,
+@@ -405,7 +406,7 @@
+ 
+     /// The rows: each file's (its header first when `headers`), unless it
+     /// is collapsed, moved into the joined texts. Without `top_separator`,
+-    /// a first hunk at the file's first line has no separator above it.
++    /// a hunk with no hidden lines above it has no separator.
+     pub(crate) fn rows(&self, layout: Layout, headers: bool, top_separator: bool, placed: bool) -> Vec<Row> {
+         let mut rows = Vec::new();
+         for (i, f) in self.sections.iter().enumerate() {
+@@ -427,8 +428,7 @@
+                 layout::rows(&f.model, &f.old, &f.new, &options, &Expansions::default());
+             let hidden = |row: &Row| {
+                 !top_separator
+-                    && f.at_top
+-                    && matches!(row, Row::Separator { gap: 0, lines: 0, header: Some(_), .. })
++                    && matches!(row, Row::Separator { gap, lines: 0, header: Some(_), .. } if !f.hides[*gap])
+             };
+             rows.extend(file_rows.into_iter().filter(|row| !hidden(row)).map(|row| match row {
+                 Row::Line {
+@@ -672,6 +672,30 @@
+ diff --git a/logo.png b/logo.png
+ Binary files a/logo.png and b/logo.png differ
+ ";
++
++    #[test]
++    fn separators_stand_only_for_hidden_lines_without_the_top_one() {
++        let hunk = |at: usize| format!("@@ -{at},2 +{at},2 @@\n-old{at}\n+new{at}\n same{at}\n");
++        let gaps = |starts: &[usize], top_separator: bool| {
++            let hunks: String = starts.iter().map(|&at| hunk(at)).collect();
++            let joined = join(&format!("--- a/a.rs\n+++ b/a.rs\n{hunks}"), None, false);
++            let mut files = Files::default();
++            files.set(joined.sections);
++            files
++                .rows(Layout::Unified, false, top_separator, false)
++                .iter()
++                .filter_map(|row| match row {
++                    Row::Separator { gap, .. } => Some(*gap),
++                    _ => None,
++                })
++                .collect::<Vec<_>>()
++        };
++        // From the first line, following on, then after hidden lines.
++        assert_eq!(gaps(&[1, 3, 9], false), vec![2]);
++        // Told in another order than they stand.
++        assert_eq!(gaps(&[9, 1, 20], false), vec![0, 2]);
++        assert_eq!(gaps(&[1, 3, 9], true), vec![0, 1, 2]);
++    }
+ 
+     #[test]
+     fn files_join_with_their_lines_and_hunks_in_order() {

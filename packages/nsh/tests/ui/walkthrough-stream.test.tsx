@@ -24,6 +24,11 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         expectReactBox({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { testID, fill: node?.background ?? null });
       }
     }
+    // The second of these files tells two changes that hide no lines between them.
+    for (const testID of ["walkthrough-stream-tail-uncovered", "walkthrough-stream-tail-uncovered-file-1"]) {
+      const node = reference.nodes.find((entry: { testID: string }) => entry.testID === testID);
+      expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: node?.bounds.height });
+    }
     expectReactTexts(app, reference.nodes);
   });
 }

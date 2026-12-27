@@ -55,6 +55,8 @@ const UNCOVERED_STOP_ID = "__uncovered__";
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const BADGE = "text-[12px] leading-[12px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[16px]";
+const HINT = "text-[12px] leading-[15px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[20px]";
 const EMPTY_STOPS: ReadonlySet<string> = new Set();
 const EMPTY_OVERRIDES: ReadonlyMap<string, { path: string; expanded: boolean }> = new Map();
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
@@ -103,9 +105,9 @@ function StopHeader(props: {
         {stop().importance !== "normal" ? (
           <Tooltip
             triggerTestID={part(props.testID, "importance")}
-            triggerClass={cx("h-5 shrink-0 justify-center rounded bg-tile-inset px-1.5 whitespace-nowrap", MICRO, stop().importance === "critical" ? "font-medium text-foreground" : "text-muted-foreground")}
+            triggerClass={cx("h-5 shrink-0 justify-center rounded bg-tile-inset px-1.5 whitespace-nowrap", BADGE, stop().importance === "critical" ? "font-medium text-foreground" : "text-muted-foreground")}
             class="max-w-64"
-            content={<Text class={MICRO}>{t(stop().importance === "critical" ? "walkthrough.importance.criticalHint" : "walkthrough.importance.contextHint")}</Text>}
+            content={<Text class={HINT}>{t(stop().importance === "critical" ? "walkthrough.importance.criticalHint" : "walkthrough.importance.contextHint")}</Text>}
           >
             <Text>{t(stop().importance === "critical" ? "walkthrough.importance.critical" : "walkthrough.importance.context")}</Text>
           </Tooltip>
@@ -126,9 +128,9 @@ function StopHeader(props: {
                 <View web={{ element: "li" }} testID={part(props.testID, `observation-${index}`)} class="flex-row items-start gap-1.5">
                   <Tooltip
                     triggerTestID={part(props.testID, `observation-${index}-hint`)}
-                    triggerClass={cx("h-5 shrink-0 justify-center rounded bg-tile-inset px-1.5 whitespace-nowrap text-muted-foreground", MICRO)}
+                    triggerClass={cx("h-5 shrink-0 justify-center rounded bg-tile-inset px-1.5 whitespace-nowrap text-muted-foreground", BADGE)}
                     class="max-w-64"
-                    content={<Text class={MICRO}>{t(OBSERVATION[observation.kind][1])}</Text>}
+                    content={<Text class={HINT}>{t(OBSERVATION[observation.kind][1])}</Text>}
                   >
                     <Text>{t(OBSERVATION[observation.kind][0])}</Text>
                   </Tooltip>
@@ -386,11 +388,11 @@ export function WalkthroughStream(props: WalkthroughStreamProps) {
               testID={part(props.testID, "uncovered-toggle")}
               role="button"
               accessibilityState={{ expanded: uncoveredOpen() }}
-              class="w-full flex-row items-center gap-2 rounded-[7px] px-4 py-3 text-btn-ghost-fg hover:bg-btn-ghost-bg-hover"
+              class="w-full flex-row items-center gap-2 rounded-[7px] px-2.5 py-3 text-btn-ghost-fg hover:bg-btn-ghost-bg-hover"
               onPress={() => uncoveredOpen.update((open) => !open)}
             >
               <Chevron expanded={uncoveredOpen()} />
-              <Text class={cx(LABEL, "text-muted-foreground")}>{t("walkthrough.uncovered.title", { count: uncoveredCount() })}</Text>
+              <Text class={cx(LABEL, "font-medium text-muted-foreground")}>{t("walkthrough.uncovered.title", { count: uncoveredCount() })}</Text>
             </View>
             {uncoveredOpen() ? runs(UNCOVERED_STOP_ID, uncovered(), part(props.testID, "uncovered")) : (
               <Text class={cx(META, "pe-4 pb-3 ps-10 text-muted-foreground")}>{t("walkthrough.uncovered.description")}</Text>

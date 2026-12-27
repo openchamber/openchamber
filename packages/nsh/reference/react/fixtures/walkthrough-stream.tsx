@@ -4,6 +4,7 @@ import * as React from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { WalkthroughStream } from "@/components/views/walkthrough/WalkthroughStream";
 import { I18nProvider } from "@/lib/i18n";
+import { groupHunksByFile } from "@/lib/walkthrough/model";
 import { SyncProvider } from "@/sync/sync-context";
 
 import { FIRST_RUN_REVEAL, FRAME_HEIGHT, TAIL_REVEAL, streamView, walkthroughStreamStates } from "../../../src/ui/walkthrough-stream.states";
@@ -12,12 +13,14 @@ import { Tagger } from "./tag";
 const sdk = OpenCode.make({ baseUrl: "http://walkthrough.test", fetch: () => new Promise<Response>(() => undefined) });
 const tag = (element: Element | null | undefined, id: string) => element?.setAttribute("data-testid", id);
 
-function tagFiles(prefix: string, files: Element[]) {
-  files.forEach((file, index) => {
-    if (!file) return;
+function tagFiles(prefix: string, files: Element[], hunks: Parameters<typeof groupHunksByFile>[0]) {
+  const runs = groupHunksByFile(hunks);
+  files.forEach((file) => {
+    const toggle = file.querySelector('[role="button"][aria-expanded]');
+    const index = runs.findIndex(({ path }) => toggle?.textContent?.includes(path));
+    if (index < 0) return;
     const id = `${prefix}-file-${index}`;
     tag(file, id);
-    const toggle = file.querySelector('[role="button"][aria-expanded]');
     tag(toggle, `${id}-toggle`);
     const buttons = toggle?.querySelectorAll("button");
     tag(buttons?.[0], `${id}-comment`);
@@ -27,7 +30,8 @@ function tagFiles(prefix: string, files: Element[]) {
 }
 
 function apply(root: HTMLElement) {
-  for (const { id } of walkthroughStreamStates) {
+  for (const { id, sample } of walkthroughStreamStates) {
+    const view = streamView(sample);
     const stream = root.querySelector(`[data-testid="${id}"] [data-diff-virtual-root]`);
     if (!stream) continue;
     for (const section of stream.querySelectorAll(":scope > section")) {
@@ -44,11 +48,11 @@ function apply(root: HTMLElement) {
           tag(row, `${prefix}-observation-${index}`);
           tag(row.firstElementChild, `${prefix}-observation-${index}-hint`);
         }
-        tagFiles(prefix, [...section.children].slice(1).filter((child) => child.tagName === "DIV"));
+        tagFiles(prefix, [...section.children].slice(1).filter((child) => child.tagName === "DIV"), view.stops.find((entry) => entry.stop.id === stop)?.hunks ?? []);
       } else {
         tag(section, `${id}-uncovered`);
         tag(section.firstElementChild, `${id}-uncovered-toggle`);
-        tagFiles(`${id}-uncovered`, [...section.children].slice(1).filter((child) => child.tagName === "DIV"));
+        tagFiles(`${id}-uncovered`, [...section.children].slice(1).filter((child) => child.tagName === "DIV"), view.uncoveredHunks);
       }
     }
   }
