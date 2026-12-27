@@ -258,3 +258,4 @@ scroll-keeps-right-end.patch
 pending/webview-page-isolation.patch
 diff-unified-leftover-deletions.patch
 diff-hunk-actions-last-line.patch
+overlay-align-flip.patch

@@ -185,6 +185,14 @@ export function DropdownMenu(props: DropdownMenuProps) {
   holdAreaWhileOpen(() => isOpen() && props.modal !== false, () => props.portalToBody ? undefined : heldArea);
   const side = () => props.side ?? "bottom";
   const align = () => props.align ?? "start";
+  const landed = signal<{ side: Placement; align: Align } | null>(null);
+  const origin = () => DROPDOWN_MENU_ORIGIN[landed()?.side ?? side()][landed()?.align ?? align()];
+  const place = (event: { placement: Placement; align?: Align; bounds: Bounds; available: { width: number; height: number } }) => {
+    const next = { side: event.placement, align: event.align ?? align() };
+    const last = untracked(landed);
+    if (last?.side !== next.side || last.align !== next.align) landed.set(next);
+    props.onPosition?.({ placement: event.placement, bounds: event.bounds, available: event.available });
+  };
   const main = MainCollisionBoundary();
   const dialog = DialogCollisionBoundary();
   return (
@@ -202,8 +210,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
       collisionPadding={props.collisionPadding ?? (props.margin === undefined ? BASE_UI_COLLISION_PADDING : undefined)}
       collisionBoundary={(props.constrainToMain ? main?.() : props.portalToBody ? null : dialog?.()) ?? undefined}
       collisionSide={props.collisionSide}
-      onPosition={props.onPosition ? ({ placement, bounds, available }) => props.onPosition?.({ placement, bounds, available }) : undefined}
-      popupClass={[DROPDOWN_MENU_POPUP_CLASS, DROPDOWN_MENU_ORIGIN[side()][align()], windowWidthCap(), props.contentClass].filter(Boolean).join(" ")}
+      collisionAlign="flip"
+      onPosition={place}
+      popupClass={[DROPDOWN_MENU_POPUP_CLASS, origin(), windowWidthCap(), props.contentClass].filter(Boolean).join(" ")}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={props.trigger}

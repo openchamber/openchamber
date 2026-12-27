@@ -11,6 +11,7 @@ export type Placing = {
   align?: Lines;
   offset?: number;
   alignOffset?: number;
+  anchorInset?: number;
   collisionSide?: SideRoom;
   collisionAlign?: "flip";
 };
@@ -45,8 +46,13 @@ export function overlap(area: PageRect, boundary: PageRect): PageRect {
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
-export function place(anchor: PageRect, size: Extent, area: PageRect, options: Placing, rtl: boolean): Placed {
-  const { placement: asked = "bottom", align = "center", offset = 0, alignOffset = 0, collisionSide = "flip" } = options;
+function pointIn(box: PageRect, by: number, rtl: boolean): PageRect {
+  return { ...box, left: rtl ? box.left + box.width - by : box.left + by, width: 0 };
+}
+
+export function place(box: PageRect, size: Extent, area: PageRect, options: Placing, rtl: boolean): Placed {
+  const { placement: asked = "bottom", align = "center", offset = 0, alignOffset = 0, collisionSide = "flip", anchorInset } = options;
+  const anchor = anchorInset === undefined || beside(asked) ? box : pointIn(box, anchorInset, rtl);
   const right = anchor.left + anchor.width;
   const bottom = anchor.top + anchor.height;
   const areaRight = area.left + area.width;

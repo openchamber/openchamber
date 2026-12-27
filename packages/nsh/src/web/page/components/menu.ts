@@ -43,7 +43,7 @@ type Level = {
 
 const MENU = new Set<string>([
   "open", "defaultOpen", "trigger", "children", "presentation", "backdropClass", "backdropStyle", "grabber", "grabberClass", "grabberStyle",
-  "grabberContent", "grabberAccessibilityLabel", ...PLACING, ...LOOKS, ...EVENTS,
+  "grabberContent", "grabberAccessibilityLabel", "collisionAlign", "anchorInset", ...PLACING, ...LOOKS, ...EVENTS,
 ]);
 const CONTEXT_MENU = new Set<string>([...MENU, "disabled", "items", "title", "preview"]);
 const SUBMENU = new Set<string>(["open", "disabled", "trigger", "back", "children", "popupClass", "onOpenChange", ...PLACING]);
@@ -478,7 +478,7 @@ function contextMenu(kit: MenuKit, props: PageProps): Value {
       askedAt = -Infinity;
     });
   });
-  const placing = () => ({ ...placingOf(props), placement: "bottom", align: "start", anchor: point() ?? trigger });
+  const placing = () => ({ ...placingOf(props), placement: "bottom", align: "start", anchor: point() ?? trigger, anchorInset: props.anchorInset });
   showMenu(kit, props, popup, level, trigger, placing, () => !byFinger && !touch());
   return popup.host;
 }

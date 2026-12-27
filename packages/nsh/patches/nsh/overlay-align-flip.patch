@@ -1,0 +1,638 @@
+diff --git a/crates/nsh-base/src/menu.rs b/crates/nsh-base/src/menu.rs
+index ae26ea4..fdb6bae 100644
+--- a/crates/nsh-base/src/menu.rs
++++ b/crates/nsh-base/src/menu.rs
+@@ -47,7 +47,7 @@ use nsh_core::{
+     element::{ElementTarget, OrderWatch, Style, watch_order},
+     geometry::Axis,
+     keymap::When,
+-    overlay::{OverlayAnchor, SideCollision},
++    overlay::{AlignCollision, OverlayAnchor, SideCollision},
+     platform::{CONTEXT_MENU_COMPONENT, Idiom, Os},
+     prelude::*,
+     time::now,
+@@ -1658,7 +1658,9 @@ struct Surface {
+     offset: Prop<Points>,
+     margin: Prop<Points>,
+     align_offset: Prop<Points>,
++    anchor_inset: Prop<Option<Points>>,
+     side_collision: Prop<SideCollision>,
++    align_collision: Prop<AlignCollision>,
+     collision_boundary: Prop<Option<ElementTarget>>,
+     collision_padding: Prop<Option<EdgeInsets>>,
+     popup_class: Prop<Option<SharedString>>,
+@@ -2163,7 +2165,9 @@ fn surface(
+                 .offset(parts.offset)
+                 .margin(parts.margin)
+                 .align_offset(parts.align_offset)
++                .anchor_inset(parts.anchor_inset)
+                 .side_collision(parts.side_collision)
++                .align_collision(parts.align_collision)
+                 .collision_boundary(parts.collision_boundary)
+                 .collision_padding(parts.collision_padding)
+                 .role(AccessibilityRole::Menu)
+@@ -2172,7 +2176,7 @@ fn surface(
+                 .max_h(move || Length::from(room.get().unwrap_or_else(|| window().height)))
+                 .on_position(move |p: &OverlayPosition| {
+                     room.set(Some(p.available.height));
+-                    placed(MenuEvent::Position(p.placement, p.bounds, p.available))
++                    placed(MenuEvent::Position(p.placement, p.bounds, p.available, p.align))
+                 })
+                 .on_press_outside(move |_: &Point<Points>| {
+                     // A touch screen's went to the overlay under it.
+@@ -2229,6 +2233,12 @@ pub struct MenuProps {
+     /// `collisionAvoidance.side`).
+     #[prop(default)]
+     pub collision_side: Prop<SideCollision>,
++    /// As a popup: what it does when it has no room lined up as `align`
++    /// says, `"shift"` (default: moves along the trigger's side) or
++    /// `"flip"` (lines up with the trigger's other edge when that one has
++    /// more room; Base UI's `collisionAvoidance.align`).
++    #[prop(default)]
++    pub collision_align: Prop<AlignCollision>,
+     /// As a popup: an element it is kept inside as well as the safe area
+     /// (TS: a `ViewRef`; Base UI's and Radix's `collisionBoundary`), as a
+     /// composer's menu stays inside the chat column.
+@@ -2313,8 +2323,10 @@ pub enum MenuEvent {
+     /// As a popup: the popup was placed: the side it went on (the other
+     /// side of `placement` when only that one had room), its frame in the
+     /// root view and the room on that side.
+-    #[args(placement, bounds, available)]
+-    Position(Placement, Bounds<Points>, Size<Points>),
++    /// `align` is how it is lined up with the trigger there: as asked, or
++    /// with its other edge (`collisionAlign`).
++    #[args(placement, bounds, available, align)]
++    Position(Placement, Bounds<Points>, Size<Points>, Align),
+ }
+ 
+ /// The events of a [`ContextMenu`]: a menu's ([`MenuEvent`]'s), and the
+@@ -2338,8 +2350,9 @@ pub enum ContextMenuEvents {
+     /// As a popup: the popup was placed: the side it went on (the other
+     /// side of `placement` when only that one had room), its frame in the
+     /// root view and the room on that side.
+-    #[args(placement, bounds, available)]
+-    Position(Placement, Bounds<Points>, Size<Points>),
++    /// `align` is the side of the pointer it went on (`collisionAlign`).
++    #[args(placement, bounds, available, align)]
++    Position(Placement, Bounds<Points>, Size<Points>, Align),
+     /// iOS only: the user chose the item of this `id` in the system's
+     /// menu (`items`); the menu has closed. Not sent on the other
+     /// platforms, whose drawn menu reports through its items' `onSelect`.
+@@ -2357,8 +2370,8 @@ impl From<MenuEvent> for ContextMenuEvents {
+             MenuEvent::Open => Self::Open,
+             MenuEvent::Close => Self::Close,
+             MenuEvent::Cancel => Self::Cancel,
+-            MenuEvent::Position(placement, bounds, available) => {
+-                Self::Position(placement, bounds, available)
++            MenuEvent::Position(placement, bounds, available, align) => {
++                Self::Position(placement, bounds, available, align)
+             }
+         }
+     }
+@@ -2415,7 +2428,9 @@ pub fn Menu(props: MenuProps, cx: Scope<MenuEvent>) -> impl IntoElement {
+         offset: props.offset,
+         margin: props.margin,
+         align_offset: props.align_offset,
++        anchor_inset: Prop::from(None::<Points>),
+         side_collision: props.collision_side,
++        align_collision: props.collision_align,
+         collision_boundary: props.collision_boundary,
+         collision_padding: props.collision_padding,
+         popup_class: props.popup_class,
+@@ -2559,6 +2574,16 @@ pub struct ContextMenuProps {
+     /// into the window, as Base UI's context menus) or `"none"`.
+     #[prop(default)]
+     pub collision_side: Prop<SideCollision>,
++    /// As a popup: what it does when there is no room on the pointer's end
++    /// side, `"shift"` (default: moves inside, over the pointer) or
++    /// `"flip"` (goes on its start side when it has more room there, as
++    /// Base UI's context menus).
++    #[prop(default)]
++    pub collision_align: Prop<AlignCollision>,
++    /// As a popup asked for without a pointer: opens at the point this far
++    /// in from the trigger's start edge, as browsers place one from the
++    /// keyboard, instead of lined up with the trigger's edges.
++    pub anchor_inset: Prop<Option<Points>>,
+     /// As a popup: the distance it keeps from the edges of the safe area.
+     #[prop(default)]
+     pub margin: Prop<Points>,
+@@ -2722,7 +2747,9 @@ pub fn ContextMenu(props: ContextMenuProps, cx: Scope<ContextMenuEvents>) -> imp
+         offset: props.offset,
+         margin: props.margin,
+         align_offset: props.align_offset,
++        anchor_inset: props.anchor_inset,
+         side_collision: props.collision_side,
++        align_collision: props.collision_align,
+         collision_boundary: Prop::from(None::<ElementTarget>),
+         collision_padding: Prop::from(None::<EdgeInsets>),
+         popup_class: props.popup_class,
+diff --git a/crates/nsh-base/tests/base/menu.rs b/crates/nsh-base/tests/base/menu.rs
+index fb44fc4..606f2f2 100644
+--- a/crates/nsh-base/tests/base/menu.rs
++++ b/crates/nsh-base/tests/base/menu.rs
+@@ -1579,7 +1579,7 @@ fn RowMenu(props: RowMenuProps) -> impl IntoElement {
+                 }
+             })
+             .on_position(move |e: &ContextMenuEvents| {
+-                if let ContextMenuEvents::Position(_, bounds, _) = e {
++                if let ContextMenuEvents::Position(_, bounds, ..) = e {
+                     at.set(format!("{} {}", bounds.origin.x.0, bounds.origin.y.0));
+                 }
+             })
+@@ -1718,7 +1718,7 @@ fn ShownMenu() -> impl IntoElement {
+                     }
+                 })
+                 .on_position(move |e: &ContextMenuEvents| {
+-                    if let ContextMenuEvents::Position(_, bounds, _) = e {
++                    if let ContextMenuEvents::Position(_, bounds, ..) = e {
+                         at.set(format!("{} {}", bounds.origin.x.0, bounds.origin.y.0));
+                     }
+                 })
+diff --git a/crates/nsh-base/tests/base/menu_presentation.rs b/crates/nsh-base/tests/base/menu_presentation.rs
+index 0f61119..343876a 100644
+--- a/crates/nsh-base/tests/base/menu_presentation.rs
++++ b/crates/nsh-base/tests/base/menu_presentation.rs
+@@ -67,7 +67,7 @@ fn Menus() -> impl IntoElement {
+         .child(
+             context_menu()
+                 .on_position(move |e: &ContextMenuEvents| {
+-                    if let ContextMenuEvents::Position(_, bounds, _) = e {
++                    if let ContextMenuEvents::Position(_, bounds, ..) = e {
+                         at.set(Some(bounds.origin));
+                     }
+                 })
+diff --git a/crates/nsh-base/tests/base/menu_room.rs b/crates/nsh-base/tests/base/menu_room.rs
+index ac1b576..897dd7a 100644
+--- a/crates/nsh-base/tests/base/menu_room.rs
++++ b/crates/nsh-base/tests/base/menu_room.rs
+@@ -33,7 +33,7 @@ fn long_menu_of(with_submenu: bool) -> impl IntoElement {
+     let held = signal(false);
+     let mut m = menu()
+         .on_position(move |e: &MenuEvent| {
+-            if let MenuEvent::Position(_, bounds, available) = e {
++            if let MenuEvent::Position(_, bounds, available, _) = e {
+                 held.set(bounds.size.height <= available.height + px(0.5));
+             }
+         })
+@@ -78,7 +78,7 @@ fn LowMenu() -> impl IntoElement {
+     let placed = signal(String::new());
+     let mut m = menu()
+         .on_position(move |e: &MenuEvent| {
+-            if let MenuEvent::Position(placement, bounds, _) = e {
++            if let MenuEvent::Position(placement, bounds, ..) = e {
+                 placed.set(format!("{placement:?} {}", bounds.size.height.0.round()));
+             }
+         })
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index d559cc8..e0563b7 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -8802,7 +8802,9 @@ impl<M: TextEngine> Core<M> {
+                     OverlayProp::Offset(v) => c.offset = v,
+                     OverlayProp::Margin(v) => c.margin = v,
+                     OverlayProp::AlignOffset(v) => c.align_offset = v,
++                    OverlayProp::AnchorInset(v) => c.anchor_inset = v,
+                     OverlayProp::CollisionSide(v) => c.side_collision = v,
++                    OverlayProp::CollisionAlign(v) => c.align_collision = v,
+                     OverlayProp::CollisionBoundary(v) => c.boundary = v,
+                     OverlayProp::CollisionPadding(v) => c.padding = v,
+                     OverlayProp::Hint(v) => c.hint = v,
+diff --git a/crates/nsh-core/src/core/overlay.rs b/crates/nsh-core/src/core/overlay.rs
+index ce8cee2..91b0113 100644
+--- a/crates/nsh-core/src/core/overlay.rs
++++ b/crates/nsh-core/src/core/overlay.rs
+@@ -2939,6 +2939,7 @@ impl<M: TextEngine> Core<M> {
+                 Placed {
+                     origin: point(Points(x), Points(y)),
+                     placement: config.placement,
++                    align: config.align,
+                     available: area.size,
+                 }
+             }
+@@ -3048,6 +3049,7 @@ impl<M: TextEngine> Core<M> {
+                 Placed {
+                     origin: reported.map_or(placed.origin, |p| p.origin),
+                     placement: reported.map_or(placed.placement, |p| p.placement),
++                    align: placed.align,
+                     available: room,
+                 }
+             }
+@@ -3072,6 +3074,7 @@ impl<M: TextEngine> Core<M> {
+                             "placement",
+                             PayloadValue::Str(placed.placement.name().into()),
+                         ),
++                        ("align", PayloadValue::Str(placed.align.name().into())),
+                         ("bounds", PayloadValue::Bounds(bounds)),
+                         ("available", PayloadValue::Size(placed.available)),
+                     ]),
+diff --git a/crates/nsh-core/src/element/events.rs b/crates/nsh-core/src/element/events.rs
+index 3fe47b3..9289f6c 100644
+--- a/crates/nsh-core/src/element/events.rs
++++ b/crates/nsh-core/src/element/events.rs
+@@ -414,6 +414,8 @@ pub struct NativeEvent {
+ pub struct OverlayPosition {
+     /// The side of the anchor it went on.
+     pub placement: crate::overlay::Placement,
++    /// How it is lined up with the anchor there.
++    pub align: crate::overlay::Align,
+     /// Its frame in the root view.
+     pub bounds: Bounds<Points>,
+     /// The room on that side, inside the safe area less the margin.
+@@ -543,7 +545,7 @@ pub(crate) fn unit(_: &EventPayload) -> Option<Cow<'_, ()>> {
+ }
+ 
+ pub(crate) fn overlay_position(p: &EventPayload) -> Option<Cow<'_, OverlayPosition>> {
+-    use crate::overlay::Placement;
++    use crate::overlay::{Align, Placement};
+     let placement = match string(p, "placement")? {
+         "top" => Placement::Top,
+         "left" => Placement::Left,
+@@ -552,6 +554,11 @@ pub(crate) fn overlay_position(p: &EventPayload) -> Option<Cow<'_, OverlayPositi
+     };
+     Some(Cow::Owned(OverlayPosition {
+         placement,
++        align: match string(p, "align") {
++            Some("start") => Align::Start,
++            Some("end") => Align::End,
++            _ => Align::Center,
++        },
+         bounds: bounds_field(p, "bounds"),
+         available: size_field(p, "available"),
+     }))
+diff --git a/crates/nsh-core/src/element/host.rs b/crates/nsh-core/src/element/host.rs
+index 69286cd..393287f 100644
+--- a/crates/nsh-core/src/element/host.rs
++++ b/crates/nsh-core/src/element/host.rs
+@@ -1460,6 +1460,13 @@ impl Overlay {
+         self.bind_prop(offset, |o| Prop::Overlay(OverlayProp::AlignOffset(o)))
+     }
+ 
++    /// The point of its anchor it is lined up with above and below it, as
++    /// far in from the anchor's start edge
++    /// ([`crate::overlay::OverlayConfig::anchor_inset`]).
++    pub fn anchor_inset(self, inset: impl IntoReactive<Option<Points>>) -> Self {
++        self.bind_prop(inset, |i| Prop::Overlay(OverlayProp::AnchorInset(i)))
++    }
++
+     /// What it does when the side it asks for has no room for it
+     /// ([`crate::overlay::OverlayConfig::side_collision`]).
+     pub fn side_collision(
+@@ -1469,6 +1476,15 @@ impl Overlay {
+         self.bind_prop(collision, |c| Prop::Overlay(OverlayProp::CollisionSide(c)))
+     }
+ 
++    /// What it does when it runs past its area along its side
++    /// ([`crate::overlay::OverlayConfig::align_collision`]).
++    pub fn align_collision(
++        self,
++        collision: impl IntoReactive<crate::overlay::AlignCollision>,
++    ) -> Self {
++        self.bind_prop(collision, |c| Prop::Overlay(OverlayProp::CollisionAlign(c)))
++    }
++
+     /// Keeps it inside the element `boundary` names as well as the safe
+     /// area ([`crate::overlay::OverlayConfig::boundary`]); none while that
+     /// element is not rendered.
+diff --git a/crates/nsh-core/src/js/host.rs b/crates/nsh-core/src/js/host.rs
+index b2c3463..9a47088 100644
+--- a/crates/nsh-core/src/js/host.rs
++++ b/crates/nsh-core/src/js/host.rs
+@@ -588,6 +588,8 @@ export interface KeyEvent {
+ export interface OverlayPosition {
+   /** The side of the anchor it went on: the one asked for, or the other one when only that one has room. */
+   placement: "top" | "bottom" | "left" | "right";
++  /** How it is lined up with the anchor there: as asked, or with its other edge (`collisionAlign`). */
++  align: "start" | "center" | "end";
+   /** Its frame in the root view (the surface, or the dialog it is in). */
+   bounds: Bounds;
+   /** The room on that side, inside the safe area less `margin`: what a menu may grow to. */
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index d700ac0..6fdf857 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -5,7 +5,7 @@ use crate::{
+     element::PropEnum,
+     geometry::{Bounds, DevicePixels, Percentage, Point, Points, Size},
+     js::host::HostProps,
+-    overlay::{Align, OverlayAnchor, OverlayBoundary, Placement, SideCollision, TooltipContent},
++    overlay::{Align, AlignCollision, OverlayAnchor, OverlayBoundary, Placement, SideCollision, TooltipContent},
+     props::{AccessibilityProp, EdgeInsets, LayoutAnimation, PanEdge, PointerEvents},
+     style::{Color, Style, StylePatch},
+ };
+@@ -2772,12 +2772,23 @@ pub enum OverlayProp {
+     /// `"end"` ([`crate::overlay::OverlayConfig::align_offset`]).
+     #[prop(js = "alignOffset", on = OVERLAY)]
+     AlignOffset(Points),
++    /// `anchorInset`: above and below its anchor, lines it up with the
++    /// point this far in from the anchor's start edge instead of with the
++    /// anchor's edges.
++    #[prop(js = "anchorInset", on = OVERLAY)]
++    AnchorInset(Option<Points>),
+     /// `collisionSide`: what it does when the side it asks for has no room
+     /// for it, `"flip"` (default: the other side), `"shift"` (stays and
+     /// moves back over the anchor into its area) or `"none"` (stays; Base
+     /// UI's `collisionAvoidance.side`).
+     #[prop(js = "collisionSide", on = OVERLAY)]
+     CollisionSide(SideCollision),
++    /// `collisionAlign`: what it does when it runs past its area along its
++    /// side, `"shift"` (default: moves inside) or `"flip"` (lines up with
++    /// the anchor's other edge when it has more room there; Base UI's
++    /// `collisionAvoidance.align`).
++    #[prop(js = "collisionAlign", on = OVERLAY)]
++    CollisionAlign(AlignCollision),
+     /// `collisionBoundary`: a view (a ref) or a box (`{ origin, size }` in
+     /// the root view) it is kept inside besides the safe area (default
+     /// none; Base UI's and Radix's `collisionBoundary`).
+diff --git a/crates/nsh-core/src/overlay.rs b/crates/nsh-core/src/overlay.rs
+index 7892091..9abfb8e 100644
+--- a/crates/nsh-core/src/overlay.rs
++++ b/crates/nsh-core/src/overlay.rs
+@@ -151,6 +151,17 @@ pub enum Align {
+     End,
+ }
+ 
++impl Align {
++    /// Its name in JS (`"start"`, ...).
++    pub fn name(self) -> &'static str {
++        match self {
++            Align::Start => "start",
++            Align::Center => "center",
++            Align::End => "end",
++        }
++    }
++}
++
+ /// What an anchored overlay does when the side of its anchor it asks for
+ /// has no room for it (`collisionSide`, Base UI's `collisionAvoidance`'s
+ /// `side`).
+@@ -169,6 +180,22 @@ pub enum SideCollision {
+     None,
+ }
+ 
++/// What an anchored overlay does when it runs past its area along the side
++/// it is on, lined up as [`Align`] says (`collisionAlign`, Base UI's
++/// `collisionAvoidance`'s `align`).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nsh_macros::PropEnum)]
++pub enum AlignCollision {
++    /// Moves along the side until it is inside (default).
++    #[default]
++    Shift,
++    /// Lines up with the anchor's other edge (`end` instead of `start`, and
++    /// back) when it runs less past the area there, and moves only what is
++    /// left. As floating-ui's `flip` does, a point before it would touch
++    /// the area's edge, never for `center`, and not while the overlay must
++    /// stay where its side puts it ([`SideCollision::None`]).
++    Flip,
++}
++
+ /// What an anchored overlay is kept inside besides the root view's safe
+ /// area (`collisionBoundary`, floating-ui's `boundary`): the part of that
+ /// area the boundary covers, as a composer's menu stays inside the chat
+@@ -209,8 +236,15 @@ pub struct OverlayConfig {
+     /// the anchor's end. Above and below the anchor the direction mirrors
+     /// in right-to-left layouts, as `start` and `end` do.
+     pub align_offset: Points,
++    /// Above and below its anchor, it is lined up with the point this far
++    /// in from the anchor's start edge instead of with the anchor's edges:
++    /// a context menu asked for from the keyboard, which browsers open at a
++    /// point inside the element with the focus. `None`: with the edges.
++    pub anchor_inset: Option<Points>,
+     /// What it does when the side it asks for has no room for it.
+     pub side_collision: SideCollision,
++    /// What it does when it runs past its area along its side.
++    pub align_collision: AlignCollision,
+     /// What it is kept inside besides the root view's safe area.
+     pub boundary: OverlayBoundary,
+     /// The distance it keeps from each edge of the area it is kept in
+@@ -275,6 +309,9 @@ pub struct Placed {
+     /// The side it went on: the one asked for, or the other one when only
+     /// that one has room.
+     pub placement: Placement,
++    /// How it is lined up there: as asked, or with the anchor's other edge
++    /// ([`AlignCollision::Flip`]).
++    pub align: Align,
+     /// The room on that side, inside the area it is kept in: what a menu
+     /// may grow to.
+     pub available: Size<Points>,
+@@ -284,8 +321,9 @@ pub struct Placed {
+ /// view's coordinates) as `config` says, kept inside `area` (the root
+ /// view's safe area less the margin) as far as it fits: on the side asked
+ /// for when it has room there, else on the other side when that one has,
+-/// else on the side with more room; then moved along the side to stay in
+-/// `area`. `rtl`: `start` and `end` mirror above and below the anchor.
++/// else on the side with more room; then lined up with the anchor's other
++/// edge when `config` asks for that and it runs less past `area` there
++/// ([`AlignCollision::Flip`]), and moved along the side to stay in `area`. `rtl`: `start` and `end` mirror above and below the anchor.
+ pub fn place(
+     anchor: Bounds<Points>,
+     extent: Size<Points>,
+@@ -294,8 +332,14 @@ pub fn place(
+     rtl: bool,
+ ) -> Placed {
+     let (w, h) = (extent.width.0, extent.height.0);
+-    let (left, top) = (anchor.origin.x.0, anchor.origin.y.0);
+-    let (right, bottom) = (anchor.right().0, anchor.bottom().0);
++    let (mut left, top) = (anchor.origin.x.0, anchor.origin.y.0);
++    let (mut right, bottom) = (anchor.right().0, anchor.bottom().0);
++    if let Some(inset) = config.anchor_inset
++        && !config.placement.is_horizontal()
++    {
++        left = if rtl { right - inset.0 } else { left + inset.0 };
++        right = left;
++    }
+     let (area_left, area_top) = (area.origin.x.0, area.origin.y.0);
+     let (area_right, area_bottom) = (area.right().0, area.bottom().0);
+     let gap = config.offset.0;
+@@ -319,22 +363,54 @@ pub fn place(
+     } else {
+         (Align::End, Align::Start)
+     };
+-    let cross = |lo: f32, hi: f32, len: f32| match config.align {
++    let cross = |align: Align, lo: f32, hi: f32, len: f32| match align {
+         a if a == start => lo,
+         a if a == end => hi - len,
+         _ => (lo + hi - len) / 2.0,
+     };
+     // floating-ui's `offset`: the `alignmentAxis` value, negated for
+     // `end`, then mirrored above and below the anchor in RTL.
+-    let along = match config.align {
+-        Align::End => -config.align_offset.0,
+-        _ => config.align_offset.0,
+-    } * if rtl && !side.is_horizontal() { -1.0 } else { 1.0 };
++    let along = |align: Align| {
++        let offset = match align {
++            Align::End => -config.align_offset.0,
++            _ => config.align_offset.0,
++        };
++        if rtl && !side.is_horizontal() { -offset } else { offset }
++    };
++    // Where it starts along its side, lined up as `align` says.
++    let aligned = |align: Align| match side.is_horizontal() {
++        true => cross(align, top, bottom, h) + along(align),
++        false => cross(align, left, right, w) + along(align),
++    };
++    // How far it runs past the area there, on the worse end (negative: the
++    // room left).
++    let past = |align: Align| {
++        let start = aligned(align);
++        match side.is_horizontal() {
++            true => (area_top - start).max(start + h - area_bottom),
++            false => (area_left - start).max(start + w - area_right),
++        }
++    };
++    let flips = config.align_collision == AlignCollision::Flip
++        && config.side_collision != SideCollision::None;
++    let align = match config.align {
++        Align::Center => Align::Center,
++        asked => {
++            let other = if asked == Align::Start { Align::End } else { Align::Start };
++            // Base UI's `flip` keeps a point more than the collision
++            // padding, which `area` is already less.
++            if flips && past(asked) > -1.0 && past(other) < past(asked) {
++                other
++            } else {
++                asked
++            }
++        }
++    };
+     let (x, y) = match side {
+-        Placement::Top => (cross(left, right, w) + along, top - gap - h),
+-        Placement::Bottom => (cross(left, right, w) + along, bottom + gap),
+-        Placement::Left => (left - gap - w, cross(top, bottom, h) + along),
+-        Placement::Right => (right + gap, cross(top, bottom, h) + along),
++        Placement::Top => (aligned(align), top - gap - h),
++        Placement::Bottom => (aligned(align), bottom + gap),
++        Placement::Left => (left - gap - w, aligned(align)),
++        Placement::Right => (right + gap, aligned(align)),
+     };
+     // Inside the area as far as it fits; from its start when it is larger.
+     // Across its side only when it may shift there.
+@@ -365,6 +441,7 @@ pub fn place(
+     Placed {
+         origin,
+         placement: side,
++        align,
+         available,
+     }
+ }
+@@ -611,6 +688,53 @@ mod tests {
+         assert_eq!(edge.origin.x, px(1000.0 - 424.0));
+     }
+ 
++    #[test]
++    fn a_menu_with_no_room_at_its_edge_lines_up_with_the_other_one() {
++        // Settings' machine menu, 320 wide, aligned with the end of a
++        // trigger near the window's left edge: Base UI lines it up with
++        // the trigger's start instead of moving it off both edges.
++        let area = rect(69.0, 5.0, 1142.0, 1490.0);
++        let trigger = rect(160.0, 974.0, 133.0, 24.0);
++        let flipping = |align| OverlayConfig {
++            align_collision: AlignCollision::Flip,
++            ..config(Placement::Bottom, align)
++        };
++        let x = |anchor, width: f32, config: &OverlayConfig, rtl| {
++            place(anchor, size(px(width), px(84.0)), area, config, rtl).origin.x
++        };
++        assert_eq!(x(trigger, 320.0, &flipping(Align::End), false), px(160.0));
++        // Without it, it moves along to the area's edge.
++        assert_eq!(x(trigger, 320.0, &config(Placement::Bottom, Align::End), false), px(69.0));
++        // One that fits stays, up to a point from the area's edge.
++        assert_eq!(x(trigger, 176.0, &flipping(Align::End), false), px(117.0));
++        assert_eq!(x(trigger, 223.0, &flipping(Align::End), false), px(70.0));
++        assert_eq!(x(trigger, 223.5, &flipping(Align::End), false), px(160.0));
++        // `start` near the right edge goes to the trigger's end, and in a
++        // right-to-left layout `end` is the trigger's left edge.
++        let late = rect(1000.0, 974.0, 133.0, 24.0);
++        assert_eq!(x(late, 320.0, &flipping(Align::Start), false), px(813.0));
++        assert_eq!(x(late, 320.0, &flipping(Align::End), true), px(813.0));
++        // Too wide for both: the edge it runs less past, then moved inside.
++        assert_eq!(x(trigger, 1100.0, &flipping(Align::End), false), px(111.0));
++        // Not centered, and not when it must stay on its side.
++        assert_eq!(x(trigger, 320.0, &flipping(Align::Center), false), px(69.0));
++        let stays = OverlayConfig {
++            side_collision: SideCollision::None,
++            ..flipping(Align::End)
++        };
++        assert_eq!(x(trigger, 320.0, &stays, false), px(69.0));
++        // Beside the anchor it is the vertical edges.
++        let low = rect(200.0, 1440.0, 100.0, 28.0);
++        let beside = OverlayConfig {
++            placement: Placement::Right,
++            ..flipping(Align::Start)
++        };
++        assert_eq!(
++            place(low, size(px(100.0), px(200.0)), area, &beside, false).origin.y,
++            px(1268.0)
++        );
++    }
++
+     #[test]
+     fn a_shifting_overlay_stays_on_its_side_and_moves_into_its_area() {
+         // A context menu 420 high opened at a pointer 488 down an 813 high
+@@ -647,6 +771,66 @@ mod tests {
+         assert_eq!(stays.available.height, px(808.0 - 483.0));
+     }
+ 
++    #[test]
++    fn a_shifting_overlay_may_line_up_with_the_other_side_of_the_pointer() {
++        // A context menu 221 wide in a window 1454 wide, as Base UI places
++        // one: 2 past the pointer, or ending 2 before it when it has no
++        // room there, and moved up beside it either way.
++        let area = rect(5.0, 5.0, 1444.0, 803.0);
++        let menu = size(px(221.0), px(420.0));
++        let config = OverlayConfig {
++            placement: Placement::Bottom,
++            align: Align::Start,
++            offset: px(-5.0),
++            align_offset: px(2.0),
++            side_collision: SideCollision::Shift,
++            align_collision: AlignCollision::Flip,
++            ..OverlayConfig::default()
++        };
++        let at = |x: f32, y: f32| rect(x, y, 0.0, 0.0);
++        let edge = place(at(1432.0, 300.0), menu, area, &config, false);
++        assert_eq!(edge.origin, point(px(1209.0), px(295.0)));
++        assert_eq!((edge.placement, edge.align), (Placement::Bottom, Align::End));
++        let low = place(at(1432.0, 700.0), menu, area, &config, false);
++        assert_eq!(low.origin, point(px(1209.0), px(388.0)));
++        assert_eq!(low.placement, Placement::Bottom);
++        assert_eq!(low.available.height, px(803.0));
++        // With room it stays, and without the flip it only moves inside.
++        let room = place(at(700.0, 300.0), menu, area, &config, false);
++        assert_eq!((room.origin.x, room.align), (px(702.0), Align::Start));
++        let moves = OverlayConfig { align_collision: AlignCollision::Shift, ..config };
++        assert_eq!(place(at(1432.0, 300.0), menu, area, &moves, false).origin.x, px(1228.0));
++        // Right to left it mirrors.
++        let left = place(at(22.0, 300.0), menu, area, &config, true);
++        assert_eq!((left.origin.x, left.align), (px(24.0), Align::End));
++    }
++
++    #[test]
++    fn an_anchor_inset_lines_it_up_with_a_point_of_its_anchor() {
++        // Asked for from the keyboard at a button 28 wide: 8 in from its
++        // start, whichever side of that point the menu goes on.
++        let area = rect(5.0, 5.0, 1444.0, 803.0);
++        let menu = size(px(221.0), px(200.0));
++        let config = OverlayConfig {
++            placement: Placement::Bottom,
++            align: Align::Start,
++            offset: px(-5.0),
++            align_offset: px(2.0),
++            anchor_inset: Some(px(8.0)),
++            side_collision: SideCollision::Shift,
++            align_collision: AlignCollision::Flip,
++            ..OverlayConfig::default()
++        };
++        let x = |left: f32, width: f32, rtl| {
++            place(rect(left, 100.0, width, 28.0), menu, area, &config, rtl).origin
++        };
++        assert_eq!(x(1418.0, 28.0, false), point(px(1203.0), px(123.0)));
++        assert_eq!(x(1418.0, 0.0, false), point(px(1203.0), px(123.0)));
++        assert_eq!(x(700.0, 28.0, false), point(px(710.0), px(123.0)));
++        assert_eq!(x(700.0, 28.0, true), point(px(497.0), px(123.0)));
++        assert_eq!(x(8.0, 28.0, true), point(px(30.0), px(123.0)));
++    }
++
+     #[test]
+     fn clip_keeps_the_part_of_the_area_inside_the_boundary() {
+         let area = rect(0.0, 0.0, 1000.0, 800.0);

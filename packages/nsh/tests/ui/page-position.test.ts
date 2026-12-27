@@ -86,6 +86,14 @@ test("a context menu shifts over the pointer instead of flipping", () => {
   expect([stays.top, stays.available.height]).toEqual([483, 325]);
 });
 
+test("a context menu asked for from the keyboard opens at a point inside its trigger", () => {
+  const area = rect(5, 5, 1444, 803);
+  const options: Placing = { align: "start", offset: -5, alignOffset: 2, anchorInset: 8, collisionSide: "shift", collisionAlign: "flip" };
+  const left = (from: number, width: number, rtl = false) => place(rect(from, 100, width, 28), size(221, 200), area, options, rtl).left;
+  expect([left(1418, 28), left(1418, 0), left(700, 28)]).toEqual([1203, 1203, 710]);
+  expect([left(700, 28, true), left(8, 28, true)]).toEqual([497, 30]);
+});
+
 test("the area is the part of the window inside the boundary, less the padding", () => {
   expect(overlap(rect(0, 0, 1000, 800), rect(200, 48, 900, 900))).toEqual(rect(200, 48, 800, 752));
   expect(overlap(rect(0, 0, 1000, 800), rect(1200, 900, 10, 10))).toMatchObject(size(0, 0));

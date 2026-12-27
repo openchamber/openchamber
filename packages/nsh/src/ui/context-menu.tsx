@@ -1,8 +1,10 @@
 import { cleanup, inputModality, keymap, platform, signal, View } from "nsh";
 import type { JSX, ViewProps, ViewRef } from "nsh";
 import { ContextMenu as BaseContextMenu } from "nsh/base";
+import type { Align, Placement } from "nsh/base";
 
 import {
+  DROPDOWN_MENU_ORIGIN,
   DROPDOWN_MENU_POPUP_CLASS,
   DROPDOWN_MENU_POPUP_ENDING_CLASS,
   DROPDOWN_MENU_POPUP_STARTING_CLASS,
@@ -85,6 +87,7 @@ export function ContextMenu(props: ContextMenuProps) {
   let opensAtMiddle = false;
   const noteKey: MenuKeyEvents["onKeyDown"] = ({ key }) => { opensAtMiddle = platform.os === "web" && key === "ContextMenu"; };
   const besidePointer = signal(true);
+  const landed = signal<Align>("start");
   let unbind: (() => void) | undefined;
   let focusWithin = false;
   const focusStaysInside = () => props.triggerFocusable !== true;
@@ -115,9 +118,12 @@ export function ContextMenu(props: ContextMenuProps) {
       disabled={props.disabled}
       presentation="popover"
       offset={-5}
-      alignOffset={(props.alignOffset ?? 2) + (besidePointer() ? 0 : KEYBOARD_INSET)}
+      alignOffset={props.alignOffset ?? 2}
+      anchorInset={besidePointer() ? null : KEYBOARD_INSET}
       margin={5}
       collisionSide="shift"
+      collisionAlign="flip"
+      onPosition={(event: { placement: Placement; align?: Align }) => landed.set(event.align ?? "start")}
       onOpenChange={({ open: next, reason }) => {
         if (next) {
           byPointer = inputModality() !== "keyboard";
@@ -130,7 +136,7 @@ export function ContextMenu(props: ContextMenuProps) {
       onClose={() => {
         byPointer = false;
       }}
-      popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}
+      popupClass={`${DROPDOWN_MENU_POPUP_CLASS} ${DROPDOWN_MENU_ORIGIN.bottom[landed()]} ${props.popupClass ?? ""}`}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={props.renderTrigger ? props.renderTrigger({ onFocusIn: bindMenuKey, onFocusOut: releaseMenuKey, onKeyDown: noteKey }) : (

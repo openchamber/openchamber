@@ -22,6 +22,7 @@ export type LayerOptions = {
   align?: Value;
   offset?: Value;
   alignOffset?: Value;
+  anchorInset?: Value;
   margin?: Value;
   collisionPadding?: Value;
   collisionBoundary?: Value;
@@ -59,6 +60,7 @@ function placingOf(options: LayerOptions): Placing {
     align: known(options.align, LINES),
     offset: numberOr(options.offset, 0),
     alignOffset: numberOr(options.alignOffset, 0),
+    anchorInset: isNumber(options.anchorInset) ? options.anchorInset : undefined,
     collisionSide: known(options.collisionSide, ROOMS),
     collisionAlign: options.collisionAlign,
   };
