@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
-#   worker.sh verify <commit> <parent> [<gate base> [check]]   gate, package and smoke one commit; leaves builds/<commit>
+#   worker.sh verify <commit> <parent> [<gate base> [check|small]]   gate, package and smoke one commit; leaves builds/<commit>
 #   worker.sh warm <commit> <parent> [early]   compile the Rust of one commit beside the rounds, for the round that lands it
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
@@ -482,7 +482,7 @@ how_to_check() {
 }
 
 verify() {
-  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh rust rehearsal=''
+  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh rust rehearsal='' mode=${3:-} seen=PASS
   [[ $parent =~ ^[0-9a-f]{40}$ && $gate =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   logs=$L/logs/$commit
   stage=$L/builds/.stage
@@ -519,7 +519,9 @@ verify() {
   [[ ${3:-} == check ]] || compile_ahead "$parent"
   trap 'forget_ahead $?; clean_up' EXIT
   trap 'exit 130' INT TERM HUP
-  start_stand || exit 75
+  # A small change (`small` in land.py) was opened in Chrome by its own pair, next to React, and its tests ran on the author's tree.
+  # It reaches neither the start of the app nor the Rust, so the round only lints, checks imports and types and packages.
+  [[ $mode == small ]] || start_stand || exit 75
   step install bun install --frozen-lockfile --ignore-scripts || exit 1
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
   [[ ${3:-} == check ]] || rehearse "$parent"
@@ -531,7 +533,12 @@ verify() {
   (
     cd packages/nsh
     # Without its type check: the next step makes the same one.
-    step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
+    if [[ $mode == small ]]; then
+      # What `nsh check` does before the Rust: the types that the next step reads, and whether shared modules are proven.
+      step imports bash -c 'bun tools/i18n/codegen.mjs --if-stale && bun tools/shared-ts/check-imports.ts && { ../../node_modules/.bin/tsc -b ../ui/tsconfig.build.json; ../../node_modules/.bin/tsc -p tools/web-api/tsconfig.json; true; }' || exit 1
+    else
+      step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
+    fi
     : > "$logs/native"
     step types ../../node_modules/.bin/tsc --noEmit -p tsconfig.json &
     types=$!
@@ -542,7 +549,7 @@ verify() {
   (
     # The tests run on what the native check has compiled.
     until [[ -e $logs/native ]]; do kill -0 -- "-$lane" 2>/dev/null || exit 1; sleep 0.2; done
-    step touched-tests touched_tests
+    [[ $mode == small ]] || step touched-tests touched_tests
   ) &
   tests=$!
   set +m
@@ -568,6 +575,7 @@ verify() {
   # A page that is broken fails twice on a stand that answers. A stand that hangs says nothing about the change.
   for _ in 1 2 3 4; do
     rc=0
+    if [[ $mode == small ]]; then seen=PAIR; break; fi
     step smoke smoke "$site" || rc=$?
     ((rc)) || break
     stop_stand
@@ -588,8 +596,8 @@ verify() {
   fi
   # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
   git checkout -q -- .
-  printf '{"commit":"%s","parent":"%s","tree":"%s","manifest":"%s","smoke":"PASS","at":"%s"}\n' "$commit" "$parent" "$tree" \
-    "$(sha256sum "$stage/web-files.sha256" | cut -d' ' -f1)" "$(date -u +%FT%TZ)" > "$stage/receipt.json"
+  printf '{"commit":"%s","parent":"%s","tree":"%s","manifest":"%s","smoke":"%s","at":"%s"}\n' "$commit" "$parent" "$tree" \
+    "$(sha256sum "$stage/web-files.sha256" | cut -d' ' -f1)" "$seen" "$(date -u +%FT%TZ)" > "$stage/receipt.json"
   rm -rf "$build"
   mv -T "$stage" "$build"
   find "$L/builds" -mindepth 1 -maxdepth 1 -name '[0-9a-f]*' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | xargs -r rm -rf --
@@ -842,7 +850,7 @@ publish() {
   read -r tree manifest < <(python3 - "$build/receipt.json" "$commit" <<'PY'
 import json, sys
 receipt = json.load(open(sys.argv[1]))
-if receipt["commit"] != sys.argv[2] or receipt["smoke"] != "PASS":
+if receipt["commit"] != sys.argv[2] or receipt["smoke"] not in ("PASS", "PAIR"):
     sys.exit("The receipt does not confirm this commit")
 print(receipt["tree"], receipt["manifest"])
 PY

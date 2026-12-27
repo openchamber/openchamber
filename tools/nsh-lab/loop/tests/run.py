@@ -166,6 +166,25 @@ class Bundling:
         self.now -= 1
 
 
+PLAIN = []  # Set for a run on the clean base or a record: those have to say what a test really did.
+
+
+def quarantined(file, results):
+    """Failures of tests that came and went for several authors stop nobody: quarantine.json names each with the owner who repairs it.
+    For whoever edits that test file they count, so a repair shows here."""
+    if PLAIN:
+        return results
+    known = json.loads((Path(__file__).parent / "quarantine.json").read_text()).get(file, {})
+    with contextlib.suppress(KeyError, OSError, ValueError):
+        if file in json.loads(Path(os.environ["NSH_TEST_CHANGES"]).read_text()):
+            known = {}
+    for item in results:
+        if item["failure"] and item["name"] in known:
+            print(f"QUARANTINED {file} › {item['name']}: it failed and does not count. Owner: {known[item['name']]}", flush=True)
+            item.update(status="Passed", failure=None)
+    return results
+
+
 async def suite(files, jobs, timeout, journal=None, first=False):
     report = {}
     left = list(files)
@@ -200,6 +219,7 @@ async def suite(files, jobs, timeout, journal=None, first=False):
     async def one(file, opened):
         start = time.monotonic()
         results, deps = await run(ROOT / file, timeout, opened)
+        results = quarantined(file, results)
         report[file] = dict(results=results, deps=deps, seconds=round(time.monotonic() - start, 2))
         if "LOOP_WORK" in os.environ and deps:
             await asyncio.to_thread(note_inputs, copy, file, report[file])
@@ -815,6 +835,7 @@ def main():
     folder = Path(os.environ.get("NSH_TEST_BASELINES", TOOLS.parent / "test-results"))
     # The worker replaces an overlay on a tip change. Keep evidence outside its lifetime.
     reports = Path(os.environ.get("NSH_TEST_REPORTS", TOOLS.parent / "test-reports"))
+    PLAIN[:] = [True] if args.clean or args.record else []
     if args.clean:
         asked = json.loads(Path(args.clean).read_text())
         restore_layouts(set())

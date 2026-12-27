@@ -58,6 +58,15 @@ class BaselineTests(unittest.TestCase):
             # Seven files import the button and six the card.
             self.assertLessEqual(set(rows), own(source("button")))
             self.assertLessEqual(set(rows), own(source("card")))
+            # A small edit of shared code runs the few closest. One of a state file, or of many files, runs more.
+            rows.update({test(f"wide{number}"): dict(results=[dict(name="case")], deps=[*rows[test("card")]["deps"], "packages/nsh/src/state/theme.tsx"]) for number in range(60)})
+            files.update(rows)
+            self.assertEqual(len(own(source("button"), "packages/nsh/units/none/react.layout.json")), 8)
+            self.assertIn(test("button"), own(source("button")))
+            self.assertEqual(len(own(source("button"), "packages/nsh/src/state/theme.tsx")), 40)
+            for number in range(60):
+                del rows[test(f"wide{number}")]
+                files.discard(test(f"wide{number}"))
             # A test that one helper reaches brings no others along.
             rows[test("page4")]["deps"].append("packages/nsh/tests/helpers/one.ts")
             self.assertEqual(own(source("page1"), "packages/nsh/tests/helpers/one.ts"), {test("page1"), test("page4")})

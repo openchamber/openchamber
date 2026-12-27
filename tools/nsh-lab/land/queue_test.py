@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 WORKER = r'''set -eu
 # Before the call is written down: a test that waits for the call then sets the delay of the next one.
 warm=$(cat "$NSH_LAND_ROOT/warm-delay" 2>/dev/null || echo 1) delay=$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)
-echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
+echo "$1 ${2:-}${5:+ $5}" >> "$NSH_LAND_ROOT/calls"
 [ -z "${4:-}" ] || echo "$4" > "$NSH_LAND_ROOT/gate"
 [ "$1" != status ] || { echo '{}'; echo '{"freeGiB": 90}'; }
 if [ "$1" = warm ]; then
@@ -78,7 +78,8 @@ if sys.argv[1] in ("test", "pair"):
     tree = git("write-tree")
     git("reset", "-q")
     pictures = home / "pictures-of-a-pair"
-    options = sys.argv[3:]
+    options, differs = sys.argv[3:], "differs" in words or "alike" in words
+    sides = ["react", "nsh"] + (["tip"] if "react,nsh,tip" in words else [])
     if "--sides" in options:  # The real receipt leaves them out too.
         at = options.index("--sides")
         options[at:at + 2] = []
@@ -86,9 +87,9 @@ if sys.argv[1] in ("test", "pair"):
     (pictures / "scenario").mkdir(parents=True)
     for path in Path(sys.argv[2]).parent.glob("*.mjs"):
         shutil.copy(path, pictures / "scenario")
-    (home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(tree=tree, tip="0" * 40, base=git("rev-parse", "HEAD"), copy=Path.cwd().name, scenarios=["a"], sides=["react", "nsh"],
-        arguments=[Path(sys.argv[2]).name, *options], pictures=str(pictures), differs="differs" in words, rule="same " + Path.cwd().name)))
-    sys.exit(1 if "differs" in words else 0)
+    (home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(tree=tree, tip="0" * 40, base=git("rev-parse", "HEAD"), copy=Path.cwd().name, scenarios=["a"], sides=sides, differences=[["a", "gap", ["1", "2", "2" if "alike" in words else "1"][:len(sides)]]] if differs else [],
+        arguments=[Path(sys.argv[2]).name, *options], pictures=str(pictures), differs=differs, rule="same " + Path.cwd().name)))
+    sys.exit(1 if differs else 0)
 if sys.argv[1] == "_ready":
     if os.path.exists(os.environ["NSH_LAND_HOME"] + "/rested"):
         open("packages/nsh/src/a.ts", "a").write("moved\\n")
@@ -801,9 +802,12 @@ class Queue(unittest.TestCase):
         self.pairs()
         self.assertEqual(self.edited_after_its_pair("a", {}).returncode, 0)
         copy = self.home / "copies/a"
+        def submit():
+            return subprocess.run([str(self.home / "land"), "submit", "-m", "fix: a"], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         (copy / "packages/nsh/A.md").write_text("docs\n")
-        done = subprocess.run([str(self.home / "land"), "submit", "-m", "docs: a"], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        self.assertIn("It has no completed", done.stdout)
+        self.assertEqual(submit().returncode, 0, "no scenario opens a document")
+        (copy / "packages/nsh/src/later.ts").write_text("later\n")
+        self.assertIn("It has no completed", submit().stdout)
 
     def test_only_comments_and_blank_lines_leave_the_code(self):
         spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
@@ -1107,7 +1111,7 @@ if "sh" in sys.argv:
             subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
         if text:
             (copy / "packages/nsh/src/a.ts").write_text(text + "\n")
-        for scenario in ("a", "b", "lost", "differs", "slow"):
+        for scenario in ("a", "b", "lost", "differs", "alike", "slow"):
             (self.top / f"{scenario}.mjs").touch()
         options = [str(self.top / option) if option.endswith(".mjs") else option for option in options]
         steps.unlink(missing_ok=True)
@@ -1297,7 +1301,7 @@ if "sh" in sys.argv:
         self.pairs()
         both = ["--no-submit", "--pair", "a.mjs", "--test"]
         self.finish_with("whole", "new", *both, "a.test.ts")
-        self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts", "flaky.test.ts")[0], 1)
+        self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts", "red.test.ts")[0], 1)
         self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts")[2], ["gate", "test a.test.ts"])
         for _ in range(2):
             self.assertIn("test shelled.test.ts", self.finish_with("whole", None, *both, "shelled.test.ts")[2])
@@ -1406,7 +1410,7 @@ if "sh" in sys.argv:
         steps = ["--no-submit", "--pair", "a.mjs", "--test", "a.test.ts"]
         self.finish_with("whole", "new", *steps)
         self.move("whole", {"packages/nsh/src/b.ts": "0\n"})
-        self.finish_with("whole", None, *steps, "flaky.test.ts")
+        self.finish_with("whole", None, *steps, "red.test.ts")
         for number in range(1, 11):
             self.move("whole", {"packages/nsh/src/b.ts": f"{number}\n"})
             said = subprocess.run([str(self.home / "land"), "kept"], cwd=self.home / "copies/whole", env=self.env, text=True, stdout=subprocess.PIPE).stdout
@@ -1475,9 +1479,9 @@ if "sh" in sys.argv:
         # A failure on the new base is newer than the pass on the old one.
         self.move("whole", {"packages/nsh/src/b.ts": "farther\n"})
         for text in ("one more\n", "and another\n"):
-            self.finish_with("whole", None, *steps[:1], "--test", "a.test.ts", "flaky.test.ts")
+            self.finish_with("whole", None, *steps[:1], "--test", "a.test.ts", "red.test.ts")
             self.assertIn("test a.test.ts", self.finish_with("whole", None, *steps)[2])
-            self.finish_with("whole", None, *steps[:1], "--test", "a.test.ts", "flaky.test.ts")
+            self.finish_with("whole", None, *steps[:1], "--test", "a.test.ts", "red.test.ts")
             self.move("whole", {"packages/nsh/src/b.ts": text})
         self.assertIn("test a.test.ts", self.finish_with("whole", None, *steps)[2])
 
@@ -1583,12 +1587,11 @@ if "sh" in sys.argv:
         self.pairs()
         for word, text, options, expected in (
                 ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test red.test.ts"]),
-                ("comes and goes", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test flaky.test.ts"]),
-                ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test killed.test.ts"]),
+                ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", *["test killed.test.ts"] * 3]),
                 ("Stopped at: comments", "COMMENT", ["--test", "red.test.ts", "--pair", "a.mjs"], None),  # It breaks the others off wherever they are.
                 ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["gate", "pair a.mjs", "test"]),
                 ("did not come to its end", "new", ["--pair", "lost.mjs"], ["gate", "pair lost.mjs", "test"]),
-                ("reported differences", "new", ["--pair", "differs.mjs"], ["gate", "pair differs.mjs"]),
+                ("reported differences", "new", ["--pair", "differs.mjs"], ["gate", "pair differs.mjs", "pair differs.mjs --sides react,nsh,tip"]),
                 ("Your last pair reported differences", None, [], []),
                 ("There is no scenario", "new", ["--pair", "none.mjs"], []),
                 ("belongs to a pair", "new", ["--only", "recall"], []),
@@ -1604,6 +1607,36 @@ if "sh" in sys.argv:
                     self.assertIn(steps, (expected, [step for step in expected if not step.startswith("pair")]), said)
                 self.assertIn(word, said)
         self.assertEqual(len(self.landed()), 1)
+
+    def test_neither_chance_nor_what_the_branch_shows_too_stops_a_landing(self):
+        self.pairs()
+        code, said, steps = self.finish_with("whole", "new", "--test", "flaky.test.ts", "--pair", "alike.mjs")
+        self.assertEqual((code, steps), (0, ["gate", "gate", "pair alike.mjs", "pair alike.mjs --sides react,nsh,tip", "test flaky.test.ts"]), said)
+        self.assertIn("none is yours", said)
+        receipt = [row for path in (self.home / "pairs").glob("*.json") if (row := json.loads(path.read_text())).get("differences")]
+        self.assertEqual([(row["sides"], row["differences"]) for row in receipt], [(["react", "nsh"], [["a", "gap", ["1", "2"]]])])
+
+    def test_only_a_small_change_takes_the_short_round(self):
+        self.pairs()
+        for number, (path, short) in enumerate((("src/ui/row.tsx", True), ("src/app/sidebar/row.tsx", True), ("src/app/boot.ts", False), ("src/ui/auth-form.tsx", False), ("src/state/rows.ts", False), ("ext/a/src/lib.rs", False))):
+            name = f"size-{number}"
+            subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            file = self.home / "copies" / name / "packages/nsh" / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"{number}\n")
+            code, said, _ = self.finish_with(name, None, "--pair", "a.mjs")
+            self.assertEqual(code, 0, said)
+            last = [line for line in (self.worker / "calls").read_text().splitlines() if line.startswith("verify")][-1]
+            self.assertEqual(last.endswith(" small"), short, (path, last))
+
+    def test_a_movement_is_the_branch_own_only_when_it_moves_alike(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        for nsh, tip, mine in ((("DIFF", ["nsh 3"]), ("DIFF", ["tip 3"]), False), (("DIFF", ["nsh 4"]), ("DIFF", ["tip 3"]), True), (("DIFF", ["nsh 3"]), ("not measured", ["x"]), True),
+                               (("DIFF", ["nsh 3"]), ("same", []), True), (("not measured", ["x"]), ("not measured", ["y"]), False), (("not measured", ["x"]), ("same", []), True), (("same", []), ("DIFF", ["tip 3"]), False)):
+            rows = [["a", "open", "react", side, *how, ""] for side, how in (("nsh", nsh), ("tip", tip))]
+            self.assertEqual(bool(land.new_differences({"sides": ["react", "nsh", "tip"], "motion": rows})), mine, (nsh, tip))
 
     def test_finish_names_what_every_step_found_and_breaks_off_the_pair(self):
         self.pairs()

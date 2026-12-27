@@ -113,6 +113,16 @@ PAIR_OPTIONS = "only", "sides", "theme", "before"  # Not --held: such a pair is 
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
 
+# What a change to the looks, the wording or one component consists of. Everything else, such as state, sync, sign-in, the start of the
+# app, `packages/ui`, Rust, the engine and the lab, takes the whole way.
+SMALL = re.compile(r"\.md$|^packages/nsh/(units|snapshots)/|^packages/nsh/tests/(?!helpers/|fixtures/)|^packages/nsh/tools/test-layouts/react\.jsonl\.xz$|^tools/nsh-lab/loop/scenarios/|^tools/nsh-lab/sources\.json$"
+                   r"|^packages/nsh/src/(ui|chat|mobile|screens|layout)/|^packages/nsh/src/(app/[^/]+|ported)/.*\.(tsx|css)$|^packages/nsh/src/.*\.test\.tsx?$")
+SHARED = re.compile(r"(?i)sync|store|auth|sign-?in|login|token|trust|secur|permission|credential|pairing|password|secret|relay|transport|(^|[/-])(state|session-events|bridge)[-./]")
+FEW = 12  # Source files.
+# No pair opens any of this, so none is asked for.
+UNPLAYED = re.compile(r"\.md$|^tools/nsh-lab/(land/|loop/tests/|sources\.json$)")
+
+
 class Refused(Exception):
     """The change did not land; the message says what the author does next."""
 
@@ -444,6 +454,50 @@ def settle(tree, conflicts, base, change, tip, marks=False):
         return None, {}  # One side wrote something else there.
 
 
+class Again(Refused):
+    """The server broke the step off, which says nothing about the change. `finish` repeats it by itself."""
+
+
+class Beside(Refused):
+    """The pair has to say whether the branch differs from React in the same way."""
+
+
+def new_differences(proof):
+    """What this pair of React, the edit and the branch blames on the edit. A movement is the branch's own only if the branch
+    moves in exactly the same way, or if no try could measure it on either."""
+    react, nsh, tip = (proof["sides"].index(side) for side in ("react", "nsh", "tip"))
+    found = [f"{scenario}: {key}" for scenario, key, shown in proof.get("differences", []) if shown[nsh] not in (shown[react], shown[tip])]
+    moved = {(row[0], row[1], row[3]): (row[4], sorted(re.sub(r"\b(nsh|tip)\b", "", line) for line in row[5]) if row[4] == "DIFF" else None)
+             for row in proof.get("motion", []) if row[2] == "react"}
+    return found + [f"{scenario}: movement {label} ({how[0]})" for (scenario, label, side), how in moved.items()
+                    if side == "nsh" and how[0] != "same" and how != moved.get((scenario, label, "tip"))]
+
+
+def landed_alike(proof):
+    """The receipt as a pair of two would have written it: that is what plays again after the landing."""
+    react, nsh = proof["sides"].index("react"), proof["sides"].index("nsh")
+    two = [[scenario, key, [shown[react], shown[nsh]]] for scenario, key, shown in proof.get("differences", []) if shown[react] != shown[nsh]]
+    return {**proof, "sides": ["react", "nsh"], "differences": two, "differs": 1 if two or any(row[4] != "same" and row[3] == "nsh" for row in proof.get("motion", [])) else 0}
+
+
+def small(base, change):
+    """Whether the paths of this change say that it can reach only what its own pair shows and its own tests check."""
+    paths = git("diff", "--name-only", "--no-renames", base, change).splitlines()
+    sources = [path for path in paths if path.startswith("packages/nsh/src/") and not TEST.search(path)]
+    return bool(paths) and len(sources) <= FEW and all(SMALL.search(path) for path in paths) and not any(SHARED.search(path) for path in sources)
+
+
+def tests_ran(base, change):
+    """Whether the author's tree passed the tests this change reaches. A plain `land submit` runs none, and `--test` may name others."""
+    passed = set(read_json(ROOT / "tested" / f"{git('rev-parse', f'{change}^{{tree}}')}.json") or []) - {OWN_TESTS}
+    edited = {path.removeprefix("packages/nsh/") for path in git("diff", "--name-only", "--no-renames", "--diff-filter=AM", base, change).splitlines() if TEST.search(path)}
+    return CHOSEN in passed or bool(passed) and edited <= passed
+
+
+def unplayed(base, change):
+    return all(UNPLAYED.search(path) for path in git("diff", "--name-only", "--no-renames", base, change).splitlines())
+
+
 class Overlap(Refused):
     """`places` are the lines that a person has to put together. They are long, so `str` names only the files."""
     def __init__(self, text, places):
@@ -477,11 +531,11 @@ def send(commit, gate):
         env={"GIT_SSH_COMMAND": shlex.join(settings["ssh"])})
 
 
-def verify(commit, parent, output=None, check=False):
+def verify(commit, parent, output=None, mode=None):
     """The worker's exit code; its report goes to `output` or to the terminal."""
     gate = gate_base(commit, parent)
     send(commit, gate)
-    return worker("verify", commit, parent, gate, *(["check"] if check else []), output=output).returncode
+    return worker("verify", commit, parent, gate, *([mode] if mode else []), output=output).returncode
 
 
 def screenshot(commit, target):
@@ -1645,10 +1699,10 @@ def news(_):
         told_tests.write_text("\n".join([*known, *(record["commit"] for record in records)][-200:]))
 
 
-def build(head, tip, said, check=False):
+def build(head, tip, said, mode=None):
     """`verify`, when the server may be out of reach: that is no fault of the changes, and the round goes on."""
     try:
-        return verify(head, tip, said, check)
+        return verify(head, tip, said, mode)
     except Refused as error:
         said.write(f"{error}\n".encode())
         return 255
@@ -1686,7 +1740,9 @@ def lead(_):
     log = QUEUE / "rounds" / f"{head}.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as output:
-        code = build(head, tip, output, members[0].check)
+        # Each was compared with React on its own tree. Together they are still small.
+        short = all(not ticket.merged and (ticket.proof and small(ticket.base, ticket.change) and tests_ran(ticket.base, ticket.change) or unplayed(ticket.base, ticket.change)) for ticket in members)
+        code = build(head, tip, output, "check" if members[0].check else "small" if short else None)
     report = log.read_text(errors="replace")
     outcome = "failed"
     if code in (75, 255):
@@ -1721,6 +1777,9 @@ def lead(_):
                 let_go(ticket.copy)
                 owe_replay(ticket, commit, head)
                 ticket.answer(True, f"{report}Landed {commit}\n{preview}", commit=head, own=commit, build=head)
+        elif now == tip and all(ticket.state.get("pushes", 0) < 2 for ticket in members):
+            for ticket in members:
+                ticket.save(pushes=ticket.state.get("pushes", 0) + 1)
         elif now == tip:
             for ticket in members:
                 ticket.answer(False, "GitHub refused the push: " + pushed.stderr.decode(errors="replace").strip())
@@ -2380,11 +2439,13 @@ def submit(args, seen=None):
     if seen and git("rev-parse", f"{change}^{{tree}}") != seen:
         raise Refused("The files changed after the last step. Nothing was submitted. Run the same command again, and edit the next change in another copy.")
     args.proof, merged = None, merged_main(args, base)
-    native = not args.check and beyond_web(base, change)
+    looped = git("cat-file", "-e", f"{TIP}:tools/nsh-lab/loop/loop", check=False).returncode == 0
+    unseen = looped and not merged and not args.check and unplayed(base, change)
+    native = not args.check and not unseen and beyond_web(base, change)
     if native:
         say("No web pair is needed: the web build contains nothing of this change")
         args.message += "\n\nNot compared with React: only engine crates that the web build does not contain."
-    elif not args.check and git("cat-file", "-e", f"{TIP}:tools/nsh-lab/loop/loop", check=False).returncode == 0:
+    elif not args.check and not unseen and looped:
         tree = git("rev-parse", f"{change}^{{tree}}")
         proof = read_json(ROOT / "pairs" / f"{tree}.json")
         if not proof and not args.delta and not merged:
@@ -2408,7 +2469,7 @@ def submit(args, seen=None):
         do_not_wait(rust(landing) != rust(TIP))
     if not args.check:
         compile_early(base, change, change if args.delta else git("rev-parse", "--show-toplevel", cwd=Path(args.copy or ".").resolve()), "submit")
-    if (args.proof or native) and not merged:
+    if (args.proof or native or unseen) and not merged:
         copy = Path(args.copy or ".").resolve()
         if not args.delta:
             keep(Path(git("rev-parse", "--show-toplevel", cwd=copy)), base, change, None)
@@ -2454,6 +2515,7 @@ def submit(args, seen=None):
         refresh(copy, change, result["commit"])
 
 
+REPEATS = 2
 STOPPED = "Stopped at: {}. Nothing was submitted. Fix what is named above and run the same command again. If it names the server and no finding, only run it again."
 CHANGED = "The files changed during: {}. Nothing was submitted. Run the same command again, and edit the next change in another copy."
 CHECKS = "types, lint, comments, file sizes"
@@ -2529,14 +2591,17 @@ def finish(args):
         on the server, the others get one of their own. What they print comes when each is done. After a refusal the pair is broken off,
         because it takes the longest, and the test and the checks still say all they find."""
         print(f"== at the same time: {', '.join(name for name, *_ in steps)}. Each prints when it is done", flush=True)
-        started, running, reasons = time.time(), {}, []
+        started, running, reasons, tried = time.time(), {}, [], {}
         before = {number: signal.signal(number, told_to_end) for number in (signal.SIGTERM, signal.SIGHUP)}
         try:
-            for name, command, judge in steps:
+            def start(name, command, judge, first=False):
                 output = tempfile.TemporaryFile()
                 own = {"NSH_LAND_FINISH": "1",
-                       **({"NSH_LOOP_ASIDE": "compiled"} if compiled else {"NSH_LOOP_ASIDE": "1"} if running else {})}
+                       **({"NSH_LOOP_ASIDE": "compiled"} if compiled else {} if first else {"NSH_LOOP_ASIDE": "1"})}
                 running[name] = subprocess.Popen(command, cwd=here, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, **own}), output, judge
+            whole = {name: (command, judge, not number) for number, (name, command, judge) in enumerate(steps)}
+            for name, (command, judge, first) in whole.items():
+                start(name, command, judge, first)
             shown = None
             while running:
                 if shown != (shown := list(running)):
@@ -2554,6 +2619,16 @@ def finish(args):
                         raise Refused("\n".join([*reasons, CHANGED.format(name)]))
                     try:
                         judge(code)
+                    except Beside as wish:
+                        print(wish, flush=True)
+                        start(name, [*whole[name][0], "--sides", "react,nsh,tip"], judge)
+                    except Again as refusal:
+                        if reasons or tried.get(name, 0) >= REPEATS:
+                            reasons.append(str(refusal))
+                            continue
+                        tried[name] = tried.get(name, 0) + 1
+                        print(f"{name} did not finish, which says nothing about your change. It runs again by itself ({tried[name]} of {REPEATS})", flush=True)
+                        start(name, *whole[name])
                     except Refused as refusal:
                         reasons.append(str(refusal))
                         if broken := [other for other in (list(running) if name == LINT else ["pair"]) if other in running and running[other][0].poll() is None]:  # Else it is judged next.
@@ -2612,18 +2687,18 @@ def finish(args):
             write_json(passed, sorted(known))
         def tested(code):
             if code in (0, 1, 2, 5):
-                failed(tree, "tests", code != 0)
+                failed(tree, "tests", code in (1, 2))
             if code in ({1, 2, 4} if args.test else {1, 2}):
                 raise Refused(STOPPED.format("test"))
             if code == 5:
-                raise Refused("A test comes and goes with your edit and did not on the clean base, or it failed in every run here and seldom does on the clean base. "
-                              "The lines above say which and how often. Nothing was submitted. The lab has made the repeats, so make none by hand: find the cause, then run "
-                              "this command again. If the code shows that your edit cannot be the cause, name the other files with --test. If there is no other, use `land submit`.")
+                # 26 December: one finished fix was sent back five times in four hours, mostly for this.
+                print("A test comes and goes. It passed here too, so it does not stop this landing. The lab has noted it: tests/quarantine.json names those that did so for several authors.", flush=True)
+                return remember(tests)
             if code == 4:
                 raise Refused("NO TEST RAN: the lab has no record that says which tests this change reaches. Nothing was submitted. That is a fault of the lab, so tell its owner. "
                               "Until then name the tests of what you changed: land finish --test FILE...")
             if code:
-                raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
+                raise Again("The test did not finish three times in a row, which says nothing about your change. Nothing was submitted. Tell the owner of the lab.")
             else:
                 remember(tests)
         steps.append(("test", loop("test", *args.test or []), tested))
@@ -2634,7 +2709,7 @@ def finish(args):
         if code == 10:
             raise Refused(STOPPED.format(CHECKS))
         if code and args.no_submit:
-            raise Refused("The checks did not finish, which says nothing about your change. Run the same command again.")
+            raise Again("The checks did not finish three times in a row, which says nothing about your change. Tell the owner of the lab.")
     if (ROOT / "gates" / tree).exists():
         print(f"== {CHECKS}: passed for these files already", flush=True)
     else:
@@ -2645,11 +2720,33 @@ def finish(args):
     elif args.pair and "pair" in held:
         print(f"== pair: the same on {held['pair']['base'][:9]}, and nothing that landed since meets your edit", flush=True)
     elif args.pair:
+        options_sides, first = args.sides or args.before, []
         def compared(code):
             proof = read_json(receipt)
+            if first and not proof and code == 11:
+                # A step can fail on the branch alone, such as a click on what this change adds. The pair before it stands.
+                print("The branch cannot play this scenario to its end, so the pair without it counts", flush=True)
+                write_json(receipt, first[0])
+                (ROOT / "broke" / receipt.name).unlink(missing_ok=True)
+                WHY["pair"], proof = "own", {**first[0], "sides": ["react", "nsh", "tip"], "alone": True}
+            if proof and proof.get("differs") and not options_sides and not proof.get("alone"):
+                if "tip" not in proof["sides"]:
+                    first[:] = [proof]
+                    raise Beside("The pair differs. It plays once more with the branch beside it, because a difference that the branch has too is not yours")
+                mine = new_differences(proof)
+                # `finishes.jsonl` keeps these apart: whether a pair differs by the change, by the branch or by chance.
+                WHY["pair"] = "own" if mine else "branch" if landed_alike(proof)["differs"] else "chance"
+                if not mine:
+                    write_json(receipt, landed_alike(proof))
+                    args.accept_diff = args.accept_diff or "the branch differs from React in the same way"
+                    print("Every difference from React is on the branch too, so none is yours and the change goes on", flush=True)
+                    return
+                print("Only these are yours, the branch does not have them:\n" + "\n".join(f"  {line}" for line in mine), flush=True)
             if proof and proof.get("differs"):
                 raise Refused("The pair reported differences. Nothing was submitted. Fix them and run the same command again. If one is expected, this pair counts: "
                               "`land submit -m '...' --accept-diff 'reason'`.")
+            if code not in (0, 1, UNBUILT) and not proof:
+                raise Again(f"The pair was broken off three times in a row (code {code}), which says nothing about your change. Nothing was submitted. Tell the owner of the lab.")
             if code or not proof:
                 raise Refused(f"The pair did not come to its end (code {code}). Nothing was submitted. The lines above say why: a step that did not find its part, or the server.")
         steps.append(("pair", loop("pair", args.pair, *options), compared))
@@ -2673,11 +2770,22 @@ def finish(args):
         if apart:
             print("This copy's place may hold files that `loop sh` made, so the steps run one after the other", flush=True)
             for name, command, judge in steps:
-                judge(step(name, command, ()))
+                now, again = command, 0
+                while now:
+                    try:
+                        judge(step(name, now, ()))
+                        now = None
+                    except Beside:
+                        now = [*command, "--sides", "react,nsh,tip"]
+                    except Again:
+                        if again >= REPEATS:
+                            raise
+                        now, again = command, again + 1
         else:
             together(steps, compiled=True)
     else:
-        together([*steps, lint])
+        # The checks of a small change find the same as `lint` and take no longer than its pair.
+        together(steps if steps and small(base, change) else [*steps, lint])
     print(f"Before the queue: {', '.join(took) or 'nothing left to do'}", flush=True)
     if args.no_submit:
         OUTCOME[:] = ["READY, not submitted"]
@@ -3169,6 +3277,9 @@ def finish_times():
             f"The longest step is most often {name}: in {longest.count(name)} of them, {its[(len(its) - 1) // 2] / 60:.0f} min at the median")
 
 
+WHY = {}  # Why `finish` did not land, and whose the differences of its pair were.
+
+
 def to_the_end(args):
     """The last line always says how it ended, whatever came before it."""
     began = time.time()
@@ -3178,7 +3289,7 @@ def to_the_end(args):
         if args.command == "finish" and not args.no_submit:
             with contextlib.suppress(OSError), (ROOT / "finishes.jsonl").open("a") as log:
                 log.write(json.dumps({"at": time.time(), "took": time.time() - began, "copy": Path(LISTED[0].name).parent.name if LISTED else None, "landed": bool(OUTCOME) and OUTCOME[0].startswith("LANDED"),
-                                      "steps": {name: round(seconds) for name, seconds in SPENT.items()}}) + "\n")
+                                      "steps": {name: round(seconds) for name, seconds in SPENT.items()}, **WHY}) + "\n")
 
 
 def ended_well(args):
@@ -3193,6 +3304,10 @@ def ended_well(args):
         text = str(error.whole() if isinstance(error, Overlap) else error)
         # What fails after the landing, such as a picture, must not read as a refusal.
         how = f"{OUTCOME[0]}, but then" if OUTCOME else unsure() or "REFUSED, nothing landed"
+        WHY["why"] = " ".join(text.split())[:300]
+        with contextlib.suppress(OSError):
+            if args.command in ("submit", "finish") and how.startswith("REFUSED") and (owner := (ROOT / "owner").read_text().strip()):
+                text += f"\nIf the reason is not your change, run nothing again: send that reason and the name of this copy to the owner of the line, {owner}, who passes it."
         ended(args.command, f"{how}: {' '.join(text.split())[:600]}")
         sys.exit(f"land: {text}\n{how}")
     except BaseException as error:

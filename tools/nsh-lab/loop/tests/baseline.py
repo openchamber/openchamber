@@ -90,6 +90,8 @@ RUNNER = {f"tools/nsh-lab/loop/tests/{name}" for name in ("baseline.py", "engine
 SAMPLE = 48
 # How many files `loop test` runs by itself. In 22 of 27 landings that broke a test, one of these 40 showed it.
 CLOSEST = 40
+# The same for shared code when the whole edit is `small`. The record after the landing runs all the others.
+FEW = 8
 # The own tests of edited components are not cut to that: 48 files took 6 seconds. Only an edit of the whole app has more than this.
 OWN_TESTS = 200
 # A source that more files than this import is shared code. Nineteen of twenty components have fewer.
@@ -145,10 +147,19 @@ def components(files, changes):
     return {path: own for path, own in found.items() if own}
 
 
-def closest(files, baseline, changes, number=CLOSEST):
+def small(changes):
+    """Up to three component or style files with their own tests and references: looks, spacing, wording. Other kinds of files hold logic, and these
+    folders hold state or the start of the app."""
+    code = [path for path in changes if not path.endswith(".md") and not path.startswith(("packages/nsh/tests/", "packages/nsh/units/", "packages/nsh/harness/fixtures/", "tools/nsh-lab/"))]
+    return 0 < len(code) <= 3 and all(path.startswith(f"{SRC}/") and path.endswith((".tsx", ".css"))
+                                      and not path.startswith(tuple(f"{SRC}/{folder}/" for folder in ("web", "state", "stores", "session", "desktop"))) for path in code)
+
+
+def closest(files, baseline, changes, number=None):
     """The files most likely to show what these changes broke. A component runs its own tests only, for looks it is `loop compare`
     that tells. The paths of shared code take turns, the one with the fewest tests first: its own test, the one of the same name,
     then those that read most of the edit and little else."""
+    number = number or (FEW if small(changes) else CLOSEST)
     deps = {file: set(baseline.get(file, {}).get("deps", ())) for file in files}
     readers = {path: [file for file in files if file == path or path in deps[file]] for path in changes}
     readers = {path: found for path, found in readers.items() if found}

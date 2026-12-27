@@ -48,6 +48,15 @@ It runs lint, types, the tests and the pair once, at the same time, and submits.
 
 Run it as a background command of your harness, never with `&` or `nohup`, and start the next task in another copy. You are woken when it ends. The last line is `LANDED` with the commit, or `REFUSED` with the reason. `land status my-topic` says where it is.
 
+How much proof it needs:
+
+| Change | Proof |
+|---|---|
+| Small: looks, spacing, wording, one component, without shared state, sync, security or engine code | One play of its own scenario and the tests of its files, both in one `land finish`. No second round, no `--wide`, no reviewer. |
+| Shared state, sync, security, engine patches or the landing tools | `loop test --wide`, a review of the finished diff and repeated plays where the result can vary |
+
+Put several small fixes into one landing. If a landing is refused for a reason that is not your change, run nothing again: send the reason and the name of the copy to the session that the refusal names.
+
 - Leave `--pair` out if you only changed tests, docs or whole comment lines since your last pair.
 - `--same-drawing "reason"` keeps the last pair after another edit that draws the same, such as a rename.
 - `--accept-diff "reason"` is only for a difference you checked and want.

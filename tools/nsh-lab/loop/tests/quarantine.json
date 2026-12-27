@@ -1,0 +1,37 @@
+{
+  "packages/nsh/tests/app/files.test.tsx": {
+    "Go to symbol lists the open file's symbols, and choosing one puts the caret on it and returns to the text": "ses_d4b6042a0ffe2lr8Bxol3Fuqjf (copy go-to-symbol)",
+    "FilesScreen › in contents mode a query searches the panel directory and the tree lists the matches": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)"
+  },
+  "packages/nsh/tests/chat/tool-diff-body.test.tsx": {
+    "opening an edit of one file shows its lines and does not name the file again": "ses_d5c9552ccffee2dsfsKP4SmxTm (tool diffs)"
+  },
+  "packages/nsh/tests/chat/highlight.test.tsx": {
+    "a tool's diff takes the same tokens for its file's language (dark)": "ses_d5c9552ccffee2dsfsKP4SmxTm (tool diffs), repair in copy chat-highlight-test",
+    "a tool's diff takes the same tokens for its file's language (light)": "ses_d5c9552ccffee2dsfsKP4SmxTm (tool diffs), repair in copy chat-highlight-test"
+  },
+  "packages/nsh/tests/ui/markdown-preview-search.test.tsx": {
+    "MarkdownPreviewSearch › next and previous wrap around the matches": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)",
+    "MarkdownPreviewSearch › typing searches after the debounce and shows the position": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)",
+    "MarkdownPreviewSearch › Return moves to the next match": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)"
+  },
+  "packages/nsh/tests/ui/context-window-layout.test.tsx": {
+    "window button placement stays physical in left-to-right and right-to-left layouts": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)"
+  },
+  "packages/nsh/tests/ui/mobile-files-surface.test.tsx": {
+    "MobileFilesSurface › search waits for typing to pause, shows paths relative to the project, and says when nothing matched": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)"
+  },
+  "packages/nsh/tests/chat/script-rows.test.tsx": {
+    "an open script lists its first calls and every failed one, and gives the rest, the result and the code on request": "ses_d594f1838ffeGPlUJePF8KYLS2 (script rows)"
+  },
+  "packages/nsh/tests/app/chat.test.tsx": {
+    "the chat screen › starting from an answer waits for the instructions dialog to be confirmed": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)"
+  },
+  "packages/nsh/tests/chat/transcript.test.tsx": {
+    "a finished turn's fold reads as React's: Worked ·, the changed files with their counts, then the other work": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)",
+    "a long prompt collapses to two lines with Show more and toggles; a short one has no toggle": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)"
+  },
+  "packages/nsh/tests/ui/git-settings.test.tsx": {
+    "GitSettings › git-settings-key-gitignored-checkbox in dark": "ses_d5c38b48effe0q7DhqXTef24xy (small unowned defects)"
+  }
+}
