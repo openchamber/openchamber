@@ -9,6 +9,7 @@ import { shareAnswerToastFor, showShareAnswerToast } from "@/sync/share-answer-t
 import { applyControlStreamOnlyEvent } from "@/sync/sync-control-events";
 
 import { webContextWindowOwner } from "../host/web-context-window";
+import { workflowRunsCatchUp } from "./workflow-runs-catch-up";
 
 const STATUS_RESEED_DELAY_MS = 50;
 
@@ -28,6 +29,7 @@ function apply(event: ControlStreamSyncEvent, runtimeKey: string): void {
 export function subscribeControlStream(runtimeKey: string): () => void {
   const panelPage = webContextWindowOwner() !== null;
   const machines = new Set<string>();
+  const workflowRuns = workflowRunsCatchUp(useWorkflowRunsStore);
   let all = false;
   let cancel: (() => void) | undefined;
   const reseed = () => {
@@ -43,7 +45,7 @@ export function subscribeControlStream(runtimeKey: string): () => void {
       const answer = panelPage ? null : shareAnswerToastFor(event.payload);
       if (answer) showShareAnswerToast(answer);
     } else if (event.type === "event-stream-ready") {
-      useWorkflowRunsStore.getState().reloadLoaded();
+      workflowRuns.streamReady();
       void seedGlobalSessionStatusFromHost().catch(() => undefined);
     } else if (event.type === "session-statuses-ready") {
       if (event.nodeId) machines.add(event.nodeId);
@@ -55,6 +57,7 @@ export function subscribeControlStream(runtimeKey: string): () => void {
   });
   return () => {
     cancel?.();
+    workflowRuns.stop();
     stop();
   };
 }
