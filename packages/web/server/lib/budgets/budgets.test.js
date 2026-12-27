@@ -43,6 +43,7 @@ let failing;
 let runs;
 let pools;
 let woken;
+let changes;
 let enforces;
 let runtime;
 let store;
@@ -97,6 +98,7 @@ const open = () => createBudgetRuntime({
     if (failing.has(to)) throw new Error('restarting');
     posts.push({ to, ...message });
   },
+  changed: (owner) => { changes.push(owner); },
   note: async (owner, note) => { if (collects) notes.push({ owner, ...note }); return collects; },
   now: () => clock,
 });
@@ -129,6 +131,7 @@ beforeEach(() => {
   pools = new Map();
   usage.clear();
   woken = 0;
+  changes = [];
   enforces = true;
   store = createBudgetStore(dataDir);
   store.project(repo);
@@ -576,6 +579,39 @@ describe('the daily cap', () => {
     expect((await runtime.execute(LEAD, { cap: { off: true } })).runId).toBeTruthy();
     expect(store.project(repo).approved.cap).toEqual({ tokens: 5000 });
     await expect(runtime.execute(LEAD, { cap: { tokens: 'lots' } })).rejects.toThrow(/for example cap:/);
+  });
+
+  it('is set, changed and removed by the user at once, and settles a card that still waits', async () => {
+    const { runId } = await runtime.execute(LEAD, { cap: { tokens: 10_000 } });
+    expect((await runtime.view(LEAD)).figures).toMatchObject({ cap: null, percent: null, asked: { cap: { tokens: 10_000 }, by: LEAD } });
+    spend(LEAD, 2500);
+    await runtime.tick();
+    expect(await runtime.setCap(LEAD, { tokens: 2000, dollars: 4 })).toMatchObject({ cap: { tokens: 2000, dollars: 4 }, percent: 125, asked: null, spent: { tokens: 2500 } });
+    expect(runs.get(runId).state).toBe('declined');
+    expect(runtime.mayStart(repo)).toBe(false);
+    expect((await runtime.view(LEAD)).cap[0]).toContain('2k tokens');
+    woken = 0;
+    expect(await runtime.setCap(LEAD, { off: true })).toMatchObject({ cap: null, percent: null });
+    await vi.waitFor(() => expect(woken).toBeGreaterThan(0));
+    expect(runtime.mayStart(repo)).toBe(true);
+    for (const cap of [{}, { tokens: 0 }, { tokens: 'lots' }, { off: true, tokens: 5 }]) await expect(runtime.setCap(LEAD, cap)).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('gives the numbers behind the lines the lead reads, and says that they changed at most once a minute', async () => {
+    spend(LEAD, 1000);
+    await runtime.tick();
+    spend(LEAD, 2000);
+    await runtime.tick();
+    expect(changes).toEqual([LEAD]);
+    clock += MINUTE;
+    await runtime.tick();
+    expect(changes).toEqual([LEAD, LEAD]);
+    await runtime.tick();
+    expect(changes).toHaveLength(2);
+    const { figures } = await runtime.view(LEAD);
+    expect(figures).toMatchObject({ project: repo, spent: { tokens: 2000 } });
+    await runtime.setCap(LEAD, { tokens: 9000 });
+    await vi.waitFor(() => expect(changes).toHaveLength(3));
   });
 
   it('counts what agents spend today and leaves out the user’s own chats', async () => {

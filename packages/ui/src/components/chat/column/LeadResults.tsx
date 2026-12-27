@@ -133,7 +133,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
       </> : <>
         {!data && busy ? <Spinner className="size-3.5" /> : null}
       </>}
-      {scope && (scope.pools.length || props.squads) ? <LeadPool pools={data?.pools ?? scope.pools} subset={direction?.pools} directions={data?.directions ?? []}
+      {scope && (props.squads || direction?.pools.length) ? <LeadPool pools={data?.pools ?? scope.pools} subset={direction?.pools} directions={data?.directions ?? []}
         page={props.squads} navigate={props.showSquads} sessionId={props.sessionId} directory={props.directory} status={status} open={open} /> : null}
       {!props.squads ? <div>
         {props.children}

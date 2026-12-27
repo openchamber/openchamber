@@ -21,5 +21,5 @@ export const canJudge = ({ state, settledBy, overBudget }: BoardItem) => overBud
 
 export const applyMark = (item: BoardItem, through: number | undefined): BoardItem => {
   const state = canJudge(item) && (item.overBudget ? 'dropped' : JUDGED.get(item.state));
-  return state && through !== undefined && through >= (item.resultAt ?? 0) ? { ...item, state, stuck: false, why: 'judged by you' } : item;
+  return state && through !== undefined && through >= (item.resultAt ?? 0) ? { ...item, state, stuck: false, why: 'judged by you', cause: undefined } : item;
 };

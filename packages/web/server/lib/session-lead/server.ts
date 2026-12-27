@@ -26,6 +26,7 @@ import { createTeamStatus, type TeamStatusSources } from './team-status.js';
 import type { BudgetRuntime } from '../budgets/runtime.js';
 import type { LandingRuntime } from '../landing/runtime.js';
 import { createWorkBoard, type BoardSources } from '../work-board/board.js';
+import { createUserBoard } from '../work-board/user-board.js';
 import { observedTeam, ownSessionsSchema } from '../work-board/observe.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
 import type { DispatchResultMessage } from '../dispatch-results/message.js';
@@ -48,7 +49,7 @@ interface WorkflowApprovalSettings {
 
 interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamStatusSources, Partial<Pick<BoardSources, 'readSquads' | 'readRuns'>>, Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads' | 'readArchiveOverlay' | 'runInArchiveQueue'> {
   landing?: () => Pick<LandingRuntime, 'view' | 'judged' | 'execute' | 'turnEnded'>;
-  budgets?: () => Pick<BudgetRuntime, 'view' | 'execute' | 'dispatch'>;
+  budgets?: () => Pick<BudgetRuntime, 'view' | 'execute' | 'dispatch' | 'setCap'>;
   entries: (owner: string) => Iterable<IndexedSession>;
   hide: (id: string) => void;
   complete: () => boolean;
@@ -70,7 +71,7 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamSta
 }
 
 export const createSessionLeadServer = ({
-  hide, readPool, readWaits, readPoolStatus, readSquads = () => ({ squads: [], closedTasks: 0, followUps: new Set() }), readRuns = async () => [], hasLeads = () => true,
+  hide, readPool, readWaits, readPoolStatus, readSquads = () => ({ squads: [], closedTasks: 0, closed: [], followUps: new Set() }), readRuns = async () => [], hasLeads = () => true,
   indexed, ready, isQuiet, listPools, readWatch, pendingRequests, broadcast, entries, complete, executing,
   dataDir, landing, budgets,
   readSessionMetadata,
@@ -306,15 +307,26 @@ export const createSessionLeadServer = ({
   const board = createWorkBoard({
     readSquads, readRuns, createError, database: journal.database,
     readBudgets: budgets && ((owner) => budgets().view(owner)),
-    readLandings: landing && ((owner) => landing().view(owner)), judged: (owner, items) => landing?.().judged(owner, items),
+    readLandings: landing && ((owner) => landing().view(owner)), judged: (owner, items) => {
+      landing?.().judged(owner, items);
+      overviewChanged(owner);
+    },
     readTeam: async (owner) => {
       if (await isLead(owner)) return readTeam(owner, readLead(await readSessionMetadata(owner, { directory: '' }))?.digest);
       const own = ownSessionsSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: owner }));
       return readTeam(owner, undefined, observedTeam(own, Date.now()));
     },
   });
+  const userBoard = createUserBoard({
+    board, createError, readSquad: (owner, poolId) => readSquads(owner, poolId).squads,
+    readNodes: (owner) => new Map([...directions.inventory(owner).workers].flatMap(([key, { sessionId, machine }]) => (machine && key !== sessionId ? [[sessionId, key.slice(0, -sessionId.length - 1)] as const] : []))),
+  });
   const actions = createLeadActions({
-    board,
+    board, userBoard,
+    setCap: async (owner, cap) => {
+      if (!budgets) throw createError('Budgets are not available on this server', 503);
+      return budgets().setCap(owner, cap);
+    },
     landing: async (owner, input) => {
       if (!landing) throw createError('Landing is not available on this server', 503);
       return landing().execute(owner, input);
@@ -388,7 +400,7 @@ export const createSessionLeadServer = ({
     observeReview: reviews.observe,
     observeDelegations: directions.observeDelegations,
     isLead,
-    boardSummary: board.summary, boardItems: board.items,
+    boardSummary: board.summary, boardItems: board.items, overviewChanged,
     readRemoteTeam: (owner: string) => directions.remoteTeam(owner, team.isBusy),
     inventoryChanged: (change?: SessionIndexChange) => {
       if (change?.before && !change.after) steps.delete(change.before.id);

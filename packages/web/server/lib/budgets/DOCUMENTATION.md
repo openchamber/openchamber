@@ -79,8 +79,9 @@ the `budget_` tables of `<dataDir>/openchamber.sqlite` (`../orchestrator/`).
   The user's own chats and their subagents do not count. The day is local. A
   session counts for the project of its directory, worktrees included. A session
   on another machine counts for the project of its owner.
-- Only the user turns a cap on, raises or removes it, on a workflow card like
-  landing (`../landing/settings.ts`). An agent may lower it.
+- Only the user turns a cap on, raises or removes it: on a workflow card like
+  landing (`../landing/settings.ts`), or in the lead panel through
+  `lead.setCap`, which refuses an agent's call. An agent may lower it.
 - At the cap these are refused with the reason and the reset time: new ownWork
   sessions, forks, and workflow runs. Squads claim no task that never ran,
   except checks and replies. Resumed work, answers, returns from landing and

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { switchedOff, type Approval } from '../landing/settings.js';
 import { MAX_DESCRIPTION_LENGTH } from '../workflows/script.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
-import { capText, CAP_CARD, CAP_EXAMPLE, type Cap, type capInput, type ProjectBudget } from './contracts.js';
+import { capText, CAP_CARD, CAP_EXAMPLE, type Cap, type CapInput, type capInput, type ProjectBudget } from './contracts.js';
 import type { BudgetStore } from './store.js';
 
 const gone = z.object({ statusCode: z.literal(404) });
@@ -64,6 +64,13 @@ export const createBudgetSettings = ({ store, approval, now }: { store: BudgetSt
     return { asked: true as const, runId, text: `Asked the user: ${description} It is not in force yet. They press "Run workflow" on the card "${CAP_CARD}" in this chat, or Decline. Do not wait for it: end your turn or carry on.` };
   };
 
-  return { resolve, propose };
+  const decide = async (project: string, given: CapInput) => {
+    const { off, ...cap } = given;
+    const { pending } = store.project(project);
+    store.saveProject(project, off ? {} : { approved: { cap, at: now(), by: 'user' } });
+    await withdraw(pending);
+  };
+
+  return { resolve, propose, decide };
 };
 export type BudgetSettings = ReturnType<typeof createBudgetSettings>;

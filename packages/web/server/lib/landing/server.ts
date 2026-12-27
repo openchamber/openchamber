@@ -5,7 +5,7 @@ import type { SessionIndex } from '../session-index/index.js';
 import type { createWorkflowServices } from '../workflows/services.js';
 import { createLandingRuntime, type LandingOptions } from './runtime.js';
 
-interface Options extends Pick<LandingOptions, 'dataDir' | 'squads' | 'boardItems' | 'note' | 'post' | 'archiveState' | 'directoryOf' | 'environment'> {
+interface Options extends Pick<LandingOptions, 'dataDir' | 'squads' | 'boardItems' | 'changed' | 'note' | 'post' | 'archiveState' | 'directoryOf' | 'environment'> {
   workflows: Pick<ReturnType<typeof createWorkflowServices>, 'proposeToUser' | 'status' | 'withdraw'>;
   index: () => Pick<SessionIndex, 'entries' | 'leads'>;
   client: () => Pick<ReturnType<typeof createOpenCodeClient>, 'session'>;

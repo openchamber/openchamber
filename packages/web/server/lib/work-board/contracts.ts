@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BudgetFigures } from '../budgets/runtime.js';
 
 export const ITEM_STATES = ['planned', 'ready', 'working', 'submitted', 'proving', 'landing', 'returned', 'unsubmitted', 'needs decision', 'stopped', 'landed', 'dropped'] as const;
 export type ItemState = typeof ITEM_STATES[number];
@@ -8,7 +9,26 @@ export type Owed = 'work' | 'verdict';
 export const LISTS = ['unfinished', 'finished'] as const;
 export type List = typeof LISTS[number];
 
-export interface BoardItem {
+export const CAUSES = [
+  'noResult', 'idle', 'notStarted', 'asksInSession', 'needsLead', 'waits', 'toJudge', 'failed', 'machineSilent', 'squadPaused', 'noSlot', 'workerBusy',
+  'dependsOn', 'lockHeld', 'stopping', 'silent', 'checkRuns', 'settlesCheck', 'waitsAcceptance', 'correctionLimit', 'agents', 'declined', 'proof', 'joining',
+  'didNotLand', 'landsAfterAccept', 'inQueue', 'landingOff', 'returned', 'notSubmitted', 'onBranch', 'budgetStopped', 'capReached',
+] as const;
+
+export interface Cause {
+  code: typeof CAUSES[number];
+  name?: string | undefined;
+  count?: number | undefined;
+  of?: number | undefined;
+  at?: number | undefined;
+}
+
+interface Told {
+  cause?: Cause | undefined;
+  said?: string | null | undefined;
+}
+
+export interface BoardItem extends Told {
   id: string;
   kind: 'task' | 'session' | 'run';
   title: string;
@@ -31,9 +51,10 @@ export interface BoardItem {
   overBudget?: boolean | undefined;
   free?: boolean | undefined;
   sessionId: string | null;
+  model?: string | null | undefined;
 }
 
-export interface Placed {
+export interface Placed extends Told {
   state: ItemState;
   since: number | null;
   why: string | null;
@@ -50,11 +71,18 @@ export interface Spend {
   own: number | null;
 }
 
+export interface ClosedSquad {
+  poolId: string;
+  revision: number;
+}
+
 export interface Board {
   at: number;
   complete: boolean;
   items: BoardItem[];
   closedTasks: number;
+  closed: readonly ClosedSquad[];
+  figures: BudgetFigures | null;
   spend: Spend;
   unread: string[];
   copies: string[];

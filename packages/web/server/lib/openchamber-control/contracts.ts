@@ -142,6 +142,7 @@ export interface ControlInput {
   item?: unknown;
   landing?: unknown;
   cap?: unknown;
+  lists?: unknown;
   budget?: unknown;
   land?: unknown;
   judged?: unknown;

@@ -1,4 +1,4 @@
-import { followUpsOf } from '../work-board/squad-items.js';
+import { rememberFollowUps } from '../work-board/squad-items.js';
 import { z } from 'zod';
 import { assertArea, createAreaMaps, type AreaMaps, type AttachedMaps } from '../area-maps/runtime.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
@@ -65,6 +65,7 @@ export function createPoolRuntime(options: Options) {
   let preparing = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const list = store.owned;
+  const followUpsIn = rememberFollowUps(store.get);
   function later() {
     if (retry || closed) return;
     retry = setTimeout(() => { retry = undefined; wake(); }, 10000);
@@ -252,7 +253,7 @@ export function createPoolRuntime(options: Options) {
   function squads(owner: string, id?: string) {
     const all = list(owner);
     const wanted = all.filter(({ poolId, closedAt }) => (id ? poolId === id : closedAt === undefined));
-    return { squads: withStatus(wanted), followUps: new Set(all.flatMap(({ poolId }) => { const pool = store.get(poolId); return pool ? followUpsOf(pool) : []; })), closedTasks: all.reduce((sum, { done, closedAt }) => sum + (closedAt === undefined ? 0 : done), 0) };
+    return { squads: withStatus(wanted), followUps: new Set(all.flatMap(followUpsIn)), closed: all.filter(({ closedAt }) => closedAt !== undefined), closedTasks: all.reduce((sum, { done, closedAt }) => sum + (closedAt === undefined ? 0 : done), 0) };
   }
 
   function schedule(enabled: boolean, maps: ReadonlyMap<string, AttachedMaps>) {

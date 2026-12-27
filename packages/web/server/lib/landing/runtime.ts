@@ -33,12 +33,13 @@ export interface LandingOptions extends Omit<ScanSources, 'finishedTasks'>, Pick
   leads: () => Iterable<string>;
   directoryOf: (sessionId: string) => Promise<string | null>;
   environment: () => NodeJS.ProcessEnv;
+  changed?: ((owner: string) => void) | undefined;
   now?: () => number;
 }
 
-export const createLandingRuntime = ({ dataDir, approval, squads, leads, boardItems, note, directoryOf, environment, sessions, busy, readReport, post, archiveState, now = Date.now }: LandingOptions) => {
+export const createLandingRuntime = ({ dataDir, approval, squads, leads, boardItems, note, changed, directoryOf, environment, sessions, busy, readReport, post, archiveState, now = Date.now }: LandingOptions) => {
   const directory = path.join(dataDir, 'landing');
-  const store = createLandingStore(dataDir);
+  const store = createLandingStore(dataDir, changed);
   const settings = createLandingSettings({ store, approval, now });
   const release = (record: LandingRecord) => { if (isSquadItem(record.item)) squads().release(record); };
   const gate = (record: LandingRecord) => (isSquadItem(record.item) ? squads().gate(record) : 'go');

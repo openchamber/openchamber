@@ -3,7 +3,7 @@ import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { LandingView } from '../landing/runtime.js';
 import { APPROVAL_RUN } from '../landing/settings.js';
 import { shownId, storedId } from '../pools/names.js';
-import { boardInput, inputError, LISTS, type Board, type BoardItem } from './contracts.js';
+import { boardInput, inputError, LISTS, type Board, type BoardItem, type ClosedSquad } from './contracts.js';
 import { CAP_CARD } from '../budgets/contracts.js';
 import type { BudgetView } from '../budgets/runtime.js';
 import { budgetItems } from './budget-items.js';
@@ -17,7 +17,7 @@ import { squadItems, type Squad } from './squad-items.js';
 
 export interface BoardSources {
   readTeam: (owner: string) => Promise<Team>;
-  readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string> };
+  readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; closed: readonly ClosedSquad[]; followUps: ReadonlySet<string> };
   readRuns: (owner: string) => Promise<readonly Run[]>;
   readLandings?: ((owner: string) => Promise<LandingView>) | undefined;
   readBudgets?: ((owner: string) => Promise<BudgetView>) | undefined;
@@ -30,9 +30,9 @@ interface Options extends BoardSources {
 }
 type Input = Pick<ControlInput, 'item' | 'judged'>;
 
-const NO_SQUADS: ReturnType<BoardSources['readSquads']> = { squads: [], closedTasks: 0, followUps: new Set() };
+const NO_SQUADS: ReturnType<BoardSources['readSquads']> = { squads: [], closedTasks: 0, closed: [], followUps: new Set() };
 const NO_LANDINGS: LandingView = { records: [], copies: [], branches: new Map() };
-const NO_BUDGETS: BudgetView = { sessions: new Map(), limits: new Map(), cap: [], costs: [], held: false };
+const NO_BUDGETS: BudgetView = { sessions: new Map(), limits: new Map(), cap: [], costs: [], held: false, figures: null };
 const REFUSED_SHOWN = 5;
 const SETTINGS_CARDS = [APPROVAL_RUN, CAP_CARD];
 const UNSEEN_MS = 5 * 60_000;
@@ -69,14 +69,14 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, 
     return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], landings: landings ?? NO_LANDINGS, budgets: budgets ?? NO_BUDGETS, unread };
   };
 
-  const project = (owner: string, { team, squads, closedTasks, followUps, runs, landings, budgets, unread }: Awaited<ReturnType<typeof gather>>): Board => {
+  const project = (owner: string, { team, squads, closedTasks, closed, followUps, runs, landings, budgets, unread }: Awaited<ReturnType<typeof gather>>): Board => {
     const at = now();
     const judged = marks.read(owner);
     const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.filter(({ name, state }) => !SETTINGS_CARDS.includes(name) || state === 'awaiting-approval').map(runItem)]
-      .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over' } : item));
+      .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over', cause: undefined } : item));
     const items = landingItems(budgetItems(found, budgets), landings).map((item) => applyMark(item, judged.get(item.id)));
     return {
-      at, items, closedTasks, unread, copies: copiesLines(landings, at), cap: budgets.cap, costs: budgets.costs, complete: team?.complete ?? true,
+      at, items, closedTasks, closed, figures: budgets.figures, unread, copies: copiesLines(landings, at), cap: budgets.cap, costs: budgets.costs, complete: team?.complete ?? true,
       spend: { tokens: team?.totals.tokens ?? null, cost: team?.totals.cost ?? null, missing: team?.totals.missingTokens ?? 0, own: team?.totals.lead.tokens ?? null },
     };
   };

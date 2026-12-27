@@ -75,6 +75,7 @@ export const createDaily = ({ store, projects, sessions, now }: Options) => {
     }
     for (const { id, total, directory, startedAt, base } of remote) await take(id, total, startedAt >= start ? base ?? null : null, directory);
     if (added.size || totals.size) store.count(today, added, totals, at);
+    return [...added.keys()];
   };
 
   return { count, today: (project: string) => store.day(project, dayOf(now())) };

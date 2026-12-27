@@ -16,7 +16,7 @@ const sessionItem = (item: BoardItem, entry: Entry): BoardItem => {
   const spent = raw && base ? minus(raw, base) : raw;
   const own = { ...item, raw, tokens: spent?.tokens ?? item.tokens, cost: item.cost === null ? null : spent?.cost ?? item.cost };
   return stopped && state !== 'landed' && holds(item, stopped.at)
-    ? { ...own, state: 'needs decision', stuck: false, since: stopped.at, resultAt: stopped.at, why: stoppedWhy(stopped), settledBy: 'session.send with budget', overBudget: true } : own;
+    ? { ...own, state: 'needs decision', stuck: false, since: stopped.at, resultAt: stopped.at, why: stoppedWhy(stopped), cause: { code: 'budgetStopped', count: stopped.tokens, of: stopped.limit }, said: stopped.report, settledBy: 'session.send with budget', overBudget: true } : own;
 };
 
 export const budgetItems = (items: readonly BoardItem[], { sessions, limits, held }: BudgetView): BoardItem[] => items.map((given) => {
@@ -24,5 +24,5 @@ export const budgetItems = (items: readonly BoardItem[], { sessions, limits, hel
   const item = entry ? sessionItem(given, entry) : given;
   const limit = limits.get(item.id);
   const waits = held && item.kind === 'task' && item.state === 'ready' && item.attempts === 0;
-  return { ...item, ...(limit !== undefined && { limit }), ...(waits && { why: 'the daily cap of its project is used up, it starts after midnight', free: false }) };
+  return { ...item, ...(limit !== undefined && { limit }), ...(waits && { why: 'the daily cap of its project is used up, it starts after midnight', cause: { code: 'capReached' as const }, said: null, free: false }) };
 });

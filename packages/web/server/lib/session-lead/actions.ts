@@ -15,6 +15,7 @@ import type { createStrategy } from './strategy.js';
 import type { createTeamStatus } from './team-status.js';
 import type { BudgetRuntime } from '../budgets/runtime.js';
 import type { LandingRuntime } from '../landing/runtime.js';
+import type { UserBoard } from '../work-board/user-board.js';
 import type { WorkBoard } from '../work-board/board.js';
 import type { createPoolStore } from '../pools/store.js';
 import { createKeyedSerializer } from '../shared/keyed-serializer.js';
@@ -33,6 +34,8 @@ export interface LeadActionDependencies {
   board: WorkBoard;
   landing: LandingRuntime['execute'];
   budget: BudgetRuntime['execute'];
+  userBoard: UserBoard;
+  setCap: BudgetRuntime['setCap'];
   readPool: ReturnType<typeof createPoolStore>['details'];
   readTeam: ReturnType<typeof createTeamStatus>;
   journal: LeadJournal;
@@ -52,7 +55,7 @@ export interface LeadActionDependencies {
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'landing' | 'cap' | 'budget' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
+type LeadActionInput = Pick<ControlInput, 'landing' | 'cap' | 'lists' | 'budget' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -134,7 +137,7 @@ const applyEdits = (body: string, edits: readonly z.infer<typeof editSchema>[]):
   return { body: result };
 };
 
-export const createLeadActions = ({ board, landing, budget, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
+export const createLeadActions = ({ board, userBoard, setCap, landing, budget, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
   const oneBriefWriteAtATime = createKeyedSerializer();
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
@@ -329,6 +332,11 @@ export const createLeadActions = ({ board, landing, budget, getSession, updateMe
     if (action === 'lead.board') {
       if (!contextSessionId) throw createError('lead.board shows the work of the session that calls it, so it needs a calling session', 400);
       return board.execute(contextSessionId, input);
+    }
+    if (action === 'lead.boardView' || action === 'lead.setCap') {
+      if (contextSessionId) throw createError('Only the user reads this board and sets the daily cap', 403);
+      const session = await requireLead(z.string().safeParse(input.sessionId).data ?? null);
+      return action === 'lead.setCap' ? setCap(session.id, input.cap) : userBoard(session.id, { sessionId: session.id, lists: input.lists });
     }
     if (action === 'lead.landing') {
       if (!contextSessionId) throw createError('lead.landing needs a calling session', 400);

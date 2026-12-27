@@ -7,7 +7,7 @@ import { readUserTurn } from './user-turn.js';
 
 const TIMEOUT_MS = 10_000;
 
-interface Options extends Pick<BudgetOptions, 'dataDir' | 'squads' | 'boardItems' | 'landings' | 'note' | 'post' | 'directoryOf' | 'enforces'> {
+interface Options extends Pick<BudgetOptions, 'dataDir' | 'squads' | 'boardItems' | 'landings' | 'note' | 'changed' | 'post' | 'directoryOf' | 'enforces'> {
   workflows: Pick<ReturnType<typeof createWorkflowServices>, 'proposeToUser' | 'status' | 'withdraw'>;
   index: () => Pick<SessionIndex, 'entries' | 'leads' | 'tree' | 'get' | 'state'>;
   client: () => ReturnType<typeof createOpenCodeClient>;

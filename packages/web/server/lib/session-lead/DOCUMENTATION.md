@@ -67,7 +67,8 @@ entries (`../session-knowledge/`), the control service routes the actions
   `../orchestrator/` handles schema changes and imports the previous journal.
   Each row belongs to one session. Archive keeps it, deletion removes it.
   A fork or child gets no rows. The user-only control actions `lead.overview`, `lead.readBrief`,
-  `lead.refreshOverview` and `lead.strategy` require a lead and reject agent calls.
+  `lead.refreshOverview`, `lead.strategy`, `lead.boardView` and `lead.setCap`
+  require a lead and reject agent calls.
 - `lead.decisions` reads the caller's own history in descending sequence order,
   30 at a time. Pass `nextBefore` as `before` for the next page. A write needs
   `topic`, `decision` and `reason`. A replacement points at a current decision
@@ -103,7 +104,8 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 ### The team as the lead reads it
 
-`lead.board` (`../work-board/`) is what the lead reads. `lead.team`
+`lead.board` (`../work-board/`) is what the lead reads, and `lead.boardView` is
+the same board for its panel. `lead.team`
 (`team-status.ts`) is the data under its sessions, for scripts. It answers only the calling lead, about itself. It
 is a projection over injected reads: `inventory` and `held` requests, the live
 roster, recorded reports and assignments, the dispatch entries and the open
@@ -743,7 +745,8 @@ with the reason, while the lead still knows the answer.
 
 A lead writes only during its own turns, so "running" in a track's line was
 stale as soon as the child stopped. The track carries the child's session
-id, and the UI reads that session's own status, which is live. The line holds
+id, whose own status is live. The lead panel lists the work itself from
+`lead.boardView` and does not draw tracks. The line holds
 what the lead alone knows: what is reached and what comes next.
 
 ### Why the rule names the wake instead of stamping messages

@@ -23,15 +23,15 @@ const overlay = (item: BoardItem, record: LandingRecord, view: LandingView): Boa
   const { stuck: _, ...rest } = item;
   const quiet = { ...rest, stuck: false, since };
   switch (state) {
-    case 'proving': return item.state === 'needs decision' ? item : { ...quiet, state, why: why ?? 'the server runs its proof' };
-    case 'landing': return item.state === 'needs decision' ? item : { ...quiet, state, why: why ?? 'the server puts it on the branch' };
-    case 'decision': return item.state === 'needs decision' ? item : { ...quiet, state: 'needs decision', why: `did not land: ${why ?? 'no reason given'}`, settledBy: 'lead.landing' };
-    case 'judge': return item.state === 'submitted' ? { ...item, owed: 'work', why: `lands after you accept it: ${item.why ?? ''}` } : item;
-    case 'queued': return item.state === 'submitted' || item.state === 'landed' ? { ...quiet, state: 'proving', why: queueText(record, view) } : item;
-    case 'returned': return ['working', 'ready', 'submitted'].includes(item.state) ? { ...item, state, since, why: `return ${record.returns}, ${why ?? 'no reason given'}${item.state === 'working' && item.why ? `; ${item.why}` : ''}` } : item;
-    case 'unsubmitted': return item.state === 'submitted' || (item.state === 'landed' && item.why === null) ? { ...item, state, since, why } : item;
-    case 'landed': return settled(item, record) ? { ...quiet, state, why: commit ? `landed as ${commit.slice(0, 12)}` : why } : item;
-    case 'dropped': return settled(item, record) ? { ...quiet, state, why } : item;
+    case 'proving': return item.state === 'needs decision' ? item : { ...quiet, state, why: why ?? 'the server runs its proof', cause: { code: 'proof' }, said: why };
+    case 'landing': return item.state === 'needs decision' ? item : { ...quiet, state, why: why ?? 'the server puts it on the branch', cause: { code: 'joining' }, said: why };
+    case 'decision': return item.state === 'needs decision' ? item : { ...quiet, state: 'needs decision', why: `did not land: ${why ?? 'no reason given'}`, cause: { code: 'didNotLand' }, said: why, settledBy: 'lead.landing' };
+    case 'judge': return item.state === 'submitted' ? { ...item, owed: 'work', why: `lands after you accept it: ${item.why ?? ''}`, cause: { code: 'landsAfterAccept' } } : item;
+    case 'queued': return item.state === 'submitted' || item.state === 'landed' ? { ...quiet, state: 'proving', why: queueText(record, view), cause: { code: view.branches.has(record.project) ? 'inQueue' : 'landingOff' }, said: null } : item;
+    case 'returned': return ['working', 'ready', 'submitted'].includes(item.state) ? { ...item, state, since, cause: item.stuck && item.cause ? item.cause : { code: 'returned', count: record.returns }, said: why, why: `return ${record.returns}, ${why ?? 'no reason given'}${item.state === 'working' && item.why ? `; ${item.why}` : ''}` } : item;
+    case 'unsubmitted': return item.state === 'submitted' || (item.state === 'landed' && item.why === null) ? { ...item, state, since, why, cause: { code: 'notSubmitted' }, said: why } : item;
+    case 'landed': return settled(item, record) ? { ...quiet, state, why: commit ? `landed as ${commit.slice(0, 12)}` : why, cause: { code: 'onBranch', name: commit?.slice(0, 12) }, said: null } : item;
+    case 'dropped': return settled(item, record) ? { ...quiet, state, why, cause: undefined, said: why } : item;
     case 'closed': return item;
   }
 };

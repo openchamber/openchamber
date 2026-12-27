@@ -7,20 +7,20 @@ import { OpenCode } from '@opencode/client';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import type { BoardNeeds } from './LeadBoard';
+import type { BoardRow, LeadBoard as Board, LeadBoardState } from '@/hooks/useLeadBoard';
 import { I18nProvider } from '@/lib/i18n';
-import type { Session } from '@/lib/opencode/model';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { SyncProvider } from '@/sync/sync-context';
 import { createWebAPIs } from '../../../../../web/src/api/index';
 import type { QuestionDraft } from './leadDigestDraft';
-import type { LeadChild } from './leadTracks';
 import type { OverviewState } from './useOverview';
 
 plugin({ name: 'lead-digest-worker-url', setup(build) {
   build.onLoad({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({ contents: 'export default "";', loader: 'js' }));
 } });
 const { AnsweredQuestionCard, LeadQuestionCard } = await import('./LeadQuestionCard');
-const { LeadTrackRow } = await import('./LeadTrackRow');
+const { LeadBoard } = await import('./LeadBoard');
 const { LeadScope } = await import('./LeadScope');
 const { loadMarkdownRendererModule } = await import('../markdownRendererLoader');
 await loadMarkdownRendererModule();
@@ -85,9 +85,9 @@ test('team messages share the open queue and stay in place through both stages o
   const sessionId = 'ses_lead';
   const poolId = 'pool_check';
   const reads: Array<(response: Response) => void> = [];
-  fetchMock.mockImplementation(input => {
+  fetchMock.mockImplementation((input, init) => {
     const path = input instanceof Request ? input.url : String(input);
-    if (!path.endsWith('/api/openchamber/control')) return pendingFetch();
+    if (!path.endsWith('/api/openchamber/control') || String(init?.body).includes('lead.boardView')) return pendingFetch();
     return new Promise<Response>(resolve => reads.push(resolve));
   });
   const queue = (title: string) => ({ tasks: [{ key: 'worker', title, state: 'running', role: 'audit', waiting: [] }] });
@@ -107,9 +107,10 @@ test('team messages share the open queue and stay in place through both stages o
       busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, reload: () => {}, run: async () => {},
     };
     return render(<LeadScope directory="/repo" sessionId={sessionId} overview={overview} summaryTab={false}
-      news={[]} count={0} questions={null} send={null}>{null}</LeadScope>);
+      news={[]} needs={{ ...needs, count: 0 }} sent={0} needsYou={null} suggestions={null} send={null} />);
   };
   await show(1);
+  await click(host.querySelector('[data-lead-squads]') ?? undefined);
   await click(host.querySelector('[data-lead-pool]') ?? undefined);
   await answer(1, queue('Check'));
   await click(host.querySelector('[data-squad-view="messages"]') ?? undefined);
@@ -202,30 +203,123 @@ test('a decided card folds to its answer: Change while staged, no Change once se
   expect(changed).toEqual(['relay']);
 });
 
-const child = (state: LeadChild['state']): LeadChild => ({
-  session: {
-    id: 'ses_child', projectID: 'p', directory: '/repo', title: 'Relay cleanup', cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
-  } satisfies Session,
-  state,
+const row = (id: string, extra: Partial<BoardRow> = {}): BoardRow => ({
+  id, kind: 'session', title: id, state: 'working', stuck: false, since: 0, cause: null, said: null, model: null, machine: null, nodeId: null, sessionId: id,
+  task: null, tokens: null, cost: null, limit: null, attempts: 1, ...extra,
+});
+const section = (items: BoardRow[] = [], total = items.length) => ({ total, more: total > items.length, items });
+const costs = (tokens: number) => ({ landed: 2, dropped: 1, median: 4_000_000, total: { tokens, cost: 0 }, wasted: 0.25 });
+const board = (extra: Partial<Board> = {}): Board => ({
+  sessionId: 'ses_lead', at: 10 * 60_000, complete: true, unread: [], asking: 0, spend: { tokens: 90_000_000, cost: 12.5, missing: 0, own: 7_000_000 },
+  budget: { project: '/repo', spent: { tokens: 30_000_000, cost: 0 }, cap: { tokens: 40_000_000 }, percent: 75, asked: null, today: costs(1), week: costs(1) },
+  sections: { stuck: section(), working: section(), landing: section(), planned: section(), done: section(), dropped: section() }, ...extra,
+});
+const boardState = (data: Board | undefined, extra: Partial<LeadBoardState> = {}): LeadBoardState => ({
+  data, failed: false, reload: () => {}, expanded: () => false, more: () => {}, less: () => {}, saveCap: async () => {}, ...extra,
+});
+const needs = { count: 2, runs: [], runsFailed: false, runsOff: false, reloadRuns: () => {} };
+const showBoard = (state: LeadBoardState, opened: string[] = [], waiting: Partial<BoardNeeds> = {}) => render(
+  <LeadBoard state={state} needs={{ ...needs, ...waiting }} needsYou={null} summary={null} sessionId="ses_lead" directory="/repo" openTask={({ poolId, key }) => opened.push(`${poolId}/${key}`)} />,
+);
+const tile = (name: string) => host.querySelector(`[data-board-tile="${name}"] span`)?.textContent;
+const list = (name: string) => host.querySelector(`[data-lead-board="${name}"]`);
+
+test('the board names what is stuck and why, keeps finished work to the newest, folds dropped work and opens a squad task', async () => {
+  const opened: string[] = [];
+  const asked: string[] = [];
+  const sections: Board['sections'] = {
+    ...board().sections,
+    stuck: section([row('Relay', {
+      kind: 'task', task: { poolId: 'pool_1', key: 'relay' }, stuck: true, cause: { code: 'budgetStopped', count: 9_000_000, of: 8_000_000 }, said: 'Tests hang', tokens: 9_000_000, limit: 8_000_000, attempts: 2,
+    })]),
+    done: section([row('d1'), row('d2'), row('d3'), row('d4')], 1286),
+    dropped: section([row('old idea')], 3),
+  };
+  await showBoard(boardState(board({ sections }), { more: (name) => asked.push(name) }), opened);
+  expect(['needs', 'stuck', 'working', 'done'].map(tile)).toEqual(['2', '1', '0', '1,286']);
+  const stuck = list('stuck')?.querySelector('li');
+  for (const text of ['Relay', 'Stopped at its limit: 9M of 8M tokens. The lead decides.', 'Tests hang', 'Attempt 2']) expect(stuck?.textContent).toContain(text);
+  await click(stuck?.querySelector('button') ?? undefined);
+  expect(opened).toEqual(['pool_1/relay']);
+  expect(list('done')?.querySelectorAll('li')).toHaveLength(3);
+  await click(host.querySelector('[data-board-more="done"]') ?? undefined);
+  expect(asked).toEqual(['done']);
+  expect(list('dropped')?.querySelectorAll('li')).toHaveLength(0);
+  await click(list('dropped')?.querySelector('button') ?? undefined);
+  expect(list('dropped')?.querySelectorAll('li')).toHaveLength(1);
 });
 
-test('a track shows what its child session reports and opens that session, and one without a session is plain text', async () => {
-  const opened: string[] = [];
-  const minute = 60_000;
-  await render(
-    <ul>
-      <LeadTrackRow track={{ id: 'relay', title: 'Relay', line: 'tests on CI', sessionId: 'ses_child' }} child={child({ kind: 'waiting', waitingFor: 'CI run', at: 0, minutes: 20 })} now={5 * minute} onOpen={(entry) => opened.push(entry.session.id)} />
-      <LeadTrackRow track={{ id: 'docs', title: 'Docs', line: 'broke the build', sessionId: 'ses_child' }} child={child({ kind: 'failed' })} now={5 * minute} onOpen={() => undefined} />
-      <LeadTrackRow track={{ id: 's-1', title: '', line: 'an old `line`', sessionId: undefined }} child={undefined} now={5 * minute} onOpen={() => undefined} />
-    </ul>,
-  );
-  const rows = Array.from(host.querySelectorAll('[data-lead-track]'));
-  expect(rows[0].textContent).toBe('Relaytests on CIWaiting: CI run · 5 of ~20 min');
-  expect(rows[1].getAttribute('data-lead-track-state')).toBe('failed');
-  expect(rows[1].textContent).toContain('Failed');
-  expect(rows[2].textContent).toBe('an old line');
-  expect(rows[2].querySelector('button')).toBeNull();
-  await click(rows[0].querySelector('button') ?? undefined);
-  expect(opened).toEqual(['ses_child']);
+test('a board that could not read everything never passes unknown for none, and a failed update keeps and dates the old one', async () => {
+  await showBoard(boardState(board({ unread: ['squads'], complete: false, budget: null })));
+  expect(tile('working')).toBe('—');
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Couldn’t read: squads.');
+  expect(host.textContent).not.toContain('No work yet');
+  expect(host.querySelector('[data-lead-cost="today"]')?.textContent).toContain('—');
+  await showBoard(boardState(board({ sections: { ...board().sections, working: section([row('Docs')]) } }), { failed: true }));
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Couldn’t update the board.');
+  expect(list('working')?.textContent).toContain('Docs');
+  await showBoard(boardState(undefined, { failed: true }));
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Couldn’t load the board.');
+});
+
+test('costs show tokens first, and the daily cap is saved in millions, kept open when saving fails, and removed', async () => {
+  const saved: string[] = [];
+  let refuse = true;
+  await showBoard(boardState(board(), { saveCap: async (cap) => {
+    if (refuse) throw new Error('refused');
+    saved.push(JSON.stringify(cap));
+  } }));
+  const figure = (name: string) => host.querySelector(`[data-lead-cost="${name}"]`)?.textContent;
+  expect(figure('today')).toBe('Project today30M tokens');
+  expect(figure('cap')).toContain('75% used');
+  expect(figure('typical')).toContain('4M tokens');
+  expect(figure('wasted')).toContain('25%');
+  expect(figure('total')).toBe('90M tokens on the work · $12.50 · 7M on the lead itself');
+  const edit = () => click(host.querySelector('[data-lead-cap-edit]') ?? undefined);
+  await edit();
+  expect(host.querySelector('input')?.value).toBe('40');
+  const submit = () => act(async () => { host.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await submit();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save the cap');
+  refuse = false;
+  await submit();
+  expect(host.querySelector('form')).toBeNull();
+  await edit();
+  await click(host.querySelector('[data-lead-cap-remove]') ?? undefined);
+  expect(saved).toEqual(['{"tokens":40000000}', '{"off":true}']);
+});
+
+test('a waiting workflow run without its card never reads as nothing to do, and only the lead that asked points at its card', async () => {
+  const none = { count: 0 };
+  await showBoard(boardState(board({ asking: 1 })), [], { ...none, runsOff: true });
+  expect(tile('needs')).toBe('—');
+  expect(host.textContent).toContain('workflows are turned off in Settings');
+  expect(host.textContent).not.toContain('No work yet');
+  let read = 0;
+  await showBoard(boardState(board(), { reload: () => { read += 1; } }), [], { ...none, runsFailed: true, reloadRuns: () => { read += 1; } });
+  expect(tile('needs')).toBe('—');
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Couldn’t read: workflows.');
+  await click(host.querySelector('[role="status"] button') ?? undefined);
+  expect(read).toBe(2);
+  const budget = { ...board().budget!, asked: { cap: { tokens: 50_000_000 }, by: 'ses_other' } };
+  await showBoard(boardState(board({ budget })));
+  expect(host.textContent).not.toContain('asks for a new cap');
+  await showBoard(boardState(board({ budget })), [], { runs: [{ sessionId: 'ses_other', runId: 'wf_1', from: undefined }] });
+  expect(host.textContent).toContain('asks for a new cap: 50M tokens');
+});
+
+test('a grouped number is not taken for a thousand times smaller cap', async () => {
+  await showBoard(boardState(board()));
+  await click(host.querySelector('[data-lead-cap-edit]') ?? undefined);
+  const save = () => host.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled;
+  const type = (value: string) => act(async () => {
+    const input = host.querySelector('input')!;
+    // React was loaded before this DOM existed, so it does not listen for native input events here.
+    const [, props] = Object.entries(input).find(([key]) => key.startsWith('__reactProps'))!;
+    props.onChange({ target: { value } });
+  });
+  for (const [value, refused] of [['1,500', true], ['1.500', true], ['1 500', false], ['1,5', false], ['0.125', false]] as const) {
+    await type(value);
+    expect([value, save()]).toEqual([value, refused]);
+  }
 });

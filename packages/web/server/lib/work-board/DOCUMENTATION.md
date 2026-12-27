@@ -1,6 +1,7 @@
 # Work board
 
-The `lead.board` action: one text about all work a session started. It is a
+The `lead.board` action: one text about all work a session started, for its
+lead. `lead.boardView` gives the same board as data to the lead panel. Both are a
 projection over what other modules store. The only thing it owns is the
 `board_marks` table in `<dataDir>/openchamber.sqlite` (`../orchestrator/`).
 
@@ -57,6 +58,11 @@ projection over what other modules store. The only thing it owns is the
 - The board text stays within 6,000 characters. Each section leaves room for
   the ones after it and ends with how many it left out. The summary that opens
   a wake message (`../watch/`) stays within 1,500.
+- `lead.boardView` (`user-board.ts`) is a user action: refused for an agent and
+  absent from its tool. It returns counts for every list and a bounded number of
+  rows, more through `lists`. A waiting run with a decision is left out of the
+  rows because the panel shows its card. Causes are codes with their data; the
+  UI words them.
 - A source that cannot be read is named in the answer. The other sources still
   show. `complete: false` from the team is said too.
 
@@ -66,7 +72,8 @@ projection over what other modules store. The only thing it owns is the
 
 A lead read full JSON from several actions and opened transcripts to put it
 together. The board answers what to do next in one read. Scripts that need
-fields use `lead.team` and `squad.status`.
+fields use `lead.team` and `squad.status`. The panel needs rows it can open and
+translate, so it has its own shape over the same items (`lead.boardView`).
 
 ### Why a mark stores a time and not a flag
 

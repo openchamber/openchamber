@@ -86,6 +86,6 @@ export const createCaps = ({ store, settings, daily, projects, leads, tellOwner,
     lifted();
   };
 
-  return { refusal, mayStart, line, check };
+  return { read, refusal, mayStart, line, check };
 };
 export type Caps = ReturnType<typeof createCaps>;

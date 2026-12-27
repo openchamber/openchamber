@@ -8,7 +8,7 @@ const parse = <T>(schema: z.ZodType<T>, value: SQLOutputValue | undefined) => sc
 const marks = (states: readonly LandingState[]) => states.map(() => '?').join();
 const leaseSchema = z.object({ pid: z.number(), start: z.string().nullable() });
 
-export const createLandingStore = (dataDir: string) => {
+export const createLandingStore = (dataDir: string, changed?: (owner: string) => void) => {
   let connection: SqliteConnection | undefined;
   const db = () => connection ??= openOrchestrator(dataDir);
   const records = (where: string, values: (string | number)[]) => db().all(`SELECT body FROM landing_records WHERE ${where} ORDER BY rowid`, values).map(({ body }) => parse(recordSchema, body));
@@ -17,13 +17,18 @@ export const createLandingStore = (dataDir: string) => {
     db().run(`INSERT INTO landing_records(id,project,item,owner,state,at,body) VALUES(?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET project=excluded.project,item=excluded.item,owner=excluded.owner,state=excluded.state,at=excluded.at,body=excluded.body`,
     [id, project, item, owner, state, at, JSON.stringify(record)]);
+    changed?.(owner);
   };
   const get = (id: string) => records('id=?', [id])[0] ?? null;
 
   return {
     exists: () => Boolean(connection) || hasOrchestrator(dataDir, 'watch'),
     get, write,
-    remove: (id: string) => db().run('DELETE FROM landing_records WHERE id=?', [id]),
+    remove: (id: string) => {
+      const record = get(id);
+      db().run('DELETE FROM landing_records WHERE id=?', [id]);
+      if (record) changed?.(record.owner);
+    },
     change: (id: string, edit: (record: LandingRecord) => Partial<LandingRecord> | null) => db().transaction(() => {
       const record = get(id);
       const patch = record && edit(record);

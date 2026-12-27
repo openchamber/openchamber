@@ -4,7 +4,7 @@ import { useI18n } from '@/lib/i18n';
 import { usePageValue } from '@/hooks/useLeadPages';
 
 const sections = {
-  completed: { title: 'lead.completedDirections', icon: 'checkbox-circle' },
+  directions: { title: 'lead.directions', icon: 'route' },
   decisions: { title: 'lead.decisions', icon: 'bookmark' },
   goal: { title: 'sessions.sidebar.sections.link.goal', icon: 'target' },
   sources: { title: 'lead.sources', icon: 'file' },
@@ -36,8 +36,7 @@ export function LeadSection({ kind, count, more, children }: {
   return (
     <section data-lead-section={kind}>
       <h3>
-        <button type="button" data-lead-completed={kind === 'completed' ? '' : undefined}
-          aria-expanded={!!expanded} onClick={() => setExpanded(expanded ? 0 : 1)}
+        <button type="button" aria-expanded={!!expanded} onClick={() => setExpanded(expanded ? 0 : 1)}
           className="group/lead-section flex min-h-[2.55rem] w-full items-center gap-2 rounded-md px-2 text-start typography-meta text-[var(--oc-text-intermediate)] transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11">
           <Icon name={section.icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="font-medium">{t(section.title)}</span>
