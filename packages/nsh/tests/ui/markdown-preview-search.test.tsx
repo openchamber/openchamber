@@ -49,16 +49,16 @@ describe("MarkdownPreviewSearch", () => {
   test("typing searches after the debounce and shows the position", async () => {
     const app = await openUnit("markdown-preview-search");
     await app.type(input, "alpha");
-    await app.wait(120);
+    await app.waitFor("text:1/2");
     expect(app.texts()).toContain("1/2");
-    expect(match(app)).toBe("1/2");
+    await app.waitUntil(() => match(app) === "1/2");
     expect(app.accessibility(`id:${id}-count`)?.label).toBe("1 of 2");
   });
 
   test("next and previous wrap around the matches", async () => {
     const app = await openUnit("markdown-preview-search");
     await app.type(input, "alpha");
-    await app.wait(120);
+    await app.waitFor("text:1/2");
     await app.press(`id:${id}-next`);
     expect(app.texts()).toContain("2/2");
     await app.press(`id:${id}-previous`);
@@ -70,7 +70,7 @@ describe("MarkdownPreviewSearch", () => {
   test("Return moves to the next match", async () => {
     const app = await openUnit("markdown-preview-search");
     await app.type(input, "alpha");
-    await app.wait(120);
+    await app.waitFor("text:1/2");
     await app.submit(input);
     expect(app.texts()).toContain("2/2");
   });

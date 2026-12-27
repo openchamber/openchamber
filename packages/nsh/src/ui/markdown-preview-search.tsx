@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { InputRef } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -65,9 +65,11 @@ export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
 
   const runSearch = (nextQuery: string, keepIndex = false) => {
     const nextTotal = props.findMatches?.(nextQuery) ?? 0;
-    searched.set(nextQuery);
-    total.set(nextTotal);
-    index.set(!keepIndex || nextTotal === 0 ? 0 : Math.min(index(), nextTotal - 1));
+    batch(() => {
+      searched.set(nextQuery);
+      total.set(nextTotal);
+      index.set(!keepIndex || nextTotal === 0 ? 0 : Math.min(index(), nextTotal - 1));
+    });
   };
 
   const scheduleSearch = (nextQuery: string, keepIndex = false) => {
