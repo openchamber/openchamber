@@ -1,0 +1,190 @@
+diff --git a/crates/nsh-platform-windows/src/decor.rs b/crates/nsh-platform-windows/src/decor.rs
+--- a/crates/nsh-platform-windows/src/decor.rs
++++ b/crates/nsh-platform-windows/src/decor.rs
+@@ -130,9 +130,10 @@ fn det4(m: &[[f32; 4]; 4]) -> f32 {
+ }
+ 
+ /// How far the view's own decoration reaches out of its bounds (points):
+-/// shadows, the outline, filters.
++/// shadows, the outline, filters, glyphs taller than their line.
+ pub(crate) fn outset(state: &ViewState) -> f32 {
+-    let mut o: f32 = 0.0;
++    let (above, below) = crate::text::overhang(state);
++    let mut o = above.max(below);
+     let outline = state.style.outline;
+     if outline.is_visible() {
+         o = o.max((outline.offset + outline.width).0);
+diff --git a/crates/nsh-platform-windows/src/render.rs b/crates/nsh-platform-windows/src/render.rs
+--- a/crates/nsh-platform-windows/src/render.rs
++++ b/crates/nsh-platform-windows/src/render.rs
+@@ -1478,8 +1478,10 @@ pub(super) fn draw_content_inner(
+         cx.push_clip_rounded(crate::geom::rect(0.0, 0.0, w, h), state.radii());
+     } else if content {
+         // The view's own content stays inside it, as a UIKit view's drawing
+-        // stays in its backing store.
+-        cx.push_clip_rect(0.0, 0.0, w, h);
++        // stays in its backing store. Glyphs taller than their line show
++        // whole, as in CSS.
++        let (above, below) = crate::text::overhang(&state);
++        cx.push_clip_rect(0.0, -above, w, h + above + below);
+     }
+     if content {
+         crate::text::draw(cx, &state);
+@@ -4928,6 +4930,60 @@ mod tests {
+         assert_eq!(fringe, 0, "expected grayscale text inside rounded clip");
+     }
+ 
++    /// A line height below the font's own height leaves descenders under
++    /// the text's box: they show, inside its painted area, unless the view
++    /// clips.
++    #[test]
++    fn descenders_below_a_tight_line_are_drawn() {
++        use nsh_core::{AttributedText, ResolvedTextStyle, TextEngine, TextSpan};
++        let Ok(gfx) = gfx::get() else {
++            return;
++        };
++        let engine = crate::text::DWriteTextEngine::new("Segoe UI".into());
++        let text = std::sync::Arc::new(AttributedText {
++            text: "g".into(),
++            spans: vec![TextSpan {
++                start: 0,
++                end: 1,
++                style: ResolvedTextStyle {
++                    font_size: Points(30.0),
++                    line_height: Points(30.0),
++                    color: Color(0xff0000ff),
++                    ..Default::default()
++                },
++            }],
++            ..Default::default()
++        });
++        let prepared = engine.prepare(&text);
++        let measured = engine.measure(&prepared, None);
++        assert_eq!(measured.height.0, 30.0);
++        let layout = engine.layout(&prepared, measured);
++        for scale in [1.0f32, 1.5, 2.0] {
++            let size = ((60.0 * scale) as u32, (60.0 * scale) as u32);
++            let bottom = |clips: bool| {
++                let surface = Surface::new(Default::default());
++                surface.resized(size, scale);
++                let tv = view(
++                    Some(&surface.root),
++                    2,
++                    ViewKind::Text,
++                    rect(10.0, 10.0, measured.width.0, 30.0),
++                );
++                tv.state_mut().style.overflow_hidden = clips;
++                crate::text::set(&tv, &text, &layout, Bounds::new(Point::default(), measured));
++                let area = own_area(&tv.state());
++                let into = target(&gfx, size);
++                draw_into(&surface, &gfx, &into, scale, false, None, None, None).unwrap();
++                let (.., y1) = red_extent(&read(&gfx, &into, size), size).expect("the glyph");
++                assert!(y1 as f32 <= (10.0 + area.bottom) * scale, "outside its painted area");
++                y1
++            };
++            let edge = (40.0 * scale) as u32;
++            assert!(bottom(true) <= edge, "clipped at {scale}");
++            assert!(bottom(false) > edge, "cut at {scale}");
++        }
++    }
++
+     /// A multi-rect partial frame on an opaque target (which clips through
+     /// `push_clip_geometry`) renders text identically to a whole frame,
+     /// avoiding text flickering when several areas redraw.
+diff --git a/crates/nsh-platform-windows/src/text.rs b/crates/nsh-platform-windows/src/text.rs
+--- a/crates/nsh-platform-windows/src/text.rs
++++ b/crates/nsh-platform-windows/src/text.rs
+@@ -3616,6 +3616,35 @@ fn selection_tint(text: &AttributedText) -> Color {
+     base.with_alpha(0.3)
+ }
+ 
++/// How far (above, below) the glyphs' fonts reach out of the lines' boxes:
++/// a `lineHeight` below the font's own height leaves descenders (and marks
++/// over capitals) outside the first and the last line. Zero for a view that
++/// clips.
++pub(crate) fn overhang(state: &ViewState) -> (f32, f32) {
++    if state.clips() || state.frame.size.width.0 <= 0.0 || state.frame.size.height.0 <= 0.0 {
++        return (0.0, 0.0);
++    }
++    let Some(layout) = state
++        .text
++        .as_ref()
++        .and_then(|drawn| drawn.layout.downcast::<WinLayout>())
++    else {
++        return (0.0, 0.0);
++    };
++    let (Some(first), Some(last)) = (layout.lines.first(), layout.lines.last()) else {
++        return (0.0, 0.0);
++    };
++    let reach = |line: &Line, side: fn(&FontInfo) -> f32| {
++        layout.runs[line.runs.clone()]
++            .iter()
++            .map(|run| side(&run.font))
++            .fold(0.0, f32::max)
++    };
++    let above = reach(first, |font| font.extents.0) - first.info.ascender.0;
++    let below = reach(last, |font| font.extents.1) - last.info.descender.0;
++    (above.max(0.0), below.max(0.0))
++}
++
+ /// Draws a text view's text.
+ pub(crate) fn draw(cx: &mut DrawCx<'_>, state: &ViewState) {
+     let Some(drawn) = &state.text else { return };
+diff --git a/crates/nsh-platform-windows/src/text_input/decorations.rs b/crates/nsh-platform-windows/src/text_input/decorations.rs
+--- a/crates/nsh-platform-windows/src/text_input/decorations.rs
++++ b/crates/nsh-platform-windows/src/text_input/decorations.rs
+@@ -459,7 +459,16 @@ impl InputState {
+         let s = self.scale.get().max(0.01);
+         let point =
+             |p: windows::Win32::Foundation::POINT| ((p.x - ox) as f32 / s, (p.y - oy) as f32 / s);
+-        let vertical = |baseline: f32| fill_vertical(d.height, baseline, metrics);
++        // RichEdit puts all the room of a line above its text, where CSS puts
++        // half of it below, so a chip centered on the text would end past the
++        // last line and be cut off there. It ends no lower than the font does.
++        let vertical = |baseline: f32| {
++            let (y, height) = fill_vertical(d.height, baseline, metrics);
++            if height > metrics.ascent + metrics.descent {
++                return (y, height);
++            }
++            (y.min(baseline + metrics.descent - height), height)
++        };
+         if let Some(label) = &d.label {
+             let Some((chip, format)) = self.fit_label(d, label) else {
+                 return;
+diff --git a/crates/nsh-platform-windows/src/text_input/decorations/tests.rs b/crates/nsh-platform-windows/src/text_input/decorations/tests.rs
+--- a/crates/nsh-platform-windows/src/text_input/decorations/tests.rs
++++ b/crates/nsh-platform-windows/src/text_input/decorations/tests.rs
+@@ -420,3 +420,33 @@ fn the_mouse_over_a_chip_is_told_once() {
+     assert!(!pointing(&f.view, x, y));
+     hovered(&f.surface, None);
+ }
++
++#[test]
++fn a_chip_ends_inside_its_line() {
++    for scale in [1.0f32, 1.25, 1.5, 2.0] {
++        let f = Field::new("", &[]);
++        f.surface
++            .resized(((800.0 * scale) as u32, (600.0 * scale) as u32), scale);
++        let mut config = InputConfig {
++            multiline: true,
++            ..Default::default()
++        };
++        config.style.font_size = Points(14.0);
++        config.style.line_height = Points(21.0);
++        super::super::config(&f.surface, &f.view, &config);
++        f.input.scale.set(scale);
++        value(&f.view, "@pic.jpg", 1);
++        decorations(&f.view, vec![chip(0, 8, "pasted picture.jpg")].into());
++        f.input.place_decorations();
++        let pieces = f.input.decor.pieces.borrow();
++        let [piece] = &pieces[..] else {
++            panic!("one chip");
++        };
++        assert!(
++            piece.y >= 0.0 && piece.y + piece.height <= 21.0,
++            "at {scale}: {}..{}",
++            piece.y,
++            piece.y + piece.height
++        );
++    }
++}
