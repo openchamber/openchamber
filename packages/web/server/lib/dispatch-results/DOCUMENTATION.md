@@ -264,7 +264,8 @@ the batch comes from the owner's board (`../work-board/`).
   `state`, and its body opens with `Status: <state>` (*Delivery by status*).
   A failure or stop says so ("The session failed: …", "stopped before it
   finished") and keeps any last reply; an empty completed answer says it had
-  no text, never silence.
+  no text, never silence. A session stopped at its budget (`../budgets/`) adds
+  what it spent and the owner's choices, with `status` `needs-decision`.
 - `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto?, wakesLead?, cause?, wait?, lands? }`,
   `state` one of `completed`, `error`, `cancelled`: how the turn ended.
   `status` is what the child reported (`done`, `waiting`, `needs-decision`,

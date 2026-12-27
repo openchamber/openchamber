@@ -546,7 +546,7 @@ export const createWorkflowRuntime = ({
       status: source.current === null ? 'missing' : source.current.trim() === run.script.trim() ? 'same' : 'changed',
     };
     return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile,
-      roundPlan: run.round?.plan };
+      roundPlan: run.round?.plan, directory: run.directory };
   };
 
   const agentDetail = async ({ runId, key }: RunInput & { key: string }) => {

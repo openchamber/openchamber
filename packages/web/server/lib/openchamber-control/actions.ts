@@ -33,6 +33,7 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'lead.publish', title: 'Send the final answer to Chat', description: 'Lead only. Call without arguments as your last tool on every background turn whose reply the user must see: a question or decision, an answer they asked for, a blocker, risk or cost change, a finished result. On success, your next final answer appears in Chat. A refusal throws inside a script.' },
   { action: 'lead.board', title: 'Read your board', description: 'One short text about all work this session started: what needs a decision, what is finished and not judged, what stopped or is stuck and why, who works on what, and the spend. Any session with ownWork sessions, squads or workflow runs may call it. No parameters for the board. item with one id, such as squad_…/build, ses_… or wf_…, gives that item in full: report, evidence, attempts. item "unfinished" or "finished" gives that whole list. judged with a list of ids, or ["finished"] for all work that ended with nothing open, takes finished or stopped work you have dealt with off the board; accept, rework, new work and archive do that by themselves' },
   { action: 'lead.landing', title: 'Land finished work', description: 'OpenChamber proves and lands what agents submit with land in their final report, one commit each, and returns what fails to its worker with the log. No parameters: whether it is on for this project, what is on its way and which copies hold changes nobody submitted. landing:{branch,proof,command?,minutes?,copies?,parallel?} asks the user to turn it on; only they can. landing:{off:true} turns it off. item, decision ("retry" or "drop") and reason settle one that needs a decision. Any session that runs agents may call it' },
+  { action: 'lead.budget', title: 'Read or limit what agents spend', description: 'What finished work of this project cost, by kind and model, and its daily cap. No parameters to read. item and budget set how many tokens one open item may take: at that number OpenChamber stops its turn, keeps its copy and session and asks you. cap:{tokens?,dollars?} asks the user for a limit on one day of agent work in this project: at the cap nothing new starts, running work goes on. You may lower a cap yourself; only the user turns it on, raises it or removes it with cap:{off:true}. Any session that runs agents may call it' },
   { action: 'lead.team', title: "Read the lead's team", description: 'Lead only. The data behind the session part of lead.board, for scripts: who works, waits, is blocked or idle, what each spent and what every unfinished Squad has queued and why. No parameters' },
   { action: 'lead.decisions', title: 'Read or record a lead decision', description: 'Lead only. Read newest decisions first, or pass nextBefore as before for older ones. Record your own choice with topic, decision and reason. supersedes replaces a current decision of yours by id. User answers are recorded automatically.' },
   { action: 'lead.brief', title: "Keep the lead's brief", description: 'Only in a lead session. Without parameters it returns the brief. brief replaces the free text (goal, outcomes, rules) and edits changes parts of it; strands sets or closes strands of work by id. The answer says how full the brief is. A refusal throws inside a script' },
@@ -212,7 +213,17 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
   window: { type: 'string', description: 'Usage window key from the provider' },
   remainingPercent: { type: 'number', minimum: 0, maximum: 100 },
   reset: { type: 'boolean', description: 'Wake on a confirmed usage window reset' },
-  item: { type: 'string', description: 'lead.board, lead.landing: one item id from the board. lead.board also takes unfinished or finished for a whole list' },
+  item: { type: 'string', description: 'lead.board, lead.landing, lead.budget: one item id from the board. lead.board also takes unfinished or finished for a whole list' },
+  budget: { type: 'integer', minimum: 1000, description: 'Tokens the whole work may take, cache included, as the board counts them. At 75% the worker is told, at 100% its turn stops and you decide. session.create with ownWork; session.send and session.fork with returnResult; lead.budget with item. Without it squad tasks stop at 4 times what landed tasks of their kind usually take, and sessions have no limit' },
+  cap: {
+    type: 'object',
+    properties: {
+      tokens: { type: 'integer', minimum: 1, description: 'Tokens agents of this project may take in one day' },
+      dollars: { type: 'number', description: 'Dollars in one day. Models on a subscription report 0' },
+      off: { type: 'boolean', description: 'true asks the user to remove the cap' },
+    },
+    description: 'lead.budget: the daily cap to ask for, {tokens}, {dollars}, both or {off:true}',
+  },
   landing: {
     type: 'object',
     properties: {

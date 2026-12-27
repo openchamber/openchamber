@@ -13,6 +13,7 @@ import { cardAnchor } from './publication.js';
 import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
 import type { createTeamStatus } from './team-status.js';
+import type { BudgetRuntime } from '../budgets/runtime.js';
 import type { LandingRuntime } from '../landing/runtime.js';
 import type { WorkBoard } from '../work-board/board.js';
 import type { createPoolStore } from '../pools/store.js';
@@ -31,6 +32,7 @@ interface LeadSession {
 export interface LeadActionDependencies {
   board: WorkBoard;
   landing: LandingRuntime['execute'];
+  budget: BudgetRuntime['execute'];
   readPool: ReturnType<typeof createPoolStore>['details'];
   readTeam: ReturnType<typeof createTeamStatus>;
   journal: LeadJournal;
@@ -50,7 +52,7 @@ export interface LeadActionDependencies {
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'landing' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
+type LeadActionInput = Pick<ControlInput, 'landing' | 'cap' | 'budget' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -132,7 +134,7 @@ const applyEdits = (body: string, edits: readonly z.infer<typeof editSchema>[]):
   return { body: result };
 };
 
-export const createLeadActions = ({ board, landing, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
+export const createLeadActions = ({ board, landing, budget, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
   const oneBriefWriteAtATime = createKeyedSerializer();
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
@@ -331,6 +333,10 @@ export const createLeadActions = ({ board, landing, getSession, updateMetadata, 
     if (action === 'lead.landing') {
       if (!contextSessionId) throw createError('lead.landing needs a calling session', 400);
       return landing(contextSessionId, input);
+    }
+    if (action === 'lead.budget') {
+      if (!contextSessionId) throw createError('lead.budget needs a calling session', 400);
+      return budget(contextSessionId, input);
     }
     if (action === 'lead.team') {
       const session = await requireLead(contextSessionId);

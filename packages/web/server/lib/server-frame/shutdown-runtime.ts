@@ -48,6 +48,7 @@ interface ShutdownDependencies {
   laterPagesRuntime?: OptionalStop;
   sessionLead?: OptionalStop;
   landingRuntime?: OptionalStop;
+  budgetRuntime?: OptionalStop;
   mergeFollowRuntime?: OptionalStop;
   messageQueueRuntime?: OptionalStop;
   dispatchResultsRuntime?: OptionalStop;
@@ -130,6 +131,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     laterPagesRuntime,
     sessionLead,
     landingRuntime,
+    budgetRuntime,
     mergeFollowRuntime,
     messageQueueRuntime,
     dispatchResultsRuntime,
@@ -230,6 +232,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
 
     const cleanupOperations: [name: string, cleanup: Cleanup, timeoutMs?: number][] = [
       ['landing', () => landingRuntime?.stop?.(), LANDING_TIMEOUT_MS],
+      ['budgets', () => budgetRuntime?.stop?.()],
       ['running commands', stopExecCommands],
       ['relay timer', () => clearInterval(getRelayReconcileTimer() ?? undefined)],
       ['extension pages', () => getGuestSurfaceRuntime()?.stop()],

@@ -7,7 +7,8 @@ many agents: a review per file, an audit across many routes, a migration of
 many files, research cross-checked across sources. OpenChamber runs the script
 here, in its own server, so the agent that asked stays free. The user approves
 each run's plan in the chat before anything starts, unless they let agents
-start runs without approval, and when the run ends its report is delivered
+start runs without approval. At the daily cap of the project no new run starts
+(`admission.ts`, `../budgets/`), while running and resumed ones go on. When the run ends its report is delivered
 into the session that proposed it.
 
 The tool is off until the user turns it on (`agentWorkflowToolEnabled`, Settings

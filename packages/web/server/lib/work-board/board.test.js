@@ -64,7 +64,7 @@ it('sorts squad tasks and runs by what the owner has to do with them', async () 
   finish(pool, 'asks', { summary: 'Which color?', state: 'needs-decision', question: 'Red or blue?' });
   finish(pool, 'partial', { summary: 'Half of it works', outcome: 'partial' });
   finish(pool, 'accepted', { summary: 'All green', outcome: 'pass' });
-  const text = (await board({ pools: [pool], runs: [run(), run({ id: 'wf_landing1', name: 'turn-on-landing' }), run({ id: 'wf_87654321', state: 'waiting', questions: [{ question: 'Ship it?', askedAt: NOW }] })] }).execute(owner, {})).board;
+  const text = (await board({ pools: [pool], runs: [run(), run({ id: 'wf_landing1', name: 'turn-on-landing' }), run({ id: 'wf_cap1', name: 'set-daily-cap' }), run({ id: 'wf_87654321', state: 'waiting', questions: [{ question: 'Ship it?', askedAt: NOW }] })] }).execute(owner, {})).board;
   const { 'Need a decision': decisions, 'To judge': judge, Finished: finished, Working: working, Counts: counts } = sections(text);
   expect(decisions).toContain(`${idOf(pool, 'asks')}`);
   expect(decisions).toContain('Red or blue?');

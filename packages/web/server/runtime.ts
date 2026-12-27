@@ -153,7 +153,7 @@ import { createLaterPages } from './lib/openchamber-control/later-pages.js';
 import { createMergeFollowRuntime } from './lib/github/merge-follow.js';
 import { createWorkflowAgentSessions } from './lib/workflows/agent-session.js';
 import { createWorkflowServices } from './lib/workflows/services.js';
-import { createPoolServer } from './lib/pools/server.js'; import { shownId } from './lib/pools/names.js'; import { createLandingServer } from './lib/landing/server.js';
+import { createPoolServer } from './lib/pools/server.js'; import { shownId } from './lib/pools/names.js'; import { createLandingServer } from './lib/landing/server.js'; import { createBudgetServer } from './lib/budgets/server.js';
 import { isWorkflowTriggerOwner } from './lib/workflows/triggers/runtime.js';
 import { createWebhookServerOptions } from './lib/workflows/webhooks/server-options.js';
 import { createWaitingPageAnnouncer } from './lib/opencode/waiting-page-announcer.js';
@@ -1076,7 +1076,7 @@ const { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRunti
   dataDir: OPENCHAMBER_DATA_DIR, index: () => sessionIndexRuntime, quiet: quietCompaction, broadcast: broadcastOpenChamberUiEvent,
   readStoredSessionMetadata, updateSessionMetadataWith, persistSessionMetadataPatch,
   pendingRequests: sessionRuntime.getPendingBlockingRequestsSnapshot,
-  pools: (): LeadPools => poolRuntime, landing: () => landingRuntime, readRuns: (sessionId) => workflowRuntime.list({ sessionId }),
+  pools: (): LeadPools => poolRuntime, landing: () => landingRuntime, budgets: () => budgetRuntime, readRuns: (sessionId) => workflowRuntime.list({ sessionId }),
   readWatch: (id, after): ReturnType<OverviewSources['readWatch']> => watchRuntime.readQuota(id, after),
   resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
   executeControl: (...args) => openChamberControlService.execute(...args),
@@ -1206,7 +1206,7 @@ const dispatchResultsRuntime = createDispatchResultsRuntime({
   buildOpenCodeUrl, getOpenCodeAuthHeaders,
   ownWorkSources: () => ({ extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, workflows: workflowRuntime, waitsOnAnswer: (sessionID) => sessionRuntime.getPendingBlockingRequestsSnapshot()[sessionID] !== undefined }),
   dataDir: OPENCHAMBER_DATA_DIR, outbox: machineOutbox, machineLabel: readServerLabel,
-  isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+  isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID), stopNotice: (sessionID) => budgetRuntime.stopNotice(sessionID),
 });
 
 const prWatchRuntime = createPrWatchRuntime({
@@ -1270,12 +1270,12 @@ const workflowRuntime = createWorkflowServices({
   startsWithoutApproval: (sessionID) => sessionLead.startsWorkflowWithoutApproval(sessionID),
   onQuestionChange: announceWaitingPage, onWorkChanged: () => desktopWork.changed(),
   pushQuestion: (event) => maybeSendPushForTrigger(event),
-  readSettings: readWorkflowSettings,
+  readSettings: readWorkflowSettings, refuseRun: (directory) => budgetRuntime.refuseRun(directory),
   extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, openCodeHub: globalMessageStreamHub,
   webhooks: createWebhookServerOptions({ crypto, relayKeyStore, readSettings: readSettingsFromDiskMigrated }),
 });
-const poolRuntime = createPoolServer(OPENCHAMBER_DATA_DIR, workflowAgentSessions, workflowRuntime, openCodeSessionClient, readSettingsFromDiskMigrated, (id, pool) => { sessionLead.poolChanged(id, pool); if (pool) landingRuntime.squadChanged(shownId(pool.poolId)); }, (id) => sessionIndexRuntime.index.get(id), globalMessageStreamHub, watchRuntime.reports.acceptNote, () => landingRuntime);
-setWorkflowAgentResultHandler(poolRuntime.receive); const landingRuntime = createLandingServer({ dataDir: OPENCHAMBER_DATA_DIR, workflows: workflowRuntime, squads: () => poolRuntime.landings, boardItems: sessionLead.boardItems, note: watchRuntime.reports.acceptNote, post: workflowAgentSessions.postSynthetic, archiveState: (id) => openChamberSessionService.sessionArchive.archiveState(id), directoryOf: (id) => openChamberControlService.resolveSessionDirectory(id), environment: () => openCodeLifecycleRuntime.getManagedOpenCodeProcessEnv() ?? { ...process.env, PATH: buildAugmentedPath() }, index: () => sessionIndexRuntime.index, client: openCodeSessionClient, readMetadata: readStoredSessionMetadata });
+const poolRuntime = createPoolServer(OPENCHAMBER_DATA_DIR, workflowAgentSessions, workflowRuntime, openCodeSessionClient, readSettingsFromDiskMigrated, (id, pool) => { sessionLead.poolChanged(id, pool); if (pool) { landingRuntime.squadChanged(shownId(pool.poolId)); budgetRuntime.squadChanged(pool.poolId); } }, (id) => sessionIndexRuntime.index.get(id), globalMessageStreamHub, watchRuntime.reports.acceptNote, () => landingRuntime, (directory) => budgetRuntime.mayStart(directory));
+setWorkflowAgentResultHandler(poolRuntime.receive); const landingRuntime = createLandingServer({ dataDir: OPENCHAMBER_DATA_DIR, workflows: workflowRuntime, squads: () => poolRuntime.landings, boardItems: sessionLead.boardItems, note: watchRuntime.reports.acceptNote, post: workflowAgentSessions.postSynthetic, archiveState: (id) => openChamberSessionService.sessionArchive.archiveState(id), directoryOf: (id) => openChamberControlService.resolveSessionDirectory(id), environment: () => openCodeLifecycleRuntime.getManagedOpenCodeProcessEnv() ?? { ...process.env, PATH: buildAugmentedPath() }, index: () => sessionIndexRuntime.index, client: openCodeSessionClient, readMetadata: readStoredSessionMetadata }); const budgetRuntime = createBudgetServer({ dataDir: OPENCHAMBER_DATA_DIR, workflows: workflowRuntime, squads: () => poolRuntime.budgets, boardItems: sessionLead.boardItems, landings: (owner) => landingRuntime.view(owner), note: watchRuntime.reports.acceptNote, post: workflowAgentSessions.postSynthetic, directoryOf: (id) => openChamberControlService.resolveSessionDirectory(id), enforces: () => landingRuntime.holds(), index: () => sessionIndexRuntime.index, client: openCodeSessionClient });
 const sharePageServices = startSharePages({
   crypto, fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR, relayKeyStore, readSettings: readSettingsFromDiskMigrated,
   postSynthetic: workflowAgentSessions.postSynthetic,
@@ -1287,7 +1287,7 @@ globalMessageStreamHub.subscribeStatus((status) => {
   if (status?.type !== 'connect') return;
   void workflowRuntime.deliverPending();
   void workflowRuntime.resumeInterrupted();
-  poolRuntime.wake(); landingRuntime.start();
+  poolRuntime.wake(); landingRuntime.start(); budgetRuntime.start();
   void sharePagesRuntime.poll();
 });
 
@@ -2113,7 +2113,7 @@ const { gracefulShutdown, trackServerConnections } = createGracefulShutdownRunti
   autoReviewRuntime,
   prWatchRuntime,
   extensionWaitsRuntime,
-  laterPagesRuntime, sessionLead, landingRuntime,
+  laterPagesRuntime, sessionLead, landingRuntime, budgetRuntime,
   messageQueueRuntime,
   mergeFollowRuntime,
   dispatchResultsRuntime,

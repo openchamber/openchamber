@@ -15,6 +15,16 @@ CREATE TABLE landing_lease(id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, start T
 CREATE TABLE landing_limits(id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 `;
 
+export const budgetSchema = `
+CREATE TABLE budget_projects(project TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE budget_items(id TEXT PRIMARY KEY, project TEXT NOT NULL, item TEXT NOT NULL, owner TEXT NOT NULL,
+  state TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE INDEX budget_by_project ON budget_items(project,state,at);
+CREATE INDEX budget_by_item ON budget_items(item);
+CREATE TABLE budget_days(project TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL, cost REAL NOT NULL, PRIMARY KEY(project,day));
+CREATE TABLE budget_sessions(session TEXT PRIMARY KEY, tokens INTEGER NOT NULL, cost REAL NOT NULL, at INTEGER NOT NULL);
+`;
+
 export const directionSchema = `
 CREATE TABLE lead_directions(owner TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,id));
 CREATE TABLE lead_workers(owner TEXT NOT NULL,member TEXT NOT NULL,parent TEXT NOT NULL,session TEXT NOT NULL,

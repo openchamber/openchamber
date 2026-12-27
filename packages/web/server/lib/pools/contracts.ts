@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { areaIds, learnedSchema } from '../area-maps/contracts.js';
+import { budgetInput } from '../budgets/contracts.js';
 import { contextLine } from '../dispatch-results/context.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { parseJsonAnswer } from '../workflows/json-schema.js';
@@ -24,10 +25,10 @@ const task = z.strictObject({
   dependencyConditions: z.record(key, z.enum(['result', 'pass', 'accepted'])).optional(),
   title, worker, area: areaIds.optional(), resources, acceptance: text.optional(), requireAcceptance: z.boolean().optional(),
   phases: z.array(z.strictObject({ name: key, brief: text, resources })).min(1).max(16).optional(),
-  verifies: key.optional(), maxRework: z.number().int().min(0).max(8).optional(),
+  verifies: key.optional(), maxRework: z.number().int().min(0).max(8).optional(), budget: budgetInput.optional(),
   followUp: z.strictObject({ squadId: key, key, attempt: z.number().int().positive(), findingId: key }).optional(),
 });
-export const taskDefinition = task.strip();
+export const taskDefinition = task.omit({ budget: true }).strip();
 const taskPatch = task.omit({ key: true, brief: true }).partial().extend({ key, brief: z.undefined().optional() });
 const tasks = z.array(task).max(200);
 const facts = z.array(text).max(32);
@@ -52,14 +53,15 @@ export const publication = z.object({
 });
 const helpDecision = z.strictObject({ key, attempt: z.number().int().positive(), reason: text.max(7800) });
 export const answerInput = z.union([
-  z.strictObject({ key, answer: text }),
+  z.strictObject({ key, answer: text, budget: budgetInput.optional() }),
   helpDecision.extend({ decision: z.literal('decline') }),
   helpDecision.extend({ decision: z.literal('approve'), helper: task.pick({
     key: true, title: true, brief: true, role: true, area: true, resources: true, acceptance: true,
   }).optional() }),
 ]);
 export const decisionInput = z.strictObject({ key, reason: text });
-export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel', 'finish', 'close']), attempt: z.number().int().nonnegative().default(0),
+const RESOLUTIONS = ['retry', 'cancel', 'finish', 'close'] as const;
+export const resolutionInput = decisionInput.extend({ decision: z.enum(RESOLUTIONS), attempt: z.number().int().nonnegative().default(0),
   dependents: z.enum(['start', 'cancel']).optional() });
 export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
 const findings = z.array(z.strictObject({ id: key, title: text.max(160), detail: text })).max(64)
@@ -132,9 +134,10 @@ const attempt = z.object({
   knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
   claimedAt: time, progressAt: time, waitUntil: time, waitSince: time, waitLimit: time, stallAt: time, stalls: time,
-  resolution: resolutionInput.pick({ decision: true, reason: true }).optional(),
+  resolution: z.object({ decision: z.enum([...RESOLUTIONS, 'limit']), reason: text }).optional(),
 });
 export const itemSchema = task.extend({
+  budgetWarned: z.boolean().optional(), overBudget: z.number().optional(),
   messageDepth: z.number().int().positive().optional(),
   replyTo: key.optional(), replyAttempt: z.number().int().positive().optional(),
   state: z.enum(['queued', 'running', 'blocked', 'done', 'cancelled']),

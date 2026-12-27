@@ -14,7 +14,7 @@ const PAGE_MAX = 50;
 const SQUAD_ROUTING = ['action', 'squadId', 'squad', 'directory', 'projectId', 'sessionId', 'directionId'];
 const SQUAD_ACTIONS_WITHOUT_INPUT = ['squad.list', 'squad.status', 'squad.pause', 'squad.resume', 'squad.stop', 'squad.close'];
 const ADDRESSES = ['task', 'tasks', 'agent', 'role', 'group'];
-const TASK_FIELDS = ['key', 'brief', 'title', 'role', 'worker', 'area', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp'];
+const TASK_FIELDS = ['key', 'brief', 'title', 'role', 'worker', 'area', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp', 'budget'];
 const WAIT_ARGS = ['minutes', 'hours', 'code', 'note', 'url'];
 const USAGE_PROVIDERS = new Map(Object.entries({ 'claude-agent': 'claude', anthropic: 'claude', openai: 'codex' }));
 
@@ -197,6 +197,19 @@ const landingFields = (input: Fields) => {
   return input;
 };
 
+const CAP_FIELDS = ['tokens', 'dollars', 'off'];
+
+const budgetFields = (input: Fields) => {
+  const cap = parsed(input.cap);
+  const named = BOARD_ITEM_NAMES.find((name) => isString(input[name]));
+  if (named && input.item === undefined && input.budget !== undefined) rename(input, named, 'item');
+  if (input.item !== undefined) rename(input, 'tokens', 'budget');
+  if (input.item !== undefined || (cap !== undefined && !isFields(cap))) return input;
+  const merged = { ...take(input, CAP_FIELDS), ...cap };
+  if (Object.keys(merged).length > 0) input.cap = merged;
+  return input;
+};
+
 const waitFields = (input: Fields) => {
   rename(input, 'kind', 'source');
   const args = parsed(input.args);
@@ -263,6 +276,7 @@ const watchFields = (input: Fields) => {
 const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
   'lead.board': boardFields,
   'lead.landing': landingFields,
+  'lead.budget': budgetFields,
   'lead.brief': leadFields,
   'lead.digest': leadFields,
   'wait.start': waitFields,

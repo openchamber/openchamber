@@ -11,6 +11,7 @@ import type { AgentModelRef, WorkflowQuestionChange, WorkflowRuntimeOptions } fr
 import { createWorkflowAgentRouter } from './machine-agents.js';
 import type { MachineAgentPort } from './machine-agents.js';
 import { createWorkflowRuntime, lightenWorkflowRun } from './runtime.js';
+import { admitRuns, type RefuseRun } from './admission.js';
 import { createWorkflowRunStore } from './store.js';
 import { PR_EVENT } from './triggers/meta.js';
 import { createWorkflowTriggers } from './triggers/runtime.js';
@@ -46,11 +47,12 @@ interface WorkflowServicesOptions extends Pick<WorkflowRuntimeOptions, 'agentSes
     isConnected?: () => boolean;
   };
   machines?: () => MachineAgentPort | null;
+  refuseRun?: RefuseRun | undefined;
 }
 
 const projectsSchema = z.array(z.object({ path: z.string(), defaultModel: z.unknown().optional(), defaultVariant: z.unknown().optional(), defaultAgent: z.unknown().optional() })).catch([]);
 
-export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSessions: localAgentSessions, machines, readSettings, extensionWaits, prWatch, pushQuestion, onQuestionChange, webhooks: webhookOptions, openCodeHub, ...options }: WorkflowServicesOptions) => {
+export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSessions: localAgentSessions, machines, readSettings, extensionWaits, prWatch, refuseRun, pushQuestion, onQuestionChange, webhooks: webhookOptions, openCodeHub, ...options }: WorkflowServicesOptions) => {
   const defaultsOf = async (directory: string) => {
     const settings = await readSettings().catch(() => null);
     const project = projectsSchema.parse(settings?.projects).find((entry) => entry.path === directory) ?? null;
@@ -63,7 +65,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
 
   const ownReplies = createOwnReplies();
   const agentSessions = machines ? createWorkflowAgentRouter({ local: localAgentSessions, machines }) : localAgentSessions;
-  const runtime = createWorkflowRuntime({
+  const runtime = admitRuns(createWorkflowRuntime({
     ...options,
     webhooksForcedReadOnly: webhookOptions.forcesReadOnly,
     postWebhookReply: ownReplies.wrap(postWebhookReply),
@@ -81,7 +83,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
     },
     fsPromises,
     path,
-  });
+  }), refuseRun);
 
   const events: TriggerEvents = {
     stopRestored: async (owners) => {

@@ -14,6 +14,7 @@ import { parseSquadInput } from './input.js';
 import { createWorkerAccess } from './worker-access.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import { landingNote } from '../landing/submit.js';
+import { createSquadBudgets } from './budget.js';
 import { createSquadLandings, type LandingPort, type Submission } from './landing.js';
 import type { SquadNote } from '../watch/contracts.js';
 import { shown, shownId, shownNote, storedId } from './names.js';
@@ -35,6 +36,7 @@ interface Options {
   usageOf?: UsageOf | undefined;
   events?: PoolEvents | undefined;
   landings?: (() => LandingPort | undefined) | undefined;
+  mayStart?: ((directory: string) => boolean) | undefined;
 }
 
 const USAGE_TIMEOUT_MS = 15_000;
@@ -82,6 +84,7 @@ export function createPoolRuntime(options: Options) {
   }
 
   const landings = createSquadLandings({ port: () => options.landings?.(), get: store.get, finishedSince: store.finishedSince, update, wake });
+  const budgets = createSquadBudgets({ store, agents, usageOf: (id, node) => options.usageOf?.(id, node) ?? null, update, wake });
   const supervision = createSupervision({ update, wake, events: options.events, runsCommand: options.local.runsCommand });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
@@ -230,7 +233,7 @@ export function createPoolRuntime(options: Options) {
 
   const status = (pool: Pool, plans: PoolPlan[]) => {
     supervision.checkpoint(pool);
-    return poolStatus(pool, plans, options.usageOf ?? (() => null), Date.now());
+    return poolStatus(pool, plans, budgets.usage, Date.now());
   };
   const access = createWorkerAccess({ store, wake, status, enabled: options.enabled, changed: options.changed, postSynthetic: options.postSynthetic, machines: options.machines });
   function withStatus(squads: ReturnType<typeof list>) {
@@ -272,7 +275,7 @@ export function createPoolRuntime(options: Options) {
         const candidates = ours.flatMap(pool => [...eligibleTasks(pool, held)].map(({ item, profile }) => ({ pool, item, profile })));
         candidates.sort((a, b) => (a.item.queuedAt ?? 0) - (b.item.queuedAt ?? 0));
         for (const { pool, item, profile } of candidates) {
-          if (unprepared.has(pool)) continue;
+          if (unprepared.has(pool) || (item.attempts === 0 && !item.verifies && !item.replyTo && options.mayStart?.(pool.directory) === false)) continue;
           const map = item.area?.length ? maps.get(areaKey(pool, item, profile)) : undefined;
           if (item.area?.length && !map) {
             unprepared.add(pool);
@@ -505,5 +508,5 @@ export function createPoolRuntime(options: Options) {
   const nodes = () => store.plans().flatMap(p => p.workers.flatMap(worker => worker.machine?.nodeId ?? []));
   const executing = (poolId: string) => store.plans(poolId).flatMap(p => p.workers.flatMap(worker =>
     live.has(worker.fence) ? [{ sessionId: worker.sessionId, machine: worker.machine }] : []));
-  return { list, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, landings, details: store.details };
+  return { list, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, landings, budgets, details: store.details };
 }

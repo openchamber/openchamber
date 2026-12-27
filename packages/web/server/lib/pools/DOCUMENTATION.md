@@ -310,7 +310,9 @@ The decision, fresh task and `result` dependency commit together. The usual
 role, model and resource checks apply. The requester gets the helper's
 evidence even for a negative finding. A technical failure wakes the owner.
 A repeated or late decision cannot add work after that attempt's question
-closes. Ordinary questions keep `{key,answer}`.
+closes. Ordinary questions keep `{key,answer}`. A task stopped at its limit
+(`../budgets/`) is such a question, and its answer needs a `budget` above what
+the task has spent.
 
 ### Why facts have their own table
 

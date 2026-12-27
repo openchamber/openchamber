@@ -141,11 +141,12 @@ it('refuses a map that cannot help and saves nothing', async () => {
 
 it('adds the map tables to a version 9 store without touching its squads', () => {
   const db = openOrchestrator(dataDir);
-  db.exec('DROP TABLE board_marks; DROP TABLE area_maps; DROP TABLE area_map_sessions; PRAGMA user_version=9');
+  db.exec('DROP TABLE board_marks; DROP TABLE area_maps; DROP TABLE area_map_sessions; ' +
+    'DROP TABLE landing_records; DROP TABLE landing_projects; DROP TABLE landing_copies; DROP TABLE landing_lease; DROP TABLE landing_limits; DROP TABLE budget_items; DROP TABLE budget_projects; DROP TABLE budget_days; DROP TABLE budget_sessions; PRAGMA user_version=9');
   db.run('INSERT INTO pools VALUES(?,?,?,?,?)', ['pool_1', 'owner', 0, '{}', '{}']);
   db.close();
   const upgraded = openOrchestrator(dataDir);
-  expect(upgraded.get('PRAGMA user_version').user_version).toBe(11);
+  expect(upgraded.get('PRAGMA user_version').user_version).toBe(13);
   expect(upgraded.get('SELECT id FROM pools').id).toBe('pool_1');
   expect(upgraded.all('SELECT * FROM area_maps')).toEqual([]);
   upgraded.close();

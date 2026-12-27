@@ -674,6 +674,7 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'lead.publish': 'chat.toolPart.openchamber.action.leadPublish',
   'lead.board': 'chat.toolPart.openchamber.action.leadBoard',
   'lead.landing': 'chat.toolPart.openchamber.action.leadLanding',
+  'lead.budget': 'chat.toolPart.openchamber.action.leadBudget',
   'lead.team': 'chat.toolPart.openchamber.action.leadTeam',
   'lead.decisions': 'chat.toolPart.openchamber.action.leadDecisions',
   'browser.hover': 'chat.toolPart.openchamber.action.browserHover',

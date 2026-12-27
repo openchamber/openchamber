@@ -8,7 +8,8 @@ projection over what other modules store. The only thing it owns is the
 
 - An item is a squad task (`<squadId>/<key>`), an `ownWork` session (its
   session ID) or a workflow run (its run ID; the
-  `turn-on-landing` card only while the user has not answered it). IDs are stable, agents keep them
+  `turn-on-landing` and `set-daily-cap` cards only while the user has not
+  answered them). IDs are stable, agents keep them
   between calls.
 - States: `planned` (a dependency is unmet), `ready` (waits only for a slot, a
   lock or a pause), `working` (also while it waits on its own build or timer),
@@ -39,6 +40,9 @@ projection over what other modules store. The only thing it owns is the
   owner may not have received yet. It is refused while a source cannot be read:
   without the landings, work that lands after acceptance would look finished and
   the mark would start its landing.
+- An item stopped at its budget is `needs decision` until its owner sends it on
+  with a higher `budget` or, for a session, marks it judged, which drops it
+  (`../budgets/`). Tokens of a session count from its latest assignment.
 - The landing record decides over the source of an item, except where the
   source needs the owner: a question stays a question. Judging an item that lands
   only after acceptance starts its landing. Landing can end before the turn that

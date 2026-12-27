@@ -1,3 +1,4 @@
+import { million } from '../budgets/contracts.js';
 import { minutesBetween, oneLine, type Board, type BoardItem, type ItemState, type List } from './contracts.js';
 
 export const BOARD_LIMIT = 6000;
@@ -30,18 +31,13 @@ const groups = (board: Board) => ({
   working: oldestFirst(inState(board, 'working').filter(({ stuck }) => !stuck)),
 });
 
-const number = (value: number) => {
-  if (value >= 1e9) return `${(value / 1e9).toFixed(1)}B`;
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
-  return value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(value);
-};
 export const age = (from: number, to: number) => {
   const minutes = minutesBetween(from, to);
   if (minutes < 120) return `${minutes} min`;
   return minutes < 48 * 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} days`;
 };
-const spent = ({ tokens, cost }: Pick<BoardItem, 'tokens' | 'cost'>) => [
-  ...(tokens ? [`${number(tokens)} tokens`] : []), ...(cost ? [`$${cost.toFixed(2)}`] : []),
+const spent = ({ tokens, cost, limit }: Pick<BoardItem, 'tokens' | 'cost' | 'limit'>) => [
+  ...(tokens ? [`${million(tokens)}${limit ? ` of ${million(limit)}` : ''} tokens`] : limit ? [`may take ${million(limit)} tokens`] : []), ...(cost ? [`$${cost.toFixed(2)}`] : []),
 ];
 
 const facts = (item: BoardItem, now: number) => [
@@ -87,14 +83,14 @@ const gaps = ({ complete, unread }: Board) => [
 const closing = (board: Board) => {
   const { tokens, cost, missing, own } = board.spend;
   const count = (state: ItemState) => inState(board, state).length;
-  const total = [...(tokens === null ? [] : [`${number(tokens)} tokens`]), ...(cost === null ? [] : [`$${cost.toFixed(2)}`])];
+  const total = [...(tokens === null ? [] : [`${million(tokens)} tokens`]), ...(cost === null ? [] : [`$${cost.toFixed(2)}`])];
   const waiting = oldestFirst(inState(board, 'ready'));
   const first = waiting[0];
   return [
     `Counts: ${count('planned')} planned, ${count('ready')} ready, ${count('landed') + board.closedTasks} landed, ${count('dropped')} dropped.`,
     ...(first?.since ? [`Ready the longest: ${first.id}, ${age(first.since, board.at)}: ${oneLine(first.why ?? '', 160)}.`] : []),
-    `Spent: ${total.length ? total.join(', ') : 'unknown'}${missing ? ` (${missing} sessions report no usage)` : ''}${own === null ? '' : `, and ${number(own)} tokens by you`}.`,
-    ...board.copies, ...gaps(board),
+    `Spent: ${total.length ? total.join(', ') : 'unknown'}${missing ? ` (${missing} sessions report no usage)` : ''}${own === null ? '' : `, and ${million(own)} tokens by you`}.`,
+    ...board.cap, ...board.costs, ...board.copies, ...gaps(board),
   ].join('\n');
 };
 
@@ -141,7 +137,7 @@ export const summaryText = (board: Board) => {
   return [
     counted(board), ...gaps(board), ...named('Need a decision', decisions), ...named('Stopped or stuck', stopped),
     ...named('Ended unfinished', judge.filter(({ owed }) => owed === 'work')),
-    ...named('Ended with changes nobody submitted', unsubmitted), ...board.copies,
+    ...named('Ended with changes nobody submitted', unsubmitted), ...board.cap, ...board.copies,
     ...(judge.length || finished.length || decisions.length || stopped.length || unsubmitted.length ? ['Details: lead.board.'] : []),
   ].join('\n').slice(0, SUMMARY_LIMIT);
 };

@@ -30,7 +30,7 @@ export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'deta
 export type LeadResults = Pick<ReturnType<typeof createDispatchResultsRuntime>, 'load' | 'pending' | 'register'>;
 interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInArchiveQueue' | 'readWorkflowSettings'
   | 'readInstanceSettings' | 'readOverviewLocale' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'resolveSessionDirectory'
-  | 'executeControl' | 'readRuns' | 'readWatch' | 'pendingRequests' | 'hide' | 'landing'> {
+  | 'executeControl' | 'readRuns' | 'readWatch' | 'pendingRequests' | 'hide' | 'landing' | 'budgets'> {
   pools: () => LeadPools;
   dispatchResults: () => LeadResults;
   context: Context;

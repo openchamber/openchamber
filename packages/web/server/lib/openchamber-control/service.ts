@@ -895,7 +895,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const worker = createWorkerGate(poolRuntime);
   const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => {
     await worker.assertAllowed(action, options);
-    return withAreaMaps(action, input, contextDirectory, options, { squads: poolRuntime, projectPath: async (id) => (await projects()).find((project) => project.id === id)?.path }, (given) => withAssignment(action, given, options, leadActions, now, async () => machineWork && !options.hubCaller
+    return withAreaMaps(action, input, contextDirectory, options, { squads: poolRuntime, projectPath: async (id) => (await projects()).find((project) => project.id === id)?.path }, (given) => withAssignment(action, given, options, leadActions, now, (projectId) => sessionService.resolveDirectory({ projectId }), async () => machineWork && !options.hubCaller
       ? machineWork.route(action, given, contextDirectory, options, (next = given, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
       : executeHere(action, given, contextDirectory, options)));
   };

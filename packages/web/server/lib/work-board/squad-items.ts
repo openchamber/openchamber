@@ -51,9 +51,9 @@ const running = (attempt: NonNullable<Item['attempt']>, now: number): Placed => 
   return { state: 'working', since, why: wait ?? (update ? oneLine(update.summary, 160) : null) };
 };
 
-const blocked = ({ history, question, finishedAt }: Item): Placed => {
+const blocked = ({ history, question, finishedAt, overBudget }: Item): Placed => {
   const report = history?.at(-1)?.report;
-  const asks = Boolean(report?.question) || report?.state === 'needs-decision' || report?.outcome === 'blocked';
+  const asks = overBudget !== undefined || Boolean(report?.question) || report?.state === 'needs-decision' || report?.outcome === 'blocked';
   return { state: asks ? 'needs decision' : 'stopped', since: finishedAt ?? null, why: question ? oneLine(question, WHY_SHOWN) : null, settledBy: `squad.answer or ${CLOSE}` };
 };
 

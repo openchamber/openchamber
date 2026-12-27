@@ -17,9 +17,9 @@ export const createMarks = (database: () => SqliteConnection) => ({
 
 const JUDGED = new Map<BoardItem['state'], BoardItem['state']>([['submitted', 'landed'], ['stopped', 'dropped'], ['unsubmitted', 'dropped']]);
 
-export const canJudge = ({ state, settledBy }: BoardItem) => JUDGED.has(state) && !settledBy;
+export const canJudge = ({ state, settledBy, overBudget }: BoardItem) => overBudget === true || (JUDGED.has(state) && !settledBy);
 
 export const applyMark = (item: BoardItem, through: number | undefined): BoardItem => {
-  const state = canJudge(item) && JUDGED.get(item.state);
+  const state = canJudge(item) && (item.overBudget ? 'dropped' : JUDGED.get(item.state));
   return state && through !== undefined && through >= (item.resultAt ?? 0) ? { ...item, state, stuck: false, why: 'judged by you' } : item;
 };

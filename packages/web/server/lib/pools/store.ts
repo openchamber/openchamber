@@ -197,10 +197,12 @@ export function createPoolStore(dataDir: string) {
         [pool.poolId, pool.owner, Number(live), body, JSON.stringify(projection(pool))]);
     }));
   }
-  return { active, owned, get, finishedSince, transaction, details, plans,
+  const ids = () => !exists() ? [] : open().all('SELECT id FROM pools ORDER BY rowid').map(({ id }) => String(id));
+  return { active, owned, get, ids, finishedSince, transaction, details, plans,
     saveArtifacts: (poolId: string, key: string, inputs: Parameters<typeof saveArtifacts>[3], captured: Parameters<typeof saveArtifacts>[4]) =>
       saveArtifacts(open(), poolId, key, inputs, captured),
     latest: (id: string, terms?: string[]) => latest(open(), id, terms),
     page: (id: string, input: Parameters<typeof page>[2]) => page(open(), id, input),
     exists, close() { connection?.close(); connection = undefined; checkedBodies.clear(); } };
 }
+export type PoolStore = ReturnType<typeof createPoolStore>;

@@ -6,6 +6,7 @@ import { createMessageId } from '../dispatch-results/message.js';
 import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { parseSquadInput } from './input.js';
+import { raiseBudget, stopInstruction } from './budget.js';
 import { shownId } from './names.js';
 import { artifactPrompt } from './artifacts.js';
 import { messagePrompt, readdressPending } from './messaging.js';
@@ -96,7 +97,7 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
   for (const input of tasks) {
     const prior = pool.tasks.find(t => t.key === input.key);
     if (prior) {
-      if (!isDeepStrictEqual(taskDefinition.parse(prior), input)) {
+      if (!isDeepStrictEqual(taskDefinition.parse(prior), taskDefinition.parse(input)) || (input.budget !== undefined && input.budget !== prior.budget)) {
         throw new Error(`Conflicting task key: ${input.key}`);
       }
       continue;
@@ -131,6 +132,7 @@ function requeue(task: Item) {
   delete task.closed;
   delete task.landing;
   delete task.outcome;
+  delete task.overBudget;
   delete task.question;
   delete task.finishedAt;
 }
@@ -260,11 +262,13 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         const index = pool.tasks.indexOf(task);
         if (replacement.brief === undefined) {
           pool.tasks[index] = { ...task, ...givenFields(replacement, raw) };
+          if (replacement.budget !== undefined) raiseBudget(pool.tasks[index], replacement.budget);
           continue;
         }
         pool.tasks[index] = { ...task, worker: undefined, title: undefined, phases: undefined, phaseIndex: undefined,
           verifies: undefined, area: undefined, followUp: undefined, linkedFinding: undefined, maxRework: undefined, requireAcceptance: undefined,
           dependencyConditions: undefined, acceptance: undefined, ...replacement };
+        if (replacement.budget !== undefined) raiseBudget(pool.tasks[index], replacement.budget);
       }
       if (input.limit) pool.limit = input.limit;
       validate(pool);
@@ -289,6 +293,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       const help = task.continueAfterQuestion && task.history?.at(-1)?.requestedHelp;
       if ('answer' in input) {
         if (help) throw new Error('Answer a help request with attempt, decision and reason');
+        raiseBudget(task, input.budget);
         task.answer = input.answer;
       } else {
         if (!help || task.attempts !== input.attempt) throw new Error('No pending help request for this attempt');
@@ -610,8 +615,14 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     const { decision, reason } = resolution;
     delete item.outcome;
     item.accepted = false;
-    closeAttempt(pool, item, item.attempt?.report, `Stopped by the owner: ${reason}`, usage, idleId, context);
+    closeAttempt(pool, item, item.attempt?.report, decision === 'limit' ? reason : `Stopped by the owner: ${reason}`, usage, idleId, context);
     item.reason = reason;
+    if (decision === 'limit') {
+      item.state = 'blocked';
+      item.continueAfterQuestion = true;
+      ask(pool, item, reason, stopInstruction(item.key, item.spent?.tokens ?? 0));
+      return;
+    }
     if (decision === 'cancel') {
       item.state = 'cancelled';
       readdressPending(pool, item);

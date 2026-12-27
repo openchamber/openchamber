@@ -19,7 +19,7 @@ export interface Approval {
 }
 
 const gone = z.object({ statusCode: z.literal(404) });
-const switchedOff = z.object({ statusCode: z.literal(403), message: z.string().includes('turned off') });
+export const switchedOff = z.object({ statusCode: z.literal(403), message: z.string().includes('turned off') });
 const DECIDED_WITHOUT_START = ['declined', 'stopped'];
 
 export function describeSettings(project: string, { branch, proof, command, minutes, copies, parallel }: LandingSettings) {

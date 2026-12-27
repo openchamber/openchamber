@@ -4,6 +4,9 @@ import type { LandingView } from '../landing/runtime.js';
 import { APPROVAL_RUN } from '../landing/settings.js';
 import { shownId, storedId } from '../pools/names.js';
 import { boardInput, inputError, LISTS, type Board, type BoardItem } from './contracts.js';
+import { CAP_CARD } from '../budgets/contracts.js';
+import type { BudgetView } from '../budgets/runtime.js';
+import { budgetItems } from './budget-items.js';
 import { copiesLines, landingDetails, landingItems } from './landing-items.js';
 import { runDetails, sessionDetails, taskDetails } from './details.js';
 import { applyMark, canJudge, createMarks } from './marks.js';
@@ -17,6 +20,7 @@ export interface BoardSources {
   readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string> };
   readRuns: (owner: string) => Promise<readonly Run[]>;
   readLandings?: ((owner: string) => Promise<LandingView>) | undefined;
+  readBudgets?: ((owner: string) => Promise<BudgetView>) | undefined;
 }
 interface Options extends BoardSources {
   judged?: ((owner: string, items: readonly string[]) => void) | undefined;
@@ -28,7 +32,9 @@ type Input = Pick<ControlInput, 'item' | 'judged'>;
 
 const NO_SQUADS: ReturnType<BoardSources['readSquads']> = { squads: [], closedTasks: 0, followUps: new Set() };
 const NO_LANDINGS: LandingView = { records: [], copies: [], branches: new Map() };
+const NO_BUDGETS: BudgetView = { sessions: new Map(), limits: new Map(), cap: [], costs: [], held: false };
 const REFUSED_SHOWN = 5;
+const SETTINGS_CARDS = [APPROVAL_RUN, CAP_CARD];
 const UNSEEN_MS = 5 * 60_000;
 
 const waysToName = (given: string) => [given, given.replace(/^pool_/, 'squad_'), given.replace(/^[0-9a-f]{12}:/, '')];
@@ -43,7 +49,7 @@ const find = (items: readonly BoardItem[], given: string) => {
   return byKey.length === 1 ? byKey : [];
 };
 
-export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, judged: onJudged, database, createError, now = Date.now }: Options) => {
+export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, readBudgets, judged: onJudged, database, createError, now = Date.now }: Options) => {
   const marks = createMarks(database);
 
   const gather = async (owner: string) => {
@@ -53,23 +59,24 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, 
       unread.push(what);
       return null;
     };
-    const [team, squads, runs, landings] = await Promise.all([
+    const [team, squads, runs, landings, budgets] = await Promise.all([
       readTeam(owner).catch(failed('sessions')),
       Promise.resolve().then(() => readSquads(owner)).catch(failed('squads')),
       readRuns(owner).catch(failed('workflow runs')),
       readLandings?.(owner).catch(failed('landings')),
+      readBudgets?.(owner).catch(failed('budgets')),
     ]);
-    return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], landings: landings ?? NO_LANDINGS, unread };
+    return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], landings: landings ?? NO_LANDINGS, budgets: budgets ?? NO_BUDGETS, unread };
   };
 
-  const project = (owner: string, { team, squads, closedTasks, followUps, runs, landings, unread }: Awaited<ReturnType<typeof gather>>): Board => {
+  const project = (owner: string, { team, squads, closedTasks, followUps, runs, landings, budgets, unread }: Awaited<ReturnType<typeof gather>>): Board => {
     const at = now();
     const judged = marks.read(owner);
-    const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.filter(({ name, state }) => name !== APPROVAL_RUN || state === 'awaiting-approval').map(runItem)]
+    const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.filter(({ name, state }) => !SETTINGS_CARDS.includes(name) || state === 'awaiting-approval').map(runItem)]
       .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over' } : item));
-    const items = landingItems(found, landings).map((item) => applyMark(item, judged.get(item.id)));
+    const items = landingItems(budgetItems(found, budgets), landings).map((item) => applyMark(item, judged.get(item.id)));
     return {
-      at, items, closedTasks, unread, copies: copiesLines(landings, at), complete: team?.complete ?? true,
+      at, items, closedTasks, unread, copies: copiesLines(landings, at), cap: budgets.cap, costs: budgets.costs, complete: team?.complete ?? true,
       spend: { tokens: team?.totals.tokens ?? null, cost: team?.totals.cost ?? null, missing: team?.totals.missingTokens ?? 0, own: team?.totals.lead.tokens ?? null },
     };
   };

@@ -158,6 +158,7 @@ export const createLandingRuntime = ({ dataDir, approval, squads, leads, boardIt
       if (!stopped && store.exists()) store.countTurn(owner);
     },
     execute: actions.execute,
+    holds: () => ours,
     tick,
     settledNow: async () => {
       await scanning;
