@@ -36,6 +36,18 @@ async function exercise() {
     const response = await fetch("/api/missing");
     return `${response.status} ${response.ok}`;
   });
+  await step("lost", async () => {
+    await fetch("/api/lost?path=%2Frepo");
+    return "answered";
+  });
+  await step("lostWrite", async () => {
+    await fetch("/api/lost", { method: "POST", body: "x" });
+    return "answered";
+  });
+  await step("unconnected", async () => {
+    await fetch("/api/unconnected");
+    return "answered";
+  });
   await step("aborted", async () => {
     const controller = new AbortController();
     controller.abort();

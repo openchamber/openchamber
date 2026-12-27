@@ -17,6 +17,8 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
     if (path === "/api/openchamber/models-metadata") return { status: 200, headers: [], body: json(models) };
     if (path === "/api/session/abc") return { status: 200, headers: [], body: json('{"ok":true}') };
     if (path === "/api/binary") return { status: 200, headers: [], body: [0, 128, 255] };
+    if (path.startsWith("/api/lost")) throw new Error(`${method} ${path}: The way to this server is closed`);
+    if (path === "/api/unconnected") throw new Error("not connected");
     return { status: 404, headers: [], body: [] };
   };
   const app = await open("./route-bridge-app.tsx", {
@@ -48,6 +50,9 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
   expect(results.download).toBe("3 0,128,255");
   expect(results.incomplete).toMatch(/^error TypeError/);
   expect(results.missing).toBe("404 false");
+  expect(results.lost).toBe("error TypeError: Failed to fetch");
+  expect(results.lostWrite).toBe("error TypeError: Failed to fetch");
+  expect(results.unconnected).toBe("error Error: not connected");
   expect(results.aborted).toMatch(/^error AbortError/);
   expect(results.absolute).toBe("404");
   expect(results.request).toBe('200 {"ok":true}');
@@ -61,17 +66,20 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
     "PATCH /api/session/abc",
     "GET /api/binary",
     "GET /api/missing",
+    "GET /api/lost?path=%2Frepo",
+    "POST /api/lost",
+    "GET /api/unconnected",
     "GET /api/session/abc/message?directory=%2Frepo",
     "PATCH /api/session/abc",
     "GET /api/session/abc",
   ]);
   expect(calls[0].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
   expect(Object.values(calls[2].body ?? {})).toEqual(json('{"title":"Renamed"}'));
-  expect(calls[5].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
+  expect(calls[8].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
   expect(downloads).toEqual([
     { path: "/api/fs/raw?path=download&download=true", headers: [{ name: "x-opencode-directory", value: "/repo" }] },
     { path: "/api/fs/raw?path=incomplete&download=true", headers: [{ name: "x-opencode-directory", value: "/repo" }] },
   ]);
-  expect(Object.values(calls[6].body ?? {})).toEqual(json('{"title":"From a Request"}'));
+  expect(Object.values(calls[9].body ?? {})).toEqual(json('{"title":"From a Request"}'));
   expect(app.requests().map((request) => request.url)).toEqual(["https://example.test/health"]);
 });

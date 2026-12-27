@@ -89,6 +89,15 @@ async function sendFromPage(url: string, method: string, headers: ReadonlyArray<
   return response;
 }
 
+async function asBrowser<Answer>(method: string, answer: Promise<Answer>): Promise<Answer> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith(`${method} /`)) throw new TypeError("Failed to fetch", { cause: error });
+    throw error;
+  }
+}
+
 async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit | undefined, origin: string | undefined, runtimeBase: string): Promise<Response> {
   const target = new URL(route.path, PARSE_BASE);
   const connection = untracked(serverConnection).number;
@@ -147,7 +156,7 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
     refuseLeftServer();
     return withModelList(response, pathname);
   }
-  const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase, connection);
+  const send = () => asBrowser(method, Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase, connection));
   const answer = await sendUnlessAborted(send, signal);
   refuseLeftServer();
   const responseHeaders = new Headers();
