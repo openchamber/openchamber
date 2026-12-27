@@ -228,7 +228,7 @@ function LeadEntry({ compact, activity, toggle, visible, pinsSlotRef, ...props }
               <span aria-hidden="true">{waiting}</span><span className="sr-only">{needsYou}</span>
             </span> : null}
           </button>
-          <span ref={pinsSlotRef} className="flex h-full shrink-0 empty:hidden" />
+          <span ref={pinsSlotRef} className="flex h-full shrink-0 items-center empty:hidden" />
         </div>
         <div className="flex h-full shrink-0 items-center whitespace-nowrap">
           <button type="button" data-lead-chat="" className={stripButton} aria-pressed={!activity} onClick={activity ? toggle : undefined}>
