@@ -14,21 +14,23 @@ test("tab selection and close are separate actions with accessible names", async
   expect(probeCount(app, "select:default:second")).toBe(1);
 });
 
-test("horizontal navigation selects the next tab and End selects the last", async () => {
+test("arrows, Home and End leave the focused tab and the selection alone", async () => {
   const app = await openUnit("sortable-tabs-strip");
-  await app.keyboard.press("tab");
-  await app.keyboard.press("arrowright");
-  expect(probeCount(app, "select:default:second")).toBe(1);
-  await app.keyboard.press("end");
-  expect(probeCount(app, "select:default:third")).toBe(1);
+  await app.press("id:default-second");
+  for (const key of ["arrowright", "arrowleft", "home", "end"]) await app.keyboard.press(key);
+  expect(probeCount(app, "select:default:first")).toBe(0);
+  expect(probeCount(app, "select:default:third")).toBe(0);
+  await app.keyboard.press("enter");
+  expect(probeCount(app, "select:default:second")).toBe(2);
 });
 
-test("arrow keys go on from a clicked tab", async () => {
+test("Tab goes to the next tab, and Enter selects it", async () => {
   const app = await openUnit("sortable-tabs-strip");
-  await app.press("id:default-first");
-  await app.press("id:default-second");
-  await app.keyboard.press("arrowright");
-  expect(probeCount(app, "select:default:third")).toBe(1);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  expect(probeCount(app, "select:default:second")).toBe(0);
+  await app.keyboard.press("enter");
+  expect(probeCount(app, "select:default:second")).toBe(1);
 });
 
 test("dragging reorders once without selecting in LTR and RTL", async () => {

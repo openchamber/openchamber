@@ -97,6 +97,10 @@ function release(held: HeldTab | null) {
   held.out?.cancel();
 }
 
+function IndicatorAnchor(props: { selected: boolean }) {
+  return <Tab disabled selected={props.selected} accessibilityElementsHidden class="pointer-events-none absolute inset-0" />;
+}
+
 export function SortableTabsStrip(props: SortableTabsStripProps) {
   const items = computed(() => props.items);
   const device = useHook(() => useDeviceInfo());
@@ -300,7 +304,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
         }}
       >
         <View
-          class={`${intrinsic() ? "shrink-0" : "flex-1 basis-0"} ${minFit() ? "" : "min-w-0"}`}
+          class={`relative ${intrinsic() ? "shrink-0" : "flex-1 basis-0"} ${minFit() ? "" : "min-w-0"}`}
           {...(props.onReorder ? pan.panHandlers : {})}
           onTouchStart={() => {
             downAt = Date.now();
@@ -308,11 +312,14 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             dragged = false;
           }}
         >
-          <Tab
+          <IndicatorAnchor selected={selected()} />
+          <View
+            role="tab"
+            focusable
             testID={props.testID ? `${props.testID}-${id()}` : undefined}
             accessibilityLabel={iconOnly() ? item().title ?? item().label : item().labelledName ?? label()}
             tooltip={rowTooltip(item().title ?? item().label)}
-            selected={selected()}
+            accessibilityState={{ selected: selected() }}
             ref={(node) => { tabNode = node; tabNodes.add(node); }}
             onPress={() => {
               takeFocus();
@@ -351,7 +358,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
                 {item().accessory}
               </>
             ) : null}
-          </Tab>
+          </View>
         </View>
         {closable() ? (
           <View
