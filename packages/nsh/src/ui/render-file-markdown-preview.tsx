@@ -3,7 +3,7 @@ import type { ScrollRef, ViewRef } from "nsh";
 
 import { t as translateText } from "../lib/i18n";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
-import { FilePreviewCommentMenu } from "./file-preview-comment-menu";
+import { FilePreviewComments } from "./file-preview-comment-menu";
 import { createMarkdownFind } from "./markdown-find";
 import { MarkdownPreviewOutline, type MarkdownPreviewOutlineProps } from "./markdown-preview-outline";
 import { MarkdownPreviewSearch, type MarkdownPreviewSearchProps } from "./markdown-preview-search";
@@ -124,7 +124,6 @@ export function FileMarkdownPreview(props: { args: () => RenderFileMarkdownPrevi
         }}
       >
         <View ref={(node: ViewRef) => { body = node; }} onLayout={restore} onPressDown={() => a().markdownPreview.focusMdPreviewContainer()}>
-          <FilePreviewCommentMenu filePath={path()} fileContent={content()} />
           {() => large() ? (
             <View testID={id("large-warning")} class="mb-3 rounded-md bg-status-warning/10 px-3 py-2">
               <Text class="text-sm text-status-warning">
@@ -132,32 +131,34 @@ export function FileMarkdownPreview(props: { args: () => RenderFileMarkdownPrevi
               </Text>
             </View>
           ) : null}
-          <ErrorBoundary
-            fallback={(
-              <View testID={id("unavailable")} class="rounded-md bg-destructive/10 px-3 py-2">
-                <Text class="mb-1 font-medium text-destructive">{a().t("filesView.error.previewUnavailable")}</Text>
-                <Text class="text-sm text-muted-foreground">{a().t("filesView.error.switchToEditMode")}</Text>
+          <FilePreviewComments testID={id("comments")} filePath={path()} fileContent={content()}>
+            <ErrorBoundary
+              fallback={(
+                <View testID={id("unavailable")} class="rounded-md bg-destructive/10 px-3 py-2">
+                  <Text class="mb-1 font-medium text-destructive">{a().t("filesView.error.previewUnavailable")}</Text>
+                  <Text class="text-sm text-muted-foreground">{a().t("filesView.error.switchToEditMode")}</Text>
+                </View>
+              )}
+            >
+              <View testID={id("content")}>
+                <SimpleMarkdownRenderer
+                  content={content()}
+                  documentAssets={a().filePreviewRendering.markdownDocumentAssets()}
+                  className="typography-markdown-body"
+                  frontmatter="properties"
+                  enableFileReferences={false}
+                  allowRawHtml
+                  svgFences
+                  windowed
+                  filePreview
+                  filePreviewTextSize={a().fileEditorExtensions.previewFontStyle.fontSize}
+                  tableWidthScope={path()}
+                  hostsDiagramPreview
+                  find={find}
+                />
               </View>
-            )}
-          >
-            <View testID={id("content")}>
-              <SimpleMarkdownRenderer
-                content={content()}
-                documentAssets={a().filePreviewRendering.markdownDocumentAssets()}
-                className="typography-markdown-body"
-                frontmatter="properties"
-                enableFileReferences={false}
-                allowRawHtml
-                svgFences
-                windowed
-                filePreview
-                filePreviewTextSize={a().fileEditorExtensions.previewFontStyle.fontSize}
-                tableWidthScope={path()}
-                hostsDiagramPreview
-                find={find}
-              />
-            </View>
-          </ErrorBoundary>
+            </ErrorBoundary>
+          </FilePreviewComments>
         </View>
       </OverlayScroll>
       <MarkdownPreviewSearch

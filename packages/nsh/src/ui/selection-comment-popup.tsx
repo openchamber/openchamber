@@ -19,6 +19,7 @@ export type SelectionCommentPopupProps = {
   menuRef?: ViewRef | ((node: ViewRef) => void);
   onComment: () => void;
   onPressOutside?: () => void;
+  onPressHeld?: (held: boolean) => void;
   isMobile?: boolean;
   testID?: string;
 };
@@ -27,7 +28,7 @@ function clampToViewport(start: number, size: number, viewport: number) {
   return Math.max(VIEWPORT_MARGIN, Math.min(start, viewport - size - VIEWPORT_MARGIN));
 }
 
-function CommentPill(props: Pick<SelectionCommentPopupProps, "testID" | "onComment" | "isMobile">) {
+function CommentPill(props: Pick<SelectionCommentPopupProps, "testID" | "onComment" | "onPressHeld" | "isMobile">) {
   const label = () => t("chat.textSelection.actions.comment");
   const title = () => t("chat.textSelection.title.commentOnSelection");
   return (
@@ -42,6 +43,8 @@ function CommentPill(props: Pick<SelectionCommentPopupProps, "testID" | "onComme
         accessibilityDescription={title()}
         tooltip={rowTooltip(title())}
         onPress={() => props.onComment()}
+        onPressDown={() => props.onPressHeld?.(true)}
+        onPressUp={() => props.onPressHeld?.(false)}
         class={`min-w-0 flex-row items-center rounded-full text-[14px] font-medium text-surface-elevated-foreground transition-colors duration-150 ${FOCUS_FILL} ${
           props.isMobile
             ? "gap-2 px-4 py-2 leading-[17.5px] active:bg-interactive-hover"

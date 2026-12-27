@@ -17,3 +17,7 @@ export type InlineComments<TRange extends LineRange> = Pick<
 export type InlineCommentsHost = <TRange extends LineRange>(options: InlineCommentsOptions<TRange>) => InlineComments<TRange>;
 
 export const InlineCommentsContext = context<InlineCommentsHost | null>(null);
+
+export type CommentDirectoryHost = () => () => string | null;
+
+export const CommentDirectoryContext = context<CommentDirectoryHost | null>(null);

@@ -1,9 +1,16 @@
-import { effect, signal, View } from "nsh";
+import { effect, signal, untracked, View } from "nsh";
+import type { Bounds, JSX, ViewRef } from "nsh";
 
-import type { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
+import { focusChatInput } from "@/components/chat/composer/editor/dom";
+import { readComposerDraftTarget } from "@/hooks/useComposerAddress";
+import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { InlineCommentInput } from "./inline-comment-input";
+import { CommentDirectoryContext } from "./inline-comments";
+import { SelectionHighlight } from "./selection-highlight";
 import { SelectionCommentPopup } from "./selection-comment-popup";
 import { toast } from "./toast";
 
@@ -25,6 +32,8 @@ export type FilePreviewCommentMenuProps = {
   addDraft?: (draft: FileQuoteDraft) => string | null;
   clearSelection?: () => void;
   focusChatInput?: () => void;
+  onCommentModeChange?: (open: boolean) => void;
+  onPressHeld?: (held: boolean) => void;
   isMobile?: boolean;
   testID?: string;
 };
@@ -67,13 +76,16 @@ export function FilePreviewCommentMenu(props: FilePreviewCommentMenuProps) {
   const initialCommentText = signal("");
   const highlightRects = signal<readonly FilePreviewSelectionRect[] | null>(null);
   let rects: readonly FilePreviewSelectionRect[] = [];
+  let hasCommentText = false;
 
   const hide = () => {
     anchor.set(null);
     selectedText.set("");
     commentMode.set(false);
+    hasCommentText = false;
     rects = [];
     highlightRects.set(null);
+    props.onCommentModeChange?.(false);
   };
 
   effect(() => {
@@ -93,7 +105,9 @@ export function FilePreviewCommentMenu(props: FilePreviewCommentMenuProps) {
     if (!selectedText()) return;
     initialCommentText.set(initialText);
     commentMode.set(true);
+    hasCommentText = initialText.trim().length > 0;
     highlightRects.set(rects);
+    props.onCommentModeChange?.(true);
     props.clearSelection?.();
   };
 
@@ -138,6 +152,13 @@ export function FilePreviewCommentMenu(props: FilePreviewCommentMenuProps) {
         anchor={point}
         commentMode={commentMode()}
         highlightOverlay={overlay}
+        isMobile={props.isMobile}
+        onPressHeld={props.onPressHeld}
+        onPressOutside={() => {
+          if (commentMode() && hasCommentText) return;
+          props.clearSelection?.();
+          hide();
+        }}
         onComment={() => openComment("")}
         commentInput={(
           <InlineCommentInput
@@ -145,6 +166,7 @@ export function FilePreviewCommentMenu(props: FilePreviewCommentMenuProps) {
             initialText={initialCommentText()}
             fileLabel={props.filePath}
             lineRange={lineRange ? { start: lineRange.start, end: lineRange.end } : undefined}
+            onTextChange={(text: string) => { hasCommentText = text.trim().length > 0; }}
             onSave={(text: string) => saveComment(text)}
             onCancel={hide}
             floating
@@ -154,4 +176,104 @@ export function FilePreviewCommentMenu(props: FilePreviewCommentMenuProps) {
       />
     );
   };
+}
+
+type PreviewSelectionChange = { text: string; dragging: boolean; bounds?: Bounds; pageBounds?: Bounds };
+
+const ANCHOR_GAP = 10;
+const LIST_MARKER = /^[ \t]*(?:[•◦▪☐☑]|\d+\.)[ \t]+/;
+const SOURCE_LIST_MARKER = /^[\s>]*(?:[-*+]\s+)*\d+[.)]\s+/;
+const FENCE = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$/;
+
+const plain = (line: string): string => line.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[\\*_~`]/g, "").trim();
+
+const writtenLines = (fileContent: string): string[] => {
+  let fence: string | null = null;
+  return fileContent.split(/\r?\n/).map((line) => {
+    const [, marks, info] = FENCE.exec(line) ?? [];
+    if (fence) {
+      if (marks?.startsWith(fence) && !info?.trim()) fence = null;
+      return plain(line);
+    }
+    if (marks) {
+      fence = marks;
+      return "";
+    }
+    return plain(line.replace(SOURCE_LIST_MARKER, ""));
+  });
+};
+
+export const withoutListMarkers = (text: string, fileContent: string): string => {
+  let written: string[] | null = null;
+  return text.split("\n").map((line) => {
+    if (!LIST_MARKER.test(line)) return line;
+    written ??= writtenLines(fileContent);
+    const own = plain(line);
+    return written.some((source) => source.includes(own)) ? line : line.replace(LIST_MARKER, "");
+  }).join("\n");
+};
+
+export function FilePreviewComments(props: { filePath: string; fileContent: string; children?: JSX.Element; testID?: string }) {
+  const selection = signal<FilePreviewSelection | null>(null);
+  const marked = signal<readonly FilePreviewSelectionRect[] | null>(null);
+  const isMobile = select(useUIStore, (state) => state.isMobile);
+  const directory = CommentDirectoryContext()?.() ?? (() => null);
+  let area: ViewRef | null = null;
+  let selected: FilePreviewSelectionRect | null = null;
+  let commenting = false;
+  let pressHeld = false;
+
+  const observe = ({ text: copied, bounds, pageBounds }: PreviewSelectionChange) => {
+    if (commenting || pressHeld) return;
+    const text = withoutListMarkers(copied, untracked(() => props.fileContent));
+    if (!text.trim() || !pageBounds) {
+      selection.set(null);
+      return;
+    }
+    const { origin, size } = pageBounds;
+    selected = bounds ? { left: bounds.origin.x, top: bounds.origin.y, width: bounds.size.width, height: bounds.size.height } : null;
+    selection.set({ text, anchor: { x: origin.x + size.width / 2, y: origin.y - ANCHOR_GAP }, rects: [] });
+  };
+
+  effect(() => {
+    void props.filePath;
+    untracked(() => { if (!commenting) selection.set(null); });
+  });
+
+  const addDraft = (draft: FileQuoteDraft) => {
+    const target = readComposerDraftTarget(untracked(directory));
+    return target ? useInlineCommentDraftStore.getState().addDraft(target, draft) : null;
+  };
+
+  return (
+    <View
+      ref={(node: ViewRef) => { area = node; }}
+      testID={props.testID}
+      selectable
+      onSelectionChange={observe}
+      class="relative min-w-0 selection:bg-interactive-selection"
+    >
+      {props.children}
+      <SelectionHighlight rects={marked()} />
+      <FilePreviewCommentMenu
+        testID={props.testID ? `${props.testID}-comment` : undefined}
+        filePath={props.filePath}
+        fileContent={props.fileContent}
+        selection={selection()}
+        addDraft={addDraft}
+        clearSelection={() => {
+          selection.set(null);
+          area?.clearSelection();
+        }}
+        onCommentModeChange={(open) => {
+          commenting = open;
+          pressHeld = false;
+          marked.set(open && selected ? [selected] : null);
+        }}
+        onPressHeld={(held) => { pressHeld = held; }}
+        focusChatInput={focusChatInput}
+        isMobile={isMobile()}
+      />
+    </View>
+  );
 }

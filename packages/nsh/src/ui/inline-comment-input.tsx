@@ -9,6 +9,7 @@ import { cx } from "./class-names";
 import { useCommentFieldPicker } from "./comment-field-picker";
 import { insertedBetween } from "./composer-editor";
 import { GuestIcon } from "./guest-rail-icon";
+import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
@@ -266,7 +267,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
         class={cx(
           "relative text-foreground",
           floating()
-            ? "flex-row items-end gap-2 rounded-3xl bg-oc-glass-popover py-1 pe-1 ps-4"
+            ? `flex-row items-end gap-2 rounded-3xl bg-oc-glass-popover py-1 pe-1 ps-4 backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`
             : "rounded-lg bg-field-bg inset-ring-[0.5px] inset-ring-foreground/16 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:inset-ring-foreground/14 dark:shadow-[inset_0_0.5px_0_0_color-mix(in_srgb,var(--foreground)_8%,transparent),0_1px_2px_rgba(0,0,0,0.4)] focus-within:inset-ring-[1px] focus-within:inset-ring-foreground/26 dark:focus-within:inset-ring-foreground/26",
         )}
       >

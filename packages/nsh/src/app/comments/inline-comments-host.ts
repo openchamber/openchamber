@@ -1,11 +1,14 @@
 import { untracked } from "nsh";
 
 import { useInlineCommentController, WalkthroughCommentFileContext } from "@/components/comments/useInlineCommentController";
+import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 
 import { memo } from "../../state/bind";
 import { provide, useHook } from "../../state/hooks/use-hook";
-import type { InlineComments, InlineCommentsHost, InlineCommentsOptions } from "../../ui/inline-comments";
+import type { CommentDirectoryHost, InlineComments, InlineCommentsHost, InlineCommentsOptions } from "../../ui/inline-comments";
 import { WalkthroughFileKeyContext } from "../../ui/walkthrough-comment-file";
+
+export const commentDirectoryHost: CommentDirectoryHost = () => useHook(() => useEffectiveDirectory() ?? null);
 
 export const inlineCommentsHost: InlineCommentsHost = <TRange extends { start: number; end: number }>(
   options: InlineCommentsOptions<TRange>,

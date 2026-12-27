@@ -36,6 +36,13 @@ describe("PlanView", () => {
     expect(empty.accessibility("id:empty-implement")).toMatchObject({ role: "button", name: "Implement", disabled: true });
   });
 
+  test("words dragged over in the preview get Comment", async () => {
+    const app = await openUnit(unit);
+    await app.drag("text:Original", { x: -190 });
+    await app.press("id:plan-comments-comment-button");
+    await app.waitFor("id:plan-comments-comment-input");
+  });
+
   test("adopts remote saves only while clean, and writes unsaved editor text once", async () => {
     const app = await openUnit("plan-view-editor", {}, { interactive: "true" });
     const read = async (raw: string) => {

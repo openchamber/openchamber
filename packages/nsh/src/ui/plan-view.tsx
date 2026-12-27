@@ -17,7 +17,7 @@ import { CodeMirrorEditor } from "./code-mirror-editor/code-mirror-editor";
 import { ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
-import { FilePreviewCommentMenu } from "./file-preview-comment-menu";
+import { FilePreviewComments } from "./file-preview-comment-menu";
 import { Icon } from "./icon";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
@@ -404,8 +404,9 @@ export function PlanView(props: PlanViewProps = {}) {
               <View testID={keyOf("preview")} class="min-w-0">
                 {props.previewError ? unavailable() : (
                   <ErrorBoundary fallback={unavailable()}>
-                    <FilePreviewCommentMenu filePath={planPath() ?? t("planView.file.defaultName")} fileContent={content()} />
-                    <SimpleMarkdownRenderer content={preview()} documentAssets={props.documentAssets} frontmatter="properties" enableFileReferences={false} hostsDiagramPreview />
+                    <FilePreviewComments testID={keyOf("comments")} filePath={planPath() ?? t("planView.file.defaultName")} fileContent={content()}>
+                      <SimpleMarkdownRenderer content={preview()} documentAssets={props.documentAssets} frontmatter="properties" enableFileReferences={false} hostsDiagramPreview />
+                    </FilePreviewComments>
                   </ErrorBoundary>
                 )}
               </View>
