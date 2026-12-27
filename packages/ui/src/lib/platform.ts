@@ -20,9 +20,16 @@ export const isIPadApp = (): boolean => {
 export const isIPadDevice = (): boolean => {
   if (typeof navigator === 'undefined') return false;
   const userAgent = navigator.userAgent || '';
+  const platform = navigator.platform || '';
   const maxTouchPoints = navigator.maxTouchPoints ?? 0;
   return /iPad/i.test(userAgent)
-    || (/Macintosh|MacIntel/i.test(userAgent) && maxTouchPoints > 1);
+    || ((/Macintosh|MacIntel/i.test(userAgent) || platform === 'MacIntel') && maxTouchPoints > 1);
+};
+
+export const isIOSDevice = (): boolean => {
+  if (typeof navigator === 'undefined') return false;
+  if (getClientPlatform() === 'ios' || isIPadDevice()) return true;
+  return /iPhone|iPod/.test(navigator.userAgent || '');
 };
 
 type ClientPlatform = 'ios' | 'android' | 'vscode' | 'desktop' | 'web';

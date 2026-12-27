@@ -227,6 +227,68 @@ describe('OpenChamberVisualSettings', () => {
     expect(field('appearance.hosted-fonts').textContent).toContain('No server fonts uploaded');
   });
 
+  const renderHostedFonts = async () => {
+    const apis: RuntimeAPIs = {
+      ...runtimeAPIs,
+      hostedFonts: {
+        list: async () => ({ status: 'available' as const, fonts: [] }),
+        upload: async () => { throw new Error('not used'); },
+        read: async () => ({ status: 'not-found' as const }),
+        remove: async () => ({ removed: false }),
+      },
+    };
+    await renderFonts(apis);
+    await act(async () => {});
+    const input = field('appearance.hosted-fonts').querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('Missing hosted font input');
+    return input;
+  };
+
+  const withNavigator = async (
+    navigatorProps: { userAgent: string; platform: string; maxTouchPoints: number },
+    run: () => Promise<void>,
+  ): Promise<void> => {
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: navigatorProps });
+    try {
+      await run();
+    } finally {
+      if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+      else Reflect.deleteProperty(globalThis, 'navigator');
+    }
+  };
+
+  test('keeps the font file filter on desktop browsers', async () => {
+    await withNavigator(
+      { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36', platform: 'Linux x86_64', maxTouchPoints: 0 },
+      async () => {
+        const input = await renderHostedFonts();
+        expect(input.getAttribute('accept')).toBe('.woff2,.woff,.ttf,.otf,font/woff2,font/woff,font/ttf,font/otf');
+      },
+    );
+  });
+
+  for (const [device, navigatorProps, capacitorPlatform] of [
+    ['an iPhone', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', platform: 'iPhone', maxTouchPoints: 5 }],
+    ['an iPad', { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', platform: 'iPad', maxTouchPoints: 5 }],
+    ['an iPad in desktop mode', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)', platform: 'MacIntel', maxTouchPoints: 5 }],
+    ['an iPod touch', { userAgent: 'Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', platform: 'iPod', maxTouchPoints: 5 }],
+    ['the Capacitor iOS app', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', platform: 'MacIntel', maxTouchPoints: 0 }, 'ios'],
+  ] as const) {
+    test(`omits the font file filter on ${device} so woff2 files stay selectable`, async () => {
+      if (capacitorPlatform) {
+        Object.defineProperty(windowInstance, 'Capacitor', {
+          configurable: true,
+          value: { getPlatform: () => capacitorPlatform },
+        });
+      }
+      await withNavigator(navigatorProps, async () => {
+        const input = await renderHostedFonts();
+        expect(input.hasAttribute('accept')).toBe(false);
+      });
+    });
+  }
+
   test('shows a list failure without presenting it as an empty server', async () => {
     const apis: RuntimeAPIs = {
       ...runtimeAPIs,

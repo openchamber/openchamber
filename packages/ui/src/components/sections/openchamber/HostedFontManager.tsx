@@ -4,6 +4,7 @@ import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { useHostedFontManager } from '@/hooks/useHostedFontManager';
 import { useI18n } from '@/lib/i18n';
+import { isIOSDevice } from '@/lib/platform';
 import type { HostedFont } from '@/lib/api/hosted-fonts';
 import {
   SettingsControlGroup,
@@ -38,7 +39,7 @@ export const HostedFontManager: React.FC<HostedFontManagerProps> = ({ onFontsCha
       <input
         ref={inputRef}
         type="file"
-        accept={ACCEPTED_FONT_TYPES}
+        accept={isIOSDevice() ? undefined : ACCEPTED_FONT_TYPES}
         className="sr-only"
         aria-label={t('settings.openchamber.visual.hostedFonts.fileAria')}
         onChange={(event) => {
