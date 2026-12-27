@@ -2,6 +2,7 @@ import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { EMPTY_GUEST_CONNECTION, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type HostReadyContext } from "@openchamber/sdk";
 
 import { useChatSessionSelection } from "@/components/chat/chatColumnSession";
+import { usePanelItem } from "@/components/layout/usePanelItem";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePageColors } from "@/hooks/usePageColors";
@@ -19,11 +20,11 @@ import { isNodeUnreachable, useNodeMark } from "@/lib/locations/nodes-store";
 import { subscribeOpenchamberEvents } from "@/lib/openchamberEvents";
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface";
-import { machinePluginMode } from "@/lib/surfaces/modes";
+import { machinePluginMode, pluginIdFromMode } from "@/lib/surfaces/modes";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSessionStatus } from "@/sync/sync-context";
 
-import { createGuestFrameChannel } from "../../host/guest-frame-channel";
+import { createGuestFrameChannel, framePortsOf } from "../../host/guest-frame-channel";
 import { t } from "../../lib/i18n";
 import { memo } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -41,10 +42,13 @@ type MachineGuestPaneProps = Pick<PluginPaneProps, "block" | "onResize" | "pinne
   active: boolean;
 };
 
-const sameExceptSession = (a: HostReadyContext, b: HostReadyContext) =>
+const sameContext = (a: HostReadyContext | null, b: HostReadyContext | null) =>
+  a?.item === b?.item && JSON.stringify(a) === JSON.stringify(b);
+
+const sameExceptSession = (a: HostReadyContext, b: HostReadyContext) => a.item === b.item &&
   JSON.stringify({ ...a, session: null }) === JSON.stringify({ ...b, session: null });
 
-function useMachineGuestContext({ nodeId, guestId, block, pinnedDirectory, pinnedSessionId }: MachineGuestPaneProps) {
+function useMachineGuestContext({ nodeId, guestId, active, block, pinnedDirectory, pinnedSessionId }: MachineGuestPaneProps) {
   const guest = useMachineGuest(nodeId, guestId);
   const mark = useNodeMark(nodeId);
   const { currentTheme } = useThemeSystem();
@@ -55,6 +59,18 @@ function useMachineGuestContext({ nodeId, guestId, block, pinnedDirectory, pinne
   const folder = pinnedDirectory ?? windowFolder;
   const { sessionId: selectedSession } = useChatSessionSelection();
   const sessionId = pinnedSessionId ?? selectedSession;
+  const pinned = pinnedDirectory !== undefined || pinnedSessionId !== undefined;
+  const { item: panelItem, postItem } = usePanelItem({
+    guestId: pluginIdFromMode(machinePluginMode(nodeId, guestId)),
+    guest,
+    directory: folder ?? undefined,
+    surface: block ? "block" : "panel",
+    headless: false,
+    itemProp: undefined,
+    panelOpen: active,
+    bindingKey: pinned ? JSON.stringify([pinnedDirectory ?? null, pinnedSessionId ?? null]) : null,
+  });
+  const item = panelItem && "sessionId" in panelItem && panelItem.sessionId !== sessionId ? null : panelItem;
   const session = useGlobalSessionsStore((state) => sessionId ? state.entityById.get(sessionId) : undefined);
   const status = useSessionStatus(sessionId ?? "", session?.directory);
   const ready: HostReadyContext | null = folder && nodeIdOfLocation(folder) === nodeId ? {
@@ -75,10 +91,10 @@ function useMachineGuestContext({ nodeId, guestId, block, pinnedDirectory, pinne
     block: block?.call,
     connection: EMPTY_GUEST_CONNECTION,
     settings: {},
-    item: null,
+    item,
     features: {},
   } : null;
-  return { guest, mark, ready };
+  return { guest, mark, ready, postItem };
 }
 
 export function MachineGuestPane(props: MachineGuestPaneProps) {
@@ -86,7 +102,7 @@ export function MachineGuestPane(props: MachineGuestPaneProps) {
   const context = useHook(useContext);
   const attempt = signal(0);
   const retry = () => attempt.update((value) => value + 1);
-  const ready = memo(() => context().ready, (a, b) => JSON.stringify(a) === JSON.stringify(b));
+  const ready = memo(() => context().ready, sameContext);
   const instance = () => {
     const guest = context().guest;
     const entry = guest ? props.block?.entry ?? guest.entry : undefined;
@@ -108,6 +124,7 @@ export function MachineGuestPane(props: MachineGuestPaneProps) {
           onResize={props.onResize}
           active={props.active}
           ready={ready()}
+          postItem={context().postItem}
           mark={context().mark}
           retry={retry}
           testID={props.testID}
@@ -123,6 +140,7 @@ function MachineFrame(props: MachineGuestPaneProps & {
   documentKey: string;
   mark: ReturnType<typeof useNodeMark>;
   ready: HostReadyContext | null;
+  postItem: ReturnType<typeof usePanelItem>["postItem"];
   retry: () => void;
 }) {
   const { nodeId, guestId, entry } = props;
@@ -171,7 +189,12 @@ function MachineFrame(props: MachineGuestPaneProps & {
     const before = pushed;
     pushed = listening ? ready : null;
     if (before && listening && sameExceptSession(before, ready)) channel.post(buildSessionMessage(ready.session));
-    else pushGuestHostState(channel.post, ready, ready.directory);
+    else {
+      pushGuestHostState(channel.post, listening ? ready : { ...ready, item: null }, ready.directory);
+      if (listening && ready.item && !("action" in ready.item)) {
+        untracked(() => props.postItem)(ready.item, document, (message, transfer) => channel.post(message, framePortsOf(transfer)));
+      }
+    }
   };
   effect(pushState);
   const stopEvents = subscribeOpenchamberEvents((event) => {

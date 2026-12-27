@@ -2,9 +2,13 @@ import "../../src/host/install";
 
 import { mount, signal, Text, View } from "nsh";
 
+import { guestComposerReference } from "@/components/chat/composer/composerReferences";
 import { usePendingComposerReferences } from "@/components/chat/composer/pendingComposerReferences";
 import { readLinkedReferences } from "@/components/chat/composer/linkedReferenceDrafts";
 import { createChatDraftIdentity } from "@/lib/chatDraftPersistence";
+import { useGuestDialogStore } from "@/lib/guests/dialog-store";
+import { useGuestItemStore } from "@/lib/guests/item-store";
+import { useGuestsStore } from "@/lib/guests/store";
 import { opencodeClient } from "@/lib/opencode/client";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
@@ -13,10 +17,12 @@ import { useInputStore } from "@/sync/input-store";
 import { recordProbe } from "../../harness/probe";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
 import { takeComposerContext } from "../../src/app/composer/composer-context";
+import { createComposerReferences } from "../../src/app/composer/composer-references";
 import { readReferenceLinks } from "../../src/app/composer/read-reference-links";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
 import { Button } from "../../src/ui/button";
 import { Composer, type ComposerApi } from "../../src/ui/composer/Composer";
+import { Toaster } from "../../src/ui/sonner";
 import { catalogFor } from "./composer-context-catalog";
 import { installComposerContextProviders } from "./composer-context-providers";
 import { installComposerSync } from "./composer-sync";
@@ -39,6 +45,22 @@ window.fetch = async (input, init) => {
 const openClosedComposer = signal(false);
 let closed: ComposerApi | null = null;
 const report = (id: string) => recordProbe(`linked:${id}:${readLinkedReferences(identity(id)).map((entry) => (entry.kind === "repository-issue" ? entry.number : entry.kind)).join(",")}`);
+
+const TICKET = { providerId: "desk", id: "T-2", title: "Ticket", url: "https://desk.example/T-2", text: "Ticket body" };
+function MachineChip() {
+  const references = createComposerReferences({
+    directory: () => "/nodes/abcdef012345/srv/app", sessionId: () => "ses_machine", workDraftId: () => null, target: () => null,
+    key: () => "machine", aside: () => false, shell: () => false, api: () => null,
+  });
+  return <Button testID="machine-chip" label="Machine chip" onPress={() => {
+    useGuestsStore.setState({ status: "ready", runtimeKey: getRuntimeKey(), guests: [
+      { id: "desk", name: "Desk", icon: "window", entry: "panel/index.html", attach: "dialog", capabilities: { requested: [], granted: [] } },
+    ] });
+    readReferenceLinks.set(TICKET.url, guestComposerReference(TICKET));
+    references.openLink(TICKET.url);
+    recordProbe(`opened-here:${references.pickerOpen() || useGuestDialogStore.getState().request !== null || Object.keys(useGuestItemStore.getState().pendingItemByGuest).length > 0}`);
+  }} />;
+}
 
 installComposerContextProviders();
 installComposerSync(DIRECTORY, ["ses_1", "ses_2"].map((id) => ({
@@ -72,6 +94,8 @@ mount(() => (
       recordProbe(`taken:${takeComposerContext(null, identity("ses_1"), `see ${link}`).parts.map((part) => part.text).join("|")}`);
       recordProbe(`plain:${takeComposerContext(null, identity("ses_1"), "see nothing").parts.length}`);
     }} />
+    <MachineChip />
+    <Toaster />
     <ComposerHost sessionId={session()} directory={DIRECTORY} draft={false} />
   </View>
 ));

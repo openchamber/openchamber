@@ -15,11 +15,14 @@ import { useGuestAttachItems } from "@/hooks/useGuestSurfaces";
 import type { ChatDraftIdentity } from "@/lib/chatDraftPersistence";
 import { isGuestActive } from "@/lib/guests/capabilities";
 import { openGuestWithItem, useGuestDialogStore } from "@/lib/guests/dialog-store";
+import { guestPanelItemOwner, useGuestItemStore } from "@/lib/guests/item-store";
+import { machineGuestOfMode, machineGuestTargetOfProvider } from "@/lib/guests/machine-store";
 import { openGuestSurface } from "@/lib/guests/open-surface";
 import { guestPanelOpensHere } from "@/lib/guests/phone";
 import { useGuestsStore } from "@/lib/guests/store";
+import { nodeIdOfLocation } from "@/lib/locations/location";
 import { useRepositoryUrlMatcher } from "@/lib/source-control/repositoryUrlMatcher";
-import { pluginModeFromId } from "@/lib/surfaces/modes";
+import { machinePluginMode, pluginIdFromMode, pluginModeFromId } from "@/lib/surfaces/modes";
 import { useTrackerUrlMatcher } from "@/lib/trackers/matchTrackerUrl";
 import { trackerPresentation } from "@/lib/trackers/presentation";
 import { useTrackerSources } from "@/lib/trackers/sources";
@@ -190,6 +193,17 @@ export function createComposerReferences(options: {
     openGuestSurface({ mode: pluginModeFromId(guestId), directory: untracked(options.directory) || null, supported: true });
   };
 
+  const reopenMachineItem = (machine: { nodeId: string; guestId: string }, issue: AttachIssueRequest) => {
+    const directory = untracked(options.directory) || null;
+    const mode = machinePluginMode(machine.nodeId, machine.guestId);
+    const guest = machineGuestOfMode(mode);
+    if (!guest?.entry || !isGuestActive(guest) || !guestPanelOpensHere(guest) || nodeIdOfLocation(directory) !== machine.nodeId) {
+      toast.info(t("chat.chatInput.toast.guestUnavailableHere"));
+    } else if (openGuestSurface({ mode, directory, supported: true }).ok) {
+      useGuestItemStore.getState().setPendingItem(pluginIdFromMode(mode), { ...issue, providerId: guest.id }, guestPanelItemOwner(guest, directory));
+    }
+  };
+
   const reopenGuestItem = (reference: Extract<ComposerReference, { kind: "guest" }>) => {
     const issue: AttachIssueRequest = {
       providerId: reference.providerId, id: reference.id, title: reference.title, url: reference.url, text: reference.contextText, kind: reference.thread,
@@ -197,9 +211,16 @@ export function createComposerReferences(options: {
     if (reference.author) issue.author = reference.author;
     if (reference.head && reference.base) issue.branches = { head: reference.head, base: reference.base };
     if (reference.data !== undefined) issue.data = reference.data;
-    const installed = useGuestsStore.getState().guests.find((entry) => entry.id === issue.providerId);
+    const machine = machineGuestTargetOfProvider(issue.providerId, untracked(options.directory));
+    if (machine) {
+      reopenMachineItem(machine, issue);
+      return;
+    }
+    const { guests, status } = useGuestsStore.getState();
+    const installed = guests.find((entry) => entry.id === issue.providerId);
     if (!installed || !isGuestActive(installed)) {
-      toast.info(t(installed ? "chat.chatInput.toast.guestOff" : "chat.chatInput.toast.guestRemoved"));
+      toast.info(t(status === "unsupported" ? "chat.chatInput.toast.guestUnavailableHere"
+        : installed ? "chat.chatInput.toast.guestOff" : "chat.chatInput.toast.guestRemoved"));
     } else if (!guestPanelOpensHere(installed)) {
       toast.info(t("chat.chatInput.toast.guestNotOnPhone", { name: installed.name }));
     } else if (!installed.entry) {

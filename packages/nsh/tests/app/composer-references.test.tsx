@@ -75,3 +75,10 @@ test("a link put into a composer without its field keeps the draft that was open
   await app.press("id:closed-text");
   expect(calls(app).filter((call) => call.startsWith("closed:"))).toEqual(["closed:look at https://github.com/acme/app/issues/40"]);
 });
+
+test("an item's chip in another machine's chat never opens this computer's extension with the same id", async () => {
+  const app = await openApp();
+  await app.press("id:machine-chip");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("not available here")));
+  expect(calls(app).filter((call) => call.startsWith("opened-here:"))).toEqual(["opened-here:false"]);
+});
