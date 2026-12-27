@@ -128,6 +128,47 @@ const replaceZeroFiveHourWithCurrentCount = (windows: KimiWindows, payload: Kimi
   return resetsAgree(ratio, counted.resetAt) ? { ...windows, '5h': counted } : windows;
 };
 
+export const MOONSHOT_GLOBAL_BALANCE_URL = 'https://api.moonshot.ai/v1/users/me/balance';
+export const MOONSHOT_CN_BALANCE_URL = 'https://api.moonshot.cn/v1/users/me/balance';
+
+export interface MoonshotBalanceTarget {
+  url: string;
+  currencySymbol: '$' | '¥';
+}
+
+const MOONSHOT_GLOBAL_TARGET: MoonshotBalanceTarget = {
+  url: MOONSHOT_GLOBAL_BALANCE_URL,
+  currencySymbol: '$',
+};
+
+const MOONSHOT_CN_TARGET: MoonshotBalanceTarget = {
+  url: MOONSHOT_CN_BALANCE_URL,
+  currencySymbol: '¥',
+};
+
+const moonshotHostFromBaseUrl = (baseUrl: string | null | undefined): 'api.moonshot.cn' | 'api.moonshot.ai' | null => {
+  if (!baseUrl) return null;
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'api.moonshot.cn' || host === 'api.moonshot.ai') return host;
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+export const resolveMoonshotBalanceTarget = (
+  alias: string,
+  configuredBaseUrl?: string | null,
+): MoonshotBalanceTarget => {
+  const host = moonshotHostFromBaseUrl(configuredBaseUrl);
+  if (host === 'api.moonshot.cn') return MOONSHOT_CN_TARGET;
+  if (host === 'api.moonshot.ai') return MOONSHOT_GLOBAL_TARGET;
+  return alias === 'kimi-code-plan-cn' ? MOONSHOT_CN_TARGET : MOONSHOT_GLOBAL_TARGET;
+};
+
 export const kimiUsageWindows = (payload: KimiPayloadFields | null) => {
   const usages = payload?.usages;
   return hasRatioFields(usages)

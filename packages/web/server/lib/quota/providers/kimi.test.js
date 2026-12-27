@@ -1,6 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+vi.hoisted(() => {
+  process.env.OPENCODE_CONFIG_DIR = 'kimi-quota-test-without-config-dir';
+});
 
 import { fetchQuota, isConfigured } from './kimi.js';
+
+const createdConfigPaths = [];
+
+const writeCustomConfig = (config) => {
+  const filePath = path.join(os.tmpdir(), `kimi-quota-config-${process.pid}-${Math.random().toString(16).slice(2)}.json`);
+  vi.stubEnv('OPENCODE_CONFIG', filePath);
+  createdConfigPaths.push(filePath);
+  fs.writeFileSync(filePath, JSON.stringify(config));
+};
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const filePath of createdConfigPaths.splice(0)) {
+    fs.rmSync(filePath, { recursive: true, force: true });
+  }
+});
 
 const readAuth = () => ({ 'kimi-for-coding': { key: 'test-token' } });
 
@@ -186,7 +209,7 @@ describe('Kimi for Coding quota provider', () => {
       },
     });
     expect(result.usage.windows['5h'].usedPercent).toBe(25);
-    expect(urls).toEqual(['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.ai/v1/users/me/balance', 'https://api.kimi.ai/coding/v1/usages']);
+    expect(urls).toEqual(['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance', 'https://api.kimi.ai/coding/v1/usages']);
   });
 
   for (const status of [429, 500]) {
@@ -332,6 +355,121 @@ describe('Kimi for Coding quota provider', () => {
 
     expect(urls).toEqual(['https://api.kimi.com/coding/v1/usages']);
     expect(result.error).toBe('API error: 500');
+  });
+
+  it('uses the Moonshot China balance endpoint and CNY formatting for kimi-code-plan-cn', async () => {
+    const urls = [];
+    const fetchImpl = async (url, init) => {
+      urls.push({ url, authorization: init.headers.Authorization });
+      return url === 'https://api.moonshot.cn/v1/users/me/balance'
+        ? Response.json({ code: 0, data: { available_balance: 88.5 }, status: true })
+        : new Response('{}', { status: 401 });
+    };
+
+    const result = await fetchQuota({
+      readAuth: () => ({ 'kimi-code-plan-cn': { key: 'cn-platform-key' } }),
+      fetchImpl,
+    });
+
+    expect(urls).toEqual([
+      { url: 'https://api.kimi.com/coding/v1/usages', authorization: 'Bearer cn-platform-key' },
+      { url: 'https://api.moonshot.cn/v1/users/me/balance', authorization: 'Bearer cn-platform-key' },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('¥88.50');
+  });
+
+  it('selects the Moonshot China balance endpoint from a v2 configured baseURL', async () => {
+    writeCustomConfig({
+      providers: {
+        'kimi-for-coding': { settings: { baseURL: 'https://api.moonshot.cn/v1' } },
+      },
+    });
+    const urls = [];
+    const fetchImpl = async (url) => {
+      urls.push(url);
+      return url === 'https://api.moonshot.cn/v1/users/me/balance'
+        ? Response.json({ data: { available_balance: 42 } })
+        : new Response('{}', { status: 401 });
+    };
+
+    const result = await fetchQuota({ readAuth, fetchImpl });
+
+    expect(urls).toEqual(['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance']);
+    expect(result.ok).toBe(true);
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('¥42.00');
+  });
+
+  it('selects the Moonshot China balance endpoint from a legacy provider options baseURL', async () => {
+    writeCustomConfig({
+      provider: {
+        kimi: { options: { baseURL: 'https://api.moonshot.cn/v1/' } },
+      },
+    });
+    const urls = [];
+    const fetchImpl = async (url) => {
+      urls.push(url);
+      return url === 'https://api.moonshot.cn/v1/users/me/balance'
+        ? Response.json({ data: { available_balance: 19.25 } })
+        : new Response('{}', { status: 403 });
+    };
+
+    const result = await fetchQuota({
+      readAuth: () => ({ kimi: { key: 'cn-legacy-key' } }),
+      fetchImpl,
+    });
+
+    expect(urls).toEqual(['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance']);
+    expect(result.ok).toBe(true);
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('¥19.25');
+  });
+
+  it('selects the global Moonshot balance endpoint when kimi-code-plan-cn configures api.moonshot.ai', async () => {
+    writeCustomConfig({
+      providers: {
+        'kimi-code-plan-cn': { settings: { baseURL: 'https://api.moonshot.ai/v1' } },
+      },
+    });
+    const urls = [];
+    const fetchImpl = async (url) => {
+      urls.push(url);
+      return url === 'https://api.moonshot.ai/v1/users/me/balance'
+        ? Response.json({ data: { available_balance: 15 } })
+        : new Response('{}', { status: 401 });
+    };
+
+    const result = await fetchQuota({
+      readAuth: () => ({ 'kimi-code-plan-cn': { key: 'global-key' } }),
+      fetchImpl,
+    });
+
+    expect(urls).toEqual(['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.ai/v1/users/me/balance']);
+    expect(result.ok).toBe(true);
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('$15.00');
+  });
+
+  it('ignores non-Moonshot custom baseURLs and uses the official regional balance endpoint', async () => {
+    writeCustomConfig({
+      providers: {
+        'kimi-code-plan-cn': { settings: { baseURL: 'https://proxy.example.com/v1' } },
+      },
+    });
+    const urls = [];
+    const fetchImpl = async (url) => {
+      urls.push(url);
+      return url === 'https://api.moonshot.cn/v1/users/me/balance'
+        ? Response.json({ data: { available_balance: 30 } })
+        : new Response('{}', { status: 401 });
+    };
+
+    const result = await fetchQuota({
+      readAuth: () => ({ 'kimi-code-plan-cn': { key: 'cn-key' } }),
+      fetchImpl,
+    });
+
+    expect(urls).toEqual(['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance']);
+    expect(result.ok).toBe(true);
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('¥30.00');
   });
 
   describe('ratio-based usages payload', () => {

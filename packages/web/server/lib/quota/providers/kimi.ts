@@ -1,6 +1,8 @@
 import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
+import { readConfigLayers } from '../../opencode/config-files.js';
+import { isRecord, toProviderEntity } from '../../opencode/config-v2.js';
 import {
   normalizeAuthEntry,
   buildResult,
@@ -9,9 +11,12 @@ import {
   formatMoney,
   asObject
 } from '../utils/index.js';
-import { asKimiPayload, kimiUsageWindows } from './kimi-windows.js';
-
-const MOONSHOT_BALANCE_URL = 'https://api.moonshot.ai/v1/users/me/balance';
+import {
+  asKimiPayload,
+  kimiUsageWindows,
+  resolveMoonshotBalanceTarget,
+  type MoonshotBalanceTarget,
+} from './kimi-windows.js';
 
 export interface KimiDependencies {
   readAuth?: () => LegacyAuthFile | Promise<LegacyAuthFile>;
@@ -23,9 +28,27 @@ const hasBalance = (value: unknown): value is { available_balance?: unknown } =>
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 const hasAuthFields = (value: unknown): value is { key?: unknown; token?: unknown } => value != null;
 
-const fetchMoonshotBalanceWindows = async (apiKey: string, fetchImpl: typeof fetch, refreshSignal: AbortSignal) => {
+const resolveConfiguredBaseUrl = (alias: string): string | null => {
   try {
-    const response = await fetchImpl(MOONSHOT_BALANCE_URL, {
+    const { mergedConfig } = readConfigLayers();
+    const readBaseURL = (sectionKey: string) => {
+      const section = mergedConfig?.[sectionKey];
+      return isRecord(section) ? asNonEmptyString(toProviderEntity(section[alias]).settings?.baseURL) : null;
+    };
+    return readBaseURL('providers') ?? readBaseURL('provider');
+  } catch {
+    return null;
+  }
+};
+
+const fetchMoonshotBalanceWindows = async (
+  apiKey: string,
+  target: MoonshotBalanceTarget,
+  fetchImpl: typeof fetch,
+  refreshSignal: AbortSignal
+) => {
+  try {
+    const response = await fetchImpl(target.url, {
       method: 'GET',
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.any([refreshSignal, AbortSignal.timeout(5_000)])
@@ -40,7 +63,7 @@ const fetchMoonshotBalanceWindows = async (apiKey: string, fetchImpl: typeof fet
         usedPercent: null,
         windowSeconds: null,
         resetAt: null,
-        valueLabel: `$${formatMoney(balance)}`
+        valueLabel: `${target.currencySymbol}${formatMoney(balance)}`
       })
     };
   } catch {
@@ -65,7 +88,7 @@ const collectApiKeys = (auth: LegacyAuthFile) => {
     const identity = JSON.stringify([endpoint, apiKey]);
     if (apiKey && !seen.has(identity)) {
       seen.add(identity);
-      keys.push({ apiKey, endpoint });
+      keys.push({ alias, apiKey, endpoint });
     }
   }
   return keys;
@@ -89,7 +112,7 @@ export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl
   try {
     const refreshSignal = AbortSignal.timeout(25_000);
     let firstError = null;
-    for (const { apiKey, endpoint } of apiKeys) {
+    for (const { alias, apiKey, endpoint } of apiKeys) {
       refreshSignal.throwIfAborted();
       const response = await fetchImpl(endpoint, {
         method: 'GET',
@@ -113,7 +136,8 @@ export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl
       }
 
       if (response.status === 401 || response.status === 403) {
-        const balanceWindows = await fetchMoonshotBalanceWindows(apiKey, fetchImpl, refreshSignal);
+        const balanceTarget = resolveMoonshotBalanceTarget(alias, resolveConfiguredBaseUrl(alias));
+        const balanceWindows = await fetchMoonshotBalanceWindows(apiKey, balanceTarget, fetchImpl, refreshSignal);
         if (balanceWindows) {
           return buildResult({
             providerId,
