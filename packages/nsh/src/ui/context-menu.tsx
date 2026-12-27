@@ -18,7 +18,7 @@ import { MenuTooltipScope, useMenuWindowDismiss } from "./dropdown-menu/menu-win
 
 export type ContextMenuOpenChangeReason = DropdownOpenChangeReason;
 
-type MenuKeyEvents = Required<Pick<ViewProps, "onFocusIn" | "onFocusOut">>;
+type MenuKeyEvents = Required<Pick<ViewProps, "onFocusIn" | "onFocusOut" | "onKeyDown">>;
 
 export type ContextMenuProps = {
   trigger?: JSX.Element;
@@ -82,6 +82,8 @@ export function ContextMenu(props: ContextMenuProps) {
   const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false, "windowBlur"));
   holdAreaWhileOpen(open);
   let byPointer = false;
+  let opensAtMiddle = false;
+  const noteKey: MenuKeyEvents["onKeyDown"] = ({ key }) => { opensAtMiddle = platform.os === "web" && key === "ContextMenu"; };
   const besidePointer = signal(true);
   let unbind: (() => void) | undefined;
   let focusWithin = false;
@@ -119,7 +121,7 @@ export function ContextMenu(props: ContextMenuProps) {
       onOpenChange={({ open: next, reason }) => {
         if (next) {
           byPointer = inputModality() !== "keyboard";
-          besidePointer.set(byPointer);
+          besidePointer.set(byPointer || opensAtMiddle);
           if (byPointer) props.onPointerOpen?.();
         }
         if (!next && reason === "pressOutside") keepButtonFocusThroughPress();
@@ -131,7 +133,7 @@ export function ContextMenu(props: ContextMenuProps) {
       popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
-      trigger={props.renderTrigger ? props.renderTrigger({ onFocusIn: bindMenuKey, onFocusOut: releaseMenuKey }) : (
+      trigger={props.renderTrigger ? props.renderTrigger({ onFocusIn: bindMenuKey, onFocusOut: releaseMenuKey, onKeyDown: noteKey }) : (
         <View
           testID={props.triggerTestID}
           focusable={props.triggerFocusable === true}
@@ -140,6 +142,7 @@ export function ContextMenu(props: ContextMenuProps) {
           onBlur={releaseMenuKey}
           onFocusIn={() => { if (focusStaysInside()) bindMenuKey(); }}
           onFocusOut={releaseMenuKey}
+          onKeyDown={noteKey}
         >
           {props.trigger}
         </View>

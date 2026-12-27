@@ -270,7 +270,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
         }} renderTrigger={(menuKey) => (
           <View testID={testID()} style={[{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }, themeRowStyle(look(), { current: openHere(), activity: activity(), rtl: direction() === "rtl" })]}
             onMouseEnter={() => hovered.set(true)} onMouseMove={preview.area.onMouseMove} onMouseLeave={() => { hovered.set(false); preview.area.onMouseLeave(); }}
-            focusable={false} onPress={selectFromRow} onFocusIn={() => { focusWithin.set(true); actionsFocus.set(true); menuKey.onFocusIn(); }} onFocusOut={() => { focusWithin.set(false); actionsFocus.set(false); menuKey.onFocusOut(); }}
+            focusable={false} onPress={selectFromRow} onFocusIn={() => { focusWithin.set(true); actionsFocus.set(true); menuKey.onFocusIn(); }} onFocusOut={() => { focusWithin.set(false); actionsFocus.set(false); menuKey.onFocusOut(); }} onKeyDown={menuKey.onKeyDown}
             class={`group relative ${rowMargin} cursor-pointer flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? `${look().fill} ${selectedTitle()}` : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
             {!twoLines() ? leadSlot(true) ?? chevron() ?? placeSlot() ?? <View class="h-3.5 w-3.5 shrink-0" /> : null}
             <Tooltip disabled={previewDisabled()} reach={preview} hold={touch}

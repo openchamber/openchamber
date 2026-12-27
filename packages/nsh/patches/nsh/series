@@ -248,3 +248,4 @@ web-wheel-stays-in-popup-lists.patch
 set-routes-tests-wait-for-pages.patch
 web-copy-html.patch
 web-app-focus-keeps-showing.patch
+web-menu-key-middle.patch

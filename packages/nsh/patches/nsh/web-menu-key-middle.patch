@@ -1,0 +1,80 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -13243,8 +13243,9 @@
+    * browser raises `contextmenu` for pointer gestures and accessibility
+    * actions. `keyDown` handles the Menu key and Shift+F10 too: Chromium on
+    * macOS does not raise that event for them. Keyboard requests name no
+-   * pointer and start at the bottom-start corner of the view with the
+-   * focus, which may be inside the one that listens (a button of a row).
++   * pointer and start at the view with the focus, which may be inside the
++   * one that listens (a button of a row): the Menu key at its middle, as
++   * the browser does, others at its bottom-start corner.
+    */
+   contextMenu(e, keyboard = false) {
+     const paged = this.pageInput?.contextMenu(e, keyboard);
+@@ -13266,7 +13267,10 @@
+         if (pointerType === null) {
+           const rtl = getComputedStyle(view).direction === "rtl";
+           const from = view.getBoundingClientRect();
+-          at = { clientX: rtl ? from.right : from.left, clientY: from.bottom, target: e.target };
++          // Chromium asks at the middle of the focused element for the Menu key.
++          at = e.key === "ContextMenu"
++            ? { clientX: (from.left + from.right) / 2, clientY: (from.top + from.bottom) / 2, target: e.target }
++            : { clientX: rtl ? from.right : from.left, clientY: from.bottom, target: e.target };
+         }
+         const [pageX, pageY] = this.point(at);
+         const z = this.cssZoom(el);
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -130,6 +130,36 @@
+ };
+ const events = (sent) =>
+   sent.filter(([name, p]) => name === "onHost" && p.type === "event").map(([, p]) => p.event);
++
++test("the Menu key asks for a context menu at the middle of the view with the focus, Shift+F10 at its corner", () => {
++  const { player } = fakePlayer();
++  const el = {
++    _id: 2,
++    _events: new Set(["onContextMenu"]),
++    getBoundingClientRect: () => ({ left: 10, right: 90, top: 20, bottom: 60 }),
++  };
++  player.viewOf = () => el;
++  player.ancestors = () => [el];
++  player.point = (at) => [at.clientX, at.clientY];
++  let payload;
++  player.event = (_id, _name, value) => { payload = value; };
++  const saved = globalThis.getComputedStyle;
++  try {
++    for (const [direction, key, at] of [
++      ["ltr", "ContextMenu", { x: 50, y: 40 }],
++      ["rtl", "ContextMenu", { x: 50, y: 40 }],
++      ["ltr", "F10", { x: 10, y: 60 }],
++      ["rtl", "F10", { x: 90, y: 60 }],
++    ]) {
++      globalThis.getComputedStyle = () => ({ direction });
++      assert.equal(player.contextMenu({ target: el, key, preventDefault() {} }, true), true);
++      assert.deepEqual(payload.pagePosition, at, `${key} ${direction}`);
++      assert.equal(payload.pointerType, null);
++    }
++  } finally {
++    globalThis.getComputedStyle = saved;
++  }
++});
+ 
+ test("keyboard context menus have no pointer even when Chromium names a mouse", () => {
+   const { player } = fakePlayer();
+@@ -9346,10 +9376,10 @@
+       delete globalThis.document;
+       assert.ok(prevented, key.key);
+     }
+-    // No pointer: placed at the focused link's bottom-start corner.
++    // No pointer: placed at the focused link's bottom-start corner, for the Menu key at its middle.
+     assert.deepEqual(opened, [
+       [4, "onContextMenu", null, { x: 20, y: 18 }],
+-      [4, "onContextMenu", null, { x: 20, y: 18 }],
++      [4, "onContextMenu", null, { x: 35, y: 10 }],
+     ]);
+   } finally {
+     globalThis.getComputedStyle = savedStyle;

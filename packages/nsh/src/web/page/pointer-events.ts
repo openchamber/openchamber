@@ -100,7 +100,9 @@ export function createContextMenu(page: Handlers) {
         if (asked) {
           const box = path[0]!.getBoundingClientRect();
           const rtl = page.root.ownerDocument.defaultView.getComputedStyle(path[0]!).direction === "rtl";
-          at = { clientX: rtl ? box.left + box.width : box.left, clientY: box.top + box.height };
+          at = event.key === "ContextMenu"
+            ? { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }
+            : { clientX: rtl ? box.left + box.width : box.left, clientY: box.top + box.height };
         }
         page.call(element, "onContextMenu", { ...positions(page.input, element, at), modifiers: modifiersOf(event), pointerType: asked ? null : event.pointerType || "mouse" });
         return true;
