@@ -19,7 +19,7 @@ import { useWalkthroughReviewedFiles } from '@/components/views/walkthrough/useW
 import { useI18n } from '@/lib/i18n';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
 import { diffCommentOriginFromTarget } from '@/lib/diffCommentOrigin';
-import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
+import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS, MOBILE_HEADER_TWO_LINE_CLASS } from '@/components/ui/mobileHeader';
 
 export const MobileWalkthroughScreen: React.FC<{
   directory: string;
@@ -56,7 +56,7 @@ export const MobileWalkthroughScreen: React.FC<{
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-      <header className={cn(MOBILE_HEADER_CLASS, 'border-b border-edge text-foreground')}>
+      <header className={cn(MOBILE_HEADER_CLASS, MOBILE_HEADER_TWO_LINE_CLASS, 'border-b border-edge text-foreground')}>
         <button type="button" className={MOBILE_HEADER_BUTTON_CLASS} aria-label={t('header.actions.backAria')} onClick={goBack}>
           <Icon name="arrow-left" className="size-5" />
         </button>

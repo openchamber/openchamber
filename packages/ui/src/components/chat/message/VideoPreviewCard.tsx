@@ -134,7 +134,7 @@ export function VideoPreviewDialog({ open, video, title, onOpenChange, onOpenCha
                 layerClassName={phone ? 'items-start p-0 z-[70]' : 'z-[70]'}
                 backdropProps={{ className: 'z-[70]' }} finalFocus={() => returnFocus ?? true}
                 className={phone
-                    ? 'oc-side-safe-area h-full max-w-none gap-0 overflow-clip rounded-none px-0 pt-[var(--oc-safe-area-top)] pb-[var(--oc-safe-area-bottom)]'
+                    ? 'oc-side-safe-area h-full max-w-none gap-0 overflow-clip rounded-none px-0 pt-[var(--oc-mobile-header-top)] pb-[var(--oc-safe-area-bottom)]'
                     : 'max-w-4xl gap-2 overflow-clip rounded-xl p-3'}>
                 {header(name, { ...actions, close }, duration)}
                 <div className={phone ? 'flex min-h-0 flex-1 items-center' : 'flex min-h-0 items-center overflow-hidden rounded-lg'}>

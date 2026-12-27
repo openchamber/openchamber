@@ -16,7 +16,7 @@ export const AuthExpiredBanner: React.FC = () => {
   return (
     <div
       className="pointer-events-none fixed inset-x-0 z-[200] flex justify-center px-4"
-      style={{ top: 'calc(var(--oc-header-height, 56px) + 8px)' }}
+      style={{ top: 'calc(var(--oc-mobile-header-top, 0px) + var(--oc-header-height, 56px) + 8px)' }}
     >
       <div
         role="alert"
