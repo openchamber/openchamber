@@ -14,7 +14,7 @@ import { createBoundWaitReads } from './bound-wait-reads.js';
 import { archivedEventSchema, deletedEventSchema, dispatchEventSchema, statusEventSchema } from './events.js';
 import { REPORT_STATES, sessionReportMetadataSchema, waitNoteSchema, type SessionReport } from './report.js';
 import { assignmentSchema, idleRecordSchema, measureAssignment } from './assignment.js';
-import { mergeAsked, owesAnswerNow, wantsAnswerNow, type SentPrompt } from './asked.js';
+import { heldCause, mergeAsked, owesAnswerNow, type SentPrompt } from './asked.js';
 import { latestIdleId, readDispatchOutcome, realIdleId, turnsAfter, withOlderRecords, type FollowedTurn } from './turns.js';
 import { createTickTimers } from './tick-timers.js';
 import { createParentDelivery } from './parent-delivery.js';
@@ -341,14 +341,7 @@ export function createDispatchResultsRuntime({
     if (target) entry.targetIdleId = target;
     delete entry.watching;
     if (watch) entry.watching = true;
-    const causeOf = () => {
-      if (blocked) return 'asks';
-      if (wantsAnswerNow(entry, turns)) return 'answer';
-      if (watch) return 'stopped';
-      if (!works) return undefined;
-      return owesAnswerNow(entry, turns) ? 'reply' : 'works';
-    };
-    entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice), wakesLead: notice || blocked || owesAnswerNow(entry, turns) ? true : undefined, cause: causeOf() });
+    entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice), wakesLead: notice || blocked || owesAnswerNow(entry, turns) ? true : undefined, cause: blocked ? 'asks' : heldCause(entry, turns, { watch, works }) });
   };
 
   const readInbox = (sessionId: string) => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/inbox`, z.array(z.unknown())).catch(() => null);

@@ -491,8 +491,7 @@ ordinary turn of the child, delivered by the rules above. After a check-in only
 the estimate, counted again from the check-in, can trigger the next one, so a
 child that has not answered yet is not asked twice. A wait keeps its count of
 check-ins across the waiting reports that answer them. After two the server
-only watches: while anything the child started still runs, nobody is woken, and
-once nothing does the parent is woken (`resume: true`, cause `stopped`) with the
+only watches. Once nothing the child started runs, the parent is woken (`resume: true`, cause `stopped`) with the
 note and how long the child waited on what. The watch then stops until the child
 reports again. `done` and `failed` end the wait and its count.
 While the work still runs the parent hears nothing until the wait has lasted 4

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { commandPositionSchema, type CommandPosition } from '../openchamber-sessions/command-position.js';
+import type { ReportCause } from './message.js';
 import type { DispatchEntry } from './runtime.js';
 import type { FollowedTurn } from './turns.js';
 
@@ -86,3 +87,10 @@ export const owesAnswerNow = (entry: DispatchEntry, turns: FollowedTurn[]) => en
 
 export const wantsAnswerNow = (entry: DispatchEntry, turns: FollowedTurn[]) => entry.held?.askedNow === true
   || turns.some(({ idleId }) => entry.asked?.some(({ turn, now }) => now === true && turn === idleId));
+
+export const heldCause = (entry: DispatchEntry, turns: FollowedTurn[], { watch, works }: { watch?: true | undefined; works?: boolean | undefined }): ReportCause | undefined => {
+  if (wantsAnswerNow(entry, turns)) return 'answer';
+  if (watch) return 'stopped';
+  if (!works) return undefined;
+  return owesAnswerNow(entry, turns) ? 'reply' : 'works';
+};

@@ -122,8 +122,9 @@ const waitFields = (input: Fields) => {
   const args = parsed(input.args);
   if (args !== undefined && !isFields(args)) return input;
   if (isString(input.source) && input.source.includes('/')) {
-    const { label, note, ...given } = take(input, [...WAIT_ARGS, 'label']);
-    const merged = { ...given, ...args };
+    delete input.label;
+    delete input.note;
+    const merged = { ...take(input, WAIT_ARGS), ...args };
     if (Object.keys(merged).length > 0) input.args = merged;
     return input;
   }
