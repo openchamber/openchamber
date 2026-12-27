@@ -1,5 +1,5 @@
 import { Text, View, computed, effect, keymap, signal, untracked } from "nsh";
-import type { JSX, KeyEvent, ViewRef } from "nsh";
+import type { JSX, KeyEvent, ViewRef, InputRef } from "nsh";
 
 import type * as Desktop from "@/lib/desktop";
 import { updateDesktopSettings as persistDesktopSettings } from "@/lib/persistence";
@@ -17,7 +17,7 @@ import { Button, buttonClass, stampedButton } from "./button";
 import { cx } from "./class-names";
 import { useConfirmDialog } from "./confirm-dialog";
 import { Icon } from "./icon";
-import { Input } from "./input/input";
+import { FIELD_SURFACE, FieldEdges, Input } from "./input/input";
 import { rem } from "./root-size";
 import { SettingsButtons } from "./settings-buttons";
 import { newSettings, SettingsChipGroup, SettingsFieldRow, SettingsSection, stampedFieldRow } from "./settings-section";
@@ -187,6 +187,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
     return untracked(() => registry.suspend());
   });
   let captureRef: ViewRef | null = null;
+  let searchRef: InputRef | null = null;
   const capture = reportShortcutCapture();
 
   const globalMiniChatCombo = signal<ShortcutCombo | null>(null);
@@ -317,11 +318,11 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
     keyFilterChords.set([]);
     const next = !untracked(recordingKey);
     recordingKey.set(next);
-    if (next) queueMicrotask(() => captureRef?.focus());
-    else {
+    if (!next) {
       capture.onBlur();
       searchFocused.set(false);
     }
+    queueMicrotask(() => (next ? captureRef : searchRef)?.focus());
   };
 
   const recordKey = (event: KeyEvent) => {
@@ -355,17 +356,6 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
     <View testID={props.testID} class="min-w-0">
       <View class={cx("mb-6 flex-col items-start gap-3 @xl:max-w-[30.25rem]", hasVisibleActions() && "mb-10")}>
         <View testID={id("search-row")} class="relative w-full justify-center">
-          <Input
-            testID={id("search")}
-            value={query()}
-            disabled={recordingKey()}
-            onChange={(value) => query.set(value)}
-            onFocus={() => searchFocused.set(true)}
-            onBlur={() => searchFocused.set(false)}
-            placeholder={keyFilter() ? "" : t("settings.common.sidebar.searchPlaceholder")}
-            label={t("settings.common.sidebar.searchPlaceholder")}
-            inputClass={cx(keyFilter() ? "ps-[86px]" : "ps-[18px]", recordingKey() ? "pe-[150px]" : "pe-[54px]")}
-          />
           {recordingKey() ? (
             <View
               testID={id("key-capture")}
@@ -373,12 +363,30 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
               focusable
               accessibilityLabel={t("settings.common.sidebar.searchPlaceholder")}
               captureKeys="all"
-              class="absolute inset-0"
+              class={cx(FIELD_SURFACE, "h-8 w-full flex-row items-center ps-7")}
               onFocus={() => { capture.onFocus(); searchFocused.set(true); }}
               onBlur={() => { capture.onBlur(); searchFocused.set(false); }}
+              onPress={() => captureRef?.focus()}
               onKeyDown={recordKey}
+            >
+              <FieldEdges radius={7} />
+              {keyFilter() ? null : (
+                <Text class="text-[14px] leading-[21px] text-muted-foreground">{t("settings.common.sidebar.searchPlaceholder")}</Text>
+              )}
+            </View>
+          ) : (
+            <Input
+              testID={id("search")}
+              inputRef={(node) => { searchRef = node; }}
+              value={query()}
+              onChange={(value) => query.set(value)}
+              onFocus={() => searchFocused.set(true)}
+              onBlur={() => searchFocused.set(false)}
+              placeholder={t("settings.common.sidebar.searchPlaceholder")}
+              label={t("settings.common.sidebar.searchPlaceholder")}
+              inputClass="ps-[18px] pe-[54px]"
             />
-          ) : null}
+          )}
           <Icon name="search" class="pointer-events-none absolute start-2 size-3.5 text-muted-foreground" />
           {keyFilter() ? (
             <View testID={id("key-filter")} class="pointer-events-none absolute start-7 rounded-md bg-tile-inset px-1.5 py-0.5">
@@ -401,7 +409,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
                 onPress={() => {
                   keyFilterChords.set([]);
                   query.set("");
-                  if (untracked(recordingKey)) captureRef?.focus();
+                  (untracked(recordingKey) ? captureRef : searchRef)?.focus();
                 }}
               >
                 <Icon name="close" class="size-3.5" />

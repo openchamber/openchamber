@@ -12,6 +12,9 @@ const states = [...keyboardShortcutsSettingsStates];
 const ID = "keyboard-shortcuts-settings";
 const SEARCH = `id:${ID}-search >> label:Search`;
 
+/** The test host gives a view its key presses only as Linux. */
+const openRecorder = () => openUnit("keyboard-shortcuts-settings", { platform: "linux" });
+
 const bindingText = (app: Awaited<ReturnType<typeof openUnit>>, action: string) => app.accessibility(`id:${ID}-binding-${action}`)?.name ?? "";
 
 describe("KeyboardShortcutsSettings", () => {
@@ -108,10 +111,10 @@ describe("KeyboardShortcutsSettings", () => {
     expect(app.texts()).toContain("Ctrl + N");
   });
   test("a recorded key filters the list to the actions bound to it, and Clear empties the filter", async () => {
-    const app = await openUnit("keyboard-shortcuts-settings", { platform: "linux" });
+    const app = await openRecorder();
     await app.press(`id:${ID}-find-by-key`);
     await app.waitFor(`id:${ID}-recording`);
-    await app.keyboard.press("mod+shift+k");
+    await app.keyboard.press("ctrl+shift+k");
     await app.waitFor(`id:${ID}-key-filter`);
     expect(app.texts().filter((text) => text === "Ctrl + Shift + K").length).toBe(2);
     expect(app.shows(`id:${ID}-row-new_chat`)).toBe(true);
@@ -122,13 +125,30 @@ describe("KeyboardShortcutsSettings", () => {
   });
 
   test("Escape while recording empties the recorded filter and keeps recording", async () => {
-    const app = await openUnit("keyboard-shortcuts-settings", { platform: "linux" });
+    const app = await openRecorder();
     await app.press(`id:${ID}-find-by-key`);
-    await app.keyboard.press("mod+shift+k");
+    await app.keyboard.press("ctrl+shift+k");
     await app.waitFor(`id:${ID}-key-filter`);
     await app.keyboard.press("escape");
     await app.waitFor(`id:${ID}-key-filter`, { state: "gone" });
     expect(app.shows(`id:${ID}-recording`)).toBe(true);
+  });
+
+  test("the search field takes the keys again once recording stops, and after Clear", async () => {
+    const app = await openRecorder();
+    await app.press(`id:${ID}-find-by-key`);
+    await app.keyboard.press("ctrl+shift+k");
+    await app.waitFor(`id:${ID}-key-filter`);
+    await app.press(`id:${ID}-find-by-key`);
+    await app.waitFor(`id:${ID}-recording`, { state: "gone" });
+    expect(app.shows(`id:${ID}-key-filter`)).toBe(false);
+    for (let round = 0; round < 2; round += 1) {
+      await app.keyboard.press("z");
+      await app.waitFor(`id:${ID}-clear-search`);
+      expect(app.shows(`id:${ID}-row-new_chat`)).toBe(false);
+      await app.press(`id:${ID}-clear-search`);
+      await app.waitFor(`id:${ID}-row-new_chat`);
+    }
   });
 
   test("Escape in the search field clears a typed query", async () => {
