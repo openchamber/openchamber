@@ -19,7 +19,7 @@ use super::store::{PartSignals, part, part_signals, prompt_names, with_part};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
 use super::shown_text::{prompt_markdown, reply_markdown};
-use super::ui_blocks::{self, Drawn, PartUiBlock};
+use super::ui_blocks::{self, Drawn, FenceRenderers, PartUiBlock};
 use crate::highlight;
 use crate::interface_theme::interface_scale;
 
@@ -119,6 +119,8 @@ pub struct PartTextProps {
     pub render_ui_block: Prop<Option<Renderer<PartUiBlock>>>,
     /// Draws a `diff` fence as a change (React's `MarkdownDiff`).
     pub render_diff: Prop<Option<Renderer<PartUiBlock>>>,
+    /// Draws a `mermaid` fence as a diagram (React's `MarkdownMermaid`).
+    pub render_mermaid: Prop<Option<Renderer<PartUiBlock>>>,
     /// Draws the app's content in each settled code block's header just
     /// before its actions (`renderCodeBlockBeforeActions` of `TextView`).
     #[prop(default)]
@@ -527,7 +529,11 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     // While an assistant part streams, the view takes the text up to its
     // last committed point (`stream_commit`), not a half-written construct.
     // The fences TSX draws are found here (`ui_blocks`).
-    let drawn = move || Drawn { ui_blocks: props.render_ui_block.with(Option::is_some), diffs: props.render_diff.with(Option::is_some) };
+    let drawn = move || Drawn {
+        ui_blocks: props.render_ui_block.with(Option::is_some),
+        diffs: props.render_diff.with(Option::is_some),
+        mermaid: props.render_mermaid.with(Option::is_some),
+    };
     let reveal = signal(None::<SharedString>);
     let timer = Rc::new(RefCell::new(None::<nsh_core::element::Spawned<()>>));
     let pending_timer = Rc::clone(&timer);
@@ -612,7 +618,10 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .render_custom(move |node: &CustomNode| {
             link_chips::render_chip(node, props.render_link_chip.get())
                 .or_else(|| image_rows::render_row(node, &row_keys, props.render_image_row.get()))
-                .unwrap_or_else(|| ui_blocks::render_fence(node, props.render_ui_block.get(), props.render_diff.get(), BLOCK_GAP))
+                .unwrap_or_else(|| {
+                    let renderers = FenceRenderers { ui_block: props.render_ui_block.get(), diff: props.render_diff.get(), mermaid: props.render_mermaid.get() };
+                    ui_blocks::render_fence(node, renderers, BLOCK_GAP)
+                })
         })
         .render_image(move |image: &InContext<Image, TextViewImageContext>| match props.render_image.get() {
             Some(render) => render.render(image_keys.take(&format!("image:{}", image.0.src)), image.clone()).into_element(),
@@ -716,12 +725,13 @@ pub fn part_options(streaming: bool) -> MarkdownOptions {
 /// `part_id` shows, as [`PartText`] counts them, drawn or not.
 pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>, skills: Vec<SharedString>) -> u32 {
     let Some(part) = part(part_id) else { return 0 };
+    let drawn = Drawn { ui_blocks: false, diffs: true, mermaid: true };
     if let Some(names) = prompt_names(part_id) {
         let prepared = prompt_text::prepare(&part.text, &PromptNames { skills, ..names }, |_| false);
-        return TextViewSearch::new(terms, None).matches(&Parser::new().plugin(LinkChips(|_: &str| false)).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(&prepared));
+        return TextViewSearch::new(terms, None).matches(&Parser::new().plugin(LinkChips(|_: &str| false)).extensions(drawn.extensions()).markdown(&prepared));
     }
     let shown = if part.live { &part.text[..committed_len(&part.text)] } else { part.text.as_str() };
-    TextViewSearch::new(terms, None).matches(&Parser::new().options(part_options(part.live)).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(shown))
+    TextViewSearch::new(terms, None).matches(&Parser::new().options(part_options(part.live)).extensions(drawn.extensions()).markdown(shown))
 }
 
 /// The code in a settled part's text, each once, in reading order, outside

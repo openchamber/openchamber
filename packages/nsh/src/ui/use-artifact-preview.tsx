@@ -17,8 +17,8 @@ import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { FontArtifact } from "./font-artifact";
 import { Icon } from "./icon";
 import { ImageArtifact } from "./image-artifact";
-import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { MediaArtifact } from "./media-artifact";
+import { MermaidDiagram } from "./mermaid-diagram";
 import { NotebookArtifact } from "./notebook-artifact";
 import { OfficeArtifact } from "./office-artifact";
 import { PdfArtifact } from "./pdf-artifact";
@@ -188,7 +188,7 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
               </View>
             }
           >
-            <SimpleMarkdownRenderer content={`\`\`\`mermaid\n${fileContent}\n\`\`\``} className="markdown-mermaid-fullscreen h-full" enableFileReferences={false} />
+            <MermaidDiagram code={fileContent} language="mermaid" isIncomplete={false} fill />
           </ErrorBoundary>
         </View>
       );

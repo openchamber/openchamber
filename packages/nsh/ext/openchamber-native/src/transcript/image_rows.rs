@@ -78,7 +78,7 @@ pub fn render_row(node: &CustomNode, keys: &ImageKeys, render: Option<Renderer<P
     if node.name != LANGUAGE {
         return None;
     }
-    let row = PartUiBlock { code: SharedString::from(node.text.clone()), complete: true };
+    let row = PartUiBlock { code: SharedString::from(node.text.clone()), complete: true, number: 0 };
     Some(render.map_or_else(|| view().into_element(), |render| render.render(keys.take(&format!("{LANGUAGE}:{}", node.text)), row).into_element()))
 }
 

@@ -42,6 +42,10 @@ export function createReplyPictures(props: {
   const reply = props.reply;
   const popup = signal<ToolPopupContent>({ open: false, title: "", content: "" });
   const mounted = signal(false);
+  const showPopup = (content: ToolPopupContent) => {
+    popup.set(content);
+    mounted.set(true);
+  };
   const scopeKey = computed(() => {
     const directory = reply?.blocks.directory();
     const sessionId = reply?.blocks.sessionId();
@@ -61,7 +65,7 @@ export function createReplyPictures(props: {
       }),
       mode: reply ? "assistant" : "local",
       settled: () => reply?.settled() ?? true,
-      onShowPopup: reply ? (content) => { popup.set(content); mounted.set(true); } : undefined,
+      onShowPopup: reply ? showPopup : undefined,
       near: () => true,
       reach: () => undefined,
       width: () => 0,
@@ -69,6 +73,7 @@ export function createReplyPictures(props: {
     };
   });
   return {
+    showPopup,
     image: (image: TextViewImage, context: TextViewImageContext) => () => {
       const current = media();
       return untracked(() => <MarkdownMedia media={current} image={image} linked={Boolean(context.link)} />);

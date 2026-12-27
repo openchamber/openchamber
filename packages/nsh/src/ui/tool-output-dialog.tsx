@@ -29,6 +29,7 @@ import { Icon } from "./icon";
 import { ImagePreviewCard } from "./image-preview-card";
 import { JsonTreeView } from "./json-tree/json-tree-view";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
+import { MermaidDiagram } from "./mermaid-diagram";
 import { PdfArtifact } from "./pdf-artifact";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
@@ -152,6 +153,7 @@ function MermaidPreviewDialog(props: PreviewProps & { runtimeFetch?: ToolOutputD
   const status = signal<"idle" | "loading" | "ready" | "error">(untracked(() => (props.popup.mermaid?.source ? "ready" : "idle")));
   const errorMessage = signal("");
   const viewport = signal({ width: 0, height: 0 });
+  const toolbar = signal<(() => JSX.Element) | null>(null);
   let requestId = 0;
 
   const fetchText = (input: string, init?: { query?: Record<string, string> }, failure?: (status: number) => MermaidLoadFailure) => {
@@ -232,6 +234,7 @@ function MermaidPreviewDialog(props: PreviewProps & { runtimeFetch?: ToolOutputD
       <View class="absolute inset-0" onLayout={(event) => viewport.set({ width: event.bounds.size.width, height: event.bounds.size.height })} />
       <View testID={props.testID} class="pointer-events-auto flex-col gap-2" style={{ width: size().width }}>
         <View class="flex-row items-center justify-end gap-0.5">
+          {() => toolbar()?.()}
           <ToolbarTooltipButton
             id={part(props.testID, "close") ?? "close"}
             label={t("chat.toolOutputDialog.mermaid.closeAria")}
@@ -261,13 +264,7 @@ function MermaidPreviewDialog(props: PreviewProps & { runtimeFetch?: ToolOutputD
           ) : null}
           {status() === "ready" ? (
             <View class="h-full">
-              <SimpleMarkdownRenderer
-                singleTilde={false}
-                content={`\`\`\`mermaid\n${source()}\n\`\`\``}
-                variant="tool"
-                className="h-full"
-                enableFileReferences={false}
-              />
+              <MermaidDiagram code={source()} language="mermaid" isIncomplete={false} fill mermaidControls={{ showPanZoomControls: true, toolbarSlot: toolbar.set }} />
             </View>
           ) : null}
         </View>

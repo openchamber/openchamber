@@ -191,7 +191,10 @@ export function MarkdownContent(props: MarkdownContentProps) {
         </Text>
       );
     }
-    return renderFence(node, isStreaming(), props.directory ?? "");
+    return renderFence(node, isStreaming(), props.directory ?? "", () => {
+      const { toolbarSlot, ...controls } = props.mermaidControls ?? {};
+      return { mermaidControls: props.mermaidControls && controls, purpose: purpose(), theme: props.theme, onShowPopup: props.onShowPopup };
+    });
   };
 
   // The document's width, for the `srcset` candidate a document image picks.

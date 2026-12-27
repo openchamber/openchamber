@@ -33,7 +33,7 @@ const VIEW_PROPS = new Set([
 ]);
 const PART_PROPS = new Set([
   "ref", "class", "partId", "variant", "phone", "codeWrap", "codeCopyLabel", "codeCopiedLabel", "tableCellWrap", "tableExpand", "tableExpandWidth",
-  "expandedTableKeys", "tableExpandLabel", "tableFitLabel", "searchTerms", "searchCurrent", "renderUiBlock", "renderDiff", "renderCodeBlockBeforeActions",
+  "expandedTableKeys", "tableExpandLabel", "tableFitLabel", "searchTerms", "searchCurrent", "renderUiBlock", "renderDiff", "renderMermaid", "renderCodeBlockBeforeActions",
   "renderCodeBlockBelow", "codeBlockSlotLanguages", "pressableCodes", "sessionLinks", "referenceLinks", "skillNames", "pending", "folded", "clamped", "growingBlock", "growingHeight",
   "growingFeather", "renderLinkChip", "renderImage", "renderImageRow", "renderAlertTitle", "renderSummaryMarker", "onSelectionChange", "onCodeWrapChange", "onTableCellWrapChange",
   "onTableExpansionChange", "onSearchMatchLayout", "onLastBlockLayout", "onCodePress", "onLinkPress", "plainPressableCodes",
@@ -326,7 +326,7 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
   const { reactive } = seam;
   const source = reader(seam);
   const streaming = reactive.signal(false);
-  const { renderUiBlock, renderDiff, renderImage, renderImageRow, renderLinkChip, renderCodeBlockBeforeActions, renderCodeBlockBelow, variant = "assistant", phone = false } = reactive.untracked(() => props);
+  const { renderUiBlock, renderDiff, renderMermaid, renderImage, renderImageRow, renderLinkChip, renderCodeBlockBeforeActions, renderCodeBlockBelow, variant = "assistant", phone = false } = reactive.untracked(() => props);
   const query = reactive.computed(() => ({
     partId: props.partId,
     variant,
@@ -336,9 +336,12 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
     pending: props.pending ?? null,
     uiBlocks: renderUiBlock !== undefined,
     diffs: renderDiff !== undefined,
+    mermaid: renderMermaid !== undefined,
     imageRows: renderImageRow !== undefined,
   }));
   const complete = (attributes?: Record<string, string>) => !attributes?.meta?.includes(":open");
+  const numberOf = (attributes?: Record<string, string>) => Number(/^oc-ui-block:(\d+)/.exec(attributes?.meta ?? "")?.[1] ?? -1) + 1;
+  const drawers = new Map([["diff", renderDiff], ["mermaid", renderMermaid]]);
   const actions = (): CodeAction[] => [
     { id: "wrap", label: t(props.codeWrap === false ? "markdownRenderer.code.actions.enableWrapTitle" : "markdownRenderer.code.actions.disableWrapTitle") },
     { id: "copy", label: props.codeCopyLabel, confirmedLabel: props.codeCopiedLabel },
@@ -363,9 +366,9 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
       links: () => [],
       custom(node) {
         if (node.name === "link-chip") return renderLinkChip ? renderLinkChip({ href: node.attributes?.href ?? node.text ?? "" }) : node.text;
-        const block = { get code() { return node.text ?? ""; }, get complete() { return complete(node.attributes); } };
+        const block = { get code() { return node.text ?? ""; }, get complete() { return complete(node.attributes); }, get number() { return numberOf(node.attributes); } };
         if (node.name === "oc-image-row") return renderImageRow?.(block);
-        return (node.name === "diff" ? renderDiff : renderUiBlock)?.(block);
+        return (drawers.has(node.name) ? drawers.get(node.name) : renderUiBlock)?.(block);
       },
       image: renderImage,
       blockClass({ name, attributes }) {

@@ -24,6 +24,8 @@ use nsh_core::prelude::*;
 pub const LANGUAGE: &str = "openui-lang";
 /// The language a diff's fence names, in any case.
 pub const DIFF: &str = "diff";
+/// The language a diagram's fence names.
+pub const MERMAID: &str = "mermaid";
 /// A UI block's own margin.
 const MARGIN: f32 = 12.0;
 const META: &str = "oc-ui-block:";
@@ -41,35 +43,50 @@ pub struct PartUiBlock {
     /// Its fence is closed, or the reply stopped streaming (React's
     /// `!isIncomplete`).
     pub complete: bool,
+    /// Its place among the text's blocks of its kind, from 1; 0 for a fence
+    /// that was not counted.
+    pub number: u32,
 }
 
-/// Which fences the text view hands to TSX: a reply's UI blocks, and diffs,
-/// which every part draws as a change.
+/// Which fences the text view hands to TSX: a reply's UI blocks, diffs, which
+/// every part draws as a change, and diagrams.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Drawn {
     pub ui_blocks: bool,
     pub diffs: bool,
+    pub mermaid: bool,
 }
 
 impl Drawn {
     pub fn extensions(self) -> Vec<MarkdownExtension> {
         let language = |on: bool, name: &'static str| on.then(|| MarkdownExtension::language(name, name));
-        language(self.ui_blocks, LANGUAGE).into_iter().chain(language(self.diffs, DIFF)).collect()
+        [language(self.ui_blocks, LANGUAGE), language(self.diffs, DIFF), language(self.mermaid, MERMAID)].into_iter().flatten().collect()
     }
+}
+
+/// What TSX draws the fences with.
+pub struct FenceRenderers {
+    pub ui_block: Option<Renderer<PartUiBlock>>,
+    pub diff: Option<Renderer<PartUiBlock>>,
+    pub mermaid: Option<Renderer<PartUiBlock>>,
 }
 
 /// A fence's custom node as TSX draws it. A UI block has its own 12 pt margin
 /// (`my-3`) that stands for the blocks' `gap`, as React's margins collapse; at
 /// the text's start and end it goes, as `.markdown-content`'s first and last
-/// child. A diff's block has none.
-pub fn render_fence(node: &CustomNode, ui_block: Option<Renderer<PartUiBlock>>, diff: Option<Renderer<PartUiBlock>>, gap: f32) -> AnyElement {
-    let is_diff = node.name == DIFF;
-    let Some(render) = (if is_diff { diff } else { ui_block }) else { return view().into_element() };
+/// child. The others have none.
+pub fn render_fence(node: &CustomNode, renderers: FenceRenderers, gap: f32) -> AnyElement {
+    let render = match node.name.as_str() {
+        DIFF => renderers.diff,
+        MERMAID => renderers.mermaid,
+        _ => renderers.ui_block,
+    };
+    let Some(render) = render else { return view().into_element() };
     let meta = read_meta(node.attributes.get("meta").map(String::as_str))
         .unwrap_or(Meta { index: u32::MAX, complete: true, first: false, last: false });
-    let block = PartUiBlock { code: SharedString::from(node.text.clone()), complete: meta.complete };
+    let block = PartUiBlock { code: SharedString::from(node.text.clone()), complete: meta.complete, number: meta.index.wrapping_add(1) };
     let drawn = render.render(format!("{}:{}", node.name, meta.index), block);
-    if is_diff {
+    if node.name != LANGUAGE {
         return drawn.into_element();
     }
     let edge = |at_edge: bool| super::view::rem(if at_edge { -MARGIN } else { -gap });
@@ -79,7 +96,7 @@ pub fn render_fence(node: &CustomNode, ui_block: Option<Renderer<PartUiBlock>>, 
 /// What [`fence_blocks`] wrote in a block's info string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Meta {
-    /// The block's place among the text's blocks.
+    /// The block's place among the text's blocks; diagrams count apart.
     pub index: u32,
     /// Its fence is closed, or the text stopped streaming.
     pub complete: bool,
@@ -257,7 +274,13 @@ fn fences(lines: &[&str], drawn: Drawn) -> Vec<Fence> {
             || (language == "openui" && meta.is_empty())
             || (language.is_empty() && !nested && starts_program(&lines[index + 1..body_end]));
         let diff = drawn.diffs && language.eq_ignore_ascii_case(DIFF);
-        let block = if diff { Some(DIFF) } else { (drawn.ui_blocks && ui_block).then_some(LANGUAGE) };
+        let block = if diff {
+            Some(DIFF)
+        } else if drawn.mermaid && language == MERMAID {
+            Some(MERMAID)
+        } else {
+            (drawn.ui_blocks && ui_block).then_some(LANGUAGE)
+        };
         found.push(Fence { first: index, last, end: body_end.saturating_sub(usize::from(last.is_none())).max(index), marks: marks.to_owned(), prefix: line.prefix.to_owned(), block });
         index = last.map_or(bound, |close| close + 1);
     }
@@ -307,22 +330,23 @@ pub fn has_ui_block(text: &str) -> bool {
 /// place and whether it is complete: closed, or `live` is off. The text as
 /// it is when it holds no block.
 pub fn fence_ui_blocks(text: &str, live: bool) -> Cow<'_, str> {
-    fence_blocks(text, live, Drawn { ui_blocks: true, diffs: false })
+    fence_blocks(text, live, Drawn { ui_blocks: true, ..Drawn::default() })
 }
 
-/// Whether a line opens a diff's fence, or may (in a quote or a list item).
-fn mentions_diff(text: &str) -> bool {
+/// Whether a line opens a fence of `language`, in any case, or may (in a quote
+/// or a list item).
+fn mentions(text: &str, language: &str) -> bool {
     text.lines().any(|line| {
         let Some(at) = line.find("```").or_else(|| line.find("~~~")) else { return false };
         let info = line[at..].trim_start_matches(['`', '~']).trim_start();
-        info.get(..DIFF.len()).is_some_and(|word| word.eq_ignore_ascii_case(DIFF))
+        info.get(..language.len()).is_some_and(|word| word.eq_ignore_ascii_case(language))
     })
 }
 
 /// [`fence_ui_blocks`] for the fences `drawn` names.
 pub fn fence_blocks(text: &str, live: bool, drawn: Drawn) -> Cow<'_, str> {
     let ui_blocks = drawn.ui_blocks && (text.contains("openui") || mentions_program(text));
-    if !ui_blocks && !(drawn.diffs && mentions_diff(text)) {
+    if !ui_blocks && !(drawn.diffs && mentions(text, DIFF)) && !(drawn.mermaid && mentions(text, MERMAID)) {
         return Cow::Borrowed(text);
     }
     let lines: Vec<&str> = text.split('\n').collect();
@@ -333,6 +357,7 @@ pub fn fence_blocks(text: &str, live: bool, drawn: Drawn) -> Cow<'_, str> {
     }
     let mut out: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len() + 2);
     let mut blocks = 0u32;
+    let mut diagrams = 0u32;
     let mut next = fences.iter().peekable();
     let mut index = 0;
     while index < lines.len() {
@@ -344,7 +369,8 @@ pub fn fence_blocks(text: &str, live: bool, drawn: Drawn) -> Cow<'_, str> {
             if let Some(language) = fence.block {
                 let first = blank(&lines[..index]);
                 let last = blank(&lines[fence.end + 1..]);
-                out.push(Cow::Owned(opener_line(&mut blocks, language, &fence.prefix, &fence.marks, fence.last.is_some() || !live, first, last)));
+                let count = if language == MERMAID { &mut diagrams } else { &mut blocks };
+                out.push(Cow::Owned(opener_line(count, language, &fence.prefix, &fence.marks, fence.last.is_some() || !live, first, last)));
             } else {
                 out.push(Cow::Borrowed(lines[index]));
             }
@@ -460,7 +486,7 @@ mod tests {
 
     #[test]
     fn a_diff_fence_names_its_place_and_state() {
-        let drawn = Drawn { ui_blocks: false, diffs: true };
+        let drawn = Drawn { diffs: true, ..Drawn::default() };
         let text = "See:\n\n```diff\n-old\n+new\n```\n\n```openui-lang\nroot = Stack([])\n```\n\n- item\n  ```Diff\n  +more";
         assert_eq!(
             fence_blocks(text, true, drawn),
@@ -468,6 +494,19 @@ mod tests {
         );
         assert!(matches!(fence_blocks("```rust\nlet diff = 1;\n```", false, drawn), Cow::Borrowed(_)));
         assert!(!has_ui_block("```diff\n-old\n+new\n```"));
+    }
+
+    #[test]
+    fn diagrams_count_apart_and_keep_their_language() {
+        let drawn = Drawn { ui_blocks: true, diffs: true, mermaid: true };
+        let text = "```diff\n+a\n```\n\n```mermaid\ngraph TD\n```\n\n- item\n  ```mermaid theme=x\n  graph LR\n  ```\n\n```Mermaid\ngraph TD\n```\n\n~~~mermaid\npie";
+        assert_eq!(
+            fence_blocks(text, true, drawn),
+            "```diff oc-ui-block:0:first\n+a\n```\n\n```mermaid oc-ui-block:0\ngraph TD\n```\n\n- item\n  ```mermaid oc-ui-block:1\n  graph LR\n  ```\n\n```Mermaid\ngraph TD\n```\n\n~~~mermaid oc-ui-block:2:open:last\npie"
+        );
+        assert!(matches!(fence_blocks("```mermaid\ngraph TD\n```", false, Drawn { mermaid: false, ..drawn }), Cow::Borrowed(_)));
+        let inside = "````md\n```mermaid\ngraph TD\n```\n````";
+        assert_eq!(fence_blocks(inside, false, drawn), inside);
     }
 
     #[test]

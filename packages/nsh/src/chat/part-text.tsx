@@ -16,6 +16,7 @@ import { Icon } from "../ui/icon";
 import { replyAlertTitle, summaryMarker } from "../ui/markdown-alerts";
 import { MarkdownProposal } from "../ui/markdown-fences";
 import { LinkFavicon } from "../ui/markdown-link";
+import { MermaidDiagram } from "../ui/mermaid-diagram";
 import type { TextSelectionRect } from "../ui/text-selection-menu";
 import { promptSkillNames } from "./prompt-skills";
 import { useMobileAppActions } from "../ui/mobile-app-scope";
@@ -185,6 +186,9 @@ export function ChatPartText(props: {
             renderSummaryMarker={summaryMarker}
             renderDiff={(block: { code: string; complete: boolean }) => (
               <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
+            )}
+            renderMermaid={(block: { code: string; complete: boolean; number: number }) => (
+              <MermaidDiagram code={block.code} language="mermaid" isIncomplete={!block.complete} diagramNumber={block.number} onShowPopup={pictures.showPopup} />
             )}
           />
         )}

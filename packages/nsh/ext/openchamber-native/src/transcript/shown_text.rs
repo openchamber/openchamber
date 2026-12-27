@@ -29,12 +29,13 @@ pub struct PartTextQuery {
     pub pending: Option<PendingText>,
     pub ui_blocks: bool,
     pub diffs: bool,
+    pub mermaid: bool,
     pub image_rows: bool,
 }
 
 impl PartTextQuery {
     pub fn drawn(&self) -> Drawn {
-        Drawn { ui_blocks: self.ui_blocks, diffs: self.diffs }
+        Drawn { ui_blocks: self.ui_blocks, diffs: self.diffs, mermaid: self.mermaid }
     }
 
     pub fn is_user(&self) -> bool {
@@ -46,9 +47,10 @@ impl PartTextQuery {
     }
 }
 
-/// A prompt as Markdown, with its chips' links.
+/// A prompt as Markdown, with its chips' links and its diagrams counted.
 pub(super) fn prompt_markdown(text: &SharedString, names: &PromptNames, is_session: impl Fn(&str) -> bool) -> SharedString {
-    replaced(text, prompt_text::prepare(text, names, is_session))
+    let text = replaced(text, prompt_text::prepare(text, names, is_session));
+    replaced(&text, fence_blocks(&text, false, Drawn { mermaid: true, ..Drawn::default() }))
 }
 
 /// A reply as Markdown, with the fences and image rows its drawer takes.

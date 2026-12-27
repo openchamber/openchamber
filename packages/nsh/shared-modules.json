@@ -39,6 +39,7 @@
     "lib/theme/themes/index.ts": "packages/ui's built-in theme definitions and defaults, listed by src/state/theme-bridge.ts",
     "lib/theme/cssGenerator.ts": "NSH calls generate() for its runtime theme tokens; apply() is only called in the browser. tests/state/theme-tokens.test.ts compares generate() and native color evaluation with the Chromium fixtures",
     "components/chat/markdown/markdown-media-context.ts": "src/ui/markdown-document-readers.ts resolves the pictures and videos of a document with React's MarkdownMediaOwner; its gallery, which reads the DOM, is not called",
+    "components/chat/markdown/mermaidRenderers.ts": "loadMermaidRenderers imports beautiful-mermaid once, when src/ui/mermaid-diagram.tsx draws the first finished diagram. Its only other import is the chunk recovery src/app/load-surface.ts already uses",
     "components/chat/markdown/markdownImageAssets.ts": "src/chat/reply-pictures.tsx asks for the read grants of a reply's pictures and reads and validates them as React's chat does; it goes through lib/runtime-fetch.ts and has no DOM beyond Blob and FileReader, which src/host/file-reader.ts provides. Pictures arrive as data URLs, since the engine refuses an image address nsh.json's network capabilities do not list",
     "lib/runtime-fetch.ts": "Shared runtime HTTP entry point; NSH's src/host/fetch.ts carries same-runtime requests through the native Routes bridge",
     "lib/goalObjectiveFiles.ts": "NSH goal actions and the composer read and write the same objective files as React through the runtime HTTP bridge",

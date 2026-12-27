@@ -6,12 +6,18 @@ import type { MarkdownPresentation, MermaidControls } from "@/components/chat/ma
 import type { MermaidRenderers } from "@/components/chat/markdown/mermaidRenderers";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
+import { cx } from "./class-names";
 
 type Renderers = Pick<MermaidRenderers, "renderMermaidASCII" | "renderMermaidSVG">;
 type ToolbarSlot = (buttons: (() => JSX.Element) | null) => void;
 type Camera = Point & { scale: number };
+
+const WHEELS_UP_AND_DOWN_SCROLL_AROUND = { activeOffsetX: 10 };
+
+const keepsTheChatStill = () => {};
 
 export type MarkdownMermaidProps = Parameters<typeof ReactMarkdownMermaid>[0] &
   Partial<Pick<MarkdownPresentation, "theme" | "purpose" | "onShowPopup">> & {
@@ -20,6 +26,7 @@ export type MarkdownMermaidProps = Parameters<typeof ReactMarkdownMermaid>[0] &
     loadRenderers?: () => Promise<Renderers>;
     diagramNumber?: number;
     onDownloadSvg?: (svg: string, filename: string) => void;
+    fill?: boolean;
     testID?: string;
   };
 
@@ -111,6 +118,10 @@ export function MarkdownMermaid(props: MarkdownMermaidProps) {
   const source = computed(() => props.code.trimEnd());
   const loaded = signal<Renderers | null>(null);
   const mode = computed(() => useUIStore((state) => state.mermaidRenderingMode));
+  const height = computed(() => {
+    const rem = useUIStore((state) => state.fontSize) * 0.16;
+    return Math.max(12 * rem, Math.min(24 * rem, windowSize().height * 0.7));
+  });
   effect(() => {
     const load = props.loadRenderers;
     if (props.isIncomplete || props.renderers || loaded() || !load) return;
@@ -270,7 +281,7 @@ export function MarkdownMermaid(props: MarkdownMermaidProps) {
   });
 
   return (
-    <View testID={props.testID} class="group w-full">
+    <View testID={props.testID} class={cx("group w-full", props.fill && "h-full min-h-0 flex-col")}>
       {toolbar() && !controls()?.toolbarSlot ? (
         <View
           testID={part("toolbar")}
@@ -283,14 +294,14 @@ export function MarkdownMermaid(props: MarkdownMermaidProps) {
         testID={part("block")}
         focusable={false}
         style={{ direction: "ltr" }}
-        class="w-full min-w-0 rounded-xl border border-interactive-border bg-surface-elevated p-2"
+        class={cx("w-full min-w-0 bg-surface-elevated", props.fill ? "min-h-0 flex-1 p-3" : "rounded-xl border border-interactive-border p-2")}
         onPress={preview}
       >
         {svg() ? (
           <View
             testID={part("viewport")}
-            class="relative w-full overflow-hidden rounded-lg bg-surface-elevated"
-            style={{ height: Math.max(192, Math.min(384, windowSize().height * 0.7)) }}
+            class={cx("relative w-full overflow-hidden rounded-lg bg-surface-elevated", props.fill && "h-full")}
+            style={props.fill ? undefined : { height: height() }}
             onLayout={({ bounds }) => resize(bounds.size)}
             onTouchStart={props.purpose ? undefined : begin}
             onTouchMove={props.purpose ? undefined : move}
@@ -302,6 +313,8 @@ export function MarkdownMermaid(props: MarkdownMermaidProps) {
             onWheel={props.purpose ? undefined : (event) => {
               if (event.modifiers.control || event.modifiers.platform) zoom(1.0015 ** -event.delta.y, event.position);
             }}
+            onPanStart={!props.purpose && touchType() ? keepsTheChatStill : undefined}
+            panActivation={touchType() ? undefined : WHEELS_UP_AND_DOWN_SCROLL_AROUND}
           >
             <Image
               src={image()}
@@ -319,7 +332,7 @@ export function MarkdownMermaid(props: MarkdownMermaidProps) {
           </View>
         ) : text() ? (
           <Scroll horizontal scrollbar={false} class="w-full min-w-0" contentClass="items-start">
-            <Text class="select-text whitespace-pre font-mono text-[12px] leading-[23px] text-surface-foreground">
+            <Text class={cx("select-text whitespace-pre font-mono text-surface-foreground", touchType() ? "text-[14px] leading-[26px]" : "text-[12px] leading-[23px]")}>
               {text()}
             </Text>
           </Scroll>
