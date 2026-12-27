@@ -2,6 +2,7 @@
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
 #   worker.sh verify <commit> <parent> [<gate base> [check|small]]   gate, package and smoke one commit; leaves builds/<commit>
 #   worker.sh warm <commit> <parent> [early]   compile the Rust of one commit beside the rounds, for the round that lands it
+#   worker.sh rehearse <commit> <parent>  prepare a base with a commit that changes how bases are made, beside the rounds
 #   worker.sh smoke <commit>             open a landed build in Chrome, beside the rounds. 1: the page is broken, 75: no answer
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
@@ -841,16 +842,54 @@ rehearse() {
   local loop=${L%/*}/nsh-loop paths
   paths=$(base_makers "$1" | grep -v '\.md$' || true)
   [[ -n $paths && -f $loop/kit/worker.py ]] || return 0
+  if grep -qxF "$(base_files)" "$L/rehearsed" 2>/dev/null; then return 0; fi
+  ahead=1
+  rehearse_alone "$loop" > "$logs/rehearsal.log" 2>&1 < /dev/null 9>&- 8>"$L/rehearse.lock" &
+  rehearsal=$!
+}
+
+# One at a time, in a round or beside it: they use the same folders. Whoever waited may find it done: its client can lose the connection and
+# ask again while the first still runs.
+rehearse_alone() {
+  local loop=$1 files
+  flock 8
+  files=$(base_files)
+  if grep -qxF "$files" "$L/rehearsed" 2>/dev/null; then echo "A base of $commit can be prepared"; return 0; fi
   rm -rf "$loop/rehearsal-kit"
   mkdir "$loop/rehearsal-kit"
   git -C "$L/repo" archive "$commit:tools/nsh-lab/loop" | tar x -C "$loop/rehearsal-kit"
   git -C "$L/repo" show "$commit:tools/nsh-lab/land/build" > "$L/build.rehearsal"
   chmod 700 "$L/build.rehearsal"
   echo "$L/build.rehearsal" > "$loop/rehearsal-kit/build-path"
-  ahead=1
   XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect --wait --pipe --unit="nsh-loop-rehearse_$commit" --slice=nshbuilds.slice \
-    -p RuntimeMaxSec=75min python3 -B "$loop/rehearsal-kit/worker.py" rehearse "$commit" > "$logs/rehearsal.log" 2>&1 < /dev/null 9>&- &
-  rehearsal=$!
+    -p RuntimeMaxSec=75min python3 -B "$loop/rehearsal-kit/worker.py" rehearse "$commit" 8>&- || true
+  grep -Fxq "A base of $commit can be prepared" "$logs/rehearsal.log" || return 0
+  { tail -n 49 "$L/rehearsed" 2>/dev/null || true; echo "$files"; } > "$L/rehearsed.new"
+  mv "$L/rehearsed.new" "$L/rehearsed"
+}
+
+# What makes a base in this commit. One that was prepared beside the rounds is not prepared again in its round, also when the
+# branch got other changes meanwhile. What only plays pages counts by its name.
+base_files() {
+  local files
+  files=$(git -C "$L/repo" ls-tree -r "$commit" | awk -F'\t' '$2 !~ /\.md$/ {print $2 "\t" $1}' | grep -E "${BASE_MAKERS%\$}"$'\t')
+  { grep -vE "${ONLY_PLAY%\$}"$'\t' <<< "$files" || true; grep -E "${ONLY_PLAY%\$}"$'\t' <<< "$files" | cut -f1 || true; } | sha256sum | cut -d' ' -f1
+}
+
+# Only 65 says that the change is at fault.
+rehearse_beside() {
+  local rehearsal='' ahead='' rc=0
+  logs=$L/logs/rehearse-$commit
+  rm -rf "$logs"
+  mkdir -p "$logs"
+  wait_for_disk 35
+  trap 'XDG_RUNTIME_DIR=/run/user/$UID systemctl --user stop "nsh-loop-rehearse_$commit" 2>/dev/null || true' EXIT
+  trap 'exit 130' INT TERM HUP
+  rehearse "$1"
+  [[ -n $rehearsal ]] || return 0
+  await_rehearsal || rc=$?
+  ((rc != 1)) || exit 65
+  ((rc == 0)) || exit 75
 }
 
 # Its words decide and not its code: systemd reports success for a unit that somebody stopped, and 1 for one that ran out of memory.
@@ -997,6 +1036,7 @@ case $verb in
   verify)
     if [[ -n ${NSH_LAND_ABOVE:-} ]]; then verify "${@:3}"; else run_round "${3:?parent}" "${4:-$3}" "${5:-}"; fi ;;
   warm) warm "${3:?parent}" "${4:-}" "${5:-}" ;;
+  rehearse) rehearse_beside "${3:?parent}" ;;
   # Internal: these two run apart from the script that started them.
   compile) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then compile "$3"; else above "$L/warm/repo" compile "$commit" "$3"; fi ;;
   parent-tests) parent_tests "${@:3}" ;;

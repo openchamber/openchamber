@@ -8,6 +8,7 @@ import contextlib
 import ctypes
 import difflib
 import fcntl
+import functools
 import hashlib
 import io
 import json
@@ -61,8 +62,18 @@ EARLY = ROOT / "early"
 RECOMPILES = 1
 # Seconds that a change may still come for what was compiled before it was submitted. The worker keeps its layer for two hours.
 COMPILED_FOR = 90 * 60
-# Checks take less. For so long nobody else's early compile takes the place of one that is done.
-KEPT_FOR = 20 * 60
+# For so long nobody else's early compile takes the place of one that is done. Of 29 on 26 December 9 of the 11 that were used were used within
+# 7 minutes. The others kept the place for 20 minutes for nobody, and 44 of 65 landings compiled only after they were submitted.
+KEPT_FOR = 7 * 60
+# A change that comes this soon after a compile for the queue started joins it, and the compile starts again with both. Else it waits for that
+# compile, that round and its own compile: 566 s once, for coming a minute late. Played through a day of landings, more than this gains nothing.
+JOINS_FOR = float(os.environ.get("NSH_LAND_JOINS", 120))
+# Contents of the files that make a base with which the worker has prepared one, the newest last.
+REHEARSED = ROOT / "rehearsed.json"
+REHEARSALS = 3
+# What makes a base for the edit loop, without what only plays pages. worker.sh has the same lists.
+BASE_MAKERS = re.compile(r"^(tools/nsh-lab/loop/[^/]+\.(py|ts|mjs|js|conf)|tools/nsh-lab/land/build|packages/nsh/patches/nsh-compiler/.*|packages/nsh/scripts/nsh[^/]*|packages/nsh/nsh\.json)$")
+ONLY_PLAY = re.compile(r"^tools/nsh-lab/loop/((play|side|driver|motion|probe|profile|wasm-names|native-compare|native-diff|texts)\.mjs|(held-clock|page-kit)\.js|(findings|sweep|load)\.py)$")
 # For so long an early request counts: it can stand behind a compile that is kept, or start again after a landing.
 ASKED_FOR = 40 * 60
 # What became of each early compile, one line each. On 26 December 95 of 116 landings with new Rust had compiled only after they were submitted, and
@@ -526,9 +537,10 @@ def rebase(base, change, tip):
     return lines[0]
 
 
-def send(commit, gate):
+def send(commit, gate, name="candidate"):
+    """Under a name for each of those that send at the same time: Git refuses the second of two pushes to one."""
     settings = config()
-    git("push", "-q", "--force", f"{settings['host']}:{settings['root']}/repo", f"{commit}:refs/land/candidate", f"{gate}:refs/land/gate",
+    git("push", "-q", "--force", f"{settings['host']}:{settings['root']}/repo", f"{commit}:refs/land/{name}", f"{gate}:refs/land/{name}-gate",
         env={"GIT_SSH_COMMAND": shlex.join(settings["ssh"])})
 
 
@@ -715,8 +727,9 @@ def set_aside(tickets, cap=1):
 def suspects(batch, report):
     """The changes whose files the report names."""
     def named(paths):
+        # The script that applies patches names them without their folder.
         return any(re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w-])", report)
-                   for path in paths for name in {path, re.sub(r"^packages/[^/]+/", "", path)})
+                   for path in paths for name in {path, re.sub(r"^packages/[^/]+/", "", path), *([Path(path).name] if path.endswith(".patch") else [])})
 
     return [ticket for ticket, _, paths in batch if named(paths)]
 
@@ -747,6 +760,107 @@ def compiles_long(ticket, tip, keep=True):
         if keep:
             ticket.save()
     return ticket.state["new_rust"]
+
+
+def base_files(tree):
+    """What prepares a base in this commit or tree, for `rehearse`. What only plays pages counts by its name: the kit is installed whole."""
+    listed = git("ls-tree", "-r", tree, "--", "tools/nsh-lab/loop", "tools/nsh-lab/land/build", "packages/nsh/patches/nsh-compiler", "packages/nsh/scripts", "packages/nsh/nsh.json").splitlines()
+    return [path if ONLY_PLAY.match(path) else line for line in listed if BASE_MAKERS.match(path := line.split("\t", 1)[1]) and not path.endswith(".md")]
+
+
+@functools.cache
+def makes_base(base, change, tip):
+    try:
+        files = base_files(rebase(base, change, tip))
+    except Refused:
+        return None  # `compose` tells the author about the conflict.
+    return None if files == base_files(tip) else hashlib.sha256("\n".join(files).encode()).hexdigest()
+
+
+def changes_base(ticket, tip):
+    """The files that would make a base after this change, or None when they make it as on the branch. A check lands nothing."""
+    return None if ticket.check else makes_base(ticket.base, ticket.change, tip)
+
+
+def unrehearsed(ticket, tip):
+    """Whether the worker still has to prepare a base with this change beside the rounds."""
+    key = changes_base(ticket, tip)
+    return bool(key) and key not in (read_json(REHEARSED) or [])
+
+
+def tried_enough(ticket):
+    """Then its round prepares the base, as before: the machine failed, or others changed the same files each time."""
+    return ticket.state.get("rehearsals", 0) >= REHEARSALS
+
+
+def rehearse(_):
+    """Prepares a base with each waiting change that makes bases another way, beside the rounds. In a round everybody waited for it: 11 times
+    within a day, half of them for more than 9 minutes and once for 17."""
+    with (ROOT / "rehearse.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        while rehearse_next():
+            pass
+
+
+def rehearsing():
+    """Whether the worker prepares a base now. `rehearse.lock` says less: whoever only looks for work holds it too."""
+    with (ROOT / "rehearsing.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def rehearse_next():
+    tip = fetch()
+    makers = [ticket for ticket in give_way(waiting()) if ticket.source == SOURCE and unrehearsed(ticket, tip)]
+    # The worker prepares one at a time, and a round would have to wait for this one.
+    if not makers or any(tried_enough(ticket) for ticket in makers):
+        return False
+    ticket = makers[0]
+    key = changes_base(ticket, tip)
+    head = commit_tree(rebase(ticket.base, ticket.change, tip), tip, "rehearse")
+    git("update-ref", "refs/land/rehearse", head)
+    log = QUEUE / "rounds" / f"rehearse-{head}.log"
+    log.parent.mkdir(exist_ok=True)
+    with log.open("wb") as output, (ROOT / "rehearsing.lock").open("a") as busy:
+        fcntl.flock(busy, fcntl.LOCK_EX)
+        try:
+            send(head, tip, "rehearse")
+            code = worker("rehearse", head, tip, output=output).returncode
+        except Refused as error:
+            output.write(f"{error}\n".encode())
+            code = 255
+    if not code:
+        write_json(REHEARSED, [*(read_json(REHEARSED) or []), key][-50:])
+    if ticket.load():
+        ticket.save(rehearsals=ticket.state.get("rehearsals", 0) + 1)
+        if code == DOES_NOT_COMPILE:
+            ticket.answer(False, log.read_text(errors="replace") + "The change did not pass. Nothing was pushed or published.")
+    if code not in (0, DOES_NOT_COMPILE):
+        time.sleep(PAUSE)
+    for old in sorted(log.parent.glob("rehearse-*.log"), key=lambda path: path.stat().st_mtime)[:-20]:
+        old.unlink()
+    return True
+
+
+def start_rehearsing():
+    with (ROOT / "rehearse.log").open("ab") as log:
+        subprocess.Popen([str(ROOT / "land"), "rehearse"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
+
+
+def with_one_base(line, tip):
+    """The whole line without the changes whose base is not prepared yet, and with the first of those whose base is: two together make a
+    third one. Rounds and compiles choose from this, else a compile holds a change that no round takes with it. The first keeps its place
+    while its Rust compiles: a later one that landed before it would cost it a new rehearsal."""
+    makers = [ticket for ticket in line if changes_base(ticket, tip)]
+    # The worker prepares one base at a time, so a round that prepares its own would hold everybody until the other one is done.
+    ready = [ticket for ticket in makers if not unrehearsed(ticket, tip) or tried_enough(ticket) and not rehearsing()]
+    return [ticket for ticket in line if ticket not in makers or ticket in ready[:1]]
 
 
 def compiled(batch):
@@ -855,9 +969,26 @@ def wanted_by_others(commit):
     return look
 
 
+def joined_by_others(batch, tip, began):
+    """Whether another change with new Rust came that fits to these, while the compile is young enough to start again."""
+    seen, names = set(), {ticket.name for ticket, _, _ in batch}
+
+    def look():
+        if time.time() - began > JOINS_FOR:
+            return False
+        tickets = [ticket for ticket in with_one_base(give_way(waiting()), tip) if ticket.source == SOURCE and not ticket.state.get("running") and not gives_way_no_more(ticket)]
+        new = [ticket for ticket in tickets if ticket.name not in names | seen]
+        seen.update(ticket.name for ticket in new)
+        new = [ticket for ticket in new if compiles_long(ticket, tip, keep=False)]
+        # Never without one of those that wait for this compile already.
+        return any(names < {member.name for member, _, _ in compose([ticket for ticket in tickets if ticket.name in names] + [one], tip)} for one in new)
+    return look
+
+
 def next_batch(tickets, tip):
     """What this round takes. A change with new Rust waits outside the rounds until the worker has compiled it, and then goes in a
-    round of its own kind. Everything else goes on landing meanwhile."""
+    round of its own kind. Everything else goes on landing meanwhile. So does a change to what makes a base, until one is made with it."""
+    tickets = with_one_base(tickets, tip)
     long = [ticket for ticket in tickets if compiles_long(ticket, tip)]
     names = (read_json(WARM) or {}).get("tickets", [])
     batch = compose([ticket for ticket in long if ticket.name in names], tip) if names else []
@@ -896,7 +1027,7 @@ def warm_next():
     tip = fetch()
     done = read_json(WARM) or {}
     # This process keeps nothing of what it finds here: a round writes the same files.
-    tickets = [ticket for ticket in give_way(waiting()) if ticket.source == SOURCE and compiles_long(ticket, tip, keep=False)]
+    tickets = [ticket for ticket in with_one_base(give_way(waiting()), tip) if ticket.source == SOURCE and compiles_long(ticket, tip, keep=False)]
     if done.get("state") == "ready":
         own = [ticket for ticket in tickets if ticket.name in done["tickets"]]
         if any(ticket.state.get("running") for ticket in tickets) or compiled(compose(own, tip)) or any(compiled(compose([ticket], tip)) for ticket in tickets):
@@ -915,15 +1046,22 @@ def warm_next():
     write_json(WARM, {**note, "state": "compiling"})
     if early:
         note_early("starts", early[2]["copy"])
+    # From the first start: it does not begin again for ever.
+    began = done["began"] if done.get("state") == "joined" else note["since"]
     log = QUEUE / "rounds" / f"warm-{head}.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as output:
         try:
-            send(head, tip)
+            send(head, tip, "warm")
             code = worker("warm", head, tip, *(["early"] if early else []), output=output,
-                          gives_way=wanted_by_others(head) if early else None).returncode
+                          gives_way=wanted_by_others(head) if early else joined_by_others(batch, tip, began)).returncode
         except GaveWay:
             output.write(b"Stopped for a change in the queue\n")
+            if not early:
+                for copy in note["whose"]:
+                    note_early("joined", copy)
+                write_json(WARM, {"tickets": [], "commit": head, "since": note["since"], "began": began, "state": "joined"})
+                return True
             note_early("stopped", early[2]["copy"])
             WARM.unlink(missing_ok=True)
             if read_json(early[1]) == early[2]:
@@ -955,8 +1093,7 @@ def warm_next():
             if (asked := read_json(path)) and rust(asked["change"]) == rust(members[0].change):
                 forget_early(path, asked)
     elif code == DOES_NOT_COMPILE:
-        for ticket in members:
-            ticket.save(cap=(len(batch) + 1) // 2)
+        split([member for member in batch if member[0] in members], report)
     else:
         for ticket in members:
             ticket.save(warm_faults=ticket.state.get("warm_faults", 0) + 1)
@@ -967,6 +1104,8 @@ def warm_next():
 def why_outside(ticket):
     """What a change with new Rust waits for, for `land status`."""
     done = read_json(WARM) or {}
+    if ticket.state.get("makes_base") and ticket.name not in done.get("tickets", []):
+        return "changes what makes a base, waits until one is made with it and for others that change it"
     if ticket.name not in done.get("tickets", []):
         if gives_way_no_more(ticket):
             return "new Rust, takes a round of its own without an early compile"
@@ -1788,6 +1927,13 @@ def lead(_):
     taken = [ticket for ticket, _, _ in batch]
     if any(ticket.state.get("new_rust") for ticket in line if ticket not in taken and not ticket.result_path.exists()) or early_due(tip):
         start_warming()
+    makers = [ticket for ticket in line if ticket not in taken and not ticket.result_path.exists() and changes_base(ticket, tip)]
+    for ticket in line:
+        # For `land status`. Its author can be gone by now, and `rehearse` writes here too.
+        if ticket not in taken and ticket.state.get("makes_base", False) != (ticket in makers) and not ticket.result_path.exists() and ticket.load():
+            ticket.save(makes_base=ticket in makers)
+    if any(unrehearsed(ticket, tip) for ticket in makers):
+        start_rehearsing()
     if not batch:
         return
     started, members, head = time.time(), [ticket for ticket, _, _ in batch], batch[-1][1]
@@ -1882,7 +2028,7 @@ def take_turns(ticket, gave_up):
             time.sleep(5)
         elif not ticket.result_path.exists():
             # That round had nothing to do for it, for example because its Rust still compiles.
-            time.sleep(TURN_PAUSE * (3 if (read_json(ticket.state_path) or {}).get("new_rust") else 1))
+            time.sleep(TURN_PAUSE * (3 if {"new_rust", "makes_base"} & {name for name, value in (read_json(ticket.state_path) or {}).items() if value} else 1))
 
 
 def code_lines(text, rust):
@@ -3328,7 +3474,7 @@ def status(args):
         print(f"Held:    {Path(note['copy']).name} goes first, and changes to its {len(note['paths'])} files wait for it, for {int(note['at'] + HELD_FOR - time.time()) // 60} more min at most")
     engines()
     for ticket in line:
-        doing = "checking" if ticket.state.get("running") else f"waiting ({why_outside(ticket)})" if ticket.state.get("new_rust") else "waiting"
+        doing = "checking" if ticket.state.get("running") else f"waiting ({why_outside(ticket)})" if ticket.state.get("new_rust") or ticket.state.get("makes_base") else "waiting"
         print(f"Queue:   {doing} {int(time.time() - ticket.at) // 60} min  {ticket.message.splitlines()[0]}")
 
 
@@ -3424,6 +3570,7 @@ def main():
     commands.add_parser("smoke", help="internal: opens the newest landed page in Chrome").set_defaults(run=smoke)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
+    commands.add_parser("rehearse", help="internal: prepare a base with the waiting changes that make bases another way, started by a round").set_defaults(run=rehearse)
     commands.add_parser("warm", help="internal: compile the changes with new Rust that wait, started by a round").set_defaults(run=warm)
     commands.add_parser("replays", help="internal: play the pairs of landed changes again, started by a landing").set_defaults(run=replays)
     commands.add_parser("news", help="differences found after a landing that nobody has read yet; prints nothing if there are none").set_defaults(run=news)

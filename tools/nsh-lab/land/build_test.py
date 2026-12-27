@@ -584,6 +584,27 @@ class Compressed(unittest.TestCase):
             self.assertEqual(makers("play.mjs", "pages.mjs", "worker.py"), ["pages.mjs", "worker.py"])
             self.assertEqual(makers("side.mjs", gone=["play.mjs"]), ["play.mjs", "side.mjs"], "the kit is installed whole")
 
+    def test_a_base_that_was_made_beside_the_rounds_is_known_by_its_files(self):
+        source = Path(__file__).with_name("worker.sh").read_text()
+        functions = source[source.index("BASE_MAKERS="):source.index("rehearse() {")] + source[source.index("base_files() {"):source.index("rehearse_beside() {")]
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "repo"
+            (repo / "packages/nsh/patches/nsh-compiler").mkdir(parents=True)
+
+            def key(name, text):
+                (repo / "packages/nsh" / name).write_text(text)
+                for words in (["add", "-A"], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "x"]):
+                    subprocess.run(["git", *words], cwd=repo, check=True)
+                return subprocess.run(["bash", "-c", f"set -euo pipefail\n{functions}\nL={folder} commit=HEAD\nbase_files"], check=True, stdout=subprocess.PIPE, text=True).stdout
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            first = key("nsh.json", "{}")
+            self.assertRegex(first, r"^[0-9a-f]{64}\n$")
+            self.assertEqual((key("other.ts", "a"), key("patches/nsh-compiler/a.md", "a")), (first, first))
+            (repo / "tools/nsh-lab/loop").mkdir(parents=True)
+            self.assertNotEqual(player := key("../../tools/nsh-lab/loop/play.mjs", "a"), first)
+            self.assertEqual(key("../../tools/nsh-lab/loop/play.mjs", "b"), player)
+            self.assertNotEqual(key("patches/nsh-compiler/a.patch", "a"), first)
+
     def test_what_fails_on_the_branch_too_refuses_nobody(self):
         source = Path(__file__).with_name("worker.sh").read_text()
         functions = source[source.index("lines_of() {"):source.index("# Keep the per-file landing rule when tests")]

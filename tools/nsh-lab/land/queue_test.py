@@ -38,6 +38,7 @@ if [ "$1" = warm ]; then
   mkdir -p "$NSH_LAND_ROOT/engines"
   touch "$NSH_LAND_ROOT/engines/$(RUST_OF)"
 fi
+if [ "$1" = rehearse ]; then sleep "$(cat "$NSH_LAND_ROOT/rehearse-delay" 2>/dev/null || echo 0)"; exit "$(cat "$NSH_LAND_ROOT/rehearse-code" 2>/dev/null || echo 0)"; fi
 if [ "$1" = engine ]; then if [ -e "$NSH_LAND_ROOT/engines/$2" ]; then echo kept; else echo missing; fi; fi
 if [ "$1" = smoke ] && git -C "$NSH_LAND_ROOT/repo" grep -q SHUT "$2" -- packages; then echo "VERDICT FAIL"; exit 1; fi
 [ "$1" = verify ] || exit 0
@@ -157,6 +158,7 @@ class Queue(unittest.TestCase):
         files = {f"packages/nsh/src/{name}.ts": f"{name}\n" for name in "abcdefghij"}
         files["packages/nsh/patches/a.ts"] = "a\n"
         files["packages/nsh/tests/a.ts"] = "a\n"
+        files["packages/nsh/scripts/run.ts"] = "a\n"
         files.update({"tools/nsh-lab/land/land.py": (HERE / "land.py").read_text(), "tools/nsh-lab/land/tidy.py": (HERE / "tidy.py").read_text(), "tools/nsh-lab/land/worker.sh": WORKER})
         for name, text in files.items():
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
@@ -198,7 +200,9 @@ class Queue(unittest.TestCase):
         land = str(self.home / "land")
         subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
         copy = self.home / "copies" / name
-        (copy / f"packages/nsh/src/{file or name}.ts").write_text(text + "\n")
+        path = copy / f"packages/nsh/src/{file or name}.ts"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n")
         return subprocess.Popen([land, verb, "-m", f"fix: {name}"], cwd=copy, env=self.env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
@@ -410,6 +414,80 @@ class Queue(unittest.TestCase):
         code, said, _ = self.finish_with("early", None, "--pair", "a.mjs")
         self.assertEqual(code, 0, said)
         self.assertEqual(len(self.calls("warm")), 1)
+
+    def test_a_change_that_comes_right_after_a_compile_started_joins_it(self):
+        (self.worker / "warm-delay").write_text("30")
+        first = self.submit("a", "a rust", "../patches/one")
+        self.wait_for_calls("warm", 1)
+        (self.worker / "warm-delay").write_text("1")
+        began = time.time()
+        answers = self.finish({"a": first, "b": self.submit("b", "b rust", "../patches/two")})
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        self.assertLess(time.time() - began, 28)
+        self.assertEqual((len(self.calls("warm")), len(self.calls("verify"))), (2, 1))
+
+    def test_a_change_that_comes_late_leaves_the_compile_alone(self):
+        self.env["NSH_LAND_JOINS"] = "0"
+        (self.worker / "warm-delay").write_text("12")
+        first = self.submit("a", "a rust", "../patches/one")
+        self.wait_for_calls("warm", 1)
+        answers = self.finish({"a": first, "b": self.submit("b", "b rust", "../patches/two")})
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        self.assertEqual((len(self.calls("warm")), len(self.calls("verify"))), (2, 2))
+
+    def test_a_patch_that_does_not_apply_sends_only_its_own_change_back(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        batch = [(name, "", [f"packages/nsh/patches/nsh/{name}.patch"]) for name in ("copy-html", "web-copy-html")]
+        self.assertEqual(land.suspects(batch, "nsh-patches.sh: web-copy-html.patch does not apply to NSH 0.9.0"), ["web-copy-html"])
+
+    def test_a_base_is_made_beside_the_rounds(self):
+        (self.worker / "rehearse-delay").write_text("20")
+        maker = self.submit("m", "m", "../scripts/nsh-x")
+        self.wait_for_calls("rehearse", 1)
+        began = time.time()
+        self.assertEqual(self.finish_one(self.submit("b", "b2"))[1], 0)
+        self.assertLess(time.time() - began, 18)
+        self.assertEqual(self.finish_one(maker)[1], 0)
+        # What landed meanwhile makes no base, so the one that was made stands.
+        self.assertEqual(len(self.calls("rehearse")), 1)
+        self.assertEqual(self.landed()[:2], ["fix: m", "fix: b"])
+
+    def test_a_change_that_breaks_the_making_of_a_base_is_refused_without_a_round(self):
+        (self.worker / "rehearse-code").write_text("65")
+        output, code = self.finish_one(self.submit("m", "m", "../scripts/nsh-x"))
+        self.assertEqual(code, 1, output)
+        self.assertEqual((self.landed(), self.calls("verify")), ([], []))
+        # A fault of the machine is none of the change: its round makes the base then.
+        (self.worker / "rehearse-code").write_text("75")
+        output, code = self.finish_one(self.submit("n", "n", "../scripts/nsh-y"))
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self.calls("rehearse")), 4)
+
+    def test_two_makers_of_bases_with_new_rust_do_not_hold_each_other(self):
+        # A compiler patch is both: Rust to compile and a part of what makes a base.
+        answers = self.finish({name: self.submit(name, f"{name} rust", file) for name, file in
+                               (("a", "../patches/nsh-compiler/a.patch"), ("b", "../patches/nsh-compiler/b.patch"), ("c", "../patches/c"))})
+        self.assertEqual([code for _, code in answers.values()], [0, 0, 0], answers)
+
+    def test_a_round_never_waits_for_the_base_of_another_change(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        tired, other, plain = (SimpleNamespace(name=name, state=state) for name, state in (("tired", {"rehearsals": 3}), ("other", {}), ("plain", {})))
+        with mock.patch.multiple(land, ROOT=self.home, changes_base=lambda ticket, _: ticket is not plain, unrehearsed=lambda ticket, _: ticket is not plain):
+            line = [tired, other, plain]
+            self.assertEqual(land.with_one_base(line, "tip"), [tired, plain])
+            with (self.home / "rehearsing.lock").open("a") as busy:
+                fcntl.flock(busy, fcntl.LOCK_EX)
+                self.assertEqual(land.with_one_base(line, "tip"), [plain])
+            self.assertEqual(land.with_one_base(line, "tip"), [tired, plain])
+
+    def test_both_sides_know_the_same_files_that_make_a_base(self):
+        source = (HERE / "land.py").read_text()
+        for name in ("BASE_MAKERS", "ONLY_PLAY"):
+            self.assertEqual(re.search(rf"^{name}='(.*)'$", REAL, re.M)[1], re.search(rf'^{name} = re.compile\(r"(.*)"\)$', source, re.M)[1])
 
     def engine(self, name, text=None):
         copy = self.home / "copies" / name
