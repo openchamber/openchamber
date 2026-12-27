@@ -23,6 +23,7 @@ import {
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { setSidebarBlockDrag } from "@/components/session/sidebar/list/blockDrag";
+import { useOpenSidebarTargets } from "@/components/session/sidebar/list/useOpenSidebarTargets";
 import { buildSessionSidebarRowModel } from "@/components/session/sidebar/sessionSidebarRowModel";
 import { traitsOf } from "@/lib/locations/traits";
 import { isCapacitorApp } from "@/lib/platform";
@@ -34,6 +35,7 @@ import type { SessionFoldersView } from "../../ui/session-bulk-actions";
 import { retainSidebarRows } from "../../ported/components/session/sidebar/retainSidebarRows";
 import { rawWorktreesByProjectRef } from "../worktrees/worktree-topology";
 import { memo, select } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
 import { trace, tracing } from "../../testbuild/trace";
 import type { SessionProjectCollectionModel, SessionProjectCollectionProps } from "../../ui/session-project-collection";
 import type { SessionProjectScrollerActions, SessionProjectScrollerModel } from "../../ui/session-project-scroller";
@@ -136,6 +138,15 @@ export function sidebarCollection(input: SidebarCollectionInput) {
 
   const visibleSessionCountByGroup = signal(new Map<string, number>());
   const visibleActivityCountByKey = signal(new Map<string, number>());
+  effect(() => {
+    const { collapsedGroups: groups, collapsedProjects } = input.view.state();
+    visibleSessionCountByGroup.update((current) => {
+      const kept = [...current].filter(([key]) => !groups.has(key) && ![...collapsedProjects].some((projectId) => key.startsWith(`${projectId}:`)));
+      return kept.length === current.size ? current : new Map(kept);
+    });
+  });
+  const openTargets = useHook(() => useOpenSidebarTargets(collection().nestedSessionIds));
+  const openNestedSessionId = memo(() => openTargets().openNestedSessionId);
   const blockDrag = sidebarBlockDrag({
     projectIds: () => sectionsForRender().map((section) => section.project.id),
     blocks: zones.blocks,
@@ -182,6 +193,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     projectsCaption: true,
     projectsCaptionAtTop: blockDrag.movesSections(),
     sessionBatchSize: sessionBatchSize() ?? undefined,
+    openNestedSessionId: openNestedSessionId(),
     runIndex: runIndex(),
     machineNodes: remote().machineNodes,
     liveSpaceIds: remote().liveSpaceIds,

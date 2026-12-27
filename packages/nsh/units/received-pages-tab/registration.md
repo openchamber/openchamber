@@ -80,7 +80,7 @@ import { ReceivedPagesTabFixture } from "./received-pages-tab";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Received Pages tab | `chat/sharePages/received/ReceivedPagesTab.tsx` | `src/ui/received-pages-tab.tsx` uses the native scrollable overlay with a runtime-local remembered position, and routes received-page opens and outgoing-session opens separately | The host supplies feed readiness and list state, and the view/session navigation callbacks. The unadmitted browser scroll hook is replaced by the overlay's native memory. |
+| Received Pages tab | `chat/sharePages/received/ReceivedPagesTab.tsx` | `src/ui/received-pages-tab.tsx` scrolls with the browser's scrollbar, which takes room only when the list overflows, remembers its position per runtime through `useListScrollMemory`, and routes received-page opens and outgoing-session opens separately | The host supplies feed readiness and list state, and the view/session navigation callbacks. |
 ```
 
 ## Lifted props

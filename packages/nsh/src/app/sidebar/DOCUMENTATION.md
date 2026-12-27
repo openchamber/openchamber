@@ -24,6 +24,10 @@ there, unless the focus has moved since (`search-request.ts`).
 - `collection.ts` builds the project tree: ownership, grouping, the row model,
   and the visibility actions (section and Projects headers fold, Show more and
   Show fewer) that React's scroller runs itself.
+  Folding a project or group forgets its Show more, and an open child chat is listed
+  past its parent's Show more (`useOpenSidebarTargets`).
+- `zones.ts` places a worktree with only archived chats by their time. The archived sessions
+  come from `collection-sources.ts`: the ported `useSessionProjectCollection` always has none.
 - `read-ahead.ts` starts reading a chat's history when its row is pressed, before the release opens it.
   Unlike React's `useSessionPrefetch`, nothing is read for a pointer that rests on a row: a plain press is fast
   enough without it.
@@ -176,6 +180,12 @@ there, unless the focus has moved since (`search-request.ts`).
 - A machine checkout revealed from Settings (`useOnMachineCheckoutReveal`) resets the search in `index.tsx`,
   `collection.ts` expands its section and project (`useRevealMachineCheckoutInTree`), and the list scrolls to it
   (`ui/machine-checkout-scroll.ts`), on desktop and phone.
+- `native-source.ts` gives a review and a saved `/btw` session the parent they
+  grew out of (`session-lineage.ts`) before the rows reach the collection.
+  Every child then has the same `parentID` as its siblings, so the ordinary
+  sibling sort covers what React sorts separately in `sessionCollection.ts`.
+  A saved `/btw` session is known only by the server's `fork` record, which
+  the native row carries as JSON.
 - `search.ts` runs React's sidebar search: `useSidebarConversationSearch`
   over the native, chat and archived sessions (title and content matches,
   active and archived pages, the search-in scope through `searchScopeQuery`),

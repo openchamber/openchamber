@@ -129,6 +129,9 @@ pub struct SessionRow {
     /// Its metadata as compact JSON (btw, workflow, review and source-session
     /// marks), absent when it has none.
     pub metadata: Option<String>,
+    /// The session and message it was forked at, as compact JSON. Only the
+    /// directory lists carry it.
+    pub fork: Option<String>,
     /// It has child sessions (subagents, forks), as far as the list that
     /// read it knows; `Workspace.loadSessions` sets it.
     pub has_children: bool,
@@ -1500,6 +1503,7 @@ fn session_row(info: &SessionInfo) -> SessionRow {
         model: info.model.as_deref().map(|model| format!("{}/{}", model.provider, model.id)),
         variant: info.model.as_deref().map(|model| model.variant.clone()).filter(|variant| !variant.is_empty()),
         metadata: info.metadata.as_json().map(str::to_owned),
+        fork: None,
         has_children: false,
     }
 }

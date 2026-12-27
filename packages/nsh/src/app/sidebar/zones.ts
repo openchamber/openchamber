@@ -57,6 +57,7 @@ type ZoneProject = { id: string; label?: string; normalizedPath: string };
 
 export type SidebarZonesInput = {
   collection: Accessor<Collection>;
+  archivedSessions: Accessor<readonly Session[]>;
   pinnedSessionIds: Accessor<ReadonlySet<string>>;
   projectSections: Accessor<readonly ProjectSection[]>;
   sessionOwners: Accessor<ReadonlyMap<string, DirectoryOwner>>;
@@ -144,7 +145,7 @@ export function sidebarZones(input: SidebarZonesInput) {
     const collection = input.collection();
     return buildWorktreeArchiveAnchors({
       groupWorks: workIndex().groupWorks,
-      archivedSessions: collection.archivedSessions,
+      archivedSessions: input.archivedSessions(),
       orderedSessions: collection.orderedSessions,
       orderValueOf: (session) => getSessionLifecycleOrderValue(session, collection.sessionOrderRanks),
       isPinned: (session) => isSessionPinned(input.pinnedSessionIds(), session.directory, session.id),

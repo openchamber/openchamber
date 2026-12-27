@@ -1,4 +1,5 @@
 import { computed, signal, Text, View } from "nsh";
+import type { JSX } from "nsh";
 
 import type { EnrolmentRequestActions } from "@/components/sections/account/storage/EnrolmentRequest";
 import { problemText } from "@/components/sections/account/storage/keysProblem";
@@ -18,6 +19,7 @@ import { EnrolmentCodePanel, JoinStorage } from "./join-storage";
 import { LinkPrompt } from "./link-prompt";
 import { PlanConflictDialog } from "./plan-conflict-dialog";
 import { ReadyStorage } from "./ready-storage";
+import type { ReadyStorageProps } from "./ready-storage";
 import { RecoveryKitPanel } from "./recovery-kit-panel";
 import { SettingsSection, SETTINGS_HELPER_CLASS } from "./settings-section";
 import { toast } from "./toast";
@@ -30,6 +32,8 @@ export type AccountStorageSectionProps = {
   pendingLink?: ReturnType<typeof usePendingAccountLink>;
   failureMessage?: (error: StorageRequestError | null) => string;
   onSignOut?: (accountId: string) => Promise<void>;
+  signInsHereToo?: () => JSX.Element;
+  extensionRemovals?: ReadyStorageProps["extensionRemovals"];
   testID?: string;
 } & Pick<AccountExportSectionProps, "saveArchive" | "storageRequestErrorCode">;
 
@@ -247,6 +251,8 @@ export function AccountStorageSection(props: AccountStorageSectionProps) {
                     onSyncNow={() => act(async ({ backend, storage }) => { await backend.syncNow(); await storage.reload(); })}
                     onNewKit={() => begin("new-kit")}
                     withSync={at().backend.kind === "server"}
+                    signInsHereToo={props.signInsHereToo}
+                    extensionRemovals={props.extensionRemovals}
                   />
                 </If>
                 <If when={view() === "problem"}>

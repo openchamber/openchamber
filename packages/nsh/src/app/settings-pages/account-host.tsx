@@ -13,6 +13,8 @@ import { translate } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { AccountPage } from "../../ui/account-page";
+import { ExtensionRemovalsHost } from "./extension-removals-host";
+import { SignInsHereTooHost } from "./sign-ins-here-too-host";
 
 type Avatar = { key: string; url: string | null; release: string | null };
 
@@ -92,6 +94,8 @@ export function AccountPageHost(props: { testID?: string }) {
       failureMessage={(error) => failureText(translate, error)}
       saveArchive={({ blob, filename }) => downloadBrowserFile(filename, blob)}
       storageRequestErrorCode={(error) => error instanceof StorageRequestError ? error.code : undefined}
+      signInsHereToo={() => <SignInsHereTooHost testID="sign-ins-here-too" />}
+      extensionRemovals={(sync) => <ExtensionRemovalsHost testID="extension-removals" enabled={sync.enabled} />}
       onStorageSignOut={async (accountId) => { await accountActions.signOut(accountId); }}
     />
   );

@@ -28,7 +28,7 @@ export type AccountPageProps = {
   openExternal?: (url: string) => void;
   onStorageSignOut?: AccountStorageSectionProps["onSignOut"];
   testID?: string;
-} & Pick<AccountStorageSectionProps, "storage" | "storageDraft" | "enrolmentFlows" | "pendingLink" | "failureMessage" | "saveArchive" | "storageRequestErrorCode">;
+} & Pick<AccountStorageSectionProps, "storage" | "storageDraft" | "enrolmentFlows" | "pendingLink" | "failureMessage" | "saveArchive" | "storageRequestErrorCode" | "signInsHereToo" | "extensionRemovals">;
 
 const nameOf = (account: AccountSummary) => [account.firstName, account.lastName].filter(Boolean).join(" ").trim() || account.email;
 const TILE = "bg-foreground/6 dark:bg-foreground/[4.5%]";
@@ -239,6 +239,8 @@ export function AccountPage(props: AccountPageProps = {}) {
               onSignOut={props.onStorageSignOut}
               saveArchive={props.saveArchive}
               storageRequestErrorCode={props.storageRequestErrorCode}
+              signInsHereToo={props.signInsHereToo}
+              extensionRemovals={props.extensionRemovals}
             />
           )}
         </If>

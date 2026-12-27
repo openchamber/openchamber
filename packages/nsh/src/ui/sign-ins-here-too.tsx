@@ -1,4 +1,5 @@
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
+import type { Accessor } from "nsh";
 
 import type { SignInMethod } from "@/components/sections/providers/providerAuth";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
@@ -11,11 +12,14 @@ import { t, template } from "../lib/i18n";
 import { BusyDots } from "./busy-dots";
 import { Button } from "./button";
 import { ClaudeCodeSignIn } from "./claude-code-sign-in";
+import type { ClaudeCodeSignInLookup } from "./claude-code-sign-in";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { GitHubComAccountSection } from "./git-hub-com-account-section";
 import { ProviderInstanceAccounts } from "./provider-instance-accounts";
 import { ProviderOAuthMethods } from "./provider-o-auth-methods";
 import { SettingsControlGroup, SETTINGS_HELPER_CLASS } from "./settings-section";
+import { instanceSettings } from "./source-control-instance-settings";
+import type { SourceControlProviderCardProps } from "./source-control-provider-card";
 import { toast } from "./toast";
 import { TooltipContent } from "./tooltip";
 
@@ -29,16 +33,17 @@ export type SignInsHereTooProps = {
   logins?: readonly SignInSuggestion[];
   refresh?: () => void;
   providerDescriptor?: (provider: string) => SourceControlProviderDescriptor | undefined;
-  providerRegistryStatus?: "idle" | "loading" | "ready" | "error";
-  sourceControlIdentities?: readonly SourceControlIdentity[];
+  providerRegistryStatus?: "idle" | "loading" | "ready" | "stale" | "error";
+  sourceControlAccounts?: Omit<SourceControlProviderCardProps, "descriptor" | "testID">;
   sourceControl?: SourceControlAPI | null;
   refreshSourceControl?: (sourceControl: SourceControlAPI) => void;
-  watchSourceControlAccountAdded?: (identity: SourceControlIdentity, onDone: () => void) => (() => void) | undefined;
+  followAccountAdded?: (identity: Accessor<SourceControlIdentity>, onDone: () => void) => void;
   trackerName?: string;
   startTrackerSignIn?: (onEnd: (outcome: TrackerOutcome) => void) => (() => void) | undefined;
   focusDesktopWindow?: () => void;
   prepareOpenCodeSignIn?: (action: OpencodeAction) => Promise<OAuthOffer | undefined>;
   notifyCredentialChanged?: () => void;
+  claudeLookup?: () => Accessor<ClaudeCodeSignInLookup>;
   onOpenSettings?: (action: SignInAction) => void;
   testID?: string;
 };
@@ -66,13 +71,44 @@ function SourceControlSignIn(props: {
   identity: SourceControlIdentity;
   descriptor: SourceControlProviderDescriptor;
   sourceControl: SourceControlAPI;
-  watch?: SignInsHereTooProps["watchSourceControlAccountAdded"];
+  accounts?: SignInsHereTooProps["sourceControlAccounts"];
+  follow?: SignInsHereTooProps["followAccountAdded"];
   onDone: () => void;
 }) {
-  effect(() => props.watch?.(props.identity, props.onDone));
-  return () => props.descriptor.instances.legacyFlow?.instance === props.identity.instance
-    ? <GitHubComAccountSection />
-    : <ProviderInstanceAccounts descriptor={props.descriptor} identity={props.identity} sourceControl={props.sourceControl} />;
+  props.follow?.(() => props.identity, () => props.onDone());
+  const legacy = computed(() => props.descriptor.instances.legacyFlow?.instance === props.identity.instance);
+  return (
+    <If when={legacy()} else={
+      <ProviderInstanceAccounts
+        descriptor={props.descriptor}
+        identity={props.identity}
+        sourceControl={props.sourceControl}
+        providerSettings={(descriptor) => {
+          const settings = props.accounts?.sourceControlProviderSettings;
+          return settings ? instanceSettings(settings, descriptor) : null;
+        }}
+        authEntry={props.accounts?.authEntryOf?.(props.identity) ?? null}
+        identities={props.accounts?.identities}
+        identitiesError={props.accounts?.identitiesError}
+        refreshInstances={props.accounts?.refreshInstances}
+        refreshStatus={props.accounts?.refreshStatus}
+        setStatus={props.accounts?.setStatus}
+        providerLabel={props.accounts?.providerLabel}
+      />
+    }>
+      <GitHubComAccountSection
+        authEntry={props.accounts?.authEntryOf?.(props.identity)}
+        refreshStatus={props.accounts?.refreshStatus}
+        refreshInstances={props.accounts?.refreshInstances}
+        setStatus={props.accounts?.setStatus}
+      />
+    </If>
+  );
+}
+
+function ClaudeSignIn(props: { lookup?: SignInsHereTooProps["claudeLookup"]; onSignedIn: () => void }) {
+  const lookup = props.lookup?.();
+  return <ClaudeCodeSignIn lookup={lookup?.()} onSignedIn={props.onSignedIn} />;
 }
 
 function SourceControlDialogBody(props: {
@@ -80,28 +116,39 @@ function SourceControlDialogBody(props: {
   sourceControl: SourceControlAPI | null;
   descriptor?: SourceControlProviderDescriptor;
   status: NonNullable<SignInsHereTooProps["providerRegistryStatus"]>;
-  identities?: readonly SourceControlIdentity[];
-  watch?: SignInsHereTooProps["watchSourceControlAccountAdded"];
+  accounts?: SignInsHereTooProps["sourceControlAccounts"];
+  follow?: SignInsHereTooProps["followAccountAdded"];
   onDone: () => void;
   onOpenSettings: () => void;
   testID?: string;
 }) {
-  return () => {
-    const { sourceControl, descriptor } = props;
-    const unavailable = () => <Unavailable testID={props.testID} onOpenSettings={props.onOpenSettings} />;
-    if (!sourceControl) return unavailable();
-    if (!descriptor) {
-      if (props.status === "idle" || props.status === "loading") {
-        return <Text testID={part(props.testID, "loading")} class={SETTINGS_HELPER_CLASS}>{t("common.loading")}</Text>;
-      }
-      return unavailable();
-    }
+  const instance = computed(() => props.action.instance ?? props.descriptor?.instances.defaultInstance ?? null);
+  const identity = computed(() => {
     const { provider } = props.action;
-    const instance = props.action.instance ?? descriptor.instances.defaultInstance;
-    if (!instance) return unavailable();
-    const identity = props.identities?.find((known) => known.provider === provider && known.instance === instance) ?? { provider, instance };
-    return <SourceControlSignIn identity={identity} descriptor={descriptor} sourceControl={sourceControl} watch={props.watch} onDone={props.onDone} />;
-  };
+    const at = instance() ?? "";
+    return props.accounts?.identities?.find((known) => known.provider === provider && known.instance === at) ?? { provider, instance: at };
+  });
+  const offered = computed(() => instance() ? props.descriptor : undefined);
+  const loading = () => Boolean(props.sourceControl) && !props.descriptor && (props.status === "idle" || props.status === "loading");
+  return (
+    <>
+      <If when={loading()}>
+        <Text testID={part(props.testID, "loading")} class={SETTINGS_HELPER_CLASS}>{t("common.loading")}</Text>
+      </If>
+      <If when={!loading() && !(props.sourceControl && offered())}>
+        <Unavailable testID={props.testID} onOpenSettings={props.onOpenSettings} />
+      </If>
+      <If when={offered() ? props.sourceControl : null}>
+        {(sourceControl) => (
+          <If when={offered()}>
+            {(descriptor) => (
+              <SourceControlSignIn identity={identity()} descriptor={descriptor()} sourceControl={sourceControl()} accounts={props.accounts} follow={props.follow} onDone={props.onDone} />
+            )}
+          </If>
+        )}
+      </If>
+    </>
+  );
 }
 
 function SignInRow(props: {
@@ -198,7 +245,7 @@ export function SignInsHereToo(props: SignInsHereTooProps) {
     };
     switch (action.type) {
       case "source-control":
-        return <SourceControlDialogBody action={action} sourceControl={sourceControl()} descriptor={props.providerDescriptor?.(action.provider)} status={props.providerRegistryStatus ?? "idle"} identities={props.sourceControlIdentities} watch={props.watchSourceControlAccountAdded} onDone={close} onOpenSettings={openSettings} testID={props.testID} />;
+        return <SourceControlDialogBody action={action} sourceControl={sourceControl()} descriptor={props.providerDescriptor?.(action.provider)} status={props.providerRegistryStatus ?? "idle"} accounts={props.sourceControlAccounts} follow={props.followAccountAdded} onDone={close} onOpenSettings={openSettings} testID={props.testID} />;
       case "linear":
         return props.startTrackerSignIn ? (
           <View class="flex-col gap-3">
@@ -213,7 +260,7 @@ export function SignInsHereToo(props: SignInsHereTooProps) {
           </View>
         ) : <Unavailable testID={props.testID} onOpenSettings={openSettings} />;
       case "claude-cli":
-        return <ClaudeCodeSignIn onSignedIn={close} />;
+        return <ClaudeSignIn lookup={props.claudeLookup} onSignedIn={close} />;
       case "opencode":
         return offer?.methods.length ? (
           <ProviderOAuthMethods integrationId={offer.integrationId} methods={offer.methods} autoStart showMethodLabels={offer.methods.length > 1} onConnected={() => {
@@ -224,35 +271,36 @@ export function SignInsHereToo(props: SignInsHereTooProps) {
     }
   };
 
-  return () => {
-    const logins = props.logins ?? [];
-    const current = active();
-    if (logins.length === 0 && !current) return null;
-    return (
+  return (
+    <If when={(props.logins?.length ?? 0) > 0 || active()}>
       <SettingsControlGroup title={t("settings.account.signIns.title")} description={t("settings.account.signIns.description")}>
         <View testID={props.testID} class="flex-col gap-2">
-          {logins.map((login, index) => (
-            <SignInRow
-              testID={part(props.testID, `row-${index}`)}
-              login={login}
-              provider={providerName(login)}
-              defaultInstance={props.providerDescriptor?.(login.provider)?.instances.defaultInstance}
-              busy={preparing() === loginKey(login)}
-              onSignIn={() => void begin(login)}
-            />
-          ))}
+          <Each of={props.logins ?? []} key={loginKey}>
+            {(login, index) => (
+              <SignInRow
+                testID={part(props.testID, `row-${index()}`)}
+                login={login()}
+                provider={providerName(login())}
+                defaultInstance={props.providerDescriptor?.(login().provider)?.instances.defaultInstance}
+                busy={preparing() === loginKey(login())}
+                onSignIn={() => void begin(login())}
+              />
+            )}
+          </Each>
         </View>
-        {current ? (
-          <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-            <DialogContent role="dialog" closeOnEscape closeOnBackdropPress testID={part(props.testID, "dialog")} class="max-w-lg">
-              <DialogHeader>
-                <DialogTitle>{t("settings.account.signIns.dialogTitle", { provider: providerName(current.login) })}</DialogTitle>
-              </DialogHeader>
-              <View class="min-w-0">{body(current)}</View>
-            </DialogContent>
-          </Dialog>
-        ) : null}
+        <If when={active()}>
+          {(current) => (
+            <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+              <DialogContent role="dialog" closeOnEscape closeOnBackdropPress testID={part(props.testID, "dialog")} class="max-w-lg">
+                <DialogHeader>
+                  <DialogTitle>{t("settings.account.signIns.dialogTitle", { provider: providerName(current().login) })}</DialogTitle>
+                </DialogHeader>
+                <View class="@container min-w-0">{body(current())}</View>
+              </DialogContent>
+            </Dialog>
+          )}
+        </If>
       </SettingsControlGroup>
-    );
-  };
+    </If>
+  );
 }

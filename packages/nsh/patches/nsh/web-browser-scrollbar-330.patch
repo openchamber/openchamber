@@ -175,7 +175,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
  @supports not selector(::-webkit-scrollbar) {
    .nsh-scroll { scrollbar-width: thin; scrollbar-color: rgba(128,128,128,.45) transparent; }
  }
-@@ -392,8 +392,9 @@
+@@ -392,8 +392,10 @@
     view's top, so it stays in place as the content scrolls, and its thumb is
     placed from the view's left edge whichever way the view runs: a right to
     left one would start a narrower box at its right edge. */
@@ -183,11 +183,12 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
 -.nsh-desktop .nsh-scroll::-webkit-scrollbar { display: none; }
 +.nsh-desktop .nsh-scroll:not(.nsh-browser-bar) { scrollbar-width: none; }
 +.nsh-desktop .nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar { display: none; }
-+.nsh-scroll.nsh-browser-bar { scrollbar-width: thin; scrollbar-color: auto; }
++.nsh-scroll.nsh-browser-bar { scrollbar-width: thin; scrollbar-color: oklch(0.32 0.03 50 / 0.18) transparent; }
++.nsh-dark .nsh-scroll.nsh-browser-bar { scrollbar-color: oklch(0.6 0.02 80 / 0.3) transparent; }
  .nsh-bar { position: sticky; left: 0; right: 0; top: 0; width: 100%; height: 0; z-index: 2147483000; pointer-events: none; }
  .nsh-bar > div { position: absolute; border-radius: 2px; background: rgba(0,0,0,.45); transition: opacity .3s; }
  .nsh-dark .nsh-bar > div { background: rgba(255,255,255,.55); }
-@@ -4262,6 +4263,7 @@
+@@ -4262,6 +4264,7 @@
    op_d([, id]) {
      const el = this.view(id);
      if (!el) return;
@@ -195,7 +196,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      el._field?._inline?.clearDecorationHighlights();
      this.views.delete(id);
      this.mouseTracked.delete(id);
-@@ -6545,8 +6547,8 @@
+@@ -6545,8 +6548,8 @@
      el._horizontal = horizontal;
      el._indicator = indicator;
      el._replaced = replaced;
@@ -205,7 +206,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      if (el._bar && !this.barShown(el)) this.showBar(el);
    }
  
-@@ -6643,7 +6645,43 @@
+@@ -6643,7 +6646,43 @@
      const axes = scroll === "hidden" ? "nsh-onone" : zooms ? "nsh-oxy" : el._horizontal ? "nsh-ox" : "nsh-oy";
      swapClass(el, "_overflow", axes);
      el.classList.toggle("nsh-zoom", zooms);
@@ -249,7 +250,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
    }
  
    /** Whether the content of scroll view `el` fits along its axis, which
-@@ -6836,7 +6874,7 @@
+@@ -6836,7 +6875,7 @@
     * indicator, on either axis, unless a built-in bar of the app's takes
     * its place. */
    barShown(el) {

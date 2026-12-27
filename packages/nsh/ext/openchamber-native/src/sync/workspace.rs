@@ -650,8 +650,7 @@ impl Workspace {
                 if owner == &parent && !loaded.contains(id) {
                     let path = format!("/api/session/{}", super::encode(id));
                     if let Ok(response) = hub_get(&server, &path).await {
-                        let info = model::parse_session(response.get("data").unwrap_or(&response));
-                        let row = session_row(&info);
+                        let row = listed_row(response.get("data").unwrap_or(&response));
                         if row.id == *id {
                             children.push(row);
                         }
@@ -1089,11 +1088,18 @@ fn split_directory_sessions(
     )
 }
 
-fn session_page(directory: &str, response: Value) -> SessionPage {
-    if !response.get("data").unwrap_or(&response).is_array() {
-        return Err("session page has no data array".into());
+fn listed_row(session: &Value) -> SessionRow {
+    SessionRow {
+        fork: session.get("fork").filter(|fork| fork.is_object()).map(Value::to_string),
+        ..session_row(&model::parse_session(session))
     }
-    let items = model::parse_sessions(&response).iter().map(session_row).collect();
+}
+
+fn session_page(directory: &str, response: Value) -> SessionPage {
+    let Some(sessions) = response.get("data").unwrap_or(&response).as_array() else {
+        return Err("session page has no data array".into());
+    };
+    let items = sessions.iter().map(listed_row).collect();
     let cursor = response["cursor"]["next"].as_str().map(str::to_owned);
     Ok(DirectorySessions { directory: directory.to_owned(), items, cursor })
 }
@@ -1466,6 +1472,18 @@ mod tests {
         let first: Value = serde_json::from_str(&events.background[0].data).unwrap();
         assert_eq!((first["content"].as_array().unwrap().len(), first["metadata"]["shellID"].as_str()), (0, Some("sh")));
         assert!(events.notices.is_empty());
+    }
+
+    #[test]
+    fn a_listed_session_keeps_the_session_it_was_forked_from() {
+        let page = session_page("/work", serde_json::json!({ "data": [
+            { "id": "plain" },
+            { "id": "forked", "fork": { "sessionID": "plain", "boundary": { "type": "through", "messageID": "msg" } } },
+        ] })).unwrap();
+        assert_eq!((page.items[0].id.as_str(), page.items[0].fork.as_deref()), ("plain", None));
+        let fork: Value = serde_json::from_str(page.items[1].fork.as_deref().unwrap()).unwrap();
+        assert_eq!((page.items[1].id.as_str(), fork["sessionID"].as_str()), ("forked", Some("plain")));
+        assert!(session_page("/work", serde_json::json!({ "error": "down" })).is_err());
     }
 
     #[test]

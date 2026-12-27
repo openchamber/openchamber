@@ -27,6 +27,12 @@ describe("ReceivedPagesTab", () => {
     });
   }
 
+  test("rows reach both paddings, with no room kept for a scrollbar", async () => {
+    const app = await open();
+    expect(app.layout(viewport)?.width).toBe(400);
+    expect(app.layout(id("release"))?.width).toBe(400 - 2 * 8);
+  });
+
   test("open passes the received ID and the title users see, including the translated fallback", async () => {
     const app = await open();
     expect(app.accessibility(id("release"))?.role).toBe("button");

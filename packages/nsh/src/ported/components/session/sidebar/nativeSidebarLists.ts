@@ -30,6 +30,7 @@ export type NativeSessionRow = {
   agent?: string | null;
   cost: number;
   metadata?: string | null;
+  fork?: string | null;
 };
 
 export type NativeDirectorySessions = { directory: string; items: readonly NativeSessionRow[] };
@@ -82,6 +83,18 @@ const metadataOf = (raw: string | null | undefined): Metadata | undefined => {
   }
 };
 
+const forkSchema = z.object({
+  sessionID: z.string(),
+  boundary: z.object({ type: z.enum(["before", "through"]), messageID: z.string() }),
+});
+const forkOf = (raw: string): Session["fork"] => {
+  try {
+    return forkSchema.safeParse(JSON.parse(raw)).data;
+  } catch {
+    return undefined;
+  }
+};
+
 export function sessionOfNativeRow(row: NativeSessionRow, directory: string): Session {
   const time: Session["time"] = { created: row.created, updated: row.updated };
   if (row.idle != null) time.idle = row.idle;
@@ -103,6 +116,8 @@ export function sessionOfNativeRow(row: NativeSessionRow, directory: string): Se
   const parentId = row.parentId ?? operatorChildParentId(metadata);
   if (parentId) session.parentID = parentId;
   if (metadata) session.metadata = metadata;
+  const fork = row.fork ? forkOf(row.fork) : undefined;
+  if (fork) session.fork = fork;
   return session;
 }
 

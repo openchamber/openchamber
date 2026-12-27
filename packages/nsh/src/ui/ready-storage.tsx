@@ -1,16 +1,15 @@
 import { computed, Text, View } from "nsh";
+import type { JSX } from "nsh";
 
 import type { AccountKeys, SyncStatus } from "@/lib/account/storage";
 
 import { Button } from "./button";
 import { EnrolmentRequest } from "./enrolment-request";
 import type { EnrolmentRequestActions, EnrolmentRequestData } from "./enrolment-request";
-import { ExtensionRemovals } from "./extension-removals";
 import { InvitePanel } from "./invite-panel";
 import { SafetyCodeSection } from "./safety-code-section";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { SettingsControlGroup, SETTINGS_HELPER_CLASS } from "./settings-section";
-import { SignInsHereToo } from "./sign-ins-here-too";
 import { Spinner } from "./spinner";
 import { SyncKinds } from "./sync-kinds";
 import type { SyncKindActions } from "./sync-kinds";
@@ -30,6 +29,8 @@ export type ReadyStorageProps = {
   onSyncNow: () => void;
   onNewKit: () => void;
   withSync: boolean;
+  signInsHereToo?: () => JSX.Element;
+  extensionRemovals?: (sync: { readonly enabled: boolean }) => JSX.Element;
   testID?: string;
 };
 
@@ -90,8 +91,8 @@ export function ReadyStorage(props: ReadyStorageProps) {
         {(sync) => <SyncKinds sync={sync()} busy={props.busy} actions={props.kindActions} />}
       </If>
       <If when={props.withSync}>
-        <SignInsHereToo />
-        <ExtensionRemovals enabled={props.sync?.configured ?? false} />
+        {props.signInsHereToo?.()}
+        {props.extensionRemovals?.({ get enabled() { return props.sync?.configured ?? false; } })}
       </If>
       <If when={props.keys.safetyCode}>
         {(code) => <SafetyCodeSection code={code()} accountId={props.keys.accountId} root={props.keys.safetyRoot ?? null} />}

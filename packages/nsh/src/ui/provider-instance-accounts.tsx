@@ -49,7 +49,7 @@ export type ProviderInstanceAccountsProps = {
   identity: SourceControlIdentity;
   sourceControl: ProviderAccountsAPI;
   onSaved?: () => void;
-  providerSettings?: (descriptor: SourceControlProviderDescriptor) => ProviderSettings;
+  providerSettings?: (descriptor: SourceControlProviderDescriptor) => ProviderSettings | null;
   authEntry?: SourceControlAuthEntry | null;
   identities?: readonly SourceControlIdentity[];
   identitiesError?: () => string | null;

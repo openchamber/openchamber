@@ -228,6 +228,7 @@ export function sidebarSources(input: SidebarCollectionInput) {
   });
   const zones = sidebarZones({
     collection,
+    archivedSessions: archived,
     pinnedSessionIds,
     projectSections,
     sessionOwners: () => ownership().bySessionId,
