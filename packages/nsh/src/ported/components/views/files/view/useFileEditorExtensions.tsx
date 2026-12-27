@@ -7,6 +7,7 @@ import { useDeviceInfo } from "@/lib/device";
 import { editorCodeLineHeight } from "@/lib/editorCodeMetrics";
 import { useUIStore } from "@/stores/useUIStore";
 
+import type { GitHunks } from "../../../../../ui/code-mirror-editor/file-editor-support";
 import type { EditorCodeMetrics } from "../../../../../ui/use-file-preview-rendering";
 
 import type { useFileKinds } from "./useFileKinds";
@@ -16,6 +17,7 @@ import type { FocusContainer } from "./focus-container";
 
 export type FileEditorExtensions = Pick<EditorProps, "autoClose" | "decorations" | "diagnostics" | "folding" | "fontSize" | "indentGuides" | "language" | "onDefinitionRequest" | "softWrap"> & {
   onUserEdit?: () => void;
+  gitHunks?: GitHunks;
 };
 
 export const fileEditorExtensionsOf = ({ path, language, wrapLines, fontSize, isMobile }: {

@@ -23,6 +23,7 @@ type Options = {
   compact: () => boolean;
   controlled: () => boolean | undefined;
   active: () => boolean;
+  escapeTaken: () => boolean;
   onOpenChange: (open: boolean) => void;
 };
 
@@ -144,7 +145,7 @@ export function createEditorFind(options: Options) {
       bind(keys, () => step("next"), true);
       bind(`shift+${keys}`, () => step("previous"), true);
     }
-    if (visible()) bind("escape", close);
+    if (visible() && !options.escapeTaken()) bind("escape", close);
     return () => bound.forEach((remove) => remove());
   });
 

@@ -1,20 +1,23 @@
-import { cleanup, effect, signal, untracked } from "nsh";
-import type { EditorDecoration, EditorDefinitionRequest, EditorDiagnostic, EditorPosition, EditorRef } from "nsh/base";
+import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
+import type { EditorDecoration, EditorDefinitionRequest, EditorDiagnostic, EditorEdit, EditorPosition, EditorRef } from "nsh/base";
 
 import { gitBaselineTarget } from "@/components/views/files/gitBaselineTarget";
 import type { GitAPI } from "@/lib/api/types";
+import { withOpacity } from "@/lib/theme/color";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { findJsonSyntaxError, isLintedJsonPath, MAX_LINTED_CHARS } from "./json-syntax";
 import { relativeImportAt, resolveRelativeImport } from "./import-links";
 import type { ImportResolution, ListDirectoryNames } from "./import-links";
+import { hunkAtLine, mapHunk, matchingHunk, revertHunkEdit, shownOriginal } from "./git-hunks";
 import { diffLines } from "./line-diff";
+import type { LineHunk } from "./line-diff";
 
 const RECOMPUTE_DELAY_MS = 300;
 const LINT_DELAY_MS = 500;
 const MAX_DIFFED_CHARS = 1_000_000;
-const GUTTER = { added: "bg-status-success", modified: "bg-status-info", deleted: "bg-status-error" } as const;
+const OPEN_HUNK_TINT = 0.12;
 
 type Options = {
   /** The selected file's absolute path, or null. */
@@ -30,7 +33,7 @@ type Options = {
   /** The context panel directory owning the file's tab. */
   panelRoot: () => string;
   text: () => string;
-  colors?: () => GitGutterColors;
+  colors: () => GitGutterColors;
   view: () => EditorRef | undefined;
   listDirectory: ListDirectoryNames;
   openFile: (panelRoot: string, path: string) => void;
@@ -40,7 +43,7 @@ type Options = {
 
 const editorText = (value: string) => value.replace(/\r\n/g, "\n");
 
-type GitGutterColors = Partial<Record<keyof typeof GUTTER, string>>;
+type GitGutterColors = Record<LineHunk["kind"], string>;
 type GitGutterOptions = Pick<Options, "path" | "projectDirectory" | "gitDirectory" | "gitStatusKey" | "isNewInGit" | "git" | "text" | "colors">;
 
 function positionAt(text: string, offset: number): EditorPosition {
@@ -53,41 +56,63 @@ function lineEnd(lines: readonly string[], line: number): EditorPosition {
   return { line, column: lines[line]?.length ?? 0 };
 }
 
+export type OpenGitHunk = { kind: LineHunk["kind"]; afterLine: number; above: boolean; original: string[] };
+
+export type GitHunks = {
+  open: () => OpenGitHunk | null;
+  toggleAt: (line: number) => void;
+  close: () => void;
+  revertEdit: () => EditorEdit | null;
+  removedColor: () => string;
+};
+
 /** Git change marks for the editor's gutter: the lines a change covers, a boundary for deleted lines. */
-export function gitChangeDecorations(baseline: string, current: string, colors?: GitGutterColors): EditorDecoration[] {
+export function gitChangeDecorations(hunks: readonly LineHunk[], current: string, colors: GitGutterColors, open?: LineHunk | null): EditorDecoration[] {
   const lines = current.split("\n");
-  return diffLines(baseline, current).map((hunk) => {
-    const color = colors?.[hunk.kind];
-    const gutter = color ? { style: { backgroundColor: color } } : { class: GUTTER[hunk.kind] };
+  return hunks.map((hunk) => {
+    const color = colors[hunk.kind];
+    const style = { backgroundColor: color };
     if (hunk.kind === "deleted") {
-      const at = hunk.line < lines.length ? { line: hunk.line, column: 0 } : lineEnd(lines, lines.length - 1);
-      return { range: { start: at, end: at }, gutter };
+      const above = lineEnd(lines, hunk.line - 1);
+      const at = hunk.line > 0 && above.column > 0 ? above : { line: hunk.line, column: 0 };
+      return { range: { start: at, end: at }, gutter: { style, placement: "before" } };
     }
     const last = hunk.line + hunk.count - 1;
     // An empty last line ends at the next line's start, so the range still covers it.
     const end = lines[last] === "" && last + 1 < lines.length ? { line: last + 1, column: 0 } : lineEnd(lines, last);
-    return { range: { start: { line: hunk.line, column: 0 }, end }, gutter };
+    const range = { start: { line: hunk.line, column: 0 }, end };
+    return { range, gutter: { style }, lineStyle: hunk === open ? { backgroundColor: withOpacity(color, OPEN_HUNK_TINT) } : undefined };
   });
 }
 
 export function createFileGitGutter(options: GitGutterOptions) {
-  const baseline = signal<{ key: string; text: string } | null>(null);
-  const decorations = signal<{ key: string; marks: EditorDecoration[] } | null>(null);
+  const place = () => options.gitStatusKey() ? gitBaselineTarget(options.path(), options.projectDirectory(), options.gitDirectory()) : null;
+  const target = computed(() => {
+    const at = place();
+    return at && JSON.stringify([at.directory, at.relativePath]);
+  });
+  const baseline = signal<{ target: string; text: string } | null>(null);
+  const changes = signal<{ target: string; text: string; hunks: LineHunk[] } | null>(null);
+  const opened = signal<{ hunk: LineHunk; text: string } | null>(null);
 
   effect(() => {
-    const target = gitBaselineTarget(options.path(), options.projectDirectory(), options.gitDirectory());
+    const at = place();
+    const file = target();
     const key = options.gitStatusKey();
     const git = options.git();
-    baseline.set(null);
-    if (!target || !key || !git?.getGitFileDiff) return;
+    if (untracked(baseline)?.target !== file) baseline.set(null);
+    if (!at || !file || !git?.getGitFileDiff) {
+      baseline.set(null);
+      return;
+    }
     let cancelled = false;
     const sameRuntime = captureRuntimeInstance();
     const current = () => !cancelled && sameRuntime() && untracked(options.gitStatusKey) === key;
-    git.getGitFileDiff(target.directory, { path: target.relativePath })
+    git.getGitFileDiff(at.directory, { path: at.relativePath })
       .then((diff) => {
         if (!current()) return;
         const usable = !diff.isBinary && !diff.submodule && (diff.original !== "" || untracked(options.isNewInGit));
-        if (usable) baseline.set({ key, text: editorText(diff.original) });
+        baseline.set(usable ? { target: file, text: editorText(diff.original) } : null);
       })
       .catch(() => {
         if (current()) baseline.set(null);
@@ -95,28 +120,78 @@ export function createFileGitGutter(options: GitGutterOptions) {
     return () => { cancelled = true; };
   });
 
+  let diffed: ReturnType<typeof baseline> = null;
   effect(() => {
     const base = baseline();
-    const key = options.gitStatusKey();
     const text = editorText(options.text());
-    const colors = options.colors?.();
-    if (!base || base.key !== key || Math.max(base.text.length, text.length) > MAX_DIFFED_CHARS) {
-      decorations.set(null);
+    if (!base || base.target !== target() || Math.max(base.text.length, text.length) > MAX_DIFFED_CHARS) {
+      batch(() => {
+        changes.set(null);
+        opened.set(null);
+      });
       return;
     }
-    const timer = setTimeout(() => decorations.set({ key: base.key, marks: gitChangeDecorations(base.text, text, colors) }), RECOMPUTE_DELAY_MS);
+    const timer = setTimeout(() => {
+      diffed = base;
+      const hunks = diffLines(base.text, text);
+      const open = untracked(opened);
+      const hunk = open && matchingHunk(hunks, mapHunk(open.text, text, open.hunk));
+      batch(() => {
+        changes.set({ target: base.target, text, hunks });
+        opened.set(hunk && { hunk, text });
+      });
+    }, base === diffed ? RECOMPUTE_DELAY_MS : 0);
     return () => clearTimeout(timer);
   });
 
-  return () => {
-    const current = decorations();
-    return current && current.key === options.gitStatusKey() ? current.marks : undefined;
+  const shown = () => {
+    const current = changes();
+    return current && current.target === target() ? current : null;
+  };
+  const openNow = () => {
+    const open = opened();
+    return open && shown() && mapHunk(open.text, editorText(options.text()), open.hunk);
+  };
+  const hunks: GitHunks = {
+    open: computed(() => {
+      const hunk = openNow();
+      if (!hunk) return null;
+      return { kind: hunk.kind, afterLine: Math.max(1, hunk.line + hunk.count), above: hunk.line + hunk.count === 0, original: shownOriginal(hunk) };
+    }),
+    toggleAt: (line) => untracked(() => {
+      const base = baseline();
+      const last = shown();
+      if (!base || !last) return;
+      const text = editorText(options.text());
+      const found = text === last.text ? last.hunks : diffLines(base.text, text);
+      const hunk = hunkAtLine(found, line);
+      if (!hunk) return;
+      const open = openNow();
+      const same = open !== null && matchingHunk([hunk], open) !== null;
+      batch(() => {
+        changes.set({ target: last.target, text, hunks: found });
+        opened.set(same ? null : { hunk, text });
+      });
+    }),
+    close: () => opened.set(null),
+    revertEdit: () => untracked(() => {
+      const hunk = openNow();
+      return hunk && revertHunkEdit(editorText(options.text()), hunk);
+    }),
+    removedColor: () => options.colors().deleted,
+  };
+  return {
+    decorations: () => {
+      const current = shown();
+      return current ? gitChangeDecorations(current.hunks, current.text, options.colors(), opened()?.hunk) : undefined;
+    },
+    hunks,
   };
 }
 
 /** Git gutter, JSON syntax check, relative-import navigation and preview pinning. */
 export function createFileEditorSupport(options: Options) {
-  const decorations = createFileGitGutter(options);
+  const gitGutter = createFileGitGutter(options);
   const diagnostics = signal<EditorDiagnostic[]>([]);
   let pendingImport = 0;
   cleanup(() => { pendingImport += 1; });
@@ -172,5 +247,5 @@ export function createFileEditorSupport(options: Options) {
     if (preview) state.pinContextPanelTab(key, preview.id);
   };
 
-  return { decorations: () => decorations() ?? [], diagnostics: () => diagnostics(), onDefinitionRequest, onUserEdit };
+  return { decorations: () => gitGutter.decorations() ?? [], gitHunks: gitGutter.hunks, diagnostics: () => diagnostics(), onDefinitionRequest, onUserEdit };
 }

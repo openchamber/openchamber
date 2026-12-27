@@ -361,6 +361,7 @@ export function createFilesViewBindings(options: FilesViewBindingsOptions) {
             ...fileEditorExtensions.editorExtensions,
             decorations: editorSupport.decorations(),
             diagnostics: editorSupport.diagnostics(),
+            gitHunks: editorSupport.gitHunks,
             onDefinitionRequest: editorSupport.onDefinitionRequest,
             onUserEdit: editorSupport.onUserEdit,
           },

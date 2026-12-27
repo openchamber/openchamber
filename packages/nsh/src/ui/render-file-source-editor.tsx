@@ -161,6 +161,7 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
           bracketColors={CODE_MIRROR_BRACKET_COLORS}
           decorations={options().decorations}
           diagnostics={options().diagnostics}
+          gitHunks={options().gitHunks}
           onDefinitionRequest={options().onDefinitionRequest}
           className="h-full"
           compactSearch={a().isMobile}

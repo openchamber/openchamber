@@ -1,16 +1,19 @@
-import { cleanup, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Editor } from "nsh/base";
-import type { EditorProps, EditorRef } from "nsh/base";
+import type { EditorBlock, EditorProps, EditorRef } from "nsh/base";
 import { zoomEditorWhile } from "../../lib/zoom";
 import { createEditorFind } from "./editor-find";
+import type { GitHunks } from "./file-editor-support";
 import { createFileKeyboardReveal } from "./file-keyboard-reveal";
 import { FindBar } from "./find-bar";
+import { GitHunkBlock, gitHunkBlockHeight } from "./git-hunk-block";
 
 const DEFAULT_EDITOR_LINE_HEIGHT = 24;
 const DEFAULT_EDITOR_FONT_SIZE = 13;
 const MARK_HEIGHT_PER_FONT_SIZE = 1.17;
 const CONTENT_PADDING = 4;
+const GIT_HUNK_BLOCK = "git-hunk";
 const EDITOR_CLASSES = {
   searchMatch: "rounded-[2px] border border-interactive-border bg-interactive-selection",
   currentSearchMatch: "border-interactive-border-focus",
@@ -76,6 +79,7 @@ type Props = {
   stickyScopes?: EditorProps["stickyScopes"];
   altBlockSelection?: boolean;
   bracketColors?: { matching: string; unmatched: string };
+  gitHunks?: GitHunks;
   onDefinitionRequest?: EditorProps["onDefinitionRequest"];
   classes?: EditorProps["classes"];
   styles?: EditorProps["styles"];
@@ -96,6 +100,21 @@ export function CodeMirrorEditor(props: Props) {
     () => props.detached ? null : focusedComment(),
     lineHeight,
   );
+  const openHunk = computed(() => props.gitHunks?.open() ?? null);
+  const hunkTakesEscape = computed(() => editorFocused() && !props.detached && openHunk() !== null);
+  effect(() => {
+    if (!hunkTakesEscape()) return;
+    return keymap.bind("escape", () => props.gitHunks?.close(), { forFocus: true, overFocused: true, when: "always" });
+  });
+  const leaveHunk = () => {
+    props.gitHunks?.close();
+    editor?.focus();
+  };
+  const revertHunk = () => {
+    const edit = props.gitHunks?.revertEdit();
+    if (edit) editor?.edit([edit]);
+    leaveHunk();
+  };
   const find = createEditorFind({
     editor: () => editor,
     text: () => props.value,
@@ -103,6 +122,7 @@ export function CodeMirrorEditor(props: Props) {
     compact: () => props.compactSearch === true,
     controlled: () => props.searchOpen,
     active: () => focusWithin() && !props.detached,
+    escapeTaken: hunkTakesEscape,
     onOpenChange: (open) => props.onSearchOpenChange?.(open),
   });
   cleanup(() => props.onViewDestroy?.());
@@ -121,6 +141,19 @@ export function CodeMirrorEditor(props: Props) {
     if (!props.blockWidgets?.length) return [];
     const lines = props.value.split("\n").length;
     return props.blockWidgets.filter(w => w.afterLine >= 1 && w.afterLine <= lines);
+  };
+  const blocks = (): EditorBlock[] => {
+    const comments = widgets().map((w) => ({ id: w.id, height: w.height, line: w.afterLine - 1 }));
+    const hunk = openHunk();
+    if (!hunk) return comments;
+    return [{ id: GIT_HUNK_BLOCK, height: gitHunkBlockHeight(hunk, lineHeight()), line: hunk.afterLine - 1, placement: hunk.above ? "above" : "below" }, ...comments];
+  };
+  const hunkBlock = () => {
+    const hunk = openHunk();
+    return hunk && props.gitHunks ? (
+      <GitHunkBlock hunk={hunk} canRevert={!props.readOnly} fontSize={fontSize()} lineHeight={lineHeight()} removedColor={props.gitHunks.removedColor()}
+        onRevert={revertHunk} onClose={leaveHunk} />
+    ) : null;
   };
   const fontSize = () => props.fontSize ?? DEFAULT_EDITOR_FONT_SIZE;
   const styles = (): EditorProps["styles"] => {
@@ -152,6 +185,7 @@ export function CodeMirrorEditor(props: Props) {
         indentGuides={props.indentGuides ?? false} autoClose={props.autoClose ?? false}
         highlightOccurrences={props.highlightOccurrences ?? false} stickyScopes={props.stickyScopes ?? NO_SCOPES}
         altBlockSelection={props.altBlockSelection ?? false}
+        changeGutterPresses={props.gitHunks !== undefined} onChangeGutterPress={({ line }) => props.gitHunks?.toggleAt(line)}
         classes={{ ...EDITOR_CLASSES, ...props.classes }} styles={styles()}
         activeLine={false} softWrap={props.softWrap} tabSize={2} hardTabs={false} scrollBeyondLastLine={keyboardReveal.extraRows()}
         decorations={marks()}
@@ -164,8 +198,9 @@ export function CodeMirrorEditor(props: Props) {
           keyboardReveal.request();
         }}
         search={find.engineSearch()}
-        blocks={widgets().map(w => ({ id: w.id, height: w.height, line: w.afterLine - 1 }))}
+        blocks={blocks()}
         renderBlock={(block) => {
+          if (block.id === GIT_HUNK_BLOCK) return () => hunkBlock();
           const widget = props.blockWidgets?.find((item) => item.id === block.id);
           return widget ? <EditorBlockContent widget={widget} focusedComment={focusedComment} setFocusedComment={focusedComment.set} /> : null;
         }}

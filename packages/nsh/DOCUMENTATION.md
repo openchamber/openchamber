@@ -1384,8 +1384,17 @@ The file editor's Git gutter, JSON syntax check and relative-import navigation
 (`file-editor-support.ts`) feed the native `Editor`'s decorations, diagnostics
 and definition requests: a line diff against the Git baseline replaces
 CodeMirror's gutter, Mod-hover underlines a relative import and Mod-click opens
-it. Reverting one change from the gutter is not available: NSH 0.9.0 reports no
-press on a gutter mark.
+it. A press on a mark opens that change under its lines (`git-hunks.ts`,
+`git-hunk-block.tsx`): the baseline's lines, Revert and Close. Revert is an ordinary
+edit of the editor, so undo and autosave treat it like typing. A new Git status of the
+same file keeps the marks and the open change until the new baseline is read.
+Lines are compared with their line ends, as React's diff does. Among equally short
+diffs `line-diff.ts` picks the one React's picks, so equal lines are marked alike. Over
+3000 changed lines the whole changed part is one change. The mark of deleted lines
+is anchored to the end of the row above, so the open block stays below it, or to the
+next row's start when that row is empty. It lies across both rows, so both take its press.
+The buttons name the interface font in their style: the `font-sans` class sets nothing for
+the system font, and text without a font of its own takes the editor's code font.
 The editor's find bar (`editor-find.ts`, `find-bar.tsx`, `search-matches.ts`)
 finds matches in TypeScript, with JavaScript's regular expressions as in React:
 the count, stepping and Select all come from there. The native `search` prop
