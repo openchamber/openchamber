@@ -31,3 +31,15 @@ test("a chip stands for its file's card once the message has the file", async ()
   await app.press("id:file-arrives");
   expect(app.accessibility("id:covering")?.name).toBe("notes.md");
 });
+
+test("the chips of a prompt grow with the chat's text", async () => {
+  const app = await open("./prompt-link-chips-app.tsx", { platform: "macos" });
+  const chips = ["id:prompt-session-chip", "id:prompt-reference-chip", "id:prompt-skill-chip", "id:prompt-file-chip >> nth=0"];
+  const heights = () => chips.map((chip) => app.layout(chip)?.height ?? 0);
+  const names = () => ["Badge rework", "Pick a model"].map((name) => app.spanStyle(`text:${name}`).fontSize);
+  expect(names()).toEqual([12.25, 12.25]);
+  await app.press("id:chat-200");
+  await app.waitUntil(() => names()[0] === 24.5);
+  expect(names()).toEqual([24.5, 24.5]);
+  expect(heights().map((height) => Math.abs(height - 24.5 * 1.3) < 1)).toEqual([true, true, true, true]);
+});

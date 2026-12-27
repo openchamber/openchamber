@@ -284,12 +284,12 @@ export default function UserTextPart(props: UserTextPartProps) {
           <View testID={part("terminal")} class="mt-2 flex-col gap-1.5">
             {terminal().contexts.map((context, index) => (
               <Collapsible testID={part(`terminal-${index}`)} class="rounded-md bg-surface-subtle px-2 py-1.5">
-                <CollapsibleTrigger class="text-[12px] leading-[16px] text-muted-foreground">
+                <CollapsibleTrigger class="text-xs text-muted-foreground">
                   <Text>{t("chat.message.terminalContext", { terminal: context.terminalLabel, start: context.startLine, end: context.endLine })}</Text>
                 </CollapsibleTrigger>
                 <CollapsibleContent>
                   <ScrollableOverlay outerClass="mt-2 max-h-48" disableHorizontal>
-                    <Text class="font-mono text-[12px] leading-[16px] text-surface-foreground">{context.text}</Text>
+                    <Text class="font-mono text-xs text-surface-foreground">{context.text}</Text>
                   </ScrollableOverlay>
                 </CollapsibleContent>
               </Collapsible>

@@ -539,6 +539,16 @@ The offered fonts are the files React downloads from jsDelivr. `nsh.json` grants
 
 A `Text` orders its characters by its own content, also with `writingDirection: "auto"`, but aligns by the interface's direction. Where React has `dir="auto"` without `oc-ui-start-align`, set `style={{ direction: textDirection(text) }}` (`src/ui/composer-context-model.ts`): the first letter decides, as in a browser.
 
+### Chat font size
+
+React puts `--text-*` variables scaled by the setting on the chat column, so all text there that takes its size from them grows with the interface size and the chat size together. Headings, tables, `text-sm`, `text-xs`, icons and spacing do not, nor do menus and dialogs, which open outside the column. A phone or a tablet up to 1024 px wide keeps its own sizes.
+
+The column, the new chat's column and a session's chat tab are `group/chat-text`. [Our patch](patches/nsh/tailwind-group-text.md) gives the pixel sizes written inside that group values of their own, and `interface-scale.ts` sends them: 12, 12.5, 13.5 and 14 px, with the line heights React rounds from them. So in a chat write `text-[13.5px]` only for React's `typography-*`, and `text-sm` or `text-xs` where React has those: they look the same at 100% and part at any other size. Lines that React gives in `rem`, such as the 22 px of code, stay. Where code sets a size, use `chatText(12.5)` from `src/ui/root-size.ts`, and `chat_text()` in `transcript/view.rs`.
+
+The chips in a sent message take their size from the text around them (`fontSize`), as React's `em` does.
+
+A tool's diff follows Editor font size in React, not this setting.
+
 ### Why the codegen runs from packages/ui
 
 Tailwind 4 scans the files under the working directory for class names and emits the theme variables those classes use (`--color-blue-500`), so the same codegen run from the repository root wrote tokens a run from `packages/nsh` did not. It changes into `packages/ui` before starting Vite: the output is the same from any directory, and the variables are the ones the app's own classes make.

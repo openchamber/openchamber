@@ -25,7 +25,7 @@ const RESULT = {
 
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 const ROW = "min-w-0 flex-row items-center gap-2 ps-3 pe-1.5";
-const LABEL = "min-w-0 flex-1 truncate text-start text-[14px] leading-[20px] text-foreground";
+const LABEL = "min-w-0 flex-1 truncate text-start text-sm text-foreground";
 const ACTION_COLOR = "text-muted-foreground hover:text-foreground";
 
 export type AutoReviewStripProps = {
@@ -203,7 +203,7 @@ export function AutoReviewStrip(props: AutoReviewStripProps) {
             fillContainer={false}
             disableHorizontal
           >
-            <Text class="whitespace-pre-wrap break-words text-start text-[14px] leading-[20px] text-muted-foreground">
+            <Text class="whitespace-pre-wrap break-words text-start text-sm text-muted-foreground">
               {run.dispute}
             </Text>
           </ScrollableOverlay>

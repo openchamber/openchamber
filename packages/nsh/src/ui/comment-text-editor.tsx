@@ -88,7 +88,7 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
 
   const fieldPicker = useCommentFieldPicker({
     getText: () => editor?.getValue() ?? props.value,
-    get textClass() { return props.className ? "text-[14px] leading-[20px]" : "text-[16px] leading-[24px]"; },
+    get textClass() { return props.className ? "text-sm leading-5" : "text-[16px] leading-[24px]"; },
     getCaret: () => editor?.getSelection().start ?? 0,
     replaceRange: (from, to, insert) => {
       editor?.replaceRange(from, to, insert);

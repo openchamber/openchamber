@@ -111,7 +111,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
       field?.insertText(insert);
     },
     caretCoords: (position) => (position === caret ? caretBounds() : null),
-    get textClass() { return isMobile() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[20px]"; },
+    get textClass() { return isMobile() ? "text-[16px] leading-[24px]" : "text-sm leading-5"; },
     get testID() { return sub(props.testID, "picker"); },
   });
   const typeText = (value: string) => {
@@ -214,7 +214,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
   const compactAttach = () => isMobile() && Boolean(props.review?.suggestionCode) && !props.saveLabel;
 
   const commentContext = () => (
-    <View testID={sub(props.testID, "context")} class="min-w-0 flex-1 flex-row items-center gap-1.5 text-[12px] leading-[16px] text-muted-foreground">
+    <View testID={sub(props.testID, "context")} class="min-w-0 flex-1 flex-row items-center gap-1.5 text-xs text-muted-foreground">
       {props.fileLabel ? <Text class="min-w-0 truncate font-medium text-foreground">{baseName(props.fileLabel)}</Text> : null}
       {rangeLabel() ? <Text class="shrink-0 whitespace-nowrap">{rangeLabel() ?? ""}</Text> : null}
     </View>
@@ -292,7 +292,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
           accessibilityLabel={ariaLabel()}
           outerClass={floating() ? "min-w-0 flex-1" : "w-full"}
           class={cx(
-            `min-w-0 max-h-[${MAX_FIELD_HEIGHT_PX}px] text-[14px] leading-[20px]`,
+            `min-w-0 max-h-[${MAX_FIELD_HEIGHT_PX}px] text-sm leading-5`,
             floating() ? "py-1.5 px-0" : cx("px-3 pb-1 pt-2", isMobile() ? "min-h-[60px]" : "min-h-[52px]"),
             isMobile() && "text-[16px] leading-[24px]",
           )}

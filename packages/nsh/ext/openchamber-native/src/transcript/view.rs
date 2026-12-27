@@ -23,7 +23,7 @@ use super::shown_stream::{PartShownText, shown_text};
 use super::shown_text::{prompt_markdown, reply_markdown};
 use super::ui_blocks::{self, Drawn, FenceRenderers, PartUiBlock};
 use crate::highlight;
-use crate::interface_theme::interface_scale;
+use crate::interface_theme::{chat_text_scale, interface_scale};
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
@@ -258,8 +258,12 @@ pub(super) fn rem(size: f32) -> impl Fn() -> Points + Copy + 'static {
     move || px(size * interface_scale())
 }
 
+fn chat_text(size: f32) -> impl Fn() -> Points + Copy + 'static {
+    move || px(size * interface_scale() * chat_text_scale())
+}
+
 fn line_of(size: f32) -> impl Fn() -> Points + Copy + 'static {
-    move || px(snapped_line(size, interface_scale()))
+    move || px(snapped_line(size, interface_scale() * chat_text_scale()))
 }
 
 const BULLET_INDENT: f32 = 20.0;
@@ -271,8 +275,8 @@ const SPACE_EM: f32 = 0.26;
 
 /// Where a task's first line starts, from its item's `indent`: after the box,
 /// React's 0.35em margin and a space.
-fn task_text(prose_size: f32, indent: f32) -> impl Fn() -> Points + Copy + 'static {
-    move || px(TASK_BOX + ((0.35 + SPACE_EM) * prose_size - indent) * interface_scale())
+fn task_text(prose_size: f32, indent: impl Fn() -> Points + Copy + 'static) -> impl Fn() -> Points + Copy + 'static {
+    move || px(TASK_BOX + chat_text((0.35 + SPACE_EM) * prose_size)().0 - indent().0)
 }
 
 /// The points per em of a formula in the text of `part`: KaTeX's stylesheet
@@ -283,7 +287,7 @@ fn formula_size(part: TextViewPart, prose_size: f32) -> f32 {
         TextViewPart::Heading2 => 18.0,
         TextViewPart::Heading3 => 16.0,
         TextViewPart::Heading4 | TextViewPart::Heading5 | TextViewPart::Heading6 | TextViewPart::TableCell => 14.0,
-        _ => prose_size,
+        _ => prose_size * chat_text_scale(),
     };
     text * 1.21
 }
@@ -309,8 +313,8 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
     let line_number = token("markdown-code-line-number");
     // Reasoning removes the bottom margin, but the next block still has its top margin.
     let parts = TextViewParts::new()
-        .part(TextViewPart::Root, move |s| s.gap(unfolded(BLOCK_GAP)).text_size(rem(prose_size)).line_height(prose_line).font_family(sans_font))
-        .part(TextViewPart::Paragraph, move |s| s.text_size(rem(prose_size)).line_height(prose_line))
+        .part(TextViewPart::Root, move |s| s.gap(unfolded(BLOCK_GAP)).text_size(chat_text(prose_size)).line_height(prose_line).font_family(sans_font))
+        .part(TextViewPart::Paragraph, move |s| s.text_size(chat_text(prose_size)).line_height(prose_line))
         // React's headings keep the font's own spacing; the text view
         // tightens them by 0.012 em.
         .part(TextViewPart::Heading, |s| s.letter_spacing(px(0.0)))
@@ -329,14 +333,14 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
         .part(TextViewPart::LooseList, |s| s.gap(rem(BLOCK_GAP)))
         .part(TextViewPart::LooseListItemContent, |s| s.gap(rem(BLOCK_GAP)))
         // React's list indents: 2em for numbers, 1.25rem for bullets.
-        .part(TextViewPart::OrderedListItem, move |s| s.ps(rem(prose_size * 2.0)))
+        .part(TextViewPart::OrderedListItem, move |s| s.ps(chat_text(prose_size * 2.0)))
         .part(TextViewPart::UnorderedListItem, |s| s.ps(rem(BULLET_INDENT)))
         // A task's box lies in the indent, and only its first line starts after it. Its size is a
         // closure because a fixed one loses to the marker's own padding below.
-        .part(TextViewPart::TaskMarker, move |s| s.absolute().inset_start(px(0.0)).mt(move || px((snapped_line(prose_size, interface_scale()) - TASK_BOX) / 2.0)).w(|| px(TASK_BOX)).h(|| px(TASK_BOX)).pe(|| px(0.0)).rounded(px(2.0)))
-        .part(TextViewPart::UnorderedTaskText, move |s| s.text_indent(task_text(prose_size, BULLET_INDENT)))
-        .part(TextViewPart::OrderedTaskText, move |s| s.ms(task_text(prose_size, prose_size * 2.0)))
-        .part(TextViewPart::ListMarker, move |s| s.pe(rem(SPACE_EM * prose_size)))
+        .part(TextViewPart::TaskMarker, move |s| s.absolute().inset_start(px(0.0)).mt(move || px((prose_line().0 - TASK_BOX) / 2.0)).w(|| px(TASK_BOX)).h(|| px(TASK_BOX)).pe(|| px(0.0)).rounded(px(2.0)))
+        .part(TextViewPart::UnorderedTaskText, move |s| s.text_indent(task_text(prose_size, rem(BULLET_INDENT))))
+        .part(TextViewPart::OrderedTaskText, move |s| s.ms(task_text(prose_size, chat_text(prose_size * 2.0))))
+        .part(TextViewPart::ListMarker, move |s| s.pe(chat_text(SPACE_EM * prose_size)))
         .part(TextViewPart::CodeBlock, move |s| s.rounded(rem(16.0)).border_t(hairline).border_b(hairline).border_l(hairline).border_r(hairline).border_color(border).bg(move || if folded() { AdaptiveColor::TRANSPARENT } else { code_bg() }))
         .part(TextViewPart::CodeBlockHeader, |s| s.h(rem(32.0)).pl(rem(12.0)).pr(rem(6.0)))
         .part(TextViewPart::CodeBlockAction, move |s| {
@@ -349,15 +353,15 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
         })
         .part(TextViewPart::CodeBlockCode, move |s| {
             let end = if phone { 12.0 } else { 22.0 };
-            s.text_size(rem(code_size)).line_height(block_line).pl(unfolded(12.0)).pr(unfolded(end)).py(unfolded(10.0))
+            s.text_size(chat_text(code_size)).line_height(block_line).pl(unfolded(12.0)).pr(unfolded(end)).py(unfolded(10.0))
         })
         .part(TextViewPart::CodeBlockLineNumbers, |s| s.w(rem(44.0)))
         .part(TextViewPart::CodeBlockLineNumber, move |s| {
-            s.text_size(rem(code_size)).line_height(block_line).pr(rem(13.0)).mt(rem(10.0)).text_color(line_number)
+            s.text_size(chat_text(code_size)).line_height(block_line).pr(rem(13.0)).mt(rem(10.0)).text_color(line_number)
         })
         // React's code is a box of its own, which a link's underline skips.
         .part(TextViewPart::Code, move |s| {
-            s.no_underline().text_color(inline).bg(chip).rounded(rem(6.0)).text_size(rem(code_size)).px(rem(5.6)).py(rem(1.6))
+            s.no_underline().text_color(inline).bg(chip).rounded(rem(6.0)).text_size(chat_text(code_size)).px(rem(5.6)).py(rem(1.6))
         })
         .part(TextViewPart::CodeLink, move |s| {
             if plain_code_links {
@@ -366,11 +370,11 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
                     .text_decoration_color(|| AdaptiveColor::TRANSPARENT)
                     .bg(chip)
                     .rounded(rem(6.0))
-                    .text_size(rem(code_size))
+                    .text_size(chat_text(code_size))
                     .px(rem(5.6))
                     .py(rem(1.6));
             }
-            s.font_family(mono_font).text_size(rem(code_size)).text_color(code_link).text_decoration_color(code_link).underline_offset(rem(2.0))
+            s.font_family(mono_font).text_size(chat_text(code_size)).text_color(code_link).text_decoration_color(code_link).underline_offset(rem(2.0))
         })
         .part(TextViewPart::RangeHighlight, |s| s.bg(token("interactive-selection")))
         .part(TextViewPart::RangeHighlightCurrent, |s| s.bg(|| painted_twice(token("interactive-selection")())))
@@ -1255,7 +1259,7 @@ pub fn ToolOutput(props: ToolOutputProps) -> impl IntoElement {
                     }
                 })])
                 .font_family(move || theme().font_mono.clone().unwrap_or_else(|| "Menlo".into()))
-                .text_size(rem(12.0))
+                .text_size(chat_text(12.0))
                 .line_height(rem(if plain { 22.0 } else { 16.0 }))
                 .text_color(move || if tokens.with(Option::is_some) { code() } else { muted() })
                 .p(rem(if plain { 0.0 } else { 8.0 }))

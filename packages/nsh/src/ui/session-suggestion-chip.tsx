@@ -115,7 +115,7 @@ export function SessionSuggestionChip(props: SessionSuggestionChipProps) {
         }}
       >
         <Icon name="pencil-ai-2" class="size-3.5 opacity-70 transition-opacity group-hover:opacity-100" />
-        <Text class="min-w-0 shrink truncate text-[14px] leading-[20px] font-normal">{props.suggestion}</Text>
+        <Text class="min-w-0 shrink truncate text-sm font-normal">{props.suggestion}</Text>
       </SuggestionAction>
       <SuggestionAction
         testID={props.testID ? `${props.testID}-dismiss` : undefined}

@@ -13,9 +13,9 @@ import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { findSessionLinks, parseSessionLink, sessionLinkKey } from "@/lib/sessionLinks";
 
 import { openUrl } from "../host/open-url";
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { AttachmentCitationChip } from "../ui/attachment-citation-chips";
-import { rem } from "../ui/root-size";
+import { chatText, rem } from "../ui/root-size";
 import { ReferenceLinkChipButton } from "../ui/reference-link-chip-button";
 import { referenceLinkChipsOf } from "../ui/reference-link-chips";
 import { SessionMentionChipButton } from "../ui/session-mention-chip-button";
@@ -54,13 +54,15 @@ const SOURCES = { linkedItemOf: (part: Part) => linkedItemOfPayload(part.type ==
 const NONE: string[] = [];
 const NO_CARDS: readonly FilePart[] = [];
 
+const promptTextSize = () => (touchType() ? rem(1) : chatText(14));
+
 const namesLink = ({ payload }: PromptContext) =>
   payload.kind === "session" || payload.kind === "session-message" || linkedItemOfPayload(payload) !== null;
 
 export function createPromptLinkChips(directory: Accessor<string | null>, openFile?: OpenPromptFile) {
   const linkedItems = createLinkedItems(directory);
   const skillChip = (skill: string) => (
-    <ReferenceLinkChipButton testID="prompt-skill-chip" chip={{ label: skill, title: `$${skill}`, icon: "book-open" }} url="" linkColor
+    <ReferenceLinkChipButton testID="prompt-skill-chip" chip={{ label: skill, title: `$${skill}`, icon: "book-open" }} url="" linkColor fontSize={promptTextSize()}
       openTrackerItem={() => openPromptSkill(skill, directory() ?? "")} />
   );
   const fileChip = (filename: string, files: () => readonly PartShell[], shown?: FileChips) => {
@@ -80,7 +82,7 @@ export function createPromptLinkChips(directory: Accessor<string | null>, openFi
       return untracked(() => shown.add(filename, node));
     });
     return (
-      <AttachmentCitationChip id="prompt-file-chip" filename={filename} openable={openable()} fontSize={rem(phoneSurface() ? 1 : 0.875)}
+      <AttachmentCitationChip id="prompt-file-chip" filename={filename} openable={openable()} fontSize={promptTextSize()}
         ref={(node) => drawn.set(node)}
         onOpenAttachment={() => {
           const named = file();
@@ -122,12 +124,12 @@ export function createPromptLinkChips(directory: Accessor<string | null>, openFi
       const target = parseSessionLink(href, origins);
       const session = target ? sessions.get(sessionLinkKey(target)) : undefined;
       if (target && session) {
-        return <SessionMentionChipButton testID="prompt-session-chip" chip={session} target={target}
+        return <SessionMentionChipButton testID="prompt-session-chip" chip={session} target={target} fontSize={promptTextSize()}
           openSessionLink={(sessionId, messageId) => void openSessionLink(sessionId, messageId)} />;
       }
       const reference = references.get(href);
       return reference ? (
-        <ReferenceLinkChipButton testID="prompt-reference-chip" chip={reference.chip} url={reference.url} effectiveDirectory={directory() ?? undefined}
+        <ReferenceLinkChipButton testID="prompt-reference-chip" chip={reference.chip} url={reference.url} effectiveDirectory={directory() ?? undefined} fontSize={promptTextSize()}
           openTrackerItem={(url, _directory, event) => linkedItems.open(url, event)} />
       ) : named(href, files, shown);
     };

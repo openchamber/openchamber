@@ -157,7 +157,7 @@ function SharedPageSummary(props: { page: SharedPage; summary: string | null; te
         </View>
       );
     }
-    return props.summary ? <Text testID={props.testID} class="mt-1 text-[14px] leading-[20px] text-muted-foreground">{props.summary}</Text> : null;
+    return props.summary ? <Text testID={props.testID} class="mt-1 text-sm text-muted-foreground">{props.summary}</Text> : null;
   };
 }
 

@@ -20,7 +20,7 @@ export type TurnChangedFilePillsProps = {
   testID?: string;
 };
 
-const CHIP = "max-w-full flex-row items-center gap-1.5 rounded-lg bg-oc-tile px-2 py-1 text-[12px] leading-[16px] text-muted-foreground";
+const CHIP = "max-w-full flex-row items-center gap-1.5 rounded-lg bg-oc-tile px-2 py-1 text-xs text-muted-foreground";
 const CHIP_HOVER = "group-hover:bg-tile-hover";
 const BUTTON = "group h-8 max-w-full flex-row items-center rounded-lg focus-visible:ring-2 focus-visible:ring-interactive-focus-ring";
 const SLOT = "h-8 max-w-full flex-row items-center";

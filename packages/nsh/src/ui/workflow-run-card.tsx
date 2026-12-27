@@ -53,7 +53,7 @@ export function WorkflowRunCard(props: WorkflowRunCardProps) {
       when={shown()}
       else={(
         <View testID={props.testID} class={TILE}>
-          <Text class="text-[14px] leading-[20px] text-muted-foreground">{t(available() ? "chat.workflow.turnedOff" : "chat.workflow.unavailable")}</Text>
+          <Text class="text-sm text-muted-foreground">{t(available() ? "chat.workflow.turnedOff" : "chat.workflow.unavailable")}</Text>
         </View>
       )}
     >
@@ -61,14 +61,14 @@ export function WorkflowRunCard(props: WorkflowRunCardProps) {
         when={run()}
         else={(
           <View testID={props.testID} class={`${TILE} flex-row items-center`}>
-            <Text class="text-[14px] leading-[20px] text-muted-foreground">
+            <Text class="text-sm text-muted-foreground">
               {props.status === "ready"
                 ? t("chat.workflow.unavailable")
                 : props.status === "error"
                   ? t("chat.workflow.loadFailed")
                   : t("chat.workflow.loading")}
             </Text>
-            {props.status !== "ready" && props.status !== "error" ? <BusyDots testID={id("loading-dots")} class="text-[14px] leading-[20px]" /> : null}
+            {props.status !== "ready" && props.status !== "error" ? <BusyDots testID={id("loading-dots")} class="text-sm" /> : null}
           </View>
         )}
       >
@@ -124,11 +124,11 @@ function WorkflowRunCardBody(props: WorkflowRunCardProps & { run: WorkflowRun })
         {look() ? (
           <View testID={id("state")} class={`ms-auto shrink-0 flex-row items-center gap-1 ${lookToken() ? `text-${lookToken()}` : ""}`}>
             <Icon name={look()!.icon} class="size-3.5" />
-            <Text class="text-[12px] leading-[16px]">{t(look()!.labelKey)}</Text>
+            <Text class="text-xs">{t(look()!.labelKey)}</Text>
           </View>
         ) : null}
       </View>
-      <Text testID={id("description")} class="mt-1 text-[14px] leading-[20px] text-muted-foreground">{props.run.description}</Text>
+      <Text testID={id("description")} class="mt-1 text-sm text-muted-foreground">{props.run.description}</Text>
 
       {phases().length > 0 ? (
         <View testID={id("phases")} class="mt-2 flex-col gap-0.5">

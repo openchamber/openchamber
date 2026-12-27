@@ -70,7 +70,7 @@ function TableBody({ columns, rows, testID }: GuestToolTableProps) {
             onLayout={widths() === undefined ? ({ bounds }) => measureCell(row, column, bounds.size.width) : undefined}
           >
             {value ? (
-              <Text class={`text-start whitespace-normal text-[14px] leading-[20px] ${header ? "font-semibold text-foreground" : "text-foreground/90"}`}>
+              <Text class={`text-start whitespace-normal text-sm ${header ? "font-semibold text-foreground" : "text-foreground/90"}`}>
                 {value}
               </Text>
             ) : null}

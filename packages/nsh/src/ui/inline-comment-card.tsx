@@ -24,7 +24,7 @@ export type InlineCommentCardProps = {
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 const LONG_PRESS_DELAY = 600;
 const LONG_PRESS_CLOSE_DELAY = 1600;
-const META = "text-[12px] leading-[16px]";
+const META = "text-xs";
 
 function CommentAction(props: {
   action: "edit" | "delete";

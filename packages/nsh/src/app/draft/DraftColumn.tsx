@@ -33,7 +33,7 @@ export function DraftColumn(props: DraftColumnProps) {
     testID: props.testID,
   });
   return (
-    <View ref={trackDraftColumn} class="relative flex-1" style={{ paddingBottom: windowSize().height * 0.06 }} onLayout={({ bounds }) => card.measure(bounds.size.width, bounds.size.height)}>
+    <View ref={trackDraftColumn} class="group/chat-text relative flex-1" style={{ paddingBottom: windowSize().height * 0.06 }} onLayout={({ bounds }) => card.measure(bounds.size.width, bounds.size.height)}>
       {props.children}
       {card.overlay()}
     </View>

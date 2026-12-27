@@ -1,8 +1,8 @@
-import type { TailwindTheme } from "../../ui/root-size";
+import type { InterfaceSizes } from "../../ui/root-size";
 
 const SIZES = /@media[^{]*|([\d.]+)rem\b|(font-size|line-height|--tw-leading):([\d.]+)px|font-weight:400\b/g;
 
-export function sized(css: string, theme: TailwindTheme | null): string {
+export function sized(css: string, theme: InterfaceSizes | null): string {
   if (!theme) return css;
   return css.replace(SIZES, (found, rem?: string, name?: string, px?: string) => {
     if (rem) return `${Number(rem) * theme.rem}px`;

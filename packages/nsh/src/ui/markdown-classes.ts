@@ -2,7 +2,7 @@ import type { TextViewClasses, TextViewStyles } from "nsh/base";
 
 import { inPage } from "../web/page/seam";
 import { cx } from "./class-names";
-import { rem } from "./root-size";
+import { chatText, rem } from "./root-size";
 
 export type MarkdownVariant = "assistant" | "tool" | "reasoning";
 
@@ -28,7 +28,7 @@ const EMPHASIS_COLOR = {
 
 const CODE_BLOCK_TYPE = { desktop: "text-[12px] leading-[23px]", phone: "text-[14px] leading-[26px]" };
 
-const HEADING_TYPE = ["text-[20px] leading-[26px]", "text-[18px] leading-[23.4px]", "text-[16px] leading-[20.8px]", "text-[14px] leading-[18.2px]"] as const;
+const HEADING_TYPE = ["text-[20px] leading-[26px]", "text-[18px] leading-[23.4px]", "text-[16px] leading-[20.8px]", "text-[0.875rem] leading-[18.2px]"] as const;
 const PHONE_FILE_HEADING_TYPE = ["text-[22.8576px] leading-[29.7149px]", "text-[20.5712px] leading-[26.7426px]", "text-[18.2864px] leading-[23.7723px]", "text-[16px] leading-[20.8px]"] as const;
 
 export const FIND_CLASSES = { searchMatch: "bg-status-warning/30 text-surface-foreground", searchMatchCurrent: "bg-status-warning/60 text-surface-foreground" };
@@ -133,17 +133,36 @@ export function filePreviewStyles(text: number): TextViewStyles {
   };
 }
 
-export function filePreviewClasses(classes: TextViewClasses, text: number): TextViewClasses {
-  if (inPage()) return classes;
-  const lineHeight = Math.round(text * 1.625);
-  const fixed = (points: number) => `[${(points / rem(1)).toFixed(4)}rem]`;
+const fixed = (points: number) => `[${(points / rem(1)).toFixed(4)}rem]`;
+
+function sizedLists(classes: TextViewClasses, text: number): TextViewClasses {
   return {
     ...classes,
-    codeBlockLineNumber: cx(classes.codeBlockLineNumber, `text-${fixed(text - 2)} leading-${fixed(lineHeight)}`),
     orderedListItem: cx(classes.orderedListItem, `ps-${fixed(text * 2)}`),
     orderedTaskText: cx(classes.orderedTaskText, `-ms-${fixed(text * 1.39)}`),
     listMarker: cx(classes.listMarker, `pe-${fixed(text * 0.26)}`),
-    taskMarker: cx(classes.taskMarker, `mt-${fixed((lineHeight - 13) / 2)}`),
+    taskMarker: cx(classes.taskMarker, `mt-${fixed((Math.round(text * 1.625) - 13) / 2)}`),
+  };
+}
+
+export function filePreviewClasses(classes: TextViewClasses, text: number): TextViewClasses {
+  if (inPage()) return classes;
+  return {
+    ...sizedLists(classes, text),
+    codeBlockLineNumber: cx(classes.codeBlockLineNumber, `text-${fixed(text - 2)} leading-${fixed(Math.round(text * 1.625))}`),
+  };
+}
+
+export function chatTextClasses(classes: TextViewClasses, variant: MarkdownVariant): TextViewClasses {
+  if (inPage()) return classes;
+  const text = chatText(Number.parseFloat(PROSE[variant].slice("text-[".length)));
+  const line = `leading-${fixed(Math.round(text * 1.625))}`;
+  return {
+    ...sizedLists(classes, text),
+    root: cx(classes.root, line),
+    tableCell: cx(classes.tableCell, line),
+    tableHeaderCell: cx(classes.tableHeaderCell, line),
+    unorderedTaskText: `indent-${fixed(Math.max(0, 13 + text * 0.61 - rem(1.25)))}`,
   };
 }
 
@@ -200,8 +219,8 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     table: cx("w-fit max-w-full", phone && "mt-[0.5px]"),
     tableGrid: "rounded-[8px] border-border/80 bg-surface-elevated",
     tableHead: "bg-transparent",
-    tableCell: cx("border-border/60 px-4 py-2.5 text-[14px]", tableLine, tableColor ?? "text-foreground/90"),
-    tableHeaderCell: cx("px-4 py-2.5 text-[14px] font-semibold", tableLine, tableColor ?? "text-foreground"),
+    tableCell: cx("border-border/60 px-4 py-2.5 text-[0.875rem]", tableLine, tableColor ?? "text-foreground/90"),
+    tableHeaderCell: cx("px-4 py-2.5 text-[0.875rem] font-semibold", tableLine, tableColor ?? "text-foreground"),
     mathBlock: paged ? undefined : FORMULA_LINE[phone ? "phone" : "desktop"][variant],
     rule: "my-6 first:mt-0 last:mb-0 border-markdown-hr",
     summary: "py-1.5 font-medium",

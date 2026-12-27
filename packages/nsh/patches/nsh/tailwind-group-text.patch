@@ -1,0 +1,417 @@
+diff --git a/crates/nsh-core/src/core/classes.rs b/crates/nsh-core/src/core/classes.rs
+index a0033b7..ee6696c 100644
+--- a/crates/nsh-core/src/core/classes.rs
++++ b/crates/nsh-core/src/core/classes.rs
+@@ -1847,12 +1847,22 @@ impl<M: TextEngine> Core<M> {
+         if !reads && node.group_inside == 0 {
+             return;
+         }
++        let sized = &self.tailwind.theme().group_text;
+         let mut k = parent;
+         loop {
+             if k == NO_KEY {
+                 return;
+             }
+             let n = &self.nodes[k as usize];
++            let sizes_text = !sized.is_empty()
++                && n.classes.as_ref().is_some_and(|c| {
++                    c.groups()
++                        .iter()
++                        .any(|g| sized.iter().any(|(name, _)| name == g))
++                });
++            if sizes_text {
++                break;
++            }
+             if (n.states | n.projected != 0 || n.passed_hover || !n.rare().data.is_empty())
+                 && n.classes.as_ref().is_some_and(|c| !c.groups().is_empty())
+             {
+@@ -2408,6 +2418,26 @@ impl<M: TextEngine> Core<M> {
+         any
+     }
+ 
++    /// Whether `key` is drawn inside a group `name`: an overlay it is in
++    /// does not pass on where it was opened, as a portal in CSS.
++    fn drawn_inside(&self, key: Key, name: &str) -> bool {
++        let mut k = key;
++        while k != NO_KEY {
++            let node = &self.nodes[k as usize];
++            if matches!(node.kind, Kind::Overlay | Kind::Modal) {
++                return false;
++            }
++            k = node.parent;
++            if k != NO_KEY
++                && (self.nodes[k as usize].classes.as_ref())
++                    .is_some_and(|c| c.groups().iter().any(|g| **g == *name))
++            {
++                return true;
++            }
++        }
++        false
++    }
++
+     /// The `data-*` attributes of the nearest ancestor of `key` that is
+     /// group `name`.
+     fn group_data(&self, key: Key, name: &str) -> &[&'static str] {
+@@ -2867,6 +2897,7 @@ impl<M: TextEngine> Core<M> {
+             let group = |name: &str| self.group_states(key, name);
+             let data = |group: Option<&str>, name: &str| match group {
+                 None => node.rare().data.contains(&name),
++                Some(group) if name == crate::tailwind::INSIDE => self.drawn_inside(key, group),
+                 Some(group) => self.group_data(key, group).contains(&name),
+             };
+             let container = |name: &str| self.container_width(key, name);
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 0593864..33f9a6e 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -69034,6 +69034,61 @@ mod resolved_style_cache {
+         assert_eq!(drawn(&mut c), Some((40.0, 32.0)));
+     }
+ 
++    #[test]
++    fn a_group_with_text_sizes_of_its_own_gives_them_to_what_is_drawn_in_it() {
++        let mut c = setup_core();
++        let view = |id, tag| Op::Create { id, tag };
++        let insert = |parent, child| Op::Insert {
++            parent,
++            child,
++            before: None,
++        };
++        let text = "text-[13px]";
++        // Classes first, the tree after: 12 is in the group, 14 in an
++        // overlay opened there, 15 beside the group.
++        apply(
++            &mut c,
++            vec![
++                view(10, Tag::View),
++                view(11, Tag::View),
++                view(12, Tag::Text),
++                view(13, Tag::Overlay),
++                view(14, Tag::Text),
++                view(15, Tag::Text),
++                class_op(10, "group/reader"),
++                class_op(12, text),
++                class_op(14, text),
++                class_op(15, text),
++                insert(ROOT_ID, 10),
++                insert(ROOT_ID, 15),
++                insert(10, 11),
++                insert(13, 14),
++                insert(11, 13),
++            ],
++        );
++        let sizes = |c: &Core<FakeEngine>| {
++            [12, 14, 15].map(|id| {
++                let key = c.key(id).unwrap();
++                c.nodes[key as usize].text_style.font_size.map(|s| s.0)
++            })
++        };
++        let theme = |size: u32| serde_json::json!({ "groupText": { "reader": { "text": { "13": size } } } });
++        c.set_tailwind_override(Some(theme(26)));
++        // Joining the group later counts as much as being made in it.
++        apply(&mut c, vec![insert(11, 12)]);
++        assert_eq!(sizes(&c), [Some(26.0), Some(13.0), Some(13.0)]);
++        c.set_tailwind_override(Some(theme(20)));
++        assert_eq!(sizes(&c), [Some(20.0), Some(13.0), Some(13.0)]);
++        apply(&mut c, vec![insert(ROOT_ID, 12)]);
++        assert_eq!(sizes(&c), [Some(13.0); 3]);
++        apply(&mut c, vec![insert(11, 12), class_op(10, "p-1")]);
++        assert_eq!(sizes(&c), [Some(13.0); 3]);
++        apply(&mut c, vec![class_op(10, "group/reader")]);
++        assert_eq!(sizes(&c), [Some(20.0), Some(13.0), Some(13.0)]);
++        c.set_tailwind_override(None);
++        assert_eq!(sizes(&c), [Some(13.0); 3]);
++    }
++
+     #[test]
+     fn repeated_classes_share_resolved_styles_and_layout_records() {
+         let mut c = setup_core();
+diff --git a/crates/nsh-core/src/tailwind/mod.rs b/crates/nsh-core/src/tailwind/mod.rs
+index bf5efb4..3817814 100644
+--- a/crates/nsh-core/src/tailwind/mod.rs
++++ b/crates/nsh-core/src/tailwind/mod.rs
+@@ -241,6 +241,10 @@ pub(crate) struct Tree<'a> {
+ /// What a node's tree gives its classes ([`Tree`]).
+ pub(crate) type Data<'a> = &'a Tree<'a>;
+ 
++/// The attribute every group has for what is drawn inside it, not in an
++/// overlay it opened: no `data-*` name is empty.
++pub(crate) const INSIDE: &str = "";
++
+ /// No `data-*` attribute and no container: what classes resolved outside
+ /// a tree see.
+ pub(crate) const NO_TREE: Tree<'static> = Tree {
+@@ -1146,7 +1150,7 @@ impl TokenCache {
+         self.entries.retain(|_, parsed| {
+             matches!(
+                 parsed,
+-                Some(Token::Rule(_) | Token::Group(_) | Token::Ignored)
++                Some(Token::Rule(_) | Token::Grouped(..) | Token::Group(_) | Token::Ignored)
+             )
+         });
+     }
+@@ -1250,6 +1254,12 @@ fn parse_tokens(classes: &str, mut parse_token: impl FnMut(&str) -> Option<Token
+                     list.add(*dark);
+                 }
+             }
++            Some(Token::Grouped(rule, grouped)) => {
++                list.add(rule);
++                for rule in grouped {
++                    list.add(rule);
++                }
++            }
+             Some(Token::Group(name)) => {
+                 list.tracked |= state::PRESSED | state::HOVERED | state::FOCUS_WITHIN;
+                 list.groups.push(name);
+@@ -1279,6 +1289,10 @@ enum Token {
+     /// A utility naming theme tokens: one rule, or one per appearance.
+     Themed(Rule, Option<Box<Rule>>),
+     Group(Box<str>),
++    /// A text size or line height, then what it is in the groups that have
++    /// sizes of their own. They rank alike, so a later utility wins over
++    /// all of them.
++    Grouped(Rule, Vec<Rule>),
+     /// `@container`, `@container/name`.
+     Container(Box<str>),
+     /// Accepted, but has no effect natively (`isolation-auto`; [`ignored`]).
+@@ -1399,13 +1413,45 @@ fn parse_token(theme: &Theme, token: &str) -> Option<Token> {
+     if cond.pseudo() && cond.pseudo_color(&decls).is_none() {
+         return None;
+     }
+-    Some(Token::Rule(Rule {
++    let grouped = grouped_text(theme, &cond, utility);
++    let rule = Rule {
+         cond,
+         decls: Rc::from(decls),
+         rank,
+         important,
+         theme: false,
+-    }))
++    };
++    if grouped.is_empty() {
++        return Some(Token::Rule(rule));
++    }
++    let grouped = grouped
++        .into_iter()
++        .map(|(cond, decls)| Rule {
++            cond,
++            decls,
++            ..rule.clone()
++        })
++        .collect();
++    Some(Token::Grouped(rule, grouped))
++}
++
++/// The conditions and values of `utility` in the groups that size text
++/// themselves ([`theme::GroupText`]). A rule has one group, so a
++/// `group-*:` variant keeps the size it has elsewhere.
++fn grouped_text(theme: &Theme, cond: &Condition, utility: &str) -> Vec<(Condition, Rc<[Decl]>)> {
++    if cond.group.is_some() {
++        return Vec::new();
++    }
++    let inside = |(name, sizes): &(Box<str>, theme::GroupText)| {
++        let decls = utilities::text_in_group(sizes, utility)?;
++        let cond = Condition {
++            group: Some((name.clone(), 0)),
++            group_data: vec![INSIDE.into()],
++            ..cond.clone()
++        };
++        Some((cond, Rc::from(decls)))
++    };
++    theme.group_text.iter().filter_map(inside).collect()
+ }
+ 
+ /// Utilities whose CSS is a rendering hint or what every native view
+diff --git a/crates/nsh-core/src/tailwind/tests.rs b/crates/nsh-core/src/tailwind/tests.rs
+index 2465c99..5a6d5b5 100644
+--- a/crates/nsh-core/src/tailwind/tests.rs
++++ b/crates/nsh-core/src/tailwind/tests.rs
+@@ -2080,6 +2080,71 @@ fn a_theme_scales_text_written_in_px_and_nothing_else_in_px() {
+     );
+ }
+ 
++#[test]
++fn text_in_px_takes_the_sizes_of_the_group_it_is_in() {
++    let theme = Theme::from_json(
++        r#"{ "groupText": { "reader": { "text": { "13": 26 }, "leading": { "18": 37 } } } }"#,
++    )
++    .unwrap();
++    let applied = |classes: &str, inside: bool| {
++        let list = parse(&theme, classes);
++        let group = |_: &str| 0;
++        let cx = Context {
++            env: ClassEnvironment::default(),
++            window: crate::geometry::size_pt(390.0, 844.0),
++            rtl: false,
++            states: 0,
++            position: 0,
++            group: &group,
++        };
++        let data =
++            |group: Option<&str>, name: &str| inside && group == Some("reader") && name == INSIDE;
++        let tree = Tree {
++            data: &data,
++            container: &|_| None,
++        };
++        let mut s = Style::default();
++        list.apply_with(
++            &cx,
++            &tree,
++            &theme,
++            CurrentColor::default(),
++            DEFAULT_CH,
++            &mut s,
++            &mut ClassProps::default(),
++            |_| {},
++        );
++        (s.text.font_size, s.text.line_height)
++    };
++    let sizes = |size: f32, line: f32| (Some(px(size)), Some(px(line)));
++    assert_eq!(
++        applied("text-[13px] leading-[18px]", false),
++        sizes(13.0, 18.0)
++    );
++    assert_eq!(
++        applied("text-[13px] leading-[18px]", true),
++        sizes(26.0, 37.0)
++    );
++    assert_eq!(
++        applied("text-[length:13px]/[18px]", true),
++        sizes(26.0, 37.0)
++    );
++    // What the group does not name, and what is not in `px`, stays.
++    assert_eq!(
++        applied("text-[15px] leading-[1rem]", true),
++        sizes(15.0, 16.0)
++    );
++    // A later utility wins inside the group too.
++    assert_eq!(
++        applied("text-[13px] text-[1rem] leading-[18px]", true),
++        sizes(16.0, 37.0)
++    );
++    assert_eq!(
++        applied("text-[1rem] text-[13px] leading-[18px]", true),
++        sizes(26.0, 37.0)
++    );
++}
++
+ #[test]
+ fn arbitrary_lengths_require_css_units_and_use_the_configured_rem() {
+     let mut theme = themed();
+diff --git a/crates/nsh-core/src/tailwind/theme.rs b/crates/nsh-core/src/tailwind/theme.rs
+index eda1dfc..9f28aec 100644
+--- a/crates/nsh-core/src/tailwind/theme.rs
++++ b/crates/nsh-core/src/tailwind/theme.rs
+@@ -17,6 +17,15 @@ use crate::{
+     style::{Color, TextShadow},
+ };
+ 
++/// What `text-[13px]` and `leading-[18px]` are inside a `group/<name>`
++/// (`"groupText"`): points by the number written. What it does not name
++/// stays as it is elsewhere.
++#[derive(Debug, Clone, Default, PartialEq)]
++pub(crate) struct GroupText {
++    pub(crate) text: FxHashMap<Box<str>, f32>,
++    pub(crate) leading: FxHashMap<Box<str>, f32>,
++}
++
+ /// Tailwind's design tokens.
+ #[derive(Debug, Clone)]
+ pub struct Theme {
+@@ -29,6 +38,9 @@ pub struct Theme {
+     pub(crate) px_text: f32,
+     /// Line heights written in `px` that take a height of their own instead.
+     pub(crate) px_leading: FxHashMap<Box<str>, f32>,
++    /// The sizes that text written in `px` takes inside a named group
++    /// ([`GroupText`]), by the group's name.
++    pub(crate) group_text: Vec<(Box<str>, GroupText)>,
+     /// Flat color names: `red-500`, `black`, `brand`.
+     pub(crate) colors: FxHashMap<Box<str>, Color>,
+     /// Breakpoints (`sm:`), ascending.
+@@ -298,6 +310,7 @@ impl Theme {
+             rem,
+             px_text: 1.0,
+             px_leading: FxHashMap::default(),
++            group_text: Vec::new(),
+             colors,
+             breakpoints: vec![
+                 ("sm".into(), 40.0 * css::REM, true),
+@@ -494,6 +507,7 @@ impl Theme {
+     ///   "colors": { "brand": { "500": "#7c3aed" }, "accent": "#f59e0b" },
+     ///   "rem": 16,
+     ///   "pxText": 1, "pxLeading": { "18": 18 },
++    ///   "groupText": { "reader": { "text": { "13": 17 }, "leading": { "18": 23 } } },
+     ///   "spacing": 4,
+     ///   "breakpoints": { "tablet": 600 },
+     ///   "fontFamily": { "display": "Inter" },
+@@ -625,6 +639,25 @@ impl Theme {
+                     self.px_leading.insert(name.into(), h);
+                     Ok(())
+                 }),
++                "groupText" => each(v, "groupText", ignored, &mut |group, sizes| {
++                    let mut own = GroupText::default();
++                    for (key, into) in [("text", &mut own.text), ("leading", &mut own.leading)] {
++                        for (name, size) in sizes
++                            .get(key)
++                            .and_then(Value::as_object)
++                            .into_iter()
++                            .flatten()
++                        {
++                            into.insert(
++                                name.as_str().into(),
++                                num(size, &format!("`{key}` `{name}`"))?,
++                            );
++                        }
++                    }
++                    self.group_text.retain(|(name, _)| **name != *group);
++                    self.group_text.push((group.into(), own));
++                    Ok(())
++                }),
+                 "container" => each(v, "container", ignored, &mut |name, w| {
+                     let w = num(w, &format!("container `{name}`"))?;
+                     self.containers.insert(name.into(), w);
+diff --git a/crates/nsh-core/src/tailwind/utilities.rs b/crates/nsh-core/src/tailwind/utilities.rs
+index c4e4013..c4d12d6 100644
+--- a/crates/nsh-core/src/tailwind/utilities.rs
++++ b/crates/nsh-core/src/tailwind/utilities.rs
+@@ -9,7 +9,7 @@ use std::{
+ 
+ use rustc_hash::FxHashMap;
+ 
+-use super::{ClassProps, Theme, deps};
++use super::{ClassProps, Theme, deps, theme::GroupText};
+ use crate::{
+     css,
+     effects::{
+@@ -1487,6 +1487,31 @@ fn reads_rem(utility: &str) -> bool {
+         || utility.starts_with("text-") && !utility.starts_with("text-shadow-")
+ }
+ 
++/// What `utility`, a text size or line height in `px`, sets inside a group
++/// with text sizes of its own; `None` when the group names neither.
++pub(crate) fn text_in_group(group: &GroupText, utility: &str) -> Option<Vec<Decl>> {
++    let own = |sizes: &rustc_hash::FxHashMap<Box<str>, f32>, value: &str| {
++        let value = arbitrary(value)?;
++        let value = arbitrary_hinted(&value, "length").unwrap_or(&value);
++        sizes.get(px_number(value)?).copied()
++    };
++    let (size, line) = match utility.strip_prefix("leading-") {
++        Some(line) => (None, Some(line)),
++        None => match utility.strip_prefix("text-")?.split_once('/') {
++            Some((size, line)) => (Some(size), Some(line)),
++            None => (utility.strip_prefix("text-"), None),
++        },
++    };
++    let size = size.and_then(|v| own(&group.text, v));
++    let line = line.and_then(|v| own(&group.leading, v));
++    let decls: Vec<Decl> = size
++        .map(|size| setn(K::FontSize, size))
++        .into_iter()
++        .chain(line.map(|line| set(K::LineHeight, px(line).into())))
++        .collect();
++    (!decls.is_empty()).then_some(decls)
++}
++
+ /// Parses one utility.
+ pub(crate) fn parse(theme: &Theme, utility: &str) -> Option<Vec<Decl>> {
+     if let Some(value) = utility.strip_prefix("[font-feature-settings:") {

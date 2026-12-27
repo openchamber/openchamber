@@ -18,6 +18,7 @@ import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges, Input } from "./input/input";
 import { answerPermissionKeys } from "./permission-keys";
 import { getPermissionToolPresentation, getToolDisplayName } from "./permission-tool-presentation";
+import { chatText, rem } from "./root-size";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { META_TEXT } from "./tool-row-text";
 import { inputColumnWidth } from "./chat-column-width";
@@ -75,7 +76,7 @@ export type PermissionCardProps = {
 
 const CODE_BLOCK = "rounded-[4px] p-2";
 const touchIdiom = platform.idiom === "phone" || platform.idiom === "pad";
-const codeText = (): TextStyle => ({ fontSize: touchIdiom && windowSize().width < 1025 ? 14 : 12.5, lineHeight: 20 });
+const codeText = (): TextStyle => ({ fontSize: touchIdiom && windowSize().width < 1025 ? rem(0.875) : chatText(12.5), lineHeight: rem(1.25) });
 const TOOL_SURFACE = "rounded-xl border border-edge-muted bg-transparent p-1";
 
 const SAFETY_KIND_LABEL_KEYS = new Map<string, I18nKey>([

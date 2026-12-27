@@ -45,6 +45,63 @@ test("text sizes and lines copied from React in pixels grow too, lines to whole 
   expect([text("label"), text("small")]).toEqual([[17.55, 25], [16.25, 24]]);
 });
 
+test("the chat size scales the chat's text on top of the interface size, not its menus or the rest of the app", async () => {
+  const app = await open("./interface-scale-app.tsx", { platform: "macos" });
+  const text = (id: string) => { const { fontSize, lineHeight } = app.spanStyle(`text:${id}`); return [Number(fontSize?.toFixed(2)), lineHeight]; };
+  await app.press("id:chat-130");
+  await app.waitUntil(() => text("chat words")[0] === 17.55);
+  expect([text("chat words"), text("chat prose")]).toEqual([[17.55, 25], [18.2, 30]]);
+  expect([text("chat fixed")[0], text("label")]).toEqual([14, [13.5, 20]]);
+  await app.press("id:size-200");
+  await app.waitUntil(() => text("chat words")[0] === 35.1);
+  expect([text("chat prose"), text("chat fixed")[0], text("label")]).toEqual([[36.4, 59], 28, [27, 39]]);
+  await app.press("id:size-100");
+  await app.press("id:chat-100");
+  await app.waitUntil(() => text("chat words")[0] === 13.5);
+  expect([text("chat words"), text("chat prose")]).toEqual([[13.5, 20], [14, 23]]);
+});
+
+test("Markdown in a chat grows with the chat size, its list indents too, and its tables and small headings do not", async () => {
+  const app = await open("./interface-scale-app.tsx", { platform: "macos", width: 900, height: 1400, host: { params: { case: "markdown" } } });
+  const x = (text: string) => { const box = app.layout(`text:${text}`); if (!box) throw new Error(`Missing ${text}`); return box.x; };
+  const read = (name: string) => ({
+    text: app.spanStyle(`text:${name}ten`).fontSize,
+    line: Math.round(app.spanStyle(`text:${name}ten`).lineHeight ?? 0),
+    indents: ["ten", "dot"].map((item) => Math.round(x(name + item) - x(`${name}base`))),
+    fixed: ["head", "cell"].map((part) => app.spanStyle(`text:${name}${part}`).fontSize),
+  });
+  expect(["reply", "tool", "file"].map(read)).toEqual([
+    { text: 14, line: 23, indents: [28, 20], fixed: [14, 14] },
+    { text: 12.5, line: 20, indents: [25, 20], fixed: [14, 14] },
+    { text: 12.5, line: 20, indents: [25, 20], fixed: [14, 14] },
+  ]);
+  await app.press("id:chat-200");
+  await app.waitUntil(() => app.spanStyle("text:toolten").fontSize === 25);
+  expect(["reply", "tool", "file"].map(read)).toEqual([
+    { text: 28, line: 46, indents: [56, 20], fixed: [14, 14] },
+    { text: 25, line: 41, indents: [50, 20], fixed: [14, 14] },
+    { text: 12.5, line: 20, indents: [25, 20], fixed: [14, 14] },
+  ]);
+});
+
+test("a menu opened from a chat keeps the interface's text size", async () => {
+  const app = await open("./interface-scale-app.tsx", { platform: "macos" });
+  await app.press("id:chat-130");
+  await app.waitUntil(() => app.spanStyle("text:chat words").lineHeight === 25);
+  await app.press("id:open-chat-menu");
+  await app.waitUntil(() => app.count("id:chat-menu-item") === 1);
+  const { fontSize, lineHeight } = app.spanStyle("text:item words");
+  expect([fontSize, lineHeight]).toEqual([13.5, 20]);
+});
+
+test("a phone keeps its own chat text size", async () => {
+  const app = await open("./interface-scale-app.tsx", { platform: "ios" });
+  await app.press("id:chat-130");
+  await app.press("id:size-200");
+  await app.waitUntil(() => size(app, "box")?.[0] === 64);
+  expect(font(app, "chat words")[0]).toBe(27);
+});
+
 test("regular text follows the interface weight, medium keeps its own, in an overlay too", async () => {
   const app = await open("./interface-scale-app.tsx");
   await app.press("id:open");

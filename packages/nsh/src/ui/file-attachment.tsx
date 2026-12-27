@@ -90,7 +90,7 @@ export function ActiveEditorFileSuggestion(props: ActiveEditorFileSuggestionProp
       if (!selection) return;
       void props.addVSCodeSelectionAttachment?.(filePath, { filename: selectionLabel, text: selection.text });
     };
-    const chip = "flex-row items-center gap-1 rounded-sm border border-dashed border-interactive-border bg-transparent pe-1 text-[12px] leading-[16px] italic text-muted-foreground";
+    const chip = "flex-row items-center gap-1 rounded-sm border border-dashed border-interactive-border bg-transparent pe-1 text-xs italic text-muted-foreground";
     return (
       <View testID={props.testID} class="flex-row items-center">
         {showSelectionPin ? (
@@ -102,7 +102,7 @@ export function ActiveEditorFileSuggestion(props: ActiveEditorFileSuggestionProp
               onPress={pinSelection}
             />
             <FileTypeIcon filePath={fileName} extension={ext} class="h-4 w-4 shrink-0" />
-            <Text testID={id("selection-label")} class="whitespace-nowrap text-[12px] leading-[16px]">{`${fileName}:${selectionRange}`}</Text>
+            <Text testID={id("selection-label")} class="whitespace-nowrap text-xs">{`${fileName}:${selectionRange}`}</Text>
           </View>
         ) : null}
         {showFileAdd ? (
@@ -114,7 +114,7 @@ export function ActiveEditorFileSuggestion(props: ActiveEditorFileSuggestionProp
               onPress={addFile}
             />
             <FileTypeIcon filePath={fileName} extension={ext} class="h-4 w-4 shrink-0" />
-            <Text testID={id("file-label")} class="max-w-[220px] truncate whitespace-nowrap text-[12px] leading-[16px]">{fileName}</Text>
+            <Text testID={id("file-label")} class="max-w-[220px] truncate whitespace-nowrap text-xs">{fileName}</Text>
           </View>
         ) : null}
       </View>
@@ -262,7 +262,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
     const fileName = details.name;
     const sizeText = formatFileSize(file.size);
     const kind = details.issueLinkKind;
-    const textSize = compact ? "text-[12px] leading-[16px]" : "text-[14px] leading-[20px]";
+    const textSize = compact ? "text-xs" : "text-sm";
     const iconSize = compact ? "h-3.5 w-3.5" : "h-4 w-4";
     const tooltip = (text: string) => <TooltipContent>{text}</TooltipContent>;
     const withSize = `${fileName}${sizeText ? ` (${sizeText})` : ""}`;
@@ -273,8 +273,8 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           <StatusImage src={file.url} alt={fileName} variant="thumbnail" class="h-full w-full" imgClass="h-full w-full object-cover" />
           <View class="absolute inset-0 bg-linear-to-t from-black/60 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
           <View class="absolute bottom-0 inset-s-0 inset-e-0 p-2 text-white opacity-0 transition-opacity group-hover:opacity-100">
-            <Text class="truncate text-[12px] leading-[16px] font-medium">{fileName}</Text>
-            {sizeText ? <Text class="text-[12px] leading-[16px] opacity-80">{sizeText}</Text> : null}
+            <Text class="truncate text-xs font-medium">{fileName}</Text>
+            {sizeText ? <Text class="text-xs opacity-80">{sizeText}</Text> : null}
           </View>
         </View>
       );
@@ -296,7 +296,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           </View>
           <View class="min-w-0 flex-1">
             <Text testID={id(`file-${index}-name`)} class="truncate whitespace-nowrap text-start font-medium">{fileName}</Text>
-            {sizeText ? <Text class="text-[12px] leading-[16px] text-muted-foreground">{sizeText}</Text> : null}
+            {sizeText ? <Text class="text-xs text-muted-foreground">{sizeText}</Text> : null}
           </View>
         </TooltipView>
       );
@@ -316,7 +316,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           <Icon name="file" class={`shrink-0 text-muted-foreground ${iconSize}`} />
           <View class="min-w-0 flex-1">
             <Text testID={id(`file-${index}-name`)} class="truncate whitespace-nowrap text-start font-medium">{fileName}</Text>
-            <Text class="text-[12px] leading-[16px] text-status-info">{t("chat.fileAttachment.openInDiagram")}</Text>
+            <Text class="text-xs text-status-info">{t("chat.fileAttachment.openInDiagram")}</Text>
           </View>
           <Icon name="external-link" class={`shrink-0 text-muted-foreground ${compact ? "h-3 w-3" : "h-3.5 w-3.5"}`} />
         </TooltipView>
@@ -340,7 +340,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
         </View>
         <View class="min-w-0 flex-1">
           <Text testID={id(`file-${index}-name`)} class="truncate whitespace-nowrap text-start font-medium">{fileName}</Text>
-          {sizeText ? <Text class="text-[12px] leading-[16px] text-muted-foreground">{sizeText}</Text> : null}
+          {sizeText ? <Text class="text-xs text-muted-foreground">{sizeText}</Text> : null}
         </View>
       </TooltipView>
     );

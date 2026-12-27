@@ -32,6 +32,7 @@ import { createGalleryPlace } from "./image-preview-gallery";
 import { ImagePreviewPhone } from "./image-preview-phone";
 import { JsonTreeView } from "./json-tree/json-tree-view";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
+import { InChatText } from "./root-size";
 import { MermaidDiagram } from "./mermaid-diagram";
 import { PdfArtifact } from "./pdf-artifact";
 import { ScrollableOverlay } from "./scrollable-overlay";
@@ -395,7 +396,9 @@ function OutputContent(props: { popup: ToolPopupContent; isMobile: boolean; test
     if (isSubagentTool(tool) || tool === "reasoning") {
       return (
         <View class={tool === "reasoning" ? "text-muted-foreground" : ""}>
-          <SimpleMarkdownRenderer content={content} singleTilde={false} variant="tool" />
+          <InChatText.Provider value={false}>
+            <SimpleMarkdownRenderer content={content} singleTilde={false} variant="tool" />
+          </InChatText.Provider>
         </View>
       );
     }

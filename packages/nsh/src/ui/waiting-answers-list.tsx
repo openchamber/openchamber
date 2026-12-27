@@ -66,7 +66,7 @@ function WaitingPageItem(props: { page: WaitingPage; onOpenSession: (sessionId: 
           label={t("chat.sharePage.waiting.openChat")}
         />
       </View>
-      <View testID={part(props.testID, "meta")} class="min-w-0 flex-row items-center gap-1 text-[12px] leading-[16px] text-muted-foreground">
+      <View testID={part(props.testID, "meta")} class="min-w-0 flex-row items-center gap-1 text-xs text-muted-foreground">
         {sessionTitle() ? (
           <>
             <View class="min-w-0 shrink" tooltip={rowTooltip(sessionTitle())}>

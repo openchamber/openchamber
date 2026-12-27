@@ -13,6 +13,7 @@ import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { ReadOnlyPromptBanner } from "../../ui/read-only-prompt-banner";
+import { InChatText } from "../../ui/root-size";
 import { SideChatSessionLine } from "../../ui/side-chat-session-line";
 import { SideMessages } from "../btw/LiveBtwBody";
 import { claimSideSession } from "../btw/side-session";
@@ -59,7 +60,11 @@ export function ChatSurface(props: { sessionId: string; directory: string; panel
       <SideChatSessionLine sessionId={props.sessionId} directory={props.directory} place={place()} />
       <EngineArea class="min-h-0 flex-1">
       {() => holds() ? untracked(() => (
-        <SideMessages fill search bar={bar} filePanelDirectory={props.panelDirectory} sessionId={props.sessionId} directory={props.directory} boundaryMessageID={null} working={false} testID={props.testID ? `${props.testID}-messages` : undefined} />
+        <InChatText.Provider value>
+        <View class="group/chat-text min-h-0 flex-1 flex-col">
+          <SideMessages fill search bar={bar} filePanelDirectory={props.panelDirectory} sessionId={props.sessionId} directory={props.directory} boundaryMessageID={null} working={false} testID={props.testID ? `${props.testID}-messages` : undefined} />
+        </View>
+        </InChatText.Provider>
       )) : null}
       </EngineArea>
     </View>

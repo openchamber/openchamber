@@ -30,7 +30,7 @@ export type ChatErrorBoundaryViewProps = ChatErrorBoundaryProps & {
 function ErrorDetails(props: { label: string; error: unknown; defaultOpen?: boolean; testID?: string }) {
   const open = signal(props.defaultOpen ?? false);
   return (
-    <View testID={props.testID} class="rounded-[4px] bg-muted p-3 font-mono text-[12px] leading-[16px]">
+    <View testID={props.testID} class="rounded-[4px] bg-muted p-3 font-mono text-xs">
       <View
         testID={props.testID && `${props.testID}-summary`}
         role="button"
@@ -77,12 +77,12 @@ function ChatErrorFallback(props: Omit<ChatErrorBoundaryViewProps, "children"> &
           </CardTitle>
         </CardHeader>
         <CardContent class="gap-4">
-          <Text testID={id("description")} class="text-center text-[14px] leading-[20px] text-muted-foreground">
+          <Text testID={id("description")} class="text-center text-sm text-muted-foreground">
             {props.texts.description}
           </Text>
           <If when={props.sessionId}>
             {(sessionId) => (
-              <Text testID={id("session")} class="text-center text-[12px] leading-[16px] text-muted-foreground">
+              <Text testID={id("session")} class="text-center text-xs text-muted-foreground">
                 {`${props.texts.sessionLabel}: ${sessionId()}`}
               </Text>
             )}
@@ -107,7 +107,7 @@ function ChatErrorFallback(props: Omit<ChatErrorBoundaryViewProps, "children"> &
               <Text>{props.texts.resetAction}</Text>
             </Button>
           </View>
-          <Text testID={id("hint")} class="text-center text-[12px] leading-[16px] text-muted-foreground">
+          <Text testID={id("hint")} class="text-center text-xs text-muted-foreground">
             {props.texts.persistentHint}
           </Text>
         </CardContent>

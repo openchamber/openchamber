@@ -43,7 +43,7 @@ function WaitText(props: { wait: ExtensionWait; now: number; more?: number }) {
   };
   return (
     <Text
-      class="min-w-0 flex-1 truncate text-start text-[14px] leading-[20px] font-normal text-foreground"
+      class="min-w-0 flex-1 truncate text-start text-sm font-normal text-foreground"
       tooltip={<TooltipContent><Text>{title()}</Text></TooltipContent>}
     >
       {t("chat.extensionWait.title", { title: waitSubject(props.wait, translate) })}

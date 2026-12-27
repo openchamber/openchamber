@@ -53,6 +53,7 @@ import { chatColumnWidth } from "../../ui/chat-column-width";
 import { createColumnRequests } from "./column-requests";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
+import { InChatText } from "../../ui/root-size";
 import { createChatColumn } from "./chat-column-state";
 import { ReadOnlySessionRows } from "../composer/read-only-rows";
 import { createAnswerActions } from "./answer-actions";
@@ -326,11 +327,12 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   };
 
   return (
+    <InChatText.Provider value>
     <ChatErrorBoundary sessionId={props.sessionId ?? undefined} testID={part("boundary")}>
       <QuoteHighlights.Provider value={quoteStore()}>
       <View
         testID={props.testID}
-        class={`relative h-full min-h-0 flex-1 flex-col ${activeThemeBackdrop() ? "" : "bg-background"}`}
+        class={`group/chat-text relative h-full min-h-0 flex-1 flex-col ${activeThemeBackdrop() ? "" : "bg-background"}`}
         onLayout={({ bounds }) => workStatus.measure(bounds.size.width, bounds.size.height)}
         {...chatSearch.surface}
         onTouchStartCapture={(event) => {
@@ -498,5 +500,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         scrollToMessage={quotes.scrollToMessage}
       />
     </ChatErrorBoundary>
+    </InChatText.Provider>
   );
 }

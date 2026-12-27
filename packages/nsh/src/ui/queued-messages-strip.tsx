@@ -106,7 +106,7 @@ function QueuedMessageRow(props: RowProps) {
           <Icon name="target-fill" class="size-3.5" />
         </View>
       ) : null}
-      <Text testID={part(props.testID, "text")} class="min-w-0 flex-1 truncate text-[14px] leading-[20px] text-foreground">
+      <Text testID={part(props.testID, "text")} class="min-w-0 flex-1 truncate text-sm text-foreground">
         {firstLine() ? withAttachmentChips(firstLine(), filenames(), `queued-${props.message.id}`) : t("chat.queuedMessage.empty")}
         {attachmentCount() > 0 ? <Text class="ms-1 text-muted-foreground">{t("chat.queuedMessage.attachments", { count: attachmentCount() })}</Text> : null}
       </Text>
@@ -289,7 +289,7 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
               role="button"
               accessibilityState={{ expanded: expanded() }}
               onPress={() => useUIStore.getState().setMessageQueueExpanded(!expanded())}
-              class="h-7 min-w-0 flex-row items-center justify-start gap-2 whitespace-nowrap rounded-[7px] px-0 text-[14px] leading-[20px] font-normal text-muted-foreground hover:text-foreground"
+              class="h-7 min-w-0 flex-row items-center justify-start gap-2 whitespace-nowrap rounded-[7px] px-0 text-sm font-normal text-muted-foreground hover:text-foreground"
             >
               <Icon name="time" class="size-3.5 shrink-0" />
               <Text class="min-w-0 flex-1 truncate text-start">{`${t("chat.queuedMessage.title")} ${messages.length}`}</Text>

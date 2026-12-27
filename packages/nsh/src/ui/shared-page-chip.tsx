@@ -137,7 +137,7 @@ export function SharedPageChip(props: SharedPageChipProps) {
     return (
       <View
         testID={props.testID}
-        class="min-w-0 max-w-[28rem] self-start flex-col gap-1 rounded-[8px] border border-edge bg-background px-2 py-1.5 text-[12px] leading-[16px]"
+        class="min-w-0 max-w-[28rem] self-start flex-col gap-1 rounded-[8px] border border-edge bg-background px-2 py-1.5 text-xs"
       >
         <View class="min-w-0 flex-row items-center gap-1.5">
           <Icon name="pages" class="size-3.5 shrink-0 text-muted-foreground" />

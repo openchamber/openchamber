@@ -117,7 +117,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
           autoCorrect={false}
           autoCapitalize="none"
           class={cx(
-            "min-w-0 bg-transparent py-1.5 text-[14px] leading-[20px] text-foreground placeholder:text-muted-foreground/60",
+            "min-w-0 bg-transparent py-1.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/60",
             stacked() ? "w-full pe-3" : "flex-1",
           )}
           style={{ maxHeight: MAX_FIELD_HEIGHT_PX }}
@@ -153,7 +153,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
   const viewer = () => (
     <View testID={part("viewer")} class={`${GLASS} max-w-[360px] flex-row items-start gap-1 rounded-2xl py-1 ps-3 pe-1`}>
       {props.comment ? (
-        <Text testID={part("comment")} class="min-w-0 flex-1 whitespace-pre-wrap py-1 text-[14px] leading-[20px] text-foreground">{props.comment}</Text>
+        <Text testID={part("comment")} class="min-w-0 flex-1 whitespace-pre-wrap py-1 text-sm text-foreground">{props.comment}</Text>
       ) : null}
       <View class={cx("shrink-0 flex-row items-center", !props.comment && "-ms-2")}>
         <Tooltip content={<Text>{t("chat.chatInput.contextPreview.edit")}</Text>}>

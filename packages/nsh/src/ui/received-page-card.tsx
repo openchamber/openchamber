@@ -62,7 +62,7 @@ export function ReceivedPageCard(props: ReceivedPageCardProps) {
         <Image src={icons.pages} accessibilityElementsHidden class="size-3.5 shrink-0 tint-current" />
         <Text
           testID={id("title")}
-          class="min-w-0 shrink truncate text-[14px] leading-[20px] text-surface-foreground"
+          class="min-w-0 shrink truncate text-sm text-surface-foreground"
           style={{ writingDirection: "auto" }}
           tooltip={
             <Text
@@ -110,7 +110,7 @@ export function ReceivedPageCard(props: ReceivedPageCardProps) {
         if (!currentStatus) return <View testID={id("status")} class="mt-1" />;
         const color = statusColor(look()?.color);
         return (
-          <View testID={id("status")} class={`mt-1 min-w-0 flex-row items-center gap-1 text-[12px] leading-[16px] ${color}`}>
+          <View testID={id("status")} class={`mt-1 min-w-0 flex-row items-center gap-1 text-xs ${color}`}>
             {currentStatus.icon ? <Image src={currentStatus.icon} accessibilityElementsHidden class="size-3.5 shrink-0 tint-current" /> : null}
             <Text class={currentStatus.icon ? "min-w-0 shrink truncate" : "min-w-0 shrink"}>{currentStatus.label}</Text>
           </View>

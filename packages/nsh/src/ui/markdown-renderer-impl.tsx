@@ -30,7 +30,7 @@ import { cx } from "./class-names";
 import { FadeInOnReveal } from "./fade-in-on-reveal";
 import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
-import { cardTableClasses, filePreviewClasses, filePreviewStyles, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
+import { cardTableClasses, chatTextClasses, filePreviewClasses, filePreviewStyles, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
 import { drawnAlertTitle, mayHaveAlerts, REACT_BLOCK_GAP, withAlertTitles } from "./markdown-alerts";
 import { documentMediaReaders } from "./markdown-document-readers";
@@ -46,6 +46,7 @@ import { drawnTableCell, tableActions, tableCellExtensions } from "./markdown-ta
 import type { MarkdownTableCell } from "./markdown-table-cells";
 import { BARE_VIDEO, IMAGE_ROW, type MediaDocument, type MediaMode, type MediaOwner } from "./markdown-renderer-model";
 import { MarkdownMedia, MarkdownImageRow, mediaBlocks } from "./markdown-media-source";
+import { InChatText } from "./root-size";
 
 /** What the media owner reads from the runtime (`markdownImageAssets`, `runtimeFetch`, the authenticated asset URL in React); the host gives them. */
 export type MarkdownMediaReaders = Omit<Parameters<typeof createMarkdownMediaOwner>[0], "scope" | "isCurrent">;
@@ -162,10 +163,11 @@ export function MarkdownContent(props: MarkdownContentProps) {
     ...tableCellExtensions(props.tableCell),
   ];
   const fileTextSize = () => (touchType() ? undefined : props.filePreviewTextSize);
+  const inChatText = InChatText();
   const textClasses = () => {
     const base = markdownClasses(variant(), touchType(), props.linkClassName, props.filePreview);
     const size = fileTextSize();
-    const classes = size === undefined ? base : filePreviewClasses(base, size);
+    const classes = size !== undefined ? filePreviewClasses(base, size) : inChatText && !touchType() ? chatTextClasses(base, variant()) : base;
     return props.cardTables ? cardTableClasses(classes) : classes;
   };
 

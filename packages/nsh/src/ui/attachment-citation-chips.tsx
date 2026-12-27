@@ -24,8 +24,8 @@ export function AttachmentCitationChip(props: {
   onOpenAttachment?: AttachmentCitationChipOptions["onOpenAttachment"];
   ref?: (node: ViewRef) => void;
 }) {
-  const labelSize = props.fontSize * 0.875;
-  const iconSize = labelSize * 1.1;
+  const labelSize = () => props.fontSize * 0.875;
+  const iconSize = () => labelSize() * 1.1;
   const title = <Text>{props.filename}</Text>;
 
   return (
@@ -41,10 +41,10 @@ export function AttachmentCitationChip(props: {
       class={`mx-px flex-row max-w-full items-center gap-1 whitespace-nowrap rounded-[7px] border border-oc-edge bg-background/50 px-1.5 text-foreground ${
         props.openable ? `cursor-pointer transition-colors hover:border-foreground/40 ${FOCUS_FILL}` : ""
       }`}
-      style={{ height: labelSize * 1.3, marginVertical: -labelSize * 0.2, verticalAlign: "middle" }}
+      style={{ height: labelSize() * 1.3, marginVertical: -labelSize() * 0.2, verticalAlign: "middle" }}
     >
-      <FileTypeIcon filePath={props.filename} class={`h-[${iconSize}px] w-[${iconSize}px] shrink-0`} />
-      <Text class="min-w-0 shrink truncate" style={{ fontSize: labelSize, lineHeight: labelSize * 1.5 }}>
+      <FileTypeIcon filePath={props.filename} class={`h-[${iconSize()}px] w-[${iconSize()}px] shrink-0`} />
+      <Text class="min-w-0 shrink truncate" style={{ fontSize: labelSize(), lineHeight: labelSize() * 1.5 }}>
         {props.filename}
       </Text>
     </View>

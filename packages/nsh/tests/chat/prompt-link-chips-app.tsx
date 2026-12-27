@@ -10,6 +10,7 @@ import { useSourceControlProviderRegistry } from "@/lib/source-control/providers
 import { useSkillsStore } from "@/stores/useSkillsStore";
 import { ChatPartText } from "../../src/chat/part-text";
 import { createPromptLinkChips } from "../../src/chat/prompt-link-chips";
+import { setChatTextScale } from "../../src/ui/root-size";
 
 const github = githubLikeDescriptor();
 useSourceControlProviderRegistry.setState({ status: "ready", holdsList: true, ordered: [github], byId: new Map([[github.id, github]]) });
@@ -65,6 +66,7 @@ function LateFile() {
 
 mount(() => (
   <View>
+    <Text testID="chat-200" onPress={() => setChatTextScale(2)}>chat 200</Text>
     <LateFile />
     <Prompt id="both" text={`See ${SESSION}, then ${ISSUE} and openchamber://session/ses_2`} contexts={named} />
     <Prompt id="bare" text={`See ${SESSION} and ${ISSUE}`} contexts={[]} />

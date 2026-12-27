@@ -21,16 +21,14 @@ import type { ComposerProps } from "./Composer";
 import {
   CHANGE_WAIT_MS,
   COMMIT_WAIT_MS,
-  COMPOSER_FONT_SIZE,
-  COMPOSER_LINE_HEIGHT,
   COMPOSER_MAX_LINES,
-  PHONE_COMPOSER_LINE_HEIGHT,
   PHONE_COMPOSER_MAX_LINES,
   type ComposerCompletion,
   type Edit,
   type Waiting,
 } from "./composer-model";
 import { SIGIL_WIDTH } from "./composer-parts";
+import { chipFontSize, composerLineHeight } from "./composer-text";
 import { decorationsFor, fileIconRevision } from "./decorations";
 import { createEditorFiles, type EditorWrite, type LinkChip } from "./editor-files";
 import { DraftHistory } from "./history";
@@ -43,7 +41,7 @@ export function createComposerEditing(props: ComposerProps) {
   const shell = () => props.inputMode === "shell";
   const pool = signal<Attachment[]>([]);
   const largeText = () => props.mobile === true || touchType() || shell();
-  const lineHeight = () => (largeText() ? PHONE_COMPOSER_LINE_HEIGHT : COMPOSER_LINE_HEIGHT);
+  const lineHeight = () => composerLineHeight(largeText());
   const textHeight = signal(untracked(lineHeight));
   const caret = signal<Bounds | null>(null);
   const localCaret = signal<Bounds | null>(null);
@@ -223,7 +221,7 @@ export function createComposerEditing(props: ComposerProps) {
     });
     chipPointer.replaceChips(reading.chips);
     const list = decorationsFor(reading, text, {
-      fontSize: COMPOSER_FONT_SIZE,
+      fontSize: untracked(() => chipFontSize(largeText())),
       light: colorScheme() === "light",
       linkIcon: (chip) => linkChipOf(chip, text)?.icon,
       pressable: (chip) => (chip.kind === "attachment" && props.onOpenAttachment !== undefined)
@@ -255,6 +253,7 @@ export function createComposerEditing(props: ComposerProps) {
     skillNames();
     snippetNames();
     fileIconRevision();
+    chipFontSize(largeText());
     decorate(untracked(draft), lastTypingEnd);
   });
 

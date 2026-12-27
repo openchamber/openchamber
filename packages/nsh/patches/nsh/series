@@ -262,3 +262,4 @@ overlay-align-flip.patch
 tabs-indicator-settles.patch
 text-view-range-highlights.patch
 editor-captured-keys.patch
+tailwind-group-text.patch
