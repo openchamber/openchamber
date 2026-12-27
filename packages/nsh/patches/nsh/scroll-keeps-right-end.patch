@@ -1,0 +1,328 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index c05c518..5689f6d 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -429,6 +429,9 @@ struct ScrollState {
+     keyboard_dismiss: KeyboardDismissMode,
+     /// Last content size sent to the platform.
+     content: Option<Size<Points>>,
++    /// The offset of its right end with that content, the largest: a
++    /// horizontal one laid out right to left keeps its distance from it.
++    end: f32,
+     /// Where in the mount items the last `ScrollContent` was queued: a
+     /// later size in the same batch replaces it, so a row relaid in two
+     /// passes never sends the platform a transient size (which would clamp
+@@ -488,6 +491,7 @@ impl Default for ScrollState {
+             pull_value: None,
+             keyboard_dismiss: KeyboardDismissMode::None,
+             content: None,
++            end: 0.0,
+             content_item: None,
+             culled_content: None,
+             behavior: ScrollBehavior::default(),
+@@ -14678,7 +14682,8 @@ impl<M: TextEngine> Core<M> {
+ 
+     fn set_scroll_content(&mut self, key: Key, size: Size<Points>) {
+         let node = &mut self.nodes[key as usize];
+-        let (id, rtl, kind, viewport) = (node.id, node.rtl, node.kind, node.frame.size.width.0);
++        let (id, starts_right) = (node.id, node.rtl && node.kind == Kind::Scroll);
++        let before = node.scroll.as_ref().and_then(|s| s.content);
+         if let Some(scroll) = node.scroll.as_mut()
+             && scroll.content != Some(size)
+         {
+@@ -14724,30 +14729,119 @@ impl<M: TextEngine> Core<M> {
+                 scroll.content_item = Some((batch, self.mount.len()));
+                 self.mount.push(MountItem::ScrollContent { id, size });
+             }
+-            // Right to left, a horizontal scroll view starts at its right
+-            // end and keeps its distance from it as the content changes.
+-            if kind == Kind::Scroll && scroll.horizontal && rtl {
+-                match old {
+-                    None => self.commands.push((
+-                        id,
+-                        Command::ScrollTo {
+-                            x: (size.width - Points(viewport)).max(Points::ZERO),
+-                            y: Points::ZERO,
+-                            animated: false,
+-                        },
+-                    )),
+-                    Some(old) if old.width != size.width => {
+-                        let dx = size.width - old.width;
+-                        self.mount.push(MountItem::ScrollBy {
+-                            id,
+-                            dx,
+-                            dy: Points::ZERO,
+-                        });
+-                        self.scroll_issued(key, PendingScroll::By(dx.0));
+-                    }
+-                    Some(_) => {}
+-                }
+-            }
++        }
++        if starts_right {
++            self.keep_right_end(key, size, before);
++        }
++    }
++
++    /// Right to left, a horizontal scroll view starts at its right end (it
++    /// had no content `before`) and keeps its distance from it as its
++    /// content or its viewport changes width.
++    fn keep_right_end(
++        &mut self,
++        key: Key,
++        content: Size<Points>,
++        before: Option<Size<Points>>,
++    ) {
++        let node = &self.nodes[key as usize];
++        let (id, viewport) = (node.id, node.frame.size.width);
++        if node.scroll.as_ref().is_some_and(|s| s.horizontal)
++            && before.is_some_and(|b| content.width > b.width)
++        {
++            self.grow_content_first(key, id);
++        }
++        let first = before.is_none();
++        let node = &mut self.nodes[key as usize];
++        let Some(scroll) = node.scroll.as_mut().filter(|s| s.horizontal) else {
++            return;
++        };
++        let end = (content.width - viewport).max(Points::ZERO);
++        let old = std::mem::replace(&mut scroll.end, end.0);
++        let dx = end.0 - old;
++        if !first && dx == 0.0 {
++            return;
++        }
++        let at = scroll.target.map_or(scroll.offset.0, |(_, (x, _))| x);
++        // At its start, it goes to the new one, not by a step: platforms
++        // round offsets, and the steps of a drag would add that up.
++        if first || at > old - 1.0 {
++            // The app's own scrolls of this commit go after it and win.
++            let asked = self
++                .commands
++                .iter()
++                .position(|(to, c)| *to == id || matches!(c, Command::Reveal(_)))
++                .unwrap_or(self.commands.len());
++            self.commands.insert(
++                asked,
++                (
++                    id,
++                    Command::ScrollTo {
++                        x: end,
++                        y: Points::ZERO,
++                        animated: false,
++                    },
++                ),
++            );
++            return;
++        }
++        let step = dx.max(-at);
++        // Platforms clamp the offset to the content and the viewport: a
++        // scroll back goes before both, from the offset they allowed.
++        let before = (dx < 0.0)
++            .then(|| {
++                let after = self.after_mounted_scroll(id);
++                self.mount[after..]
++                    .iter()
++                    .position(|m| {
++                        matches!(
++                            m,
++                            MountItem::Frame { id: of, .. }
++                                | MountItem::ScrollContent { id: of, .. }
++                                if *of == id
++                        )
++                    })
++                    .map(|at| after + at)
++            })
++            .flatten();
++        let item = MountItem::ScrollBy {
++            id,
++            dx: Points(step),
++            dy: Points::ZERO,
++        };
++        match before {
++            Some(at) => self.mount.insert(at, item),
++            None => self.mount.push(item),
++        }
++        self.scroll_issued(key, PendingScroll::By(step));
++        // The next change can come before the platform reports this one.
++        if let Some(scroll) = self.nodes[key as usize].scroll.as_mut() {
++            scroll.target = Some((scroll.issued, (at + step, 0.0)));
++        }
++    }
++
++    /// Moves the content size queued for scroll view `id` before its frame: a
++    /// frame grown over the old content clamps the offset.
++    fn grow_content_first(&mut self, key: Key, id: NodeId) {
++        let frame = self
++            .mount
++            .iter()
++            .rposition(|m| matches!(m, MountItem::Frame { id: of, .. } if *of == id));
++        let sized = self
++            .mount
++            .iter()
++            .rposition(|m| matches!(m, MountItem::ScrollContent { id: of, .. } if *of == id));
++        let (Some(frame), Some(sized)) = (frame, sized) else {
++            return;
++        };
++        if sized < frame || self.after_mounted_scroll(id) > frame {
++            return;
++        }
++        let grown = self.mount.remove(sized);
++        self.mount.insert(frame, grown);
++        let batch = self.batches;
++        if let Some(scroll) = self.nodes[key as usize].scroll.as_mut() {
++            scroll.content_item = Some((batch, frame));
+         }
+     }
+ 
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 0593864..9d3de83 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -10475,6 +10475,147 @@ fn right_to_left_horizontal_scrolls() {
+     )));
+ }
+ 
++#[test]
++fn right_to_left_horizontal_scrolls_keep_their_distance_from_the_right_end() {
++    let mut c = core();
++    let size = |id: NodeId, width: f32| {
++        style_op(
++            id,
++            &[
++                ("width", StyleValue::Number(width)),
++                ("height", StyleValue::Number(50.0)),
++            ],
++        )
++    };
++    apply(
++        &mut c,
++        vec![
++            Op::SetProp {
++                id: ROOT_ID,
++                prop: Prop::LayoutDirection(true),
++            },
++            Op::Create {
++                id: 2,
++                tag: Tag::Scroll,
++            },
++            Op::SetProp {
++                id: 2,
++                prop: Prop::Horizontal(true),
++            },
++            size(2, 150.0),
++            Op::Create {
++                id: 3,
++                tag: Tag::View,
++            },
++            size(3, 200.0),
++            Op::Insert {
++                parent: 2,
++                child: 3,
++                before: None,
++            },
++            Op::Insert {
++                parent: ROOT_ID,
++                child: 2,
++                before: None,
++            },
++        ],
++    );
++    c.commit().unwrap();
++    // Where or how far a change scrolls it, and whether that is before the
++    // platform hears of the new sizes.
++    #[derive(Debug, PartialEq)]
++    enum Moved {
++        To(f32),
++        Before(f32),
++        After(f32),
++    }
++    let resize = |c: &mut Core<FakeEngine>, viewport: f32, content: f32| {
++        apply(c, vec![size(2, viewport), size(3, content)]);
++        let items = c.commit().unwrap().items;
++        let sized = items.iter().position(|i| {
++            matches!(
++                i,
++                MountItem::Frame { id: 2, .. } | MountItem::ScrollContent { id: 2, .. }
++            )
++        });
++        let moved: Vec<_> = items
++            .iter()
++            .enumerate()
++            .filter_map(|(at, i)| match i {
++                MountItem::ScrollBy { id: 2, dx, .. } if Some(at) < sized => {
++                    Some(Moved::Before(dx.0))
++                }
++                MountItem::ScrollBy { id: 2, dx, .. } => Some(Moved::After(dx.0)),
++                MountItem::Command {
++                    id: 2,
++                    command: Command::ScrollTo { x, .. },
++                } => Some(Moved::To(x.0)),
++                _ => None,
++            })
++            .collect();
++        moved
++    };
++    // At its start it stays there.
++    assert_eq!(resize(&mut c, 100.0, 200.0), [Moved::To(100.0)]);
++    assert_eq!(resize(&mut c, 180.0, 200.0), [Moved::To(20.0)]);
++    assert_eq!(resize(&mut c, 120.0, 140.0), []);
++    assert_eq!(resize(&mut c, 120.0, 220.0), [Moved::To(100.0)]);
++    // Scrolled 40 from it, it keeps that distance, reported or not.
++    c.set_scroll_offset(2, point(px(60.0), px(0.0)), u32::MAX);
++    assert_eq!(resize(&mut c, 100.0, 220.0), [Moved::After(20.0)]);
++    assert_eq!(resize(&mut c, 150.0, 220.0), [Moved::Before(-50.0)]);
++    assert_eq!(resize(&mut c, 150.0, 200.0), [Moved::Before(-20.0)]);
++    // Nothing is left to scroll: it is at its start again.
++    assert_eq!(resize(&mut c, 300.0, 200.0), [Moved::Before(-10.0)]);
++    assert_eq!(resize(&mut c, 100.0, 200.0), [Moved::To(100.0)]);
++    // Both grow: the content first, or the grown frame clamps the offset.
++    apply(&mut c, vec![size(2, 150.0), size(3, 250.0)]);
++    let items = c.commit().unwrap().items;
++    let sizes: Vec<_> = items
++        .iter()
++        .filter_map(|i| match i {
++            MountItem::Frame { id: 2, .. } => Some("frame"),
++            MountItem::ScrollContent { id: 2, .. } => Some("content"),
++            MountItem::ScrollBy { id: 2, .. } | MountItem::Command { id: 2, .. } => Some("scroll"),
++            _ => None,
++        })
++        .collect();
++    assert_eq!(sizes, ["content", "frame"]);
++    // With less room than it was scrolled it stops at the left end, and
++    // counts its distance from there.
++    c.set_scroll_offset(2, point(px(60.0), px(0.0)), u32::MAX);
++    assert_eq!(resize(&mut c, 180.0, 200.0), [Moved::Before(-60.0)]);
++    assert_eq!(resize(&mut c, 100.0, 200.0), [Moved::After(80.0)]);
++    // The app's own scroll in the same commit wins.
++    c.set_scroll_offset(2, point(px(100.0), px(0.0)), u32::MAX);
++    apply(
++        &mut c,
++        vec![
++            size(2, 150.0),
++            Op::Command {
++                id: 2,
++                command: Command::ScrollTo {
++                    x: px(0.0),
++                    y: px(0.0),
++                    animated: false,
++                },
++            },
++        ],
++    );
++    let items = c.commit().unwrap().items;
++    let scrolls: Vec<_> = items
++        .iter()
++        .filter_map(|i| match i {
++            MountItem::Command {
++                id: 2,
++                command: Command::ScrollTo { x, .. },
++            } => Some(x.0),
++            _ => None,
++        })
++        .collect();
++    assert_eq!(scrolls, [50.0, 0.0]);
++}
++
+ fn class_op(id: NodeId, classes: &str) -> Op {
+     Op::SetProp {
+         id,
