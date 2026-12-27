@@ -2,6 +2,8 @@ import { colorScheme, computed, effect, ErrorBoundary, openUrl, signal, Text, un
 import type { JSX, Modifiers, Signal } from "nsh";
 import { TextView } from "nsh/base";
 import type { TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
+import { LinkIcons } from "openchamber-native";
+import type { PartLink } from "openchamber-native";
 
 import { splitFrontmatter } from "@/components/chat/markdown/frontmatter";
 import type { MarkdownDocumentAssets } from "@/components/chat/markdown/MarkdownMediaContext";
@@ -34,6 +36,7 @@ import { createMarkdownFileReferences } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
 import { fenceExtensions, renderFence } from "./markdown-fences";
 import { MarkdownFileReferencesContext } from "./markdown-link";
+import { MarkdownLinkIcon } from "./markdown-link-icon";
 import { createMarkdownMediaOwner } from "./markdown-media-owner";
 import { drawnTableCell, tableActions, tableCellExtensions } from "./markdown-table-cells";
 import type { MarkdownTableCell } from "./markdown-table-cells";
@@ -349,50 +352,52 @@ export function MarkdownContent(props: MarkdownContentProps) {
             };
             const tree = (
               <MarkdownFileReferencesContext.Provider value={files}>
-                <TextView
-                  ref={(ref: TextViewRef) => view.set(ref)}
-                  testID={props.testID ? `${props.testID}-document` : undefined}
-                  markdown={mediaDocumentBlocks() ? undefined : markdownText()}
-                  document={mediaDocumentBlocks() ?? undefined}
-                  options={markdownOptions()}
-                  extensions={[...extensions()]}
-                  renderCustom={(node: TextViewCustomNode) => renderCustom(node, media)}
-                  classes={{ ...textClasses(), ...purposeClasses(purpose()), ...findClasses() }}
-                  style={textStyles()?.root}
-                  styles={textStyles()}
-                  tableCellWrap={tableCellWrap()}
-                  tableFill={props.cardTables}
-                  tableHeadingScale={tableHeadingScale(variant(), touchType())}
-                  tableBlockCells={props.tableCell !== undefined}
-                  deferTableActionsWhileStreaming
-                  renderTableActions={purpose() ? undefined : tableActions(props.tableCell)}
-                  search={findMark()}
-                  onSearchMatchLayout={({ top, height }) => {
-                    const node = untracked(view)?.node;
-                    if (node) props.find?.report(node, top, height);
-                  }}
-                  selectable={!purpose()}
-                  links={files || props.onLinkPress || props.documentAssets ? "report" : "open"}
-                  onLinkPress={(event: TextViewLinkPressEvent) => pressLink(files, event)}
-                  pressableCodes={pressableCodes()}
-                  codeBlockLinks={codeBlockLinks()}
-                  codeBlockHeader
-                  codeBlockLineNumbers
-                  codeBlockWrap={codeWrap()}
-                  codeBlockActions={purpose() ? [] : [
-                    { id: "wrap", label: t(codeWrap() ? "markdownRenderer.code.actions.disableWrapTitle" : "markdownRenderer.code.actions.enableWrapTitle") },
-                    { id: "copy", label: t("markdownRenderer.code.actions.copyTitle"), confirmedLabel: t("markdownRenderer.code.actions.copiedTitle") },
-                  ]}
-                  renderCodeBlockAction={() => <Icon name="text-wrap" class="size-3.5" />}
-                  onCodeBlockAction={(event) => {
-                    if (event.id === "wrap") useUIStore.getState().setCodeBlockLineWrap(!codeWrap());
-                  }}
-                  onCodePress={(event: TextViewCodePressEvent) => pressCode(files, event)}
-                  renderImage={(image: TextViewImage, context: TextViewImageContext) => (
-                    <MarkdownMedia media={media} image={image} linked={Boolean(context.link)} nearKey={context.key} />
-                  )}
-                  onImageNear={(event: TextViewImageNearEvent) => media.reach(event.key)}
-                />
+                <LinkIcons renderLinkIcon={purpose() ? undefined : (link: PartLink) => <MarkdownLinkIcon link={link} files={files} settled={fileNavigation} />}>
+                  <TextView
+                    ref={(ref: TextViewRef) => view.set(ref)}
+                    testID={props.testID ? `${props.testID}-document` : undefined}
+                    markdown={mediaDocumentBlocks() ? undefined : markdownText()}
+                    document={mediaDocumentBlocks() ?? undefined}
+                    options={markdownOptions()}
+                    extensions={[...extensions()]}
+                    renderCustom={(node: TextViewCustomNode) => renderCustom(node, media)}
+                    classes={{ ...textClasses(), ...purposeClasses(purpose()), ...findClasses() }}
+                    style={textStyles()?.root}
+                    styles={textStyles()}
+                    tableCellWrap={tableCellWrap()}
+                    tableFill={props.cardTables}
+                    tableHeadingScale={tableHeadingScale(variant(), touchType())}
+                    tableBlockCells={props.tableCell !== undefined}
+                    deferTableActionsWhileStreaming
+                    renderTableActions={purpose() ? undefined : tableActions(props.tableCell)}
+                    search={findMark()}
+                    onSearchMatchLayout={({ top, height }) => {
+                      const node = untracked(view)?.node;
+                      if (node) props.find?.report(node, top, height);
+                    }}
+                    selectable={!purpose()}
+                    links={files || props.onLinkPress || props.documentAssets ? "report" : "open"}
+                    onLinkPress={(event: TextViewLinkPressEvent) => pressLink(files, event)}
+                    pressableCodes={pressableCodes()}
+                    codeBlockLinks={codeBlockLinks()}
+                    codeBlockHeader
+                    codeBlockLineNumbers
+                    codeBlockWrap={codeWrap()}
+                    codeBlockActions={purpose() ? [] : [
+                      { id: "wrap", label: t(codeWrap() ? "markdownRenderer.code.actions.disableWrapTitle" : "markdownRenderer.code.actions.enableWrapTitle") },
+                      { id: "copy", label: t("markdownRenderer.code.actions.copyTitle"), confirmedLabel: t("markdownRenderer.code.actions.copiedTitle") },
+                    ]}
+                    renderCodeBlockAction={() => <Icon name="text-wrap" class="size-3.5" />}
+                    onCodeBlockAction={(event) => {
+                      if (event.id === "wrap") useUIStore.getState().setCodeBlockLineWrap(!codeWrap());
+                    }}
+                    onCodePress={(event: TextViewCodePressEvent) => pressCode(files, event)}
+                    renderImage={(image: TextViewImage, context: TextViewImageContext) => (
+                      <MarkdownMedia media={media} image={image} linked={Boolean(context.link)} nearKey={context.key} />
+                    )}
+                    onImageNear={(event: TextViewImageNearEvent) => media.reach(event.key)}
+                  />
+                </LinkIcons>
               </MarkdownFileReferencesContext.Provider>
             );
             // Made after the view, so a new text reaches its `markdown` before this asks for its code.

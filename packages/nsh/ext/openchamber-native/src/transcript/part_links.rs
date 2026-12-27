@@ -3,7 +3,7 @@
 //! confirmed as a file's is underlined and opens the file, and an extension's
 //! install link is a button.
 
-use nsh_base::{TextViewLink, TextViewLinkLook};
+use nsh_base::{TextViewLink, TextViewLinkLook, TextViewLinkLooks};
 use nsh_base::text_view::Inline;
 use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
@@ -39,18 +39,42 @@ pub(super) fn look(
 ) -> TextViewLinkLook {
     let TextViewLink { url, text, .. } = link.clone();
     let link = PartLink { url: url.clone(), text: text.clone() };
-    let draw = |name: &str, render: Renderer<PartLink>| render.render(keys.take(&format!("{name}:{url}")), link.clone()).into_element();
     if is_install_link(&url)
         && let Some(render) = install.get()
     {
-        return TextViewLinkLook { instead: Some(draw("install", render)), ..Default::default() };
+        return TextViewLinkLook { instead: Some(render.render(keys.take(&format!("install:{url}")), link).into_element()), ..Default::default() };
     }
     if files.with(|files| files.contains(&link)) {
         let press = move |modifiers| press(PartLinkPress { url: url.clone(), text: text.clone(), modifiers });
         return TextViewLinkLook { press: Some(std::rc::Rc::new(press)), ..Default::default() };
     }
-    let before = if is_web_link(&url) { icon.get().map(|render| draw("icon", render)) } else { None };
-    TextViewLinkLook { before, ..Default::default() }
+    TextViewLinkLook { before: icon_before(&link, keys, icon), ..Default::default() }
+}
+
+/// The props of [`LinkIcons`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct LinkIconsProps {
+    /// The content whose text views show the icons.
+    pub children: Prop<Children>,
+    /// Draws the icon of its site before a web link.
+    pub render_link_icon: Prop<Option<Renderer<PartLink>>>,
+}
+
+/// Shows the site's icon before each web link of the `TextView`s inside it,
+/// as a [`PartText`](super::PartText) does for a chat's text.
+#[component]
+pub fn LinkIcons(props: LinkIconsProps) -> impl IntoElement {
+    let keys = ImageKeys::default();
+    provide_context(TextViewLinkLooks::new(move |link: &TextViewLink| TextViewLinkLook {
+        before: icon_before(&PartLink { url: link.url.clone(), text: link.text.clone() }, &keys, props.render_link_icon),
+        ..Default::default()
+    }));
+    view().child(props.children)
+}
+
+fn icon_before(link: &PartLink, keys: &ImageKeys, icon: Prop<Option<Renderer<PartLink>>>) -> Option<AnyElement> {
+    let render = icon.get().filter(|_| is_web_link(&link.url))?;
+    Some(render.render(keys.take(&format!("icon:{}", link.url)), link.clone()).into_element())
 }
 
 /// Adds the links of `content` to `out`, each once.

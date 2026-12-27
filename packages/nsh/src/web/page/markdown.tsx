@@ -2,7 +2,7 @@ import { openUrl } from "nsh";
 import type { JSX, Modifiers } from "nsh";
 import type { TextViewClasses, TextViewProps } from "nsh/base";
 import { MarkdownPages } from "openchamber-native";
-import type { PageMarkdown, PartTextProps } from "openchamber-native";
+import type { LinkIconsProps, PageMarkdown, PartTextProps } from "openchamber-native";
 
 import { t } from "../../lib/i18n";
 import { CodeActions, ExpandTable, type CodeAction } from "../../ui/markdown-code-actions";
@@ -465,4 +465,9 @@ export const createMarkdownPiece: PagePiece = (layer) => {
   };
   defineTypedComponent<TextViewProps>("TextView", (props, given) => drawTextView(ready(), layer, seam, props, given));
   defineTypedComponent<PartTextProps>("PartText", (props, given) => drawPartText(ready(), layer, seam, props, given));
+  defineTypedComponent<LinkIconsProps>("LinkIcons", (props) => {
+    const root = layer.element("view");
+    layer.insert(root, () => props.children);
+    return root;
+  });
 };

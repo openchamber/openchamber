@@ -76,7 +76,7 @@ pub use system_idle::SystemIdle;
 pub use sync::{Data, Machines, MessageText, Workspace};
 pub use sync::switch::{ServerConnection, ServerSwitch, SwitchOutcome};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
-pub use transcript::{PartImage, PartText, PatchDiff, ToolDiff, ToolOutput, Transcript};
+pub use transcript::{LinkIcons, PartImage, PartText, PatchDiff, ToolDiff, ToolOutput, Transcript};
 
 /// What the crate exports to TSX, imported from `openchamber-native`.
 #[native_module("openchamber-native")]
@@ -125,6 +125,7 @@ fn native(registry: &mut Registry) {
         .register::<MessageText>()
         .register::<PartImage>()
         .register::<PartText>()
+        .register::<LinkIcons>()
         .register::<PatchDiff>()
         .register::<ToolDiff>()
         .register::<ToolOutput>();

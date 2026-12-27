@@ -2,11 +2,15 @@ import { computed, effect, inputModality, platform, signal, Text, View, windowSi
 
 import type { ProjectActionsRunner } from "@/components/layout/useProjectActionsRunner";
 import type { ProjectActionsContext } from "@/hooks/useProjectActionsContext";
+import { isDesktopLocalOriginActive, isDesktopShell, openDesktopPath, openDesktopProjectInApp } from "@/lib/desktop";
+import { isDesktopSshRuntimeActive } from "@/lib/desktopSsh";
+import { traitsOf } from "@/lib/locations/traits";
 import { AUTO_DISCOVER_ACTION_ID, resolveProjectActionIconName } from "@/lib/projectActions";
+import { useOpenInAppsStore } from "@/stores/useOpenInAppsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
-import { snapshot } from "../state/bind";
+import { select, snapshot } from "../state/bind";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
@@ -186,6 +190,29 @@ export type HeaderProjectControlsProps = HeaderProjectActionProps & {
   projectActionsContext?: ProjectActionsContext | null;
 };
 
+function HeaderOpenInApp(props: { directory: string; buttonClassName: string; testID?: string }) {
+  const apps = select(useOpenInAppsStore, (state) => state);
+  const local = () => isDesktopShell() && isDesktopLocalOriginActive() && !isDesktopSshRuntimeActive();
+  return (
+    <OpenInAppButton
+      testID={props.testID}
+      directory={props.directory}
+      buttonClassName={props.buttonClassName}
+      isDesktopLocal={local()}
+      foreignDisk={traitsOf(props.directory).foreignDisk}
+      availableApps={apps().availableApps}
+      selectedAppId={apps().selectedAppId}
+      isCacheStale={apps().isCacheStale}
+      isScanning={apps().isScanning}
+      initialize={apps().initialize}
+      loadInstalledApps={apps().loadInstalledApps}
+      selectApp={apps().selectApp}
+      openDesktopProjectInApp={openDesktopProjectInApp}
+      openDesktopPath={openDesktopPath}
+    />
+  );
+}
+
 export function HeaderProjectControls(props: HeaderProjectControlsProps) {
   const directory = computed(() => props.projectActionsContext?.directory ?? null);
   return () => {
@@ -193,7 +220,7 @@ export function HeaderProjectControls(props: HeaderProjectControlsProps) {
     if (path === null) return null;
     return (
       <>
-        <OpenInAppButton directory={path} buttonClassName={props.buttonClassName} />
+        <HeaderOpenInApp testID={props.testID ? `${props.testID}-open-in` : undefined} directory={path} buttonClassName={props.buttonClassName} />
         <HeaderProjectAction
           testID={props.testID}
           buttonClassName={props.buttonClassName}

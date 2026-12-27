@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use nsh_core::prelude::*;
 
 pub use link_chips::PartLinkChip;
-pub use part_links::{PartLink, PartLinkPress};
+pub use part_links::{LinkIcons, PartLink, PartLinkPress};
 pub use prompt_text::PendingText;
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
 pub use tool_diff::{PatchDiff, ToolDiff};
