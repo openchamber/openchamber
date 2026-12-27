@@ -63,6 +63,12 @@ export interface PageNode {
 
 export type PageFrame = { width: number; height: number };
 
+export type PageAnimationRun = {
+  readonly finished: Promise<void>;
+  readonly playState: string;
+  readonly effect: { getComputedTiming(): { endTime?: number }; getKeyframes(): readonly Record<string, string | number | null | undefined>[] } | null;
+};
+
 export type PageAnimation = { onfinish: (() => void) | null; cancel(): void };
 
 export type EngineNode = ViewRef;
@@ -176,6 +182,7 @@ export interface PageElement extends PageNode {
   removeEventListener(type: string, listener: (event: PageEvent) => void, options?: { capture?: boolean }): void;
   getBoundingClientRect(): PageRect;
   setPointerCapture(pointerId: number): void;
+  getAnimations(): readonly PageAnimationRun[];
   animate(frames: readonly Record<string, string>[], options: { duration: number; delay: number; easing: string; fill: string }): PageAnimation;
   focus(options?: { preventScroll?: boolean; focusVisible?: boolean }): void;
   blur(): void;

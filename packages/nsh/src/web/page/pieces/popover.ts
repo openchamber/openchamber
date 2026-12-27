@@ -7,7 +7,6 @@ import type { PagePiece } from "../piece";
 declare module "../dom" {
   interface PageElement {
     readonly nextElementSibling: PageElement | null;
-    getAnimations(): readonly { readonly finished: Promise<void> }[];
   }
   interface PageDocument {
     readonly documentElement: PageElement;

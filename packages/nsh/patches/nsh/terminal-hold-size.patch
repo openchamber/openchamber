@@ -1,0 +1,172 @@
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index f736bc2..0b2bda5 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -124,6 +124,13 @@ pub struct TerminalProps {
+     /// closed meanwhile (`onMouseReportingChange`). Desktops and the web.
+     #[prop(default)]
+     pub report_mouse: Prop<bool>,
++    /// The box is on its way to another size (default false): the rows are
++    /// clipped to it meanwhile, and the emulator and the program get the
++    /// size it has once this is false again, at once. For an app that
++    /// animates a box around the terminal and knows when that ends: by the
++    /// time a size held alone, a slow frame looks like the end.
++    #[prop(default)]
++    pub hold_size: Prop<bool>,
+ }
+ 
+ /// The colors of a [`Terminal`] (its `palette`).
+@@ -438,6 +445,8 @@ struct Term {
+     /// The program gets the mouse when it asks; that it did, as last
+     /// reported.
+     report_mouse: bool,
++    /// The prop `holdSize`.
++    hold_size: Prop<bool>,
+     tracking: Rc<Cell<bool>>,
+     /// The button the program knows is down, and from the root view to the
+     /// terminal.
+@@ -635,15 +644,20 @@ impl Term {
+     /// and redraws every row nor has the program redraw its screen at each
+     /// column it crosses: the rows are clipped to the box meanwhile, as
+     /// terminals do.
++    /// While `holdSize` is set every size waits for its end, the first too.
+     fn resize(&self, size: TerminalSize) {
+-        if self.size.get().is_none() {
+-            return self.apply_size(size);
+-        }
+         if self.size.get() == Some(size) {
+             self.pending.set(None);
+             return;
+         }
+         let at = now() + RESIZE_SETTLE;
++        if self.hold_size.get_untracked() {
++            self.pending.set(Some((size, at)));
++            return;
++        }
++        if self.size.get().is_none() {
++            return self.apply_size(size);
++        }
+         if self.pending.replace(Some((size, at))).is_none() {
+             self.resize_after(RESIZE_SETTLE);
+         }
+@@ -657,6 +671,9 @@ impl Term {
+             let Some((size, at)) = term.pending.get() else {
+                 return;
+             };
++            if term.hold_size.get_untracked() {
++                return;
++            }
+             let left = at.saturating_duration_since(now());
+             if left.is_zero() {
+                 term.pending.set(None);
+@@ -922,6 +939,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         hovering: Rc::default(),
+         pressed_link: Rc::default(),
+         report_mouse: props.report_mouse.get_untracked(),
++        hold_size: props.hold_size,
+         tracking: Rc::default(),
+         held: Rc::default(),
+         mouse_cell: Rc::default(),
+@@ -968,6 +986,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+             }
+         });
+     }
++    {
++        let term = term.clone();
++        effect(move || {
++            if !term.hold_size.get()
++                && let Some((size, _)) = term.pending.take()
++            {
++                term.apply_size(size);
++            }
++        });
++    }
+     term.blink(props.live_cursor);
+     if term.cells {
+         term.bind_copy();
+diff --git a/crates/nsh-base/tests/base/term.rs b/crates/nsh-base/tests/base/term.rs
+index 51e0e61..20a61fb 100644
+--- a/crates/nsh-base/tests/base/term.rs
++++ b/crates/nsh-base/tests/base/term.rs
+@@ -101,6 +101,81 @@ fn a_drag_resizes_the_terminal_once_it_settles_not_at_every_column() {
+     app.wait_for("text:Sizes 80x24, 90x24").unwrap();
+ }
+ 
++/// A terminal whose box glides from 80 to 90 columns once pressed, holding
++/// its size meanwhile, and the sizes it reported.
++#[component]
++fn Gliding(_props: HarnessProps) -> impl IntoElement {
++    let sizes = signal(Vec::<String>::new());
++    let cols = signal(80u16);
++    let held = signal(false);
++    let cell = measure_text("13px monospace", "0000000000") / 10.0;
++    view()
++        .child(
++            view()
++                .w(move || Length::from(cell * (cols.get() as f32 + 0.5)))
++                .h(px(18.0 * 24.5))
++                .child(
++                    terminal()
++                        .font_family("monospace")
++                        .hold_size(held)
++                        .flex_1()
++                        .on_resize(move |e: &TerminalEvent| {
++                            if let TerminalEvent::Resize(cols, rows) = e {
++                                sizes.update(|s| s.push(format!("{cols}x{rows}")));
++                            }
++                        }),
++                ),
++        )
++        .child(
++            view()
++                .test_id("glide")
++                .w(px(40.0))
++                .h(px(20.0))
++                .on_press(move || {
++                    held.set(true);
++                    cols.update(|c| *c += 2);
++                }),
++        )
++        .child(
++            view()
++                .test_id("arrive")
++                .w(px(40.0))
++                .h(px(20.0))
++                .on_press(move || cols.set(90)),
++        )
++        .child(
++            view()
++                .test_id("release")
++                .w(px(40.0))
++                .h(px(20.0))
++                .on_press(move || held.set(false)),
++        )
++        .child(text(move || format!("Sizes {}", sizes.get().join(", "))))
++}
++
++#[test]
++fn a_held_size_waits_however_long_and_applies_once_at_the_release() {
++    let config = EngineConfig {
++        viewport: Size::new(px(1200.0), px(800.0)),
++        clock: nsh_engine::Clock::manual(std::time::SystemTime::now()),
++        ..EngineConfig::new(nsh_testing::windowed_root_with::<Gliding>(|| {
++            HarnessProps { cols: 80 }
++        }))
++    };
++    let mut app = Headless::start(config).expect("the engine starts");
++    app.wait_for("text:Sizes 80x24").unwrap();
++    app.press("id:glide").unwrap();
++    // A size in between stands still far longer than one has to hold.
++    app.run_for(std::time::Duration::from_secs(2)).unwrap();
++    app.wait_for("text:Sizes 80x24").unwrap();
++    app.press("id:arrive").unwrap();
++    app.run_for(std::time::Duration::from_secs(2)).unwrap();
++    app.wait_for("text:Sizes 80x24").unwrap();
++    app.pause_clock().unwrap();
++    app.press("id:release").unwrap();
++    app.wait_for("text:Sizes 80x24, 90x24").unwrap();
++}
++
+ /// A terminal whose ref takes raw byte slices split mid-character and
+ /// mid-escape-sequence, displaying the emulator text and last title.
+ #[component]

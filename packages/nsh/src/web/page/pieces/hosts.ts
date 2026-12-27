@@ -1,6 +1,8 @@
+import type { Accessor } from "nsh";
+
 import { defineCss } from "../base-css";
 import { definePageComponent, type EngineComponent } from "../components";
-import type { EngineNode, PageElement, Value, Values } from "../dom";
+import type { EngineNode, PageAnimationRun, PageElement, Value, Values } from "../dom";
 import { definePageElement } from "../elements";
 import { partLeft } from "../focus";
 import { isNothing, isRef, isWords } from "../guards";
@@ -9,6 +11,7 @@ import { setClass } from "../props";
 import { PageHost, pageRoots } from "../page-host";
 import type { PagePiece } from "../piece";
 import { type GuestInput, type PageProps, pageSeam } from "../seam";
+import { sizeMoves } from "../size-moves";
 import { collectStyle, setStyle } from "../style";
 import { refersTo } from "../view-ref";
 import { partAround } from "../walk";
@@ -25,6 +28,8 @@ defineCss(`
 const LEAVES = ["canvas", "webview", "video"];
 const PLACED = ["Terminal", "Editor", "DiffView", "DataTable", "Plot", "EngineArea"];
 
+const HOLDS_SIZE = "Terminal";
+
 const PADDING_CLASS = /(?:^|:)!?p[xytrblse]?-/;
 const PADDING_STYLE = /^padding/;
 const DIRECTION_STYLE = new Set(["direction", "writingDirection"]);
@@ -40,7 +45,10 @@ type Host = {
   inside?: EngineNode;
   frame: Written;
   observed: PageElement[];
+  glide?: Glide;
 };
+
+type Glide = { held: Accessor<boolean> & { set(value: boolean): void }; runs: Set<PageAnimationRun> };
 
 type Written = { written?: string };
 
@@ -138,9 +146,36 @@ export const hosts: PagePiece = ({ seam, make: element }) => {
     before.forEach(unwatch);
   };
 
+  const release = (host: Host) => {
+    const { glide, element } = host;
+    if (!glide?.held() || glide.runs.size || held.get(element) !== host || !element.isConnected) return;
+    const box = { width: element.clientWidth, height: element.clientHeight };
+    if (box.width <= 0 || box.height <= 0) return;
+    host.box = box;
+    put(host);
+    if (glide.runs.size) return;
+    seam.settle();
+    changed = false;
+    glide.held.set(false);
+    seam.settle();
+  };
+  const followGlide = (host: Host, glide: Glide) => {
+    for (const run of sizeMoves(host.element)) {
+      if (glide.runs.has(run)) continue;
+      glide.runs.add(run);
+      const ended = () => {
+        glide.runs.delete(run);
+        release(host);
+      };
+      run.finished.then(ended, ended);
+    }
+    if (glide.runs.size) glide.held.set(true);
+  };
+
   const put = (host: Host) => {
     const { element, view, leaf } = host;
     if (!element.isConnected) return;
+    if (host.glide) followGlide(host, host.glide);
     const { width, height } = host.box;
     if (width <= 0 || height <= 0) {
       if (host.inside) write(view, host.frame, { ...FILL, display: "none" });
@@ -185,6 +220,7 @@ export const hosts: PagePiece = ({ seam, make: element }) => {
     for (const host of due) if (!host.leaf && host.element.isConnected) watchAround(host);
     putAll(due);
     if (placed.size) follow();
+    due.forEach(release);
   });
 
   const refresh = ({ target }: { target: PageElement }) => {
@@ -195,13 +231,13 @@ export const hosts: PagePiece = ({ seam, make: element }) => {
   };
   for (const type of ["pointerdown", "focusin"]) seam.root.addEventListener(type, refresh, { capture: true, passive: true });
 
-  const hold = (element: PageElement, guest: EngineNode, leaf: boolean) => {
+  const hold = (element: PageElement, guest: EngineNode, leaf: boolean, glide?: Glide) => {
     const parent = PageHost();
     const root = parent && pageRoots.get(parent);
     if (!parent || !root) return lacks("an engine part without a host");
     refersTo(guest, element);
     const view = engine.element("view");
-    const host: Host = { element, view, parent, root, leaf, box: { width: 0, height: 0 }, frame: {}, observed: [] };
+    const host: Host = { element, view, parent, root, leaf, box: { width: 0, height: 0 }, frame: {}, observed: [], glide };
     seam.place(view, element);
     engine.append(view, guest);
     held.set(element, host);
@@ -219,25 +255,26 @@ export const hosts: PagePiece = ({ seam, make: element }) => {
 
   const make = (tag: string) => element(tag, "div", "pg-h");
 
-  const component = (leaf: boolean) => (props: PageProps, build: EngineComponent): PageElement => {
+  const component = (leaf: boolean, holdsSize = false) => (props: PageProps, build: EngineComponent): PageElement => {
     const element = make("host");
     reactive.renderEffect(() => setClass(element, outerClass(props.class)));
     reactive.renderEffect(() => setStyle(element, outerStyle(props.style)));
+    const glide: Glide | undefined = holdsSize ? { held: reactive.signal(false), runs: new Set() } : undefined;
     const inside = new Proxy<PageProps>({}, {
-      get: (_, name) => name === "class" ? paddingClass(props.class) : name === "style" ? innerStyle(props.style) : props[String(name)],
-      has: (_, name) => name === "class" || name === "style" || name in props,
-      ownKeys: () => [...new Set([...Reflect.ownKeys(props), "class", "style"])],
+      get: (_, name) => name === "class" ? paddingClass(props.class) : name === "style" ? innerStyle(props.style) : glide && name === "holdSize" ? glide.held() : props[String(name)],
+      has: (_, name) => name === "class" || name === "style" || (glide !== undefined && name === "holdSize") || name in props,
+      ownKeys: () => [...new Set([...Reflect.ownKeys(props), "class", "style", ...(glide ? ["holdSize"] : [])])],
       getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
     });
     const guest = seam.within(false, () => build(inside));
     if (engine.isNode(guest) && isRef(guest)) {
       element.$page!.guest = guest;
-      hold(element, guest, leaf);
+      hold(element, guest, leaf, glide);
     } else if (!isNothing(guest)) lacks("an engine part that is no view");
     return element;
   };
 
-  for (const name of PLACED) definePageComponent(name, component(false));
+  for (const name of PLACED) definePageComponent(name, component(false, name === HOLDS_SIZE));
   definePageComponent("Canvas", component(true));
 
   const part = (tag: string): PageElement => {
