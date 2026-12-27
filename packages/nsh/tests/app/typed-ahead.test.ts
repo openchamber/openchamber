@@ -2,8 +2,12 @@ import "../../src/host/install";
 
 import { describe, expect, test } from "nsh/test";
 
-import { createPlaces, saveInChat, textOf } from "../../src/app/composer/typed-ahead";
+import { createPlaces, saveInChat, saveInDraft, textOf } from "../../src/app/composer/typed-ahead";
+import { setComposerKeyRedirect } from "../../src/app/composer/composer-key-redirect";
+import { readChatDraft, writeChatDraft } from "@/lib/chatDraftPersistence";
+import { useSessionDraftsStore } from "@/stores/useSessionDraftsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
+import { getRuntimeKey, switchRuntimeEndpoint } from "../../src/state/runtime-switch";
 import { strokeOf, type Stroke } from "../../src/web/page/start/strokes";
 
 const key = (name: string): Stroke => ({ key: name, code: "", shift: false });
@@ -49,6 +53,115 @@ describe("where typed text belongs", () => {
     store().openNewSessionDraft();
     expect(places.isGone(own)).toBe(true);
     places.stop();
+  });
+
+  test("text for a project's new chat is saved there once another chat is shown", () => {
+    const rows: string[] = [];
+    useSessionDraftsStore.setState({ drafts: [], save: async (id, { directory, projectId, text }) => { rows.push(`${id} ${directory} ${projectId} ${text}`); } });
+    const places = createPlaces();
+    store().openNewSessionDraft({ target: "project", directoryOverride: "/repo" });
+    useSessionUIStore.setState((state) => ({ newSessionDraft: { ...state.newSessionDraft, selectedProjectId: "p1" } }));
+    const first = places.now();
+    const { workDraftId } = store().newSessionDraft;
+    if (first.kind !== "draft") throw new Error("no draft");
+    expect(saveInDraft(first.saves, "hello")).toBe(false);
+
+    store().openNewSessionDraft({ target: "project", directoryOverride: "/repo" });
+    const second = places.now();
+    if (second.kind !== "draft") throw new Error("no draft");
+    expect(places.isGone(first)).toBe(true);
+    expect(saveInDraft(first.saves, "hello")).toBe(true);
+    expect([readChatDraft(first.saves?.identity ?? null).text, readChatDraft(second.saves?.identity ?? null).text]).toEqual(["hello", ""]);
+    expect(rows).toEqual([`${workDraftId} /repo p1 hello`]);
+    places.stop();
+  });
+
+  const ownDraft = (projectId: string) => {
+    store().openNewSessionDraft({ target: "project", directoryOverride: "/repo" });
+    useSessionUIStore.setState((state) => ({ newSessionDraft: { ...state.newSessionDraft, selectedProjectId: projectId } }));
+  };
+  const rowOf = (id: string, text: string) => ({ id, directory: "/repo", projectId: "p1", text, mentions: [], attachments: [], createdAt: 1, updatedAt: 1 });
+
+  test("text goes behind the draft's row as another device left it, not behind older text kept here", () => {
+    const rows: string[] = [];
+    useSessionDraftsStore.setState({ drafts: [], save: async (_id, { text }) => { rows.push(text); } });
+    const places = createPlaces();
+    ownDraft("p1");
+    const place = places.now();
+    const id = store().newSessionDraft.workDraftId;
+    if (place.kind !== "draft" || !place.saves || !id) throw new Error("no draft");
+    writeChatDraft(place.saves.identity, "old", []);
+    const show = (text: string) => useSessionDraftsStore.setState({ runtimeKey: getRuntimeKey(), drafts: [rowOf(id, text)] });
+    show("newer ");
+    ownDraft("p1");
+    saveInDraft(place.saves, "a");
+    saveInDraft(place.saves, "b");
+    show("newer ab, edited ");
+    saveInDraft(place.saves, "c");
+    expect(rows).toEqual(["newer a", "newer ab", "newer ab, edited c"]);
+    expect(readChatDraft(place.saves.identity).text).toBe("newer ab, edited c");
+    places.stop();
+  });
+
+  const home = { apiBaseUrl: "http://a.test", runtimeKey: "a" };
+  const away = { apiBaseUrl: "http://b.test", runtimeKey: "b" };
+  const typedAtHome = (row?: string) => {
+    const rows: string[] = [];
+    switchRuntimeEndpoint(home);
+    useSessionDraftsStore.setState({ runtimeKey: "a", drafts: [], load: async () => undefined, save: async (_id, { text }) => { rows.push(`${getRuntimeKey()} ${text}`); } });
+    const places = createPlaces();
+    ownDraft("p1");
+    const id = store().newSessionDraft.workDraftId;
+    if (!id) throw new Error("no draft");
+    const show = (text: string) => useSessionDraftsStore.setState({ runtimeKey: getRuntimeKey(), drafts: [rowOf(id, text)] });
+    if (row !== undefined) show(row);
+    const place = places.now();
+    if (place.kind !== "draft" || !place.saves) throw new Error("no draft");
+    store().prepareForRuntimeSwitch();
+    switchRuntimeEndpoint(away);
+    ownDraft("p2");
+    useSessionDraftsStore.setState({ runtimeKey: "b", drafts: [] });
+    const saved = [saveInDraft(place.saves, "hel"), saveInDraft(place.saves, "lo")];
+    places.stop();
+    return { rows, saved, show, text: () => readChatDraft(place.saves?.identity ?? null).text };
+  };
+
+  test("a new draft of another server gets its row once, when that server is back", async () => {
+    const { rows, saved, text } = typedAtHome();
+    expect([saved, text(), rows]).toEqual([[true, true], "hello", []]);
+    const loaded = Promise.resolve();
+    useSessionDraftsStore.setState({ load: () => loaded });
+    switchRuntimeEndpoint(home);
+    await loaded;
+    expect(rows).toEqual(["a hello"]);
+  });
+
+  for (const [row, whole] of [[undefined, "hello"], ["there ", "there, edited hello"]] as const) test(`a draft open again on its server gets its row without another edit (row before: ${row})`, async () => {
+    const { rows, show, text } = typedAtHome(row);
+    const replaced: string[] = [];
+    setComposerKeyRedirect({ takes: () => false, shows: () => "draft", add: () => undefined, replaces: (from, to) => { replaced.push(`${from} > ${to}`); } });
+    const loaded = Promise.resolve();
+    useSessionDraftsStore.setState({ load: () => loaded });
+    switchRuntimeEndpoint(home);
+    store().restoreForRuntimeSwitch();
+    await loaded;
+    if (row !== undefined) show("there, edited ");
+    expect([rows, text()]).toEqual([[`a ${whole}`], whole]);
+    expect(replaced).toEqual(row === undefined ? [] : [`hello > ${whole}`]);
+    setComposerKeyRedirect(null);
+  });
+
+  test("a draft that had a row on another server waits until that row is known again", async () => {
+    const { rows, show } = typedAtHome("there ");
+    const failed = Promise.resolve();
+    useSessionDraftsStore.setState({ load: () => failed });
+    switchRuntimeEndpoint(home);
+    useSessionDraftsStore.setState({ runtimeKey: "a", drafts: [] });
+    await failed;
+    expect(rows).toEqual([]);
+    show("there, edited ");
+    show("there, edited ");
+    expect(rows).toEqual(["a there, edited hello"]);
   });
 
   test("text for a chat without a known folder is not taken for saved", () => {

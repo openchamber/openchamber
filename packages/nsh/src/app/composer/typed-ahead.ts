@@ -1,16 +1,18 @@
 import { cleanup } from "nsh";
 
-import { createChatDraftIdentity, readChatDraft, writeChatDraft } from "@/lib/chatDraftPersistence";
+import { resolveChatDraftIdentity } from "@/components/chat/composer/input/composerDraftIdentity";
+import { createChatDraftIdentity, getChatDraftIdentityKey, readChatDraft, workDraftIdOfComposerKey, writeChatDraft, type ChatDraftIdentity } from "@/lib/chatDraftPersistence";
 import { isMacOS } from "@/lib/utils";
 import { eventMatchesShortcut } from "@/lib/shortcuts/bindings";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
+import { hasUnsyncedSessionDraft, useSessionDraftsStore } from "@/stores/useSessionDraftsStore";
 import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
 import { readLastActiveSession } from "@/sync/last-session-cache";
 import { getAdmissionNavigationRevision, useSessionUIStore } from "@/sync/session-ui-store";
 
 import { typedKey } from "../../lib/typing-keys";
-import { getRuntimeKey } from "../../state/runtime-switch";
+import { getRuntimeKey, isTransientRuntimeKey, subscribeRuntimeEndpointChanged } from "../../state/runtime-switch";
 import { dialogOpen } from "../../ui/dialog/open-dialogs";
 import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
 import type { PageEvent } from "../../web/page/dom";
@@ -26,12 +28,13 @@ const DIALOG_MS = 15_000;
 const HOMELESS_MS = 10_000;
 const GIVE_UP_MS = 60_000;
 
+type DraftPlace = { readonly identity: ChatDraftIdentity; readonly projectId: string | null; readonly targetFolderId?: string; readonly lead: boolean; readonly hasRow: boolean };
 export type Place =
   | { readonly kind: "dialog" }
-  | { readonly kind: "draft"; readonly draft: number }
+  | { readonly kind: "draft"; readonly draft: number; readonly saves: DraftPlace | null }
   | { readonly kind: "chat"; readonly chat: string | null };
 type Typed = { readonly place: Place; readonly stroke: Stroke };
-type Homeless = { readonly chat: string | null; readonly text: string; readonly since: number };
+type Homeless = { readonly chat: string | null; readonly draft?: DraftPlace | null; readonly text: string; readonly since: number };
 
 const isSame = (a: Place, b: Place): boolean => {
   if (a.kind === "draft" && b.kind === "draft") return a.draft === b.draft;
@@ -60,6 +63,15 @@ function isAppShortcut(event: PageEvent): boolean {
 
 const sessions = () => useSessionUIStore.getState();
 
+const draftPlace = (): DraftPlace | null => {
+  const identity = resolveChatDraftIdentity(null);
+  const { selectedProjectId, targetFolderId, lead } = sessions().newSessionDraft;
+  const { drafts, runtimeKey } = useSessionDraftsStore.getState();
+  const id = identity && workDraftIdOfComposerKey(identity.sessionId);
+  const hasRow = runtimeKey === identity?.runtimeKey && drafts.some((row) => row.id === id);
+  return identity && { identity, projectId: selectedProjectId ?? null, targetFolderId, lead: lead === true, hasRow };
+};
+
 export function createPlaces() {
   let asked = getAdmissionNavigationRevision();
   let known = sessions().newSessionDraft.draftId;
@@ -81,7 +93,11 @@ export function createPlaces() {
     stop,
     now(): Place {
       const draft = ownDraft();
-      return draft === null ? { kind: "chat", chat: sessions().currentSessionId ?? routedSession() } : { kind: "draft", draft };
+      return draft === null ? { kind: "chat", chat: sessions().currentSessionId ?? routedSession() } : { kind: "draft", draft, saves: draftPlace() };
+    },
+    hasOwn(): boolean {
+      follow();
+      return own !== null;
     },
     isGone(place: Place): boolean {
       if (place.kind === "dialog") return false;
@@ -101,7 +117,75 @@ function isShown(place: Place): boolean {
 }
 
 export function saveInChat(chat: string, text: string): boolean {
-  const identity = createChatDraftIdentity(getRuntimeKey(), sessions().getDirectoryForSession(chat), chat);
+  return saveAt(createChatDraftIdentity(getRuntimeKey(), sessions().getDirectoryForSession(chat), chat), text);
+}
+
+const isComposerDraft = (identity: ChatDraftIdentity): boolean => {
+  const shown = resolveChatDraftIdentity(null);
+  return shown !== null && getChatDraftIdentityKey(shown) === getChatDraftIdentityKey(identity);
+};
+
+export function saveInDraft(draft: DraftPlace | null | undefined, text: string): boolean {
+  if (!draft) return false;
+  const { identity } = draft;
+  if (isComposerDraft(identity)) return false;
+  const id = workDraftIdOfComposerKey(identity.sessionId);
+  if (!id) return saveAt(identity, text);
+  if (!identity.directory) return false;
+  if (identity.runtimeKey === getRuntimeKey()) return saveInRow(draft, id, identity.directory, text);
+  if (isTransientRuntimeKey(identity.runtimeKey)) return false;
+  saveAt(identity, text);
+  saveOnReturn(draft, id, identity.directory, text);
+  return true;
+}
+
+const waitingTexts = new Map<string, { readonly typed: string; readonly kept: string }>();
+
+function saveOnReturn(draft: DraftPlace, id: string, directory: string, text: string): void {
+  const { identity, hasRow } = draft;
+  const key = getChatDraftIdentityKey(identity);
+  const waiting = waitingTexts.get(key);
+  waitingTexts.set(key, { typed: (waiting?.typed ?? "") + text, kept: readChatDraft(identity).text });
+  if (waiting) return;
+  const isBack = () => identity.runtimeKey === getRuntimeKey();
+  const finish = () => {
+    if (!isBack()) return;
+    stop();
+    const mine = waitingTexts.get(key);
+    waitingTexts.delete(key);
+    const isOpen = isComposerDraft(identity);
+    if (!mine || (isOpen && readChatDraft(identity).text !== mine.kept)) return;
+    saveInRow(draft, id, directory, mine.typed, true);
+    const { text } = readChatDraft(identity);
+    if (isOpen && text !== mine.kept) composerOnScreen()?.replaces(mine.kept, text);
+  };
+  const stop = hasRow
+    ? useSessionDraftsStore.subscribe(({ runtimeKey, drafts }) => {
+      if (runtimeKey === identity.runtimeKey && isBack() && drafts.some((row) => row.id === id) && !hasUnsyncedSessionDraft(id)) finish();
+    })
+    : subscribeRuntimeEndpointChanged(() => {
+      if (isBack()) void useSessionDraftsStore.getState().load().then(finish);
+    });
+}
+
+const lastSaves = new Map<string, { readonly over: string | undefined; readonly text: string }>();
+
+function saveInRow({ identity, hasRow: _hasRow, ...place }: DraftPlace, id: string, directory: string, text: string, isInDraft = false): boolean {
+  const { drafts, runtimeKey, save } = useSessionDraftsStore.getState();
+  const row = runtimeKey === identity.runtimeKey ? drafts.find((known) => known.id === id) : undefined;
+  const saved = readChatDraft(identity);
+  const key = getChatDraftIdentityKey(identity);
+  const last = lastSaves.get(key);
+  const before = last && last.over === row?.text ? last.text : row?.text;
+  const whole = before === undefined ? saved.text + (isInDraft ? "" : text) : before + text;
+  const mentions = [...new Set([...saved.confirmedMentions, ...(row?.mentions ?? [])])].filter((mention) => whole.includes(`@${mention}`));
+  lastSaves.set(key, { over: row?.text, text: whole });
+  writeChatDraft(identity, whole, mentions);
+  void save(id, { ...place, directory, text: whole, mentions, attachments: [] }).catch(() => undefined);
+  return true;
+}
+
+function saveAt(identity: ChatDraftIdentity | null, text: string): boolean {
   if (!identity) return false;
   const saved = readChatDraft(identity);
   writeChatDraft(identity, saved.text + text, saved.confirmedMentions);
@@ -146,7 +230,8 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
   };
 
   const settle = (last: boolean) => {
-    homeless = homeless.filter(({ chat, text, since }) => {
+    homeless = homeless.filter(({ chat, draft, text, since }) => {
+      if (saveInDraft(draft, text)) return false;
       if (chat !== null && saveInChat(chat, text)) return false;
       const composer = composerOnScreen();
       const missing = chat !== null && !last && Date.now() - since < HOMELESS_MS;
@@ -191,7 +276,7 @@ export function keepTypedAhead(dialogAsked: () => boolean): void {
     }
     if (places.isGone(place)) {
       const text = textOf(run);
-      if (text) homeless.push({ chat: place.kind === "chat" ? place.chat : null, text, since: Date.now() });
+      if (text) homeless.push({ chat: place.kind === "chat" ? place.chat : null, draft: place.kind === "draft" ? place.saves : null, text, since: Date.now() });
       return drop();
     }
     if (!isShown(place)) return;

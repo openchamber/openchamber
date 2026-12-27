@@ -82,6 +82,15 @@ test("a new chat the reader opens keeps its text", () => {
   expect(texts("own", LAST)).toEqual(["for a new chat", ""]);
 });
 
+test("a new chat in the start's own slot keeps its text when the last chat opens after it", () => {
+  const { drafts, opens, texts } = start();
+  store().openNewSessionDraft();
+  drafts.edit("draft", "for a new chat", []);
+  store().closeNewSessionDraft();
+  expect(opens(LAST)).toBe(false);
+  expect(texts("draft", LAST)).toEqual(["for a new chat", ""]);
+});
+
 test("text follows the start's draft to its folder and to a draft that replaces it", () => {
   const moved = start("old idea");
   moved.drafts.edit("draft", "old idea now", []);

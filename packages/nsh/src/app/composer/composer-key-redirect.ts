@@ -8,7 +8,7 @@ import type { KeyEvent } from "nsh";
  * The composer declines by itself when it is not visible or already has the focus, exactly as
  * redirectKey does in React.
  */
-type ComposerKeys = { takes: (event: KeyEvent) => boolean; shows: () => "draft" | "session" | null; add: (text: string) => void };
+type ComposerKeys = { takes: (event: KeyEvent) => boolean; shows: () => "draft" | "session" | null; add: (text: string) => void; replaces: (from: string, to: string) => void };
 
 let shown: ComposerKeys | null = null;
 let held: (() => boolean) | null = null;

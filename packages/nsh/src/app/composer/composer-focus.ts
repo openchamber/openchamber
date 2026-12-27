@@ -39,6 +39,7 @@ export function bindComposerFocus(options: {
     setComposerKeyRedirect({
       takes: (event) => editor.redirectKey(event),
       add: (text) => untracked(() => options.setText(editor, `${editor.text()}${text}`)),
+      replaces: (from, to) => untracked(() => { if (editor.text() === from) options.setText(editor, to); }),
       shows: () => untracked(() => options.chatOpen() ? "session" : options.draftOpen() ? "draft" : null),
     });
     return () => setComposerKeyRedirect(null);

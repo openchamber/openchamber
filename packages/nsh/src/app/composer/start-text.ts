@@ -78,7 +78,7 @@ export function createStartText(drafts: ReturnType<typeof createLiveDrafts>) {
     showsChat(id: string, sessionId: string): boolean {
       if (ended || useSessionUIStore.getState().currentSessionId !== sessionId) return false;
       const from = waiting;
-      const own = places?.now().kind === "draft";
+      const own = places?.hasOwn() === true;
       end();
       return from !== null && !own && from.chat === sessionId && Date.now() < from.until && pass(from, id);
     },
