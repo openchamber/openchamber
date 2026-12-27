@@ -1655,7 +1655,7 @@ index 0000000..83bb0ce
 +    for c in "see it".chars() {
 +        f.types(c);
 +    }
-+    decorations(&f.view, [chip(4, 6, "retry.ts"), bold(0, 3)].into());
++    decorations(&f.view, [bold(0, 3), chip(4, 6, "retry.ts")].into());
 +    assert!(f.size(4) < 2.0, "the chip's text takes no room");
 +    assert_eq!(f.weight(0), 700);
 +    assert_eq!(f.input.text(), "see it");
@@ -1666,7 +1666,7 @@ index 0000000..83bb0ce
 +
 +#[test]
 +fn a_new_list_takes_the_old_ones_styles_off() {
-+    let f = Field::new("see it now", &[chip(4, 6, "retry.ts"), bold(0, 3)]);
++    let f = Field::new("see it now", &[bold(0, 3), chip(4, 6, "retry.ts")]);
 +    let plain = f.size(8);
 +    decorations(&f.view, [bold(7, 10)].into());
 +    assert_eq!(f.weight(0), f.weight(4));
