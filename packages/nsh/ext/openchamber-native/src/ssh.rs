@@ -32,6 +32,8 @@ mod editor;
 mod managed_tests;
 mod remote;
 mod session;
+#[cfg(windows)]
+mod windows_job;
 
 use door::door;
 #[cfg(all(test, unix))]
@@ -350,6 +352,10 @@ fn spawn_ssh(args: &[String], logs: &Arc<Mutex<VecDeque<String>>>, auth: &sessio
     }
     let mut child = command.spawn().map_err(|error| format!("ssh could not start: {error}"))?;
     push_log(logs, format!("ssh {}", args.join(" ")));
+    #[cfg(windows)]
+    if let Err(error) = windows_job::ends_with_app(&child) {
+        session::log(logs, "WARN", &format!("ssh may outlive the app: {error}"));
+    }
     if let Some(stderr) = child.stderr.take() {
         let (logs, auth) = (logs.clone(), auth.clone());
         std::thread::spawn(move || {
@@ -603,6 +609,8 @@ fn converse(command: &mut Command, input: Option<&str>, go_on: &dyn Fn() -> bool
     let name = command.get_program().to_string_lossy().into_owned();
     let mut child = command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         .map_err(|error| format!("{name} could not start: {error}"))?;
+    #[cfg(windows)]
+    let _ = windows_job::ends_with_app(&child);
     if let (Some(input), Some(mut to)) = (input.map(str::to_owned), child.stdin.take()) {
         // It may be read only after the sign-in.
         std::thread::spawn(move || std::io::Write::write_all(&mut to, input.as_bytes()));

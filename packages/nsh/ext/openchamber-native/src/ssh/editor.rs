@@ -103,6 +103,8 @@ fn dump(destination: &str, args: &[String]) -> Result<Dump, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let _ = super::windows_job::ends_with_app(&child);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match child.try_wait() {

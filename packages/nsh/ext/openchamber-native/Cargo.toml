@@ -98,9 +98,9 @@ security-framework-sys = { version = "=2.17.0", features = ["OSX_10_15"] }
 nsh-js = { version = "=0.9.0", default-features = false, optional = true }
 
 # Credential Manager (src/secure_store/credential_manager.rs) and the collator
-# (src/collation/windows.rs).
+# (src/collation/windows.rs). Job objects end ssh with the app (src/ssh/windows_job.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Globalization"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Globalization", "Win32_System_JobObjects", "Win32_System_Threading"] }
 nsh-js = { version = "=0.9.0", default-features = false, optional = true }
 
 # The Secret Service (src/secure_store/secret_service.rs): dlopen and dlsym of
