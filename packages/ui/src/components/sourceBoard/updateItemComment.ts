@@ -8,7 +8,7 @@ export type ItemCommentWriteAPI = Pick<SourceControlAPI,
     | 'discussionCommentUpdate' | 'discussionCommentDelete'
 >;
 
-const mutationTarget = (reference: RepositoryReference): SourceControlExistingMutationTarget => {
+export const mutationTarget = (reference: RepositoryReference): SourceControlExistingMutationTarget => {
     const project = { owner: reference.sourceRepo.owner, name: reference.sourceRepo.repo };
     if (reference.kind !== 'pull') return { project, number: reference.number };
     return { project, number: reference.number, head: reference.head, base: reference.base, headSha: reference.headSha };

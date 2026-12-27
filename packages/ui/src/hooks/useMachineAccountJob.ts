@@ -7,7 +7,8 @@ import { everyDelay } from '@/lib/timing/everyDelay';
 const POLL_MS = 1500;
 
 export function useMachineAccountJob(machineId: string, autoStart: boolean) {
-  const [job, setJob] = React.useState<MachineProvisionJob | null>(null);
+  const [latestJob, setJob] = React.useState<MachineProvisionJob | null>(null);
+  const job = latestJob?.state === 'cancelled' ? null : latestJob;
   const [requestError, setRequestError] = React.useState<unknown>(null);
   const [starting, setStarting] = React.useState(false);
   const running = job?.state === 'running';
@@ -29,7 +30,7 @@ export function useMachineAccountJob(machineId: string, autoStart: boolean) {
   React.useEffect(() => {
     const controller = new AbortController();
     void readMachineAccountJob(machineId, controller.signal).then((answer) => {
-      if (answer.job) setJob(answer.job);
+      if (answer.job && answer.job.state !== 'cancelled') setJob(answer.job);
       else if (autoStart) void start();
     }, () => {
       if (autoStart) void start();

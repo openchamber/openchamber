@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-The kit uses host-computed text colors for tinted buttons, badges, banner titles, validation messages, and links. You don't need to calculate contrast yourself.
+The kit uses host-computed text colors for destructive buttons, badges, validation messages, and links. You don't need to calculate contrast yourself.
 
 For custom CSS, `applyHostReady` provides `--primary-text`, `--success-text`, `--warning-text`, `--error-text`, and `--info-text`, plus matching `--oc-*-text` aliases. Use them for text on neutral or lightly tinted backgrounds. Keep base colors for fills and `--oc-primary-fg` for text on a solid `--oc-primary` fill. Apply every `onReady` snapshot to keep the colors current.
 
@@ -70,7 +70,7 @@ For a format-swap button, swap both values in your state and call `update({ valu
 
 | Function | What it draws |
 | --- | --- |
-| `mountButton` | A button. `variant` is `default`, `secondary`, `outline`, `ghost`, or `destructive`; `size` is `default`, `sm`, or `xs`. `loading` shows a spinner and blocks clicks. |
+| `mountButton` | A button. `variant` is `default`, `secondary`, `outline`, `ghost`, `destructive`, or `destructive-confirm`; `size` is `default`, `sm`, or `xs`. `loading` shows a spinner and blocks clicks. `success` shows a check mark. |
 | `mountTextField` | A labelled input, or a textarea with `multiline`. Optional `helper` or `error` text, `password` masking, and `mono` for tokens and ids. |
 | `mountSearchField` | A search box with a magnifier and a clear button. Escape clears it. |
 | `mountSelect` | A dropdown. `searchable` adds a filter box at the top of the list. Arrow keys move, Enter picks, Escape closes. |
@@ -80,13 +80,37 @@ For a format-swap button, swap both values in your state and call `update({ valu
 | `mountList` | A keyboard-friendly list. Each row can have a leading key, a title, a subtitle, right-aligned meta text, and a badge. |
 | `mountEmpty` | A centred empty state with a title, a body line, and an optional button. |
 | `mountSpinner` | A loading ring with an optional label. |
-| `mountBanner` | A toned notice with a title, a body, and an optional action. |
+| `mountBanner` | A lightly tinted notice with a coloured icon, a title, a body, and an optional action. |
 | `mountSeparator` | A thin line, optionally with a label in the middle. |
 | `mountProgress` | A progress bar from 0 to 100. |
-| `mountMenu` | A button that opens a list of actions. Items can be destructive, disabled, or a separator. |
+| `mountMenu` | A button that opens a list of actions. Items can be destructive, disabled, or a separator. The button is `secondary` unless you set `variant`. |
 | `mountText` | Text from your provider. Markdown-style images and `http(s)` links become real images and links; everything else stays plain text, so untrusted content is safe to show. |
 
 Three plain helpers ship next to the controls. `filterSelectOptions(options, query)` is the match `mountSelect` uses. `splitTextMedia(text)` is what `mountText` does before drawing. `moveListSelection` is the keyboard step the list, select, and menu share, in case you build your own list.
+
+## Choose a button and confirm the result
+
+`default` is a solid button for the page's one main action. Use `outline`, `secondary`, or `ghost` for the rest. `destructive` is red text for an action that opens a confirmation, and `destructive-confirm` is the solid red button that finishes it.
+
+`success` takes the result in words, such as `"Copied"`. A check mark takes the label's place, screen readers hear the text, and the button keeps its size. Set it only after the action succeeds, and clear it yourself to bring the label back:
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+While `loading` is on, the spinner shows instead of the check mark. `success` doesn't block clicks.
 
 ## A list with search
 

@@ -4,6 +4,7 @@ import type { Application, Request, RequestHandler, Response } from '../shared/h
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { createRoutingRuntime } from './runtime.js';
 import { isHubRequest } from '../upstreams/own-origin.js';
+import { decodeDirectoryHeader } from '../shared/directory-header.js';
 
 type RoutingRuntime = ReturnType<typeof createRoutingRuntime>;
 type JsonHandler = RequestHandler<JsonValue | undefined, { sessionId: string }>;
@@ -148,23 +149,13 @@ export function registerRoutingPromptRewrite(app: Application, runtime: RoutingR
     });
   };
 
-  const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
-  const safeDecode = (value: string) => {
-    try {
-      return decodeURIComponent(value);
-    } catch {
-      return value;
-    }
-  };
-
   const directoryOf = (req: Request<JsonValue | undefined>) => {
     const url = new URL(req.url, 'http://localhost');
     const query = url.searchParams.get('directory');
     if (query) return query;
     const header = req.get('x-opencode-directory');
     if (!header) return undefined;
-    const encoded = req.get('x-opencode-directory-encoding') === 'uri' || PERCENT_ESCAPE.test(header);
-    return encoded ? safeDecode(header) : header;
+    return decodeDirectoryHeader(header, req.get('x-opencode-directory-encoding'));
   };
 
   app.post(CREATE_PATH, withParsedBody((req, _res, next) => {

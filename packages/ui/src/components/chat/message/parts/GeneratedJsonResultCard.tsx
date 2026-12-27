@@ -8,43 +8,28 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRepositoryReferenceProvider } from '@/components/references/referenceSources';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
+import { toast } from '@/components/ui';
+import { useCopyConfirmation } from '../../useCopyConfirmation';
 import type { GeneratedResult } from './generatedJsonResult';
 
 export const GeneratedJsonResultCard: React.FC<{ result: GeneratedResult }> = ({ result }) => {
   const { t } = useI18n();
   const changeRequestTerm = useChangeRequestTerm(useRepositoryReferenceProvider(useEffectiveDirectory() ?? null));
-  const [copied, setCopied] = React.useState(false);
-  const copiedResetTimerRef = React.useRef<number | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (copiedResetTimerRef.current !== null) {
-        window.clearTimeout(copiedResetTimerRef.current);
-      }
-    };
-  }, []);
+  const { copied: copiedText, confirm } = useCopyConfirmation();
 
   const copyText = React.useMemo(() => {
     if (result.kind === 'commit') {
-      return [result.subject, ...result.highlights.map((highlight) => `- ${highlight}`)].join('\n');
+      return [result.subject, ...result.highlights.map((highlight) => `- ${highlight}`)].join('\n') || result.raw;
     }
-    return [result.title, result.body].filter(Boolean).join('\n\n');
+    return [result.title, result.body].filter(Boolean).join('\n\n') || result.raw;
   }, [result]);
+  const copied = copiedText === copyText;
 
   const handleCopy = React.useCallback(async () => {
-    const copyResult = await copyTextToClipboard(copyText || result.raw);
-    if (!copyResult.ok) return;
-
-    if (copiedResetTimerRef.current !== null) {
-      window.clearTimeout(copiedResetTimerRef.current);
-    }
-
-    setCopied(true);
-    copiedResetTimerRef.current = window.setTimeout(() => {
-      copiedResetTimerRef.current = null;
-      setCopied(false);
-    }, 2000);
-  }, [copyText, result.raw]);
+    const copyResult = await copyTextToClipboard(copyText);
+    if (copyResult.ok) confirm(copyText);
+    else toast.error(t('chat.messageSelection.toast.copyFailed'));
+  }, [confirm, copyText, t]);
 
   return (
     <div data-component="generated-json-result" className="my-4 group oc-tile overflow-hidden rounded-2xl">
@@ -61,7 +46,7 @@ export const GeneratedJsonResultCard: React.FC<{ result: GeneratedResult }> = ({
             size="xs"
             onClick={() => { void handleCopy(); }}
             aria-label={copied ? t('chat.generatedResult.actions.copied') : t('chat.generatedResult.actions.copy')}
-            className="text-muted-foreground hover:text-foreground md:opacity-0 md:group-hover:opacity-100"
+            className="md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
           >
             {copied ? <Icon name="check" className="size-3.5" /> : <Icon name="file-copy" className="size-3.5" />}
           </Button>

@@ -194,8 +194,8 @@ export const IdentityDropdown: React.FC<IdentityDropdownProps> = ({
               variant="ghost"
               size="sm"
               className={cn('min-w-0 max-w-[15rem] justify-start gap-1.5 px-2 py-1 typography-ui-label', triggerClassName)}
-              style={quiet ? undefined : { color: getIdentityColor(activeProfile?.color) }}
               disabled={isDisabled}
+              aria-busy={isApplying}
               aria-label={t('gitView.header.identityTooltip')}
             >
               {isApplying ? (
@@ -216,7 +216,7 @@ export const IdentityDropdown: React.FC<IdentityDropdownProps> = ({
               {attention ? (
                 <Icon name="close-circle" className="size-3.5 shrink-0 text-[var(--status-error)]" />
               ) : null}
-              <Icon name="arrow-down-s" className="size-4 opacity-60" />
+              <Icon name="arrow-down-s" className="size-4" />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
@@ -295,7 +295,7 @@ const UpstreamStatusPill: React.FC<UpstreamStatusPillProps> = ({
   return (
     <Tooltip delayDuration={tooltipDelayMs}>
       <TooltipTrigger asChild>
-        <div className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-2 typography-micro text-muted-foreground">
+        <div className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-2 typography-micro text-muted-foreground">
           <Icon name="git-branch" className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate text-foreground/80">{target}</span>
           {isSynced ? (
@@ -468,12 +468,13 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
               size="sm"
               onClick={onStartReview}
               disabled={reviewSubmitting}
+              aria-busy={reviewSubmitting}
               className="git-header__review-button h-7 shrink-0 gap-1.5 px-2"
               aria-label={t('diffView.actions.reviewAria')}
             >
               {reviewSubmitting
                 ? <Icon name="loader-4" className="size-4 animate-spin" />
-                : <Icon name="search-eye" className="size-4 text-[var(--primary-text)]" />}
+                : <Icon name="search-eye" className="size-4" />}
               <span className="git-header__review-label typography-ui-label">{t('chat.work.reviewHint.aiReview')}</span>
             </Button>
           </TooltipTrigger>

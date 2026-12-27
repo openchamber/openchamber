@@ -37,20 +37,10 @@ export function createNgrokTunnelProvider() {
   return {
     id: TUNNEL_PROVIDER_NGROK,
     capabilities: ngrokTunnelProviderCapabilities,
-    checkAvailability: async () => {
-      const result = await checkNgrokAvailable();
-      if (result.available) {
-        return {
-          ...result,
-          ...getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_NGROK),
-        };
-      }
-      const installInfo = getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_NGROK);
-      return {
-        ...result,
-        ...installInfo,
-      };
-    },
+    checkAvailability: async () => ({
+      ...await checkNgrokAvailable(),
+      ...getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_NGROK),
+    }),
     diagnose: async () => {
       const dependency = await checkNgrokAvailable();
       const authtoken = await checkNgrokAuthtokenConfigured(dependency.path);

@@ -33,6 +33,7 @@ interface AgentMemoryState {
     scope: AgentMemoryScope,
     memoryId: string,
     patch: { title?: string; body?: string },
+    projectPath?: string | null,
   ) => Promise<boolean>;
   deleteEntry: (scope: AgentMemoryScope, memoryId: string, projectPath?: string | null) => Promise<boolean>;
   undoDream: (scope: AgentMemoryScope, projectPath: string | null) => Promise<boolean>;
@@ -161,14 +162,15 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     await get().load(get().projectPath);
   },
 
-  saveEntry: async (scope, memoryId, patch) => enqueueWrite(async () => {
-    const previous = listFor(get(), scope);
+  saveEntry: async (scope, memoryId, patch, projectPath = get().projectPath) => enqueueWrite(async () => {
     try {
-      const saved = await updateAgentMemory(scope, get().projectPath, memoryId, patch);
-      set(withList(scope, listFor(get(), scope).map((entry) => (entry.id === memoryId ? saved : entry))));
+      const saved = await updateAgentMemory(scope, projectPath, memoryId, patch);
+      if (scope === 'global' || get().projectPath === projectPath) {
+        set(withList(scope, listFor(get(), scope).map((entry) => (entry.id === memoryId ? saved : entry))));
+      }
       return true;
     } catch (error) {
-      set({ ...withList(scope, previous), error: errorMessage(error, 'Failed to save memory') });
+      set({ error: errorMessage(error, 'Failed to save memory') });
       return false;
     }
   }),

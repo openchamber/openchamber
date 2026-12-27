@@ -1,5 +1,6 @@
 import { afterEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
 import { queryPluginRegistry } from './opencodeConfig';
 
 const originalRegistry = process.env.npm_config_registry;
@@ -36,6 +37,22 @@ test('a Git plugin spec is its own kind and never queries the npm registry', asy
     assert.deepEqual(response.results, [
       { kind: 'git-ok', spec: 'github:acme/plugin' },
       { kind: 'git-ok', spec: 'git+https://example.com/acme/plugin.git' },
+    ]);
+    assert.equal(fetch.mock.calls.length, 0);
+  } finally {
+    fetch.mock.restore();
+  }
+});
+
+test('a file URL plugin is checked on disk and never queries the npm registry', async () => {
+  const fetch = mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 404 }));
+  try {
+    const missing = `${import.meta.filename}.gone`;
+    const [spec, missingSpec] = [pathToFileURL(import.meta.filename).href, pathToFileURL(missing).href];
+    const response = await queryPluginRegistry([spec, missingSpec]);
+    assert.deepEqual(response.results, [
+      { kind: 'path-ok', spec, absolutePath: import.meta.filename },
+      { kind: 'path-missing', spec: missingSpec, absolutePath: missing },
     ]);
     assert.equal(fetch.mock.calls.length, 0);
   } finally {

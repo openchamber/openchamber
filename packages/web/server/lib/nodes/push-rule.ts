@@ -164,7 +164,12 @@ const PROMPT_ROUTE = /^\/api\/session\/([^/]+)\/(?:prompt|command)$/;
 export const admittedSessionOf = (method: string, pathname: string) => {
   if (method.toUpperCase() !== 'POST') return null;
   const sessionId = PROMPT_ROUTE.exec(pathname)?.[1];
-  return sessionId ? decodeURIComponent(sessionId) : null;
+  if (!sessionId) return null;
+  try {
+    return decodeURIComponent(sessionId);
+  } catch {
+    return null;
+  }
 };
 
 export const VIA_MESSAGE_HEADER = 'x-openchamber-via-message';

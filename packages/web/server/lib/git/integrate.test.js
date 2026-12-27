@@ -1,3 +1,4 @@
+import { shortenSleep } from '../../../test/short-deadlines.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,6 +46,8 @@ const integrateIntoConflict = async (targetBranch = 'main') => {
 };
 
 beforeEach(() => {
+  // The pauses between attempts to finish a held integration are 5 s and longer. Shorter delays stay as they are.
+  shortenSleep((ms) => (ms >= 5_000 ? ms / 10 : ms));
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-integrate-')));
   vi.stubEnv('HOME', root);
   vi.stubEnv('USERPROFILE', root);
@@ -169,6 +172,17 @@ describe('integrating into a branch another checkout holds', () => {
 });
 
 describe('integrating into a branch no checkout holds', () => {
+  it('finds the commits of a SHA-256 repository', async () => {
+    const sha256 = path.join(root, 'sha256');
+    fs.mkdirSync(sha256);
+    git(sha256, 'init', '-q', '-b', 'main', '--object-format=sha256');
+    commitFile(sha256, 'shared.txt', 'base\n');
+    git(sha256, 'switch', '-q', '-c', 'task');
+    const commit = commitFile(sha256, 'shared.txt', 'task\n');
+
+    expect((await computeIntegratePlan({ repoRoot: sha256, sourceBranch: 'task', targetBranch: 'main' })).commits).toEqual([commit]);
+  });
+
   it('moves the branch', async () => {
     git(repo, 'branch', '-q', 'free');
     commitFile(source, 'shared.txt', 'task\n');
@@ -829,7 +843,7 @@ describe('sessions in the temporary checkout', () => {
 
     await listIntegrateConflicts(reader).catch(() => undefined);
     await expect(abortIntegrate({ ...state, revision: state.revision + 1 })).rejects.toThrow();
-    await new Promise((resolveWait) => setTimeout(resolveWait, 6_000));
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
     expect(sessions.map((session) => session.directory)).toEqual([state.tempWorktreePath, state.tempWorktreePath]);
     expect(fake.interrupts).toEqual([]);
 

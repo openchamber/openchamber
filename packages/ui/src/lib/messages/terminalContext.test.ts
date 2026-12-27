@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { appendTerminalContexts, extractTerminalContexts, normalizeTerminalContext, terminalContextKey } from './terminalContext';
+import { appendTerminalContexts, extractTerminalContexts, normalizeTerminalContext } from './terminalContext';
 
 const context = {
   terminalId: 'term-1', terminalLabel: 'Terminal 1', startLine: 12, endLine: 13, text: 'one\r\ntwo',
@@ -22,8 +22,7 @@ describe('terminal context serialization', () => {
     ]);
   });
 
-  test('ignores expired contexts and provides deterministic deduplication keys', () => {
+  test('ignores expired contexts', () => {
     expect(appendTerminalContexts('hello', [{ ...context, text: '' }])).toBe('hello');
-    expect(terminalContextKey(context)).toBe(terminalContextKey({ ...context }));
   });
 });

@@ -2,6 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { getLongErrorPreview } from './longErrorPreview';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -25,6 +26,7 @@ export const LongErrorText: React.FC<LongErrorTextProps> = ({ text, children, bu
       <ScrollableOverlay
         id={contentId}
         tabIndex={expanded ? 0 : undefined}
+        {...FOCUS_REGION}
         outerClassName={expanded ? 'max-h-96' : undefined}
         disableHorizontal
       >

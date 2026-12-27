@@ -166,4 +166,15 @@ describe('composer inset readers', () => {
         expect(spacer.style.getPropertyValue('--chat-floating-panel-clearance')).toBe('40px');
         expect(spacer.style.getPropertyValue('--chat-composer-tail-inset')).toBe('');
     });
+
+    test('a reader registered twice keeps following until both let go', () => {
+        const first = registerComposerInsetReader(spacer);
+        const second = registerComposerInsetReader(spacer);
+        first?.();
+        publishComposerInsets(column, { inset: 145, tailInset: 225 });
+        expect(spacer.style.getPropertyValue('--chat-composer-tail-inset')).toBe('225px');
+        second?.();
+        publishComposerInsets(column, { inset: 112, tailInset: 192 });
+        expect(spacer.style.getPropertyValue('--chat-composer-tail-inset')).toBe('225px');
+    });
 });

@@ -9,6 +9,7 @@ import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
 import type { ChangeRequestTerm } from '@/lib/source-control/providers/descriptor';
 import type { ChangeRequest } from '@/lib/source-control/types';
+import { cn } from '@/lib/utils';
 
 import { GitDrillHeader } from './GitDrillHeader';
 
@@ -49,10 +50,11 @@ export const PullRequestDrillHeader: React.FC<{
               size="sm"
               disabled={refreshing}
               className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+              aria-busy={refreshing}
               aria-label={refreshLabel}
               onClick={onRefresh}
             >
-              <Icon name="refresh" className="size-4" />
+              <Icon name={refreshing ? 'loader-4' : 'refresh'} className={cn('size-4', refreshing && 'animate-spin')} />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>{refreshLabel}</TooltipContent>

@@ -47,10 +47,6 @@ export type LinkedGuestIssue = {
   linkedAt: number;
 };
 
-const isGuestPull = (entry: { thread?: 'issue' | 'pull' }): boolean => (
-  entry.thread === 'pull'
-);
-
 type LinkedExternalItem = {
   id: string;
   kind: 'external';
@@ -145,11 +141,11 @@ const linkedIssueListSchema = z.array(z.unknown()).catch([]).transform((values) 
 
 export const isLinkedChange = (entry: LinkedIssue): boolean => (
   entry.kind === 'pull'
-  || (entry.kind === 'guest' && isGuestPull(entry))
+  || (entry.kind === 'guest' && entry.thread === 'pull')
   || (entry.kind === 'external' && entry.thread === 'change')
 );
 
-export const buildLinkedIssueId = (owner: string, repo: string, number: number): string =>
+const buildLinkedIssueId = (owner: string, repo: string, number: number): string =>
   `${owner}/${repo}#${number}`;
 
 
@@ -445,9 +441,7 @@ export const withLinkedIssue = (
   linked: boolean,
 ): SessionMetadataRecord => {
   const openchamber = isRecord(metadata.openchamber) ? metadata.openchamber : {};
-  const current = Array.isArray(openchamber.linked_issues)
-    ? linkedIssueListSchema.parse(openchamber.linked_issues)
-    : [];
+  const current = linkedIssueListSchema.parse(openchamber.linked_issues);
   const withoutIssue = current.filter((entry) => !isSameLinkedEntry(entry, issue));
   const next = linked ? [...withoutIssue, issue] : withoutIssue;
 

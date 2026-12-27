@@ -11,7 +11,7 @@ import { timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
 
 const NO_WAITS: readonly ExtensionWait[] = [];
 
-const STOP_BUTTON_CLASS = 'typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
+const STOP_BUTTON_CLASS = 'typography-meta shrink-0';
 
 const isRunningTimer = (wait: ExtensionWait | undefined) => wait?.source === 'timer' && wait.status === 'waiting';
 
@@ -72,7 +72,7 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
             onMouseDown={(event) => event.preventDefault()}
             aria-expanded={expanded}
             aria-controls={expanded ? listId : undefined}
-            className="typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+            className="typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case has-[>svg]:px-0"
           >
             <Icon name="timer" className="size-3.5 shrink-0" aria-hidden="true" />
             <WaitText wait={shown} now={now} more={others.length} />

@@ -116,8 +116,10 @@ describe('session work decisions', () => {
     expect(decideWrapUp(looksDone)).toBe(true);
     expect(decideWrapUp({ ...looksDone, offers_agent: undefined })).toBe(false);
     expect(decideWrapUp(notDone)).toBe(false);
-    expect(decideAssist({ recap: { noul: 0.2 }, agent_continues: { noul: 0.1 }, waits_reader: { noul: 0.1 } })).toEqual({ recap: false, suggestion: false });
-    expect(decideAssist({ agent_continues: { noul: 0.9 }, waits_reader: { noul: 0.8 } })).toMatchObject({ suggestion: false });
+    expect(decideAssist({ recap: { noul: 0.2 }, agent_continues: { noul: 0.1 }, waits_reader: { noul: 0.1 }, offers_agent: { noul: 0.1 } })).toEqual({ recap: false, suggestion: false });
+    // A question or an offer is what the ready replies answer.
+    expect(decideAssist({ agent_continues: { noul: 0.1 }, waits_reader: { noul: 0.8 }, offers_agent: { noul: 0.1 } })).toMatchObject({ suggestion: true });
+    expect(decideAssist({ agent_continues: { noul: 0.1 }, waits_reader: { noul: 0.1 }, offers_agent: { noul: 0.8 } })).toMatchObject({ suggestion: true });
     expect(decideAssist({ recap: { noul: 0.6 }, agent_continues: { noul: 0.7 }, waits_reader: { noul: 0.2 } })).toEqual({ recap: true, suggestion: true });
   });
 });
@@ -387,13 +389,13 @@ describe('session work runtime: a turn ended', () => {
   it('asks only the assist and review questions for a session not in work, and never opens it', async () => {
     stubOpenCode();
     const { runtime, jev, records } = makeRuntime({
-      answers: { recap: { noul: 0.9 }, agent_continues: { noul: 0.1 }, waits_reader: { noul: 0.1 } },
+      answers: { recap: { noul: 0.9 }, agent_continues: { noul: 0.1 }, waits_reader: { noul: 0.1 }, offers_agent: { noul: 0.1 } },
     });
 
     const gate = await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: true, suggestion: true } });
 
     expect(jev.ask).toHaveBeenCalledTimes(1);
-    expect(Object.keys(jev.ask.mock.calls[0][0].questions).sort()).toEqual(['agent_continues', 'recap', 'review_ready', 'waits_reader']);
+    expect(Object.keys(jev.ask.mock.calls[0][0].questions).sort()).toEqual(['agent_continues', 'offers_agent', 'recap', 'review_ready', 'waits_reader']);
     expect(jev.ask.mock.calls[0][0].state).toMatchObject({ request: 'Implement it', answer: 'Done, try it.' });
     expect(gate).toEqual({ recap: true, suggestion: false });
     expect(records.get('ses_1')).toEqual({});
@@ -698,7 +700,7 @@ describe('session work runtime: a reply that waits for the reader', () => {
 
     expect(records.get('ses_1')).toEqual({ openchamber: { ...other, turnSigns: { forMessageID: 'msg_a2', at: expect.any(Number), waits_reader: true } } });
     expect(jev.ask).toHaveBeenCalledTimes(1);
-    expect(Object.keys(jev.ask.mock.calls[0][0].questions).sort()).toEqual(['agent_continues', 'waits_reader']);
+    expect(Object.keys(jev.ask.mock.calls[0][0].questions).sort()).toEqual(['agent_continues', 'offers_agent', 'waits_reader']);
   });
 
   it('writes nothing for a no, no answer, a failed check or an agent waiting on its own background work', async () => {

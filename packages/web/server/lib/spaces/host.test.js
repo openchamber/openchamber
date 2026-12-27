@@ -335,7 +335,8 @@ describe('createSpacesHost: sessions and events', () => {
     const second = await startSpaceServer({ sessions: [{ id: 'b1', location: { directory: `/spaces/${OTHER}/repo` } }] });
     // The first space was made for a registered project, the second for one this host no longer has.
     const spaces = new Map([[ID, { port: first.port, running: true, project: hashProjectDirectory('/home/me/project') }], [OTHER, { port: second.port, running: true }]]);
-    const host = createSpacesHost({ dataDir: temporary(), place: fakePlace(spaces), logger, setTimer: () => null, clearTimer: () => {}, listProjectDirectories: async () => ['/home/me/project', '/home/me/other'] });
+    let skipped = 0;
+    const host = createSpacesHost({ dataDir: temporary(), place: fakePlace(spaces), logger, now: () => Date.now() + skipped, setTimer: () => null, clearTimer: () => {}, listProjectDirectories: async () => ['/home/me/project', '/home/me/other'] });
     hosts.push(host);
     const hostList = { data: [{ id: 'host-1', location: { directory: '/home/me' } }], cursor: {} };
     const first_mark = { id: ID, name: ID, taskTitle: null, state: 'complete', sessions: 3, projectDirectory: '/home/me/project', directory: `/spaces/${ID}/project` };
@@ -348,7 +349,7 @@ describe('createSpacesHost: sessions and events', () => {
     expect(pagesRead).toBe(3);
     expect((await host.mergeSessionList(hostList)).data.map((item) => item.id)).toEqual(['host-1', 'a1', 'a2', 'a3', 'b1']);
     expect(first.state.listRequests).toBe(pagesRead);
-    await sleep(2_100);
+    skipped += 2_100;
     expect(merged.data[1]).not.toHaveProperty('permissions');
     expect(merged.spaces).toEqual([first_mark, other_mark('complete', 1)]);
     expect(logs.join('\n')).toContain('space_session_host_id');
@@ -369,7 +370,7 @@ describe('createSpacesHost: sessions and events', () => {
     // earlier one, and the later one fails as a read during a restart does; the merge right after
     // asks the space again at once rather than serving the stale mark for the TTL.
     await host.manager.startSpace({ placeId: 'fake', spaceId: OTHER });
-    await sleep(2_100);
+    skipped += 2_100;
     first.state.heldLists = [];
     const earlier = host.mergeSessionList(hostList);
     const later = host.mergeSessionList(hostList);
@@ -391,7 +392,7 @@ describe('createSpacesHost: sessions and events', () => {
 
     // A space that is gone is not listed; a host without spaces answers with the very same object.
     spaces.clear();
-    await sleep(2_100);
+    skipped += 2_100;
     expect(await host.mergeSessionList(hostList)).toBe(hostList);
   }, 10_000);
 
@@ -449,7 +450,8 @@ describe('createSpacesHost: a place that cannot be asked', () => {
     const list = place.list;
     place.list = async () => { asked.list += 1; return list(); };
     const dataDir = temporary();
-    const host = createSpacesHost({ dataDir, place, logger, setTimer: () => null, clearTimer: () => {}, listProjectDirectories: async () => ['/home/me/project'] });
+    let skipped = 0;
+    const host = createSpacesHost({ dataDir, place, logger, now: () => Date.now() + skipped, setTimer: () => null, clearTimer: () => {}, listProjectDirectories: async () => ['/home/me/project'] });
     hosts.push(host);
     // The host wrote this record when it made the space: the place, the name, the time.
     fs.mkdirSync(path.join(dataDir, 'spaces', 'records'), { recursive: true });
@@ -467,7 +469,7 @@ describe('createSpacesHost: a place that cannot be asked', () => {
 
     // The machine goes away: the place cannot list.
     place.list = async () => { asked.list += 1; throw new SpaceError('place_unreachable', 'box did not answer'); };
-    await sleep(2_100);
+    skipped += 2_100;
     expect((await host.journey.listSpaces())[0]).toMatchObject({ id: ID, name: 'On the box', state: 'unreachable', placeId: 'fake', projectDirectory: '/home/me/project' });
     const stale = await host.mergeSessionList(hostList);
     expect(stale.data.map((item) => item.id)).toEqual(['a1']);

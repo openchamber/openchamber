@@ -8,8 +8,6 @@ export const TABLET_LAYOUT_MIN_SHORT_SIDE_PX = 600;
 const SURFACE_SWITCH_DEBOUNCE_MS = 800;
 
 const isTouchOrCoarsePointer = (): boolean => {
-  if (typeof window === 'undefined') return false;
-
   const coarsePointer = typeof window.matchMedia === 'function'
     ? window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches
     : false;
@@ -18,13 +16,11 @@ const isTouchOrCoarsePointer = (): boolean => {
 };
 
 const hasSurfaceUrlOverride = (): boolean => {
-  if (typeof window === 'undefined') return false;
   const override = new URLSearchParams(window.location.search).get('surface');
   return override === 'mobile' || override === 'desktop';
 };
 
 const isPhoneViewport = (): boolean => {
-  if (typeof window === 'undefined') return false;
   const screenWidth = window.screen?.width;
   const screenHeight = window.screen?.height;
   const width = Math.min(

@@ -9,6 +9,7 @@ import { assessOpenCodeConfig } from './assessment.js';
 import { createMcpWriteTrust } from './mcp-writes.js';
 import { createOpenCodeTrustStore, hasMessage } from './store.js';
 import type { ConfigAssessment, McpEntryUpdate, OpenCodeTrustAssessment, OpenCodeTrustAnswer, OpenCodeTrustRefusal, OpenCodeTrustRequest, OpenCodeTrustRouteRequest, ReadTrustBody, TrustEvaluation, TrustOptions } from './contracts.js';
+import { decodeDirectoryHeader } from '../shared/directory-header.js';
 
 export type { OpenCodeTrust, OpenCodeTrustItemKind, OpenCodeTrustItem, OpenCodeTrustAssessment, OpenCodeTrustRefusal, OpenCodeTrustAnswer, OpenCodeTrustJsonBody, OpenCodeTrustRequest, OpenCodeTrustRouteRequest } from './contracts.js';
 
@@ -46,7 +47,6 @@ const LOCATION_SCOPED_FORM_OWNER = 'global';
 const trustQuerySchema = z.object({ directory: z.string().trim().min(1) });
 const activationQuerySchema = z.object({ activation: z.literal('true') });
 const trustAnswerSchema = z.object({ directory: z.string().trim().min(1), fingerprint: z.string().nullable() });
-const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
 
 export const isGlobalRead = (method: string, pathname: string) => (
   (method === 'GET' || method === 'HEAD') && GLOBAL_READS.some((pattern) => pattern.test(pathname))
@@ -60,17 +60,7 @@ const isGlobalRoute = (method: string, pathname: string) => (
 const directoriesNamedBy = (url: URL, headers: Record<string, string | undefined>) => {
   const directories = [...url.searchParams.getAll('directory'), ...url.searchParams.getAll('location[directory]')];
   const header = headers['x-opencode-directory'];
-  if (header) {
-    let directory = header;
-    if (headers['x-opencode-directory-encoding'] === 'uri' || PERCENT_ESCAPE.test(header)) {
-      try {
-        directory = decodeURIComponent(header);
-      } catch {
-        directory = header;
-      }
-    }
-    directories.push(directory);
-  }
+  if (header) directories.push(decodeDirectoryHeader(header, headers['x-opencode-directory-encoding']));
   return directories;
 };
 

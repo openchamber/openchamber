@@ -1,6 +1,5 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@/styles/fonts';
 import '@/styles/katex-css';
 import '@/index.css';
 import '@/lib/debug';
@@ -19,14 +18,19 @@ import { ElectronMiniChatApp } from './ElectronMiniChatApp';
 import { readMiniChatConfig } from './miniChatConfig';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
 import { installPenDragRelay } from '@/lib/penDragRelay';
+import { installPointerFocus } from '@/lib/pointerFocus';
+import { desktopSideRelay } from '@/lib/desktopSideRelay';
+import { provideSideRelay } from '@/lib/relay/side-relay';
 
 export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
   installPenDragRelay();
+  installPointerFocus();
+  provideSideRelay(desktopSideRelay);
   markMiniChatWindow();
   startConnectionRecoveryWatch();
   initializeSharedPreferences({ logLabel: '[mini-chat-main]' });
   leaveLastActiveSessionToMainWindow();
-  preloadMarkdownRenderer();
+  void preloadMarkdownRenderer();
   const { mode, sessionId, directory } = readMiniChatConfig();
   if (mode === 'session' && sessionId && directory) {
     prefetchSessionBeforeMount({ sessionID: sessionId, directory });

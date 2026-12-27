@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { KEEP_INTERVAL_MS, RENEW_WINDOW_MS, createLoginExchange, createLoginKeeper, exchangeRequestOf, exchangedLoginOf } from './login-keeper.js';
+import { RENEW_WINDOW_MS, createLoginExchange, createLoginKeeper, exchangeRequestOf, exchangedLoginOf } from './login-keeper.js';
 
 const NOW = Date.parse('2026-10-10T10:00:00.000Z');
 const REFRESH = 'rt-long-lived-of-the-host';
@@ -235,9 +235,5 @@ describe('the keeper', () => {
     expect(away.warnings).toEqual([expect.stringContaining('could not be read: OpenCode is away')]);
     const listing = createLoginKeeper({ readLogin: async () => null, renewLogin: async () => null, exchange: async () => ({}), holders: async () => { throw new Error('docker is away'); }, say: async () => true, logger: { warn: () => {} } });
     await expect(listing.tick()).resolves.toBeUndefined();
-  });
-
-  it('looks once a minute', () => {
-    expect(KEEP_INTERVAL_MS).toBe(60_000);
   });
 });

@@ -127,7 +127,6 @@ const vscodeRuntime = (openFile: (path: string) => Promise<void>): RuntimeAPIs =
     get git() { return unavailable(); },
     get files() { return unavailable(); },
     get settings() { return unavailable(); },
-    get permissions() { return unavailable(); },
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
 });

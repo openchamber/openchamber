@@ -4,9 +4,6 @@ export const isString = (value: unknown): value is string => typeof value === 's
 
 export const isNumber = (value: unknown): value is number => typeof value === 'number';
 
-export const isMissingFile = (value: unknown): value is { code: 'ENOENT' } =>
-  value !== null && typeof value === 'object' && 'code' in value && value.code === 'ENOENT';
-
 export const isJsonObject = (value: unknown): value is { [key: string]: JsonValue | undefined } =>
   value !== null && typeof value === 'object';
 

@@ -52,6 +52,9 @@ const boundQuery = (accountId, extra = {}) => ({
 describe('GitHub account routes', () => {
   it('returns an actionable busy response when auth inventory is locked', async () => {
     await fs.writeFile(path.join(directory, 'github-auth.json.lock'), 'other-writer\n', 'utf8');
+    // The lock wait is measured on this clock, so it runs out after a few tries.
+    let clock = performance.now();
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 200));
 
     const response = await request(makeApp()).get('/api/source-control/github/auth/accounts').expect(503);
 

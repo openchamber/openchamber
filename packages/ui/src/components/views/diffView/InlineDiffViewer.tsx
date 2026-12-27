@@ -11,11 +11,12 @@ import { StatusImage } from '@/components/ui/status-image';
 import { useI18n } from '@/lib/i18n';
 import { type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import type { DiffData } from './types';
+import type { PierreDiffViewerProps } from '../pierreDiff/types';
 
 const BinaryDiffPlaceholder = React.memo(() => {
     const { t } = useI18n();
     return (
-        <div className="rounded-lg border border-edge bg-background px-3 py-2">
+        <div className="rounded-xl oc-tile px-3 py-2">
             <div className="typography-meta text-muted-foreground">{t('diffView.binary.unavailable')}</div>
         </div>
     );
@@ -84,6 +85,7 @@ interface InlineDiffViewerProps {
   diff: DiffData;
   commentLabel?: string;
   commentOrigin?: DiffCommentOrigin;
+  keptComment?: PierreDiffViewerProps['keptComment'];
   staged: boolean;
   renderSideBySide: boolean;
   wrapLines: boolean;
@@ -103,6 +105,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
   diff,
   commentLabel,
   commentOrigin,
+  keptComment,
   staged,
   renderSideBySide,
   wrapLines,
@@ -140,6 +143,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
             filePath={filePath}
             diff={{ ...diff, original: text.original, modified: text.modified }}
             commentOrigin={commentOrigin}
+            keptComment={keptComment}
             staged={staged}
             renderSideBySide={renderSideBySide}
             wrapLines={wrapLines}
@@ -173,6 +177,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
         fileName={filePath}
         commentLabel={commentLabel}
         commentOrigin={commentOrigin}
+        keptComment={keptComment}
         renderSideBySide={renderSideBySide}
         wrapLines={wrapLines}
         hideWhitespace={hideWhitespace}

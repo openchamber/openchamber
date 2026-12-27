@@ -19,13 +19,8 @@ export function generateBranchSlug(): string {
   return `${adjective}-${noun}`;
 }
 
-export function generateBranchName(prefix?: string): string {
-  const slug = generateBranchSlug();
-  if (prefix && prefix.trim()) {
-    const cleanPrefix = prefix.trim().replace(/\/+$/, '');
-    return `${cleanPrefix}/${slug}`;
-  }
-  return slug;
+export function generateBranchName(): string {
+  return generateBranchSlug();
 }
 
 const GENERATED_NAME = new RegExp(`^((?:issue|discussion)-[^\\s/]+-)?(?:${ADJECTIVES.join('|')})-(?:${NOUNS.join('|')})(?:-[a-z0-9]{4})?$`);

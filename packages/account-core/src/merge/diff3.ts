@@ -112,7 +112,7 @@ export const diff3 = (baseText: string | null, localText: string, remoteText: st
   let index = 0;
   while (index < hunks.length) {
     const group: SideHunk[] = [hunks[index]!];
-    let regionStart = hunks[index]!.oStart;
+    const regionStart = hunks[index]!.oStart;
     let regionEnd = hunks[index]!.oEnd;
     index++;
     while (index < hunks.length && touches(hunks[index]!, group, regionEnd)) {
@@ -120,7 +120,6 @@ export const diff3 = (baseText: string | null, localText: string, remoteText: st
       group.push(hunks[index]!);
       index++;
     }
-    regionStart = Math.min(regionStart, ...group.map((hunk) => hunk.oStart));
     pushOk(base.slice(cursor, regionStart));
     const contentOf = (side: 'local' | 'remote'): string[] | null => {
       const own = group.filter((hunk) => hunk.side === side);

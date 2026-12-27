@@ -52,6 +52,8 @@ const ENVELOPE = /^<openchamber-session\b[^>]*>\n([\s\S]*)\n<\/openchamber-sessi
 
 export const dispatchResultBody = (text: string) => ENVELOPE.exec(text)?.[1] ?? text;
 
+const keepInside = (body: string) => body.replace(/<(?=\s*(?:\/\s*)?openchamber-session(?![\w-]))/gi, '<\\');
+
 export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId), status, origin, chosenByAuto, wakesLead }: {
   sessionId: string;
   title: string;
@@ -72,7 +74,7 @@ export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = o
   if (chosenByAuto) metadata.chosenByAuto = true;
   if (wakesLead) metadata.wakesLead = true;
   return {
-    text: `<openchamber-session ${attributes}>\n${body}\n</openchamber-session>`,
+    text: `<openchamber-session ${attributes}>\n${keepInside(body)}\n</openchamber-session>`,
     description: label,
     metadata,
   };

@@ -3,19 +3,25 @@ import http from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import type { Duplex } from 'node:stream';
 
-import type { RequestHandler } from '../shared/http-contracts.js';
+import type { JsonValue } from '../event-stream/contracts.js';
+import { isJsonObject } from '../event-stream/guards.js';
+import { carriesSecretValue, INSECURE_SECRET_ANSWER_ERROR } from '../openchamber-control/secret-request.js';
+import { isSecureOrLocalConnection } from '../security/client-address.js';
+import type { Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { UpstreamAuth, UpstreamConnections, UpstreamFailure, UpstreamPolicy } from '../upstreams/contracts.js';
 import {
   answerFailure,
   createStreamAgents,
   createUpstreamForwarder,
   forwardRequestHeaders as forwardUpstreamRequestHeaders,
+  readRequestBody,
   refuseRepeatedDirectoryHeader,
   requestedDirectories,
   stripCredentialQuery,
 } from '../upstreams/forwarder.js';
 import { isSpaceDirectory, isUnderDirectory, normalizeRemoteDirectory, spaceIdOfSpaceDirectory } from '../upstreams/remote-directory.js';
 import { SpaceError, spaceErrorProperty } from './errors.js';
+import { parseJson } from './json.js';
 import { isSpaceId } from './labels.js';
 import { SPACE_SERVER_HOST, SPACE_SERVER_PORT, spaceWorkPath } from './layout.js';
 
@@ -103,6 +109,8 @@ const REFUSED_ACROSS_BOUNDARY_ROUTES = Object.freeze([
   '/api/preview/proxy',
 ]);
 const SESSION_MOVE_ROUTE = /^\/api\/session\/[^/]+\/move(?:\/|$)/;
+const SECRET_ANSWER_ROUTE = /^\/api\/openchamber\/secret\/answer\/?$/i;
+const SECRET_ANSWER_MAX_BYTES = 512 * 1024;
 
 export function parseSpaceRoute(pathname: string): SpaceRoute | null {
   if (!pathname.toLowerCase().startsWith(SPACE_ROUTE_PREFIX)) {
@@ -315,6 +323,32 @@ export function createSpaceDispatcher({ transport, now = Date.now, logger = cons
 
   const forwarder = createUpstreamForwarder({ connections, auth: sessions.auth, policy, logger });
 
+  const forwardSecretAnswerWithoutValue = async (req: Request, res: Response, spaceId: string, innerPath: string, search: string) => {
+    if (req.readableEnded) throw policy.errors.bodyConsumed();
+    const raw = await readRequestBody(req, SECRET_ANSWER_MAX_BYTES);
+    if (raw === null) {
+      answerFailure(res, 413, 'body_too_large', 'This secret answer is larger than the host reads.');
+      return;
+    }
+    let answer: JsonValue;
+    try {
+      answer = parseJson(raw.toString('utf8'));
+    } catch {
+      answer = null;
+    }
+    if (!isJsonObject(answer)) {
+      answerFailure(res, 400, 'invalid_body', 'This secret answer is not a JSON object.');
+      return;
+    }
+    if (carriesSecretValue(answer)) {
+      answerFailure(res, 403, 'insecure_connection', INSECURE_SECRET_ANSWER_ERROR);
+      return;
+    }
+    req.headers['content-type'] = 'application/json';
+    delete req.headers['content-encoding'];
+    await forwarder.forward(req, res, spaceId, innerPath, search, { body: Buffer.from(JSON.stringify(answer), 'utf8') });
+  };
+
   const validateDirectoryHeaders: RequestHandler = (req, res, next) => {
     if (!refuseRepeatedDirectoryHeader(req, res, req.path)) next();
   };
@@ -345,7 +379,10 @@ export function createSpaceDispatcher({ transport, now = Date.now, logger = cons
       return;
     }
     stripCredentialQuery(url);
-    forwarder.forward(req, res, route.spaceId, route.path, url.search).catch((error) => {
+    const forwarding = req.method === 'POST' && SECRET_ANSWER_ROUTE.test(route.path) && !isSecureOrLocalConnection(req)
+      ? forwardSecretAnswerWithoutValue(req, res, route.spaceId, route.path, url.search)
+      : forwarder.forward(req, res, route.spaceId, route.path, url.search);
+    forwarding.catch((error) => {
       const failure = describeFailure(error);
       answerFailure(res, failure.status, failure.code, failure.message);
     });

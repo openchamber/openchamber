@@ -32,7 +32,9 @@ export const MAX_TUNNEL_PAYLOAD_BYTES =
   MAX_PLAINTEXT_FRAME_BYTES - TUNNEL_FRAME_HEADER_BYTES - BATCH_ENVELOPE_RESERVED_BYTES;
 
 export const TUNNEL_ACCEPT_ENCODING_HEADER = 'x-openchamber-tunnel-accept-encoding';
+export const TUNNEL_NO_ANSWER_HEADER = 'x-openchamber-tunnel-no-answer';
 export const TUNNEL_CONTENT_ENCODING_HEADER = 'x-openchamber-tunnel-content-encoding';
+export const TUNNEL_REUSE_HEADER = 'x-openchamber-tunnel-reuse';
 
 export const TunnelFrameType = {
   HttpRequest: 1,
@@ -48,6 +50,7 @@ export const TunnelFrameType = {
   Ping: 11,
   Pong: 12,
   DeliveryAck: 13,
+  KnownChunks: 14,
 } as const;
 
 export type TunnelFrameTypeValue = (typeof TunnelFrameType)[keyof typeof TunnelFrameType];
@@ -61,7 +64,9 @@ export interface TunnelHttpRequestPayload {
   method: string;
   path: string;
   query: string;
-  headers: Record<string, string>;
+  headers?: Record<string, string>;
+  headerSet?: number;
+  extraHeaders?: Record<string, string>;
   hasBody?: boolean;
 }
 
@@ -80,6 +85,11 @@ export interface TunnelWsOpenPayload {
   protocols?: string[];
 }
 
+export interface TunnelWsOpenedPayload {
+  protocol?: string;
+  deflate?: boolean;
+}
+
 export interface TunnelWsClosePayload {
   code: number;
   reason: string;
@@ -92,6 +102,7 @@ export interface E2eeHelloMessage {
   nonce: string;
   batch?: boolean;
   flowControl?: boolean;
+  compact?: boolean;
 }
 
 export interface E2eeReadyMessage {
@@ -99,6 +110,7 @@ export interface E2eeReadyMessage {
   v: typeof RELAY_PROTOCOL_VERSION;
   batch?: boolean;
   flowControl?: boolean;
+  compact?: boolean;
 }
 
 export const RelayCloseCode = {

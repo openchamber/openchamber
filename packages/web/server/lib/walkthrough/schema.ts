@@ -26,7 +26,6 @@ export type Walkthrough = {
   focus: string;
   chapters: WalkthroughChapter[];
   routine: { path: string; note: string }[];
-  droppedAnchors: number;
 }
 
 interface RoutineDigestFile {
@@ -131,7 +130,6 @@ export function normalizeWalkthrough(raw: ModelJson, idByAlias: Map<string, stri
   }
 
   const usedIds = new Set<string>();
-  let droppedAnchors = 0;
   let stopCount = 0;
   let observationCount = 0;
 
@@ -148,10 +146,7 @@ export function normalizeWalkthrough(raw: ModelJson, idByAlias: Map<string, stri
       const hunkIds: string[] = [];
       for (const alias of isModelArray(rawStop.hunks) ? rawStop.hunks : []) {
         const id = idByAlias.get(isModelString(alias) ? alias.trim() : '');
-        if (!id) {
-          droppedAnchors += 1;
-          continue;
-        }
+        if (!id) continue;
         if (usedIds.has(id)) continue;
         if (hunkIds.length >= MAX_HUNKS_PER_STOP) break;
         usedIds.add(id);
@@ -204,7 +199,6 @@ export function normalizeWalkthrough(raw: ModelJson, idByAlias: Map<string, stri
     focus: asString(raw.focus),
     chapters,
     routine: normalizeRoutine(raw.routine, digestFiles, idByAlias, usedIds),
-    droppedAnchors,
   };
 }
 

@@ -68,6 +68,7 @@ import type {
   SourceControlResolvedMutationTarget,
   SourceControlBindingRead,
   SourceControlRepositoryBinding,
+  SourceControlProviderBindingMutation,
   SourceControlRepositoryBindingResetIntent,
   SourceControlRepositoryContext,
   SourceControlRepositoryRemote,
@@ -94,7 +95,7 @@ import { hasExactKeys, parseEmptyMutationResult } from './source-control-mutatio
 import { isHttpUrl, parseSourceReferenceLinks } from './source-reference-link';
 import { parseRepositoryRemote } from './repository-remote';
 import { BUILT_IN_SOURCE_CONTROL_PROVIDERS, fetchSourceControlProviders, providerPath } from './source-control-providers';
-import { createBranchWrites } from './source-control-branch-writes';
+import { createBranchWrites, write } from './source-control-branch-writes';
 import { parseReviewerStates } from './review-state';
 import { isBooleanValue, isNonEmptyString, isNumberValue, isPositiveSafeInteger, isStringValue, type BoundaryScalar } from './boundary-guards';
 
@@ -328,47 +329,42 @@ const repositoryRequest = async <TResult extends ErrorResponse>(fetch: SourceCon
   return payload;
 };
 
-export const configureWebTransportBinding = async (
-  intent: GitTransportBindingIntent,
-  fetch: SourceControlFetch = runtimeFetch,
-): Promise<GitTransportBindingResult> => {
-  const response = await fetch('/api/source-control/binding/transport', {
+const postBinding = async (
+  fetch: SourceControlFetch,
+  path: string,
+  intent: GitTransportBindingIntent | GitTransportBindingRemovalIntent | GitAuxiliaryBindingIntent | SourceControlRepositoryBindingResetIntent | SourceControlProviderBindingMutation,
+  failure: string,
+) => {
+  const response = await fetch(`/api/source-control/binding/${path}`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(intent),
   });
   const payload: RepositoryBindingDTO = await response.json();
-  if (!response.ok) throw new SourceControlRequestError(payload.error || 'Git transport configuration failed', payload.code);
-  return { status: 'configured', binding: parseRepositoryBinding(payload) };
+  if (!response.ok) throw new SourceControlRequestError(payload.error || failure, payload.code);
+  return parseRepositoryBinding(payload);
 };
+
+export const configureWebTransportBinding = async (
+  intent: GitTransportBindingIntent,
+  fetch: SourceControlFetch = runtimeFetch,
+): Promise<GitTransportBindingResult> => ({
+  status: 'configured', binding: await postBinding(fetch, 'transport', intent, 'Git transport configuration failed'),
+});
 
 export const removeWebTransportBinding = async (
   intent: GitTransportBindingRemovalIntent,
   fetch: SourceControlFetch = runtimeFetch,
-): Promise<GitTransportBindingRemovalResult> => {
-  const response = await fetch('/api/source-control/binding/transport/remove', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(intent),
-  });
-  const payload: RepositoryBindingDTO = await response.json();
-  if (!response.ok) throw new SourceControlRequestError(payload.error || 'Git transport removal failed', payload.code);
-  return { status: 'removed', binding: parseRepositoryBinding(payload) };
-};
+): Promise<GitTransportBindingRemovalResult> => ({
+  status: 'removed', binding: await postBinding(fetch, 'transport/remove', intent, 'Git transport removal failed'),
+});
 
 export const configureWebAuxiliaryBinding = async (
   intent: GitAuxiliaryBindingIntent,
   fetch: SourceControlFetch = runtimeFetch,
-): Promise<GitAuxiliaryBindingResult> => {
-  const response = await fetch('/api/source-control/binding/auxiliary', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(intent),
-  });
-  const payload: RepositoryBindingDTO = await response.json();
-  if (!response.ok) throw new SourceControlRequestError(payload.error || 'Git auxiliary transport configuration failed', payload.code);
-  return { status: 'configured', binding: parseRepositoryBinding(payload) };
-};
+): Promise<GitAuxiliaryBindingResult> => ({
+  status: 'configured', binding: await postBinding(fetch, 'auxiliary', intent, 'Git auxiliary transport configuration failed'),
+});
 
 const request = async <TResult extends ErrorResponse | null>(
   fetch: SourceControlFetch,
@@ -1166,30 +1162,8 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     repositoryBinding: async (directory) => parseRepositoryBinding(await repositoryRequest<RepositoryBindingDTO>(
       fetch, '/api/source-control/binding', directory,
     )),
-    resetRepositoryBinding: async (input: SourceControlRepositoryBindingResetIntent) => {
-      const response = await fetch('/api/source-control/binding/reset', {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
-      const payload: RepositoryBindingDTO = await response.json();
-      if (!response.ok) {
-        throw new SourceControlRequestError(payload.error || response.statusText || 'Source control binding reset failed', payload.code);
-      }
-      return parseRepositoryBinding(payload);
-    },
-    repositoryProviderBindingMutate: async (input) => {
-      const response = await fetch('/api/source-control/binding/provider', {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
-      const payload: RepositoryBindingDTO = await response.json();
-      if (!response.ok) {
-        throw new SourceControlRequestError(payload.error || response.statusText || 'Source control binding request failed', payload.code);
-      }
-      return parseRepositoryBinding(payload);
-    },
+    resetRepositoryBinding: (input: SourceControlRepositoryBindingResetIntent) => postBinding(fetch, 'reset', input, 'Source control binding reset failed'),
+    repositoryProviderBindingMutate: (input) => postBinding(fetch, 'provider', input, 'Source control binding request failed'),
     providers: async () => {
       const descriptors = await fetchSourceControlProviders(fetch);
       rememberProviderInstances(descriptors);
@@ -1310,11 +1284,10 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     authActivate: async (identity, accountId, directory) => {
       const normalized = normalizeIdentity(identity);
-      return parseProviderAuthStatus(await post<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/activate', { accountId }, machineScopeQuery(directory)), normalized);
+      return parseProviderAuthStatus(await post<ProviderAuthStatusDTO & ErrorResponse>(fetch, identity, '/auth/activate', { accountId }, machineScopeQuery(directory)), normalized);
     },
     authSetCliDisabled: async (identity, disabled) => {
-      const normalized = normalizeIdentity(identity);
-      const payload = await post<{ disabled?: boolean; error?: string }>(fetch, normalized, '/auth/cli', { disabled });
+      const payload = await post<{ disabled?: boolean; error?: string }>(fetch, identity, '/auth/cli', { disabled });
       return { disabled: Boolean(payload.disabled) };
     },
 
@@ -1343,48 +1316,12 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       const result = await post<MutationReceiptDTO>(fetch, identity, '/issues/update', body);
       return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
     },
-    changeRequestCommentUpdate: async (payload: CommentUpdateInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/comment/update', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId, body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestCommentDelete: async (payload: CommentDeleteInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/comment/delete', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    issueCommentUpdate: async (payload: CommentUpdateInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/issues/comment/update', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId, body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    issueCommentDelete: async (payload: CommentDeleteInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/issues/comment/delete', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    discussionCommentUpdate: async (payload: CommentUpdateInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/discussions/comment/update', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId, body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    discussionCommentDelete: async (payload: CommentDeleteInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/discussions/comment/delete', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
+    changeRequestCommentUpdate: (payload: CommentUpdateInput) => write(fetch, '/pr/comment/update', payload, { commentId: payload.commentId, body: payload.body }),
+    changeRequestCommentDelete: (payload: CommentDeleteInput) => write(fetch, '/pr/comment/delete', payload, { commentId: payload.commentId }),
+    issueCommentUpdate: (payload: CommentUpdateInput) => write(fetch, '/issues/comment/update', payload, { commentId: payload.commentId, body: payload.body }),
+    issueCommentDelete: (payload: CommentDeleteInput) => write(fetch, '/issues/comment/delete', payload, { commentId: payload.commentId }),
+    discussionCommentUpdate: (payload: CommentUpdateInput) => write(fetch, '/discussions/comment/update', payload, { commentId: payload.commentId, body: payload.body }),
+    discussionCommentDelete: (payload: CommentDeleteInput) => write(fetch, '/discussions/comment/delete', payload, { commentId: payload.commentId }),
     changeRequestUpdate: async (payload: UpdateChangeRequestInput) => {
       const identity = normalizeIdentity(payload);
       const body: UpdateBody = { ...mutationBody(payload, identity, 'existing'), title: payload.title };
@@ -1410,34 +1347,10 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/draft', mutationBody(payload, identity, 'existing'));
       return parseMutationReceipt(result, payload, identity, parseDraftMutationResult);
     },
-    changeRequestComment: async (payload: CommentInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/comment', {
-        ...mutationBody(payload, identity, 'existing'), body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestStartThread: async (payload: CommentInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/thread/start', {
-        ...mutationBody(payload, identity, 'existing'), body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestReplyToThread: async (payload: ThreadReplyInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/thread/reply', {
-        ...mutationBody(payload, identity, 'existing'), threadId: payload.threadId, body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestResolveThread: async (payload: ThreadResolveInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/thread/resolve', {
-        ...mutationBody(payload, identity, 'existing'), threadId: payload.threadId, resolved: payload.resolved,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
+    changeRequestComment: (payload: CommentInput) => write(fetch, '/pr/comment', payload, { body: payload.body }),
+    changeRequestStartThread: (payload: CommentInput) => write(fetch, '/pr/thread/start', payload, { body: payload.body }),
+    changeRequestReplyToThread: (payload: ThreadReplyInput) => write(fetch, '/pr/thread/reply', payload, { threadId: payload.threadId, body: payload.body }),
+    changeRequestResolveThread: (payload: ThreadResolveInput) => write(fetch, '/pr/thread/resolve', payload, { threadId: payload.threadId, resolved: payload.resolved }),
     changeRequestReview: async (payload: ReviewChangeRequestInput) => {
       const identity = normalizeIdentity(payload);
       const context = mutationBody(payload, identity, 'existing');
@@ -1458,40 +1371,15 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       return parseMutationReceipt(result, payload, identity, parseReviewMutationResult);
     },
     changeRequestReviewState: (context, ref) => fetchChangeRequestReviewState(fetch, context, ref),
-    changeRequestReviewComment: async (payload: ReviewCommentInput) => {
-      const identity = normalizeIdentity(payload);
-      const position = payload.line === undefined
-        ? { path: payload.path }
-        : { path: payload.path, side: payload.side, line: payload.line, startLine: payload.startLine };
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/review/comment', {
-        ...mutationBody(payload, identity, 'existing'), ...position, body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestReviewCommentUpdate: async (payload: ReviewCommentUpdateInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/review/comment/update', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId, body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestReviewCommentDelete: async (payload: ReviewCommentDeleteInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/review/comment/delete', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestReviewDiscard: async (payload: ReviewDiscardInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/review/discard', mutationBody(payload, identity, 'existing'));
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestDismissReview: async (payload: ReviewDismissInput) => {
-      const identity = normalizeIdentity(payload);
-      const body = { ...mutationBody(payload, identity, 'existing'), reviewId: payload.reviewId, message: payload.message, dismissed: payload.dismissed };
-      return parseMutationReceipt(await post<MutationReceiptDTO>(fetch, identity, '/pr/review/dismiss', body), payload, identity, parseEmptyMutationResult);
-    },
+    changeRequestReviewComment: (payload: ReviewCommentInput) => write(fetch, '/pr/review/comment', payload, {
+      path: payload.path,
+      ...(payload.line !== undefined && { side: payload.side, line: payload.line, startLine: payload.startLine }),
+      body: payload.body,
+    }),
+    changeRequestReviewCommentUpdate: (payload: ReviewCommentUpdateInput) => write(fetch, '/pr/review/comment/update', payload, { commentId: payload.commentId, body: payload.body }),
+    changeRequestReviewCommentDelete: (payload: ReviewCommentDeleteInput) => write(fetch, '/pr/review/comment/delete', payload, { commentId: payload.commentId }),
+    changeRequestReviewDiscard: (payload: ReviewDiscardInput) => write(fetch, '/pr/review/discard', payload, {}),
+    changeRequestDismissReview: (payload: ReviewDismissInput) => write(fetch, '/pr/review/dismiss', payload, { reviewId: payload.reviewId, message: payload.message, dismissed: payload.dismissed }),
     changeRequestSetState: async (payload: SetStateInput) => {
       const identity = normalizeIdentity(payload);
       const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/state', {
@@ -1500,27 +1388,9 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       return parseMutationReceipt(result, payload, identity, parseStateMutationResult);
     },
     ...createItemWrites(fetch),
-    changeRequestSetLabels: async (payload: SetLabelsInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/labels', {
-        ...mutationBody(payload, identity, 'existing'), labels: payload.labels, add: payload.add, remove: payload.remove,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    issueSetLabels: async (payload: SetLabelsInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/issues/labels', {
-        ...mutationBody(payload, identity, 'existing'), labels: payload.labels, add: payload.add, remove: payload.remove,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
-    changeRequestSetReviewers: async (payload: SetReviewersInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/reviewers', {
-        ...mutationBody(payload, identity, 'existing'), reviewers: payload.reviewers,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
+    changeRequestSetLabels: (payload: SetLabelsInput) => write(fetch, '/pr/labels', payload, { labels: payload.labels, add: payload.add, remove: payload.remove }),
+    issueSetLabels: (payload: SetLabelsInput) => write(fetch, '/issues/labels', payload, { labels: payload.labels, add: payload.add, remove: payload.remove }),
+    changeRequestSetReviewers: (payload: SetReviewersInput) => write(fetch, '/pr/reviewers', payload, { reviewers: payload.reviewers }),
     refreshProviderReads: async (identity, scope) => {
       const query = 'item' in scope
         ? new URLSearchParams({ scope: 'item', owner: scope.item.owner, repo: scope.item.repo, number: String(scope.item.number) })
@@ -1529,13 +1399,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     referenceLabels: async (context, project) => parseLabelChoices(await readRepositoryChoices(fetch, context, project, '/references/labels')),
     referenceReviewers: async (context, project, role) => parseReviewerChoices(await readRepositoryChoices(fetch, context, project, '/references/reviewers', role)),
-    issueComment: async (payload: CommentInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/issues/comment', {
-        ...mutationBody(payload, identity, 'existing'), body: payload.body,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
+    issueComment: (payload: CommentInput) => write(fetch, '/issues/comment', payload, { body: payload.body }),
     discussionComment: async (payload: DiscussionCommentInput) => {
       const identity = normalizeIdentity(payload);
 
@@ -1555,13 +1419,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
         : { ...context, state: 'open' });
       return parseMutationReceipt(result, payload, identity, parseStateMutationResult);
     },
-    discussionSetAnswer: async (payload: SetDiscussionAnswerInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/discussions/answer', {
-        ...mutationBody(payload, identity, 'existing'), commentId: payload.commentId, answer: payload.answer,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
+    discussionSetAnswer: (payload: SetDiscussionAnswerInput) => write(fetch, '/discussions/answer', payload, { commentId: payload.commentId, answer: payload.answer }),
     discussionUpdate: async (payload: UpdateDiscussionInput) => {
       const identity = normalizeIdentity(payload);
       const body: UpdateBody = { ...mutationBody(payload, identity, 'existing'), title: payload.title };
@@ -1569,13 +1427,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       const result = await post<MutationReceiptDTO>(fetch, identity, '/discussions/update', body);
       return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
     },
-    discussionSetLabels: async (payload: SetLabelsInput) => {
-      const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/discussions/labels', {
-        ...mutationBody(payload, identity, 'existing'), labels: payload.labels, add: payload.add, remove: payload.remove,
-      });
-      return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
-    },
+    discussionSetLabels: (payload: SetLabelsInput) => write(fetch, '/discussions/labels', payload, { labels: payload.labels, add: payload.add, remove: payload.remove }),
     changeRequestsList: async (context, listOptions): Promise<PageResult<ChangeRequest>> => {
       const normalized = normalizeIdentity(context);
       const query = boundReadQuery(context);

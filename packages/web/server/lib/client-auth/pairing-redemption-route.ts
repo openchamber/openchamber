@@ -1,5 +1,7 @@
 import { isNumber, isString } from '../shared/object-guards.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
+import type { GetServerId } from '../server-frame/server-identity.js';
+import { readServerIdentity } from '../server-frame/server-identity.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
 import type { RedemptionInput } from './contracts.js';
 import type { createClientPairingRuntime } from './pairing.js';
@@ -19,13 +21,14 @@ interface PairingRedemptionDependencies {
   removeClientPushDevices: ReturnType<typeof createClientPushAccess>['removeDevicesOfClients'];
   reconcileRelay: () => Promise<void>;
   getServerLabel: () => string;
+  getServerId: GetServerId;
 }
 
 const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
 
 export const registerPairingRedemptionRoute = (app: Application, {
   express, clientPairingRuntime, rateLimiter, requestIp, readBody, requestOrigin,
-  removeClientPushDevices, reconcileRelay, getServerLabel,
+  removeClientPushDevices, reconcileRelay, getServerLabel, getServerId,
 }: PairingRedemptionDependencies) => {
   const rateLimitKey = (req: Request) => {
     const pairingId = readBody(req)?.pairingId;
@@ -64,6 +67,7 @@ export const registerPairingRedemptionRoute = (app: Application, {
         });
       }
       void reconcileRelay();
+      const identity = await readServerIdentity(getServerId);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         ok: true,
@@ -74,6 +78,7 @@ export const registerPairingRedemptionRoute = (app: Application, {
         },
         client: result.client,
         clientToken: result.token,
+        ...identity,
       });
     } catch (error) {
       if (hasErrorDetails(error) && error.message === INVALID_PAIRING) {

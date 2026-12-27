@@ -36,6 +36,7 @@ export interface RelayHostOptions {
   batchWindowMs?: number;
   batch?: boolean;
   flowControl?: boolean;
+  compact?: boolean;
 }
 
 interface DataSocket {
@@ -93,7 +94,7 @@ const resolveBatchWindowMs = (option: number | undefined) => {
 
 export const describeRelayError = (cause: unknown) => redactSensitiveText(String(((hasErrorMessage(cause) ? cause.message : undefined) ?? cause) || ''));
 
-export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, onStatus, onShareState, onHookEvent, logger = console, createSocket = openRelaySocket, batchWindowMs, batch, flowControl }: RelayHostOptions) => {
+export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, onStatus, onShareState, onHookEvent, logger = console, createSocket = openRelaySocket, batchWindowMs, batch, flowControl, compact }: RelayHostOptions) => {
   const { version }: { version?: unknown } = createRequire(import.meta.url)(webPackagePaths.packageJson);
   const platform = process.env.OPENCHAMBER_RUNTIME || 'web';
   const resolveLocalPort = getLocalPort ?? (() => localPort);
@@ -221,7 +222,7 @@ export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, on
       teardownDataSocket(connectionId);
     }, openTimeoutMs);
 
-    const handshake = createHostHandshake(identity.hostEncPrivateKey, { batch: localBatch, flowControl });
+    const handshake = createHostHandshake(identity.hostEncPrivateKey, { batch: localBatch, flowControl, compact });
     let channel: RelayChannel | null = null;
     let batchNegotiated = false;
     let processing = Promise.resolve();
@@ -277,14 +278,15 @@ export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, on
             ? createOutboundFrameBatcher({ windowMs: resolvedBatchWindowMs, sendBatch: (frames) => sendEncryptedPlaintext(encodeFrameBatch(frames)) })
             : null;
           entry.tunnel = createTunnelHost({
+            compact: action.compact,
             connectionId,
             getLocalPort: resolveLocalPort,
             getBufferedAmount: () => socket.bufferedAmount,
             responseChunkBytes: entry.scheduler ? DOWNSTREAM_CHUNK_BYTES : undefined,
             cancelPendingFrames: streamId => entry.scheduler?.cancel(streamId),
-            sendFrame: (plaintextFrame) => {
+            sendFrame: (plaintextFrame, waitMs) => {
               if (dataSockets.get(connectionId) !== entry || socket.readyState !== WebSocket.OPEN) return;
-              if (entry.scheduler) return entry.scheduler.send(plaintextFrame);
+              if (entry.scheduler) return entry.scheduler.send(plaintextFrame, waitMs);
               if (entry.batcher) entry.batcher.enqueue(plaintextFrame);
               else return sendEncryptedPlaintext(plaintextFrame);
             },

@@ -386,7 +386,9 @@ export function createPluginsStore(getPluginsConfigDirectory: () => string | nul
             return response;
           }, get);
           if (result.ok && nextSpec) {
-            const entry = get().entries.find((plugin) => plugin.spec === nextSpec && plugin.scope === existing?.scope);
+            const findSaved = (spec: string) => get().entries.find((plugin) => plugin.spec === spec && plugin.scope === existing?.scope);
+            const entry = findSaved(nextSpec) ?? findSaved(`git+${nextSpec}`);
+            if (entry && get().selectedId === id) set({ selectedId: entry.id });
             void get().loadRegistryInfo({ specs: [entry ? getPluginRegistryKey(entry) : nextSpec], force: true });
           }
           return result;

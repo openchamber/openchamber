@@ -67,7 +67,7 @@ export const MobileStatusPane: React.FC<{
             {layout.allSectionsHidden ? t('chat.workStatus.sections.allHidden') : t('chat.workStatus.mobileEmpty')}
           </span>
           {layout.allSectionsHidden ? (
-            <Button variant="link" size="sm" onClick={() => onSectionsDialogOpenChange(true)} className="mt-2 normal-case text-muted-foreground hover:text-foreground">
+            <Button variant="link" size="sm" onClick={() => onSectionsDialogOpenChange(true)} className="mt-2 normal-case text-muted-foreground hover:text-foreground active:text-foreground">
               {t('chat.workStatus.sections.open')}
             </Button>
           ) : null}

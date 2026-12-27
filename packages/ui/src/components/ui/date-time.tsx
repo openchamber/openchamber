@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
@@ -97,57 +98,35 @@ const parse24hTime = (value: string): { hour24: string; hour12: string; minute: 
 };
 
 const to24hTime = (hour12: string, minute: string, meridiem: 'AM' | 'PM'): string => {
-  const hourNumRaw = Number(hour12);
-  const minuteNumRaw = Number(minute);
-  const hourNum = Number.isFinite(hourNumRaw) ? Math.min(12, Math.max(1, hourNumRaw)) : 12;
-  const minuteNum = Number.isFinite(minuteNumRaw) ? Math.min(59, Math.max(0, minuteNumRaw)) : 0;
-
-  let hour24 = hourNum % 12;
-  if (meridiem === 'PM') {
-    hour24 += 12;
-  }
-  return `${String(hour24).padStart(2, '0')}:${String(minuteNum).padStart(2, '0')}`;
+  const hour24 = (Number(hour12) % 12) + (meridiem === 'PM' ? 12 : 0);
+  return `${String(hour24).padStart(2, '0')}:${minute}`;
 };
 
 const getValidNumber = (value: string, config: { max: number; min?: number; loop?: boolean }) => {
   const { max, min = 0, loop = false } = config;
   let numericValue = Number.parseInt(value, 10);
 
-  if (Number.isFinite(numericValue)) {
-    if (!loop) {
-      if (numericValue > max) {
-        numericValue = max;
-      }
-      if (numericValue < min) {
-        numericValue = min;
-      }
-    } else {
-      if (numericValue > max) {
-        numericValue = min;
-      }
-      if (numericValue < min) {
-        numericValue = max;
-      }
+  if (!loop) {
+    if (numericValue > max) {
+      numericValue = max;
     }
-    return String(numericValue).padStart(2, '0');
+    if (numericValue < min) {
+      numericValue = min;
+    }
+  } else {
+    if (numericValue > max) {
+      numericValue = min;
+    }
+    if (numericValue < min) {
+      numericValue = max;
+    }
   }
-
-  return '00';
+  return String(numericValue).padStart(2, '0');
 };
 
-const getValid12Hour = (value: string) => {
-  if (/^(0[1-9]|1[0-2])$/.test(value)) {
-    return value;
-  }
-  return getValidNumber(value, { min: 1, max: 12 });
-};
+const getValid12Hour = (value: string) => getValidNumber(value, { min: 1, max: 12 });
 
-const getValidMinute = (value: string) => {
-  if (/^[0-5][0-9]$/.test(value)) {
-    return value;
-  }
-  return getValidNumber(value, { max: 59 });
-};
+const getValidMinute = (value: string) => getValidNumber(value, { max: 59 });
 
 const getArrowHour = (value: string, step: number) => {
   return getValidNumber(String(Number.parseInt(value, 10) + step), { min: 1, max: 12, loop: true });
@@ -201,13 +180,7 @@ export const TimePill: React.FC<TimePillProps> = ({
     max: 23,
     loop: true,
   });
-  const to24hFrom24Hour = (hour24: string, minute: string) => {
-    const hourNumRaw = Number(hour24);
-    const minuteNumRaw = Number(minute);
-    const hourNum = Number.isFinite(hourNumRaw) ? Math.min(23, Math.max(0, hourNumRaw)) : 0;
-    const minuteNum = Number.isFinite(minuteNumRaw) ? Math.min(59, Math.max(0, minuteNumRaw)) : 0;
-    return `${String(hourNum).padStart(2, '0')}:${String(minuteNum).padStart(2, '0')}`;
-  };
+  const to24hFrom24Hour = (hour24: string, minute: string) => `${hour24}:${minute}`;
 
   const onHourChange = (raw: string) => {
     const digits = raw.replace(/\D/g, '').slice(0, 2);
@@ -329,7 +302,7 @@ export const TimePill: React.FC<TimePillProps> = ({
         <Select value={parts.meridiem} onValueChange={(next) => setPeriod(next as 'AM' | 'PM')}>
           <SelectTrigger
             aria-label={periodAriaLabel}
-            className="ms-1 h-6 min-h-6 w-fit bg-transparent dark:bg-transparent ps-2 pe-1 shadow-none hover:bg-interactive-hover"
+            className="ms-1 h-6 min-h-6 w-fit bg-transparent dark:bg-transparent ps-2 pe-1 shadow-none hover:bg-transparent dark:hover:bg-transparent hover:[&_svg]:text-foreground"
           >
             <SelectValue>{parts.meridiem === 'PM' ? pmLabel : amLabel}</SelectValue>
           </SelectTrigger>
@@ -405,7 +378,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
             <div className="mb-2 flex items-center justify-between">
               <button
                 type="button"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => setMonth((previous) => shiftMonth(previous, -1))}
                 aria-label={t('sessions.scheduledTasks.editor.date.previousMonth')}
                 disabled={atFirstMonth}
@@ -417,7 +390,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
               </div>
               <button
                 type="button"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-interactive-hover"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
                 onClick={() => setMonth((previous) => shiftMonth(previous, 1))}
                 aria-label={t('sessions.scheduledTasks.editor.date.nextMonth')}
               >
@@ -451,7 +424,6 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
                     key={isoDate}
                     type="button"
                     onClick={() => {
-                      if (isPast) return;
                       pick(isoDate);
                       setOpen(false);
                     }}
@@ -459,7 +431,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
                     className={cn(
                       'h-8 rounded-md typography-ui-label',
                       dayClass,
-                      isToday && !isSelected && 'ring-1 ring-inset ring-ring bg-interactive-selection text-interactive-selection-foreground',
+                      isToday && !isSelected && 'font-semibold ring-1 ring-inset ring-[color-mix(in_srgb,var(--foreground)_30%,transparent)]',
                       isPast && 'cursor-not-allowed opacity-45',
                     )}
                   >
@@ -483,6 +455,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
                 {t('sessions.scheduledTasks.editor.date.jumpToToday')}
               </Button>
             </div>
+            <GlassRedrawGuard />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

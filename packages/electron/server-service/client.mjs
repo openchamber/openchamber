@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { z } from 'zod';
 import {
   PROTOCOL_VERSION,
   attachLineReader,
@@ -19,6 +18,7 @@ import { endpointAnswers } from './control-server.mjs';
 
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const CONNECT_POLL_MS = 100;
+const START_TIMEOUT_MS = 60_000;
 const SHUTDOWN_REQUEST_TIMEOUT_MS = 5_000;
 const STOP_DEADLINE_MS = 25_000;
 const MAX_REPLACEMENTS = 2;
@@ -39,15 +39,6 @@ const killServiceTree = (pid) => {
       process.kill(target, 'SIGKILL');
     } catch {}
   }
-};
-
-const olderServiceInfoSchema = z.looseObject({ pid: z.number().int().positive(), state: z.string() });
-
-const readServiceInfo = (raw) => {
-  const parsed = serviceInfoSchema.safeParse(raw);
-  if (parsed.success) return parsed.data;
-  const older = olderServiceInfoSchema.parse(raw);
-  return { protocol: 0, appVersion: '', buildId: '', launchKey: '', generation: String(older.pid), pid: older.pid, startedAt: 0, state: older.state === 'stopping' ? 'stopping' : 'ready', port: null, error: null };
 };
 
 const handshake = (userDataDir, { handlers, onAttached, onEvent, onClose }) => new Promise((resolve, reject) => {
@@ -92,7 +83,7 @@ const handshake = (userDataDir, { handlers, onAttached, onEvent, onClose }) => n
       }
       clearTimeout(timer);
       attached = { socket, request: requester.request };
-      onAttached(attached, readServiceInfo(message.info));
+      onAttached(attached, message.info);
       resolve(attached);
     } else if (message.t === 'refused') {
       fail(new Error(`the server refused the connection: ${message.reason}`));
@@ -206,8 +197,8 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
 
   const isReplaceable = () => info.buildId !== buildId || info.launchKey !== launchKey;
 
-  const connectOrStart = async ({ startTimeoutMs = 60_000 } = {}) => {
-    const deadline = Date.now() + startTimeoutMs;
+  const connectOrStart = async () => {
+    const deadline = Date.now() + START_TIMEOUT_MS;
     let replacements = 0;
     for (;;) {
       const started = !(await tryAttach());
@@ -237,8 +228,6 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
   return {
     connectOrStart,
     startedHere: () => spawned,
-    info: () => info,
-    getPort: () => info?.port ?? null,
     getOpenCodeProcessInfo: () => openCodeProcess,
     trustClientToken: (token) => request('trustClientToken', { token }),
     setHostState: (hostState) => request('setHostState', hostState).catch(() => false),

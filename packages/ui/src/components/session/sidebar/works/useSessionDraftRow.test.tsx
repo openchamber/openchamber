@@ -41,7 +41,7 @@ describe('discarding an open draft', () => {
     const root = createRoot(container);
     const Row = () => {
       const row = useSessionDraftRow(draft, () => {});
-      return <button onClick={row.discard}>Discard</button>;
+      return <button onClick={row.discard} title={row.label}>Discard</button>;
     };
     try {
       await store.save(draft.id, { ...draft, attachments: [] });
@@ -49,7 +49,8 @@ describe('discarding an open draft', () => {
       await act(async () => container.querySelector('button')?.click());
       expect(readChatDraft(identity).text).toBe('Unsynced edit');
 
-      await store.save(draft.id, { ...draft, text: 'Revised', attachments: [] });
+      await act(async () => store.save(draft.id, { ...draft, text: 'Revised', attachments: [] }));
+      expect(container.querySelector('button')?.title).toBe('Revised');
       expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: draft.id, text: 'Revised' }]);
       await act(async () => {
         useSessionUIStore.getState().openNewSessionDraft({ workDraftId: draft.id, directoryOverride: draft.directory });

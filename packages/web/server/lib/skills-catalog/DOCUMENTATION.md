@@ -59,8 +59,8 @@ by `install.ts`. Its implementation derives the path from environment variables
 and the home directory. Conversion imports that owner value.
 
 Install results expose the validated scope and generated target source, with
-separate success and failure shapes. Scope, target source, selections and the
-default subpath retain their input checks. Skill names come from
+separate success and failure shapes. Scope, target source and selections
+retain their input checks. Skill names come from
 `path.posix.basename`, which already returns a string. Conflict decisions retain
 ordinary dictionary lookup and truthiness behavior, including inherited keys.
 Copying a skill keeps file permissions best-effort if `chmod` fails.
@@ -97,7 +97,7 @@ The following functions are exported and used by the web server:
 - `scanSkillsRepository({ source, subpath, defaultSubpath, identity, credentialResolver })`: Scan a Git repository for skills by cloning it and reading its `SKILL.md` files. Account identities use their connected HTTPS credential, SSH identities use their managed key, anonymous identities use credential-free HTTPS, and no identity (labelled "This machine" in the catalog dialog) uses the server's own Git configuration and credential helpers.
 
 ### Git Repository Installation (`install.js`)
-- `installSkillsFromRepository({ source, subpath, defaultSubpath, identity, credentialResolver, scope, targetSource, workingDirectory, userSkillDir, selections, conflictPolicy, conflictDecisions })`: Install selected skills from a Git repository. It uses the same identity transports as scanning and supports user/project scopes, opencode/agents targets, conflict resolution (prompt/skipAll/overwriteAll), and sparse checkout.
+- `installSkillsFromRepository({ source, subpath, identity, credentialResolver, scope, targetSource, workingDirectory, userSkillDir, selections, conflictPolicy, conflictDecisions })`: Install selected skills from a Git repository. It uses the same identity transports as scanning and supports user/project scopes, opencode/agents targets, conflict resolution (prompt/skipAll/overwriteAll), and sparse checkout.
 
 ### Install provenance (`installed-sources.js`)
 The catalog's Installed badge used to match by name alone, so every same-named entry from every source read as installed (#4756). An install that names its catalog `sourceId` now records `{ skillName, skillDir, sourceId, scope, source, sourceRef }` in `skills-installed-sources.json` in the OpenChamber data dir (`version: 1`, mode 0600, atomic rename through a per-write temporary name).
@@ -126,8 +126,8 @@ The following functions are internal helpers used by exported functions:
 - `copyDirectoryNoSymlinks(srcDir, dstDir)`: Copy directory contents without symlinks, with path traversal protection.
 - `normalizeUserSkillDir(userSkillDir)`: Normalize the user skill directory path (handles the legacy `skill` directory in the XDG config location, or `~/.config/opencode/skill` when XDG is unset, by selecting the plural `skills` directory when appropriate).
 
-### Git Clone Helpers (`install.js`, `scan.js`)
-- `cloneRepo({ cloneUrl, identity, credentialResolver, tempDir, ref })`: Clone git repository with preferred partial clone (`--filter=blob:none`) and fallback, on `ref` when the source names one. Uses non-interactive mode.
+### Git Clone Helper (`git.js`)
+- `cloneRepo({ cloneUrl, identity, credentialResolver, tempDir, timeoutMs, ref })`: Clone git repository with preferred partial clone (`--filter=blob:none`) and fallback, on `ref` when the source names one. Uses non-interactive mode.
 
 ### SKILL.md Parsing (`scan.js`)
 - `parseSkillMd(content)`: Parse YAML frontmatter from SKILL.md content. Returns `{ ok, frontmatter, warnings }`.
@@ -140,8 +140,6 @@ The following functions are internal helpers used by exported functions:
 
 ### Scan Skills Repository Response
 - `ok`: Boolean indicating success.
-- `normalizedRepo`: Normalized repo string (`owner/repo`).
-- `effectiveSubpath`: Effective subpath used for scanning (may be from source string or defaultSubpath).
 - `items`: Array of skill items with `{ repoSource, repoSubpath, skillDir, skillName, frontmatterName, description, installable, warnings }`. `skillDir` is the directory relative to the repository root and already includes `repoSubpath`, so a consumer that builds a repository path must not prepend the subpath again. `repoSubpath` describes the source (and is what a reinstall passes back), not a prefix to strip from `skillDir`.
 - `error`: Error object with `{ kind, message }` on failure.
 
@@ -154,8 +152,6 @@ The following functions are internal helpers used by exported functions:
 ### Parse Source Response
 - `ok`: Boolean indicating success.
 - `host`: Git host (e.g., `github.com`, `gitlab.com`).
-- `owner`: Repository owner.
-- `repo`: Repository name.
 - `cloneUrlSsh`: SSH clone URL.
 - `cloneUrlHttps`: HTTPS clone URL.
 - `effectiveSubpath`: Subpath for scanning (from source string or options).

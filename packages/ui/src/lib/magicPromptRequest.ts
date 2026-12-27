@@ -2,14 +2,7 @@ import { z } from 'zod';
 import { remoteDirectoryHeaders } from './locations/location';
 import { runtimeFetch } from './runtime-fetch';
 
-export class MagicPromptError extends Error {
-  constructor(message: string, readonly code: string | null = null) {
-    super(message);
-    this.name = 'MagicPromptError';
-  }
-}
-
-const errorPayloadSchema = z.object({ error: z.string().min(1), code: z.string().optional() });
+const errorPayloadSchema = z.object({ error: z.string().min(1) });
 
 export const requestMagicPrompt = async <T>(
   path: string,
@@ -30,9 +23,9 @@ export const requestMagicPrompt = async <T>(
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const error = errorPayloadSchema.safeParse(payload);
-    throw new MagicPromptError(error.data?.error ?? failureMessage, error.data?.code ?? null);
+    throw new Error(error.data?.error ?? failureMessage);
   }
   const parsed = schema.safeParse(payload);
-  if (!parsed.success) throw new MagicPromptError(`${failureMessage}: unexpected response`);
+  if (!parsed.success) throw new Error(`${failureMessage}: unexpected response`);
   return parsed.data;
 };

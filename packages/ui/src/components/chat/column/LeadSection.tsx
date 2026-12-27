@@ -16,7 +16,7 @@ export function LeadDisclosure({ id, title, detail, children }: {
   const [expanded, toggle] = usePageValue(`detail:${id}`);
   return <div data-lead-disclosure={id}>
     <button type="button" aria-expanded={!!expanded} onClick={() => toggle(expanded ? 0 : 1)}
-      className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-start typography-meta text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:bg-interactive-hover focus-visible:text-foreground pointer-coarse:min-h-11">
+      className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-start typography-meta text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11">
       <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1">
         {title}
@@ -38,11 +38,11 @@ export function LeadSection({ kind, count, more, children }: {
       <h3>
         <button type="button" data-lead-completed={kind === 'completed' ? '' : undefined}
           aria-expanded={!!expanded} onClick={() => setExpanded(expanded ? 0 : 1)}
-          className="flex min-h-[2.55rem] w-full items-center gap-2 rounded-md px-2 text-start typography-meta text-foreground hover:bg-interactive-hover/50 focus-visible:bg-interactive-hover pointer-coarse:min-h-11">
+          className="group/lead-section flex min-h-[2.55rem] w-full items-center gap-2 rounded-md px-2 text-start typography-meta text-[var(--oc-text-intermediate)] transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11">
           <Icon name={section.icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="font-semibold">{t(section.title)}</span>
+          <span className="font-medium">{t(section.title)}</span>
           {count !== undefined ? <bdi className="oc-tile-inset rounded-full px-1.5 py-0.5 typography-micro tabular-nums text-muted-foreground">{kind === 'sources' ? t('lead.shown', { count: count.toLocaleString(locale) }) : count.toLocaleString(locale)}{more ? '+' : null}</bdi> : null}
-          <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="ms-auto size-4 shrink-0 text-muted-foreground" />
+          <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="ms-auto size-4 shrink-0 text-muted-foreground transition-colors group-hover/lead-section:text-foreground" />
         </button>
       </h3>
       {expanded ? <div className="pb-2">{children()}</div> : null}

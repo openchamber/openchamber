@@ -70,34 +70,6 @@ type ReadyResult =
   | { ok: true; baseUrl: string; elapsedMs: number; attempts: number; version: string | null }
   | { ok: false; elapsedMs: number; attempts: number; version: null };
 
-function normalizeBaseUrl(value: string): string {
-  return value.replace(/\/+$/, '');
-}
-
-function getCandidateBaseUrls(serverUrl: string): string[] {
-  const normalized = normalizeBaseUrl(serverUrl);
-  try {
-    const parsed = new URL(normalized);
-    const origin = parsed.origin;
-
-    const candidates: string[] = [];
-    const add = (url: string) => {
-      const v = normalizeBaseUrl(url);
-      if (!candidates.includes(v)) candidates.push(v);
-    };
-
-    const normalizedPath = parsed.pathname.replace(/\/+$/, '');
-    add(origin);
-    if (normalizedPath === '' || normalizedPath === '/') {
-      add(normalized);
-    }
-
-    return candidates;
-  } catch {
-    return [normalized];
-  }
-}
-
 export async function waitForManagedOpenCodeReadiness(
   serverUrl: string,
   timeoutMs: number,
@@ -105,35 +77,33 @@ export async function waitForManagedOpenCodeReadiness(
   signal: AbortSignal,
 ): Promise<ReadyResult> {
   const start = Date.now();
-  const candidates = getCandidateBaseUrls(serverUrl);
+  const baseUrl = new URL(serverUrl).origin;
   let attempts = 0;
 
   while (Date.now() - start < timeoutMs) {
-    for (const baseUrl of candidates) {
-      signal.throwIfAborted();
-      attempts += 1;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
-      const abort = () => controller.abort();
-      signal.addEventListener('abort', abort, { once: true });
-      try {
-        const url = new URL(`${baseUrl}/api/info`);
-        const res = await fetch(url.toString(), {
-          method: 'GET',
-          headers: { Accept: 'application/json', ...authHeaders },
-          signal: controller.signal,
-        });
+    signal.throwIfAborted();
+    attempts += 1;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    const abort = () => controller.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const url = new URL(`${baseUrl}/api/info`);
+      const res = await fetch(url.toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json', ...authHeaders },
+        signal: controller.signal,
+      });
 
-        const body = await readOpenCodeInfo(res);
-        if (body && isSupportedOpenCodeVersion(body.version)) {
-          return { ok: true, baseUrl, elapsedMs: Date.now() - start, attempts, version: body.version };
-        }
-      } catch {
-        // ignore
-      } finally {
-        clearTimeout(timeout);
-        signal.removeEventListener('abort', abort);
+      const body = await readOpenCodeInfo(res);
+      if (body && isSupportedOpenCodeVersion(body.version)) {
+        return { ok: true, baseUrl, elapsedMs: Date.now() - start, attempts, version: body.version };
       }
+    } catch {
+      // ignore
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', abort);
     }
 
     await new Promise(r => setTimeout(r, 100));

@@ -11,7 +11,7 @@ import { RowMarkTooltip } from '@/components/session/sidebar/sessions/RowMarkToo
 import { formatSessionCompactDateLabel } from '@/components/session/sidebar/utils';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -166,16 +166,14 @@ const ProjectLabel: React.FC<{ label: string; color: string | null }> = ({ label
 const Section = React.forwardRef<HTMLElement, {
   label: string;
   count: string;
-  hint?: string;
   action?: React.ReactNode;
-  divider?: boolean;
+  divider: boolean;
   children: React.ReactNode;
-}>(({ label, count, hint, action, divider = true, children }, ref) => (
+}>(({ label, count, action, divider, children }, ref) => (
   <section ref={ref} className={cn('flex min-w-0 scroll-mt-4 flex-col gap-0.5', divider && 'border-t border-edge pt-5')}>
     <div className="mb-0.5 flex min-h-7 items-center gap-2 px-2">
       <span className="typography-ui-label font-medium text-foreground">{label}</span>
       <span className="typography-ui-label tabular-nums text-muted-foreground">{count}</span>
-      {hint ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{hint}</span> : null}
       <span className="flex h-0 flex-1 items-center justify-end">{action}</span>
     </div>
     <div className="flex flex-col">{children}</div>
@@ -216,7 +214,7 @@ const BulkConfirmDialog: React.FC<{
               type="button"
               onClick={() => setShowLeftOut((value) => !value)}
               aria-expanded={showLeftOut}
-              className="flex items-center gap-1 self-start typography-micro text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-1 self-start typography-micro text-muted-foreground transition-colors hover:text-foreground"
             >
               <Icon name="arrow-right-s" className={cn('size-3.5 transition-transform', showLeftOut && 'rotate-90 rtl:-rotate-90')} />
               {t('overview.bulk.leftOut', { count: request.leftOut.length })}
@@ -225,7 +223,7 @@ const BulkConfirmDialog: React.FC<{
           </div>
         ) : null}
         <DialogFooter>
-          <Button size="sm" variant="outline" autoFocus onClick={() => onSettle(false)}>{t('dialog.common.actions.cancel')}</Button>
+          <Button size="sm" variant="ghost" autoFocus onClick={() => onSettle(false)}>{t('dialog.common.actions.cancel')}</Button>
           <Button size="sm" onClick={() => onSettle(true)}>{request?.action}</Button>
         </DialogFooter>
       </DialogContent>
@@ -404,21 +402,21 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     return count === 1 ? t('overview.action.removeHintOne', { name }) : t('overview.action.removeHintMany', { name, count });
   };
 
-  const openButton = (session: Session, label = t('overview.action.open')) => (
-    <Button size="xs" variant="ghost" onClick={() => openSession(session)}>{label}</Button>
+  const openButton = (session: Session) => (
+    <Button size="xs" variant="ghost" onClick={() => openSession(session)}>{t('overview.action.open')}</Button>
   );
 
   const doneButton = (session: Session) => (
-    <Button size="xs" variant="ghost" disabled={pending.has(session.id)} onClick={() => void markDone([session])}>
-      {t('overview.action.done')}
+    <Button size="xs" variant="ghost" disabled={pending.has(session.id)} aria-busy={pending.has(session.id) || undefined} onClick={() => void markDone([session])}>
+      <ButtonFeedback state={pending.has(session.id) ? 'pending' : null}>{t('overview.action.done')}</ButtonFeedback>
     </Button>
   );
 
   const removeButton = (target: OverviewWorktreeTarget, onClick: () => void, variant: 'outline' | 'ghost' = 'outline') => (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button size="xs" variant={variant} disabled={pending.has(target.worktree.path)} onClick={onClick}>
-          {t('overview.action.remove')}
+        <Button size="xs" variant={variant} disabled={pending.has(target.worktree.path)} aria-busy={pending.has(target.worktree.path) || undefined} onClick={onClick}>
+          <ButtonFeedback state={pending.has(target.worktree.path) ? 'pending' : null}>{t('overview.action.remove')}</ButtonFeedback>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-72">{removalTooltip(target)}</TooltipContent>
@@ -431,7 +429,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     const items = bulkDoneRows.map((row) => ({ key: row.session.id, title: titleOf(row.session), reason: t(row.section === 'done' ? SIGNAL_KEY[row.signal] : WAITING_KEY[row.reason]) }));
     const leftOut = data.leftOut.map((row) => ({ key: row.session.id, title: titleOf(row.session), reason: row.veto ? t(VETO_KEY[row.veto]) : '' }));
     const confirmed = await ask({
-      title: items.length === 1 ? t('overview.bulkDone.titleOne') : t('overview.bulkDone.titleMany', { count: items.length }),
+      title: t('overview.bulkDone.titleMany', { count: items.length }),
       description: t('overview.bulkDone.description'),
       action: t('overview.action.done'),
       items,
@@ -452,7 +450,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const bulkRemove = async () => {
     const asItem = (row: OverviewCleanupRow) => ({ key: row.facts.worktree.path, title: worktreeName(row.facts), reason: cleanupReason(row) });
     const confirmed = await ask({
-      title: safeCleanup.length === 1 ? t('overview.bulkRemove.titleOne') : t('overview.bulkRemove.titleMany', { count: safeCleanup.length }),
+      title: t('overview.bulkRemove.titleMany', { count: safeCleanup.length }),
       description: t('overview.bulkRemove.description'),
       action: t('overview.action.remove'),
       items: safeCleanup.map(asItem),
@@ -670,7 +668,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     </Section>
   ));
 
-  const workingRow = (row: WorkingRow, project: boolean) => (
+  const workingRow = (row: WorkingRow) => (
     <OverviewRow
       key={row.session.id}
       layout={layout}
@@ -678,7 +676,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
       plain
       note={row.veto ? t(VETO_KEY[row.veto]) : row.stalled ? t('overview.row.stalled') : null}
       noteColor={row.veto ? 'var(--status-warning)' : undefined}
-      {...endOf(row.session, undefined, project)}
+      {...endOf(row.session, undefined, false)}
       actions={doneButton(row.session)}
       onOpen={() => openSession(row.session)}
     />
@@ -703,7 +701,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
                 onOpen={() => toggleGroup(group.label)}
               />
             ) : null}
-            {open ? <div className={cn('flex flex-col', groups.length > 1 && 'ps-6')}>{group.rows.map((row) => workingRow(row, false))}</div> : null}
+            {open ? <div className={cn('flex flex-col', groups.length > 1 && 'ps-6')}>{group.rows.map((row) => workingRow(row))}</div> : null}
           </div>
         );
       })}
@@ -751,7 +749,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
               key={entry.id}
               type="button"
               onClick={() => jumpTo(entry.id)}
-              className="inline-flex items-center gap-1.5 typography-ui-label text-foreground/80 hover:text-foreground"
+              className="inline-flex items-center gap-1.5 typography-ui-label text-foreground/80 transition-colors hover:text-foreground"
             >
               <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
               <span className="tabular-nums">{entry.count === 1 ? t(entry.one) : t(entry.many, { count: entry.count })}</span>

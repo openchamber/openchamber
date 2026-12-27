@@ -53,7 +53,7 @@ const isPullTarget = (event: ReferenceEvent, target: ReferenceTarget, url: strin
   || (target.pull_request !== null && Object(target.pull_request) === target.pull_request)
   || /\/pulls\/\d+(?:$|[?#/])/.test(url);
 
-export const mapTimelineReferences = (entries: ReferenceEvent[] | null): SourceControlReferenceLink[] => {
+const mapTimelineReferences = (entries: ReferenceEvent[] | null): SourceControlReferenceLink[] => {
   const references = new Map<string, SourceControlReferenceLink>();
   for (const event of entries ?? []) {
     if (!event || !REFERENCE_EVENT_TYPES.has(String(event.type))) continue;

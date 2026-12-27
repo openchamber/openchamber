@@ -1,4 +1,4 @@
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useHighlightedSession } from '@/sync/session-select';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import type { Session } from '@/lib/opencode/model';
@@ -21,7 +21,7 @@ export function useSessionRowPlace({
   selectionScopeKey: explicitSelectionScopeKey,
   folderOwnerKey,
 }: SessionRowPlaceInput) {
-  const isCurrentSession = useSessionUIStore((state) => state.currentSessionId === session.id);
+  const isCurrentSession = useHighlightedSession((id) => id === session.id);
   const chatCovered = useUIStore(isChatCoveredByPage);
   const isActive = isCurrentSession && !chatCovered;
 

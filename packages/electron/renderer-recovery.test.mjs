@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { attachRendererRecovery, createRendererRecoveryPolicy, takeSafeStart } from './renderer-recovery.mjs';
 
@@ -86,13 +85,14 @@ test('a window that stopped reloading recovers again after a quiet spell', () =>
   assert.equal(policy.nextStep('crashed'), 'reload');
 });
 
-test('reloads the attached window after a recoverable renderer failure', async () => {
+test('reloads the attached window after a recoverable renderer failure', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const browserWindow = createFakeWindow();
   const log = createFakeLog();
   attachRendererRecovery(browserWindow, { log, label: 'mini chat' });
 
   browserWindow.emit('render-process-gone', { reason: 'crashed', exitCode: 5 });
-  await setTimeout(150);
+  t.mock.timers.tick(100);
 
   assert.equal(browserWindow.state.reloads, 1);
   assert.equal(takeSafeStart(browserWindow.webContents), false);
@@ -101,7 +101,8 @@ test('reloads the attached window after a recoverable renderer failure', async (
   assert.equal(log.warnings[0].payload.label, 'main');
 });
 
-test('the third crash in a row reloads once without the saved layout, the fourth leaves the window', async () => {
+test('the third crash in a row reloads once without the saved layout, the fourth leaves the window', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const browserWindow = createFakeWindow();
   const log = createFakeLog();
   attachRendererRecovery(browserWindow, { log, label: 'window' });
@@ -109,7 +110,7 @@ test('the third crash in a row reloads once without the saved layout, the fourth
   for (let crash = 0; crash < 3; crash += 1) {
     browserWindow.emit('render-process-gone', { reason: 'crashed', exitCode: 5 });
   }
-  await setTimeout(150);
+  t.mock.timers.tick(100);
 
   assert.equal(browserWindow.state.reloads, 3);
   assert.match(log.warnings[2].message, /without its saved layout/);
@@ -117,14 +118,15 @@ test('the third crash in a row reloads once without the saved layout, the fourth
   assert.equal(takeSafeStart(browserWindow.webContents), false);
 
   browserWindow.emit('render-process-gone', { reason: 'crashed', exitCode: 5 });
-  await setTimeout(150);
+  t.mock.timers.tick(100);
 
   assert.equal(browserWindow.state.reloads, 3);
   assert.match(log.warnings[3].message, /no more reloads/);
   assert.equal(takeSafeStart(browserWindow.webContents), false);
 });
 
-test('a safe start belongs to the window that crashed', async () => {
+test('a safe start belongs to the window that crashed', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const crashing = createFakeWindow();
   const other = createFakeWindow();
   attachRendererRecovery(crashing, { log: createFakeLog(), label: 'window' });
@@ -134,13 +136,14 @@ test('a safe start belongs to the window that crashed', async () => {
     crashing.emit('render-process-gone', { reason: 'crashed', exitCode: 5 });
   }
   other.emit('render-process-gone', { reason: 'crashed', exitCode: 5 });
-  await setTimeout(150);
+  t.mock.timers.tick(100);
 
   assert.equal(takeSafeStart(other.webContents), false);
   assert.equal(takeSafeStart(crashing.webContents), true);
 });
 
-test('skips the reload when the window is gone or the exit is not recoverable', async () => {
+test('skips the reload when the window is gone or the exit is not recoverable', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const browserWindow = createFakeWindow();
   const log = createFakeLog();
   attachRendererRecovery(browserWindow, { log, label: 'window' });
@@ -149,7 +152,7 @@ test('skips the reload when the window is gone or the exit is not recoverable', 
   browserWindow.emit('render-process-gone', { reason: 'killed', exitCode: 1 });
   browserWindow.emit('render-process-gone', { reason: 'crashed', exitCode: 5 });
   browserWindow.destroy();
-  await setTimeout(150);
+  t.mock.timers.tick(100);
 
   assert.equal(browserWindow.state.reloads, 0);
   assert.equal(log.warnings.some((entry) => entry.message.includes('without recovery') && entry.payload.reason === 'killed'), true);

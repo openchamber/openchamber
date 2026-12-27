@@ -1,4 +1,5 @@
 import React from 'react';
+import { refreshShown } from '@/lib/keepShown';
 
 
 export const isBranchScopeAvailable = (
@@ -77,13 +78,19 @@ export const branchPathRevisions = (
 
 export const RANGE_CACHE_IDLE_ENTRIES = 32;
 
+export type RangeEntryRules<T> = {
+  failed: (entry: T) => boolean;
+  same: (shown: T, next: T) => boolean;
+};
+
 export const useRangeKeyedCache = <T>(
   rangeKey: string | null,
   pathsKey: string,
   fetchEntry: ((path: string) => Promise<T>) | null,
   placeholder: T,
   revision = '',
-  pathRevisions?: ReadonlyMap<string, string>
+  pathRevisions?: ReadonlyMap<string, string>,
+  rules?: RangeEntryRules<T>
 ): ReadonlyMap<string, T> => {
   const [entries, setEntries] = React.useState<Map<string, T>>(() => new Map());
   const entriesRef = React.useRef(entries);
@@ -96,6 +103,8 @@ export const useRangeKeyedCache = <T>(
 
   const fetchEntryRef = React.useRef(fetchEntry);
   fetchEntryRef.current = fetchEntry;
+  const rulesRef = React.useRef(rules);
+  rulesRef.current = rules;
 
   const writeEntry = React.useCallback((path: string, value: T | null) => {
     const next = new Map(entriesRef.current);
@@ -138,6 +147,24 @@ export const useRangeKeyedCache = <T>(
       pending.delete(path);
       if (!revisions.has(path)) (next ??= new Map(entriesRef.current)).delete(path);
     }
+    const readEntry = async (read: (path: string) => Promise<T>, path: string, isCurrent: () => boolean): Promise<T> => {
+      const shown = entriesRef.current.get(path);
+      const failed = rulesRef.current?.failed;
+      if (!failed || shown === undefined || shown === placeholder || failed(shown)) return read(path);
+      const failures: T[] = [];
+      try {
+        return await refreshShown(async () => {
+          failures.length = 0;
+          const entry = await (fetchEntryRef.current ?? read)(path);
+          if (!failed(entry)) return entry;
+          failures.push(entry);
+          throw new Error('Range entry refresh failed');
+        }, isCurrent);
+      } catch (error) {
+        for (const failure of failures) return failure;
+        throw error;
+      }
+    };
     if (fetcher) for (const [path, pathRevision] of requestedRevisions) {
       if (revisions.get(path) === pathRevision || pending.has(path)) continue;
       const request = { revision: pathRevision };
@@ -145,11 +172,13 @@ export const useRangeKeyedCache = <T>(
       if (!(next ?? entriesRef.current).has(path)) {
         (next ??= new Map(entriesRef.current)).set(path, placeholder);
       }
-      fetcher(path)
+      readEntry(fetcher, path, () => pending.get(path) === request)
         .then((value) => {
           if (pending.get(path) !== request) return;
           pending.delete(path);
           revisions.set(path, pathRevision);
+          const shown = entriesRef.current.get(path);
+          if (shown !== undefined && shown !== placeholder && rulesRef.current?.same(shown, value)) return;
           writeEntry(path, value);
         })
         .catch(() => {

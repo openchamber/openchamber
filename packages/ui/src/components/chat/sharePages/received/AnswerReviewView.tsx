@@ -44,7 +44,7 @@ function TechnicalDetails({ review }: { review: AnswerReview }) {
     <details className="group min-w-0">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
         {t('chat.sharedPage.draft.technical')}
-        <Icon name="arrow-down-s" className="size-3.5 shrink-0 transition-transform group-open:rotate-180" />
+        <Icon name="arrow-down-s" className="size-3.5 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
       </summary>
       <dl className="mt-1.5 flex flex-col gap-1.5">
         <div className="flex min-w-0 flex-col gap-0.5">

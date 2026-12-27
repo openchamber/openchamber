@@ -18,6 +18,7 @@ import {
   setRuntimeUrlAuthToken,
 } from './runtime-auth';
 import { createRuntimeUrlResolver } from './runtime-url';
+import { onIdleClock } from '@/test/idle-clock';
 
 const stubFetch = (
   impl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
@@ -91,7 +92,7 @@ describe('runtime auth headers', () => {
     expect(headers.has('Authorization')).toBe(false);
   });
 
-  test('abandons a stalled tunnel status read so normal terminal auth can continue', async () => {
+  test('abandons a stalled tunnel status read so normal terminal auth can continue', onIdleClock(async () => {
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
     const previousFetch = globalThis.fetch;
     Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: new URL('https://host.example/') } });
@@ -107,7 +108,7 @@ describe('runtime auth headers', () => {
       if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
       else Reflect.deleteProperty(globalThis, 'window');
     }
-  });
+  }));
 
   test('adds bearer token when configured', async () => {
     try {

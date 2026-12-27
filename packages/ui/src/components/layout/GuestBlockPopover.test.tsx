@@ -65,7 +65,7 @@ const theme = getDefaultTheme(false);
 const themeContext = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
   reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-  isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light' as const, setThemeMode: () => {},
+  themeMode: 'light' as const, setThemeMode: () => {},
   lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
 };
 const session = (id: string, directory: string) => ({

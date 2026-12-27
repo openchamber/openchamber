@@ -118,7 +118,7 @@ export function LongVoicePicker({ voices, value, triggerLabel, ariaLabel, langua
                     onKeyDown={(event) => { if (!shouldDismissDropdown(event)) event.stopPropagation(); }}
                 >
                     <CommandInput autoFocus placeholder={searchLabel} value={query} onValueChange={changeQuery} />
-                    <CommandList disableHorizontal>
+                    <CommandList>
                         {noMatches}
                         <CommandGroup>
                             {visible.map((id) => (

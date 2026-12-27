@@ -1,5 +1,6 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import { sessionKeyFor, withHashedSessionKeys } from './session-key.js';
-import { hasStatusCode, isJsonObject, isMissingFile, isNumber, isSessionRecords, isString } from './inputs.js';
+import { hasStatusCode, isJsonObject, isNumber, isSessionRecords, isString } from './inputs.js';
 import type { JsonValue, PushSettings, SessionRecords } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { beforePushDeadline } from './push-deadline.js';
@@ -114,7 +115,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
       return { version: PUSH_SUBSCRIPTIONS_VERSION, subscriptionsBySession };
     } catch (error) {
-      if (isMissingFile(error)) {
+      if (isMissingFileError(error)) {
         return { version: PUSH_SUBSCRIPTIONS_VERSION, subscriptionsBySession: {} };
       }
       console.warn('Failed to read push subscriptions file:', error);
@@ -131,10 +132,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const result = persistPushSubscriptionsLock.then(async () => {
       await fsPromises.mkdir(path.dirname(PUSH_SUBSCRIPTIONS_FILE_PATH), { recursive: true });
       const current = await readPushSubscriptionsFromDisk();
-      const next = mutate({
-        version: PUSH_SUBSCRIPTIONS_VERSION,
-        subscriptionsBySession: current.subscriptionsBySession || {},
-      });
+      const next = mutate(current);
       await writePushSubscriptionsToDisk(next);
       return next;
     });
@@ -199,7 +197,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const now = Date.now();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const record = subsBySession[sessionKey];
       const existing = Array.isArray(record) ? record : [];
 
@@ -234,7 +232,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     await ensurePushInitialized();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const record = subsBySession[sessionKey];
       const existing = Array.isArray(record) ? record : [];
       const filtered = existing.filter((entry) => isJsonObject(entry) && isString(entry.endpoint) && entry.endpoint !== endpoint);
@@ -253,7 +251,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     await ensurePushInitialized();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       for (const [token, entries] of Object.entries(subsBySession)) {
         if (!Array.isArray(entries)) continue;
         const filtered = entries.filter((entry) => isJsonObject(entry) && isString(entry.endpoint) && entry.endpoint !== endpoint);
@@ -269,7 +267,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
   const removePushDevicesOfSessions = async (sessionKeys: string[], keep: Set<string>) => {
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const endpoints = new Set<string | undefined>(
         sessionKeys.flatMap((key) => normalizePushSubscriptions(subsBySession[key]).map((entry) => entry.endpoint)),
       );
@@ -318,7 +316,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const requireNoSse = options.requireNoSse === true;
     const store = await readPushSubscriptionsFromDisk();
     const invalidSessionKeys = await getInvalidSessionKeys();
-    const sessions = store.subscriptionsBySession || {};
+    const sessions = store.subscriptionsBySession;
     const subscriptionsByEndpoint = new Map<string, PushSubscription>();
 
     for (const [sessionKey, record] of Object.entries(sessions)) {

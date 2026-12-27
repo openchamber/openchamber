@@ -34,10 +34,6 @@ export const createOpenCodeResolutionRuntime = (dependencies: OpenCodeResolution
     const {
       resolvedOpencodeBinary,
       resolvedOpencodeBinarySource,
-      useWslForOpencode,
-      resolvedWslBinary,
-      resolvedWslOpencodePath,
-      resolvedWslDistro,
       resolvedNodeBinary,
       resolvedBunBinary,
     } = getResolvedState();
@@ -53,7 +49,7 @@ export const createOpenCodeResolutionRuntime = (dependencies: OpenCodeResolution
       source !== 'env'
         ? source
         : rawDetectedSourceNow;
-    const launchSpec = resolved && !useWslForOpencode
+    const launchSpec = resolved
       ? resolveManagedOpenCodeLaunchSpec(resolved)
       : null;
 
@@ -67,10 +63,10 @@ export const createOpenCodeResolutionRuntime = (dependencies: OpenCodeResolution
       launchBinary: launchSpec?.binary || null,
       launchArgs: launchSpec?.args || [],
       launchWrapperType: launchSpec?.wrapperType || null,
-      viaWsl: useWslForOpencode,
-      wslBinary: resolvedWslBinary || null,
-      wslPath: resolvedWslOpencodePath || null,
-      wslDistro: resolvedWslDistro || null,
+      viaWsl: false,
+      wslBinary: null,
+      wslPath: null,
+      wslDistro: null,
       node: resolvedNodeBinary || null,
       bun: resolvedBunBinary || null,
     };

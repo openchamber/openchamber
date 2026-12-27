@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import type { RuntimeAPIs, SettingsPayload, SettingsUpdatePayload } from '@/lib/api/types';
 import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
@@ -27,6 +27,7 @@ import {
   type SettingsSyncedDetail,
 } from './persistence';
 import { switchRuntimeEndpoint } from './runtime-switch';
+import { startIdleClock } from '@/test/idle-clock';
 
 type TestWindow = {
   __OPENCHAMBER_HOME__?: string;
@@ -42,6 +43,10 @@ let createdWindow = false;
 let createdLocalStorage = false;
 let isolatedRuntimeCounter = 0;
 const originalFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 // A failed runtime settings API tries HTTP next. Keep that fallback offline in
 // this suite instead of waiting for real DNS/network requests to *.example.
@@ -138,10 +143,6 @@ const registerSettingsApi = (
   } as unknown as RuntimeAPIs);
 };
 
-const registerSettingsSave = (save: (changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }) => Promise<SettingsPayload>): void => {
-  registerSettingsApi(save);
-};
-
 const resetModelPrefsState = (): void => {
   useUIStore.setState({
     favoriteModels: [],
@@ -211,7 +212,7 @@ describe('updateDesktopSettings', () => {
     let saveFinished = false;
     let updateResolved = false;
 
-    registerSettingsSave(async () => {
+    registerSettingsApi(async () => {
       saveStarted = true;
       await delay(100);
       saveFinished = true;
@@ -246,7 +247,7 @@ describe('updateDesktopSettings', () => {
     let firstResolved = false;
     let secondResolved = false;
 
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       await delay(50);
       return {};
@@ -277,7 +278,7 @@ describe('updateDesktopSettings', () => {
 
   test('publishes saving and saved states for an immediate setting update', async () => {
     const states: string[] = [];
-    registerSettingsSave(async (changes) => changes as SettingsPayload);
+    registerSettingsApi(async (changes) => changes as SettingsPayload);
     const unsubscribe = subscribeToSettingsSaveState(() => {
       states.push(getSettingsSaveState());
     });
@@ -311,7 +312,7 @@ describe('updateDesktopSettings', () => {
 
   test('applies enterToSendConfigured when it arrives without enterToSend', async () => {
     useUIStore.setState({ enterToSend: false, enterToSendConfigured: false });
-    registerSettingsSave(async () => ({ enterToSendConfigured: true }));
+    registerSettingsApi(async () => ({ enterToSendConfigured: true }));
 
     await updateDesktopSettings({ enterToSendConfigured: true });
 
@@ -346,14 +347,14 @@ describe('updateDesktopSettings', () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'https://settings-a.example', runtimeKey: 'settings-a' });
     const saveResult = deferred<SettingsPayload>();
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave((changes) => {
+    registerSettingsApi((changes) => {
       saveCalls.push(changes);
       return saveResult.promise;
     });
     const update = updateDesktopSettings({ terminalShell: 'zsh' });
 
     switchRuntimeEndpoint({ apiBaseUrl: 'https://settings-b.example', runtimeKey: 'settings-b' });
-    registerSettingsSave(async (changes) => changes as SettingsPayload);
+    registerSettingsApi(async (changes) => changes as SettingsPayload);
     useUIStore.getState().setTerminalShell('fish');
 
     expect(saveCalls).toEqual([{ terminalShell: 'zsh' }]);
@@ -374,11 +375,11 @@ describe('updateDesktopSettings', () => {
         return new Response(null, { status: 404 });
       }) as typeof fetch;
       switchRuntimeEndpoint({ apiBaseUrl: 'https://failed-save-a.example', runtimeKey: 'failed-save-a' });
-      registerSettingsSave(() => saveResult.promise);
+      registerSettingsApi(() => saveResult.promise);
       const update = updateDesktopSettings({ terminalShell: 'zsh' });
 
       switchRuntimeEndpoint({ apiBaseUrl: 'https://failed-save-b.example', runtimeKey: 'failed-save-b' });
-      registerSettingsSave(async (changes) => changes as SettingsPayload);
+      registerSettingsApi(async (changes) => changes as SettingsPayload);
       saveResult.reject(new Error('runtime A disconnected'));
       await update;
 
@@ -499,7 +500,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('isolates local settings mirrors and removes values omitted by the next runtime', async () => {
-    getWindow();
     localStorage.clear();
     switchRuntimeEndpoint({ apiBaseUrl: 'https://mirror-a.example', runtimeKey: 'mirror-a' });
     registerSettingsApi(async () => ({}), async () => ({
@@ -539,7 +539,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('mirrors a custom stt endpoint path into local storage', async () => {
-    getWindow();
     localStorage.clear();
     switchRuntimeEndpoint({ apiBaseUrl: 'https://endpoint-path.example', runtimeKey: 'endpoint-path' });
     registerSettingsApi(async () => ({}), async () => ({
@@ -552,7 +551,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('mirrors the stt key provider choice into local storage, none included', async () => {
-    getWindow();
     localStorage.clear();
     for (const choice of ['gateway', '']) {
       switchRuntimeEndpoint({ apiBaseUrl: `https://key-provider-${choice || 'none'}.example`, runtimeKey: `key-provider-${choice || 'none'}` });
@@ -564,7 +562,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('keeps in-memory preferences that an authoritative runtime snapshot omits', async () => {
-    getWindow();
     switchRuntimeEndpoint({ apiBaseUrl: 'https://preferences-a.example', runtimeKey: 'preferences-a' });
     registerSettingsApi(async () => ({}), async () => ({
       settings: {
@@ -609,11 +606,10 @@ describe('updateDesktopSettings', () => {
   });
 
   test('keeps preferences a settings save response omits and shows the default for omitted instance fields', async () => {
-    getWindow();
     localStorage.setItem('selectedThemeId', 'existing-theme');
     useUIStore.getState().setSelectionQuickReplies([{ icon: 'bug', prompt: 'Keep this' }]);
     useUIStore.getState().setAgentMemoryToolEnabled(true);
-    registerSettingsSave(async () => ({ showReasoningTraces: false }));
+    registerSettingsApi(async () => ({ showReasoningTraces: false }));
 
     await updateDesktopSettings({ showReasoningTraces: false });
 
@@ -625,11 +621,10 @@ describe('updateDesktopSettings', () => {
   });
 
   test('ignores an invalid JSON view mode in a settings save response', async () => {
-    getWindow();
     useUIStore.getState().setToolJsonViewMode('formatted');
     const invalidSettings: SettingsPayload = {};
     Object.defineProperty(invalidSettings, 'toolJsonViewMode', { value: 'invalid', enumerable: true });
-    registerSettingsSave(async () => invalidSettings);
+    registerSettingsApi(async () => invalidSettings);
 
     await updateDesktopSettings({ showReasoningTraces: false });
 
@@ -637,7 +632,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies authoritative shared sidebar preferences without replacing local-only sidebar state', async () => {
-    getWindow();
     useSessionDisplayStore.setState({
       projectDisplayMode: 'all',
       sidebarViewMode: 'projects',
@@ -684,7 +678,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('reconnecting the mobile shell to the cached preference owner keeps machines hidden', () => {
-    getWindow();
     switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'mobile-disconnected' });
     // This is what store hydration supplies before the shell selects its server.
     useSessionDisplayStore.setState({ showOtherMachines: false, showOtherMachinesOwner: 'server:home' });
@@ -696,7 +689,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('keeps hydrated sidebar preferences the server omits and writes nothing back', async () => {
-    getWindow();
     const saves: Array<Partial<SettingsPayload>> = [];
     useSessionDisplayStore.setState({
       projectDisplayMode: 'single',
@@ -735,7 +727,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('preserves local sidebar preferences when the authoritative load fails', async () => {
-    getWindow();
     useSessionDisplayStore.setState({
       projectDisplayMode: 'single',
       sidebarViewMode: 'timeline',
@@ -767,8 +758,7 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies validated input history scope from shared settings save responses', async () => {
-    getWindow();
-    registerSettingsSave(async () => ({ inputHistoryScope: 'session' }));
+    registerSettingsApi(async () => ({ inputHistoryScope: 'session' }));
 
     await updateDesktopSettings({ inputHistoryScope: 'session' });
 
@@ -776,8 +766,7 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies validated input history limit from shared settings save responses', async () => {
-    getWindow();
-    registerSettingsSave(async () => ({ inputHistoryLimit: 100 }));
+    registerSettingsApi(async () => ({ inputHistoryLimit: 100 }));
 
     await updateDesktopSettings({ inputHistoryLimit: 100 });
 
@@ -787,7 +776,7 @@ describe('updateDesktopSettings', () => {
   test('does not broadcast a stale project selection over a newer pending update', async () => {
     const firstSave = deferred<SettingsPayload>();
     const savedChanges: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       savedChanges.push(changes);
       if (savedChanges.length === 1) return firstSave.promise;
       return changes as SettingsPayload;
@@ -817,7 +806,6 @@ describe('updateDesktopSettings', () => {
   test('does not broadcast a stale loaded project selection over a newer pending update', async () => {
     const loadedSettings = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
     registerSettingsApi(async (changes) => changes as SettingsPayload, () => loadedSettings.promise);
-    invalidateSettingsCache();
     const syncedSettings: SettingsPayload[] = [];
     const handleSettingsSynced = (event: Event) => {
       syncedSettings.push((event as CustomEvent<{ settings: SettingsPayload }>).detail.settings);
@@ -853,7 +841,6 @@ describe('updateDesktopSettings', () => {
       calls += 1;
       return calls === 1 ? oldRead.promise : Promise.resolve({ settings: { themeId: 'new' }, source: 'web' });
     });
-    invalidateSettingsCache();
     const stale = loadDesktopSettings();
     invalidateSettingsCache();
     expect((await loadDesktopSettings())?.themeId).toBe('new');
@@ -941,7 +928,6 @@ describe('updateDesktopSettings', () => {
   test('does not broadcast a stale load after a newer project update has saved', async () => {
     const loadedSettings = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
     registerSettingsApi(async (changes) => changes as SettingsPayload, () => loadedSettings.promise);
-    invalidateSettingsCache();
     const syncedSettings: SettingsPayload[] = [];
     const handleSettingsSynced = (event: Event) => {
       syncedSettings.push((event as CustomEvent<{ settings: SettingsPayload }>).detail.settings);
@@ -972,7 +958,6 @@ describe('updateDesktopSettings', () => {
   test('preserves only the latest settings values across repeated pending updates', async () => {
     const loadedSettings = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
     registerSettingsApi(async (changes) => changes as SettingsPayload, () => loadedSettings.promise);
-    invalidateSettingsCache();
     const syncedSettings: SettingsPayload[] = [];
     const handleSettingsSynced = (event: Event) => {
       syncedSettings.push((event as CustomEvent<{ settings: SettingsPayload }>).detail.settings);
@@ -1007,7 +992,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies model selector settings from server settings', async () => {
-    getWindow();
     const settings = {
       favoriteModels: [{ providerID: 'anthropic', modelID: 'claude-haiku-4' }],
       hiddenModels: [{ providerID: 'openai', modelID: 'gpt-5' }],
@@ -1033,8 +1017,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies the persisted terminal shell from server settings', async () => {
-    getWindow();
-    invalidateSettingsCache();
     useUIStore.getState().setTerminalShell('auto');
     useUIStore.getState().setTerminalLoginShells([]);
     registerSettingsApi(async () => ({}), async () => ({
@@ -1049,9 +1031,8 @@ describe('updateDesktopSettings', () => {
   });
 
   test('autosaves all model selector settings fields', async () => {
-    getWindow();
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return changes as SettingsPayload;
     });
@@ -1090,9 +1071,8 @@ describe('updateDesktopSettings', () => {
   });
 
   test('autosaves the first model preference change', async () => {
-    getWindow();
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return changes as SettingsPayload;
     });
@@ -1119,12 +1099,11 @@ describe('updateDesktopSettings', () => {
   });
 
   test('autosaves appearance preferences to shared settings', async () => {
-    getWindow();
     useUIStore.getState().setTerminalShell('auto');
     useUIStore.getState().setTerminalLoginShells([]);
     useUIStore.getState().setToolJsonViewMode('summary');
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return changes as SettingsPayload;
     });
@@ -1141,7 +1120,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('legacy server lists show telemetry, while explicit hiding survives hydration', async () => {
-    getWindow();
     for (const explicit of [undefined, false, true]) {
       invalidateSettingsCache();
       registerSettingsApi(async (changes) => changes, async () => ({
@@ -1156,8 +1134,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('autosaves telemetry hiding and its list together, then restores them through settings load', async () => {
-    getWindow();
-    invalidateSettingsCache();
     let server: SettingsPayload = { workStatusHiddenSections: [], draftStartersCraftGoalAdded: true, draftStartersScheduleTaskAdded: true };
     const saves: Partial<SettingsPayload>[] = [];
     registerSettingsApi(async (changes) => { saves.push(changes); server = { ...server, ...changes }; return changes; },
@@ -1180,8 +1156,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies persisted autoSaveEnabled from server settings', async () => {
-    getWindow();
-    invalidateSettingsCache();
     useUIStore.getState().setAutoSaveEnabled(true);
     registerSettingsApi(async () => ({}), async () => ({
       settings: { autoSaveEnabled: false, draftStartersCraftGoalAdded: true, draftStartersScheduleTaskAdded: true },
@@ -1194,8 +1168,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies persisted input history scope from server settings', async () => {
-    getWindow();
-    invalidateSettingsCache();
     registerSettingsApi(async () => ({}), async () => ({
       settings: {
         inputHistoryScope: 'session',
@@ -1212,8 +1184,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('applies persisted input history limit from server settings', async () => {
-    getWindow();
-    invalidateSettingsCache();
     registerSettingsApi(async () => ({}), async () => ({
       settings: {
         inputHistoryLimit: 100,
@@ -1230,8 +1200,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('keeps the hydrated input history scope when the server omits it and writes nothing', async () => {
-    getWindow();
-    invalidateSettingsCache();
     useInputHistoryStore.getState().applyScope('session');
     const saveCalls: Array<Partial<SettingsPayload>> = [];
     registerSettingsApi(async (changes) => {
@@ -1253,8 +1221,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('keeps the hydrated input history limit when the server omits it and writes nothing', async () => {
-    getWindow();
-    invalidateSettingsCache();
     useInputHistoryStore.getState().applyEntryLimit(100);
     const saveCalls: Array<Partial<SettingsPayload>> = [];
     registerSettingsApi(async (changes) => {
@@ -1276,8 +1242,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('does not reapply the hydrated input history scope when it already matches', async () => {
-    getWindow();
-    invalidateSettingsCache();
     useInputHistoryStore.getState().applyScope('session');
     let applyScopeCalls = 0;
     useInputHistoryStore.setState({
@@ -1307,8 +1271,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('does not reapply the hydrated input history limit when it already matches', async () => {
-    getWindow();
-    invalidateSettingsCache();
     useInputHistoryStore.getState().applyEntryLimit(100);
     let applyEntryLimitCalls = 0;
     useInputHistoryStore.setState({
@@ -1338,10 +1300,9 @@ describe('updateDesktopSettings', () => {
   });
 
   test('autosaves autoSaveEnabled changes to shared settings', async () => {
-    getWindow();
     useUIStore.getState().setAutoSaveEnabled(true);
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return changes as SettingsPayload;
     });
@@ -1354,8 +1315,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('keeps the hydrated autoSaveEnabled when the server omits it and writes nothing', async () => {
-    getWindow();
-    invalidateSettingsCache();
     useUIStore.getState().setAutoSaveEnabled(false);
     const saveCalls: Array<Partial<SettingsPayload>> = [];
     registerSettingsApi(async (changes) => {
@@ -1398,8 +1357,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('a bootstrap that adopts server values produces zero writes even with the auto-savers running', async () => {
-    getWindow();
-    invalidateSettingsCache();
     // The setup below is itself "a person changing things" as far as the
     // auto-savers can tell; let those writes drain before recording.
     const saveCalls: Array<Partial<SettingsPayload>> = [];
@@ -1443,8 +1400,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('drops a write whose value the server already holds', async () => {
-    getWindow();
-    invalidateSettingsCache();
     const saveCalls: Array<Partial<SettingsPayload>> = [];
     registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
@@ -1519,8 +1474,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('toggling back to the server value inside the debounce window cancels the pending write', async () => {
-    getWindow();
-    invalidateSettingsCache();
     const saveCalls: Array<Partial<SettingsPayload>> = [];
     registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
@@ -1538,11 +1491,9 @@ describe('updateDesktopSettings', () => {
   });
 
   test('a failed save forgets its optimistic value so the retry is sent', async () => {
-    getWindow();
-    invalidateSettingsCache();
     let fail = true;
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       if (fail) throw new Error('offline');
       return { ...changes } as SettingsPayload;
@@ -1556,8 +1507,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('does not invent theme defaults when the authoritative snapshot omits theme fields', async () => {
-    getWindow();
-    invalidateSettingsCache();
     registerSettingsApi(
       // SAFETY: this mock echoes back exactly the partial changes it received;
       // the tests below only read fields the changes actually contain.
@@ -1592,8 +1541,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('marks settings save echoes as non-bootstrap syncs', async () => {
-    getWindow();
-    invalidateSettingsCache();
     registerSettingsApi(
       // SAFETY: this mock echoes back exactly the partial changes it received;
       // the assertions below only read fields the changes actually contain.
@@ -1621,8 +1568,6 @@ describe('updateDesktopSettings', () => {
   });
 
   test('allows a bootstrap sync to preserve the current window theme', async () => {
-    getWindow();
-    invalidateSettingsCache();
     registerSettingsApi(
       async (changes) => ({ ...changes } as SettingsPayload),
       async () => ({
@@ -1660,7 +1605,7 @@ describe('unload lifecycle flush (#2197)', () => {
 
   test('flushes a pending debounced settings save on pagehide without a double write', async () => {
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return {};
     });
@@ -1683,7 +1628,7 @@ describe('unload lifecycle flush (#2197)', () => {
 
   test('flushes a pending debounced settings save on beforeunload without a double write', async () => {
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return {};
     });
@@ -1702,7 +1647,7 @@ describe('unload lifecycle flush (#2197)', () => {
 
   test('persists a showDeletionDialog toggle followed by an immediate unload', async () => {
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return {};
     });
@@ -1722,7 +1667,7 @@ describe('unload lifecycle flush (#2197)', () => {
 
   test('persists a first model preference followed by an immediate unload', async () => {
     const saveCalls: Array<Partial<SettingsPayload>> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return {};
     });
@@ -1786,7 +1731,7 @@ describe('unload lifecycle flush (#2197)', () => {
 
   test('asks the runtime settings API for keepalive on the unload flush only', async () => {
     const saveOptions: Array<{ keepalive?: boolean } | undefined> = [];
-    registerSettingsSave(async (_changes, options) => {
+    registerSettingsApi(async (_changes, options) => {
       saveOptions.push(options);
       return {};
     });
@@ -1802,7 +1747,7 @@ describe('unload lifecycle flush (#2197)', () => {
 
   test('ignores lifecycle events when no settings write is pending', async () => {
     const saveCalls: Array<SettingsUpdatePayload> = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return {};
     });
@@ -1821,7 +1766,7 @@ describe('removedProjectIds write coalescing', () => {
     const alpha = { id: 'path_L3dvcmsvYQ', path: '/work/a', membershipVersion: 3 };
     const beta = { id: 'path_L3dvcmsvYg', path: '/work/b' };
     const saves: SettingsUpdatePayload[] = [];
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saves.push(changes);
       return { projects: changes.projects ?? [] };
     });
@@ -1856,7 +1801,7 @@ describe('removedProjectIds write coalescing', () => {
     const beta = { id: 'p-b', path: '/work/b' };
     const gamma = { id: 'p-c', path: '/work/c' };
 
-    registerSettingsSave(async (changes) => {
+    registerSettingsApi(async (changes) => {
       saveCalls.push(changes);
       return { projects: changes.projects ?? [] };
     });

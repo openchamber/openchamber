@@ -23,7 +23,6 @@ import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 export type SwitcherItem = {
   node: SessionNode;
   projectId: string | null;
-  groupDirectory: string | null;
   secondaryMeta: {
     projectLabel?: string | null;
     branchLabel?: string | null;
@@ -217,7 +216,6 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
       return {
         node: buildSwitcherNode(session, childrenByParent, isAdmitted),
         projectId: matchedProject?.id ?? null,
-        groupDirectory: directory,
         secondaryMeta: {
           projectLabel,
           branchLabel: branchLabel && branchLabel !== projectLabel ? branchLabel : null,

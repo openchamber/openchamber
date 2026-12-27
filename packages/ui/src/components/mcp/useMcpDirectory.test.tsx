@@ -5,8 +5,10 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useMcpDirectory } from './useMcpDirectory';
 import { setupMcpDirectoryHarness } from './mcpDirectory.fixture';
 
-const Probe: React.FC<{ active: boolean; selection?: { sessionId: string | null; directory: string | null } }> = ({ active, selection }) => {
-  const directory = useMcpDirectory(active, selection);
+const previousChat = { sessionId: null, directory: '/chats/previous' };
+
+const Probe: React.FC<{ selection?: { sessionId: string | null; directory: string | null } }> = ({ selection = previousChat }) => {
+  const directory = useMcpDirectory(selection);
   return <output data-directory={directory ?? ''} />;
 };
 
@@ -15,18 +17,10 @@ const readDirectory = (host: HTMLElement) => host.querySelector('output')?.getAt
 describe('useMcpDirectory', () => {
   const { harness, renderNode, openChatDraft, openProjectDraft, prepareFixture } = setupMcpDirectoryHarness();
 
-  test('an inactive Chat draft prepares nothing and never falls back to the previous Chat', async () => {
+  test('a Chat draft resolves to the directory first send reuses', async () => {
     openChatDraft();
     const create = prepareFixture();
-    const host = await renderNode(<Probe active={false} />);
-    expect(create.mock.calls.length).toBe(0);
-    expect(readDirectory(host)).toBeNull();
-  });
-
-  test('an active Chat draft resolves to the directory first send reuses', async () => {
-    openChatDraft();
-    const create = prepareFixture();
-    const host = await renderNode(<Probe active />);
+    const host = await renderNode(<Probe />);
     const prepared = useSessionUIStore.getState().newSessionDraft.preparedChatDirectory;
     expect(prepared?.startsWith('/chats/')).toBe(true);
     expect(readDirectory(host)).toBe(prepared);
@@ -40,7 +34,7 @@ describe('useMcpDirectory', () => {
     create.mockRejectedValue(new Error('Cannot create Chat directory'));
     const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
     harness.extraSpies.push(error);
-    const host = await renderNode(<Probe active />);
+    const host = await renderNode(<Probe />);
     expect(readDirectory(host)).toBeNull();
     expect(error.mock.calls[0]?.[0]).toBe('Cannot create Chat directory');
   });
@@ -53,7 +47,7 @@ describe('useMcpDirectory', () => {
     create.mockImplementationOnce(() => pending);
     const cleanup = spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
     harness.extraSpies.push(cleanup);
-    const host = await renderNode(<Probe active />);
+    const host = await renderNode(<Probe />);
     expect(create.mock.calls.length).toBe(1);
     expect(readDirectory(host)).toBeNull();
     const oldPath = create.mock.calls[0][0];
@@ -69,14 +63,14 @@ describe('useMcpDirectory', () => {
   test('a pinned session keeps its own directory while the main Chat is a draft', async () => {
     openChatDraft();
     const create = prepareFixture();
-    const host = await renderNode(<Probe active selection={{ sessionId: 'pinned-chat', directory: '/chats/pinned' }} />);
+    const host = await renderNode(<Probe selection={{ sessionId: 'pinned-chat', directory: '/chats/pinned' }} />);
     expect(create.mock.calls.length).toBe(0);
     expect(readDirectory(host)).toBe('/chats/pinned');
   });
 
   test('a project draft resolves to its selected directory', async () => {
     openProjectDraft('/project-b');
-    const host = await renderNode(<Probe active />);
+    const host = await renderNode(<Probe selection={{ sessionId: null, directory: '/project-b' }} />);
     expect(readDirectory(host)).toBe('/project-b');
   });
 });

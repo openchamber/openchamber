@@ -29,7 +29,7 @@ import { closeLeadAppearance, useLeadAppearanceRequest, type LeadAppearanceReque
 
 const colorLabelKey = (key: LeadColorKey): I18nKey => `sessions.leadAppearance.colorToken.${key}` as const;
 
-const BOT_CELL_CLASS = 'flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
+const BOT_CELL_CLASS = 'flex h-8 w-8 items-center justify-center rounded-md transition-colors';
 
 const UNSCROLLED_SYMBOLS = 40;
 

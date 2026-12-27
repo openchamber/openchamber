@@ -21,7 +21,7 @@ function isPrivateIpv4(hostname: string) {
 
 function isPrivateIpv6(hostname: string) {
   const address = hostname.replace(/^\[/, '').replace(/\]$/, '').toLowerCase();
-  if (address === '::1' || address === '::') return true;
+  if (address === '::1' || address === '::' || address.startsWith('::ffff:')) return true;
   return /^f[cd]/.test(address) || /^fe[89ab]/.test(address);
 }
 
@@ -30,7 +30,7 @@ export function isPublicSessionOrigin(value: string | null | undefined) {
   if (!origin) return false;
   let hostname;
   try {
-    hostname = new URL(origin).hostname.toLowerCase();
+    hostname = new URL(origin).hostname.toLowerCase().replace(/\.$/, '');
   } catch {
     return false;
   }

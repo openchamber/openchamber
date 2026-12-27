@@ -76,6 +76,16 @@ const countUserMessages = (messages: Message[]): number => {
 
 export const hasInitialTurns = (messages: Message[]): boolean => countUserMessages(messages) >= INITIAL_USER_TURNS
 
+export const canShowBeforeWindow = (firstPage: FetchedPage): boolean => !firstPage.complete && hasUserMessage(firstPage.session) && !hasInitialTurns(firstPage.session)
+
+export const windowCoverage = (page: FetchedPage, heldRecords: number) => ({
+  resolved: true,
+  limit: heldRecords,
+  cursor: page.cursor,
+  complete: page.complete,
+  updatedAt: Date.now(),
+})
+
 export const findHistoryTrimIndex = (messages: Message[], maxRecords: number): number => {
   let prompts = 0
   let cut = -1

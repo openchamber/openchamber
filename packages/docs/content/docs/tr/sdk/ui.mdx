@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-Kit; hafif renkli düğmeler, rozetler, bildirim başlıkları, doğrulama mesajları ve bağlantılar için host'un hesapladığı metin renklerini kullanır. Kontrastı kendiniz hesaplamanız gerekmez.
+Kit; yıkıcı eylem düğmeleri, rozetler, doğrulama mesajları ve bağlantılar için host'un hesapladığı metin renklerini kullanır. Kontrastı kendiniz hesaplamanız gerekmez.
 
 Kendi CSS'iniz için `applyHostReady`; `--primary-text`, `--success-text`, `--warning-text`, `--error-text` ve `--info-text` değişkenlerini ve bunlara karşılık gelen `--oc-*-text` takma adlarını sağlar. Bunları nötr veya hafif renkli arka planlardaki metinlerde kullanın. Dolgular için temel renkleri, düz `--oc-primary` dolgusu üzerindeki metin için `--oc-primary-fg` kullanın. Renkleri güncel tutmak için her `onReady` durumunu uygulayın.
 
@@ -70,7 +70,7 @@ Biçimleri takas etmek için durumdaki iki değeri değiştirin ve mevcut iki se
 
 | Fonksiyon | Ne çizer |
 | --- | --- |
-| `mountButton` | Bir düğme. `variant` değeri `default`, `secondary`, `outline`, `ghost` veya `destructive`; `size` değeri `default`, `sm` veya `xs`. `loading` bir dönen simge gösterir ve tıklamaları engeller. |
+| `mountButton` | Bir düğme. `variant` değeri `default`, `secondary`, `outline`, `ghost`, `destructive` veya `destructive-confirm`; `size` değeri `default`, `sm` veya `xs`. `loading` bir dönen simge gösterir ve tıklamaları engeller. `success` bir onay işareti gösterir. |
 | `mountTextField` | Etiketli bir giriş alanı ya da `multiline` ile çok satırlı metin alanı. İsteğe bağlı `helper` veya `error` metni, `password` maskeleme ve token ile id'ler için `mono`. |
 | `mountSearchField` | Büyüteç ve temizleme düğmeli bir arama kutusu. Escape temizler. |
 | `mountSelect` | Bir açılır liste. `searchable` listenin üstüne bir filtre kutusu ekler. Ok tuşları gezer, Enter seçer, Escape kapatır. |
@@ -80,13 +80,37 @@ Biçimleri takas etmek için durumdaki iki değeri değiştirin ve mevcut iki se
 | `mountList` | Klavyeyle kullanımı kolay bir liste. Her satırda öncü bir anahtar, başlık, alt başlık, sağa hizalı meta metin ve bir rozet olabilir. |
 | `mountEmpty` | Ortalanmış boş durum; başlık, bir satır gövde ve isteğe bağlı düğme. |
 | `mountSpinner` | İsteğe bağlı etiketli bir yükleme halkası. |
-| `mountBanner` | Tonlu bir uyarı; başlık, gövde ve isteğe bağlı eylem. |
+| `mountBanner` | Renkli simgesi, başlığı, gövdesi ve isteğe bağlı eylemi olan hafif renkli bir uyarı. |
 | `mountSeparator` | İnce bir çizgi, isteğe bağlı olarak ortasında etiket. |
 | `mountProgress` | 0'dan 100'e ilerleme çubuğu. |
-| `mountMenu` | Eylem listesi açan bir düğme. Öğeler yıkıcı, devre dışı ya da ayırıcı olabilir. |
+| `mountMenu` | Eylem listesi açan bir düğme. Öğeler yıkıcı, devre dışı ya da ayırıcı olabilir. `variant` belirtmezseniz düğme `secondary` olur. |
 | `mountText` | Sağlayıcınızdan gelen metin. Markdown tarzı görseller ve `http(s)` bağlantıları gerçek görsel ve bağlantıya dönüşür; geri kalan her şey düz metin kalır, bu yüzden güvenilmeyen içerik güvenle gösterilebilir. |
 
 Kontrollerin yanında üç düz yardımcı da gelir. `filterSelectOptions(options, query)`, `mountSelect` fonksiyonunun kullandığı eşleştirmedir. `splitTextMedia(text)`, `mountText` fonksiyonunun çizmeden önce yaptığı şeydir. `moveListSelection`, liste, açılır liste ve menünün paylaştığı klavye adımıdır; kendi listenizi kurarsanız işinize yarar.
+
+## Düğme seçin ve sonucu bildirin
+
+`default`, sayfanın tek ana eylemi için dolgulu bir düğmedir. Diğerleri için `outline`, `secondary` veya `ghost` kullanın. `destructive`, onay penceresi açan bir eylem için kırmızı metindir; `destructive-confirm` ise o eylemi tamamlayan dolgulu kırmızı düğmedir.
+
+`success`, sonucu `"Copied"` gibi sözcüklerle alır. Etiketin yerine bir onay işareti gelir, ekran okuyucular metni okur ve düğme boyutunu korur. Yalnızca eylem başarılı olduktan sonra ayarlayın ve etiketi geri getirmek için kendiniz temizleyin:
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+`loading` açıkken onay işareti yerine dönen simge görünür. `success` tıklamaları engellemez.
 
 ## Aramalı bir liste
 

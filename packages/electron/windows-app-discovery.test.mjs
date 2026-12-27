@@ -93,6 +93,13 @@ test('Open In finds Antigravity IDE on PATH with spaces in the executable name',
   assert.deepEqual(calls, ['Antigravity IDE.exe']);
 });
 
+test('the PowerShell fallback opens a folder whose name PowerShell would expand', async () => {
+  const discovery = createWindowsAppDiscovery({ run: createRunner([], ON_PATH), getFileIcon: fakeIcon, env: TEST_ENV });
+  const specs = await discovery.buildWindowsOpenProjectSpecs({ appId: 'terminal', appName: 'Terminal', projectPath: "C:\\repos\\bob's Ann\u2019s $(app)" });
+  const shell = specs.find((spec) => spec.args.includes('-Command'));
+  assert.equal(shell.args.at(-1), "Set-Location -LiteralPath 'C:\\repos\\bob''s Ann\u2019\u2019s $(app)'");
+});
+
 test('scans that overlap ask PowerShell for Windows Terminal once', async () => {
   const calls = [];
   const discovery = createWindowsAppDiscovery({

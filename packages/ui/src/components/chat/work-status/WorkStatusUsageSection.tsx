@@ -77,7 +77,7 @@ const UsageProviderFold: React.FC<React.PropsWithChildren<{
         ariaLabel={foldable ? undefined : ariaLabel}
         expanded={foldable ? expanded : undefined}
         controlsId={foldable ? bodyId : undefined}
-        value={foldable && (expanded || !glance) ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[0.8125rem]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
+        value={foldable && (expanded || !glance) ? <Icon name="arrow-right-s" className={cn(touch ? 'size-3.5' : 'size-[0.8125rem]', 'text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', expanded && 'rotate-90 rtl:-rotate-90')} /> : undefined}
       />
       {foldable ? <div id={bodyId} hidden={!expanded} className="oc-status-reveal">{children}</div> : null}
     </div>

@@ -25,7 +25,7 @@ import { ApplyPatchFileButtons } from '../ApplyPatchFileButtons';
 import { useToolContentCompletion } from '@/hooks/useToolContentCompletion';
 import { DiffCount } from '@/components/ui/diff-count';
 import type { ToolStateWithMetadata, ToolPartProps, ToolRowHeader } from './types';
-import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
+import { TOOL_COMMAND_CLASS, TOOL_ICON_ACTION_CLASS, TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
 import { LiveDuration } from './LiveDuration';
 import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
@@ -52,7 +52,7 @@ const renderShellCommandTokens = (command: string): React.ReactNode => (
 
 export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string }> = ({
     part,
-    isExpanded: pinned,
+    isExpanded,
     scriptSource,
     onToggle: toggleRow,
     isMobile,
@@ -64,13 +64,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
 }) => {
     const { t } = useI18n();
     const rowRef = React.useRef<HTMLDivElement>(null);
-    const [closedId, setClosedId] = React.useState<string>();
-    const liveGroup = isExecuteTool(part.tool) && part.state.status === 'running'
-        && Array.isArray(part.state.metadata?.toolCalls) && part.state.metadata.toolCalls.length > 1;
-    const isExpanded = pinned || (liveGroup && closedId !== part.id);
     const onToggle = (toolId: string) => {
-        if (liveGroup) setClosedId(toolId);
-        if (isExpanded && !pinned) return;
         if (!isExpanded) dispatchRowExpand(rowRef.current);
         toggleRow(toolId);
     };
@@ -272,11 +266,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         <button
                                             type="button"
                                             onClick={handleQuickOpen}
-                                            className={cn(
-                                                'oc-row-icon-button flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity',
-                                                'opacity-60 hover:opacity-100 focus-visible:opacity-100',
-                                            )}
-                                            style={{ color: 'var(--tools-icon)' }}
+                                            className={TOOL_ICON_ACTION_CLASS}
                                             aria-label={t('chat.toolPart.openFile')}
                                         >
                                             <Icon name="external-link" className="h-3 w-3" />
@@ -331,13 +321,16 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         animate={animateTailText}
                                         className={TOOL_ROW_DESCRIPTION_CLASS}
                                         titleStyle={TOOL_SHELL_TITLE_STYLE}
+                                        commandClassName={TOOL_COMMAND_CLASS}
                                     >
                                         {renderShellCommandTokens(description)}
                                     </ShellCallLabel>
                                 ) : (
                                     <Text
                                         variant={animateTailText ? 'generate-effect' : 'static'}
-                                        className={cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS)}
+                                        className={isShellTool(normalizedPartTool) && !guestSubtitle
+                                            ? cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS, TOOL_COMMAND_CLASS, '!leading-5 sm:!leading-6')
+                                            : cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS)}
                                         style={{ color: 'var(--tools-title)' }}
                                         title={description}
                                     >
@@ -347,11 +340,11 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     </Text>
                                 )
                             )}
-                            {script?.running && !script.single ? <span className="shrink-0 text-[var(--status-info)]">{t('gitView.operation.state.running')} ×{script.running}</span> : null}
+                            {script?.running && !script.single ? <span className="oc-late-appear shrink-0 text-[var(--status-info)]">{t('gitView.operation.state.running')} ×{script.running}</span> : null}
                             {failureDetail ? (
                                 <>
                                     {justificationText || description ? (
-                                        <span aria-hidden="true" className="flex-shrink-0 text-muted-foreground/60">·</span>
+                                        <span aria-hidden="true" className="flex-shrink-0 text-muted-foreground">·</span>
                                     ) : null}
                                     <span
                                         className={cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS)}
@@ -372,10 +365,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                             <HoverTooltip label={header.stop.ariaLabel}>
                                 <Button
                                     type="button"
-                                    variant="ghost"
+                                    variant="destructive"
                                     size="xs"
                                     onClick={(event) => { event.stopPropagation(); header.stop?.onStop(); }}
-                                    className="-my-0.5 flex-shrink-0 text-[var(--status-error)] hover:text-[var(--status-error)]"
+                                    className="-my-0.5 flex-shrink-0"
                                     aria-label={header.stop.ariaLabel}
                                 >
                                     <Icon name="stop" className="size-3" />
@@ -395,7 +388,6 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                 <ToolRowBody part={part} state={state} currentDirectory={currentDirectory}
                     isExpanded={isExpanded} onShowPopup={onShowPopup} presentation={presentation}
                     headerActionsSlot={headerActionsSlot} completion={contentCompletion}
-                    onInspect={() => { if (!pinned && liveGroup) toggleRow(part.id); }}
                     onToggle={() => onToggle(part.id)} />
             </Reveal> : <div
                 aria-hidden={!isExpanded}

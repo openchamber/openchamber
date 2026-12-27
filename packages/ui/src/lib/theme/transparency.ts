@@ -1,5 +1,5 @@
 import type { Theme } from '@/types/theme';
-import { colorAlpha, mixColor, opaqueColor } from './color';
+import { colorAlpha, contrastRatio, mixColor, opaqueColor } from './color';
 
 const BACKGROUNDS = new Set([
   'surface.background', 'surface.muted', 'surface.elevated', 'surface.overlay', 'surface.subtle',
@@ -12,6 +12,22 @@ const isBackground = (path: string): boolean =>
 
 export const opaqueSurface = (value: string): string =>
   value.trim().toLowerCase() === 'transparent' ? 'Canvas' : opaqueColor(value);
+
+export function chromeSurface(theme: Theme): string {
+  const { surface } = theme.colors;
+  const canvas = opaqueSurface(surface.background);
+  return theme.metadata.variant === 'dark'
+    ? `color-mix(in oklab, ${opaqueSurface(surface.elevated)} 62%, ${canvas})`
+    : canvas;
+}
+
+export function glassSurface(theme: Theme): string {
+  const { surface } = theme.colors;
+  const elevated = opaqueSurface(surface.elevated);
+  if (theme.metadata.variant === 'dark') return elevated;
+  const canvas = opaqueSurface(surface.background);
+  return (contrastRatio(opaqueColor(surface.elevatedForeground), canvas) ?? 0) >= 4.5 ? canvas : elevated;
+}
 
 export function opaqueWindowTheme(theme: Theme): Theme {
   const opaqueRoles = <T extends { [K in keyof T]: string | undefined }>(roles: T, group: string): T => {
@@ -60,9 +76,7 @@ export function hasWindowSurfaceAlpha(theme: Theme): boolean {
 export function translucentWindowCSS(theme: Theme): string {
   const { surface } = theme.colors;
   const canvas = opaqueSurface(surface.background);
-  const composer = theme.metadata.variant === 'dark'
-    ? `color-mix(in oklab, ${opaqueSurface(surface.elevated)} 40%, ${canvas})`
-    : canvas;
+  const composer = chromeSurface(theme);
   return `
 
 :root:root.desktop-runtime {

@@ -1,9 +1,9 @@
 import type { Session } from "@/lib/opencode/model"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { getAllSyncSessionMap, getSyncSessionDirectory } from "./sync-refs"
+import { getAllSyncSessionMap, getSyncSession, getSyncSessionDirectory } from "./sync-refs"
 
 export function getKnownSession(sessionId: string): Session | undefined {
-  return getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId)
+  return getSyncSession(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId)
 }
 
 const mergedSessionMaps = new WeakMap<ReadonlyMap<string, Session>, { global: ReadonlyMap<string, Session>; merged: ReadonlyMap<string, Session> }>()

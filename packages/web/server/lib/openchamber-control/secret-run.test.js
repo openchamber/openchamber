@@ -387,7 +387,7 @@ describe('secret.run', () => {
 
   it('reports a timeout and a program that does not start, with the values out of the message', async () => {
     const { directory, requests, waitForCard } = await createHarness();
-    const slow = requests.run({ ...printToken, args: ['-e', 'setTimeout(() => {}, 60000)'], inputs: [printToken.inputs[0]], timeoutMs: 300 }, call(directory));
+    const slow = requests.run({ ...printToken, args: ['-e', 'setTimeout(() => {}, 60000)'], inputs: [printToken.inputs[0]], timeoutMs: 50 }, call(directory));
     await waitForCard();
     requests.answer({ sessionId: 'ses_1', callId: 'call_1', values: { API_TOKEN: 'x-1234' } });
     await expect(slow).resolves.toMatchObject({ answer: { status: 'ran', outcome: 'timeout', exitCode: null } });

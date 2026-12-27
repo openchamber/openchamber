@@ -139,11 +139,9 @@ describe('composer floating panel', () => {
 
         await renderPanels(['Collapsed']);
         expect(spacer.style.getPropertyValue('--chat-floating-panel-clearance')).toBe('32px');
-        expect(column.hasAttribute('data-floating-panel')).toBe(true);
 
         await act(async () => root.render(null));
         expect(spacer.style.getPropertyValue('--chat-floating-panel-clearance')).toBe('');
-        expect(column.hasAttribute('data-floating-panel')).toBe(false);
     });
 
     test('removing the newest panel restores the clearance of the panel that remains', async () => {

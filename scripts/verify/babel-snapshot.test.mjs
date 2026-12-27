@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -29,11 +29,13 @@ const local = (name, run) => test(name, { skip: process.getuid?.() === undefined
   run({ t, checkout, directory, start, stage, read, file, root })
 })
 
-if (process.platform === "darwin") local("only registered worktrees inherit matching main checkout sources and tools", ({ checkout, directory, start, stage, read, file }) => {
+local("only registered worktrees inherit matching sources and tools from another checkout", ({ t, checkout, directory, start, stage, read, file }) => {
   const module = "packages/ui/src/Button.tsx"
   const source = "export const Button = () => <button />"
   const standInputs = ["scripts/verify/vite-stand.mjs", "scripts/verify/react-babel-worker.mjs"]
   const portable = JSON.stringify({ code: "compiled", map: { version: 3, sources: [`@@openchamber-checkout-root@@/${module}`], sourcesContent: [source] } })
+  const umask = process.umask(0o022)
+  t.after(() => process.umask(umask))
   function prepare(path) {
     mkdirSync(join(path, "packages/ui/src"), { recursive: true })
     mkdirSync(join(path, "packages/web"), { recursive: true })
@@ -58,6 +60,12 @@ if (process.platform === "darwin") local("only registered worktrees inherit matc
   assert.equal(fromLinked(), null)
   writeFileSync(join(registration, "gitdir"), `${linked}/.git\n`)
   assert.equal(fromLinked(), portable)
+  chmodSync(join(checkout, ".git/worktrees"), 0o777)
+  assert.equal(fromLinked(), null, "anyone could have registered this worktree")
+  chmodSync(join(checkout, ".git/worktrees"), 0o775)
+  const ownGroup = process.platform === "linux" && process.getgid() === process.getuid()
+  assert.equal(fromLinked(), ownGroup ? portable : null)
+  chmodSync(join(checkout, ".git/worktrees"), 0o755)
   assert.equal(read({ checkout: linked, cold: true }), null)
   assert.equal(read({ checkout: linked, scope: "react-lab" }), null)
   for (const input of standInputs) {
@@ -65,7 +73,7 @@ if (process.platform === "darwin") local("only registered worktrees inherit matc
     writeFileSync(path, "changed")
     assert.equal(fromLinked(), null)
     rmSync(path)
-    assert.equal(start({ checkout: linked }), undefined)
+    assert.equal(fromLinked(), null)
     writeFileSync(path, "same")
     assert.equal(fromLinked(), portable)
     const pending = stage("must not publish")
@@ -103,7 +111,15 @@ if (process.platform === "darwin") local("only registered worktrees inherit matc
   writeFileSync(join(second, "commondir"), "../..\n")
   writeFileSync(join(second, "gitdir"), `${sibling}/.git\n`)
   writeFileSync(join(sibling, ".git"), `gitdir: ${second}\n`)
-  assert.equal(read({ checkout: sibling }), portable)
+  assert.equal(read({ checkout: sibling }), portable, "a newer cache with nothing usable is passed over")
+  const button = portable.replace("compiled", "compiled in the worktree")
+  writeFileSync(file(home), button)
+  const newer = start({ checkout: linked })
+  newer.stage(home)
+  newer.finish(true)
+  assert.equal(read({ checkout: sibling }), button, "a sibling worktree's newer cache wins")
+  rmSync(join(checkout, "node_modules/vite"), { recursive: true })
+  assert.equal(read({ checkout: sibling }), button, "a main checkout without an install does not get in the way")
 })
 
 local("only a successful local run in this checkout can seed a fresh private home", ({ directory, start, stage, read, file }) => {
@@ -120,6 +136,18 @@ local("only a successful local run in this checkout can seed a fresh private hom
   assert.equal(read({ cold: true }), null)
   assert.equal(start({ env: { CI: "true" } }), undefined)
   assert.equal(start({ env: { GITHUB_ACTIONS: "true" } }), undefined)
+})
+
+local("a named directory carries the snapshot between machines and checkouts, CI included", ({ directory, start, file, read }) => {
+  const env = { CI: "true", OPENCHAMBER_VERIFY_SNAPSHOT_DIR: join(directory(), "carried") }
+  const home = directory()
+  mkdirSync(join(home, ".cache/openchamber/react-babel"), { recursive: true })
+  writeFileSync(file(home), "compiled")
+  const snapshot = start({ env })
+  snapshot.stage(home)
+  snapshot.finish(true)
+  assert.equal(read({ env, checkout: directory() }), "compiled")
+  assert.equal(read(), null)
 })
 
 local("overlapping runs cannot expose pending or failed writes", ({ t, stage, read, root }) => {

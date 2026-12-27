@@ -3,7 +3,8 @@ import { HostRequestError } from '@openchamber/sdk';
 import { mountButton } from '@openchamber/sdk/ui';
 import { z } from 'zod';
 
-import { element, refBadge } from './view.ts';
+import { confirmOn } from '../../shared.ts';
+import { absoluteDate, element, refBadge } from './view.ts';
 
 const refKindSchema = z.enum(['local', 'remote', 'tag']);
 const detailSchema = z.object({
@@ -20,11 +21,6 @@ export const commitPopoverDataSchema = z.object({
 
 type CommitPopoverData = z.infer<typeof commitPopoverDataSchema>;
 type Detail = z.infer<typeof detailSchema>;
-const absoluteDate = (iso: string, locale: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-};
-
 const initials = (name: string): string => {
   const parts = name.trim().split(/\s+/).filter(Boolean).slice(0, 2);
   return parts.length === 0 ? '?' : parts.map((part) => part[0]?.toUpperCase() ?? '').join('');
@@ -76,10 +72,7 @@ const renderDetail = (root: HTMLElement, host: HostClient, data: CommitPopoverDa
   const feedback = element('span', 'popover-feedback');
   const copy = mountButton(actions, { label: 'Copy hash', variant: 'ghost', size: 'xs', onClick: () => {
     feedback.textContent = '';
-    void host.writeClipboard(detail.hash).then(() => {
-      copy.update({ label: 'Copied' });
-      setTimeout(() => copy.update({ label: 'Copy hash' }), 1_500);
-    }).catch(() => { feedback.textContent = 'Copy failed.'; });
+    void host.writeClipboard(detail.hash).then(() => confirmOn(copy, 'Copied')).catch(() => { feedback.textContent = 'Copy failed.'; });
   } });
   mountButton(actions, { label: 'Open diff', variant: 'secondary', size: 'xs', onClick: () => {
     feedback.textContent = '';

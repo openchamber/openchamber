@@ -1,8 +1,7 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
-import { Icon } from '@/components/icon/Icon';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
@@ -53,12 +52,12 @@ export const InitializeGitButton: React.FC<InitializeGitButtonProps> = ({ direct
       type="button"
       variant="outline"
       size="sm"
-      className="mt-3 gap-1.5"
+      className="mt-3"
       disabled={busy}
+      aria-busy={busy}
       onClick={() => void initialize()}
     >
-      {busy ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
-      {t('gitView.empty.initializeGit')}
+      <ButtonFeedback state={busy ? 'pending' : null}>{t('gitView.empty.initializeGit')}</ButtonFeedback>
     </Button>
   );
 };

@@ -128,9 +128,9 @@ test('launches after the grace period when a live registered PID never answers',
   await assert.rejects(connectSharedOpenCodeService(
     new AbortController().signal,
     () => { throw new Error('CLI resolution reached'); },
-    { unverifiedGraceMs: 500 },
+    { unverifiedGraceMs: 300 },
   ), /CLI resolution reached/);
-  assert.ok(Date.now() - started >= 500);
+  assert.ok(Date.now() - started >= 300);
 });
 
 test('refuses to start a daemon configured to listen on the network', async () => {

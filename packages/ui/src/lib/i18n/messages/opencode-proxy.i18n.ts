@@ -1,71 +1,105 @@
-/** Warning that the managed OpenCode cannot use the system proxy, merged into each locale's main dictionary. */
+/** Warnings that the managed OpenCode cannot use the system proxy or watch files, merged into each locale's main dictionary. */
 export const openCodeProxyI18n = {
   en: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode can’t use your proxy',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY is set, but OpenCode runs on Node {version}, which sends requests directly. Model calls, web fetches and remote MCP servers may fail. Node 22.21 or 24.5 and newer use the proxy.',
+    'opencode.watchLimit.title': 'OpenCode can’t watch files for changes',
+    'opencode.watchLimit.description': 'This Linux machine has no free file watchers left. Branch, settings and skill changes won’t show up until OpenCode restarts. To raise the limit, run this command on that machine, then restart OpenCode: {command}',
   },
   de: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode kann deinen Proxy nicht nutzen',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY ist gesetzt, aber OpenCode läuft auf Node {version}, das Anfragen direkt sendet. Modellaufrufe, Webabrufe und entfernte MCP-Server können fehlschlagen. Node 22.21 oder 24.5 und neuer nutzen den Proxy.',
+    'opencode.watchLimit.title': 'OpenCode kann Dateien nicht auf Änderungen überwachen',
+    'opencode.watchLimit.description': 'Auf diesem Linux-Rechner sind keine Dateiüberwachungen mehr frei. Änderungen an Branches, Einstellungen und Skills erscheinen erst nach einem Neustart von OpenCode. Um das Limit zu erhöhen, führe diesen Befehl auf dem Rechner aus und starte OpenCode neu: {command}',
   },
   fr: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode ne peut pas utiliser votre proxy',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY est défini, mais OpenCode tourne sur Node {version}, qui envoie les requêtes directement. Les appels aux modèles, les récupérations web et les serveurs MCP distants peuvent échouer. Node 22.21 ou 24.5 et plus récents utilisent le proxy.',
+    'opencode.watchLimit.title': 'OpenCode ne peut pas surveiller les fichiers',
+    'opencode.watchLimit.description': 'Cette machine Linux n’a plus de surveillance de fichiers disponible. Les changements de branche, de paramètres et de skills n’apparaîtront qu’au redémarrage d’OpenCode. Pour relever la limite, exécutez cette commande sur la machine, puis redémarrez OpenCode : {command}',
   },
   nl: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode kan je proxy niet gebruiken',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY is ingesteld, maar OpenCode draait op Node {version}, dat verzoeken rechtstreeks verstuurt. Modelaanroepen, webverzoeken en externe MCP-servers kunnen mislukken. Node 22.21 of 24.5 en nieuwer gebruiken de proxy.',
+    'opencode.watchLimit.title': 'OpenCode kan bestanden niet op wijzigingen volgen',
+    'opencode.watchLimit.description': 'Deze Linux-machine heeft geen vrije bestandsbewaking meer. Wijzigingen in branches, instellingen en skills verschijnen pas na een herstart van OpenCode. Voer deze opdracht uit op die machine om de limiet te verhogen en start OpenCode daarna opnieuw: {command}',
   },
   es: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode no puede usar tu proxy',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY está configurado, pero OpenCode se ejecuta en Node {version}, que envía las solicitudes directamente. Las llamadas a modelos, las descargas web y los servidores MCP remotos pueden fallar. Node 22.21 o 24.5 y posteriores usan el proxy.',
+    'opencode.watchLimit.title': 'OpenCode no puede vigilar los cambios en los archivos',
+    'opencode.watchLimit.description': 'A este equipo Linux no le quedan vigilantes de archivos libres. Los cambios de rama, ajustes y skills no aparecerán hasta que OpenCode se reinicie. Para subir el límite, ejecuta este comando en ese equipo y reinicia OpenCode: {command}',
   },
   ja: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode はプロキシを使用できません',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY が設定されていますが、OpenCode は Node {version} で動いており、リクエストを直接送信します。モデル呼び出し、Web 取得、リモート MCP サーバーが失敗する可能性があります。Node 22.21 または 24.5 以降はプロキシを使用します。',
+    'opencode.watchLimit.title': 'OpenCode がファイルの変更を監視できません',
+    'opencode.watchLimit.description': 'この Linux マシンには空いているファイル監視枠がありません。ブランチ、設定、スキルの変更は OpenCode を再起動するまで反映されません。上限を上げるには、そのマシンで次のコマンドを実行してから OpenCode を再起動してください: {command}',
   },
   'pt-BR': {
     'opencode.proxy.unsupportedNode.title': 'O OpenCode não consegue usar seu proxy',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY está definido, mas o OpenCode roda no Node {version}, que envia as requisições diretamente. Chamadas a modelos, buscas na web e servidores MCP remotos podem falhar. O Node 22.21 ou 24.5 e mais recentes usam o proxy.',
+    'opencode.watchLimit.title': 'O OpenCode não consegue monitorar mudanças nos arquivos',
+    'opencode.watchLimit.description': 'Esta máquina Linux não tem mais monitores de arquivos livres. Mudanças de branch, configurações e skills só vão aparecer quando o OpenCode reiniciar. Para aumentar o limite, execute este comando nessa máquina e reinicie o OpenCode: {command}',
   },
   uk: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode не може використати ваш проксі',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY задано, але OpenCode працює на Node {version}, який надсилає запити напряму. Виклики моделей, завантаження з вебу й віддалені MCP-сервери можуть не працювати. Node 22.21 або 24.5 і новіші використовують проксі.',
+    'opencode.watchLimit.title': 'OpenCode не може стежити за змінами файлів',
+    'opencode.watchLimit.description': 'На цій машині з Linux не лишилося вільних спостерігачів за файлами. Зміни гілок, налаштувань і скілів зʼявляться лише після перезапуску OpenCode. Щоб підняти ліміт, виконайте цю команду на тій машині й перезапустіть OpenCode: {command}',
   },
   ko: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode가 프록시를 사용할 수 없습니다',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY가 설정되어 있지만 OpenCode는 요청을 직접 보내는 Node {version}에서 실행 중입니다. 모델 호출, 웹 가져오기, 원격 MCP 서버가 실패할 수 있습니다. Node 22.21 또는 24.5 이상은 프록시를 사용합니다.',
+    'opencode.watchLimit.title': 'OpenCode가 파일 변경을 감시할 수 없습니다',
+    'opencode.watchLimit.description': '이 Linux 컴퓨터에 남은 파일 감시 자원이 없습니다. 브랜치, 설정, 스킬 변경 사항은 OpenCode를 다시 시작해야 반영됩니다. 한도를 높이려면 해당 컴퓨터에서 이 명령을 실행한 뒤 OpenCode를 다시 시작하세요: {command}',
   },
   pl: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode nie może użyć twojego proxy',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY jest ustawione, ale OpenCode działa na Node {version}, który wysyła żądania bezpośrednio. Wywołania modeli, pobieranie stron i zdalne serwery MCP mogą nie działać. Node 22.21 lub 24.5 i nowsze używają proxy.',
+    'opencode.watchLimit.title': 'OpenCode nie może śledzić zmian w plikach',
+    'opencode.watchLimit.description': 'Na tym komputerze z Linuksem nie ma już wolnych obserwatorów plików. Zmiany gałęzi, ustawień i skilli pojawią się dopiero po ponownym uruchomieniu OpenCode. Aby podnieść limit, uruchom to polecenie na tym komputerze, a potem uruchom ponownie OpenCode: {command}',
   },
   'zh-CN': {
     'opencode.proxy.unsupportedNode.title': 'OpenCode 无法使用你的代理',
     'opencode.proxy.unsupportedNode.description': '已设置 HTTP_PROXY，但 OpenCode 运行在 Node {version} 上，它会直接发送请求。模型调用、网页获取和远程 MCP 服务器可能会失败。Node 22.21 或 24.5 及更高版本会使用代理。',
+    'opencode.watchLimit.title': 'OpenCode 无法监视文件更改',
+    'opencode.watchLimit.description': '这台 Linux 机器已没有可用的文件监视器。分支、设置和技能的更改要等 OpenCode 重启后才会显示。要提高上限，请在该机器上运行此命令，然后重启 OpenCode：{command}',
   },
   'zh-TW': {
     'opencode.proxy.unsupportedNode.title': 'OpenCode 無法使用你的代理伺服器',
     'opencode.proxy.unsupportedNode.description': '已設定 HTTP_PROXY，但 OpenCode 執行於 Node {version}，它會直接傳送請求。模型呼叫、網頁擷取與遠端 MCP 伺服器可能會失敗。Node 22.21 或 24.5 及更新版本會使用代理伺服器。',
+    'opencode.watchLimit.title': 'OpenCode 無法監看檔案變更',
+    'opencode.watchLimit.description': '這台 Linux 電腦已沒有可用的檔案監看器。分支、設定和技能的變更要等 OpenCode 重新啟動後才會顯示。若要提高上限，請在該電腦上執行此指令，然後重新啟動 OpenCode：{command}',
   },
   tr: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode proxy sunucunuzu kullanamıyor',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY ayarlı, ancak OpenCode istekleri doğrudan gönderen Node {version} üzerinde çalışıyor. Model çağrıları, web istekleri ve uzak MCP sunucuları başarısız olabilir. Node 22.21 veya 24.5 ve sonrası proxy kullanır.',
+    'opencode.watchLimit.title': 'OpenCode dosya değişikliklerini izleyemiyor',
+    'opencode.watchLimit.description': 'Bu Linux makinesinde boş dosya izleyicisi kalmadı. Dal, ayar ve beceri değişiklikleri OpenCode yeniden başlatılana kadar görünmez. Sınırı yükseltmek için bu komutu o makinede çalıştırın, ardından OpenCode’u yeniden başlatın: {command}',
   },
   ar: {
     'opencode.proxy.unsupportedNode.title': 'لا يستطيع OpenCode استخدام الوكيل',
     'opencode.proxy.unsupportedNode.description': 'تم تعيين HTTP_PROXY، لكن OpenCode يعمل على Node {version} الذي يرسل الطلبات مباشرة. قد تفشل استدعاءات النماذج وجلب الويب وخوادم MCP البعيدة. يستخدم Node 22.21 أو 24.5 وما بعدهما الوكيل.',
+    'opencode.watchLimit.title': 'لا يستطيع OpenCode مراقبة تغييرات الملفات',
+    'opencode.watchLimit.description': 'لم يبقَ على جهاز Linux هذا أي مراقب ملفات متاح. لن تظهر تغييرات الفروع والإعدادات والمهارات حتى يُعاد تشغيل OpenCode. لرفع الحد، شغّل هذا الأمر على ذلك الجهاز ثم أعد تشغيل OpenCode: {command}',
   },
   he: {
     'opencode.proxy.unsupportedNode.title': 'OpenCode לא יכול להשתמש בפרוקסי שלך',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY מוגדר, אבל OpenCode רץ על Node {version}, ששולח בקשות ישירות. קריאות למודלים, הורדות מהרשת ושרתי MCP מרוחקים עלולים להיכשל. Node 22.21 או 24.5 ומעלה משתמשים בפרוקסי.',
+    'opencode.watchLimit.title': 'OpenCode לא יכול לעקוב אחרי שינויים בקבצים',
+    'opencode.watchLimit.description': 'במחשב ה-Linux הזה לא נשארו עוקבי קבצים פנויים. שינויים בענפים, בהגדרות ובמיומנויות יופיעו רק אחרי הפעלה מחדש של OpenCode. כדי להעלות את המגבלה, יש להריץ את הפקודה הזו במחשב ההוא ואז להפעיל מחדש את OpenCode: {command}',
   },
   it: {
     'opencode.proxy.unsupportedNode.title': "OpenCode non può usare il tuo proxy",
     'opencode.proxy.unsupportedNode.description': "HTTP_PROXY è impostato, ma OpenCode gira su Node {version}, che invia le richieste direttamente. Chiamate ai modelli, recuperi web e server MCP remoti potrebbero non riuscire. Node 22.21 o 24.5 e successivi usano il proxy.",
+    'opencode.watchLimit.title': 'OpenCode non può controllare le modifiche ai file',
+    'opencode.watchLimit.description': 'Su questo computer Linux non ci sono più osservatori di file liberi. Le modifiche a branch, impostazioni e skill compariranno solo al riavvio di OpenCode. Per alzare il limite, esegui questo comando su quel computer, poi riavvia OpenCode: {command}',
   },
   gl: {
     "opencode.proxy.unsupportedNode.title": "OpenCode non pode usar o teu proxy",
     "opencode.proxy.unsupportedNode.description": "HTTP_PROXY está configurado, pero OpenCode execútase en Node {version}, que envía as solicitudes directamente. As chamadas a modelos, as descargas web e os servidores MCP remotos poden fallar. Node 22.21 ou 24.5 e posteriores usan o proxy.",
+    'opencode.watchLimit.title': 'OpenCode non pode vixiar os cambios nos ficheiros',
+    'opencode.watchLimit.description': 'A este equipo Linux non lle quedan vixiantes de ficheiros libres. Os cambios de rama, axustes e skills non aparecerán ata que OpenCode se reinicie. Para subir o límite, executa este comando nese equipo e reinicia OpenCode: {command}',
   },
 };

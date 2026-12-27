@@ -67,19 +67,13 @@ if (!scenario) {
     const navigations = [];
     const tick = () => new Promise((resolve) => setImmediate(resolve));
     const appOverrides = {
-      isPackaged: false,
-      isReady: () => true,
       whenReady: () => ({ then: (onReady) => {
         const startup = ready.promise.then(onReady);
         startupFinished.resolve(startup);
         return startup;
       } }),
       getAppPath: () => fileURLToPath(new URL('.', import.meta.url)),
-      getPath: () => directory,
-      getVersion: () => '2.7.2',
       getName: () => 'OpenChamber',
-      isDefaultProtocolClient: () => true,
-      exit: (code) => { throw new Error(`Unexpected app exit: ${code}`); },
     };
     const fetchAtEdge = async (url) => {
       requests.push(String(url));

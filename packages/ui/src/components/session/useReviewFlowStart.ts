@@ -32,7 +32,6 @@ export function useReviewFlowStart(
         agent: execution.agent || undefined,
         variant: execution.variant || undefined,
         generateHandoff: execution.generateHandoff,
-        returnAfterHandoffRequest: execution.generateHandoff,
         autoReview: execution.autoReview,
       });
       onStarted();

@@ -98,14 +98,16 @@ const guidesPlugin = ViewPlugin.fromClass(class {
   }
 }, { decorations: (plugin) => plugin.decorations });
 
+const indentGuidesTheme = EditorView.theme({
+  '.cm-indent-guides': {
+    backgroundImage: 'repeating-linear-gradient(to right, color-mix(in srgb, currentColor 16%, transparent) 0 1px, transparent 1px calc(var(--cm-indent-width) * 1ch))',
+    backgroundSize: 'calc(var(--cm-indent-guides) * var(--cm-indent-width) * 1ch) 100%',
+    backgroundRepeat: 'no-repeat',
+    backgroundOrigin: 'content-box',
+  },
+});
+
 export const indentGuides = (): Extension => [
   guidesPlugin,
-  EditorView.theme({
-    '.cm-indent-guides': {
-      backgroundImage: 'repeating-linear-gradient(to right, color-mix(in srgb, currentColor 16%, transparent) 0 1px, transparent 1px calc(var(--cm-indent-width) * 1ch))',
-      backgroundSize: 'calc(var(--cm-indent-guides) * var(--cm-indent-width) * 1ch) 100%',
-      backgroundRepeat: 'no-repeat',
-      backgroundOrigin: 'content-box',
-    },
-  }),
+  indentGuidesTheme,
 ];

@@ -36,6 +36,7 @@ const collectRegexRanges = (node: Rollup.AstNode, ranges: Array<[number, number]
 };
 
 export const escapeRegexLiterals = (code: string): string | null => {
+  if (wideCodeUnits(code) === 0) return code;
   const ranges: Array<[number, number]> = [];
   collectRegexRanges(parseAst(code), ranges);
   ranges.sort((left, right) => left[0] - right[0]);
@@ -54,10 +55,10 @@ export const oneByteChunksPlugin = (): Plugin => ({
   apply: 'build',
   enforce: 'post',
   async generateBundle(_options, bundle) {
-    for (const output of Object.values(bundle)) {
-      if (output.type !== 'chunk' || output.map) continue;
+    await Promise.all(Object.values(bundle).map(async (output) => {
+      if (output.type !== 'chunk' || output.map) return;
       const wide = wideCodeUnits(output.code);
-      if (wide === 0 || output.code.length + wide * ESCAPED_EXTRA_CHARS >= output.code.length * 2) continue;
+      if (wide === 0 || output.code.length + wide * ESCAPED_EXTRA_CHARS >= output.code.length * 2) return;
       const result = await transformWithEsbuild(output.code, output.fileName, {
         loader: 'js',
         charset: 'ascii',
@@ -72,6 +73,6 @@ export const oneByteChunksPlugin = (): Plugin => ({
         const at = result.code.search(/[Ā-\u{10FFFF}]/u);
         this.warn(`${output.fileName} stays two bytes per character (${(output.code.length / 1048576).toFixed(1)} MB) because of a non-Latin character in raw template text: ${JSON.stringify(result.code.slice(Math.max(0, at - 60), at + 20))}`);
       }
-    }
+    }));
   },
 });

@@ -889,15 +889,13 @@ export function createTerminalRuntime({
   });
   const closeTerminal = async (sessionId: string | undefined) => {
     const session = sessionId === undefined ? undefined : sessions.get(sessionId);
+    const pending = sessionId === undefined ? undefined : pendingSessionCreates.get(sessionId);
+    if (pending) pending.cancelled = true;
     if (!session) {
-      const pending = sessionId === undefined ? undefined : pendingSessionCreates.get(sessionId);
-      if (!pending) return false;
-      pending.cancelled = true;
-      try { await pending.promise; }
-      catch (error) {
+      await pending?.promise?.catch((error) => {
         if (!hasErrorFields(error) || error.message !== 'Terminal session was closed during creation') throw error;
-      }
-      return true;
+      });
+      return Boolean(pending);
     }
     sessions.delete(session.id);
     announceSessionsChanged();
@@ -905,6 +903,7 @@ export function createTerminalRuntime({
     session.retired = true;
     closeAttachments(session.id, 'CLOSED', 'Terminal closed');
     await terminateProcess(session.process);
+    await pending?.promise?.catch(() => undefined);
     return true;
   };
   app.delete('/api/terminal/:sessionId', async (req, res) => (await closeTerminal(req.params.sessionId) ? res.json({ success: true }) : res.status(404).json({ error: 'Terminal session not found' })));
@@ -930,7 +929,7 @@ export function createTerminalRuntime({
     }
   }, 5 * 60 * 1000);
 
-  const stop = async () => {
+  const stop = async (limitMs?: number) => {
     server.off('upgrade', upgradeHandler); clearInterval(idleSweep);
     for (const session of sessions.values()) { session.retired = true; discardOutput(session); }
     for (const client of wsServer?.clients ?? []) client.terminate();
@@ -945,7 +944,7 @@ export function createTerminalRuntime({
     const hadSessions = sessions.size > 0;
     sessions.clear();
     if (hadSessions) announceSessionsChanged();
-    await shutdownProcesses(terminals);
+    await shutdownProcesses(terminals, { limitMs });
     await Promise.allSettled([...pendingTerminations]);
     if (!wsServer) return;
     const closingServer = wsServer;
@@ -957,8 +956,8 @@ export function createTerminalRuntime({
     ]);
     wsServer = null;
   };
-  const shutdown = () => {
-    if (!shutdownPromise) shutdownPromise = stop();
+  const shutdown = (limitMs?: number) => {
+    if (!shutdownPromise) shutdownPromise = stop(limitMs);
     return shutdownPromise;
   };
   return { shutdown, listTerminals, readTerminal, closeTerminal, createSession: (fields: TerminalRequestFields, agentSessionId?: string) => createSession(fields, agentSessionId).then(({ id }) => id) };

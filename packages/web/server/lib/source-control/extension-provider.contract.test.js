@@ -308,7 +308,7 @@ describe('an extension as a Git host, end to end', () => {
 
   it('keeps the service on the instance: other origins, expired and ended handles are refused', async () => {
     const forgeClient = createSourceControlForge({ env: { [OPENCHAMBER_HOST_CALLBACK_URL]: await hostCallbackUrl() } });
-    const live = handles.mint({ guestId: GUEST, providerId: PROVIDER, methods: ['GET'], origin: forge.origin, credential: null, deadline: Date.now() + 5_000 });
+    const live = handles.mint({ guestId: GUEST, methods: ['GET'], origin: forge.origin, credential: null, deadline: Date.now() + 5_000 });
     await expect(forgeClient.request(live.handle, { method: 'GET', path: '/api/v1/version' })).resolves.toMatchObject({ status: 200 });
     await expect(forgeClient.request(live.handle, { method: 'GET', path: 'https://evil.example/api/v1/version' }))
       .rejects.toMatchObject({ status: 400 });
@@ -316,7 +316,7 @@ describe('an extension as a Git host, end to end', () => {
       .rejects.toMatchObject({ code: 'OFF_ORIGIN' });
     live.revoke();
     await expect(forgeClient.request(live.handle, { method: 'GET', path: '/api/v1/version' })).rejects.toMatchObject({ code: 'HANDLE_UNKNOWN' });
-    const expired = handles.mint({ guestId: GUEST, providerId: PROVIDER, methods: ['GET'], origin: forge.origin, credential: null, deadline: Date.now() - 1 });
+    const expired = handles.mint({ guestId: GUEST, methods: ['GET'], origin: forge.origin, credential: null, deadline: Date.now() - 1 });
     await expect(forgeClient.request(expired.handle, { method: 'GET', path: '/api/v1/version' })).rejects.toMatchObject({ code: 'HANDLE_EXPIRED' });
   });
 

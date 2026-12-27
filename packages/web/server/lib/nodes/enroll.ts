@@ -203,6 +203,7 @@ const verifyHealth = async (connection: RouteConnection, hub: HubIdentity, expec
     throw new NodeError('server_mismatch', 'A different OpenChamber answered at this address than the one the link was made on');
   }
   if (health.serverId === hub.serverId) throw new NodeError('own_server', 'This is the computer you are on');
+  connection.expect?.(health.serverId);
   return health;
 };
 

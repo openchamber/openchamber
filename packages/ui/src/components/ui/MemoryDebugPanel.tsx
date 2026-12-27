@@ -19,7 +19,7 @@ import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { cn } from '@/lib/utils';
 
 interface DebugPanelProps {
-  onClose?: () => void;
+  onClose: () => void;
 }
 
 type DebugTab = 'memory' | 'streaming' | 'requests';
@@ -41,13 +41,12 @@ const formatDuration = (durationMs: number): string => {
   }
 
   const seconds = durationMs / 1000;
-  if (seconds < 60) {
+  if (seconds < 59.95) {
     return `${seconds.toFixed(1)}s`;
   }
 
-  const minutes = Math.floor(seconds / 60);
-  const remainderSeconds = Math.round(seconds % 60);
-  return `${minutes}m ${remainderSeconds}s`;
+  const wholeSeconds = Math.round(seconds);
+  return `${Math.floor(wholeSeconds / 60)}m ${wholeSeconds % 60}s`;
 };
 
 const formatSeconds = (durationMs: number): string => `${(durationMs / 1000).toFixed(2)} s`;
@@ -69,7 +68,7 @@ const MetricCard: React.FC<{ label: string; value: React.ReactNode }> = ({ label
   );
 };
 
-const PerfSection: React.FC<{ title: string; snapshot: StreamPerfSnapshot; emptyLabel: string }> = ({ title, snapshot, emptyLabel }) => {
+const PerfSection: React.FC<{ title: string; snapshot: StreamPerfSnapshot; emptyLabel?: string }> = ({ title, snapshot, emptyLabel }) => {
   const { t } = useI18n();
   const topEntries = snapshot.entries.slice(0, 12);
   const totalSamples = snapshot.entries.reduce((sum, entry) => sum + entry.count, 0);
@@ -102,7 +101,7 @@ const PerfSection: React.FC<{ title: string; snapshot: StreamPerfSnapshot; empty
             {topEntries.map((entry) => (
               <div
                 key={entry.metric}
-                className="rounded-md border border-[var(--interactive-border)] p-2"
+                className="rounded-md p-2"
                 style={{ backgroundColor: 'color-mix(in srgb, var(--surface-elevated) 88%, transparent)' }}
               >
                 <div className="typography-meta font-medium text-[var(--surface-foreground)] break-all">{entry.metric}</div>
@@ -355,11 +354,9 @@ const DebugPanel: React.FC<DebugPanelProps> = ({ onClose }) => {
               <Icon name="refresh" className="h-3.5 w-3.5" />
             </Button>
           ) : null}
-          {onClose ? (
-            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={onClose}>
-              <Icon name="close" className="h-4 w-4" />
-            </Button>
-          ) : null}
+          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={onClose}>
+            <Icon name="close" className="h-4 w-4" />
+          </Button>
         </div>
       </div>
 
@@ -487,7 +484,7 @@ const DebugPanel: React.FC<DebugPanelProps> = ({ onClose }) => {
         </div>
       ) : activeTab === 'streaming' ? (
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--interactive-border)] px-3 py-2 typography-meta text-[var(--surface-muted-foreground)]">
+          <div className="flex items-center justify-between gap-2 oc-tile rounded-md px-3 py-2 typography-meta text-[var(--surface-muted-foreground)]">
             <span>
               {copyState === 'copied'
                 ? t('memoryDebugPanel.streaming.copy.copied')
@@ -524,7 +521,6 @@ const DebugPanel: React.FC<DebugPanelProps> = ({ onClose }) => {
             <PerfSection
               title={t('memoryDebugPanel.section.vscodeBridgeMetrics')}
               snapshot={vscodeStreamSnapshot}
-              emptyLabel={t('memoryDebugPanel.section.noVscodeSamples')}
             />
           ) : null}
         </div>

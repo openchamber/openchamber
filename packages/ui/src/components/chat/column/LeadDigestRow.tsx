@@ -3,7 +3,7 @@ import { create } from 'zustand';
 
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { PauseClock } from '@/components/ui/pause-clock';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -37,6 +37,7 @@ import { useLeadReplies } from './leadReplies';
 import { LeadTrackRow } from './LeadTrackRow';
 import { useLeadChildren, type LeadChild } from './leadTracks';
 import { CHAT_STRIP_BUTTON_CLASS, chatStripClass } from './chatStrip';
+import { useShownSession } from './useShownSession';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
@@ -86,10 +87,10 @@ const SuggestionItem: React.FC<{
         <span className="shrink-0 py-0.5 typography-micro text-muted-foreground">{t(sent ? 'chat.leadDigest.accepted' : 'chat.leadDigest.declined')}</span>
       ) : (
         <div className="flex shrink-0 items-center gap-1">
-          <Button size="xs" variant={draft === true ? 'default' : 'chip'} aria-pressed={draft === true} disabled={disabled} onClick={() => onDecide(true)}>
+          <Button size="xs" variant="chip" aria-pressed={draft === true} disabled={disabled} onClick={() => onDecide(true)}>
             {t('chat.leadDigest.accept')}
           </Button>
-          <Button size="xs" variant={draft === false ? 'default' : 'chip'} aria-pressed={draft === false} disabled={disabled} onClick={() => onDecide(false)}>
+          <Button size="xs" variant="chip" aria-pressed={draft === false} disabled={disabled} onClick={() => onDecide(false)}>
             {t('chat.leadDigest.decline')}
           </Button>
         </div>
@@ -182,6 +183,12 @@ export function LeadDigestRow({ sessionId, directory, compact, visible = true }:
   return key && sessionId && directory
     ? <LeadEntry key={key} owner={key} sessionId={sessionId} directory={directory} compact={compact} visible={visible} activity={activity} toggle={toggle} />
     : null;
+}
+
+export function ShownLeadStrip({ directory: columnDirectory, ...props }: { directory: string | undefined; compact: boolean; visible: boolean }) {
+  const { session, early } = useShownSession();
+  const directory = early ? session.directory ?? undefined : columnDirectory;
+  return <LeadDigestRow key={session.sessionId ?? ''} {...props} sessionId={session.sessionId} directory={directory} />;
 }
 
 const stripButton = CHAT_STRIP_BUTTON_CLASS;
@@ -397,8 +404,8 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
   );
   const sendButton = staged > 0 || sending ? (
     <div className="flex shrink-0 justify-end border-t border-[var(--interactive-border)] px-4 py-2">
-      <Button size="sm" disabled={staged === 0 || sending} onClick={() => send(draft)}>
-        {t('chat.leadDigest.send')}
+      <Button size="sm" disabled={staged === 0 || sending} aria-busy={sending} onClick={() => send(draft)}>
+        <ButtonFeedback state={sending ? 'pending' : null}>{t('chat.leadDigest.send')}</ButtonFeedback>
       </Button>
     </div>
   ) : null;

@@ -43,7 +43,6 @@ describe('startup pipeline runtime', () => {
       tunnelRuntimeContext: {
         setActivePort: (port) => order.push(`port:${port}`),
       },
-      scheduleOpenCodeApiDetection: () => order.push('detect'),
       startGuestOrphanSweep,
       bootstrapOpenCodeAtStartup,
       process: {},
@@ -60,7 +59,7 @@ describe('startup pipeline runtime', () => {
     expect(bootstrapOpenCodeAtStartup).not.toHaveBeenCalled();
     listener.resolve();
     await startup;
-    expect(order).toEqual(['listen', 'port:3901', 'detect', 'bootstrap']);
+    expect(order).toEqual(['listen', 'port:3901', 'bootstrap']);
     expect(startGuestOrphanSweep).not.toHaveBeenCalled();
     const [[beginOrphanSweeps]] = bootstrapOpenCodeAtStartup.mock.calls;
     const signal = beginOrphanSweeps();
@@ -110,7 +109,6 @@ describe('startup pipeline runtime', () => {
       setupProxy: vi.fn(),
       staticRoutesRuntime: { registerStaticRoutes: vi.fn() },
       tunnelRuntimeContext: { setActivePort: vi.fn() },
-      scheduleOpenCodeApiDetection: vi.fn(),
       syncExternalBridge: bridge.syncBridge,
       bootstrapOpenCodeAtStartup: async () => {
         if (!shared) return;

@@ -18,7 +18,7 @@ export const PreviewRefreshButton: React.FC<{ onRefresh: () => Promise<void>; cl
         <ButtonTooltip label={t('references.picker.preview.refresh')} side="bottom" className={cn('shrink-0', className)}>
             <button
                 type="button"
-                className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none', REFERENCE_META_TEXT)}
+                className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground disabled:pointer-events-none', REFERENCE_META_TEXT)}
                 aria-label={t('references.picker.preview.refresh')}
                 disabled={refreshing}
                 onClick={refresh}

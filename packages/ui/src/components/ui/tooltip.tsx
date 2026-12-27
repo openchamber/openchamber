@@ -7,8 +7,10 @@ import { GlassRedrawGuard } from "./glass-redraw-guard"
 const MOBILE_LONG_PRESS_DELAY = 600
 const MOBILE_LONG_PRESS_CLOSE_DELAY = 1600
 const MOBILE_LONG_PRESS_MOVE_TOLERANCE = 10
+const FIRST_TOOLTIP_DELAY_MS = 400
 
-type LongPressTooltipContextValue = {
+type TooltipRootContextValue = {
+  delayDuration?: number;
   handlePointerDown: (event: React.PointerEvent<HTMLElement>) => void;
   handlePointerMove: (event: React.PointerEvent<HTMLElement>) => void;
   handlePointerEnd: () => void;
@@ -16,7 +18,7 @@ type LongPressTooltipContextValue = {
   handleContextMenu: (event: React.MouseEvent<HTMLElement>) => void;
 };
 
-const LongPressTooltipContext = React.createContext<LongPressTooltipContextValue | null>(null)
+const TooltipRootContext = React.createContext<TooltipRootContextValue | null>(null)
 
 type AsChildRenderProps = {
   render?: React.ReactElement;
@@ -48,7 +50,7 @@ type ProviderProps = React.ComponentProps<typeof BaseTooltip.Provider> & {
 };
 
 function TooltipProvider({
-  delayDuration = 0,
+  delayDuration = FIRST_TOOLTIP_DELAY_MS,
   skipDelayDuration,
   delay,
   closeDelay,
@@ -103,7 +105,8 @@ function Tooltip({
     }
   }, [controlled])
 
-  const contextValue = React.useMemo<LongPressTooltipContextValue>(() => ({
+  const contextValue = React.useMemo<TooltipRootContextValue>(() => ({
+    delayDuration,
     handlePointerDown: (event) => {
       if (event.pointerType !== 'touch' && event.pointerType !== 'pen') {
         return
@@ -165,7 +168,7 @@ function Tooltip({
 
       event.preventDefault()
     },
-  }), [clearCloseTimeout, clearLongPressTimeout, controlled, setTooltipOpen])
+  }), [clearCloseTimeout, clearLongPressTimeout, controlled, delayDuration, setTooltipOpen])
 
   React.useEffect(() => {
     return () => {
@@ -181,17 +184,11 @@ function Tooltip({
     }
   }, [controlled, onOpenChange])
 
-  const tooltip = (
-    <LongPressTooltipContext.Provider value={contextValue}>
+  return (
+    <TooltipRootContext.Provider value={contextValue}>
       <BaseTooltip.Root open={tooltipOpen} onOpenChange={handleOpenChange} {...props} />
-    </LongPressTooltipContext.Provider>
+    </TooltipRootContext.Provider>
   )
-
-  if (delayDuration === undefined) {
-    return tooltip
-  }
-
-  return <TooltipProvider delayDuration={delayDuration}>{tooltip}</TooltipProvider>
 }
 
 function TooltipTrigger({
@@ -205,7 +202,7 @@ function TooltipTrigger({
   onContextMenu,
   ...props
 }: React.ComponentProps<typeof BaseTooltip.Trigger> & { asChild?: boolean }) {
-  const longPressTooltip = React.useContext(LongPressTooltipContext)
+  const tooltipRoot = React.useContext(TooltipRootContext)
   const renderProps: AsChildRenderProps = asChild && React.isValidElement(children)
     ? { render: children as React.ReactElement }
     : { children };
@@ -213,24 +210,25 @@ function TooltipTrigger({
     <TooltipPartBoundary fallback={children}>
       <BaseTooltip.Trigger
         data-slot="tooltip-trigger"
+        delay={tooltipRoot?.delayDuration}
         onPointerDown={(event) => {
           onPointerDown?.(event)
-          longPressTooltip?.handlePointerDown(event)
+          tooltipRoot?.handlePointerDown(event)
         }}
         onPointerMove={(event) => {
           onPointerMove?.(event)
-          longPressTooltip?.handlePointerMove(event)
+          tooltipRoot?.handlePointerMove(event)
         }}
         onPointerUp={(event) => {
           onPointerUp?.(event)
-          longPressTooltip?.handlePointerEnd()
+          tooltipRoot?.handlePointerEnd()
         }}
         onPointerCancel={(event) => {
           onPointerCancel?.(event)
-          longPressTooltip?.handlePointerEnd()
+          tooltipRoot?.handlePointerEnd()
         }}
         onClickCapture={(event) => {
-          longPressTooltip?.handleClickCapture(event)
+          tooltipRoot?.handleClickCapture(event)
           if (event.defaultPrevented) {
             return
           }
@@ -238,7 +236,7 @@ function TooltipTrigger({
           onClickCapture?.(event)
         }}
         onContextMenu={(event) => {
-          longPressTooltip?.handleContextMenu(event)
+          tooltipRoot?.handleContextMenu(event)
           if (event.defaultPrevented) {
             return
           }
@@ -256,7 +254,6 @@ type ContentProps = React.ComponentProps<typeof BaseTooltip.Popup> & {
   sideOffset?: number;
   side?: "top" | "right" | "bottom" | "left";
   align?: "start" | "center" | "end";
-  showArrow?: boolean;
   anchor?: React.ComponentProps<typeof BaseTooltip.Positioner>["anchor"];
   surface?: "label" | "card";
 };
@@ -268,7 +265,6 @@ function TooltipContent({
   align,
   children,
   style,
-  showArrow = false,
   anchor,
   surface = "label",
   ...props
@@ -280,9 +276,10 @@ function TooltipContent({
           <BaseTooltip.Popup
             data-slot="tooltip-content"
             className={cn(
-              surface === "card" ? "oc-glass-popover oc-glass-floating" : "oc-glass-tooltip border border-edge",
-              "text-[var(--surface-elevated-foreground)] oc-popup-motion data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95 data-[instant]:transition-none data-[instant]:duration-0 z-50 w-fit origin-[var(--transform-origin)] rounded-xl px-3 py-1.5 typography-meta text-balance",
-              showArrow ? "overflow-visible" : "overflow-hidden",
+              surface === "card"
+                ? "oc-glass-popover oc-glass-floating rounded-xl px-3 py-1.5"
+                : "oc-glass-tooltip rounded-md px-[9px] py-[5px] forced-colors:border",
+              "text-[var(--surface-elevated-foreground)] oc-popup-motion data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95 data-[instant]:transition-none data-[instant]:duration-0 z-50 w-fit origin-[var(--transform-origin)] overflow-hidden typography-meta text-balance",
               className
             )}
             style={{ ...style }}
@@ -290,10 +287,6 @@ function TooltipContent({
           >
             {children}
             <GlassRedrawGuard />
-            {showArrow ? (
-              // oxlint-disable-next-line openchamber/no-physical-sides -- Base UI reports the popup's side physically
-              <BaseTooltip.Arrow className="relative z-50 block h-1.5 w-3 overflow-clip data-[side=bottom]:top-[-6px] data-[side=left]:right-[-9px] data-[side=left]:rotate-90 data-[side=right]:left-[-9px] data-[side=right]:-rotate-90 data-[side=top]:bottom-[-6px] data-[side=top]:rotate-180 before:absolute before:bottom-0 before:left-1/2 before:block before:h-[calc(6px*sqrt(2))] before:w-[calc(6px*sqrt(2))] before:border before:border-edge before:bg-[var(--surface-elevated)] before:content-[''] before:[transform:translate(-50%,50%)_rotate(45deg)]" />
-            ) : null}
           </BaseTooltip.Popup>
         </BaseTooltip.Positioner>
       </BaseTooltip.Portal>

@@ -15,11 +15,11 @@ export type UnfinishedComment<TRange extends LineRange = LineRange> = {
   text: string;
   images?: CommentImages;
   anchor?: Omit<CommentAnchorInput, 'startLine' | 'endLine'>;
-  editing?: { draftId: string; target: InlineCommentDraftTarget };
+  editing?: { draftId: string; target: InlineCommentDraftTarget; sessionId: string | null; savedText: string };
   from?: number;
 };
 
-export type FileCommentPlace = { runtimeKey: string; path: string; kind: 'line' | 'whole-file' | 'quote' };
+export type FileCommentPlace = { runtimeKey: string; path: string; kind: 'line' | 'whole-file' | 'quote'; scope?: string };
 
 export type CommentFields<TRange extends LineRange = LineRange> = {
   place?: FileCommentPlace;
@@ -33,12 +33,21 @@ export type UnfinishedCommentStore<TRange extends LineRange = LineRange> = Store
 
 type DraftsByTarget = Readonly<Record<string, InlineCommentDraft[]>>;
 
-type TrackedStore = { followDrafts: (previous: DraftsByTarget) => void; imageNames: () => string[] };
+type UnsavedCommentEdit = { draftId: string; file: string; text: string; images?: CommentImages; close: () => void };
+
+type TrackedStore = {
+  followDrafts: (previous: DraftsByTarget) => void;
+  imageNames: () => string[];
+  unsavedEdits: (targetKey: string) => UnsavedCommentEdit[];
+};
 
 const trackedStores = new Set<TrackedStore>();
 
-export const fileCommentKey = ({ runtimeKey, path, kind }: FileCommentPlace): string =>
-  JSON.stringify([runtimeKey, comparablePath(path), kind]);
+export const fileCommentKey = ({ runtimeKey, path, kind, scope }: FileCommentPlace): string =>
+  JSON.stringify([runtimeKey, comparablePath(path), kind, ...(scope === undefined ? [] : [scope])]);
+
+export const hasUnfinishedText = <TRange extends LineRange>(fields: CommentFields<TRange> | undefined): boolean =>
+  Boolean(fields && (fields.fresh?.text || Object.keys(fields.edits).length > 0));
 
 export const createUnfinishedCommentStore = <TRange extends LineRange>(): UnfinishedCommentStore<TRange> =>
   createStore<UnfinishedComments<TRange>>(() => ({ fields: {} }));
@@ -87,6 +96,19 @@ export const trackUnfinishedComments = <TRange extends LineRange>(store: Unfinis
         }
       }
     },
+    unsavedEdits: (targetKey) => Object.entries(store.getState().fields).flatMap(([key, { edits }]) => {
+      const edit = edits[targetKey];
+      const text = edit?.text.trim();
+      if (!edit?.editing || text === undefined || text === edit.editing.savedText.trim()) return [];
+      const { draftId } = edit.editing;
+      const close = () => changeCommentFields(store, key, (fields) => {
+        const rest = { ...fields.edits };
+        delete rest[targetKey];
+        return { ...fields, edits: rest };
+      });
+      const file = useInlineCommentDraftStore.getState().drafts[targetKey]?.find((draft) => draft.id === draftId)?.fileLabel ?? '';
+      return [{ draftId, file, text, images: edit.images, close }];
+    }),
     imageNames: () => Object.values(store.getState().fields).flatMap(({ fresh, edits }) => (
       [...(fresh ? [fresh] : []), ...Object.values(edits)].flatMap(({ images }) => [...(images?.keys() ?? [])])
     )),
@@ -99,6 +121,8 @@ export const trackUnfinishedComments = <TRange extends LineRange>(store: Unfinis
 };
 
 export const heldCommentImageNames = (): string[] => [...trackedStores].flatMap((tracked) => tracked.imageNames());
+
+export const unsavedCommentEdits = (targetKey: string): UnsavedCommentEdit[] => [...trackedStores].flatMap((tracked) => tracked.unsavedEdits(targetKey));
 
 useInlineCommentDraftStore.subscribe((state, previous) => {
   if (state.drafts === previous.drafts) return;

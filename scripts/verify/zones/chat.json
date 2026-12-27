@@ -242,19 +242,25 @@
       "id": "scroll",
       "name": "Scrolling a long chat",
       "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/column/useColumnTimelineScroll.ts", "packages/ui/src/components/chat/column/useColumnHistory.ts", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/liveFollow.ts", "packages/ui/src/components/chat/lib/scroll/keyboardFollowGlide.ts", "packages/ui/src/components/chat/lib/scroll/retireScrollContent.ts", "packages/ui/src/components/chat/lib/scroll/followStops.ts", "packages/ui/src/components/chat/lib/scroll/messageViewportAnchor.ts", "packages/ui/src/components/chat/lib/scroll/sessionScrollMemory.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts", "packages/ui/src/components/chat/engine/transcriptList.ts"],
-      "what": "A long session opens at its end; scrolled up, an arrow brings the reader back to the end. Scrolled to the start, the older history that was not loaded on opening (past the first 100 messages) loads.",
+      "what": "A long session with no unread reply opens at its end; scrolled up, an arrow brings the reader back to the end. Scrolled to the start, the older history that was not loaded on opening (past the first 100 messages) loads.",
       "reach": "Open a session with several turns, scroll up.",
       "proof": "The last answer is on screen after opening, Scroll to bottom appears after scrolling up and brings the end back. In a session longer than the first page, scrolling to the start brings its first prompt.",
       "scenarios": [
         {
           "id": "to-bottom",
           "kind": "path",
-          "title": "A long session opens at its end and Scroll to bottom returns there",
+          "title": "A long session read to its end opens there again, and Scroll to bottom returns there",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat scroll"},
             {"do": "session.send", "session": "s", "prompt": "First turn"},
             {"do": "session.send", "session": "s", "prompt": "Second turn"},
             {"do": "session.send", "session": "s", "prompt": "Third turn", "model": "perf/code-20000cps"},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.message"},
+            {"do": "wheel", "on": "chat.scroller", "dy": 3000, "times": 6},
+            {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
+            {"do": "session.create", "as": "b", "title": "Chat scroll aside"},
+            {"do": "open", "session": "b"},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
             {"do": "wheel", "on": "chat.scroller", "dy": -1500, "times": 4},
@@ -275,6 +281,8 @@
             {"do": "session.send", "session": "s", "prompt": "Second turn"},
             {"do": "session.send", "session": "s", "prompt": "Third turn", "model": "perf/code-20000cps"},
             {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.message"},
+            {"do": "wheel", "on": "chat.scroller", "dy": 3000, "times": 6},
             {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
             {"do": "wheel", "on": "chat.scroller", "dy": -800, "times": 2},
             {"do": "see", "on": "chat.scrollToBottom"},
@@ -1187,7 +1195,7 @@
             {"do": "hover", "on": "chat.answer", "text": "Bumped. Two errors came up"},
             {"do": "click", "on": "chat.footerBranch"},
             {"do": "click", "on": "menu.item", "text": "Start new session from this answer"},
-            {"do": "see", "on": "dialog.button", "text": "Run as goal"},
+            {"do": "see", "on": "dialog", "text": "Run as goal"},
             {"do": "see", "on": "dialog.button", "text": "Send", "exact": true}
           ]
         },
@@ -1300,7 +1308,7 @@
     {
       "id": "navigate",
       "name": "Moving between prompts",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/components/PromptNavigatorRail.tsx", "packages/ui/src/components/chat/column/usePromptRail.ts", "packages/ui/src/components/chat/column/useColumnTurnNavigation.ts", "packages/ui/src/components/chat/column/chatKeyboardNavigation.ts", "packages/ui/src/components/chat/hooks/useChatTurnNavigation.ts", "packages/ui/src/components/chat/lib/promptPreviews.ts", "packages/ui/src/components/chat/TimelineDialog.tsx"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/components/PromptNavigatorRail.tsx", "packages/ui/src/components/chat/column/usePromptRail.ts", "packages/ui/src/components/chat/column/useColumnTurnNavigation.ts", "packages/ui/src/components/chat/column/chatKeyboardNavigation.ts", "packages/ui/src/components/chat/hooks/useChatTurnNavigation.ts", "packages/ui/src/components/chat/lib/promptPreviews.ts", "packages/ui/src/components/chat/TimelineDialog.tsx", "packages/ui/src/lib/pointerFocus.ts"],
       "what": "In a chat with several prompts the user jumps to any of them: from the prompt list in the top corner, with the arrow keys after clicking the transcript, or from the Conversation Timeline.",
       "reach": "Hover or click the ticks at the top start corner of the chat; click the transcript and press Arrow Up or Down; press Cmd/Ctrl+K then T for the timeline.",
       "proof": "The chosen prompt is on screen after each move.",
@@ -1349,6 +1357,30 @@
           ]
         },
         {
+          "id": "focus-outline",
+          "kind": "path",
+          "title": "Keys after a click draw no outline around the transcript, and Tab does",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat prompts"},
+            {"do": "session.send", "session": "s", "prompt": "First turn", "model": "perf/code-20000cps"},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
+            {"do": "wheel", "on": "chat.scroller", "dy": -20000, "times": 3},
+            {"do": "click", "on": "chat.userBubble", "text": "First turn"},
+            {"do": "press", "key": "ArrowUp"},
+            {"do": "see", "on": "chat.scrollerFocused"},
+            {"do": "style", "on": "chat.scroller", "property": "outline-style", "equals": "none", "timeout": 1},
+            {"do": "press", "key": "Tab"},
+            {"do": "gone", "on": "chat.scrollerFocused"},
+            {"do": "press", "key": "Tab", "mods": ["shift"]},
+            {"do": "see", "on": "chat.scrollerFocused"},
+            {"do": "style", "on": "chat.scroller", "property": "outline-style", "equals": "solid"},
+            {"do": "click", "on": "chat.userBubble", "text": "First turn"},
+            {"do": "press", "key": "ArrowUp"},
+            {"do": "style", "on": "chat.scroller", "property": "outline-style", "equals": "none", "timeout": 1}
+          ]
+        },
+        {
           "id": "timeline",
           "kind": "path",
           "title": "The Conversation Timeline jumps to the first prompt and Latest takes the chat back to the end",
@@ -1367,7 +1399,7 @@
             {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true},
             {"do": "press", "key": "k", "mods": ["mod"]},
             {"do": "press", "key": "t"},
-            {"do": "click", "on": "dialog.button", "text": "LATEST", "exact": true},
+            {"do": "click", "on": "dialog.button", "text": "Latest", "exact": true},
             {"do": "gone", "on": "dialog"},
             {"do": "see", "on": "chat.message", "text": "Each function is independent", "inView": true},
             {"do": "steady", "on": "chat.message", "text": "Each function is independent", "inView": true, "count": 1}
@@ -2609,6 +2641,7 @@
               "  });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
@@ -2662,6 +2695,7 @@
               "  });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
@@ -3009,6 +3043,7 @@
               "  }, { providerID: 'perf' });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.create", "as": "s", "title": "Long provider error"},
             {"do": "open", "session": "s"},
             {"do": "session.send", "session": "s", "prompt": "Validate the sample report.", "wait": false},
@@ -3128,6 +3163,7 @@
               "  });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.create", "as": "s", "title": "Tool attachment tooltip"},
             {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
             {"do": "open", "session": "s"},

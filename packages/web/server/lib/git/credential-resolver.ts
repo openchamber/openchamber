@@ -1,4 +1,4 @@
-import { isPlainObject } from '../shared/guards.js';
+import { hasExactKeys, isPlainObject } from '../shared/guards.js';
 import { isGitString as isString, gitCredentialErrorFields, hasGitCredentialErrorCode, credentialDependency } from './input-guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -225,9 +225,9 @@ const runFile: CredentialFileExecutor = (file: string, args: string[], { input =
   child.stdin.end(input);
 });
 
-const fileIdentity = (stats: Stats | BigIntStats) => `${stats.dev}:${stats.ino}`;
+export const fileIdentity = (stats: Stats | BigIntStats) => `${stats.dev}:${stats.ino}`;
 const sourceIdentity = (stats: BigIntStats) => `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
-const removeOwnedFile = async (filePath: string, identity: string | null | undefined, fsImpl: typeof fs) => {
+export const removeOwnedFile = async (filePath: string, identity: string | null | undefined, fsImpl: typeof fs) => {
   try {
     if (fileIdentity(await fsImpl.stat(filePath)) !== identity) return false;
     await fsImpl.rm(filePath, { force: true });
@@ -406,7 +406,7 @@ const verifiedSshKey = async ({ record, realpath, execute, fsImpl, snapshotRoot,
   passphrases: SshPassphrases | undefined;
 }) => {
   if (!isPlainObject(record)
-    || !hasExactRecord(record, ['id', 'privateKeyPath', 'fingerprint',
+    || !hasExactKeys(record, ['id', 'privateKeyPath', 'fingerprint',
       ...(Object.hasOwn(record, 'passphraseCredentialId') ? ['passphraseCredentialId'] : [])])
     || record.id !== operationId.keyId) throw new Error('Managed SSH key is unavailable');
   const storedFingerprint = requiredString(record.fingerprint, 'SSH fingerprint');
@@ -431,11 +431,6 @@ const verifiedSshKey = async ({ record, realpath, execute, fsImpl, snapshotRoot,
     throw Object.assign(new Error('Managed SSH key fingerprint does not match'), { code: 'SSH_KEY_FINGERPRINT_MISMATCH' });
   }
   return key;
-};
-
-const hasExactRecord = <Value extends object>(value: Value, keys: string[]) => {
-  const actual = Object.keys(value);
-  return actual.length === keys.length && actual.every((key) => keys.includes(key));
 };
 
 export async function inspectManagedSshCredential(record: ManagedSshCredentialRecord, { snapshotRoot, fsImpl = fs, executeFile = runFile, deadline = Date.now() + 10_000, passphrases }: SshInspectionOptions = {}) {
@@ -545,9 +540,8 @@ export function createGitCredentialResolver({
       const providerUserId = account?.providerUserId;
       if (storedId !== resolvedCredentialId
         || account?.status !== 'valid'
-        || (credentialRevision !== undefined && storedRevision !== credentialRevision)
-        || (reference.version === 2 && reference.providerUserId !== undefined
-          && reference.providerUserId !== providerUserId)
+        || storedRevision !== credentialRevision
+        || reference.providerUserId !== providerUserId
         || !isString(providerUserId) || !providerUserId.startsWith(`${reference.instance}#`)
         || !isString(password) || !password || /[\r\n\0]/.test(password)) {
         throw new Error('Managed provider account is unavailable');

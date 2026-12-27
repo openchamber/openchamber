@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
+import { findSideRelay, sendOverSideRelay, type SideRelay } from '@/lib/relay/side-relay';
 import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 
@@ -30,9 +31,13 @@ const claudeSignInSchema = z.object({ command: z.string().nullable(), shell: z.l
 
 export type SecretRoute = () => boolean;
 
-export type UserEnvironment = z.infer<typeof userEnvironmentSchema> & { secretRoute: SecretRoute };
-export type ProjectEnvironment = z.infer<typeof projectEnvironmentSchema> & { secretRoute: SecretRoute };
+type OnRoute<T> = T & { secretRoute: SecretRoute; sideRelay: SideRelay | null };
+
+export type UserEnvironment = OnRoute<z.infer<typeof userEnvironmentSchema>>;
+export type ProjectEnvironment = OnRoute<z.infer<typeof projectEnvironmentSchema>>;
 export type EnvironmentCommandStatus = z.infer<typeof commandStatusSchema>;
+
+type SecretSaveRoute = { secretRoute: SecretRoute; sideRelay: SideRelay | null };
 
 export type EnvironmentVariablesPatch = Record<string, string | null>;
 
@@ -58,9 +63,10 @@ export const captureSecretRoute = (): SecretRoute => {
   return () => resolver === getRuntimeUrlResolver() && relay === getActiveRelayTunnel();
 };
 
-const readWithRoute = async <T extends object>(request: () => Promise<Response>, schema: z.ZodType<T>, failure: string): Promise<T & { secretRoute: SecretRoute }> => {
+const readWithRoute = async <T extends { canSaveSecrets?: boolean }>(request: () => Promise<Response>, schema: z.ZodType<T>, failure: string): Promise<OnRoute<T>> => {
   const secretRoute = captureSecretRoute();
-  return { ...(await readJson(await request(), schema, failure)), secretRoute };
+  const environment = await readJson(await request(), schema, failure);
+  return { ...environment, secretRoute, sideRelay: environment.canSaveSecrets === false ? await findSideRelay() : null };
 };
 
 export const isSecretRouteChange = (error: unknown): boolean => error instanceof DOMException && error.name === 'AbortError';
@@ -71,13 +77,24 @@ export const secretUpdate = (name: string, value: string, entry: 'add' | 'replac
 
 const jsonHeaders = { 'Content-Type': 'application/json', Accept: 'application/json' };
 
+const carriesSecret = (update: EnvironmentUpdate) => Object.values(update.secrets ?? {}).some((value) => value !== null);
+
+const RELAY_SAVE_DEADLINE_MS = 64_000;
+
 const putRequest = (update: EnvironmentUpdate, secretRoute: SecretRoute): RuntimeFetchOptions => {
   const request: RuntimeFetchOptions = { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(update) };
-  if (Object.values(update.secrets ?? {}).some((value) => value !== null)) {
+  if (carriesSecret(update)) {
     request.isCurrentVisit = secretRoute;
     request.redirect = 'error';
   }
   return request;
+};
+
+const putEnvironment = async <T extends { canSaveSecrets?: boolean }>(path: string, update: EnvironmentUpdate, { secretRoute, sideRelay }: SecretSaveRoute, schema: z.ZodType<T>, failure: string): Promise<OnRoute<T>> => {
+  if (sideRelay?.kind !== 'relay' || !carriesSecret(update)) return readWithRoute(() => runtimeFetch(path, putRequest(update, secretRoute)), schema, failure);
+  if (!secretRoute()) throw new DOMException('The connection changed before the request was sent.', 'AbortError');
+  const response = await sendOverSideRelay(sideRelay, path, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(update) }, RELAY_SAVE_DEADLINE_MS);
+  return { ...(await readJson(response, schema, failure)), canSaveSecrets: false, secretRoute, sideRelay };
 };
 
 const projectPath = (projectId: string): string => `/api/environment/projects/${encodeURIComponent(projectId)}`;
@@ -88,8 +105,10 @@ export const fetchUserEnvironment = async (): Promise<UserEnvironment> => readWi
   'Failed to read environment variables',
 );
 
-export const updateUserEnvironment = async (update: Pick<EnvironmentUpdate, 'variables' | 'secrets' | 'onlyNewSecrets'>, secretRoute: SecretRoute): Promise<UserEnvironment> => readWithRoute(
-  () => runtimeFetch('/api/environment', putRequest(update, secretRoute)),
+export const updateUserEnvironment = async (update: Pick<EnvironmentUpdate, 'variables' | 'secrets' | 'onlyNewSecrets'>, route: SecretSaveRoute): Promise<UserEnvironment> => putEnvironment(
+  '/api/environment',
+  update,
+  route,
   userEnvironmentSchema,
   'Failed to save environment variables',
 );
@@ -103,9 +122,11 @@ export const fetchProjectEnvironment = async (projectId: string): Promise<Projec
 export const updateProjectEnvironment = async (
   projectId: string,
   patch: EnvironmentUpdate,
-  secretRoute: SecretRoute,
-): Promise<ProjectEnvironment> => readWithRoute(
-  () => runtimeFetch(projectPath(projectId), putRequest(patch, secretRoute)),
+  route: SecretSaveRoute,
+): Promise<ProjectEnvironment> => putEnvironment(
+  projectPath(projectId),
+  patch,
+  route,
   projectEnvironmentSchema,
   'Failed to save project environment',
 );

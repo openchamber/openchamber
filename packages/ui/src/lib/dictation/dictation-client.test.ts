@@ -1,7 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { RelayTunnelWebSocket } from '@/lib/relay/tunnel-client';
 import { DictationClient, type DictationClientMessage, type DictationServerMessage } from './dictation-client';
 import { DictationStreamSender } from './dictation-stream-sender';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 function deferred() {
     let resolve = () => {};
