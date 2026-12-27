@@ -16,10 +16,9 @@ export function TurnFailureNotice(props: {
   readAgain: (sessionId: string) => Promise<void>;
 }) {
   const chatWidth = select(useUIStore, (state) => state.chatWidth);
-  const last = memo(() => {
-    props.transcript.messages();
-    return lastMessageState(props.transcript.lastConversationMessage());
-  }, (a, b) => a?.role === b?.role && a?.timestamp === b?.timestamp && a?.hasError === b?.hasError);
+  const last = memo(() => lastMessageState(
+    props.transcript.messages().findLast(({ role }) => role === "user" || role === "assistant"),
+  ), (a, b) => a?.role === b?.role && a?.timestamp === b?.timestamp && a?.hasError === b?.hasError);
   return (
     <SessionErrorNotice
       testID="chat-session-error"

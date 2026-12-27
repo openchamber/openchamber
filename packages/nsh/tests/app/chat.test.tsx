@@ -400,6 +400,24 @@ describe("the chat screen", () => {
     expect(app.count("label:Fork from here")).toBe(0);
   });
 
+  test("a turn stopped while a prompt waits says it was interrupted, and one with nothing waiting or still running does not", async () => {
+    const card = "text:OpenCode interrupted this reply.";
+    const openStopped = async (scenario: string, waiting: string) => {
+      const app = await open("./chat-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { case: scenario, waiting } } });
+      await app.waitFor("id:transcript-row-u:m1");
+      return app;
+    };
+    const queued = await openStopped("stopped", "queue");
+    await queued.waitFor(card);
+    expect(queued.texts()).toContain("OpenCode reported no details. The status report lists recent errors.");
+    expect(queued.count("label:Show diagnostic timeline")).toBe(1);
+    for (const [scenario, waiting] of [["stopped", ""], ["stopped-running", "queue"]]) {
+      const app = await openStopped(scenario, waiting);
+      await app.wait(300);
+      expect(app.count(card)).toBe(0);
+    }
+  });
+
   test("the space beside the messages is 3% of the chat's own width, from 16 to 24, and 16 in a window under 1024", async () => {
     for (const [width, beside, start, messages] of [[1280, 0, 280, 720], [1280, 500, 29.4, 721.2], [1280, 680, 18, 564], [1280, 880, 16, 368], [1000, 0, 132, 736]]) {
       const app = await open("./chat-app.tsx", { platform: "macos", width, height: 800, host: { params: { case: "session", beside: String(beside || "") } } });

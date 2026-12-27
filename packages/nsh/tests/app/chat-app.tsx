@@ -67,6 +67,13 @@ const promptHistory: MessageShell[] = ["one", "two", "three"].flatMap((name, ind
   { id: `a-${name}`, role: "assistant", created: 1_700_000_000_100 + index * 1000, completed: 1_700_000_000_200 + index * 1000,
     finish: "stop", parts: [textPart(`a-${name}`, `Answer ${name}`)] },
 ]);
+const stoppedCase = scenario.startsWith("stopped");
+const stoppedHistory: MessageShell[] = [
+  history[0],
+  { id: "m2", role: "assistant", created: 1_700_000_000_100, completed: 1_700_000_002_100, finish: "error",
+    error: JSON.stringify({ type: "aborted", message: "aborted" }), parts: [textPart("m2", "Half an ans")] },
+  { id: "m2-end", role: "idle", created: 1_700_000_002_200, parts: [], notice: JSON.stringify({ role: "idle", outcome: "interrupted" }) },
+];
 const delayedHistory = Array.from({ length: 24 }, (_, index) => ({
   ...history[0], id: `late-${index}`, created: history[0].created + index, parts: [textPart(`late-${index}`, `Question ${index}`)],
 }));
@@ -164,7 +171,7 @@ const data: ChatData = {
   },
   source: {
     open: (): SessionShell => ({ id: opened().session, title: "Child session", directory: DIRECTORY, messages: history.length, parts: 4 }),
-    messages: () => scenario === "delayed-transcript" ? [] : scenario.startsWith("prompts") ? promptHistory : history,
+    messages: () => scenario === "delayed-transcript" ? [] : scenario.startsWith("prompts") ? promptHistory : stoppedCase ? stoppedHistory : history,
     // The shells carry a 160-character preview; the whole prompt runs past it.
     promptTexts: () => {
       probe("source.promptTexts")();
@@ -173,7 +180,7 @@ const data: ChatData = {
     subscribe: (listener: (changes: TranscriptChange[]) => void) => {
       probe("source.subscribe")();
       transcriptListener = listener;
-      if (scenario === "subagent-busy") queueMicrotask(() => listener([{ kind: "busy", busy: true }]));
+      if (scenario === "subagent-busy" || scenario === "stopped-running") queueMicrotask(() => listener([{ kind: "busy", busy: true }]));
       return probe("source.unsubscribe");
     },
     send: (session, message) => {
@@ -229,7 +236,12 @@ if (lateData) setTimeout(presetWorkStatusStores, LATE_DATA_MS);
 if (scenario === "timeline" || scenario === "timeline-long" || scenario === "timeline-streaming") useUIStore.getState().setTimelineDialogOpen(true);
 // The wider chat setting: the message column widens with it.
 if (scenario === "prompts-wider") useUIStore.setState({ chatWidth: "wider" });
-if (host.params.waiting) syncInboxPrompts("child", [{ id: "w1", text: "Also check the tests", created: 1_700_000_003_000, steer: true, delivered: false, files: [] }]);
+if (host.params.waiting) syncInboxPrompts("child", [{ id: "w1", text: "Also check the tests", created: 1_700_000_003_000, steer: host.params.waiting !== "queue", delivered: false, files: [] }]);
+if (stoppedCase) useGlobalSessionsStore.getState().upsertSessions([{
+  id: "child", title: "Child session", projectID: "project", directory: DIRECTORY, cost: 0, outcome: "interrupted",
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 1_700_000_000_000, updated: 1_700_000_002_200, idle: 1_700_000_002_200 },
+}]);
 if (scenario === "message-actions") useConfigStore.setState({
   // The dialog that starts a session from an answer picks its model from what this load brings.
   loadProviders: async () => {
@@ -275,7 +287,7 @@ if (scenario === "workflow-approval") {
 }
 
 const sessionId = scenario === "operator-child" ? "operated"
-  : ["session", "timeline", "timeline-long", "timeline-streaming", "timeline-closed", "prompts", "prompts-wider", "panel-clearance", "subagent-busy", "delayed-transcript", "message-actions", "background-work", "workflow-approval"].includes(scenario) || workStatusCase ? "child"
+  : ["session", "timeline", "timeline-long", "timeline-streaming", "timeline-closed", "prompts", "prompts-wider", "panel-clearance", "subagent-busy", "delayed-transcript", "message-actions", "background-work", "workflow-approval"].includes(scenario) || workStatusCase || stoppedCase ? "child"
   : null;
 
 // Structural changes a streaming turn sends: the session starts, a tool runs and ends, a reply appears.
