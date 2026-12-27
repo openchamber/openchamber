@@ -246,7 +246,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   start, both when a panel opens and when it closes, and the panel or sidebar
   finishes its own animation around the settled text. The click's own frame keeps
   the old width, because re-wrapping a long chat costs 30 ms or more there and
-  held back the first paint. While a closing panel or sidebar
+  held back the first paint. When the space has already changed by then, as on a
+  session switch whose panel stands at its new size at once, the chat takes
+  the end width in that same frame. While a closing panel or sidebar
   slides away, the wider chat runs under the edge that is still moving and is
   clipped there. The end width is the chat area's live width minus the growth
   of every animating sibling (its declared width against its rendered width),
@@ -555,6 +557,16 @@ and catches up when opened.
 ### Why a critically damped spring for ContextPanel and not a 180 ms CSS ease-in-out transition
 
 `ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). The fade is on the panel and the overlay stays mounted because, with an accessibility client attached, changing the card's own style or its children makes Chromium serialize everything in the card again: for a side chat of 2,300 elements 10 ms per opacity change and 12 ms for an inserted overlay, against under 1 ms for the panel's opacity and the overlay's `pointer-events` (2026-12-26). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while the card moves without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. In the desktop app a card holding a loaded browser page (`browserPagesZone` in `zoneHosts.ts`) is not skipped, because Chromium gives such a page no frame, and one created there no size, so agents could not use it. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
+
+### Why a session switch does not animate the panel
+
+When the open session's directory changes, `ContextPanel` stands at the new
+directory's size at once (`useContextPanelInstant`), in the paint that shows
+the new chat (`sync/DOCUMENTATION.md`, *Session switch commit*). The spring belongs to a
+panel the user opens or closes. On a switch it left the new chat beside a panel
+still moving for 15 to 18 frames. The size can still be corrected before that
+paint, so the switch counts as ongoing until then. Panels shared by all folders
+do not change with the session and keep their spring.
 
 ### Why the sidebar's resize handle hides and does not unmount
 

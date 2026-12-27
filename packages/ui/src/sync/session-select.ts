@@ -1,7 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { onNextPaint } from "@/lib/timing/onNextPaint"
+import { CONTEXT_ZONES, isZoneShown, resolveZoneActiveTab, sideZoneWidth } from "@/lib/workspace/zones"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore"
 import { useGlobalSessionStatusStore } from "./global-session-status"
 import { useSessionUIStore } from "./session-ui-store"
 import { isSessionUnread } from "./session-unread"
@@ -119,6 +121,20 @@ useSessionUIStore.subscribe(({ currentSessionId }, previous) => {
   recordTranscript(leftId, unread ? null : readTranscriptVersion(leftId))
 })
 
+const panelLayout = (directory: string): string => {
+  const state = useUIStore.getState()
+  const panel = state.contextPanelByDirectory[normalizeContextPanelDirectoryKey(directory)]
+  return CONTEXT_ZONES.map((zone) => {
+    const tab = panel && isZoneShown(panel, state.contextSurfaceZones, zone) ? resolveZoneActiveTab(panel, state.contextSurfaceZones, zone) : null
+    if (!panel || !tab) return 0
+    return zone === "bottom" ? 1 : sideZoneWidth(panel, tab, zone, state)
+  }).join()
+}
+
+const movesPanels = (from: string | null, to: string | null): boolean => (
+  from !== null && to !== null && !useUIStore.getState().sharedContextPanels && panelLayout(from) !== panelLayout(to)
+)
+
 export const selectSession = (id: string, directoryHint: string | null): void => {
   cancelOpening?.()
   cancelOpening = null
@@ -129,20 +145,25 @@ export const selectSession = (id: string, directoryHint: string | null): void =>
     return
   }
   const isCurrentRuntime = captureRuntimeInstance()
-  previewId = canShowAsIs(id) ? id : null
+  const showsAsIs = canShowAsIs(id)
+  const withPanels = movesPanels(origin.currentSessionDirectory, directoryHint)
+  previewId = showsAsIs && !withPanels ? id : null
   catchesUp = false
   setPress({ id, openedFrom: origin.currentSessionId })
   const open = () => {
     cancelOpening = null
     const state = useSessionUIStore.getState()
     const superseded = !isCurrentRuntime() || state.currentSessionId !== origin.currentSessionId || state.newSessionDraft.open !== origin.newSessionDraft.open
-    if (!superseded) void state.setCurrentSession(id, directoryHint)
+    if (!superseded) {
+      if (showsAsIs) previewId = id
+      void state.setCurrentSession(id, directoryHint)
+    }
     setPress(null)
   }
   const afterPaint = (run: () => void) => {
     cancelOpening = onNextPaint(run)
   }
-  if (previewId === id || !readyTranscripts.has(id)) {
+  if (showsAsIs || withPanels || !readyTranscripts.has(id)) {
     afterPaint(open)
     return
   }

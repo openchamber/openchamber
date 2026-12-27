@@ -53,6 +53,7 @@ import { FALLBACK_GUEST_ICON } from '@/lib/guests/icon';
 import { isPluginContextPanelMode } from '@/lib/surfaces/modes';
 import { CONTEXT_SURFACES } from '@/lib/surfaces/registry';
 import { cancelWhenLayoutSettled, holdLayoutAnimation, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { useContextPanelInstant } from '@/hooks/useContextPanelInstant';
 import { useContextPanelSpring } from '@/hooks/useContextPanelSpring';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
@@ -521,12 +522,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
 
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const closedSize = variant || zone === 'left' ? '0px' : isVertical ? '0.5rem' : '0.375rem';
-  const coveredRef = React.useRef(chatCovered);
-  const coverChanged = coveredRef.current !== chatCovered;
-  React.useLayoutEffect(() => {
-    coveredRef.current = chatCovered;
-  }, [chatCovered]);
-
+  const instant = useContextPanelInstant(directoryKey, chatCovered);
   const panelSpring = useContextPanelSpring({
     panelRef,
     cardRef,
@@ -534,7 +530,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     isVertical,
     isResizing,
     disabled: variant === 'center',
-    coverChanged,
+    instant,
     size,
     closedSize,
     gutterSize: geometry.gutterSize,

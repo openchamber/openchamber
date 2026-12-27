@@ -2538,6 +2538,11 @@ frame. The press used to share its task with every reader of
 another navigation or a runtime switch replaces the pending one. For that
 frame and until the column catches up, the composer still belongs to the
 previous session. Mobile and every other caller use `setCurrentSession`.
+When the two sessions' directories have different panels open, only the row is
+highlighted with the press: the retained transcript shows when the session
+opens, in the same paint as its panels, which then stand at their size without
+the opening animation. Shown earlier, the chat wrapped again beside a panel
+that was still sliding in.
 
 `setCurrentSession` publishes `currentSessionId`/`currentSessionDirectory`
 synchronously, and the message fetch starts before that publication so the
