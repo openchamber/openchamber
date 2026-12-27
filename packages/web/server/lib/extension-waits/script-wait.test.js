@@ -50,7 +50,7 @@ describe('wrapScript', () => {
         state: { s: 'kept', error: `A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got ${shown}` },
       });
     }
-    expect(await run('return { state: 2, wake: true }')).toMatchObject({ done: true, state: { s: 2, error: expect.stringContaining('got {"state":2,"wake":true}') } });
+    expect(await run('return { state: 2, wake: true }')).toMatchObject({ done: true, state: { s: 2, error: expect.stringMatching(/; got \{"wake":true\}$/) } });
   });
 
   it('ends on a throw and keeps its error, so a failure OpenCode retries is not missed', async () => {

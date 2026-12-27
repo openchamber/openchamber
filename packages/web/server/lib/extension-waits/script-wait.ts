@@ -24,7 +24,7 @@ export const SCRIPT = {
   description: [
     'Runs a Code Mode script every few minutes without a model and wakes the session when it says so.',
     'The script may call tools.<ns>.<tool>(...) and fetch, and reads `state`: what it returned as { state } last time, null at first.',
-    'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, a falsy value, or { state }, to keep waiting. Any other return ends the wait with an error.',
+    'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, { state }, or a falsy or blank value or wake, to keep waiting. Anything else ends the wait with an error.',
     'A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script.',
     'Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat.',
     'Each run has 30 seconds and 32 KiB of output. A squad already reports questions, technical failures, silent workers and completion. Example for your own squad: wake when proof is done with work still queued. Replace SQUAD_ID and proof. Use only the requested condition.',
@@ -78,8 +78,8 @@ export const wrapScript = (code: string) => [
   'const __openchamberWake = __openchamberObject && "wake" in __openchamberResult ? __openchamberResult.wake : __openchamberHasState ? undefined : __openchamberResult;',
   'if (typeof __openchamberWake === "string" && __openchamberWake.trim()) return { done: true, state: { s: __openchamberState, wake: __openchamberWake.trim() } };',
   'if (!__openchamberWake || typeof __openchamberWake === "string") return { state: { s: __openchamberState } };',
-  'let __openchamberShown = typeof __openchamberResult;',
-  'try { __openchamberShown = JSON.stringify(__openchamberResult) ?? __openchamberShown; } catch {}',
+  'let __openchamberShown = typeof __openchamberWake;',
+  'try { __openchamberShown = JSON.stringify(__openchamberWake === __openchamberResult ? __openchamberResult : { wake: __openchamberWake }) ?? __openchamberShown; } catch {}',
   'return { done: true, state: { s: __openchamberState, error: `A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got ${__openchamberShown.slice(0, 120)}` } };',
 ].join('\n');
 
