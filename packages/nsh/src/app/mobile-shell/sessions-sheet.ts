@@ -122,7 +122,7 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
   const native = () => source;
 
   const { registered, all: projects } = sidebarProjects();
-  const view = sidebarProjectView(() => projects().map(({ id }) => id));
+  const view = sidebarProjectView(projects);
   const actions = sidebarActions(input);
   const openDraft = (options: DraftOptions) => actions.openNewSessionDraft?.(options);
 

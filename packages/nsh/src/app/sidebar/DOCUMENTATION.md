@@ -131,6 +131,15 @@ there, unless the focus has moved since (`search-request.ts`).
   (`useArchivedAutoFolders`), once the global list is complete and worktree
   discovery has settled: the checkout that owns a session decides its folder.
   A project whose worktrees could not be read files nothing.
+- `project-folds.ts` keeps the folded projects in the server's project list
+  (`sidebarCollapsed`), as React's `useSessionProjectViewState`. This device's
+  copy shows until the list arrives, and a fold made before that is replayed
+  over it. Saving sends the whole list, so the server drops projects whose
+  folder is gone, in React too. Projects of other machines are remembered only
+  on this device. The projects store announces the snapshot one update before
+  it holds the snapshot's projects, so the list is read from the store a
+  microtask later: the sidebar's own ordered list is later still. A fold made
+  before the first connection names the server is carried over to that server.
 - `block-drag.ts` folds the projects, and for a section drag the sections too,
   while a project or section is dragged, from React's `useSidebarBlockDragStore`.
   The saved fold state does not change, so the end of the drag restores it.

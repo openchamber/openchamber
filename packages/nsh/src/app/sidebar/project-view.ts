@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { signal, type Accessor } from "nsh";
 import { z } from "zod";
 
 import { machineSidebarsOf } from "@/components/session/sidebar/list/machineProjects";
@@ -8,8 +8,8 @@ import { isSplitByComputer, useSessionDisplayStore } from "@/stores/useSessionDi
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
 
 import { memo } from "../../state/bind";
+import { projectFolds, type FoldableProject } from "./project-folds";
 
-const PROJECT_COLLAPSE_STORAGE_KEY = "oc.sessions.projectCollapse";
 const GROUP_COLLAPSE_STORAGE_KEY = "oc.sessions.groupCollapse";
 const ACTIVITY_COLLAPSE_STORAGE_KEY = "oc.sessions.activityCollapse";
 const WORK_EXPAND_STORAGE_KEY = "oc.sessions.workExpand";
@@ -62,18 +62,14 @@ const sectionZoneKeys = (): string[] => {
   return [...own, ...machines];
 };
 
-export function sidebarProjectView(projectIds: () => readonly string[]) {
-  const collapsedProjects = signal<Set<string>>(readSet(PROJECT_COLLAPSE_STORAGE_KEY));
+export function sidebarProjectView(projects: Accessor<readonly FoldableProject[]>) {
+  const folds = projectFolds(projects);
   const collapsedGroups = signal<Set<string>>(readSet(GROUP_COLLAPSE_STORAGE_KEY));
   const collapsedActivities = signal<Set<string>>(readSet(ACTIVITY_COLLAPSE_STORAGE_KEY));
   const stored = readJson(WORK_EXPAND_STORAGE_KEY, workExpansionSchema);
   const workExpansion = signal<WorkExpansion>(stored ? { expandedByDefault: stored.expandedByDefault, toggled: new Set(stored.toggled) } : { expandedByDefault: false, toggled: new Set() });
   const expandedParents = signal<Set<string>>(readSet(SESSION_EXPANDED_STORAGE_KEY));
 
-  const setProjects = (next: Set<string>) => {
-    collapsedProjects.set(next);
-    write(PROJECT_COLLAPSE_STORAGE_KEY, [...next]);
-  };
   const setGroups = (next: Set<string>) => {
     collapsedGroups.set(next);
     write(GROUP_COLLAPSE_STORAGE_KEY, [...next]);
@@ -89,13 +85,13 @@ export function sidebarProjectView(projectIds: () => readonly string[]) {
   };
 
   const state = memo(() => ({
-    collapsedProjects: collapsedProjects(),
+    collapsedProjects: folds.folded(),
     collapsedGroups: collapsedGroups(),
     collapsedActivities: collapsedActivities(),
     workExpansion: workExpansion(),
   }));
   const actions = {
-    toggleProject: (projectId: string) => setProjects(toggled(collapsedProjects(), projectId)),
+    toggleProject: folds.toggle,
     toggleGroup: (key: string) => setGroups(toggled(collapsedGroups(), key)),
     toggleWork: (key: string) => setWork({ expandedByDefault: workExpansion().expandedByDefault, toggled: toggled(workExpansion().toggled, key) }),
     setCollapsedActivities: setActivities,
@@ -103,14 +99,14 @@ export function sidebarProjectView(projectIds: () => readonly string[]) {
       setGroups(new Set());
       setWork({ expandedByDefault: false, toggled: new Set() });
       setActivities((current) => new Set([...current, ...SIDEBAR_ACTIVITY_KEYS, ...sectionZoneKeys()]));
-      setProjects(new Set(projectIds()));
+      folds.setAll(true);
     },
     expandAll: () => {
       setGroups(new Set());
       setWork({ expandedByDefault: true, toggled: new Set() });
       setActivities((current) => new Set([...current].filter((key) => !SIDEBAR_ACTIVITY_KEYS.some((activity) => activity === key)
         && !key.startsWith("section:") && !key.startsWith("computer:") && key !== PROJECTS_CAPTION_COLLAPSE_KEY)));
-      setProjects(new Set());
+      folds.setAll(false);
     },
   };
   const toggleParent = (key: string) => {

@@ -86,7 +86,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
   };
   useHook(() => useOnMachineCheckoutReveal(resetSearch));
   const searchValue = () => untracked(query);
-  const view = sidebarProjectView(() => projects().map(({ id }) => id));
+  const view = sidebarProjectView(projects);
   const actions = sidebarActions(props);
   cleanup(shortcutRegistry.register("collapse_sessions_all", () => view.actions.collapseAll()));
   cleanup(shortcutRegistry.register("expand_sessions_all", () => view.actions.expandAll()));
