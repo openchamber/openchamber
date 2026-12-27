@@ -4,17 +4,17 @@ import { Icon } from '@/components/icon/Icon';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import type { useSessionAiRenameAction } from '@/components/session/useSessionAiRenameAction';
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+
+const ACTION_CLASS = 'flex size-[44px] shrink-0 touch-manipulation items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 export const MobileSessionRenameForm: React.FC<{
   initialTitle: string;
   indent: number;
-  className?: string;
   aiRename?: ReturnType<typeof useSessionAiRenameAction>;
   placeholder?: string;
   onSubmit: (title: string) => void;
   onCancel: () => void;
-}> = ({ initialTitle, indent, className, aiRename, placeholder, onSubmit, onCancel }) => {
+}> = ({ initialTitle, indent, aiRename, placeholder, onSubmit, onCancel }) => {
   const { t } = useI18n();
   const [value, setValue] = React.useState(initialTitle);
 
@@ -35,7 +35,7 @@ export const MobileSessionRenameForm: React.FC<{
 
   return (
     <form
-      className={cn('flex h-9 min-w-0 flex-1 items-center gap-2 pe-2', className)}
+      className="flex h-9 min-h-[44px] min-w-0 flex-1 items-center"
       style={{ paddingInlineStart: indent }}
       onSubmit={(event) => {
         event.preventDefault();
@@ -60,27 +60,24 @@ export const MobileSessionRenameForm: React.FC<{
         aria-label={t('sessions.aiRename.action')}
         aria-description={aiRename.hint}
         title={aiRename.hint}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ touchAction: 'manipulation', minHeight: 0, minWidth: 0 }}
+        className={ACTION_CLASS}
       >
-        <Icon name="ai-generate-2" className="size-4" />
+        <Icon name="ai-generate-2" className="size-[1.25rem]" />
       </button> : null}
       <button
         type="submit"
         aria-label={t('sessions.sidebar.session.rename.save')}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ touchAction: 'manipulation', minHeight: 0, minWidth: 0 }}
+        className={ACTION_CLASS}
       >
-        <Icon name="check" className="size-4" />
+        <Icon name="check" className="size-[1.25rem]" />
       </button>
       <button
         type="button"
         onClick={onCancel}
         aria-label={t('sessions.sidebar.session.rename.cancel')}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ touchAction: 'manipulation', minHeight: 0, minWidth: 0 }}
+        className={ACTION_CLASS}
       >
-        <Icon name="close" className="size-4" />
+        <Icon name="close" className="size-[1.25rem]" />
       </button>
     </form>
   );

@@ -243,12 +243,11 @@ export const MobileSessionRow: React.FC<{
       {title}
     </span>
   );
-  const renameForm = (indent: number, className?: string) => (
+  const renameForm = (indent: number) => (
     <MobileSessionRenameForm
       initialTitle={title}
       indent={indent}
       aiRename={aiRename}
-      className={className}
       onSubmit={(next) => {
         stopRename();
         void renameMobileSession(session.id, next, t);
@@ -269,17 +268,16 @@ export const MobileSessionRow: React.FC<{
         indent={geometry.detailedLeft(depth)}
         onSelect={renaming ? undefined : select}
         chevron={toggle ? <MobileRowChevron expanded={expanded} label={title} kind="session" onToggle={toggle} /> : null}
-        firstLine={renaming
-          ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
-          : <>
-            {leadMarker}
-            {titleText}
-            {doneHint}
-            {hasSecondLine ? null : marks}
-            {pinMarker}
-            {liveState}
-            {timeSlot}
-          </>}
+        editor={renaming ? renameForm(0) : null}
+        firstLine={<>
+          {leadMarker}
+          {titleText}
+          {doneHint}
+          {hasSecondLine ? null : marks}
+          {pinMarker}
+          {liveState}
+          {timeSlot}
+        </>}
         secondLine={hasSecondLine ? <>
           {machineMark}
           {lead}

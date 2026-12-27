@@ -122,11 +122,10 @@ export const MobileWorktreeRow: React.FC<{
   const leadMark = work.lead
     ? <LeadAvatarIcon sessionId={work.lead.session.id} avatar={work.lead.avatar} className="-me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
     : null;
-  const renameForm = (indent: number, className?: string) => (
+  const renameForm = (indent: number) => (
     <MobileSessionRenameForm
       initialTitle={title ?? ''}
       indent={indent}
-      className={className}
       placeholder={branch ?? spaceName ?? t('sessions.sidebar.work.rename.placeholder')}
       onSubmit={(next) => {
         stopRename();
@@ -153,9 +152,8 @@ export const MobileWorktreeRow: React.FC<{
         onSelect={renaming ? undefined : select}
         ariaLabel={t('sessions.sidebar.work.openAria', { label })}
         chevron={toggle ? <MobileRowChevron expanded={expanded} kind="work" label={label} onToggle={toggle} /> : null}
-        firstLine={renaming
-          ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
-          : <>{leadMark}{titleText}{missing}{pinMark}{directoryIndicator}{stateMark}{duration}</>}
+        editor={renaming ? renameForm(0) : null}
+        firstLine={<>{leadMark}{titleText}{missing}{pinMark}{directoryIndicator}{stateMark}{duration}</>}
         secondLine={<>
           {machineMark}
           {mixedProject ? <MobileProjectIcon project={mixedProject} size="xs" /> : null}
@@ -355,11 +353,10 @@ export const MobileRunRow: React.FC<{
       {run.title}
     </span>
   );
-  const renameForm = (indent: number, className?: string) => (
+  const renameForm = (indent: number) => (
     <MobileSessionRenameForm
       initialTitle={run.title}
       indent={indent}
-      className={className}
       onSubmit={(next) => {
         stopRename();
         void work.rename(next);
@@ -377,9 +374,8 @@ export const MobileRunRow: React.FC<{
         onSelect={renaming ? undefined : select}
         ariaLabel={ariaLabel}
         chevron={toggle ? <MobileRowChevron expanded={expanded} kind="run" label={run.title} onToggle={toggle} /> : null}
-        firstLine={renaming
-          ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
-          : <>{titleText}{activity}</>}
+        editor={renaming ? renameForm(0) : null}
+        firstLine={<>{titleText}{activity}</>}
         secondLine={<>
           {mixedProject ? <MobileProjectIcon project={mixedProject} size="xs" /> : null}
           {mixedProject && projectNamed ? <TimelineProjectName project={mixedProject} separated={false} /> : null}

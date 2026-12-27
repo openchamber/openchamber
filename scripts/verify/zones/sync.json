@@ -472,6 +472,53 @@
       ]
     },
     {
+      "id": "phone-rename",
+      "name": "Renaming a row on the phone",
+      "sources": ["packages/ui/src/apps/MobileSessionRenameForm.tsx", "packages/ui/src/apps/mobileSidebar/mobileRowParts.tsx", "packages/ui/src/apps/mobileSidebar/MobileSessionRow.tsx", "packages/ui/src/apps/mobileSidebar/MobileWorkRows.tsx"],
+      "what": "Rename turns a phone row into a title field with Rename with AI, Save and Cancel, each a thumb-sized target; a detailed row's second line and chevron hide while the field is open, and Done saves.",
+      "reach": "The phone's session drawer: long-press a row, then Rename; or swipe it and tap the pencil.",
+      "proof": "In a detailed row Save is 44 by 44 px with a 20 px icon, the branch line and chevron are gone and the row keeps its height; after Enter the row shows the new title over its branch again. A 36 px one-line row grows to 44 px while its field is open, Cancel is 44 px tall and takes the tap, and the row is 36 px again after Cancel.",
+      "scenarios": [
+        {
+          "id": "tap-targets",
+          "kind": "path",
+          "title": "Rename shows 44 px actions in detailed and one-line rows, hides a detailed row's second line and chevron, and Enter saves",
+          "steps": [
+            {"do": "session.create", "as": "a", "title": "Phone rename old"},
+            {"do": "session.create", "as": "child", "parent": "a", "title": "Phone rename child"},
+            {"do": "open", "session": "a", "phone": true},
+            {"do": "click", "on": "phone.sessions"},
+            {"do": "see", "on": "phone.row", "session": "a", "text": "main"},
+            {"do": "see", "on": "phone.expandChildren", "session": "a"},
+            {"do": "remember", "on": "phone.row", "session": "a", "property": "height", "as": "rowHeight"},
+            {"do": "click", "on": "phone.row", "session": "a", "button": "long"},
+            {"do": "click", "on": "menu.item", "text": "Rename", "exact": true},
+            {"do": "style", "on": "phone.renameAction", "session": "a", "label": "Save session name", "property": "width", "equals": "44px"},
+            {"do": "style", "on": "phone.renameAction", "session": "a", "label": "Save session name", "property": "height", "equals": "44px"},
+            {"do": "style", "on": "phone.renameActionIcon", "session": "a", "label": "Save session name", "property": "width", "equals": "20px"},
+            {"do": "gone", "on": "phone.row", "session": "a", "text": "main"},
+            {"do": "gone", "on": "phone.expandChildren", "session": "a"},
+            {"do": "style", "on": "phone.row", "session": "a", "property": "height", "equals": "{rowHeight}"},
+            {"do": "type", "text": "Phone rename new"},
+            {"do": "press", "key": "Enter"},
+            {"do": "gone", "on": "phone.renameField", "session": "a"},
+            {"do": "see", "on": "phone.row", "session": "a", "text": "Phone rename new"},
+            {"do": "see", "on": "phone.row", "session": "a", "text": "main"},
+            {"do": "click", "on": "sidebar.displayMode"},
+            {"do": "click", "on": "menu.item", "text": "Detailed rows"},
+            {"do": "style", "on": "phone.row", "session": "a", "property": "height", "equals": "36px"},
+            {"do": "click", "on": "phone.row", "session": "a", "button": "long"},
+            {"do": "click", "on": "menu.item", "text": "Rename", "exact": true},
+            {"do": "style", "on": "phone.renameAction", "session": "a", "label": "Cancel renaming session", "property": "height", "equals": "44px"},
+            {"do": "style", "on": "phone.row", "session": "a", "property": "height", "equals": "44px"},
+            {"do": "click", "on": "phone.renameAction", "session": "a", "label": "Cancel renaming session"},
+            {"do": "gone", "on": "phone.renameField", "session": "a"},
+            {"do": "style", "on": "phone.row", "session": "a", "property": "height", "equals": "36px"}
+          ]
+        }
+      ]
+    },
+    {
       "id": "row-actions",
       "name": "A row's hover buttons",
       "sources": ["packages/ui/src/components/session/sidebar/sessions/SessionRowActions.tsx", "packages/ui/src/components/session/sidebar/sessions/QuickSessionAction.tsx", "packages/ui/src/components/session/sidebar/sessions/sessionRowLayout.ts", "packages/ui/src/components/session/sidebar/sessions/useSessionRowWork.ts", "packages/ui/src/components/session/sidebar/sessions/sessionWorkToggle.ts", "packages/ui/src/components/session/sidebar/shell/ConfirmDialogs.tsx", "packages/ui/src/components/session/sidebar/pages/SidebarPageRow.tsx", "packages/ui/src/components/views/ArchiveView.tsx"],
