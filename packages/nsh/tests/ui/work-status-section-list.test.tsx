@@ -9,6 +9,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "work-status-section-list";
 const target = (suffix: string) => `id:${unit}-${suffix}`;
+const titleSpace = (app: Awaited<ReturnType<typeof openUnit>>, section: string) => app.layout(target(section))?.width;
 
 describe("WorkStatusSectionList", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -41,6 +42,32 @@ describe("WorkStatusSectionList", () => {
     expect(app.count(target("missing-ext:gone"))).toBe(0);
     expect(app.count(target("projectless-ext:summary"))).toBe(0);
     expect(app.count(target("projectless-ext:monitor"))).toBe(1);
+  });
+
+  test("only the first section drawn leaves room at its heading's end for Choose sections", async () => {
+    const app = await openUnit(unit);
+    expect(titleSpace(app, "ordered-ext:summary-toggle")).toBe(340 - 28);
+    expect(titleSpace(app, "repository-primary-repository-title")).toBe(340 - 25 - 28);
+    const full = titleSpace(app, "ordered-ext:monitor-toggle") ?? 0;
+    expect(titleSpace(app, "repository-ext:monitor-toggle")).toBe(full);
+    expect(titleSpace(app, "hidden-ext:monitor-toggle")).toBe(full - 28);
+    expect(titleSpace(app, "projectless-ext:monitor-toggle")).toBe(full - 28);
+  });
+
+  test("the next section takes over the room when the first one leaves, and keeps the focus", async () => {
+    const app = await openUnit(unit, {}, { scenario: "first-leaves" });
+    const toggle = target("repository-ext:monitor-toggle");
+    const full = titleSpace(app, "repository-ext:monitor-toggle") ?? 0;
+    const expanded = () => app.accessibility(toggle)?.expanded;
+    const atFirst = expanded();
+    for (let stop = 0; stop < 2; stop++) await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+    expect(expanded()).toBe(!atFirst);
+    await app.hover(target("repository-leave"));
+    await app.waitUntil(() => app.count(target("repository-primary-repository")) === 0);
+    await app.keyboard.press("space");
+    expect(expanded()).toBe(atFirst);
+    expect(titleSpace(app, "repository-ext:monitor-toggle")).toBe(full - 28);
   });
 
   test("only visible sessions with a shown context section demand the session record", async () => {

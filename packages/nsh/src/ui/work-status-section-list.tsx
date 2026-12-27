@@ -11,6 +11,7 @@ import { liveProps } from "./live-props";
 import { WorkStatusContextSection } from "./work-status-context-section";
 import { WorkStatusExtensionSection } from "./work-status-extension-section";
 import { WorkStatusGoalRow } from "./work-status-goal-row";
+import { createWorkStatusLead, WorkStatusLeadProvider } from "./work-status-lead";
 import { WorkStatusMcpSection } from "./work-status-mcp-section";
 import { WorkStatusPinnedSection } from "./work-status-pinned-section";
 import { WorkStatusPrimaryGroup } from "./work-status-primary-group";
@@ -52,6 +53,7 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
   const shown = (id: WorkStatusPanelSectionId) => isWorkStatusSectionVisible(props.layout.hiddenSections, id);
   const visible = () => props.visible ?? true;
   const order = computed(() => props.layout.sectionOrder.filter(shown));
+  const leadSlot = createWorkStatusLead(order);
   const sessionScope = computed(() => ({ session: props.sessionId, directory: props.directory }));
   const contextDemand = computed(() => visible() && shown("contextSources") ? props.sessionId : null);
   const part = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
@@ -169,7 +171,7 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
     >
       {(primary: { session: JSX.Element; repository: JSX.Element }) => (
         <View class="flex-col gap-5">
-          <Each of={order()} key={(id) => id}>{(id) => () => renderSection(id(), primary)}</Each>
+          <Each of={order()} key={(id) => id}>{(id) => <WorkStatusLeadProvider value={leadSlot(id())}>{() => renderSection(id(), primary)}</WorkStatusLeadProvider>}</Each>
         </View>
       )}
     </WorkStatusPrimaryGroup>

@@ -9,6 +9,7 @@ import type { IconName } from "./icon";
 import { rem } from "./root-size";
 import { Tooltip, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
+import { useWorkStatusLead } from "./work-status-lead";
 import { PressOverhang, usePressArea, useSmallTouchScreen } from "./work-status-press-area";
 import { TOUCH_LABEL_TEXT, TOUCH_META_TEXT, TOUCH_MICRO_TEXT, WorkStatusTouch } from "./work-status-touch";
 
@@ -90,13 +91,14 @@ export type WorkStatusSectionProps = {
 export function WorkStatusSection(props: WorkStatusSectionProps) {
   const inTouch = WorkStatusTouch();
   const isTouch = () => props.touch ?? inTouch;
+  const leads = useWorkStatusLead();
   const trailing = computed(() => props.summary ?? props.subject);
   const hasTrailing = memo(() => trailing() !== undefined && trailing() !== null);
   return () => {
     const touch = isTouch();
     return (
       <View testID={props.testID} class="flex-col">
-        <View testID={part(props.testID, "heading")} class={cx("flex-row items-center gap-2", touch ? "mb-1.5 min-h-6 px-2.5" : "mb-0.5 h-6 px-1")}>
+        <View testID={part(props.testID, "heading")} class={cx("flex-row items-center gap-2", touch ? "mb-1.5 min-h-6 px-2.5" : cx("mb-0.5 h-6", leads() ? "ps-1 pe-7" : "px-1"))}>
           {touch ? null : <Icon testID={part(props.testID, "icon")} name={props.icon} class="size-[0.8125rem] shrink-0 text-muted-foreground" />}
           <Text testID={part(props.testID, "title")} role="header" accessibilityLevel={3} class={cx(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, "min-w-0 flex-1 truncate")}>
             {props.title}
@@ -132,6 +134,7 @@ export type WorkStatusCollapsibleSectionProps = {
 export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSectionProps) {
   const inTouch = WorkStatusTouch();
   const isTouch = () => props.touch ?? inTouch;
+  const leads = useWorkStatusLead();
   const expanded = computed(() => useUIStore((state) => state.workStatusExpandedSections[props.id]) ?? props.defaultExpanded ?? false);
   const actionLayout = () => props.actionLayout ?? "inline";
   const hasSummary = memo(() => props.summary !== undefined && props.summary !== null);
@@ -148,7 +151,7 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
       <View testID={props.testID} class="flex-col">
         <View
           testID={part(props.testID, "heading")}
-          class={cx("flex-row items-center gap-1", touch ? "mb-1.5 min-h-9 ps-2.5" : "mb-0.5", actionLayout() === "inline" && !touch && "h-6")}
+          class={cx("flex-row items-center gap-1", touch ? "mb-1.5 min-h-9 ps-2.5" : "mb-0.5", actionLayout() === "inline" && !touch && "h-6", !touch && leads() && "pe-7")}
         >
           <View
             testID={part(props.testID, "toggle")}

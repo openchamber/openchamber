@@ -60,6 +60,6 @@ The surface has the Work status accessible name. The Choose sections icon and th
 
 ## Needs from other units
 
-- `work-status-section-list`: the React props including resolved layout. The first section's heading needs the same end padding as the React panel's heading selector. Docked descendants need to inherit the dock surface when they compute a color explicitly; this port paints the panel and scroll fades with `oc-status-column`.
+- `work-status-section-list`: the React props including resolved layout. The heading of the first section drawn leaves room for the Choose sections button through `src/ui/work-status-lead.ts`, as the React panel's heading selector does. Docked descendants need to inherit the dock surface when they compute a color explicitly; this port paints the panel and scroll fades with `oc-status-column`.
 - `work-status-sections-dialog`: controlled `open` and `onOpenChange` plus focus return to the button that opened it.
 - `scroll-shadow`: its `surfaceClass` already places both bands over the dock and uses a mask in the overlay, so a separate `ScrollShadowBands` export is unnecessary.
