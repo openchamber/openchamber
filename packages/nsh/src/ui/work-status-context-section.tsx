@@ -18,6 +18,7 @@ import { icons } from "./icons";
 import { plainToast as toast } from "./toast";
 import { TooltipContent, TooltipView } from "./tooltip";
 import { useReportWorkStatusPresence } from "./work-status-presence";
+import { createWorkStatusImages, type WorkStatusGallery } from "./work-status-images";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
@@ -37,6 +38,7 @@ export type WorkStatusContextSectionProps = {
   loadedSkills?: readonly LoadedSkill[];
   skillCount?: number;
   mcpCount?: number;
+  images?: WorkStatusGallery;
   canOpenPlans?: boolean;
   onOpenPlan?: (plan: ProjectPlanLink) => void;
   onUnpinNote?: (noteId: string) => void;
@@ -56,6 +58,12 @@ const SEPARATOR = " · ";
 const GLYPH = "size-[0.8125rem] shrink-0 tint-current";
 const TOUCH_UNLINK = "min-w-11 items-center justify-center p-2";
 const TOUCH_GLYPH = "size-4 shrink-0 tint-current";
+
+export const hasContextSources = ({ linked, linkedPlans, loadedSkills, skillCount = 0, mcpCount = 0, knowledge = EMPTY_KNOWLEDGE }: Pick<WorkStatusContextSectionProps,
+  "linked" | "linkedPlans" | "loadedSkills" | "skillCount" | "mcpCount" | "knowledge">): boolean => (
+  Boolean(linked?.length || linkedPlans?.length || loadedSkills?.length) || skillCount > 0 || mcpCount > 0
+  || knowledge.notes.length > 0 || knowledge.plans.length > 0 || knowledge.memory.global + knowledge.memory.project > 0
+);
 
 const isRepositoryEntry = (entry: LinkedIssue): entry is Extract<LinkedIssue, { kind: "issue" | "pull" }> => (
   entry.kind === "issue" || entry.kind === "pull"
@@ -100,8 +108,8 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
   const matcher = () => props.urlMatcher ?? NO_MATCHES;
   const memoryCount = () => knowledge().memory.global + knowledge().memory.project;
   const pinnedCount = () => knowledge().notes.length + knowledge().plans.length;
-  const present = () => linked().length > 0 || linkedPlans().length > 0 || loadedSkills().length > 0
-    || skillCount() > 0 || mcpCount() > 0 || pinnedCount() > 0 || memoryCount() > 0;
+  const images = createWorkStatusImages({ gallery: () => props.images, testID: props.testID });
+  const present = () => hasContextSources(props) || images.present();
 
   useReportWorkStatusPresence(() => "context-sources", present);
 
@@ -221,7 +229,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
     />
   );
 
-  return () => {
+  const section = () => {
     if (!present()) return null;
     const pinnedPlanIds = new Set(knowledge().plans.map((plan) => plan.id));
     const linkedPlanIds = new Set(linkedPlans().map((plan) => plan.id));
@@ -236,6 +244,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
         summary={summary()}
         pressCoversBody={linkedPlans().length === 0 && linked().length === 0}
       >
+        {images.rows}
         {linkedPlans().map((plan, index) => (
           <WorkStatusRow
             testID={part(`plan-${index}`)}
@@ -345,4 +354,10 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
       </WorkStatusCollapsibleSection>
     );
   };
+  return (
+    <>
+      {section}
+      {images.viewer}
+    </>
+  );
 }

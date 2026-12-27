@@ -1251,12 +1251,13 @@ fn apply_to_selected(rows: &mut Vec<SessionRow>, event: &SessionEvent) {
     }
 }
 
-/// The events after which files on disk may differ, and those that name the tool which ends.
+/// The events after which files on disk or a session's images may differ, and those that name the tool which ends.
 fn file_event(ty: &str) -> bool {
     matches!(
         ty,
         "filesystem.changed" | "session.tool.input.started" | "session.tool.called" | "session.tool.success" | "session.tool.failed"
             | "session.step.ended" | "session.step.failed" | "session.shell.ended"
+            | "session.asset.added" | "session.asset.updated" | "session.asset.removed"
     )
 }
 
@@ -1438,10 +1439,11 @@ mod tests {
         events.take("session.tool.success", &serde_json::json!({ "sessionID": "ses", "id": "call", "content": [{ "type": "text", "text": "long" }], "metadata": { "files": ["a.ts"] } }));
         events.take("session.shell.ended", &serde_json::json!({ "sessionID": "ses", "shell": { "id": "sh" }, "output": { "output": "long", "cursor": 4 } }));
         events.take("filesystem.changed", &serde_json::json!({ "file": "/work/a.ts" }));
+        events.take("session.asset.added", &serde_json::json!({ "sessionID": "ses", "asset": { "id": "a", "type": "image" } }));
         events.take("session.text.delta", &serde_json::json!({ "sessionID": "ses", "delta": "x" }));
         let data: Vec<Value> = events.files.iter().map(|notice| serde_json::from_str(&notice.data).unwrap()).collect();
         assert_eq!(events.files.iter().map(|notice| notice.kind.as_str()).collect::<Vec<_>>(),
-            ["session.tool.called", "session.tool.success", "session.shell.ended", "filesystem.changed"]);
+            ["session.tool.called", "session.tool.success", "session.shell.ended", "filesystem.changed", "session.asset.added"]);
         assert_eq!(data[0]["input"]["path"], "a.ts");
         assert_eq!((data[1]["content"].as_array().unwrap().len(), &data[1]["metadata"]["files"][0]), (0, &serde_json::json!("a.ts")));
         assert_eq!((data[2]["output"]["output"].as_str(), data[2]["output"]["cursor"].as_u64()), (Some(""), Some(4)));

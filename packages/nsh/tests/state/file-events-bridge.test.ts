@@ -59,6 +59,17 @@ describe("what an agent's work refreshes", () => {
     expect(changes.length).toBe(1);
   });
 
+  test("an image added to a chat or removed from it tells that chat's image list", () => {
+    const changed: string[] = [];
+    stops.push(sessionEvents.onImagesChanged((sessionId) => changed.push(sessionId)));
+    createFileEvents().apply([
+      event("session.asset.added", { asset: { id: "one", type: "image" } }),
+      event("session.asset.added", { asset: { id: "two", type: "link" } }),
+      event("session.asset.removed", { assetID: "one" }),
+    ]);
+    expect(changed).toEqual(["ses_a", "ses_a"]);
+  });
+
   test("a tool that started before the connection refreshes everything it may have touched", () => {
     createFileEvents().apply([succeeded("unknown")]);
     expect(changes).toEqual([{ directory: "/work/app" }]);

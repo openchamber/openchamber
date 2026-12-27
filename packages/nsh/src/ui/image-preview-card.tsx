@@ -47,6 +47,7 @@ import { DIALOG_BACKDROP } from "./dialog/dialog";
 import { holdDialogOpen } from "./dialog/open-dialogs";
 import { Icon } from "./icon";
 import { ImagePreviewStrip, type StripFocus } from "./image-preview-strip";
+import { createPictureBytes, drawsFromBytes } from "./picture-bytes";
 import { toast } from "./toast";
 import { Tooltip, TooltipContent } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
@@ -116,7 +117,11 @@ export function ImagePreviewCard(props: ImagePreviewCardProps) {
   const loadKey = () => `${current()?.url ?? ""}:${attempt()}`;
   const failedKey = signal<string | null>(null);
   const tooLargeKey = signal<string | null>(null);
-  const failed = () => failedKey() === loadKey();
+  const bytes = createPictureBytes(() => {
+    const item = open() ? current() : undefined;
+    return item ? [item] : [];
+  });
+  const failed = () => failedKey() === loadKey() || bytes.failed(current()?.url);
   const tooLarge = () => tooLargeKey() === loadKey() || exceedsPreviewLimits(current()?.blob);
   const natural = computed(() => sizes().get(current()?.url ?? "") ?? null);
   const view = signal<ImageView | null>(null);
@@ -509,6 +514,8 @@ export function ImagePreviewCard(props: ImagePreviewCardProps) {
   const retry = () => {
     failedKey.set(null);
     attempt.update((value) => value + 1);
+    const item = current();
+    if (item && drawsFromBytes(item)) bytes.retry(item);
   };
 
   const showsScaleControls = () => {
@@ -549,11 +556,12 @@ export function ImagePreviewCard(props: ImagePreviewCardProps) {
   const picture = () => {
     const item = current();
     const key = loadKey();
-    if (!item) return null;
+    const src = item && drawsFromBytes(item) ? bytes.src(item.url) : item?.url;
+    if (!item || !src) return null;
     return untracked(() => (
       <Image
         testID={part("image")}
-        src={item.url}
+        src={src}
         role="image"
         accessibilityLabel={title()}
         class={cx("h-full w-full", !natural() && "opacity-0")}

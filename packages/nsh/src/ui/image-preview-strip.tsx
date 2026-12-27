@@ -8,6 +8,7 @@ import { t } from "../lib/i18n";
 import { Checkerboard } from "./checkerboard";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
+import { createPictureBytes, drawsFromBytes } from "./picture-bytes";
 import { TooltipContent } from "./tooltip";
 
 const GAP = 6;
@@ -34,7 +35,10 @@ function Thumbnail(props: {
 }) {
   const wanted = signal(false);
   const shown = signal<Size | null>(null);
-  const failed = signal(false);
+  const broken = signal(false);
+  const bytes = createPictureBytes(() => wanted() ? [props.item] : []);
+  const source = () => drawsFromBytes(props.item) ? bytes.src(props.item.url) : props.item.url;
+  const failed = () => broken() || bytes.failed(props.item.url);
   effect(() => {
     if (props.near) wanted.set(true);
   });
@@ -59,19 +63,19 @@ function Thumbnail(props: {
       class="relative shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-muted focus-visible:ring-2 focus-visible:ring-ring"
       style={{ width: SIDE, height: SIDE }}
     >
-      {wanted() && !failed() ? (
+      {wanted() && !failed() && source() ? (
         <View class={shown() ? "relative" : "relative opacity-0"} style={box()}>
           {shown() ? <Checkerboard width={box().width} height={box().height} square={CHECKER_SQUARE} /> : null}
           <Image
-            src={props.item.url}
+            src={source() ?? ""}
             class="h-full w-full"
             style={{ objectFit: "fill" }}
             accessibilityElementsHidden
             onLoad={({ size }) => {
               if (size.width > 0 && size.height > 0) shown.set({ width: size.width, height: size.height });
-              else failed.set(true);
+              else broken.set(true);
             }}
-            onError={() => failed.set(true)}
+            onError={() => broken.set(true)}
           />
         </View>
       ) : null}

@@ -42,6 +42,7 @@ import { sameJson } from "../../state/same-json";
 import { useHook } from "../../state/hooks/use-hook";
 import { getRuntimeKey } from "../../state/runtime-switch";
 import { KEPT_READS } from "../../stores/row-snapshot";
+import { hasContextSources } from "../../ui/work-status-context-section";
 import type { WorkStatusSectionListProps } from "../../ui/work-status-section-list";
 import type { WorkStatusUsage } from "../../ui/work-status-usage-section";
 import { isSessionBeingCreated } from "../composer/first-sends";
@@ -51,6 +52,7 @@ import { observeGoalCheckAvailable } from "../goals/goal-state";
 import { heldFigures } from "./held-figures";
 import { forgetHistoryWindow, readHistoryWindow, readOpeningPage, sessionStamp } from "./history-window";
 import { readSessionOnce } from "./shared-reads";
+import { createWorkStatusImageGallery } from "./work-status-images";
 import { createWorkStatusLinks } from "./work-status-links";
 import { createWorkStatusPlans } from "./work-status-plans";
 import { createWorkStatusRepository } from "./work-status-repository";
@@ -459,6 +461,14 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   const shownTelemetry = held(telemetry);
   const shownContext = held(context);
   const shownKnowledge = memo(() => plans.shownKnowledge(shownContext().knowledge), sameJson);
+  const contextSources = memo(() => ({ ...shownContext(), knowledge: shownKnowledge(), ...links(), ...plans.inputs() }));
+  const images = createWorkStatusImageGallery({
+    sessionId: scope.sessionId,
+    directory: scope.directory,
+    visible: scope.visible,
+    hasSources: memo(() => hasContextSources(contextSources())),
+    revert: memo(() => liveSession()?.revert?.messageID),
+  });
   const sections: WorkStatusSectionInputs = {
     primary: {
       get draftSpace() { return repository.draftSpace; },
@@ -482,9 +492,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     get tasks() { return { todos: todos() }; },
     get subagents() { return { rows: subagentRows(), openSubagentsPanel, openChildSession }; },
     get workflows() { return workflows(); },
-    get context() {
-      return { ...shownContext(), knowledge: shownKnowledge(), ...links(), ...plans.inputs() };
-    },
+    get context() { return { ...contextSources(), images: images() }; },
   };
   return Object.assign(() => sections, { messages, contextLimit, cost });
 }

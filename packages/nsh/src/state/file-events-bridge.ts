@@ -37,6 +37,10 @@ export function createFileEvents() {
       notifyWatchedFileChanged(event.properties.file);
       return;
     }
+    if (event.type === "session.images.changed") {
+      sessionEvents.imagesChanged(event.properties.sessionID);
+      return;
+    }
     if (event.type === "message.part.updated") {
       const { part } = event.properties;
       if (part.type === "tool") running.set(`${part.sessionID}:${part.id}`, part);

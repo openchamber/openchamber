@@ -82,7 +82,11 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
       const open = context?.onOpenLinked;
       const openPlan = context?.onOpenPlan;
       const openSkill = context?.onOpenSkill;
-      return { ...context, onOpenLinked: open && ((...link: Parameters<typeof open>) => {
+      const images = context?.images;
+      return { ...context, images: images && { ...images, onReveal: (messageId: string) => {
+        images.onReveal(messageId);
+        leave();
+      } }, onOpenLinked: open && ((...link: Parameters<typeof open>) => {
         const shown = open(...link);
         if (shown !== "guest-panel") leave();
         return shown;
