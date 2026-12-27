@@ -364,7 +364,7 @@ class MemoryTests(unittest.TestCase):
                 own = self.root / "files/repo/packages/nsh" / path
                 own.parent.mkdir(parents=True, exist_ok=True)
                 own.touch()
-                self.assertEqual([compiles(*made)["rust"] for made in (self.worker.TEST_HOST, ())], [size, size], path)
+                self.assertEqual([compiles(*made)["rust"] for made in (self.worker.TEST_HOST, ())], [size, size if size == 2 else self.worker.admission.ENGINE_AT_ONCE], path)
                 self.worker.shutil.rmtree(self.root / "files")
 
     def test_a_run_without_names_reserves_for_the_files_it_chose(self):
@@ -439,6 +439,13 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual([self.line.usual("seal", name)[0] for name in ("warm", "warm-engine")], [3, 7], "one that failed early says nothing")
         self.past("seal", *others, ("warm-engine", 7.8, 2, 9))
         self.assertEqual(self.line.usual("seal", "warm-engine")[0], 7.8)
+
+    def test_compiles_of_the_engine_side_by_side_reserve_for_all_of_them(self):
+        at_once = self.worker.admission.ENGINE_AT_ONCE
+        with mock.patch.object(self.line, "past", return_value=[dict(place=f"p{n}", size=3, peak=3, cores=2, at=60) for n in range(9)]):
+            self.assertEqual([self.line.usual("rust", "new", size)[0] for size in (3, at_once)], [3, 7])
+        with mock.patch.object(self.line, "past", return_value=[]):
+            self.assertEqual([self.line.usual("rust", "new", size)[0] for size in (3, 6, at_once)], [5, 5, 7], "before anything is known")
 
     def test_a_paused_command_is_remembered_only_if_it_took_more_than_promised(self):
         for peak, kept in ((2, []), (13, [(13, 3, [])])):

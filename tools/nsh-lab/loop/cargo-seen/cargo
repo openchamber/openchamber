@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+import os
+import sys
+
+own = os.path.dirname(os.path.realpath(__file__))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(own))
+import ahead
+
+ahead.seen(own, sys.argv[1:])

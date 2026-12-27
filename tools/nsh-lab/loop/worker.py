@@ -892,7 +892,7 @@ def compiling(place, *made):
     print("Rust or engine patches differ from the tip here, or did before, so Cargo first brings up to date what it made", flush=True)
     # On 24 December the declarations for a type check never took more than 3.3 GiB. A page or the test host took 3 at most with
     # only our own Rust edited and not its manifest, and up to 6.1 with the engine's. A type check that has more to do learns from all compiles.
-    size = (1 if only_nsh(place) else None) if made == DECLARATIONS else 3 if own_engine(place) else 2
+    size = (1 if only_nsh(place) else None) if made == DECLARATIONS else long_compiles(place, "host" if made else "page")[1]
     place.size = {**getattr(place, "size", {}), "rust": size}
     room(place)
     yield True
@@ -1318,10 +1318,34 @@ def needs_cargo(place, *made):
     return rust_of(place) != tip_rust(place) or any(os.path.lexists(place.folder / "files" / path) for path in made)
 
 
+# A copy's own kit cannot write what all places share.
+KEPT = (KIT.parent if OWN else ROOT) / "cargo-seen"
+
+
+def seen(place):
+    """Before a command that calls Cargo through scripts/nsh: `ahead` learns from it what to compile the next time."""
+    return f'LOOP_CARGO_KEPT={KEPT} LOOP_CARGO_SETTINGS={cargo_settings()} PATH={KIT / "cargo-seen"}:"$PATH" '
+
+
+def cargo_settings():
+    """The same in every place with the same tools and profiles. Not from the environment itself: that names the connection of its author."""
+    tools = build.LAND / "env.sh"
+    return hashlib.sha256(b"".join([tools.read_bytes() if tools.exists() else b"", Path(build.__file__).read_bytes(), json.dumps(build.PROFILE).encode()])).hexdigest()
+
+
+def compile_side_by_side(place, *kinds):
+    """The long compiles of the next steps side by side (ahead.py)."""
+    took = place.quiet("ahead", f"LOOP_CARGO_SETTINGS={cargo_settings()} python3 -B {KIT}/ahead.py {KEPT} {shlex.join(kinds)}", NSH)
+    log = place.folder / "logs/ahead.log"
+    said = log.read_text(errors="replace").splitlines() if log.exists() else []
+    made = [kind for kind in kinds if f"{kind}: compiled" in said]
+    print(f"Compiled ahead in {took:.0f}s: {' and '.join(made) or 'nothing'}", flush=True)
+
+
 def check(place):
     """Writes the declarations and the description of the Rust exports. NSH would then check the TypeScript itself and keep
     nothing for the next time, so its compiler is a program that does nothing."""
-    place.quiet("check", "NSH_TSC=/usr/bin/true ./scripts/nsh check", NSH)
+    place.quiet("check", f"{seen(place)}NSH_TSC=/usr/bin/true ./scripts/nsh check", NSH)
     remember_description(place)
 
 
@@ -1361,7 +1385,7 @@ def make_page(place):
     """The whole page, with our Rust as this place has it."""
     stage = place.folder / "stage"
     shutil.rmtree(stage, ignore_errors=True)
-    seconds = place.quiet("package", f"python3 -B {KIT}/native.py {stage} {shlex.quote(APP)} {TIPS / place.read()['tip'] / 'site'}", NSH)
+    seconds = place.quiet("package", f"{seen(place)}python3 -B {KIT}/native.py {stage} {shlex.quote(APP)} {TIPS / place.read()['tip'] / 'site'}", NSH)
     for line in (place.folder / "logs/package.log").read_text(errors="replace").splitlines():
         if line.startswith("NSH made the whole package"):
             print(f"{line}. Slower, but the page is right. If you see this every time, tell the lab's owner.", flush=True)
@@ -1377,6 +1401,14 @@ def make_page(place):
     place.save(shown=place.read()["tree"], fast=False)
 
 
+def long_compiles(place, *steps):
+    """Which compiles of these steps go side by side, and the size by which `admission` learns what that takes. Our own Rust alone is
+    described in seconds."""
+    own = own_engine(place)
+    kinds = [kind for kind, step in (("web", "page"), ("test", "host"), ("describe", "page" if own else None)) if step in steps]
+    return (kinds, admission.ENGINE_AT_ONCE if own else 6) if len(kinds) > 1 else ([], 3 if own else 2)
+
+
 def compile_once(place, made):
     """What the steps of `land finish` need from Cargo, under one reservation. They then run at the same time, each `open_beside`."""
     tree, started = place.read()["tree"], time.time()
@@ -1385,8 +1417,11 @@ def compile_once(place, made):
     done = [one for one in had["made"] if one not in (there := compiled_files(place)) or there[one].exists()] if had.get("tree") == tree else []
     if missing := [one for one in ("types", "page", "host") if one in made and one not in done]:
         place.save(compiled=None)
-        place.size = {**getattr(place, "size", {}), "rust": 3 if own_engine(place) else 2}
+        together, size = long_compiles(place, *missing)
+        place.size = {**getattr(place, "size", {}), "rust": size}
         room(place)
+        if together:
+            compile_side_by_side(place, *together)
         for one in missing:
             {"types": check, "page": make_page, "host": prepare_host}[one](place)
     place.save(compiled={"tree": tree, "made": [*done, *missing]})
@@ -1396,6 +1431,9 @@ def compile_once(place, made):
 
 def show(place, pages=True, proof=False):
     with compiling(place) as compile_first:
+        # Without a reservation the parts go one after another.
+        if compile_first and (together := long_compiles(place, "page")[0]):
+            compile_side_by_side(place, *together)
         if compile_first or (proof and rust_of(place) != tip_rust(place) and not place.read().get("beside")):
             make_page(place)
             if pages:
@@ -1633,7 +1671,7 @@ def finished(place, code, *files):
 
 
 def prepare_host(place):
-    took = place.quiet("host", "./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__", NSH)
+    took = place.quiet("host", f"{seen(place)}./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__", NSH)
     print(f"Compiled the test host in {took:.0f}s", flush=True)
 
 

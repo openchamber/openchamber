@@ -25,6 +25,10 @@ KNOWN, ENOUGH = 60, 5
 # GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
 # hours, and one that failed early took little.
 LEAST = {"warm-engine": 7}
+# The same for a size of a kind. The engine for the page and for the tests at once took 6.9 in the queue, and runs from before it went side by
+# side say less.
+ENGINE_AT_ONCE = 5
+LEAST_OF_SIZE = {("rust", ENGINE_AT_ONCE): 7, ("rust", 6): 5}
 # GiB that all pairs reserve together: about nine. Without this they could keep compiles and tests out. One that waits for it holds nobody
 # else up. A number in nsh-slots/pair-memory changes it at once.
 PAIRS = 24
@@ -128,9 +132,11 @@ class Line:
         if rows is alike and len(rows) <= 10:
             # Nine tenths of so few is all of them. One test run took 9 GiB, and all large ones then waited for as much.
             peaks.pop()
+        least = max(LEAST.get(name, 0), LEAST_OF_SIZE.get((kind, size), 0))
         if len(rows) < ENOUGH:
-            return USUAL[kind]
-        peak = max(LEAST.get(name, 0), *own, share(peaks, 0.5 if own else 0.9))
+            peak, *rest = USUAL[kind]
+            return max(peak, least), *rest
+        peak = max(least, *own, share(peaks, 0.5 if own else 0.9))
         # Never more than half of the processors, or a kind that once had the machine for itself waits until it is empty.
         return min(peak, MOST), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
 
