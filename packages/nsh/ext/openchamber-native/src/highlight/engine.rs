@@ -19,8 +19,6 @@ use super::web::Wasm;
 pub static WASM: &[u8] = include_bytes!("../../assets/highlights.wasm");
 
 pub const PAGE: usize = 65536;
-/// Where the input starts in a highlighter's memory (`inputPtr`).
-const INPUT: usize = 81920;
 /// Output mode 3: UTF-16 line records.
 const MODE_RECORDS: u8 = 3;
 /// The type of the record that ends a line.
@@ -121,7 +119,7 @@ impl Instance {
 
     /// `#growMemoryIfNeeded`: room for `len` bytes of input.
     fn grow_for(&mut self, len: usize) -> Result<(), Error> {
-        let needed = (INPUT + len).div_ceil(PAGE);
+        let needed = (self.wasm.input() + len).div_ceil(PAGE);
         let pages = self.pages();
         if needed > pages {
             #[cfg(test)]
@@ -138,8 +136,9 @@ impl Instance {
     pub fn highlight(&mut self, lang: u8, code: &str) -> Result<Spans, Error> {
         let len = code.len();
         self.grow_for(len + 96)?;
-        self.wasm.write(INPUT, code.as_bytes());
-        self.wasm.write(INPUT + len, &[0]);
+        let input = self.wasm.input();
+        self.wasm.write(input, code.as_bytes());
+        self.wasm.write(input + len, &[0]);
         let mut header = [lang, MODE_RECORDS, 0, 0, 0, 0];
         header[2..6].copy_from_slice(&(len as u32).to_le_bytes());
         self.wasm.write(0, &header);

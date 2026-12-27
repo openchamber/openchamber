@@ -43,7 +43,8 @@ const styles = types.map((name, id) => {
   for (const scheme of ['light', 'dark'] as const) {
     if (!(token in theme[scheme]) && !token.startsWith('md-syntax-')) throw new Error(`${name}: no theme token ${token}`);
   }
-  return { name, token, bold: (style?.weight ?? 0) >= 600, italic: style?.italic === true };
+  const font = style?.fontStyle ?? 0;
+  return { name, token, bold: (font & 2) !== 0, italic: (font & 1) !== 0, strike: (font & 8) !== 0 };
 });
 
 const fileFormats = (map: ExtensionFormatMap): [string, string][] => Object.entries(map).map(([name, format]) => {
@@ -78,16 +79,17 @@ ${types.map((name) => `    ${str(name)},`).join('\n')}
 ];
 
 /// A token type's look in the chat's theme (MARKDOWN_HIGHLIGHTS_THEME as
-/// prepareTheme resolves it): the theme token of its color, bold, italic.
+/// prepareTheme resolves it): the theme token of its color, bold, italic, struck through.
 pub struct Look {
     pub color: &'static str,
     pub bold: bool,
     pub italic: bool,
+    pub strike: bool,
 }
 
 /// By token type id (dist/token-types.js).
 pub const LOOKS: &[Look] = &[
-${styles.map((s) => `    Look { color: ${str(s.token)}, bold: ${s.bold}, italic: ${s.italic} }, // ${s.name}`).join('\n')}
+${styles.map((s) => `    Look { color: ${str(s.token)}, bold: ${s.bold}, italic: ${s.italic}, strike: ${s.strike} }, // ${s.name}`).join('\n')}
 ];
 
 /// @pierre/diffs' file names and extensions (EXTENSION_TO_FILE_FORMAT), by name.

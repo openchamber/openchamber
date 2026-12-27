@@ -30,9 +30,7 @@ struct Entry {
     runs: Runs,
     code: String,
     tokens: Tokens,
-    /// Lexed on as the block grew: the live lexer reads no further than a
-    /// line, so a name at a line's end followed by `(` on the next is not
-    /// the function the whole text's lexing (React's) makes it. Handed out
+    /// Lexed on as the block grew, not whole as React lexes it. Handed out
     /// only to a block that is streaming.
     live: bool,
 }

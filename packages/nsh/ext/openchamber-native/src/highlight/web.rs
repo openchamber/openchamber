@@ -1,6 +1,6 @@
 //! `highlights.wasm` on the page's own WebAssembly, where the app runs in a
 //! browser: compiled once (`new WebAssembly.Module`, synchronous; Chromium
-//! allows it on the main thread up to 8 MB since 115, the module is 333 KB),
+//! allows it on the main thread up to 8 MB since 115, the module is 397 KB),
 //! instantiated per highlighter, through js-sys alone.
 //!
 //! The module's `env.is_id_start` / `env.is_id_continue` imports are the
@@ -9,7 +9,8 @@
 //! `/^[\u200C\u200D\p{ID_Continue}]$/u`. They are made by one `new
 //! Function`, which a page whose content security policy forbids
 //! `'unsafe-eval'` refuses: the highlighter is then unavailable there and
-//! nsh-base keeps its own highlighting.
+//! nsh-base keeps its own highlighting. The other imports lex languages a
+//! page registers itself; there are none, so they answer 0, as the glue's do.
 
 use js_sys::{
     Array, Function, Object, Reflect, Uint8Array, WebAssembly,
@@ -35,7 +36,7 @@ const test = (ptr, len, re) => {
   return re.test(String.fromCodePoint(cp)) ? 1 : 0;
 };
 return {
-  imports: { env: { is_id_start: (ptr, len) => test(ptr, len, start), is_id_continue: (ptr, len) => test(ptr, len, next) } },
+  imports: { env: { is_id_start: (ptr, len) => test(ptr, len, start), is_id_continue: (ptr, len) => test(ptr, len, next), lex_line: () => 0, fence_language: () => 0, fence_lex: () => 0 } },
   setMemory: (m) => { memory = m; bytes = null; },
 };
 "#;
@@ -77,6 +78,7 @@ fn get(target: &JsValue, key: &str) -> Result<JsValue, Error> {
 /// One instance, its memory and exports.
 pub struct Wasm {
     memory: WebAssembly::Memory,
+    input: usize,
     exports: Vec<Function>,
 }
 
@@ -115,6 +117,9 @@ impl Wasm {
                 .map_err(|_| super::engine::failed("no memory export"))?;
             let set_memory: Function = get(&made, "setMemory")?.unchecked_into();
             Reflect::apply(&set_memory, &JsValue::UNDEFINED, &Array::of1(&memory)).map_err(describe)?;
+            let input = get(&get(&exports, "inputPtr")?, "value")?
+                .as_f64()
+                .ok_or_else(|| super::engine::failed("no inputPtr export"))? as usize;
             let exports = EXPORTS
                 .iter()
                 .map(|export| {
@@ -123,12 +128,17 @@ impl Wasm {
                         .map_err(|_| super::engine::failed(format!("no export {}", export.name())))
                 })
                 .collect::<Result<_, Error>>()?;
-            Ok(Self { memory, exports })
+            Ok(Self { memory, input, exports })
         })
     }
 
     fn bytes(&self) -> Uint8Array {
         Uint8Array::new(&self.memory.buffer())
+    }
+
+    /// Where the input starts in its memory (`inputPtr`).
+    pub fn input(&self) -> usize {
+        self.input
     }
 
     /// Bytes of linear memory.

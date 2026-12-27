@@ -27,7 +27,7 @@ fn check_shape(code: &str, tokens: &[(Range<usize>, u8)]) {
 
 #[test]
 fn languages_get_reacts_tokens() {
-    // What @pierre/highlights 0.5.0's codeToTokens types these spans as.
+    // What @pierre/highlights 0.7.0's codeToTokens types these spans as.
     let ts = "export async function load(id: number): Promise<string> {\n  const s = \"héllo\"; // 注释 😀\n  return s;\n}\n";
     let found = tokens("typescript", ts);
     check_shape(ts, &found);
@@ -42,6 +42,13 @@ fn languages_get_reacts_tokens() {
     assert_eq!(kind_of(ts, &found, "return"), "keyword.control");
     assert_eq!(tokens("ts", ts), found, "an alias");
     assert_eq!(tokens("TypeScript", ts).len(), found.len(), "any case");
+
+    let calls = "request<void>(`/read`)\nload<Item[]>(\"/items\")\nplain(1)\n";
+    let found = tokens("typescript", calls);
+    for name in ["request", "load", "plain"] {
+        assert_eq!(kind_of(calls, &found, name), "function", "{name}, with type arguments or without");
+    }
+    assert_eq!(kind_of(calls, &found, "void"), "keyword");
 
     let rs = "fn main() {\n    let x: u32 = 42; // ünïcode\n}\n";
     let found = tokens("rust", rs);
@@ -86,8 +93,8 @@ fn unknown_languages_are_plain_text() {
 
 #[test]
 fn relatives_and_fences_resolve_as_the_chat_does() {
-    assert_eq!(language_id("vyper"), language_id("python"), "a relative");
-    assert_eq!(language_id("v"), language_id("go"));
+    assert_eq!(language_id("closure-templates"), language_id("html"), "a relative");
+    assert_eq!(language_id("v"), lang_id("v").expect("v"), "a lexer of its own comes before a relative");
     assert_eq!(fence_language("TS title=\"a.ts\""), "ts");
     assert_eq!(fence_language("rust,ignore"), "rust,ignore");
     assert_eq!(language_id(&fence_language("rust,ignore")), language_id("text"), "React takes the whole word");
@@ -154,27 +161,25 @@ fn stream_the_block(lang: u8) -> Tokens {
     streamed
 }
 
-/// A finished block's `foo` is the function React's whole-text lexing makes
-/// it, with the whole text's runs.
+/// A finished block has the whole text's runs, as React's chat draws it;
+/// `foo` with `(1)` on the next line is a variable there (a function up to
+/// @pierre/highlights 0.5.0).
 fn assert_whole(lang: u8, code: &str, shown: &Tokens) {
     assert_eq!(&shown[..], &whole_chat(lang, code)[..], "{code:?}");
     if code == GROWN {
-        assert_eq!(kind_of(code, shown, "foo"), "function");
+        assert_eq!(kind_of(code, shown, "foo"), "variable");
     }
 }
 
-/// The live lexer reads no further than a line: streamed as `const a =
-/// foo` and then `(1)` on the next line, `foo` stays a variable while the
-/// block streams, where React's whole-text lexing makes it a function. The
-/// same block in a view that no longer streams takes the whole text's
-/// tokens, color and bold included.
+/// A block that streamed as `const a = foo` and then `(1)` on the next line
+/// has the same tokens while it streams and, lexed whole, once its view no
+/// longer streams.
 #[test]
-fn a_finished_block_drops_what_the_live_lexer_missed() {
+fn a_finished_block_is_lexed_whole() {
     let lang = language_id("typescript");
     let streamed = stream_the_block(lang);
-    assert_eq!(kind_of(GROWN, &streamed, "foo"), "variable", "what the live lexer gives while it streams");
+    assert_whole(lang, GROWN, &streamed);
     assert_whole(lang, GROWN, &highlight(lang, GROWN, Runs::Chat).expect("native"));
-    assert!(tables::LOOKS[TOKEN_TYPES.iter().position(|t| *t == "function").expect("function")].bold);
 }
 
 /// A finished answer with two blocks, `const a = foo` and `const a =
@@ -344,6 +349,8 @@ fn every_token_type_has_a_look() {
     assert_eq!(named("keyword.control").color, "syntax-keyword-control");
     assert!(named("function").bold);
     assert!(named("emphasis").italic);
+    assert!(named("emphasis.strong.italic").bold && named("emphasis.strong.italic").italic);
+    assert!(named("markup.strikethrough").strike);
     assert_eq!(named("none").color, "syntax-foreground");
 }
 

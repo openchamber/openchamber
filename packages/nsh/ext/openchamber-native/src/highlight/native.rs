@@ -66,6 +66,7 @@ struct Exports {
 pub struct Wasm {
     store: Store<Option<Memory>>,
     memory: Memory,
+    input: usize,
     exports: Exports,
 }
 
@@ -84,9 +85,22 @@ impl Wasm {
                 id_class(&c, ptr, len, true)
             })
             .map_err(failed)?;
+        // Lexers registered beside the built-in ones; there are none, as the
+        // glue answers without `registerLanguages`.
+        linker
+            .func_wrap("env", "lex_line", |_: i32, _: i32, _: i32, _: i32, _: i32| -> i32 { 0 })
+            .map_err(failed)?;
+        linker.func_wrap("env", "fence_language", |_: i32, _: i32| -> i32 { 0 }).map_err(failed)?;
+        linker
+            .func_wrap("env", "fence_lex", |_: i32, _: i32, _: i32, _: i32, _: i32, _: i32| -> i32 { 0 })
+            .map_err(failed)?;
         let wasm = linker.instantiate_and_start(&mut store, &compiled.module).map_err(failed)?;
         let memory = wasm.get_memory(&store, "memory").ok_or_else(|| failed("no memory export"))?;
         *store.data_mut() = Some(memory);
+        let input = wasm
+            .get_global(&store, "inputPtr")
+            .and_then(|global| global.get(&store).i32())
+            .ok_or_else(|| failed("no inputPtr export"))? as u32 as usize;
         macro_rules! export {
             ($export:expr) => {
                 wasm.get_typed_func(&store, Export::name($export)).map_err(failed)?
@@ -106,7 +120,12 @@ impl Wasm {
             live_line_tok_count: export!(Export::LineTokCount),
             live_changes_ptr: export!(Export::ChangesPtr),
         };
-        Ok(Self { store, memory, exports })
+        Ok(Self { store, memory, input, exports })
+    }
+
+    /// Where the input starts in its memory (`inputPtr`).
+    pub fn input(&self) -> usize {
+        self.input
     }
 
     /// Bytes of linear memory.

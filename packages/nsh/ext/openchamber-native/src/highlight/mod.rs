@@ -111,7 +111,7 @@ pub fn named_language(name: &str) -> u8 {
 }
 
 /// A token type's look in the chat's theme (React's `TOKEN_RULES` through
-/// `prepareTheme`): the theme token of its color, bold, italic. Read in a
+/// `prepareTheme`): the theme token of its color, bold, italic, struck through. Read in a
 /// view's render, so it follows the theme.
 pub fn look(kind: u8) -> StyleRefinement {
     let look = tables::LOOKS.get(kind as usize).unwrap_or(&tables::LOOKS[0]);
@@ -126,6 +126,9 @@ pub fn look(kind: u8) -> StyleRefinement {
     }
     if look.italic {
         style = style.italic();
+    }
+    if look.strike {
+        style = style.line_through();
     }
     style
 }
@@ -155,10 +158,10 @@ fn js_blank(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
 }
 
-/// Italic 1, bold 2 (`FontStyle`), as the chat compares runs.
+/// Italic 1, bold 2, struck through 8 (`FontStyle`), as the chat compares runs.
 fn font_style(kind: u8) -> u8 {
     let look = tables::LOOKS.get(kind as usize).unwrap_or(&tables::LOOKS[0]);
-    look.italic as u8 | (look.bold as u8) << 1
+    look.italic as u8 | (look.bold as u8) << 1 | (look.strike as u8) << 3
 }
 
 impl Runs {
