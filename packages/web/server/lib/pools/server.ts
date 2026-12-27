@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { createAreaMaps } from '../area-maps/runtime.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { machineAgentPort, workflowAgentResults } from '../nodes/workflow-agents.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
@@ -22,14 +21,11 @@ export function createPoolServer(
   indexed: (sessionId: string) => Pick<IndexedSession, 'tokens' | 'cost' | 'updated'> | null | undefined = () => null,
   events?: Pick<GlobalMessageStreamHub, 'subscribeEvent'>,
   collect?: Parameters<typeof createPoolRuntime>[0]['collect'],
-  landings?: Parameters<typeof createPoolRuntime>[0]['landings'],
-  mayStart?: Parameters<typeof createPoolRuntime>[0]['mayStart'],
 ) {
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;
   const mailbox = createPoolMailbox(local.postSynthetic, enabled);
-  const areaMaps = createAreaMaps({ dataDir });
   const pools = createPoolRuntime({
-    dataDir, areaMaps, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events, collect, landings, mayStart,
+    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events, collect,
     usageOf: (id, nodeId) => {
       const entry = nodeId ? null : indexed(id);
       return entry ? { tokens: entry.tokens, cost: entry.cost, updatedAt: entry.updated } : null;
@@ -44,7 +40,7 @@ export function createPoolServer(
   const turns = workflowAgentResults(turn => turn.runId.startsWith('pool_')
     ? pools.receiveAgentTurn(turn) : workflows.receiveAgentTurn(turn));
   return {
-    ...pools, mailbox, areaMaps,
+    ...pools, mailbox,
     readCaller: (sessionID: string) => client().session.get({ sessionID }),
     async executeAction(...args: Parameters<typeof pools.executeAction>) {
       const [action, input, session] = args;

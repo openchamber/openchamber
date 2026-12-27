@@ -43,7 +43,7 @@ export const parseInput = <T>(result: z.ZodSafeParseResult<T>) => {
 };
 export type Config = z.infer<typeof config>;
 export type QuotaConfig = Extract<Config, { mode: 'quota' }>;
-export interface SquadNote { id: string; squad: string; kind: 'result' | 'stall' | 'limit' | 'landed'; text: string; quiet?: true | undefined }
+export interface SquadNote { id: string; squad: string; kind: 'result' | 'stall'; text: string }
 export type WatchReports = {
   accept: (owner: string, id: string, message: DispatchResultMessage, wake: boolean) => Promise<boolean>;
   matches: (owner: string, child: string) => boolean;
@@ -52,7 +52,7 @@ export type WatchReports = {
   flush: (owner: string, team: { everyoneStopped: boolean }) => void;
 };
 export const eventSchema = z.object({
-  id: z.string(), at: z.number(), watchId, source: z.enum(['session', 'quota', 'overview', 'squad', 'landing']),
+  id: z.string(), at: z.number(), watchId, source: z.enum(['session', 'quota', 'overview', 'squad']),
   sessionId: z.string().optional(), title: z.string().optional(), machine: z.string().optional(),
   machineId: z.string().optional(), state: z.string(), text: z.string(),
 });

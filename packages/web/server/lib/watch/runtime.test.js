@@ -230,35 +230,13 @@ describe('a lead that started no watch', () => {
     const note = { id: 'squad-note', squad: 'squad_1', kind: 'result', text: 'All 3 tasks are done' };
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
-    expect(await runtime.reports.acceptNote(owner, { id: 'limit', squad: 'ses_slow', kind: 'limit', text: 'Waits for 5 h' })).toBe(true);
     await later(2);
-    expect(sent.map(({ metadata }) => metadata.count)).toEqual([7]);
-    expect(sent[0].text).toContain('\nses_slow (overdue): Waits for 5 h');
+    expect(sent.map(({ metadata }) => metadata.count)).toEqual([6]);
     expect(sent[0].text).toContain('Squad squad_1 (done): All 3 tasks are done');
     expect(sent[0].text.match(/\(stopped without a result(: error)?\)/g)).toEqual(['(stopped without a result: error)', '(stopped without a result)', '(stopped without a result)']);
     expect(runtime.reports.pendingChildren(owner)).toEqual([]);
     await later(30);
     expect(sent).toHaveLength(1);
-  });
-
-  it('stores what landed without waking the lead, and still tells an owner that is no lead', async () => {
-    const landed = report('done', 'Landed', 'ses_lands');
-    landed.metadata.lands = true;
-    expect(await runtime.reports.accept(owner, 'landed', landed, true)).toBe(true);
-    expect(await runtime.reports.acceptNote(owner, { id: 'squad', squad: 'squad_1', kind: 'result', text: 'All landed', quiet: true })).toBe(true);
-    await later(5);
-    expect(sent).toEqual([]);
-    expect(runtime.reports.pendingChildren(owner)).toEqual([]);
-    expect(runtime.read(owner, {}).events.map(({ text }) => text)).toEqual(['Landed', 'All landed']);
-    expect(await runtime.reports.accept('ses_other', 'landed', landed, true)).toBe(false);
-    await accept('plain');
-    await later(2);
-    expect(sent.map(({ metadata }) => metadata.count)).toEqual([1]);
-    const answer = report('done', 'Yes, and landed', 'ses_asked');
-    Object.assign(answer.metadata, { lands: true, wakesLead: true });
-    await runtime.reports.accept(owner, 'answer', answer, true);
-    await later(5);
-    expect(sent).toHaveLength(2);
   });
 
   it('leaves squad notes to their own message for a session that is not a lead, or a lead that wants each result at once', async () => {

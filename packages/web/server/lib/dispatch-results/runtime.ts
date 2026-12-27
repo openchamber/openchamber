@@ -67,7 +67,7 @@ const entrySchema = z.object({
   outgoing: z.object({
     text: z.string(),
     description: z.string(),
-    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), assignment: assignmentSchema.optional(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional(), cause: z.enum(REPORT_CAUSES).optional().catch(undefined), wait: waitNoteSchema.optional(), lands: z.literal(true).optional() }),
+    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), assignment: assignmentSchema.optional(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional(), cause: z.enum(REPORT_CAUSES).optional().catch(undefined), wait: waitNoteSchema.optional() }),
   }).optional(),
   ...statusEntryFields,
 });
@@ -112,7 +112,7 @@ export interface DispatchResultsOptions extends LeadReportSources {
   buildOpenCodeUrl: (fetchPath: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   dataDir: string;
-  isSessionArchived?: (sessionId: string) => boolean | Promise<boolean>; stopNotice?: Parameters<typeof createParentDelivery>[0]['stopNotice'];
+  isSessionArchived?: (sessionId: string) => boolean | Promise<boolean>;
   fetchImpl?: typeof fetch;
   now?: () => number;
   quietMs?: number;
@@ -155,7 +155,7 @@ const retryDelay = (failures: number) => Math.min(RETRY_BASE_DELAY_MS * 2 ** Mat
 const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 export function createDispatchResultsRuntime({
-  watchReports, stopNotice,
+  watchReports,
   readRemoteTeam = async () => [],
   globalEventHub,
   buildOpenCodeUrl,
@@ -283,7 +283,7 @@ export function createDispatchResultsRuntime({
 
   const isCurrent = (entry: DispatchEntry) => !stopped && entries.get(entry.id) === entry;
   const { deliver, isRefused, hasRefused, forgetRefused } = createParentDelivery({
-    watchReports, outbox, now, isSessionArchived, isCurrent, persist, stopNotice,
+    watchReports, outbox, now, isSessionArchived, isCurrent, persist,
     postToParent: async (sessionId, body) => { await openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/synthetic`, z.unknown(), { method: 'POST', body }); },
   });
   const sendable = (sessionId: string) => pendingFor(sessionId).filter((entry) => !isRefused(entry));

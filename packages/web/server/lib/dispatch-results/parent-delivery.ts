@@ -9,23 +9,16 @@ interface ParentDeliveryOptions {
   watchReports?: WatchReports | undefined;
   outbox: () => DispatchOutbox | null;
   now: () => number;
-  stopNotice?: ((sessionId: string) => { text: string; sent: () => void } | null) | undefined;
   isSessionArchived: (sessionId: string) => boolean | Promise<boolean>;
   isCurrent: (entry: DispatchEntry) => boolean;
   persist: (ids: string[]) => Promise<void>;
   postToParent: (sessionId: string, message: DispatchResultMessage & { id: string; delivery: 'steer'; resume: boolean }) => Promise<void>;
 }
 
-const withNotice = (message: DispatchResultMessage, notice: string): DispatchResultMessage => ({
-  ...message,
-  text: message.text.replace(/\n<\/openchamber-session>$/, () => `\n\n${notice}\n</openchamber-session>`),
-  metadata: { ...message.metadata, status: 'needs-decision', wakesLead: true },
-});
-
-export const createParentDelivery = ({ watchReports, outbox, now, stopNotice, isSessionArchived, isCurrent, persist, postToParent }: ParentDeliveryOptions) => {
+export const createParentDelivery = ({ watchReports, outbox, now, isSessionArchived, isCurrent, persist, postToParent }: ParentDeliveryOptions) => {
   const refusedBySession = new Map<string, Set<string>>();
 
-  const send = async (entry: DispatchEntry, message: DispatchResultMessage, group: DispatchEntry[] = [entry]): Promise<'delivered' | 'parent-gone' | 'aborted'> => {
+  const deliver = async (entry: DispatchEntry, message: DispatchResultMessage, group: DispatchEntry[] = [entry]): Promise<'delivered' | 'parent-gone' | 'aborted'> => {
     if (entry.chosenByAuto) message = { ...message, metadata: { ...message.metadata, chosenByAuto: true } };
     if (entry.remoteOwner) return writeToOutbox(outbox(), entry, message, now()).then(() => 'delivered' as const);
     const { messageId } = entry;
@@ -67,13 +60,6 @@ export const createParentDelivery = ({ watchReports, outbox, now, stopNotice, is
       console.log(`[dispatch-results] dropping the result of ${entry.sessionId}: session ${entry.parentSessionId} no longer exists`);
       return 'parent-gone';
     }
-  };
-
-  const deliver = async (entry: DispatchEntry, message: DispatchResultMessage, group?: DispatchEntry[]) => {
-    const notice = message.metadata.state === 'cancelled' && !entry.remoteOwner ? stopNotice?.(entry.sessionId) : null;
-    const outcome = await send(entry, notice ? withNotice(message, notice.text) : message, group);
-    if (outcome === 'delivered') notice?.sent();
-    return outcome;
   };
 
   return {

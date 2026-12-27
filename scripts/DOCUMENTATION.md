@@ -108,7 +108,3 @@ The entrypoint maps the legacy `UI_PASSWORD` environment variable to
 passes no password argument. For `OPENCHAMBER_UI_PASSWORD_FILE`, only the
 server opens the mounted file, so its contents never become an environment
 variable.
-
-## Landing report
-
-`landing-report.mjs` measures how finished work of agents reaches its branch (`packages/web/server/lib/landing/DOCUMENTATION.md`, *Measuring*). It writes Git objects and a copied index only into a temporary folder.

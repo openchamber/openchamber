@@ -23,8 +23,6 @@ import { createStrategy } from './strategy.js';
 import { DEFAULT_LANGUAGE, resolveLanguage, type Language } from '../walkthrough/languages.js';
 import { createLeadTeam, type TeamSources } from './team.js';
 import { createTeamStatus, type TeamStatusSources } from './team-status.js';
-import type { BudgetRuntime } from '../budgets/runtime.js';
-import type { LandingRuntime } from '../landing/runtime.js';
 import { createWorkBoard, type BoardSources } from '../work-board/board.js';
 import { createUserBoard } from '../work-board/user-board.js';
 import { observedTeam, ownSessionsSchema } from '../work-board/observe.js';
@@ -48,8 +46,6 @@ interface WorkflowApprovalSettings {
 }
 
 interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamStatusSources, Partial<Pick<BoardSources, 'readSquads' | 'readRuns'>>, Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads' | 'readArchiveOverlay' | 'runInArchiveQueue'> {
-  landing?: () => Pick<LandingRuntime, 'view' | 'judged' | 'execute' | 'turnEnded'>;
-  budgets?: () => Pick<BudgetRuntime, 'view' | 'execute' | 'dispatch' | 'setCap'>;
   entries: (owner: string) => Iterable<IndexedSession>;
   hide: (id: string) => void;
   complete: () => boolean;
@@ -71,9 +67,9 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamSta
 }
 
 export const createSessionLeadServer = ({
-  hide, readPool, readWaits, readPoolStatus, readSquads = () => ({ squads: [], closedTasks: 0, closed: [], followUps: new Set() }), readRuns = async () => [], hasLeads = () => true,
+  hide, readPool, readWaits, readPoolStatus, readSquads = () => ({ squads: [], closedTasks: 0, followUps: new Set() }), readRuns = async () => [], hasLeads = () => true,
   indexed, ready, isQuiet, listPools, readWatch, pendingRequests, broadcast, entries, complete, executing,
-  dataDir, landing, budgets,
+  dataDir,
   readSessionMetadata,
   updateMetadata,
   hasAvailableIcon,
@@ -132,7 +128,7 @@ export const createSessionLeadServer = ({
     return resolved.language;
   };
   const overviewOptions: Parameters<typeof createLeadOverview>[0] = {
-    journal, listPools, readWatch, eligible, readDirections: directions.read,
+    journal, listPools, readWatch, eligible,
     identity: (id) => {
       const entry = indexed(id);
       return entry ? JSON.stringify([entry.created, entry.leadDirectory]) : undefined;
@@ -306,11 +302,7 @@ export const createSessionLeadServer = ({
   const readTeam = createTeamStatus({ journal, directions, roster, steps, isHeld: team.isHeld, complete, readWaits, readPoolStatus });
   const board = createWorkBoard({
     readSquads, readRuns, createError, database: journal.database,
-    readBudgets: budgets && ((owner) => budgets().view(owner)),
-    readLandings: landing && ((owner) => landing().view(owner)), judged: (owner, items) => {
-      landing?.().judged(owner, items);
-      overviewChanged(owner);
-    },
+    judged: overviewChanged,
     readTeam: async (owner) => {
       if (await isLead(owner)) return readTeam(owner, readLead(await readSessionMetadata(owner, { directory: '' }))?.digest);
       const own = ownSessionsSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: owner }));
@@ -323,18 +315,6 @@ export const createSessionLeadServer = ({
   });
   const actions = createLeadActions({
     board, userBoard,
-    setCap: async (owner, cap) => {
-      if (!budgets) throw createError('Budgets are not available on this server', 503);
-      return budgets().setCap(owner, cap);
-    },
-    landing: async (owner, input) => {
-      if (!landing) throw createError('Landing is not available on this server', 503);
-      return landing().execute(owner, input);
-    },
-    budget: async (session, input) => {
-      if (!budgets) throw createError('Budgets are not available on this server', 503);
-      return budgets().execute(session, input);
-    },
     directions, changedOverview: overviewChanged,
     changedBrief: sessionId => broadcast?.({ type: 'openchamber:lead-brief-changed', properties: { sessionId } }),
     answerAdmitted,
@@ -400,7 +380,7 @@ export const createSessionLeadServer = ({
     observeReview: reviews.observe,
     observeDelegations: directions.observeDelegations,
     isLead,
-    boardSummary: board.summary, boardItems: board.items, overviewChanged,
+    boardSummary: board.summary, overviewChanged,
     readRemoteTeam: (owner: string) => directions.remoteTeam(owner, team.isBusy),
     inventoryChanged: (change?: SessionIndexChange) => {
       if (change?.before && !change.after) steps.delete(change.before.id);
@@ -467,14 +447,12 @@ export const createSessionLeadServer = ({
     remotePending: (id: string) => safely(() => team.remotePending(id)),
     needsRemoteStatus: (node: string, id: string) => !roster.known(`${node}:${id}`) && Boolean(roster.parent(`${node}:${id}`)),
     stop: () => { recovery?.abort(); clearTimeout(activityRetry); publications.stop(); runtime.stop(); safely(team.disconnect); journal.close(); },
-    actions: { ...actions, eligible, budgets },
+    actions: { ...actions, eligible },
     processPayload: (event: TranslatedEvent, directory: string) => {
       runtime.processPayload(event, directory);
       if (event.type === 'session.idle' || event.type === 'session.error') {
         const owner = 'sessionID' in event.properties && asNonEmptyString(event.properties.sessionID);
         if (owner) publications.idle(owner);
-        const stopped = 'aborted' in event.properties && event.properties.aborted === true;
-        if (owner && event.type === 'session.idle' && !stopped) safely(() => landing?.().turnEnded(owner));
       }
       if (hasLeads() || event.type === 'session.deleted') safely(() => team.observe(event));
     },

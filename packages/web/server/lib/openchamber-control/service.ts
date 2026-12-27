@@ -21,7 +21,6 @@ import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOp
 import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS } from '../nodes/agent-actions.js';
 import { createAgentToolGate } from './agent-tool-gate.js';
 import { createWaitingOn } from './waiting-on.js';
-import { withAreaMaps } from '../area-maps/control.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
 import { readWorkSettings } from '../session-work/settings.js';
@@ -111,7 +110,7 @@ export interface ControlDependencies {
   onPageWaitChange?: NonNullable<Parameters<typeof createPageAnswers>[0]>['onWaitChange'];
   readPendingRequests?: () => { [sessionID: string]: PendingRequests };
   showPlan?: KnowledgeDependencies['showPlan'];
-  dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null; landings?: Parameters<typeof createSessionListing>[0]['landings'];
+  dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
   watchRuntime?: Pick<ReturnType<typeof createWatchRuntime>, 'execute'>;
   prWatch?: WaitActionRequest['prWatch'];
   extensionWaits?: WaitActionRequest['extensionWaits'] | null;
@@ -172,6 +171,7 @@ const SCHEDULE_TASK_ID_ACTIONS = new Set([
   'schedule.toggle',
 ]);
 
+
 const normalizeWaitTimeoutMs = (value: ControlInput['timeout']) => {
   const seconds = value === undefined || value === null ? DEFAULT_WAIT_TIMEOUT_SECONDS : Number(value);
   if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > MAX_WAIT_TIMEOUT_SECONDS) {
@@ -229,7 +229,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     now = Date.now,
     isHiddenSession = () => false,
     sessionFoldersStore = null,
-    resolveWorktreeRoot, machineWork = null, landings,
+    resolveWorktreeRoot, machineWork = null,
   } = dependencies;
 
   const wait = (duration: number, signal?: AbortSignal) => {
@@ -397,7 +397,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     isHiddenSession,
     workMembership,
     assertSessionExists,
-    sessionService, updateSessionMetadata, boundWaits: dispatchResults, landings,
+    sessionService, updateSessionMetadata, boundWaits: dispatchResults,
   });
 
   const setWorkState = async (input: ControlInput, contextSessionId: string | undefined, state: 'open' | 'done') => {
@@ -895,9 +895,9 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const worker = createWorkerGate(poolRuntime);
   const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => {
     await worker.assertAllowed(action, options);
-    return withAreaMaps(action, input, contextDirectory, options, { squads: poolRuntime, projectPath: async (id) => (await projects()).find((project) => project.id === id)?.path }, (given) => withAssignment(action, given, options, leadActions, now, (projectId) => sessionService.resolveDirectory({ projectId }), async () => machineWork && !options.hubCaller
-      ? machineWork.route(action, given, contextDirectory, options, (next = given, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
-      : executeHere(action, given, contextDirectory, options)));
+    return withAssignment(action, options, leadActions, now, async () => machineWork && !options.hubCaller
+      ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
+      : executeHere(action, input, contextDirectory, options));
   };
 
   const agentTools = createAgentToolGate(dependencies);

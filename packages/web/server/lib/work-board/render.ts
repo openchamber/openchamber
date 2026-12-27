@@ -1,4 +1,3 @@
-import { million } from '../budgets/contracts.js';
 import { minutesBetween, oneLine, type Board, type BoardItem, type ItemState, type List } from './contracts.js';
 
 export const BOARD_LIMIT = 6000;
@@ -25,19 +24,22 @@ const groups = (board: Board) => ({
   decisions: oldestFirst(inState(board, 'needs decision')),
   judge: listOf(board.items, 'unfinished'),
   finished: listOf(board.items, 'finished'),
-  stopped: oldestFirst([...inState(board, 'stopped'), ...['working', 'returned'].flatMap((state) => board.items.filter((item) => item.state === state && item.stuck))]),
-  unsubmitted: oldestFirst(inState(board, 'unsubmitted')),
-  moving: oldestFirst([...inState(board, 'proving'), ...inState(board, 'landing'), ...inState(board, 'returned').filter(({ stuck }) => !stuck)]),
+  stopped: oldestFirst([...inState(board, 'stopped'), ...inState(board, 'working').filter(({ stuck }) => stuck)]),
   working: oldestFirst(inState(board, 'working').filter(({ stuck }) => !stuck)),
 });
 
+const number = (value: number) => {
+  if (value >= 1e9) return `${(value / 1e9).toFixed(1)}B`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
+  return value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(value);
+};
 export const age = (from: number, to: number) => {
   const minutes = minutesBetween(from, to);
   if (minutes < 120) return `${minutes} min`;
   return minutes < 48 * 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} days`;
 };
-const spent = ({ tokens, cost, limit }: Pick<BoardItem, 'tokens' | 'cost' | 'limit'>) => [
-  ...(tokens ? [`${million(tokens)}${limit ? ` of ${million(limit)}` : ''} tokens`] : limit ? [`may take ${million(limit)} tokens`] : []), ...(cost ? [`$${cost.toFixed(2)}`] : []),
+const spent = ({ tokens, cost }: Pick<BoardItem, 'tokens' | 'cost'>) => [
+  ...(tokens ? [`${number(tokens)} tokens`] : []), ...(cost ? [`$${cost.toFixed(2)}`] : []),
 ];
 
 const facts = (item: BoardItem, now: number) => [
@@ -70,9 +72,8 @@ const section = (title: string, items: BoardItem[], now: number, room: number, {
 };
 
 const counted = (board: Board) => {
-  const { decisions, judge, finished, stopped, working, moving, unsubmitted } = groups(board);
-  const landing = [...(moving.length ? [`${moving.length} on the way to the branch`] : []), ...(unsubmitted.length ? [`${unsubmitted.length} not submitted`] : [])];
-  return `${[`${judge.length} to judge`, ...(finished.length ? [`${finished.length} finished`] : []), `${stopped.length} stopped or stuck`, `${decisions.length} need a decision`, `${working.length} working`, ...landing].join(', ')}.`;
+  const { decisions, judge, finished, stopped, working } = groups(board);
+  return `${[`${judge.length} to judge`, ...(finished.length ? [`${finished.length} finished`] : []), `${stopped.length} stopped or stuck`, `${decisions.length} need a decision`, `${working.length} working`].join(', ')}.`;
 };
 
 const gaps = ({ complete, unread }: Board) => [
@@ -83,23 +84,23 @@ const gaps = ({ complete, unread }: Board) => [
 const closing = (board: Board) => {
   const { tokens, cost, missing, own } = board.spend;
   const count = (state: ItemState) => inState(board, state).length;
-  const total = [...(tokens === null ? [] : [`${million(tokens)} tokens`]), ...(cost === null ? [] : [`$${cost.toFixed(2)}`])];
+  const total = [...(tokens === null ? [] : [`${number(tokens)} tokens`]), ...(cost === null ? [] : [`$${cost.toFixed(2)}`])];
   const waiting = oldestFirst(inState(board, 'ready'));
   const first = waiting[0];
   return [
     `Counts: ${count('planned')} planned, ${count('ready')} ready, ${count('landed') + board.closedTasks} landed, ${count('dropped')} dropped.`,
     ...(first?.since ? [`Ready the longest: ${first.id}, ${age(first.since, board.at)}: ${oneLine(first.why ?? '', 160)}.`] : []),
-    `Spent: ${total.length ? total.join(', ') : 'unknown'}${missing ? ` (${missing} sessions report no usage)` : ''}${own === null ? '' : `, and ${million(own)} tokens by you`}.`,
-    ...board.cap, ...board.costs, ...board.copies, ...gaps(board),
+    `Spent: ${total.length ? total.join(', ') : 'unknown'}${missing ? ` (${missing} sessions report no usage)` : ''}${own === null ? '' : `, and ${number(own)} tokens by you`}.`,
+    ...gaps(board),
   ].join('\n');
 };
 
 export const boardText = (board: Board, notes: readonly string[] = []) => {
-  const { decisions, judge, finished, stopped, working, moving, unsubmitted } = groups(board);
+  const { decisions, judge, finished, stopped, working } = groups(board);
   const sections: [string, BoardItem[], { most?: number; rest?: string }?][] = [
     ['Need a decision', decisions],
     ['To judge, something is still open (mark what you judged with judged:["id"]; a squad id marks its tasks that need no other call)', judge, { rest: ', all of them: item:"unfinished"' }],
-    ['Stopped or stuck', stopped], ['Ended with changes nobody submitted', unsubmitted], ['On the way to the branch, nothing to do', moving], ['Working', working],
+    ['Stopped or stuck', stopped], ['Working', working],
     ['Finished, nothing reported open (mark them all with judged:["finished"])', finished, { most: FINISHED_SHOWN, rest: ', all of them: item:"finished"' }],
   ];
   const filled = sections.filter(([, items]) => items.length > 0);
@@ -126,7 +127,7 @@ export const listText = (board: Board, list: List) => {
 };
 
 export const summaryText = (board: Board) => {
-  const { decisions, stopped, judge, finished, unsubmitted } = groups(board);
+  const { decisions, stopped, judge, finished } = groups(board);
   const named = (label: string, items: BoardItem[]) => {
     if (!items.length) return [];
     const texts = items.slice(0, NAMED).map(({ id, why }) => `${id}${why ? ` (${oneLine(why, 80)})` : ''}`);
@@ -137,8 +138,7 @@ export const summaryText = (board: Board) => {
   return [
     counted(board), ...gaps(board), ...named('Need a decision', decisions), ...named('Stopped or stuck', stopped),
     ...named('Ended unfinished', judge.filter(({ owed }) => owed === 'work')),
-    ...named('Ended with changes nobody submitted', unsubmitted), ...board.cap, ...board.copies,
-    ...(judge.length || finished.length || decisions.length || stopped.length || unsubmitted.length ? ['Details: lead.board.'] : []),
+    ...(judge.length || finished.length || decisions.length || stopped.length ? ['Details: lead.board.'] : []),
   ].join('\n').slice(0, SUMMARY_LIMIT);
 };
 

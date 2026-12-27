@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { shownId, storedId } from '../pools/names.js';
+import { storedId } from '../pools/names.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata as KnowledgeSessionMetadata } from '../session-knowledge/contracts.js';
 
@@ -390,10 +390,7 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
   };
 };
 
-export const digestForLead = (digest: LeadDigest) => ({
-  ...digest,
-  tracks: digest.tracks.map(({ poolIds, ...track }) => (poolIds ? { ...track, squadIds: poolIds.map(shownId) } : track)),
-});
+export const digestForLead = ({ questions, news, suggestions, updatedAt }: LeadDigest) => ({ questions, news, suggestions, updatedAt });
 
 type LeadDigestPatch = { digest: LeadDigest & { needsYou: null; now: null }; answered?: string[] };
 

@@ -21,10 +21,11 @@ interface AgentCompactionOptions {
   events: Pick<GlobalMessageStreamHub, 'subscribeEvent'>;
   indexed: (sessionId: string) => Pick<IndexedSession, 'kind' | 'poolId' | 'leadDirectory' | 'archived'> | null | undefined;
   compact: (sessionId: string) => Promise<void>;
+  readSettings: () => Promise<{ leadsAutoCompact?: unknown }>;
   now?: () => number;
 }
 
-export const createAgentCompaction = ({ events, indexed, compact, now = Date.now }: AgentCompactionOptions) => {
+export const createAgentCompaction = ({ events, indexed, compact, readSettings, now = Date.now }: AgentCompactionOptions) => {
   const asked = new Map<string, number>();
   const endedLarge = new Set<string>();
 
@@ -37,6 +38,7 @@ export const createAgentCompaction = ({ events, indexed, compact, now = Date.now
   const ask = async (sessionId: string) => {
     asked.set(sessionId, now());
     try {
+      if (indexed(sessionId)?.leadDirectory != null && (await readSettings()).leadsAutoCompact === false) return;
       await compact(sessionId);
     } catch (error) {
       console.warn(`[agent-context] could not compact ${sessionId}:`, error instanceof Error ? error.message : String(error));
@@ -66,15 +68,16 @@ export const createAgentCompaction = ({ events, indexed, compact, now = Date.now
   return { stop: unsubscribe };
 };
 
-interface AgentCompactionServerOptions extends Pick<AgentCompactionOptions, 'events'> {
+interface AgentCompactionServerOptions extends Pick<AgentCompactionOptions, 'events' | 'readSettings'> {
   indexed: (sessionId: string) => IndexedSession | null | undefined;
   quiet: Pick<QuietCompaction, 'mark' | 'unmark'>;
   client: (directory: string) => SessionClient;
 }
 
-export const startAgentCompaction = ({ events, indexed, quiet, client }: AgentCompactionServerOptions) => createAgentCompaction({
+export const startAgentCompaction = ({ events, indexed, quiet, client, readSettings }: AgentCompactionServerOptions) => createAgentCompaction({
   events,
   indexed,
+  readSettings,
   compact: async (sessionID) => {
     await quiet.mark(sessionID);
     try {

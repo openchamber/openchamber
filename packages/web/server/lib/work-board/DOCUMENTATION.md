@@ -8,16 +8,12 @@ projection over what other modules store. The only thing it owns is the
 ## Invariants
 
 - An item is a squad task (`<squadId>/<key>`), an `ownWork` session (its
-  session ID) or a workflow run (its run ID; the
-  `turn-on-landing` and `set-daily-cap` cards only while the user has not
-  answered them). IDs are stable, agents keep them
+  session ID) or a workflow run (its run ID). IDs are stable, agents keep them
   between calls.
 - States: `planned` (a dependency is unmet), `ready` (waits only for a slot, a
   lock or a pause), `working` (also while it waits on its own build or timer),
   `submitted`, `needs decision`, `stopped` (ended without a result or failed),
-  `landed`, `dropped`. Work handed over with `land` (`../landing/`) adds
-  `proving` (also while it waits in the queue), `landing`, `returned` (its author
-  has it back) and `unsubmitted` (it ended with changes nobody submitted). A stuck item is `working` with `stuck: true`, listed
+  `landed`, `dropped`. A stuck item is `working` with `stuck: true`, listed
   with the stopped ones. A session is stuck by the rule that wakes its lead
   (`isHung`): it waits, and for at least 2 hours and 4 times its first estimate.
   A session in a turn is never stuck by the age of its wait.
@@ -33,23 +29,13 @@ projection over what other modules store. The only thing it owns is the
   a mark. `judged` marks the rest. A blocked task and a pass that waits for
   acceptance cannot be marked (`settledBy`): only the squad call releases the
   work behind them.
-- `submitted` splits by `owed`. Work that is not finished (`partial`, a pass or
-  a landing that waits for acceptance) and then negative verdicts are listed
+- `submitted` splits by `owed`. Work that is not finished (`partial`, a pass that
+  waits for acceptance) and then negative verdicts are listed
   first. The rest is finished: a few rows and a count. `item: "unfinished"` and
   `item: "finished"` give a whole list, up to 24,000 characters. `judged:
   ["finished"]` marks that list except results of the last 5 minutes, which the
   owner may not have received yet. It is refused while a source cannot be read:
-  without the landings, work that lands after acceptance would look finished and
-  the mark would start its landing.
-- An item stopped at its budget is `needs decision` until its owner sends it on
-  with a higher `budget` or, for a session, marks it judged, which drops it
-  (`../budgets/`). Tokens of a session count from its latest assignment.
-- The landing record decides over the source of an item, except where the
-  source needs the owner: a question stays a question. Judging an item that lands
-  only after acceptance starts its landing. Landing can end before the turn that
-  submitted it does, so a last report with `lands` is settled by the record
-  whichever came first; any other result counts by time.
-- Copies with changes that no agent claims are one line per project.
+  the list would miss what is still open.
 - A mark holds through the time of the result it saw (`through`). A newer
   result puts the item back.
 - A follow-up task takes over only the attempt it names, also from a closed
@@ -59,13 +45,16 @@ projection over what other modules store. The only thing it owns is the
   the ones after it and ends with how many it left out. The summary that opens
   a wake message (`../watch/`) stays within 1,500.
 - `lead.boardView` (`user-board.ts`) is a user action: refused for an agent and
-  absent from its tool. It returns counts for every list and a bounded number of
-  rows, more through `lists`. A waiting run with a decision is left out of the
-  rows because the panel shows its card. A session that waits for a permission
-  or an answer to its own form, a squad worker included, is left out too and
-  named in `asks`: only the user can answer it. The lead's text still lists it.
-  Causes are codes with their data; the
-  UI words them.
+  absent from its tool. It has three lists: `stuck` (work of any kind that
+  stopped, went silent or waits for the lead), `agents` (sessions and runs at
+  work or planned) and `finished` (sessions and runs that ended). A squad task
+  appears only when stuck, and `stuckTasks` counts those per squad; the panel
+  shows squads themselves from `lead.overview`. Each list is bounded, more
+  through `lists`. A waiting run with a decision is left out because the panel
+  shows its card. A session that waits for a permission or an answer to its own
+  form, a squad worker included, is left out too and named in `asks`: only the
+  user can answer it. The lead's text still lists it. Causes are codes with
+  their data; the UI words them.
 - A source that cannot be read is named in the answer. The other sources still
   show. `complete: false` from the team is said too.
 

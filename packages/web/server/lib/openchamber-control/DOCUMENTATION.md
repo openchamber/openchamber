@@ -122,15 +122,12 @@ constructor retains its existing `Object.assign` behavior.
   absent when the records could not be read), which ties the report to the
   turn it was made in. The metadata broadcast takes it to every client. Dispatch
   results deliver by it (`../dispatch-results/DOCUMENTATION.md`, *Delivery by
-  status*); the calling session comes from OpenCode, never from the payload. `land` hands
-  the session's copy to `../landing/`: it is checked before the report is stored
-  and joins the queue after, so a refusal leaves neither. `session.archive` archives only
+  status*); the calling session comes from OpenCode, never from the payload. `session.archive` archives only
   such a session of the caller (`403` for any other), so an agent never
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
   (`../session-lead/guidance.ts`). `lead.brief` and
-  `lead.digest`, `lead.decisions`, `lead.team`, `lead.board`,
-  `lead.landing` (`../landing/actions.ts`) and `lead.budget` (`../budgets/actions.ts`) go through `../session-lead/` (`leadActions`).
+  `lead.digest`, `lead.decisions`, `lead.team` and `lead.board` go to `../session-lead/` (`leadActions`).
   The user reads `lead.overview` and `lead.readBrief`, requests `lead.refreshOverview` while viewing
   it and opts into independent review through `lead.strategy`.
 - `session-folders.ts` runs `folder.list`, `folder.create` and `folder.move`
@@ -461,11 +458,9 @@ constructor retains its existing `Object.assign` behavior.
   and current fence. Control takes the squad id from that link and passes the
   message and call ids as one retry key. The queue checks the active claim
   again when writing. Ordinary `report.send` stays with `session-report.ts`.
-- `map.*`, `area` on `session.create` and `map` in an ordinary report are handled
-  before routing by `../area-maps/control.ts`, so maps stay on the calling machine.
 - Before routing a tool call to another machine or starting an assignment,
-  check the calling session. Squad workers have five Squad actions, the
-  three `map.*` actions and the report tool. Their other work tools follow session permissions. Project
+  check the calling session. Squad workers have five Squad actions and the
+  report tool. Their other work tools follow session permissions. Project
   actions run outside control and use the same check before dispatch.
 
 - A directory whose OpenCode configuration runs untrusted code requires the
@@ -575,10 +570,6 @@ constructor retains its existing `Object.assign` behavior.
   `result-returns.ts` holds this registration. A later `session.send` from the
   parent without `returnResult` is only noted there, so the child's next answer
   still reaches the parent at once.
-- `budget` in tokens limits a session the caller started with `ownWork: true` on
-  this machine. Forks, chats of the user and sessions on other machines get a
-  400, and so does a slash command sent to work with a budget. `assignment.ts` passes every call whose result comes back to the caller
-  through `../budgets/`, which refuses new work at the daily cap with a 429.
 - `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.

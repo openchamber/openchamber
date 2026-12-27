@@ -13,8 +13,6 @@ import { cardAnchor } from './publication.js';
 import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
 import type { createTeamStatus } from './team-status.js';
-import type { BudgetRuntime } from '../budgets/runtime.js';
-import type { LandingRuntime } from '../landing/runtime.js';
 import type { UserBoard } from '../work-board/user-board.js';
 import type { WorkBoard } from '../work-board/board.js';
 import type { createPoolStore } from '../pools/store.js';
@@ -32,10 +30,7 @@ interface LeadSession {
 
 export interface LeadActionDependencies {
   board: WorkBoard;
-  landing: LandingRuntime['execute'];
-  budget: BudgetRuntime['execute'];
   userBoard: UserBoard;
-  setCap: BudgetRuntime['setCap'];
   readPool: ReturnType<typeof createPoolStore>['details'];
   readTeam: ReturnType<typeof createTeamStatus>;
   journal: LeadJournal;
@@ -55,7 +50,7 @@ export interface LeadActionDependencies {
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'landing' | 'cap' | 'lists' | 'budget' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
+type LeadActionInput = Pick<ControlInput, 'lists' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -64,7 +59,6 @@ type SavedDigest = {
   sessionId: string;
   saved: true;
   questions: string[];
-  tracks: string[];
   news: number;
   answeredRemoved?: string[];
   droppedFromSuggestions?: string[];
@@ -102,8 +96,8 @@ const overviewLocaleSchema = z.string().max(64).optional();
 const BRIEF_FIELDS = briefInputSchema.keyof().options;
 const DIGEST_FIELD_HINTS = new Map(Object.entries({
   needsYou: 'What needs the user goes in questions, a card each: { id, title, about, question, options, recommended }.',
-  now: 'A line per piece of work goes in tracks: { id, title, line, sessionId }.',
-  strands: 'Digest rows go in tracks. strands belongs to lead.brief.',
+  now: 'What changed for the user goes in news. The panel lists running work by itself.',
+  strands: 'strands belongs to lead.brief.',
 }));
 const CALL_FIELDS = ['action', 'sessionId', 'directory', 'projectId'];
 const placeholderSchema = z.union([z.undefined(), z.null(), z.literal(false), z.literal(''), z.array(z.unknown()).length(0), z.strictObject({})]);
@@ -121,7 +115,7 @@ export const leadFieldError = (action: string, input: LeadActionInput) => {
   const moved = action === 'lead.digest' && unknown.some((name) => DIGEST_FIELD_HINTS.has(name))
     ? ` ${unknown.flatMap((name) => DIGEST_FIELD_HINTS.get(name) ?? []).join(' ')}`
     : '';
-  return `${action} has no ${unknown.join(', ')}; it takes ${fields.join(', ')}.${moved} Nothing was saved.`;
+  return `${action} has no ${unknown.join(', ')}; it takes ${fields.filter((name) => name !== 'tracks').join(', ')}.${moved} Nothing was saved.`;
 };
 
 const READ_FIRST = 'Read the brief with lead.brief and no arguments, then edit what it says now. Nothing was saved.';
@@ -137,7 +131,7 @@ const applyEdits = (body: string, edits: readonly z.infer<typeof editSchema>[]):
   return { body: result };
 };
 
-export const createLeadActions = ({ board, userBoard, setCap, landing, budget, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
+export const createLeadActions = ({ board, userBoard, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
   const oneBriefWriteAtATime = createKeyedSerializer();
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
@@ -238,7 +232,6 @@ export const createLeadActions = ({ board, userBoard, setCap, landing, budget, g
       sessionId: session.id,
       saved: true,
       questions: written.digest.questions.map(({ id }) => id),
-      tracks: written.digest.tracks.map(({ id }) => id),
       news: written.digest.news.length,
     };
     if (written.answeredRemoved.length > 0) saved.answeredRemoved = written.answeredRemoved;
@@ -333,18 +326,10 @@ export const createLeadActions = ({ board, userBoard, setCap, landing, budget, g
       if (!contextSessionId) throw createError('lead.board shows the work of the session that calls it, so it needs a calling session', 400);
       return board.execute(contextSessionId, input);
     }
-    if (action === 'lead.boardView' || action === 'lead.setCap') {
-      if (contextSessionId) throw createError('Only the user reads this board and sets the daily cap', 403);
+    if (action === 'lead.boardView') {
+      if (contextSessionId) throw createError('Only the user reads this board', 403);
       const session = await requireLead(z.string().safeParse(input.sessionId).data ?? null);
-      return action === 'lead.setCap' ? setCap(session.id, input.cap) : userBoard(session.id, { sessionId: session.id, lists: input.lists });
-    }
-    if (action === 'lead.landing') {
-      if (!contextSessionId) throw createError('lead.landing needs a calling session', 400);
-      return landing(contextSessionId, input);
-    }
-    if (action === 'lead.budget') {
-      if (!contextSessionId) throw createError('lead.budget needs a calling session', 400);
-      return budget(contextSessionId, input);
+      return userBoard(session.id, { sessionId: session.id, lists: input.lists });
     }
     if (action === 'lead.team') {
       const session = await requireLead(contextSessionId);
@@ -417,18 +402,11 @@ export const createLeadActions = ({ board, userBoard, setCap, landing, budget, g
     throw createError(`Unsupported lead action: ${action}`, 400);
   };
 
-  const checkDirection = async (owner: string, id: string) => {
-    const session = await requireLead(owner);
-    if (directions.read(owner, readLead(session.metadata)?.digest).get(id)?.closedAt !== null) {
-      const open = readLead(session.metadata)?.digest?.tracks.map((track) => track.id).join(', ') || 'none';
-      throw createError(`directionId "${id}" is not an open track. Open tracks: ${open}. Use one of them, leave directionId out, or open it first with lead.digest tracks:[{id:"${id}",title:"...",line:"..."}].`, 409);
-    }
-  };
   const assign = (owner: string, id: string, member: string, direction: string | null, sent: number) => {
     journal.database().run('INSERT OR IGNORE INTO lead_assignments(owner,id,member,direction,sent) VALUES(?,?,?,?,?)',
       [owner, id, member, direction, sent]);
     directions?.assigned(owner, member, id);
     changedOverview(owner);
   };
-  return { execute, checkDirection, assign };
+  return { execute, assign };
 };

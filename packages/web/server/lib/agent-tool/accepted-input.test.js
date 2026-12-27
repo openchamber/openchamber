@@ -15,12 +15,6 @@ describe('forms agents send for the same call', () => {
     ['lead.board', { sessionId: 'ses_a' }, { item: 'ses_a' }],
     ['lead.board', { judged: 'ses_a, squad_b/c' }, { judged: ['ses_a', 'squad_b/c'] }],
     ['lead.board', { ids: ['ses_a'] }, { judged: ['ses_a'] }],
-    ['report.send', { state: 'done', land: '{"path":"/copy","commit":"fix: a","args":"[\\"--pair\\",\\"x\\"]"}' }, { state: 'done', land: { directory: '/copy', message: 'fix: a', args: ['--pair', 'x'] } }],
-    ['lead.landing', { branch: 'main', proof: 'bun run check' }, { landing: { branch: 'main', proof: 'bun run check' } }],
-    ['lead.landing', { landing: { proof: 'x' }, branch: 'main' }, { landing: { branch: 'main', proof: 'x' } }],
-    ['lead.landing', { off: true }, { landing: { off: true } }],
-    ['lead.landing', { sessionId: 'ses_a', decision: 'drop', reason: 'r' }, { item: 'ses_a', decision: 'drop', reason: 'r' }],
-    ['lead.landing', {}, {}],
     ['lead.brief', { strands: [{ id: 'a', closed: true }] }, { strands: [{ id: 'a', close: true }] }],
     ['lead.digest', { questions: [{ id: 'q', options: [{ label: 'Yes', description: 'Faster', recommended: true }, 'No'] }] }, { questions: [{ id: 'q', recommended: 'Yes', options: [{ label: 'Yes', effect: 'Faster' }, 'No'] }] }],
     ['wait.start', { kind: 'timer', minutes: 60, note: 'Read quotas' }, { source: 'timer', args: { minutes: 60, note: 'Read quotas' } }],
@@ -35,9 +29,11 @@ describe('forms agents send for the same call', () => {
     expect(acceptInput(action, given)).toEqual({ input: expected });
   });
 
-  it('creates the squad and says how to link its track', () => {
-    const { input, note } = acceptInput('squad.create', { goal: 'Ship', approvedModels: ['a/b'], directionId: 'wave-2' });
-    expect(input).toEqual({ squad: { goal: 'Ship', approvedModels: ['a/b'] } });
-    expect(note).toContain('id:"wave-2"');
+  it('drops the track fields of a lead whose instructions still name them', () => {
+    expect(acceptInput('squad.create', { goal: 'Ship', approvedModels: ['a/b'], directionId: 'wave-2' })).toEqual({ input: { squad: { goal: 'Ship', approvedModels: ['a/b'] } } });
+    expect(acceptInput('session.create', { prompt: 'Build', ownWork: true, directionId: 'wave-2' })).toEqual({ input: { prompt: 'Build', ownWork: true } });
+    expect(acceptInput('lead.digest', { news: ['Green'], tracks: [{ id: 'ci', close: true }] })).toEqual({ input: { news: ['Green'] } });
+    expect(acceptInput('lead.digest', { questions: [{ id: 'q', close: true, directionId: 'wave-2' }] })).toEqual({ input: { questions: [{ id: 'q', close: true }] } });
+    expect(acceptInput('lead.decisions', { topic: 'CI', decision: 'Keep', reason: 'Works', directionId: 'wave-2' })).toEqual({ input: { topic: 'CI', decision: 'Keep', reason: 'Works' } });
   });
 });

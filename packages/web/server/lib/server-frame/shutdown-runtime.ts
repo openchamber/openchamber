@@ -7,7 +7,6 @@ import { finalWritesSettled } from '../nodes/final-writes.js';
 const STEP_TIMEOUT_MS = 5_000;
 const GUEST_SERVICES_TIMEOUT_MS = 15_000;
 const BEFORE_OPENCODE_TIMEOUT_MS = 22_000;
-const LANDING_TIMEOUT_MS = 10_000;
 const TERMINAL_KILL_MS = 1_500;
 const TERMINALS_MIN_MS = 3_000;
 const OPENCODE_STOP_TIMEOUT_MS = 9_000;
@@ -47,8 +46,6 @@ interface ShutdownDependencies {
   extensionWaitsRuntime?: OptionalStop;
   laterPagesRuntime?: OptionalStop;
   sessionLead?: OptionalStop;
-  landingRuntime?: OptionalStop;
-  budgetRuntime?: OptionalStop;
   mergeFollowRuntime?: OptionalStop;
   messageQueueRuntime?: OptionalStop;
   dispatchResultsRuntime?: OptionalStop;
@@ -130,8 +127,6 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     extensionWaitsRuntime = null,
     laterPagesRuntime,
     sessionLead,
-    landingRuntime,
-    budgetRuntime,
     mergeFollowRuntime,
     messageQueueRuntime,
     dispatchResultsRuntime,
@@ -231,8 +226,6 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     const exitProcess = isBoolean(options.exitProcess) ? options.exitProcess : getExitOnShutdown();
 
     const cleanupOperations: [name: string, cleanup: Cleanup, timeoutMs?: number][] = [
-      ['landing', () => landingRuntime?.stop?.(), LANDING_TIMEOUT_MS],
-      ['budgets', () => budgetRuntime?.stop?.()],
       ['running commands', stopExecCommands],
       ['relay timer', () => clearInterval(getRelayReconcileTimer() ?? undefined)],
       ['extension pages', () => getGuestSurfaceRuntime()?.stop()],

@@ -4,9 +4,7 @@ import { useI18n } from '@/lib/i18n';
 import { usePageValue } from '@/hooks/useLeadPages';
 
 const sections = {
-  directions: { title: 'lead.directions', icon: 'route' },
   decisions: { title: 'lead.decisions', icon: 'bookmark' },
-  goal: { title: 'sessions.sidebar.sections.link.goal', icon: 'target' },
   sources: { title: 'lead.sources', icon: 'file' },
 } as const;
 

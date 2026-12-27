@@ -198,3 +198,23 @@ it('commits artifact bytes with the report and scopes reads to its owner and tas
   expect(current.updates[0].summary).toBe('Tests ran');
   expect(current.updates[0]).not.toHaveProperty('knowledge');
 });
+
+it('reads a squad saved with area maps, budgets and landing, and runs a task stopped at its budget again', () => {
+  const pool = create('owner', dir, { ...goal, tasks: [{ key: 'build', brief: 'Build' }] });
+  claim(pool);
+  store.transaction(save => save(pool));
+  const db = openOrchestrator(dir);
+  try {
+    db.run(`UPDATE pools SET body=json_set(body,'$.tasks[0].area',json('["ui"]'),'$.tasks[0].budget',json('{"tokens":5}'),
+      '$.tasks[0].overBudget',2,'$.tasks[0].landing',json('{"id":"l","open":true}'),
+      '$.tasks[0].attempt.warnedAt',1,'$.tasks[0].attempt.resolution',json('{"decision":"limit","reason":"Spent"}'))`);
+  } finally { db.close(); }
+  const reopened = createPoolStore(dir);
+  try {
+    const [task] = reopened.get(pool.poolId).tasks;
+    expect(task.attempt.resolution).toEqual({ decision: 'retry', reason: 'Spent' });
+    for (const field of ['area', 'budget', 'overBudget', 'landing']) expect(task).not.toHaveProperty(field);
+    expect(reopened.active()).toHaveLength(1);
+    expect(reopened.details('owner', pool.poolId, undefined, 'build').details.key).toBe('build');
+  } finally { reopened.close(); }
+});

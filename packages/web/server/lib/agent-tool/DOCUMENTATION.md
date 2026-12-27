@@ -23,10 +23,8 @@ the user can want independently:
   another machine is session guidance, given only while one allows agents
   (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
   `session.create`, `session.send` and `session.fork` share the dispatch
-  allowlist, including `directionId`. The control service validates the
-  calling lead and the open direction before routing the prompt. The nested
-  `lead.digest` track schema accepts `assignmentIds` for earlier work and
-  `reportIds` for citations without importing usage.
+  allowlist. `accepted-input.ts` drops `directionId` and `tracks`, which leads
+  of earlier versions still send.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -228,9 +226,7 @@ the user can want independently:
   states where it stands as its turn ends: `state` (`done`, `waiting`,
   `needs-decision`, `failed`) with `summary`, plus `waitingFor`, `minutes`
   and `waitingOn` (the ids the wait is bound to) for a wait, `question` for
-  a decision, `waitOver` when an earlier wait has ended, `land` to hand over
-  the copy that holds the changes (`../landing/`) and `map` for what the
-  session's area map lacked or had wrong (`../area-maps/`)
+  a decision and `waitOver` when an earlier wait has ended
   (`../openchamber-control/session-report.ts`). A report that cannot reach
   the server (no connection at all) is sent again every half second for up
   to a minute: after a restart OpenCode wakes sessions before the server

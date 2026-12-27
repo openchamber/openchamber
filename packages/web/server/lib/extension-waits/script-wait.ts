@@ -33,7 +33,7 @@ export const SCRIPT = {
     'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, or { state }, to keep waiting.',
     'A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script.',
     'Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat.',
-    'Each run has 30 seconds and 32 KiB of output. Agents that stop or go silent, squad questions, failures and completion, work handed over with land and work that waits too long already reach you, and watch.start mode quota already watches a usage window. For anything else you mean to check later, start with one of these, change the ids and numbers, and keep only the condition you need.',
+    'Each run has 30 seconds and 32 KiB of output. A squad already reports questions, technical failures, silent workers and completion, and watch.start mode quota already watches a usage window. For anything else you mean to check later, start with one of these, change the ids and numbers, and keep only the condition you need.',
     'Every example begins with this helper:',
     HELPER,
     'A lead watching its agents: one is past its estimate, stopped without a report, or quiet for an hour:',
@@ -47,6 +47,10 @@ if (tasks.some(t => t.key === "proof" && t.state === "done") && tasks.some(t => 
     'More than 10 tasks wait, or the oldest waits over an hour:',
     `const s = await call("squad.status", { squadId: "SQUAD_ID" });
 if (s.queued > 10 || s.now - (s.oldestQueuedAt ?? s.now) > 3600000) return { wake: s.queued + " tasks queued, " + s.claimable + " could start now" };`,
+    'A landing task shows no activity for 40 minutes:',
+    `const { tasks, now } = await call("squad.status", { squadId: "SQUAD_ID" });
+const t = tasks.find(t => t.key === "land");
+if (t?.state === "running" && now - (t.progressAt ?? t.claimedAt) > 2400000) return { wake: "Landing idle for 40 minutes: " + (t.progress?.summary ?? "no report") };`,
   ].join(' '),
   params: {
     code: { type: 'string', description: `The script, at most ${SCRIPT_CODE_MAX} characters`, required: true },

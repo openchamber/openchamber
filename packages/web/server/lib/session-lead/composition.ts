@@ -30,7 +30,7 @@ export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'deta
 export type LeadResults = Pick<ReturnType<typeof createDispatchResultsRuntime>, 'load' | 'pending' | 'register'>;
 interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInArchiveQueue' | 'readWorkflowSettings'
   | 'readInstanceSettings' | 'readOverviewLocale' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'resolveSessionDirectory'
-  | 'executeControl' | 'readRuns' | 'readWatch' | 'pendingRequests' | 'hide' | 'landing' | 'budgets'> {
+  | 'executeControl' | 'readRuns' | 'readWatch' | 'pendingRequests' | 'hide'> {
   pools: () => LeadPools;
   dispatchResults: () => LeadResults;
   context: Context;
@@ -94,7 +94,7 @@ export const createSessionContext = ({
   sessionWarmingRuntime.start();
   const observeTeam = (hub: GlobalMessageStreamHub, parent: (nodeId: string, id: string) => string | null, ...delegations: Parameters<typeof sessionLead.observeDelegations>) => {
     sessionLead.observeDelegations(...delegations);
-    startAgentCompaction({ events: hub, indexed: (id) => index().index.get(id), quiet: lead.quiet, client: (directory) => context.openCodeSessionClient(directory) });
+    startAgentCompaction({ events: hub, indexed: (id) => index().index.get(id), quiet: lead.quiet, readSettings: lead.readInstanceSettings, client: (directory) => context.openCodeSessionClient(directory) });
     index().index.onUsage(sessionLead.usageChanged);
     index().subscribe((change) => {
       sessionLead.inventoryChanged(change);

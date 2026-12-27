@@ -650,7 +650,7 @@ describe('managed agent tool runtime', () => {
     const { openchamber_report: report } = await loadTools(dataDir, 'report-tool');
     expect(report.options).toEqual({ codemode: false });
     const parameters = report.input.properties.parameters.properties;
-    expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver', 'land', 'map']);
+    expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver']);
     expect(parameters.state.enum).toContain('progress');
     expect(managedPermissionRules({ includeControl: true, includeWorkflow: true })).toEqual([
       { action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' },
@@ -781,7 +781,7 @@ describe('managed agent tool runtime', () => {
       draft.tools.opencode_worktree_remove = {};
       await hooks.context(draft);
       expect(draft.tools).not.toHaveProperty('opencode_worktree_remove');
-      expect(draft.tools.openchamber.input.properties.action.enum).toEqual(['squad.status', 'squad.result', 'squad.knowledge', 'squad.message', 'squad.messages', 'map.read', 'map.write', 'map.list']);
+      expect(draft.tools.openchamber.input.properties.action.enum).toEqual(['squad.status', 'squad.result', 'squad.knowledge', 'squad.message', 'squad.messages']);
       expect(draft.tools.openchamber_report.description).toContain('minutes');
       expect(draft.tools.openchamber_report.input.properties.parameters.properties.minutes.maximum).toBe(1440);
       expect(tools.openchamber.input.properties.action.enum).toContain('session.create');
@@ -2284,16 +2284,12 @@ describe('managed agent tool runtime', () => {
       );
       const call = (input) => tool.openchamber.execute(input, { sessionID: 'ses_1', progress, codemode: true });
       for (const action of ['session.create', 'session.send', 'session.fork']) {
-        const parameters = { prompt: 'Check', directionId: 'check', ...(action === 'session.create'
+        const parameters = { prompt: 'Check', ...(action === 'session.create'
           ? { ownWork: true } : { sessionId: 'ses_worker', returnResult: true }) };
         expect(JSON.parse((await call({ action, parameters })).content).ok).toBe(true);
         expect(executeAction).toHaveBeenLastCalledWith(action, expect.objectContaining(parameters), undefined,
           expect.objectContaining({ contextSessionId: 'ses_1' }));
       }
-      const tracks = [{ id: 'check', title: 'Check', line: 'Ready', assignmentIds: ['msg_job'], reportIds: ['msg_report'] }];
-      await call({ action: 'lead.digest', parameters: { tracks } });
-      expect(executeAction).toHaveBeenLastCalledWith('lead.digest', expect.objectContaining({ tracks }), undefined,
-        expect.objectContaining({ contextSessionId: 'ses_1' }));
       executeAction.mockClear();
       for (const [input, field, expected] of [
         [{ action: 'session.list', parameters: { limit: 1, notAThing: false } }, 'notAThing', 'limit'],
@@ -2309,8 +2305,6 @@ describe('managed agent tool runtime', () => {
       await expect(call({ action: 'lead.digest', parameters: { questions: [
         { id: 'decision', options: [{ label: 'Show', efect: 'typo' }] },
       ] } })).rejects.toThrow('questions[0].options[0] has no field "efect". Expected fields: label, effect?.');
-      await expect(call({ action: 'lead.digest', parameters: { tracks: '[{"id":"task","sesionId":"typo"}]' } }))
-        .rejects.toThrow('tracks[0] has no field "sesionId"');
       await expect(call({ action: 'lead.digest', parameters: { strands: [] } }))
         .rejects.toThrow('strands belongs to lead.brief');
       const conflict = await call({ action: 'session.list', parameters: { action: 'session.create' } });

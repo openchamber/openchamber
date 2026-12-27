@@ -12,50 +12,23 @@ import { LeadPageValues, useLeadPages, usePageValue } from '@/hooks/useLeadPages
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { LeadBoard, type BoardNeeds } from './LeadBoard';
+import { LeadBoard, LeadTotal, type BoardNeeds } from './LeadBoard';
 import { LeadBrief } from './LeadBrief';
-import { LeadFooter } from './LeadFooter';
 import type { SquadPage } from './LeadPool';
 import { LeadResults } from './LeadResults';
-import { LeadSection } from './LeadSection';
 import { useLeadDate } from './useLeadDate';
-import { directionLabel, leadPresentation } from './leadPresentation';
-import { useDirection, type DirectionPreview, type OverviewState } from './useOverview';
+import { leadPresentation } from './leadPresentation';
+import type { OverviewState } from './useOverview';
 
-type Selection = 'overview' | 'brief' | { id: string } | SquadPage;
-const PAGE_ROWS = 20;
+type Selection = 'overview' | 'brief' | SquadPage;
 const CLAMP_PX = 104;
+const NO_SQUADS: NonNullable<OverviewState['data']>['pools'] = [];
 
-function Directions({ directions, select, intro }: { directions: DirectionPreview[]; select: (next: Selection) => void; intro: string }) {
-  const { t } = useI18n();
-  const [limit, setLimit] = usePageValue('directions:limit', PAGE_ROWS);
-  const rows = [...directions].sort((left, right) => Number(left.state === 'closed') - Number(right.state === 'closed'));
-  return <>
-    {rows.slice(0, limit).map((item) => {
-      const label = directionLabel(item);
-      const line = item.line.trim();
-      const closed = item.state === 'closed';
-      return <button type="button" key={item.id} data-lead-direction={item.id} onClick={() => select({ id: item.id })}
-        className="flex min-h-8 w-full min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-start typography-meta text-foreground/80 transition-colors hover:bg-interactive-hover hover:text-foreground pointer-coarse:min-h-11">
-        <Icon name={closed ? 'checkbox-circle' : 'record-circle'} aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', closed ? 'text-status-success' : 'text-status-info')} />
-        <span className="min-w-0 flex-1">
-          <bdi className="line-clamp-2 oc-ui-start-align" title={label}>{label}</bdi>
-          {line && line !== label && line !== intro ? <bdi className="line-clamp-2 oc-ui-start-align text-muted-foreground">{line}</bdi> : null}
-        </span>
-        <Icon name="arrow-right-s" aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      </button>;
-    })}
-    {rows.length > limit ? <Button variant="ghost" size="sm" className="ms-6 pointer-coarse:min-h-9" onClick={() => setLimit(limit + PAGE_ROWS)}>{t('inlineComment.actions.showMore')}</Button> : null}
-  </>;
-}
-
-function PageLink({ icon, title, count, onClick, ...rest }: { icon: IconName; title: string; count?: number; onClick: () => void; 'data-lead-brief'?: string; 'data-lead-squads'?: string }) {
-  const { locale } = useI18n();
+function PageLink({ icon, title, onClick, ...rest }: { icon: IconName; title: string; onClick: () => void; 'data-lead-brief'?: string }) {
   return <button type="button" {...rest} onClick={onClick}
     className="group/lead-link flex min-h-[2.55rem] w-full items-center gap-2 rounded-md px-2 text-start typography-meta text-[var(--oc-text-intermediate)] transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11">
     <Icon name={icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     <span className="font-medium">{title}</span>
-    {count ? <bdi className="oc-tile-inset rounded-full px-1.5 py-0.5 typography-micro tabular-nums text-muted-foreground">{count.toLocaleString(locale)}</bdi> : null}
     <Icon name="arrow-right-s" aria-hidden="true" className="ms-auto size-4 shrink-0 text-muted-foreground transition-colors group-hover/lead-link:text-foreground" />
   </button>;
 }
@@ -93,24 +66,20 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   const { current, visit, select, back, scroll } = useLeadPages<Selection>('overview', overviewTitle);
   const { selection } = current;
   const { data } = overview;
-  const directions = data?.directions ?? [];
-  const pools = data?.pools ?? [];
-  const section = selection === 'overview' || selection === 'brief' ? undefined : selection;
-  const squads = section && 'squads' in section ? section : undefined;
-  const direction = section && 'id' in section ? directions.find((item) => item.id === section.id) : undefined;
-  const { detail, failed } = useDirection(sessionId, directory, direction?.id, data);
+  const pools = data?.pools ?? NO_SQUADS;
   const brief = selection === 'brief';
-  const overall = !direction && !brief && !squads;
+  const overall = selection === 'overview';
+  const squads = brief || overall ? undefined : selection;
   const available = !isVSCodeRuntime();
   const waiting = React.useMemo(() => waitingSessionIds(sessionId, needs), [sessionId, needs]);
   const board = useLeadBoard({ sessionId, directory, digestAt, sent, waiting, active: available && overall });
-  const scopeKey = squads ? 'squads' : direction ? `direction:${direction.id}` : brief ? 'brief' : 'overview';
+  const scopeKey = brief ? 'brief' : 'overview';
   const presentation = leadPresentation(data, news);
   const intro = presentation.summary || presentation.fallback;
   const refreshing = overview.busy === 'refresh' || (data?.refresh.running && !overview.failed);
   const summary = intro ? <section data-lead-intro="" className="space-y-1.5 px-2">
     <h3 className="flex items-center gap-2 typography-meta font-medium text-[var(--oc-text-intermediate)]">
-      {t(presentation.summary ? 'chat.questionCard.summaryTab' : presentation.at ? 'gitView.stashes.latestLabel' : 'lead.results')}
+      {t(presentation.summary ? 'chat.questionCard.summaryTab' : 'gitView.stashes.latestLabel')}
       {refreshing ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
       {presentation.at ? <time className="ms-auto shrink-0 typography-micro font-normal tabular-nums text-muted-foreground" dateTime={new Date(presentation.at).toISOString()}>
         {date(presentation.at)}
@@ -118,8 +87,7 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
     </h3>
     <Clamped><SimpleMarkdownRenderer content={intro} className="typography-meta text-foreground [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} /></Clamped>
   </section> : null;
-  const shown = direction && failed ? { ...overview, failed: true, data: detail ? data : undefined }
-    : overall && board.failed ? { ...overview, failed: false, data: data && { ...data, stale: false } } : overview;
+  const shown = overall && board.failed ? { ...overview, failed: false, data: data && { ...data, stale: false } } : overview;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {!overall ? <div className="shrink-0 px-2 pt-1">
@@ -127,28 +95,24 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
           <Icon name="arrow-left" className="size-4 shrink-0" /><bdi className="truncate">{current.back}</bdi>
         </Button>
       </div> : null}
-      <ScrollableOverlay ref={scroll} key={squads?.entry ? `pool:${squads.entry.poolId}` : `${scopeKey}:${current.key}`} outerClassName="min-h-0 flex-1" className="px-3 py-3 [overflow-wrap:anywhere]" disableHorizontal>
+      <ScrollableOverlay ref={scroll} key={squads ? `pool:${squads.entry.poolId}` : `${scopeKey}:${current.key}`} outerClassName="min-h-0 flex-1" className="px-3 py-3 [overflow-wrap:anywhere]" disableHorizontal>
         <LeadPageValues.Provider value={current.values}>
-          <div data-lead-page="" className={cn('@container space-y-4', !squads?.entry && 'mx-auto max-w-3xl')}>
-            {overall ? <LeadBoard state={board} needs={needs} needsYou={needsYou} summary={summary} sessionId={sessionId} directory={directory} onNavigate={onNavigate}
+          <div data-lead-page="" className={cn('@container space-y-4', !squads && 'mx-auto max-w-3xl')}>
+            {overall ? <LeadBoard state={board} needs={needs} needsYou={needsYou} summary={summary} squads={pools} sessionId={sessionId} directory={directory} onNavigate={onNavigate}
+              openSquad={(poolId) => visit({ squads: true, entry: { poolId, view: 'tasks' } }, overviewTitle)}
               openTask={({ poolId, key }) => visit({ squads: true, entry: { poolId, view: 'tasks', key } }, overviewTitle)} /> : null}
             {overall ? suggestions : null}
             {brief ? <LeadBrief key={sessionId} sessionId={sessionId} directory={directory} /> : null}
-            {direction && !detail && !failed ? <Spinner className="size-4" /> : null}
-            {!brief && (!direction || detail || failed) ? <LeadResults sessionId={sessionId} directory={directory} overview={shown}
-              direction={detail} presentation={presentation} onNavigate={onNavigate} squads={squads}
-              showSquads={(page, from) => visit(page, from || (direction ? directionLabel(direction) : overviewTitle))}>
-              {overall ? <>
-                {pools.length ? <PageLink icon="group" title={t('lead.squad.title')} count={pools.length} data-lead-squads="" onClick={() => select({ squads: true })} /> : null}
-                {available ? <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} /> : null}
-                {directions.length ? <LeadSection kind="directions" count={directions.length}>{() => <Directions directions={directions} select={select} intro={intro} />}</LeadSection> : null}
-              </> : null}
+            {!brief ? <LeadResults sessionId={sessionId} directory={directory} overview={shown}
+              presentation={presentation} onNavigate={onNavigate} squads={squads}
+              showSquads={(page, from) => visit(page, from || overviewTitle)}>
+              {overall && available ? <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} /> : null}
             </LeadResults> : null}
+            {overall && board.data ? <LeadTotal spend={board.data.spend} /> : null}
           </div>
         </LeadPageValues.Provider>
       </ScrollableOverlay>
       {overall ? send : null}
-      {direction?.stats ? <LeadFooter key={`footer:${scopeKey}`} stats={direction.stats} /> : null}
     </div>
   );
 }

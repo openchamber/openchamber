@@ -24,7 +24,6 @@ const reportSchema = z.object({
   at: z.number().finite().nonnegative(),
   afterIdleId: z.string().optional(),
   episode: episodeSchema.optional().catch(undefined),
-  lands: z.literal(true).optional().catch(undefined),
 });
 
 export const waitNoteSchema = z.object({
@@ -65,7 +64,7 @@ export const nextEpisode = (previous: SessionReport | null, { state, minutes, at
   return heldByFollowerOnly ? null : { since: at, first: minutes, reports: 1, restarts: 0 };
 };
 
-export type ListedReport = Omit<SessionReport, 'afterIdleId' | 'episode' | 'waitingOn' | 'lands'> & { waitingOn?: string[] };
+export type ListedReport = Omit<SessionReport, 'afterIdleId' | 'episode' | 'waitingOn'> & { waitingOn?: string[] };
 
 export const reportForSessionList = (report: SessionReport, watched: WatchedItem[] | null = null): ListedReport => {
   const shown: ListedReport = { state: report.state, summary: report.summary, at: report.at };

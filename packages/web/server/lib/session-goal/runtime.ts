@@ -1,6 +1,6 @@
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { GOAL_OBJECTIVE_CHAR_LIMIT, readObjective } from './objectives.js';
-import { buildContinuationPrompt, GOAL_CONTINUATION } from './continuation.js';
+import { buildContinuationPrompt } from './continuation.js';
 import { extractAbortedAssistant, extractArchivedSession, extractSessionStatus, extractSessionUpdate, isArchivedSession } from './events.js';
 import { readAuditTimeoutMs, readGoalSettingsFile } from './audit-timeout.js';
 import { createGoalInterruptions, type GoalTick, type PersistSessionGoal } from './interruption.js';
@@ -80,7 +80,7 @@ export interface SessionGoalRuntime {
 interface GoalFetchOptions {
   directory?: string;
   method?: 'GET' | 'POST';
-  body?: { text: string; metadata: typeof GOAL_CONTINUATION };
+  body?: { text: string };
   query?: Record<string, string>;
   signal?: AbortSignal;
 }
@@ -468,7 +468,7 @@ export const createSessionGoalRuntime = ({
     await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
       directory,
       method: 'POST',
-      body: { text: buildContinuationPrompt(goal), metadata: GOAL_CONTINUATION },
+      body: { text: buildContinuationPrompt(goal) },
     });
   };
 

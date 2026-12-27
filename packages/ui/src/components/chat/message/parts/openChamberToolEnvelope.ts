@@ -370,7 +370,6 @@ const leadDigestSavedBeforeCardsSchema = z.object({
 const leadDigestWrittenSchema = z.object({
   saved: z.literal(true),
   questions: z.array(z.string()),
-  tracks: z.array(z.string()),
   news: z.number(),
   answeredRemoved: z.array(z.string()).catch([]),
   droppedFromSuggestions: z.array(z.string()).catch([]),
@@ -660,9 +659,6 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'squad.resume': 'chat.toolPart.openchamber.action.squadResume',
   'squad.stop': 'chat.toolPart.openchamber.action.squadStop',
   'squad.result': 'chat.toolPart.openchamber.action.squadResult',
-  'map.write': 'chat.toolPart.openchamber.action.mapWrite',
-  'map.read': 'chat.toolPart.openchamber.action.mapRead',
-  'map.list': 'chat.toolPart.openchamber.action.mapList',
   'machines.list': 'chat.toolPart.openchamber.action.machinesList',
   'session.archive': 'chat.toolPart.openchamber.action.sessionArchive',
   'watch.start': 'chat.toolPart.openchamber.action.watchStart',
@@ -673,8 +669,6 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'workflow.answer': 'chat.toolPart.openchamber.action.workflowAnswer',
   'lead.publish': 'chat.toolPart.openchamber.action.leadPublish',
   'lead.board': 'chat.toolPart.openchamber.action.leadBoard',
-  'lead.landing': 'chat.toolPart.openchamber.action.leadLanding',
-  'lead.budget': 'chat.toolPart.openchamber.action.leadBudget',
   'lead.team': 'chat.toolPart.openchamber.action.leadTeam',
   'lead.decisions': 'chat.toolPart.openchamber.action.leadDecisions',
   'browser.hover': 'chat.toolPart.openchamber.action.browserHover',
@@ -699,11 +693,8 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
 
 const VERB_KEYS = new Map(Object.entries(OPENCHAMBER_ACTION_VERB_KEYS));
 
-const landingAskedSchema = z.object({ runId: z.string() });
-
 export const openChamberVerbKey = (envelope: { action: string; data?: unknown } | null | undefined, input: ToolInput | undefined) => {
   if (envelope?.action === 'lead.brief') return leadBriefVerbKey(envelope.data, input);
-  if (envelope?.action === 'lead.landing' && landingAskedSchema.safeParse(envelope.data).success) return 'chat.toolPart.openchamber.action.leadLandingAsk';
   return envelope ? VERB_KEYS.get(envelope.action) : undefined;
 };
 

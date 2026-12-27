@@ -85,8 +85,6 @@ export interface ControlInput {
   selectedKey?: unknown;
   squadId?: unknown;
   squad?: unknown;
-  area?: unknown;
-  map?: unknown;
   name?: unknown;
   title?: unknown;
   model?: unknown;
@@ -140,11 +138,7 @@ export interface ControlInput {
   compact?: unknown;
   locale?: unknown;
   item?: unknown;
-  landing?: unknown;
-  cap?: unknown;
   lists?: unknown;
-  budget?: unknown;
-  land?: unknown;
   judged?: unknown;
   topic?: unknown;
   decision?: unknown;

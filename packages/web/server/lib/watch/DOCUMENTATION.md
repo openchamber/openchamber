@@ -38,16 +38,10 @@ questions go out at once.
   gone (cause `stopped`) and a failed turn are shown as `stopped without a
   result`. For other sessions failures, cancellations, decisions and
   `wakesLead` pass a watch at once.
-- A lead's child that handed its changes over with `land` and needs no judging
-  (`metadata.lands`, `../landing/`) is stored and wakes nobody,
-  unless it also answers a message of the lead (`wakesLead`). A squad's result
-  note is `quiet` the same way when all its work landed. An owner that is no
-  lead, or that chose `immediate`, still gets both.
-- `acceptNote` puts a squad's result and silence notes, and what waits past its
-  limit (`../landing/`, state `overdue`), into the lead's
+- `acceptNote` puts a squad's result and silence notes into the lead's
   catch-all batch, so agents and squads that stop together arrive as one
   message. It returns false for a session that is no lead or whose catch-all is
-  `immediate`; the sender then sends its own message.
+  `immediate`; the squad then sends its own message.
 - A report going into Watch still advances the child's follower, including its
   bound-work checks and check-ins.
 - A batch has a due time only while a report pends: the first one sets it and
@@ -57,7 +51,7 @@ questions go out at once.
   every session the lead runs stopped.
 - A batch that goes out at its due time or on `flush` opens with the summary of
   the owner's board (`../work-board/`), read at each send: counts to judge,
-  stopped, needing a decision, working and on the way to the branch, then the items that need the owner.
+  stopped, needing a decision and working, then the items that need the owner.
   It names any part of the board it could not read. 1,600 of the
   8,000 characters are kept free for it.
 - Starting `immediate` for named children releases their pending reports and

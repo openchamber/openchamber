@@ -5,20 +5,18 @@ import { Spinner } from '@/components/ui/spinner';
 import { messagesSchema, queueSchema, taskSchema, usePoolDetails, type PoolRequest, type SquadRow } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { directionLabel } from './leadPresentation';
 import { SquadChart } from './SquadChart';
 import { SquadTask } from './SquadTask';
 import { squadOutcome, squadTaskTitle, squadTitle, storedPoolId, type Squad } from './squadLabels';
-import type { DirectionPreview } from './useOverview';
 import { useLeadDate } from './useLeadDate';
 import { LeadDisclosure } from './LeadSection';
 import { LeadPageValues } from '@/hooks/useLeadPages';
 
 type View = 'tasks' | 'graph' | 'time' | 'messages';
 type Entry = { poolId: string; view: View; key?: string };
-export type SquadPage = { squads: true; entry?: Entry; poolIds?: string[] };
+export type SquadPage = { squads: true; entry: Entry };
 type Props = {
-  pools: Squad[]; subset?: Squad[]; directions: DirectionPreview[]; page?: SquadPage; navigate: (page: SquadPage, from?: string) => void;
+  pools: Squad[]; page: SquadPage; navigate: (page: SquadPage, from?: string) => void;
   sessionId: string; directory: string; status: (state: string) => string;
   open: (sessionId: string, messageId?: string, machineId?: string) => void;
 };
@@ -34,30 +32,25 @@ function ReadState({ failed, reload, loading }: { failed: boolean; reload: () =>
   return loading ? <Spinner className="my-2 size-4" /> : null;
 }
 
-function Summary({ pool, props, full = false }: { pool: Squad; props: Props; full?: boolean }) {
+function Summary({ pool, props }: { pool: Squad; props: Props }) {
   const { t } = useI18n();
   const date = useLeadDate();
   const title = squadTitle(pool, props.pools, t);
-  const directions = props.directions.filter(item => item.poolIds?.includes(pool.poolId)).map(directionLabel);
   const outcome = squadOutcome(pool.outcome, t);
   const state = pool.state !== 'done' && (!pool.running || pool.state !== 'running') ? props.status(pool.state) : '';
   return <>
-    {directions.length ? <span className="block truncate typography-micro text-muted-foreground"><bdi>{directions.join(' · ')}</bdi></span> : null}
-    <span className="flex items-center gap-2">
-      <bdi className={cn('oc-ui-start-align min-w-0 flex-1 font-medium', full ? 'typography-ui-label' : 'line-clamp-2')}>{title}</bdi>
-      {!full ? <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground" /> : null}
-    </span>
-    {pool.summary && pool.summary !== title ? <span dir="auto" className={cn('oc-ui-start-align', full ? 'block' : 'line-clamp-2')}>{pool.summary}</span> : null}
+    <bdi className="oc-ui-start-align block typography-ui-label font-medium">{title}</bdi>
+    {pool.summary && pool.summary !== title ? <span dir="auto" className="oc-ui-start-align block">{pool.summary}</span> : null}
     <span className="mt-1 flex flex-wrap items-center gap-x-2 typography-micro tabular-nums text-muted-foreground">
       {outcome && !(pool.outcome === 'blocked' && pool.blocked) ? <span className={cn(pool.outcome === 'fail' && 'text-status-error',
         pool.outcome === 'pass' && 'text-status-success', pool.outcome === 'partial' && 'text-foreground')}>{outcome}</span> : null}
-      {pool.closedAt !== undefined ? <span>{t('references.picker.state.closed')}{full ? ` · ${date(pool.closedAt)}` : null}</span>
+      {pool.closedAt !== undefined ? <span>{t('references.picker.state.closed')} · {date(pool.closedAt)}</span>
         : state ? <span>{state}</span> : null}
       <span>{t('lead.squad.progress', { done: pool.done, total: pool.total })}</span>
       {pool.running ? <span className="text-status-info">{t('chat.leadDigest.summary.working', { count: pool.running })}</span> : null}
       {pool.blocked ? <span className="text-status-warning">{t('chat.goal.status.blocked')} {pool.blocked}</span> : null}
     </span>
-    {full && pool.goal !== title ? <LeadDisclosure id="goal" title={t('lead.squad.goal')}>
+    {pool.goal !== title ? <LeadDisclosure id="goal" title={t('lead.squad.goal')}>
       <p dir="auto" className="oc-ui-start-align whitespace-pre-wrap">{pool.goal}</p>
     </LeadDisclosure> : null}
   </>;
@@ -175,7 +168,7 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
     {entry.key ? selected && data ? <Detail key={selected.key} props={props} task={selected} request={data} select={select} />
       : data ? <ReadState failed reload={reload} loading={false} /> : null
       : entry.view === 'tasks' ? <>
-        <section className="px-2"><Summary pool={pool} props={props} full /></section>
+        <section className="px-2"><Summary pool={pool} props={props} /></section>
         <div className="flex flex-wrap gap-1">
           {(['graph', 'time', 'messages'] as const).map(view => <Button key={view} variant="ghost" size="sm" data-squad-view={view}
             className="pointer-coarse:min-h-9" onClick={() => push({ poolId: pool.poolId, view })}>{t(`lead.squad.${view}`)}</Button>)}
@@ -191,25 +184,7 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
 
 export function LeadPool(props: Props) {
   const { t } = useI18n();
-  const { page, navigate, subset } = props;
-  const entry = page?.entry;
-  if (entry) {
-    const pool = props.pools.find(item => item.poolId === entry.poolId);
-    return pool ? <Queue props={props} pool={pool} entry={entry} /> : <p>{t('lead.poolUnavailable')}</p>;
-  }
-  const pools = subset ?? (page?.poolIds ? props.pools.filter(pool => page.poolIds?.includes(pool.poolId)) : props.pools);
-  const priority = (pool: Squad) => pool.running || pool.blocked ? 0 : pool.state === 'running' ? 1 : 2;
-  const ordered = [...pools].sort((a, b) => priority(a) - priority(b));
-  return <section className="space-y-1">
-    <div className="flex items-center gap-2 px-2">
-      <h3 className="text-muted-foreground">{t('lead.squad.title')} · {pools.length}</h3>
-      {!page ? <Button className="ms-auto pointer-coarse:min-h-9" variant="ghost" size="sm" data-lead-all-squads="" onClick={() => navigate({ squads: true, poolIds: subset?.map(pool => pool.poolId) })}>
-        {t('lead.squad.more')}<Icon name="arrow-right-s" className="size-3.5" />
-      </Button> : null}
-    </div>
-    {(page ? ordered : ordered.slice(0, 2)).map(pool => <button type="button" key={pool.poolId} data-lead-pool={pool.poolId}
-      onClick={() => navigate({ squads: true, entry: { poolId: pool.poolId, view: 'tasks' } }, page ? t('lead.squad.title') : undefined)} className={row}>
-      <Summary pool={pool} props={props} />
-    </button>)}
-  </section>;
+  const { entry } = props.page;
+  const pool = props.pools.find(item => item.poolId === entry.poolId);
+  return pool ? <Queue props={props} pool={pool} entry={entry} /> : <p>{t('lead.poolUnavailable')}</p>;
 }

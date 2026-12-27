@@ -47,11 +47,9 @@ export function boardCause({ cause, state }: BoardRow, now: number, locale: stri
     case 'silent': return t('lead.board.cause.silent', { time: boardAge(now - at, locale) });
     case 'noSlot':
     case 'agents': return t(`lead.board.cause.${code}`, { count: count.toLocaleString(locale), of: of.toLocaleString(locale) });
-    case 'budgetStopped': return t('lead.board.cause.budgetStopped', { count: boardCount(count, locale), of: boardCount(of, locale) });
     case 'workerBusy':
     case 'dependsOn': return t('lead.board.cause.after', { name });
     case 'lockHeld': return t('lead.board.cause.lockHeld', { name });
-    case 'returned': return t('lead.board.cause.returned', { count: count.toLocaleString(locale) });
     case 'toJudge':
     case 'waitsAcceptance':
     case 'settlesCheck': return t('lead.board.cause.toJudge');
@@ -66,16 +64,7 @@ export function boardCause({ cause, state }: BoardRow, now: number, locale: stri
     case 'squadPaused':
     case 'checkRuns':
     case 'correctionLimit':
-    case 'declined':
-    case 'proof':
-    case 'joining':
-    case 'didNotLand':
-    case 'landsAfterAccept':
-    case 'inQueue':
-    case 'landingOff':
-    case 'notSubmitted':
-    case 'onBranch':
-    case 'capReached': return t(`lead.board.cause.${code}`);
+    case 'declined': return t(`lead.board.cause.${code}`);
     default: return '';
   }
 }
@@ -86,8 +75,6 @@ export function boardUnread(unread: readonly string[], t: Translate): string {
       case 'sessions': return t('lead.board.unread.sessions');
       case 'squads': return t('lead.board.unread.squads');
       case 'workflow runs': return t('lead.board.unread.runs');
-      case 'landings': return t('lead.board.unread.landings');
-      case 'budgets': return t('lead.board.unread.budgets');
       default: return source;
     }
   }).join(', ');

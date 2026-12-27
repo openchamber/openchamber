@@ -75,28 +75,6 @@ export function useVisibleDigest<T>(active: boolean, state: T) {
   return active ? state : lastVisible.current;
 }
 
-export function useSelectedDirection<T extends { id: string }>(sessionId: string, id: string | undefined,
-  snapshot: unknown, load: (sessionId: string, id: string, signal: AbortSignal) => Promise<T>) {
-  const visible = useLeadVisible();
-  const [detail, setDetail] = React.useState<T>();
-  const [failure, setFailure] = React.useState<string>();
-  const paused = React.useRef<{ snapshot: unknown; id: string | undefined } | null>(null);
-  React.useEffect(() => {
-    if (!visible) paused.current = { snapshot, id };
-    if (!id || !visible || (paused.current?.snapshot === snapshot && paused.current?.id === id)) return;
-    paused.current = null;
-    const controller = new AbortController();
-    const { signal } = controller;
-    void load(sessionId, id, signal).then(direction => {
-      if (signal.aborted) return;
-      setDetail(direction);
-      setFailure(undefined);
-    }).catch(() => { if (!signal.aborted) setFailure(id); });
-    return () => controller.abort();
-  }, [sessionId, id, snapshot, visible, load]);
-  return { detail: detail?.id === id ? detail : undefined, failed: !!id && failure === id };
-}
-
 type OverviewSignals = {
   active: boolean;
   sessionId: string;

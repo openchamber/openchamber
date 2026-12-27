@@ -9,7 +9,7 @@ export type UsageOf = (sessionId: string, nodeId: string | null) => LiveUsage | 
 
 const NOTHING: Spent = { tokens: 0, cost: 0, missing: false };
 
-export function spending(task: Item, live: LiveUsage | null): Spent {
+function spending(task: Item, live: LiveUsage | null): Spent {
   const past = task.spent ?? { ...NOTHING, missing: Boolean(task.sessionId) };
   if (!task.attempt?.sessionId) return past;
   const current = delta(task.attempt, live);

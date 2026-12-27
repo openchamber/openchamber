@@ -50,15 +50,15 @@ export function page(db: LocalSqlite, poolId: string, input: z.infer<typeof know
 const START_FACTS_MAX = 5000;
 const START_FACT_MAX = 800;
 
-export function latest(db: LocalSqlite, poolId: string, terms: string[] = []) {
-  const matching = terms.length ? `AND (${terms.map(() => 'instr(search,?)>0').join(' OR ')})` : '';
-  const rows = db.all(`SELECT seq AS id,author,body AS text FROM pool_facts WHERE pool=? ${matching} ORDER BY seq DESC LIMIT 20`, [poolId, ...terms]);
+export function latest(db: LocalSqlite, poolId: string) {
+  const rows = db.all('SELECT seq AS id,author,body AS text FROM pool_facts WHERE pool=? ORDER BY seq DESC LIMIT 20', [poolId]);
   const recent: Fact[] = [];
   let remaining = START_FACTS_MAX;
-  const newest = z.number().parse(db.get('SELECT coalesce(max(seq),0) AS newest FROM pool_facts WHERE pool=?', [poolId])?.newest);
+  let newest = 0;
   for (const row of rows) {
     const whole = read(stored.parse(row));
     const entry = whole.text.length > START_FACT_MAX ? { ...whole, text: `${whole.text.slice(0, START_FACT_MAX)}… (whole text: squad.knowledge after:${whole.id - 1}, limit:1)` } : whole;
+    newest ||= entry.id;
     remaining -= JSON.stringify(entry).length + 1;
     if (remaining < 0) break;
     recent.push(entry);

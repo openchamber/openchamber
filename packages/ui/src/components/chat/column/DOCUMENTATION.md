@@ -7,19 +7,13 @@ can change them without changing the digest timestamp.
 Only confirmed tail inserts and changes to unrelated
 roles carry that history forward. A replacement, prepend or rewind rebuilds it.
 Overview combines live signals in one read window. Brief listens to its own write
-event and reconnect. Compact directions keep navigation labels and machine IDs;
-only the selected direction loads its full records. Squad refresh includes the
+event and reconnect. Squad refresh includes the
 selected task, while opening a task alone uses the single-key read. Pages in
 one squad share the mounted queue. Each visit still has its own scroll offset
 and disclosures. A background read leaves the rows in place: an in-flow
 spinner above an existing list moves the whole viewport on every revision.
 Team messages are append-only. A matching queue message count lets the open
 list reuse its messages while still taking updated titles from the queue.
-
-In direction details, `useAgentWaits` supplies the sidebar's activity indicator
-and priority resolver. Filter the live sources by the assignment window and
-its eligible descendants before resolving priority. Working comes from the
-same server membership as Active agents and takes the slot while active.
 
 ## Ownership
 
@@ -62,15 +56,15 @@ The column binds one shown session to its transcript, composer, navigation, load
 - The row and the lead strip take their height and padding from `chatStrip.ts`. The chat search bar is drawn over the strips' end, as it was over the lead strip; closing it uncovers them.
 - A tap on a pinned message asks for the ordinary link focus. In a lead's Chat view that focus can find the message loaded and not drawn; the column then switches to Activity and asks again. Only a request that carries `showHidden` does this: the row's and the one "From chat" on a note makes. Any other message link reports the message as not found.
 - The Lead Conversation projection keeps compaction records at their original positions with their lifecycle, summary, model attribution and failure fields intact. Compaction does not change whether subsequent assistant work belongs to the human or background run, and unpublished background replies remain filtered.
-- Overview is the lead's board in one column: notices, counts and costs, what needs the user, `LeadBoard`'s sections from stuck to dropped, the summary, then suggestions, squads, brief, directions, decisions and sources. The digest's tracks are not drawn: the board reads the same work from its records.
+- Overview reads top down in one column: the summary, notices, what needs the user, stuck work of any kind, open squads, agents outside squads, and finished work folded. Suggestions, brief, decisions, sources and one line of total spend follow. A row has a title, a plain state and a time. Model, attempts, tokens and the worker's own text are on the task's page. A squad is one row that opens its tasks, stuck squads first; its rows come from `lead.overview`, the rest from `lead.boardView`.
 - `useNeedsYou` is the one count behind the strip, the rail badge and the panel: open questions in the lead's own digest plus workflow runs, its own and its operator children's, that wait for an approval or an answer, plus every session below the lead at any depth that waits for a permission or an answer to its own form, one per session. Those sessions come from the live request index, and their rows only open the session. `LeadBoard` drops them from its sections at once, before the next read. An item in `needs decision` waits for the lead and is listed as stuck with that cause.
-- `useLeadBoard` reads `lead.boardView` only while the Overview page itself is visible, on `useLeadOverview`'s signals and never on a timer of its own. Reads are at least 3 s apart, or 20 times the last read when that is longer, up to 30 s. Show more, a saved cap, a retry and a change in which sessions wait for the user read at once. A session the server lists in `asks` that this client did not see waiting becomes a notice, unless it was answered here in the last 90 seconds: the server can hold its mark for up to a minute after the answer. The notice has a link, and the count of what needs the user shows as unknown. A failed read keeps the last board and says how old it is.
-- A count of zero shows as a dash while a source is `unread` or the board is not `complete`. The same holds for what needs the user when workflow runs could not be read, or wait while workflows are turned off. A cost of zero dollars with tokens spent is an unknown price, not a free one.
+- `useLeadBoard` reads `lead.boardView` only while the Overview page itself is visible, on `useLeadOverview`'s signals and never on a timer of its own. Reads are at least 3 s apart, or 20 times the last read when that is longer, up to 30 s. Show more, a retry and a change in which sessions wait for the user read at once. A session the server lists in `asks` that this client did not see waiting becomes a notice, unless it was answered here in the last 90 seconds: the server can hold its mark for up to a minute after the answer. The notice has a link. A failed read keeps the last board and says how old it is.
+- While a source is `unread`, the board is not `complete`, or workflow runs could not be read, a notice says so and the panel never says there is no work.
 - Question cards behave the same wherever they are drawn. The title opens the question's background and option effects. A pick and a note travel together, and a note alone is an answer. Decided cards fold with Change until sent. Drafts live outside the panel, keyed by runtime and session, so closing it or looking at an agent keeps the user's work.
 - `useOverview` reads `lead.overview` only while visible and sends the active UI
   locale on Overview reads, refreshes and strategy updates. A locale change
   re-reads the panel so the server can mark a summary in the previous language
-  outdated. Keep the last successful summary and its generation time first until a new one replaces it for the same lead. Pending updates, cooldowns and failures do not move it. Before the first summary, show the lead's active line or recent update. Accumulated results have no timestamps and belong in direction details. Keep completed rows folded and reports and news under Sources. `lead.refreshOverview` joins running work or starts when the server requests an update and the 15-minute cooldown has expired. The server owns that limit and the per-lead strategic review switch. Only decision history pages with `nextBefore`.
+  outdated. Keep the last successful summary and its generation time first until a new one replaces it for the same lead. Pending updates, cooldowns and failures do not move it. Before the first summary, show the lead's newest news line. Keep reports and news under Sources. `lead.refreshOverview` joins running work or starts when the server requests an update and the 15-minute cooldown has expired. The server owns that limit and the per-lead strategic review switch. Only decision history pages with `nextBefore`.
 - Overview, Brief, squad details, answers and appearance pass the lead's directory to `runtimeFetch`. It attaches a routing header for a lead on a paired machine or in an isolated space. Local leads keep their existing request path. VS Code requests none of them.
 - Choices stay local until the reply goes out as one synthetic input with `openchamberLeadAnswer` metadata, `{ answers: [{ id?, question, answer?, note? }], suggestions }`, where `question` is the card's title; messages from before notes hold `{ question, answer }` answers, and the oldest a single `{ question, answer }`. The reply wakes the lead and shows in the transcript as a notice. It goes out on the last choice (below) or on Send for whatever is staged, a typed note on an undecided card included; a typed note never sends by itself. The text tells the lead each answer by title, that accepted suggestions join its queue behind the work in progress, and that answered questions left the queue.
 - An answered question leaves the queue. Before the reply is sent, `sendLeadReply` asks the server to record the revisions it answers (`lead.answer` with `add`, keys `<id>@<at>`), and takes them back out (`remove`) when the send fails, so a failed reply leaves its cards in the queue; a failed record stops the send. VS Code has no route for that record and sends without it: the loaded reply's metadata hides the cards. `getLeadDigest` hides a question only when its own `<id>@<at>` is in `lead.answered`, on every client; a card the lead asks again gets a new `at` and shows. Each answer in the reply carries its card's `at`, so until the record reaches this client the revisions it sent and the loaded replies hide the same cards: by `<id>@<at>` for a reply with `at`, and by id or title only for older replies sent since the digest's `updatedAt`. Declined suggestions go into `lead.dismissed` as a merge patch of that key only, one write per session at a time (`patchLead`).
@@ -117,10 +111,6 @@ The heading takes its width from the padded column so a long project name cannot
 ### Why prompt ownership also reads the global record
 
 A cross-worktree worker can load its transcript through its parent's directory without joining that directory's session list. The global record already carries its ownership metadata, so a missing live record cannot expose an editable composer.
-
-### How Overview keeps a direction selected
-
-`LeadScope` keeps the server's direction ID across width changes. A direction opens as a page over the board with a way back. Only the server assigns descendants, squads, decisions and evidence. The footer reads the selected scope's live count; its disclosure shows the historical count. Missing measurements use a dash and partial measurements carry an asterisk. An unrelated machine's connection state never qualifies a value.
 
 `PanelViewHeader` shares the Workflows fit steps. Strategic review lives in the header popover. On Subagents the popover reads the setting without requesting a summary.
 

@@ -130,9 +130,6 @@ export function createPoolStore(dataDir: string) {
   const active = () => !exists() ? [] : open().all('SELECT body FROM pools WHERE active=1 ORDER BY rowid').map(value => decode(row.parse(value).body));
   const owned = (owner: string) => !exists() ? [] : open().all('SELECT summary AS body FROM pools WHERE owner=? ORDER BY rowid DESC', [owner])
     .map(value => summary.parse(JSON.parse(row.parse(value).body)));
-  const finishedSince = (since: number) => !exists() ? [] : open().all(`SELECT p.id FROM pools p JOIN pool_schedule s ON s.id=p.id
-    WHERE json_extract(p.summary,'$.closedAt') IS NULL AND json_extract(p.summary,'$.state') NOT IN ('stopping','stopped')
-      AND EXISTS(SELECT 1 FROM json_each(s.queue) j WHERE json_extract(j.value,'$.finishedAt')>?)`, [since]).flatMap(({ id }) => get(String(id)) ?? []);
   const get = (id: string) => {
     const value = open().all('SELECT body FROM pools WHERE id=?', [id])[0];
     return value ? decode(row.parse(value).body, id) : null;
@@ -197,12 +194,10 @@ export function createPoolStore(dataDir: string) {
         [pool.poolId, pool.owner, Number(live), body, JSON.stringify(projection(pool))]);
     }));
   }
-  const ids = () => !exists() ? [] : open().all('SELECT id FROM pools ORDER BY rowid').map(({ id }) => String(id));
-  return { active, owned, get, ids, finishedSince, transaction, details, plans,
+  return { active, owned, get, transaction, details, plans,
     saveArtifacts: (poolId: string, key: string, inputs: Parameters<typeof saveArtifacts>[3], captured: Parameters<typeof saveArtifacts>[4]) =>
       saveArtifacts(open(), poolId, key, inputs, captured),
-    latest: (id: string, terms?: string[]) => latest(open(), id, terms),
+    latest: (id: string) => latest(open(), id),
     page: (id: string, input: Parameters<typeof page>[2]) => page(open(), id, input),
     exists, close() { connection?.close(); connection = undefined; checkedBodies.clear(); } };
 }
-export type PoolStore = ReturnType<typeof createPoolStore>;

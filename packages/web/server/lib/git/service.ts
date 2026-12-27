@@ -39,7 +39,7 @@ import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from '
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
 import { createWorkingTreeRangeDiff } from './working-tree-range-diff.js';
 import { createRangeFileVersionsReader } from './range-file-versions.js';
-import { isInsideOrSameDirectory, isLandingWorktree, toGitPath } from './repository-paths.js';
+import { isInsideOrSameDirectory, toGitPath } from './repository-paths.js';
 import { resolveSshAuthSock } from './ssh-auth-sock.js';
 import { knownWorktreeBootstrapFailureCode, worktreeBootstrapFailureMessage } from './worktree-bootstrap-storage.js';
 import {
@@ -1091,7 +1091,7 @@ const runGitCommandOrThrow = async (cwd: string, args: string[], fallbackMessage
   return result;
 };
 
-export const worktreeRegistry = createWorktreeRegistry(runGitCommandOrThrow);
+const worktreeRegistry = createWorktreeRegistry(runGitCommandOrThrow);
 
 const wait = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
@@ -4164,7 +4164,7 @@ export async function getWorktrees(directory: string) {
     readBranchPins(listingDirectory),
     runGitCommandOrThrow(listingDirectory, ['rev-parse', '--git-common-dir'], 'Failed to read the repository'),
   ]);
-  const listed = entries.filter((entry) => entry.bare !== true && !isLandingWorktree(entry.worktree));
+  const listed = entries.filter((entry) => entry.bare !== true);
   const ownBranches = await readWorktreeOwnBranches(listed, runGitCommand);
   const rows = listed
     .map((entry, index) => {

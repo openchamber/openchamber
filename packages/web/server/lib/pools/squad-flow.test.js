@@ -39,17 +39,17 @@ function workers() {
   return { local, prompts, sessions, notes: owner.state.notes };
 }
 
-async function runSquad(tasks, scenario, limit = 2, landings = undefined, collect = undefined, indexed = undefined) {
+async function runSquad(tasks, scenario, limit = 2) {
   const dataDir = mkdtempSync(join(tmpdir(), 'squad-flow-'));
   const { local, prompts, notes, sessions } = workers();
   const owner = 'ses_owner';
   const client = () => ({ session: { get: async ({ sessionID }) => ({
     id: sessionID, location: { directory: dataDir }, metadata: sessions.get(sessionID)?.state.metadata,
   }) } });
-  const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), () => {}, indexed, undefined, collect, landings);
+  const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), () => {});
   let runtime = open();
   const poolRuntime = { executeAction: (...args) => runtime.executeAction(...args), readCaller: (id) => runtime.readCaller(id),
-    details: (...args) => runtime.details(...args), landings: () => runtime.landings, budgets: () => runtime.budgets };
+    details: (...args) => runtime.details(...args) };
   const control = createOpenChamberControlService({ poolRuntime });
   const tools = createAgentToolRuntime({ crypto, fsPromises, path, instanceDir: dataDir, executeAction: control.execute });
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -82,7 +82,7 @@ async function runSquad(tasks, scenario, limit = 2, landings = undefined, collec
       await tick();
     };
     await tick();
-    await scenario({ runtime: poolRuntime, local, restart, owner, prompts, notes, tick, act, report, idle });
+    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle });
   } finally {
     runtime.shutdown();
     local.stop();
@@ -388,153 +388,3 @@ it('keeps the accepted report when the owner finishes a task whose worker sessio
     for (let i = 0; i < 20; i++) await tick();
     expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'done', summary: 'Package ready' });
   }));
-
-const landingDesk = ({ judgedByLead = false } = {}) => {
-  const records = [];
-  const left = [];
-  const port = {
-    prepare: async (given, submitter) => {
-      if (!given.message) throw new Error('land.message is missing');
-      return { judgedByLead, repeated: false, record: { ...submitter, id: `land_${records.length}`, state: judgedByLead ? 'judge' : 'queued', returns: 0 } };
-    },
-    insert: ({ record }) => {
-      records.push(record);
-      return () => { records.splice(records.indexOf(record), 1); };
-    },
-    discard: async () => {}, withoutLand: (item) => left.push(item),
-  };
-  return { records, left, port: () => port };
-};
-const land = { directory: '/copy', message: 'fix: a' };
-
-it('does not stop a task at its limit while its final report is on its way to landing', () => {
-  const { records, port } = landingDesk();
-  const desk = port();
-  const { prepare } = desk;
-  let go;
-  desk.prepare = async (...args) => {
-    await new Promise((resolve) => { go = resolve; });
-    return prepare(...args);
-  };
-  return runSquad([{ key: 'build', brief: 'Build', budget: 1000 }], async ({ runtime, prompts, act, report, idle }) => {
-    const { running, stop } = runtime.budgets();
-    const [task] = running();
-    const sent = report(prompts[0], 'Built', { land });
-    await vi.waitFor(() => expect(go).toBeTruthy());
-    expect(stop(task, 1000)).toBe(false);
-    go();
-    await expect(sent).resolves.toMatchObject({ accepted: true });
-    await idle(prompts[0]);
-    expect(records).toHaveLength(1);
-    expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'done' });
-  }, 2, port);
-});
-
-it('stops a task again after a report that landing refused', () => {
-  const { port } = landingDesk();
-  return runSquad([{ key: 'build', brief: 'Build', budget: 1000 }], async ({ runtime, prompts, report }) => {
-    const { running, stop } = runtime.budgets();
-    await expect(report(prompts[0], 'Built', { land: { directory: '/copy' } })).rejects.toThrow('land.message is missing');
-    expect(stop(running()[0], 1000)).toBe(true);
-  }, 2, port);
-});
-
-it.each([
-  ['the last seen spend', 5000, 5000, 6000],
-  ['the spend of both attempts once it can be read again', null, 0, 6000],
-])('counts an attempt whose usage could not be read by %s', (_name, seen, first, total) => {
-  let indexed = seen === null ? null : { tokens: seen, cost: 0 };
-  return runSquad([{ key: 'build', brief: 'Build', budget: 90000 }], async ({ runtime, local, prompts, tick, act, idle }) => {
-    const { readUsage } = local;
-    local.readUsage = async () => null;
-    const spent = () => runtime.budgets().running()[0].spent.tokens;
-    await act('report.send', { state: 'needs-decision', summary: 'Half', question: 'Which one?' }, prompts[0]);
-    await idle(prompts[0]);
-    local.readUsage = readUsage;
-    expect((await act('squad.status')).tasks[0].spent?.tokens ?? 0).toBe(first);
-    await act('squad.answer', { key: 'build', answer: 'The first' });
-    await tick();
-    expect(prompts[1].id).toBe(prompts[0].id);
-    indexed = { tokens: 6000, cost: 0 };
-    expect(spent()).toBe(total);
-  }, 2, undefined, undefined, () => indexed);
-});
-
-it('holds what depends on a landing task until it is on the branch, and gives a failed one back without spending a rework', () => {
-  const { records, port } = landingDesk();
-  return runSquad([{ key: 'build', brief: 'Build', maxRework: 0, worker: 'builder' }, { key: 'ship', brief: 'Ship', dependsOn: ['build'] }], async ({ runtime, prompts, notes, tick, act, report, idle }) => {
-    await expect(report(prompts[0], 'Built', { land: { directory: '/copy' } })).rejects.toThrow('land.message is missing');
-    await expect(report(prompts[0], 'Built', { outcome: 'partial', land })).rejects.toThrow(/only with finished work/);
-    await expect(report(prompts[0], 'Built', { land })).resolves.toMatchObject({ accepted: true, land: expect.stringContaining('Do not wait') });
-    expect(records).toMatchObject([{ owner: 'ses_owner', worker: prompts[0].id, item: expect.stringMatching(/^squad_.*\/build$/) }]);
-    const { gate, release, returnTask } = runtime.landings();
-    expect(gate(records[0])).toBe('hold');
-    await idle(prompts[0]);
-    expect(gate(records[0])).toBe('go');
-    expect(prompts).toHaveLength(1);
-    expect((await act('squad.status')).tasks[1]).toMatchObject({ state: 'queued', waitingFor: [{ reason: 'dependency', key: 'build', state: 'landing' }] });
-
-    expect(returnTask(records[0], 'The proof ended with exit code 1')).toBe(true);
-    await tick();
-    expect(prompts).toHaveLength(2);
-    expect(prompts[1].id).toBe(prompts[0].id);
-    expect(prompts[1].text).toContain('The proof ended with exit code 1');
-    expect(gate(records[0])).toBe('gone');
-    await report(prompts[1], 'Built again', { land });
-    await idle(prompts[1]);
-    expect((await act('squad.status')).tasks[0].reworks ?? 0).toBe(0);
-    release(records[1]);
-    await tick();
-    expect(prompts).toHaveLength(3);
-    await report(prompts[2], 'Shipped');
-    await idle(prompts[2]);
-    expect(notes).toHaveLength(1);
-    expect(returnTask(records[1], 'late')).toBe(true);
-  }, 2, port);
-});
-
-it('does not finish a squad before its last task landed, and lets go of a stopped one', () => {
-  const { records, left, port } = landingDesk();
-  return runSquad([{ key: 'build', brief: 'Build' }, { key: 'read', brief: 'Read' }], async ({ runtime, prompts, notes, tick, act, report, idle }) => {
-    await report(prompts[0], 'Built', { land });
-    await report(prompts[1], 'Read');
-    expect(left).toEqual([expect.stringMatching(/\/read$/)]);
-    await idle(prompts[0]);
-    await idle(prompts[1]);
-    expect(notes).toEqual([]);
-    expect((await act('squad.status')).state).toBe('running');
-    runtime.landings().release(records[0]);
-    await tick();
-    expect(notes).toHaveLength(1);
-    await act('squad.close');
-    expect(runtime.landings().gate(records[0])).toBe('gone');
-  }, 2, port);
-});
-
-it('lands a task its owner has to judge only after they accept it', () => {
-  const { records, port } = landingDesk({ judgedByLead: true });
-  return runSquad([{ key: 'build', brief: 'Build' }], async ({ runtime, prompts, act, report, idle }) => {
-    await report(prompts[0], 'Built', { land });
-    await idle(prompts[0]);
-    expect(runtime.landings().gate(records[0])).toBe('hold');
-    await act('squad.accept', { key: 'build', reason: 'Good' });
-    expect(runtime.landings().gate(records[0])).toBe('go');
-  }, 2, port);
-});
-
-it('says quietly that a squad ended when all its work landed, and aloud when something is left to read', async () => {
-  for (const [others, quiet] of [[[{ key: 'check', brief: 'Check', verifies: 'build' }], true], [[{ key: 'read', brief: 'Read' }], undefined]]) {
-    const { records, port } = landingDesk();
-    const collect = vi.fn(async () => true);
-    await runSquad([{ key: 'build', brief: 'Build' }, ...others], async ({ runtime, prompts, tick, report, idle }) => {
-      await report(prompts[0], 'Built', { land });
-      await idle(prompts[0]);
-      await tick();
-      await report(prompts[1], 'Fine');
-      await idle(prompts[1]);
-      runtime.landings().release({ ...records[0], state: 'landed' });
-      await tick();
-      expect(collect.mock.calls.filter(([, { kind }]) => kind === 'result').map(([, note]) => note.quiet)).toEqual([quiet]);
-    }, 2, port, collect);
-  }
-});

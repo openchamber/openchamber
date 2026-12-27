@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadSqliteOpener, type SqliteConnection, type SqliteOpener } from '../message-search/sqlite.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { importInlineKnowledge } from '../pools/knowledge.js';
-import { areaMapsSchema, budgetSchema, directionSchema, landingSchema, schema } from './schema.js';
+import { directionSchema, schema } from './schema.js';
 
 const file = 'openchamber.sqlite';
 const sources = {
@@ -78,30 +78,15 @@ export function openOrchestrator(directory: string) {
     };
     if (!initialized()) db.transaction(() => {
       if (initialized()) return;
-      if (db.get('PRAGMA user_version')?.user_version !== 12) upgradeToTwelve(db, directory, open);
-      db.exec(`${budgetSchema} PRAGMA user_version=13`);
+      if (Number(db.get('PRAGMA user_version')?.user_version) < 9) upgradeToNine(db, directory, open);
+      db.exec(`CREATE TABLE IF NOT EXISTS board_marks(owner TEXT NOT NULL,item TEXT NOT NULL,through INTEGER NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(owner,item));
+        PRAGMA user_version=13`);
     });
     return db;
   } catch (error) {
     db.close();
     throw error;
   }
-}
-
-function upgradeToTwelve(db: SqliteConnection, directory: string, open: SqliteOpener) {
-  if (db.get('PRAGMA user_version')?.user_version !== 11) upgradeToEleven(db, directory, open);
-  db.exec(`${landingSchema} PRAGMA user_version=12`);
-}
-
-function upgradeToEleven(db: SqliteConnection, directory: string, open: SqliteOpener) {
-  if (db.get('PRAGMA user_version')?.user_version !== 10) upgradeToTen(db, directory, open);
-  db.exec(`CREATE TABLE board_marks(owner TEXT NOT NULL,item TEXT NOT NULL,through INTEGER NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(owner,item));
-    PRAGMA user_version=11`);
-}
-
-function upgradeToTen(db: SqliteConnection, directory: string, open: SqliteOpener) {
-  if (db.get('PRAGMA user_version')?.user_version !== 9) upgradeToNine(db, directory, open);
-  db.exec(`${areaMapsSchema} PRAGMA user_version=10`);
 }
 
 function upgradeToNine(db: SqliteConnection, directory: string, open: SqliteOpener) {

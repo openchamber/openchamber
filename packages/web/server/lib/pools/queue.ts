@@ -6,7 +6,6 @@ import { createMessageId } from '../dispatch-results/message.js';
 import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { parseSquadInput } from './input.js';
-import { raiseBudget, stopInstruction } from './budget.js';
 import { shownId } from './names.js';
 import { artifactPrompt } from './artifacts.js';
 import { messagePrompt, readdressPending } from './messaging.js';
@@ -25,7 +24,7 @@ export function projection(pool: Pool) {
     blocked: count('blocked'), questions: tasks.flatMap(t => t.question ? [{ key: t.key, question: t.question }] : []) };
 }
 
-export const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
+const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
 
 export function dependenciesFor(pool: Pool, item: Item) {
   const keys = new Set(item.dependsOn);
@@ -53,7 +52,7 @@ export function dependencyMet(pool: Pool, item: Item, key: string) {
   if (condition === 'result' && canAnalyze(pool, task)) {
     return task.outcome !== 'blocked' && task.outcome !== 'ready';
   }
-  return !task.landing?.open && task.accepted !== false && (task.outcome === 'pass' || (!task.outcome && condition === 'accepted'));
+  return task.accepted !== false && (task.outcome === 'pass' || (!task.outcome && condition === 'accepted'));
 }
 
 export function resourcesFor(item: Item) {
@@ -97,7 +96,7 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
   for (const input of tasks) {
     const prior = pool.tasks.find(t => t.key === input.key);
     if (prior) {
-      if (!isDeepStrictEqual(taskDefinition.parse(prior), taskDefinition.parse(input)) || (input.budget !== undefined && input.budget !== prior.budget)) {
+      if (!isDeepStrictEqual(taskDefinition.parse(prior), input)) {
         throw new Error(`Conflicting task key: ${input.key}`);
       }
       continue;
@@ -130,9 +129,7 @@ function requeue(task: Item) {
   task.accepted = false;
   delete task.escalated;
   delete task.closed;
-  delete task.landing;
   delete task.outcome;
-  delete task.overBudget;
   delete task.question;
   delete task.finishedAt;
 }
@@ -262,13 +259,11 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         const index = pool.tasks.indexOf(task);
         if (replacement.brief === undefined) {
           pool.tasks[index] = { ...task, ...givenFields(replacement, raw) };
-          if (replacement.budget !== undefined) raiseBudget(pool.tasks[index], replacement.budget);
           continue;
         }
         pool.tasks[index] = { ...task, worker: undefined, title: undefined, phases: undefined, phaseIndex: undefined,
-          verifies: undefined, area: undefined, followUp: undefined, linkedFinding: undefined, maxRework: undefined, requireAcceptance: undefined,
+          verifies: undefined, followUp: undefined, linkedFinding: undefined, maxRework: undefined, requireAcceptance: undefined,
           dependencyConditions: undefined, acceptance: undefined, ...replacement };
-        if (replacement.budget !== undefined) raiseBudget(pool.tasks[index], replacement.budget);
       }
       if (input.limit) pool.limit = input.limit;
       validate(pool);
@@ -293,7 +288,6 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       const help = task.continueAfterQuestion && task.history?.at(-1)?.requestedHelp;
       if ('answer' in input) {
         if (help) throw new Error('Answer a help request with attempt, decision and reason');
-        raiseBudget(task, input.budget);
         task.answer = input.answer;
       } else {
         if (!help || task.attempts !== input.attempt) throw new Error('No pending help request for this attempt');
@@ -422,7 +416,6 @@ function cancelAfter(pool: Pool, item: Item, reason: string) {
 
 function cancelBranch(pool: Pool, item: Item, reason: string) {
   cancelAfter(pool, item, reason);
-  delete item.landing;
   delete item.escalated;
   delete item.question;
   (item.decisions ??= []).push({ action: 'cancel', by: pool.owner, at: Date.now(), attempt: item.attempts, reason });
@@ -430,7 +423,7 @@ function cancelBranch(pool: Pool, item: Item, reason: string) {
   if (pool.state !== 'done') finish(pool);
 }
 
-export function rework(author: Item, verifier: Item | undefined, reason: string, authorized = false) {
+function rework(author: Item, verifier: Item | undefined, reason: string, authorized = false) {
   const count = author.reworks ?? 0;
   if (!authorized && count >= (verifier?.maxRework ?? author.maxRework ?? 2)) return false;
   author.reworks = count + 1;
@@ -444,15 +437,12 @@ export function rework(author: Item, verifier: Item | undefined, reason: string,
   return true;
 }
 
-const nothingToJudge = ({ state, tasks }: Pool) => state === 'done' && tasks.some(({ landing }) => landing?.landed)
-  && tasks.every((task) => task.state === 'cancelled' || task.landing?.landed || (task.verifies && task.accepted));
-
-export function finish(pool: Pool) {
+function finish(pool: Pool) {
   if (pool.state === 'stopping' && !pool.tasks.some(t => t.attempt)) pool.state = 'stopped';
-  else if (pool.tasks.every(t => (t.state === 'done' && (!t.landing?.open || t.closed)) || t.state === 'cancelled')) pool.state = 'done';
+  else if (pool.tasks.every(t => t.state === 'done' || t.state === 'cancelled')) pool.state = 'done';
   else return;
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'result',
-    text: completionNote(pool), ...(nothingToJudge(pool) && { quiet: true }) });
+    text: completionNote(pool) });
 }
 
 function reviewLine(pool: Pool, item: Item) {
@@ -460,10 +450,10 @@ function reviewLine(pool: Pool, item: Item) {
   const check = pool.tasks.find((task) => task.verifies === item.key && task.state !== 'cancelled');
   if (check) return `Your result is checked by task ${check.key}, which starts only after you report done. That check is the review of your work: do not ask for another.`;
   if (item.requireAcceptance) return 'The owner judges your result before it counts. Report done with your verdict and wait for nothing.';
-  return 'Finished changes you hand over with land are done. If you cannot hand them over and they count only after the owner acts, such as arranging a review, ask for it with state needs-decision and question. Do not report them as partial.';
+  return 'If finished changes count only after the owner acts, such as arranging a review, ask for it with state needs-decision and question. Do not report them as partial.';
 }
 
-function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string, areaText: string) {
+function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string) {
   const phase = item.phases?.[item.phaseIndex ?? 0];
   const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
   return [
@@ -472,7 +462,7 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     'After all jobs end, use state done for completed work. Give a short summary and evidence. Findings are observations [{id,title,detail}]. A study can succeed with findings. For a verdict use outcome pass, fail or partial. A negative audit is done with outcome fail. Use state failed without a verdict for a technical failure. For a decision send state needs-decision and question. Plain text never submits a report.',
     `To request another worker, finish your jobs and send openchamber_report with state:"needs-decision". If the tool lists help, include summary and help:{task:"specific subtask and expected result",reason:"why another worker is needed"}. Otherwise use question:"${helpPrefix} specific subtask and expected result" and summary:"why another worker is needed". End the turn. Only the owner assigns help. Continue from Owner answer and Inputs when resumed.`,
     item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
-      : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request. When finished changes in your copy have to reach the branch, add land:{directory:"/absolute/path/of/your/copy",message:"commit message"} instead of landing them yourself or waiting: OpenChamber proves and lands them. If it refuses because landing is off, send the report without land.',
+      : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request.',
     reviewLine(pool, item),
     item.verifies ? `Independently verify ${item.verifies}. Require direct evidence for pass. Give reproducible findings for fail.` : '',
     phase ? `Only perform phase ${phase.name}: ${phase.brief}. ${more ? 'Report outcome ready with evidence when this phase ends. The scheduler starts the next phase.' : 'This is the final phase.'}` : '',
@@ -483,10 +473,9 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     `Goal: ${pool.goal}`, `Role: ${profile.name}. ${profile.instructions ?? ''}`,
     `Available roles: ${pool.roles.map(r => r.name).join(', ')}. Existing keys: ${pool.tasks.map(t => t.key).join(', ')}`,
     `Task ${item.key}: ${item.brief}`, `Acceptance: ${item.acceptance ?? 'Report evidence of your result.'}`,
-    areaText,
     `Owner answer: ${item.answer ?? ''}`, taskInputs(pool, item),
-    `Shared facts${areaText ? ' about your area' : ''}: ${JSON.stringify(recent)}`,
-    `During this task use openchamber squad.knowledge with squadId "${shownId(pool.poolId)}" and squad:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.newest}. When hasMore use the returned after. Active workers receive batched updates. Write a fact only if it is a rule, path or measured number another task needs. Query for it first and skip it if someone already wrote it. An empty knowledge list is fine.`,
+    `Shared facts: ${JSON.stringify(recent)}`,
+    `During this task use openchamber squad.knowledge with squadId "${shownId(pool.poolId)}" and squad:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. Active workers receive batched updates. Write a fact only if it is a rule, path or measured number another task needs. Query for it first and skip it if someone already wrote it. An empty knowledge list is fine.`,
   ].filter(Boolean).join('\n');
 }
 
@@ -503,7 +492,7 @@ export type Blocker =
   | { reason: 'squad-limit'; running: number; limit: number }
   | { reason: 'role-limit'; role: string; running: number; limit: number }
   | { reason: 'worker'; worker: string; key: string }
-  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing' | 'landing' }
+  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing' }
   | { reason: 'resource'; name: string; squadId: string; key?: string | undefined };
 
 export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
@@ -520,8 +509,7 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   const occupied = running.find(t => (worker && t.attempt?.worker === worker) || (t.replyTo ?? t.key) === source);
   if (occupied) found.push({ reason: 'worker', worker: worker ?? source, key: occupied.key });
   for (const key of dependenciesFor(pool, item)) {
-    const task = pool.tasks.find(t => t.key === key);
-    const state = task?.state === 'done' && task.accepted && task.landing?.open ? 'landing' : task?.state ?? 'missing';
+    const state = pool.tasks.find(t => t.key === key)?.state ?? 'missing';
     if (!dependencyMet(pool, item, key)) found.push({ reason: 'dependency', key, state });
   }
   for (const name of resourcesFor(item)) {
@@ -539,12 +527,12 @@ export function* eligibleTasks(pool: Pool, held: Held, candidate?: Item) {
   }
 }
 
-export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof latest> = () => ({ facts: [], newest: 0, omitted: 0 }), candidate?: Item, areaText = '') {
+export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof latest> = () => ({ facts: [], newest: 0, omitted: 0 }), candidate?: Item) {
   for (const { item, profile } of eligibleTasks(pool, held, candidate)) {
     const facts = recent();
     const fence = randomUUID();
     item.attempt = { fence, profile, ...resumeWorker(pool, item, profile), knowledgeAfter: facts.newest,
-      prompt: prompt(pool, item, profile, facts, fence, areaText), admitted: false, claimedAt: Date.now() };
+      prompt: prompt(pool, item, profile, facts, fence), admitted: false, claimedAt: Date.now() };
     if (item.history?.at(-1)?.requestedHelp) delete item.answer;
     delete item.continueAfterQuestion;
     item.state = 'running';
@@ -615,14 +603,8 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     const { decision, reason } = resolution;
     delete item.outcome;
     item.accepted = false;
-    closeAttempt(pool, item, item.attempt?.report, decision === 'limit' ? reason : `Stopped by the owner: ${reason}`, usage, idleId, context);
+    closeAttempt(pool, item, item.attempt?.report, `Stopped by the owner: ${reason}`, usage, idleId, context);
     item.reason = reason;
-    if (decision === 'limit') {
-      item.state = 'blocked';
-      item.continueAfterQuestion = true;
-      ask(pool, item, reason, stopInstruction(item.key, item.spent?.tokens ?? 0));
-      return;
-    }
     if (decision === 'cancel') {
       item.state = 'cancelled';
       readdressPending(pool, item);

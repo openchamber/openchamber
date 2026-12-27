@@ -738,8 +738,6 @@ describe('workflow runtime', () => {
     expect(agents.started).toEqual([]);
 
     allowed = true;
-    const asked = await runtime.proposeToUser({ script: script("return agent('never')") }, { sessionId: waiting.parentSessionId ?? 'ses_parent', directory: '/project' });
-    expect(asked.state).toBe('awaiting-approval');
     const started = await act('workflow.run', { script: script("return agent('one')") });
     expect(started).toMatchObject({ state: 'running', note: expect.stringContaining('started without waiting for approval') });
     expect((await finished(started.runId)).state).toBe('completed');
@@ -1292,16 +1290,6 @@ describe('workflow runtime', () => {
     const status = await act('workflow.status', { runId });
     expect(status).toMatchObject({ state: 'failed', error: "early (line 3, column 25)\n3 | if (a === 'stop') throw new Error('early')" });
     expect(status.agents.filter((agent) => agent.state === 'completed').map((agent) => agent.label).sort()).toEqual(['A', 'B', 'C']);
-  });
-
-  it('withdraws a waiting run without a word to the session', async () => {
-    const agents = fakeAgentSessions();
-    const { runtime, act } = await setup(agents);
-    const { runId } = await runtime.proposeToUser({ script: script('return 1') }, { sessionId: 'ses_parent', directory: '/project' });
-    await runtime.withdraw({ runId });
-    await runtime.deliverPending();
-    expect(agents.reports).toEqual([]);
-    expect(await act('workflow.status', { runId })).toMatchObject({ state: 'declined' });
   });
 
   it('records a decline without waking the session', async () => {

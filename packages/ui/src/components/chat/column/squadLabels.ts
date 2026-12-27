@@ -1,9 +1,9 @@
 import type { SquadRow } from '@/hooks/usePoolDetails';
 import type { useI18n } from '@/lib/i18n';
-import type { LeadDirection } from './useOverview';
+import type { OverviewState } from './useOverview';
 
 type Translate = ReturnType<typeof useI18n>['t'];
-export type Squad = LeadDirection['pools'][number];
+export type Squad = NonNullable<OverviewState['data']>['pools'][number];
 
 export function squadOutcome(outcome: SquadRow['outcome'], t: Translate) {
   return outcome ? t(`lead.squad.${outcome}`) : '';

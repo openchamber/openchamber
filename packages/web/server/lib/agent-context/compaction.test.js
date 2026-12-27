@@ -7,25 +7,35 @@ const sessions = {
   lead: { kind: null, leadDirectory: '/repo', archived: null },
   chat: { kind: null, leadDirectory: null, archived: null },
 };
-const start = () => {
+const start = (settings = {}) => {
   let listener;
   let clock = 0;
   const compact = vi.fn(async () => undefined);
-  createAgentCompaction({ events: { subscribeEvent: (next) => { listener = next; return () => {}; } }, indexed: (id) => sessions[id], compact, now: () => clock });
+  createAgentCompaction({ events: { subscribeEvent: (next) => { listener = next; return () => {}; } }, indexed: (id) => sessions[id], compact, readSettings: async () => settings, now: () => clock });
   const step = (sessionID, read, finish = 'tool-calls', at = {}) => listener({ ...at, payload: { type: 'session.step.ended', data: { sessionID, finish, tokens: { input: 10, cache: { read, write: 0 } } } } });
   return { step, compact, emit: (type, sessionID) => listener({ payload: { type, data: { sessionID } } }), pass: (ms) => { clock += ms; } };
 };
 
-it.each(['child', 'squad', 'lead'])('compacts a %s once it passes 160k tokens mid-turn, once per compaction', (id) => {
+it.each(['child', 'squad', 'lead'])('compacts a %s once it passes 160k tokens mid-turn, once per compaction', async (id) => {
   const { step, compact, emit } = start();
   step(id, 159_000);
   expect(compact).not.toHaveBeenCalled();
   step(id, 160_000);
   step(id, 170_000);
+  await Promise.resolve();
   expect(compact.mock.calls).toEqual([[id]]);
   emit('session.compaction.ended', id);
   step(id, 161_000);
+  await Promise.resolve();
   expect(compact).toHaveBeenCalledTimes(2);
+});
+
+it('leaves leads alone when the user turned their shortening off, and only leads', async () => {
+  const { step, compact } = start({ leadsAutoCompact: false });
+  step('lead', 200_000);
+  step('child', 200_000);
+  await Promise.resolve();
+  expect(compact.mock.calls).toEqual([['child']]);
 });
 
 it("leaves the user's chats, unknown sessions and other machines alone", () => {
@@ -44,13 +54,15 @@ it('does not summarize work that just ended, but does when the session goes on l
   expect(compact).toHaveBeenCalledTimes(1);
 });
 
-it('asks again 10 minutes after a compaction that never came', () => {
+it('asks again 10 minutes after a compaction that never came', async () => {
   const { step, compact, pass } = start();
   step('lead', 200_000);
   pass(9 * 60_000);
   step('lead', 210_000);
+  await Promise.resolve();
   expect(compact).toHaveBeenCalledTimes(1);
   pass(60_000);
   step('lead', 220_000);
+  await Promise.resolve();
   expect(compact).toHaveBeenCalledTimes(2);
 });

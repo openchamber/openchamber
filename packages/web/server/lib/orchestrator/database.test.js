@@ -79,39 +79,25 @@ it('rolls back failed imports, keeps the event cursor and never replays retained
   original.close();
 });
 
-it('adds the board marks to a version 10 file and keeps its records', () => {
+it.each([9, 10, 13])('opens a version %i file, keeps its records and marks, and creates no table of a removed feature', (version) => {
   const journal = createLeadJournal(directory, Error);
   journal.add('owner', { topic: 'Schedule', decision: 'Wait', reason: 'Review' }, 1);
   journal.close();
   const old = loadSqliteOpener()(join(directory, 'openchamber.sqlite'));
-  old.exec('DROP TABLE budget_projects; DROP TABLE budget_items; DROP TABLE budget_days; DROP TABLE budget_sessions; DROP TABLE landing_projects; DROP TABLE landing_records; DROP TABLE landing_copies; DROP TABLE landing_lease; DROP TABLE landing_limits; DROP TABLE board_marks; PRAGMA user_version=10');
+  if (version < 11) old.exec('DROP TABLE board_marks');
+  if (version === 13) old.exec("CREATE TABLE area_maps(id TEXT); INSERT INTO area_maps VALUES('left over')");
+  old.exec(`PRAGMA user_version=${version}`);
   old.close();
   const upgraded = createLeadJournal(directory, Error);
   try {
+    const db = upgraded.database();
+    expect(db.get('PRAGMA user_version').user_version).toBe(13);
     expect(upgraded.page('owner').decisions[0].decision).toBe('Wait');
-    upgraded.database().run("INSERT INTO board_marks VALUES('owner','ses_a',1,1)");
+    expect(db.all("SELECT name FROM sqlite_master WHERE name GLOB 'budget_*' OR name GLOB 'landing_*' OR name GLOB 'area_*'").length).toBe(version === 13 ? 1 : 0);
+    db.run("INSERT INTO board_marks VALUES('owner','ses_a',1,1)");
     upgraded.remove('owner');
-    expect(upgraded.database().all('SELECT * FROM board_marks')).toEqual([]);
+    expect(db.all('SELECT * FROM board_marks')).toEqual([]);
   } finally {
     upgraded.close();
-  }
-});
-
-it('adds the landing tables to a version 11 file and keeps its records', () => {
-  const journal = createLeadJournal(directory, Error);
-  journal.add('owner', { topic: 'Schedule', decision: 'Wait', reason: 'Review' }, 1);
-  journal.database().run("INSERT INTO board_marks VALUES('owner','ses_a',1,1)");
-  journal.close();
-  const old = loadSqliteOpener()(join(directory, 'openchamber.sqlite'));
-  old.exec('DROP TABLE budget_projects; DROP TABLE budget_items; DROP TABLE budget_days; DROP TABLE budget_sessions; DROP TABLE landing_projects; DROP TABLE landing_records; DROP TABLE landing_copies; DROP TABLE landing_lease; DROP TABLE landing_limits; PRAGMA user_version=11');
-  old.close();
-  const db = openOrchestrator(directory);
-  try {
-    expect(db.get('PRAGMA user_version').user_version).toBe(13);
-    expect(db.get('SELECT item FROM board_marks').item).toBe('ses_a');
-    expect(db.get('SELECT count(*) AS n FROM lead_decisions').n).toBe(1);
-    expect(db.all('SELECT * FROM landing_records')).toEqual([]);
-  } finally {
-    db.close();
   }
 });

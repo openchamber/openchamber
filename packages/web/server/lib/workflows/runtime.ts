@@ -243,7 +243,7 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  const settleRun = async (run: WorkflowRun, state: Ending['state'], { error, result, resume, quiet = false }: Omit<Ending, 'state'> & { quiet?: boolean }) => {
+  const settleRun = async (run: WorkflowRun, state: Ending['state'], { error, result, resume }: Omit<Ending, 'state'>) => {
     run.state = state;
     run.endedAt = now();
     if (error) run.error = error;
@@ -254,7 +254,7 @@ export const createWorkflowRuntime = ({
       if (run.trigger) onTriggeredRunEnded(run.trigger.key);
       return;
     }
-    const report = { messageId: createMessageId(now()), delivered: quiet, resume };
+    const report = { messageId: createMessageId(now()), delivered: false, resume };
     uncommittedReports.add(report);
     run.report = report;
     await persist(run, { immediate: true });
@@ -467,10 +467,10 @@ export const createWorkflowRuntime = ({
     return { runId: run.id, state: 'running' };
   };
 
-  const decline = async ({ runId }: RunInput, { quiet = false }: { quiet?: boolean } = {}) => {
+  const decline = async ({ runId }: RunInput) => {
     const run = await requireRun(runId);
     if (run.state !== 'awaiting-approval') throw new OpenChamberControlError(`The run is ${run.state}, not waiting for approval`, 409);
-    await withRollback(run, () => settleRun(run, 'declined', { resume: false, quiet }));
+    await withRollback(run, () => settleRun(run, 'declined', { resume: false }));
     await deliverReport(run);
     return { runId: run.id, state: run.state };
   };
@@ -546,7 +546,7 @@ export const createWorkflowRuntime = ({
       status: source.current === null ? 'missing' : source.current.trim() === run.script.trim() ? 'same' : 'changed',
     };
     return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile,
-      roundPlan: run.round?.plan, directory: run.directory };
+      roundPlan: run.round?.plan };
   };
 
   const agentDetail = async ({ runId, key }: RunInput & { key: string }) => {
@@ -783,7 +783,5 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  const proposeToUser = (input: Pick<WorkflowInput, 'script'>, { sessionId, directory }: { sessionId: string; directory: string }) => propose(input, { sessionId, directory });
-  const withdraw = ({ runId }: RunInput) => decline({ runId }, { quiet: true });
-  return { executeAction, proposeToUser, withdraw, status: ({ runId }: RunInput) => status({ runId }), approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, pendingWorkflowNodes, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, hasRunnableWork, shutdown: engine.shutdown };
+  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, pendingWorkflowNodes, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, hasRunnableWork, shutdown: engine.shutdown };
 };

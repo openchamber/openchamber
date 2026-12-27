@@ -1,6 +1,5 @@
 import { rememberFollowUps } from '../work-board/squad-items.js';
 import { z } from 'zod';
-import { assertArea, createAreaMaps, type AreaMaps, type AttachedMaps } from '../area-maps/runtime.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
@@ -13,19 +12,14 @@ import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projectio
 import { parseSquadInput } from './input.js';
 import { createWorkerAccess } from './worker-access.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
-import { landingNote } from '../landing/submit.js';
-import { createSquadBudgets } from './budget.js';
-import { createSquadLandings, type LandingPort, type Submission } from './landing.js';
 import type { SquadNote } from '../watch/contracts.js';
 import { shown, shownId, shownNote, storedId } from './names.js';
 import { poolStatus, type UsageOf } from './status.js';
 import { createPoolStore, type PoolPlan } from './store.js';
-import { areasNamed, areaKey, prepareAreas } from './areas.js';
 import { createSupervision, recordReport, type PoolEvents } from './supervision.js';
 
 interface Options {
   dataDir: string;
-  areaMaps?: AreaMaps | undefined;
   local: WorkflowAgentSessions;
   machines: () => MachineAgentPort | null;
   postSynthetic: (session: string, body: SyntheticMessage) => Promise<void>;
@@ -35,8 +29,6 @@ interface Options {
   ownerDirectory: (session: string) => Promise<string>;
   usageOf?: UsageOf | undefined;
   events?: PoolEvents | undefined;
-  landings?: (() => LandingPort | undefined) | undefined;
-  mayStart?: ((directory: string) => boolean) | undefined;
 }
 
 const USAGE_TIMEOUT_MS = 15_000;
@@ -55,14 +47,11 @@ function elsewhere(pool: { pid?: number | undefined }) {
 
 export function createPoolRuntime(options: Options) {
   const store = createPoolStore(options.dataDir);
-  const { areaMaps = createAreaMaps({ dataDir: options.dataDir }) } = options;
   const agents = createWorkflowAgentRouter(options);
   const live = new Map<string, AbortController>();
   const delivering = new Set<string>();
-  const submitting = new Map<symbol, string | undefined>();
   const rotatedNotes = new Set<string>();
   let closed = false;
-  let preparing = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const list = store.owned;
   const followUpsIn = rememberFollowUps(store.get);
@@ -85,8 +74,6 @@ export function createPoolRuntime(options: Options) {
     return Boolean(owner);
   }
 
-  const landings = createSquadLandings({ port: () => options.landings?.(), get: store.get, finishedSince: store.finishedSince, update, wake });
-  const budgets = createSquadBudgets({ store, agents, usageOf: (id, node) => options.usageOf?.(id, node) ?? null, isSubmitting: (fence) => [...submitting.values()].includes(fence), update, wake });
   const supervision = createSupervision({ update, wake, events: options.events, runsCommand: options.local.runsCommand });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
@@ -97,7 +84,7 @@ export function createPoolRuntime(options: Options) {
     try {
       try {
         const { kind } = note;
-        const collected = kind !== 'question' && await options.collect?.(pool.owner, { id: note.id, squad: shownId(pool.poolId), kind, text: shownNote(note.text), quiet: note.quiet });
+        const collected = kind !== 'question' && await options.collect?.(pool.owner, { id: note.id, squad: shownId(pool.poolId), kind, text: shownNote(note.text) });
         const outcome = collected ? 'sent' : await sendSyntheticWithConflictRecovery(currentId, {
           isCurrent: () => !closed && Boolean(store.get(pool.poolId)?.outbox.some(n => n.id === currentId)),
           send: (id) => options.postSynthetic(pool.owner, {
@@ -156,16 +143,12 @@ export function createPoolRuntime(options: Options) {
       Object.assign(attempt, patch);
       supervision.watch(poolId, attempt);
     };
-    const lastSeen = ({ attempt: ended }: Item): Usage | null => {
-      const seen = ended?.sessionId ? budgets.usage(ended.sessionId, ended.placed?.nodeId ?? null) : null;
-      return seen?.tokens === undefined ? null : { input: seen.tokens, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: seen.cost ?? 0 };
-    };
     const complete = (text: string, error?: string, idleId?: string, context?: string) => update(poolId, state => {
       const task = current(state);
       if (!task) return false;
       const delivered = task.attempt?.delivered;
       state.outbox = state.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
-      settle(state, task, text, error, (delivered ? delivered.usage : usage) ?? lastSeen(task), idleId, context);
+      settle(state, task, text, error, delivered ? delivered.usage : usage, idleId, context);
       if (!error) checkLinks(state);
       return true;
     });
@@ -239,7 +222,7 @@ export function createPoolRuntime(options: Options) {
 
   const status = (pool: Pool, plans: PoolPlan[]) => {
     supervision.checkpoint(pool);
-    return poolStatus(pool, plans, budgets.usage, Date.now());
+    return poolStatus(pool, plans, options.usageOf ?? (() => null), Date.now());
   };
   const access = createWorkerAccess({ store, wake, status, enabled: options.enabled, changed: options.changed, postSynthetic: options.postSynthetic, machines: options.machines });
   function withStatus(squads: ReturnType<typeof list>) {
@@ -253,12 +236,11 @@ export function createPoolRuntime(options: Options) {
   function squads(owner: string, id?: string) {
     const all = list(owner);
     const wanted = all.filter(({ poolId, closedAt }) => (id ? poolId === id : closedAt === undefined));
-    return { squads: withStatus(wanted), followUps: new Set(all.flatMap(followUpsIn)), closed: all.filter(({ closedAt }) => closedAt !== undefined), closedTasks: all.reduce((sum, { done, closedAt }) => sum + (closedAt === undefined ? 0 : done), 0) };
+    return { squads: withStatus(wanted), followUps: new Set(all.flatMap(followUpsIn)), closedTasks: all.reduce((sum, { done, closedAt }) => sum + (closedAt === undefined ? 0 : done), 0) };
   }
 
-  function schedule(enabled: boolean, maps: ReadonlyMap<string, AttachedMaps>) {
-    if (closed) return false;
-    const unprepared = new Set<Pool>();
+  function schedule(enabled: boolean) {
+    if (closed) return;
     const active = store.transaction(save => {
       const plans = store.plans();
       const held = heldResources(plans);
@@ -278,16 +260,10 @@ export function createPoolRuntime(options: Options) {
         pool.pid = process.pid;
       }
       if (enabled) {
-        const candidates = ours.flatMap(pool => [...eligibleTasks(pool, held)].map(({ item, profile }) => ({ pool, item, profile })));
+        const candidates = ours.flatMap(pool => [...eligibleTasks(pool, held)].map(({ item }) => ({ pool, item })));
         candidates.sort((a, b) => (a.item.queuedAt ?? 0) - (b.item.queuedAt ?? 0));
-        for (const { pool, item, profile } of candidates) {
-          if (unprepared.has(pool) || (item.attempts === 0 && !item.verifies && !item.replyTo && options.mayStart?.(pool.directory) === false)) continue;
-          const map = item.area?.length ? maps.get(areaKey(pool, item, profile)) : undefined;
-          if (item.area?.length && !map) {
-            unprepared.add(pool);
-            continue;
-          }
-          if (!claim(pool, held, () => store.latest(pool.poolId, map?.terms), item, map?.text)) continue;
+        for (const { pool, item } of candidates) {
+          if (!claim(pool, held, () => store.latest(pool.poolId), item)) continue;
           if (item.attempt) item.attempt.reportRequired = true;
           changed.add(pool);
           for (const id of resourcesFor(item)) held.set(id, { poolId: pool.poolId, key: item.key });
@@ -318,25 +294,11 @@ export function createPoolRuntime(options: Options) {
       if (enabled) access.flush(pool);
       for (const note of pool.outbox) void deliver(pool, note);
     }
-    return unprepared.size > 0;
   }
 
-  function prepare() {
-    if (preparing) return;
-    preparing = true;
-    void prepareAreas(store, areaMaps, elsewhere).finally(() => { preparing = false; }).then(pass, (error) => {
-      console.warn('[squad] Could not read area maps:', reason(error));
-      later();
-    });
-  }
-
-  function wake() { pass(new Map()); }
-
-  function pass(maps: ReadonlyMap<string, AttachedMaps>) {
+  function wake() {
     if (closed || !store.exists()) return;
-    void options.enabled().then((enabled) => {
-      if (schedule(enabled, maps)) prepare();
-    }).catch(error => {
+    void options.enabled().then(schedule).catch(error => {
       console.warn('[squad] Could not schedule:', reason(error));
       later();
     });
@@ -359,13 +321,11 @@ export function createPoolRuntime(options: Options) {
     }
   }
 
-  function receiveReport(session: string, id: string, input: ReturnType<typeof readWorkerReport>, remote?: Remote, poolFence?: string, poolReportId?: string, submission: Submission = { undo: () => {} }) {
-    const { artifacts, help, map, land, ...body } = input;
+  function receiveReport(session: string, id: string, input: ReturnType<typeof readWorkerReport>, remote?: Remote, poolFence?: string, poolReportId?: string) {
+    const { artifacts, help, ...body } = input;
     const fence = remote?.fence ?? z.string().min(1).parse(poolFence);
     const reportId = z.string().min(1).max(512).optional().parse(remote?.reportId ?? poolReportId);
     let duplicate = false;
-    let item = '';
-    let learned: { directory: string; areas: string[]; source: string } | undefined;
     const accepted = update(id, pool => {
       const task = pool.tasks.find(t => t.state === 'running' && t.attempt?.fence === fence);
       const attempt = task?.attempt;
@@ -377,11 +337,7 @@ export function createPoolRuntime(options: Options) {
       }
       if (attempt.report) throw new OpenChamberControlError('Your final report for this attempt is already accepted. Nothing more to send, end your turn.', 409);
       if (attempt.delivered || attempt.resolution) return false;
-      if (map) assertArea(task.area ?? [], map);
-      if (land !== undefined) landings.attach(task, submission);
       attempt.sessionId = session;
-      item = `${shownId(id)}/${task.key}`;
-      learned = { directory: pool.directory, areas: task.area ?? [], source: item };
       if (reportId) (attempt.reportIds ??= []).push(reportId);
       const report: Report = { ...body, knowledge: body.knowledge ?? [], tasks: body.tasks ?? [] };
       if (help) {
@@ -413,33 +369,9 @@ export function createPoolRuntime(options: Options) {
     });
     if (duplicate) return { accepted: true };
     if (!accepted) throw new OpenChamberControlError('Only the active worker may report for this attempt', 403);
-    if (land === undefined && !help && !input.question && ['done', 'failed'].includes(input.state ?? 'done')) landings.withoutLand(item);
     supervision.reported(fence);
     if (!remote && artifacts?.length) discardStagedArtifacts(fence, artifacts);
-    if (map && learned) {
-      void areaMaps.learn(learned.directory, learned.areas, map, learned.source).then((refused) => {
-        if (refused) console.warn(`[squad] ${refused}`);
-      }).catch((error) => console.warn('[squad] Could not save map corrections:', reason(error)));
-      if (!map.area && !learned.areas.length) return { accepted: true, note: 'map was not saved: this task had no area map.' };
-    }
-    return { accepted: true, ...(submission.land && { land: landingNote(submission.land) }) };
-  }
-
-  async function takeReport(session: string, id: string, raw: JsonValue, fence?: string, reportId?: string) {
-    const input = readWorkerReport(raw);
-    const mark = Symbol(fence);
-    submitting.set(mark, fence);
-    try {
-      const submission = await landings.submit(session, id, input, fence, reportId);
-      try {
-        return receiveReport(session, id, input, undefined, fence, reportId, submission);
-      } catch (error) {
-        submission.undo();
-        throw error;
-      }
-    } finally {
-      submitting.delete(mark);
-    }
+    return { accepted: true };
   }
 
   function workerAction(session: string, id: string, action: string, raw: JsonValue, remote?: Remote, poolFence?: string, poolReportId?: string) {
@@ -449,14 +381,7 @@ export function createPoolRuntime(options: Options) {
   async function executeAction(action: string, input: { squad?: unknown; squadId?: unknown; poolFence?: unknown; poolReportId?: unknown }, owner?: string | null) {
     if (!owner || !await options.enabled()) throw new OpenChamberControlError('A squad needs an enabled control tool and a calling session', 403);
     const id = () => storedId(z.string().min(1).parse(input.squadId));
-    const checkAreas = async (directory: string | undefined) => {
-      if (directory) await areaMaps.assertKnown(directory, areasNamed(z.json().optional().parse(input.squad)));
-    };
     if (['squad.knowledge', 'squad.message', 'squad.messages', 'squad.status', 'squad.result', 'report.send'].includes(action)) {
-      if (action === 'report.send') {
-        await checkAreas(store.get(id())?.directory);
-        return takeReport(owner, id(), z.json().parse(input.squad ?? {}), z.string().optional().parse(input.poolFence), z.string().optional().parse(input.poolReportId));
-      }
       return workerAction(owner, id(), action, z.json().parse(input.squad ?? {}), undefined,
         z.string().optional().parse(input.poolFence), z.string().optional().parse(input.poolReportId));
     }
@@ -468,7 +393,6 @@ export function createPoolRuntime(options: Options) {
       if (!pool || pool.owner !== owner) throw new OpenChamberControlError('Squad not found for this owner', 404);
       return pool;
     };
-    await checkAreas(action === 'squad.create' ? directory : owned().directory);
     const result = store.transaction(save => {
       if (action === 'squad.create') {
         const pool = create(owner, directory, parseSquadInput(action, createInput, input.squad));
@@ -514,11 +438,10 @@ export function createPoolRuntime(options: Options) {
       }
     });
     supervision.shutdown();
-    areaMaps.close();
     store.close();
   }
   const nodes = () => store.plans().flatMap(p => p.workers.flatMap(worker => worker.machine?.nodeId ?? []));
   const executing = (poolId: string) => store.plans(poolId).flatMap(p => p.workers.flatMap(worker =>
     live.has(worker.fence) ? [{ sessionId: worker.sessionId, machine: worker.machine }] : []));
-  return { list, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, landings, budgets, details: store.details };
+  return { list, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, details: store.details };
 }

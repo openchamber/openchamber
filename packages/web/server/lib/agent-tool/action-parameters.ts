@@ -16,7 +16,7 @@ export const LINK_PARAMETER = {
 
 const project = ['projectId', 'directory'];
 const session = [...project, 'sessionId'];
-const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult', 'answerNow', 'directionId', 'budget'];
+const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult', 'answerNow'];
 const checkout = ['worktree', 'branch', 'startRef', 'existingBranch', 'folder'];
 const task = [...project, 'taskId', 'target'];
 const target = ['ref', 'selector'];
@@ -26,9 +26,6 @@ export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeou
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : action === 'squad.create' ? ['squad'] : ['squadId', 'squad']])),
-  'map.write': [...project, 'area', 'map'],
-  'map.read': [...project, 'area'],
-  'map.list': project,
   'projects.list': ['target'],
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
@@ -37,7 +34,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],
   'session.track': ['sessionId'],
-  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'lead', 'area', 'target'],
+  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'lead', 'target'],
   'session.send': [...session, ...dispatch],
   'session.fork': [...session, ...dispatch, 'messageId'],
   'session.status': session,
@@ -56,11 +53,9 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'lead.brief': [...session, 'brief', 'edits', 'strands'],
   'lead.publish': [],
   'lead.board': ['item', 'judged'],
-  'lead.landing': ['landing', 'item', 'decision', 'reason'],
-  'lead.budget': ['cap', 'item', 'budget'],
   'lead.team': [],
-  'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'directionId', 'before'],
-  'lead.digest': [...session, 'questions', 'tracks', 'news', 'suggestions'],
+  'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'before'],
+  'lead.digest': [...session, 'questions', 'news', 'suggestions'],
   'file.open': ['path', 'directory'],
   'folder.list': project,
   'folder.create': [...project, 'name', 'parentId'],
@@ -121,7 +116,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'workflow.save': ['script', 'overwrite'],
   'workflow.list': [],
   'workflow.answer': ['answer'],
-  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver', 'map', 'land'],
+  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver'],
 }));
 
 const DISPATCH_ACTIONS = new Set(['session.create', 'session.send', 'session.fork']);

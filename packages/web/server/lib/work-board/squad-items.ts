@@ -54,7 +54,7 @@ const queued = (pool: Pool, { waitingFor = [], queuedAt }: TaskStatus): Placed =
   const [first] = dependencies.length ? dependencies : waitingFor;
   const cause = first && { ...blockerCause(pool, first), ...(dependencies.length > 1 && { count: dependencies.length - 1 }) };
   if (dependencies.length) return { state: 'planned', since, why: `waits for ${dependencies.map(blockerText).join(', ')}`, cause };
-  return { state: 'ready', since, cause, free: waitingFor.every(({ reason }) => reason === 'resource'), why: waitingFor.length ? waitingFor.map(blockerText).join('; ') : 'starts as soon as the scheduler takes it' };
+  return { state: 'ready', since, cause, why: waitingFor.length ? waitingFor.map(blockerText).join('; ') : 'starts as soon as the scheduler takes it' };
 };
 
 const waitOf = ({ updates = [], waitSince }: NonNullable<Item['attempt']>, now: number) => {
@@ -81,9 +81,9 @@ const running = (attempt: NonNullable<Item['attempt']>, now: number): Placed => 
   return { state: 'working', since, why: said, said };
 };
 
-const blocked = ({ history, question, finishedAt, overBudget }: Item): Placed => {
+const blocked = ({ history, question, finishedAt }: Item): Placed => {
   const report = history?.at(-1)?.report;
-  const asks = overBudget !== undefined || Boolean(report?.question) || report?.state === 'needs-decision' || report?.outcome === 'blocked';
+  const asks = Boolean(report?.question) || report?.state === 'needs-decision' || report?.outcome === 'blocked';
   const said = question ? oneLine(question, WHY_SHOWN) : null;
   return { state: asks ? 'needs decision' : 'stopped', since: finishedAt ?? null, why: said, said, cause: { code: asks ? 'needsLead' : 'failed' }, settledBy: `squad.answer or ${CLOSE}` };
 };

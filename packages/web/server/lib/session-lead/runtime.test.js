@@ -233,15 +233,15 @@ describe('lead actions', () => {
     await expect(actions.execute('lead.brief', { brief: '# Goal', body: 'more' }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
     expect(await briefs.read('ses_lead')).toBeNull();
     await actions.execute('lead.brief', { action: 'lead.brief', brief: '# Goal', sessionId: 'ses_lead', directory: '/repo', title: '', all: false, args: {}, carry: [] }, 'ses_lead');
-    await expect(actions.execute('lead.digest', { news: ['x'], summary: 'y' }, 'ses_lead')).rejects.toThrow('lead.digest has no summary; it takes questions, tracks, news, suggestions. Nothing');
-    await expect(actions.execute('lead.digest', { needsYou: ['Keep it?'], now: ['git: green'] }, 'ses_lead')).rejects.toThrow(/has no needsYou, now; .*goes in questions.*goes in tracks.*Nothing was saved\.$/);
+    await expect(actions.execute('lead.digest', { news: ['x'], summary: 'y' }, 'ses_lead')).rejects.toThrow('lead.digest has no summary; it takes questions, news, suggestions. Nothing');
+    await expect(actions.execute('lead.digest', { needsYou: ['Keep it?'], now: ['git: green'] }, 'ses_lead')).rejects.toThrow(/has no needsYou, now; .*goes in questions.*goes in news.*Nothing was saved\.$/);
     expect(writes).toEqual([]);
   });
 
-  it('refuses strands in a digest call and points to tracks', async () => {
+  it('refuses strands in a digest call and points to the brief', async () => {
     const { actions, writes } = await setup();
     await expect(actions.execute('lead.digest', { strands: [{ id: 'ci', title: 'CI', line: 'Green' }] }, 'ses_lead'))
-      .rejects.toThrow(/lead\.digest has no strands; .*Digest rows go in tracks\. strands belongs to lead\.brief\./);
+      .rejects.toThrow(/lead\.digest has no strands; .*strands belongs to lead\.brief\./);
     expect(writes).toEqual([]);
   });
 
@@ -270,12 +270,12 @@ describe('lead actions', () => {
       tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'ci', title: 'CI', line: 'Green on main' }],
       suggestions: ['Speed up CI'],
     }, 'ses_lead');
-    expect(first).toEqual({ sessionId: 'ses_lead', saved: true, questions: ['relay', 'models'], tracks: ['git', 'ci'], news: 0 });
+    expect(first).toEqual({ sessionId: 'ses_lead', saved: true, questions: ['relay', 'models'], news: 0 });
     const second = await actions.execute('lead.digest', {
       questions: [{ id: 'models', close: true }, question('relay', { title: 'Keep the old relay protocol for old phones?' })],
       tracks: '[{"id":"ci","close":true},{"id":"git","title":"Git panel","line":"All 9 modules moved"}]',
     }, 'ses_lead');
-    expect(second).toMatchObject({ questions: ['relay'], tracks: ['git'] });
+    expect(second).toMatchObject({ questions: ['relay'] });
     expect(digestOf(state)).toEqual({
       questions: [{ ...question('relay', { title: 'Keep the old relay protocol for old phones?' }), at: 42 }],
       tracks: [{ id: 'git', title: 'Git panel', line: 'All 9 modules moved' }],
@@ -284,17 +284,16 @@ describe('lead actions', () => {
       updatedAt: 42,
     });
     const writes = updateMetadata.mock.calls.length;
-    expect(await actions.execute('lead.digest', {}, 'ses_lead')).toEqual({ sessionId: 'ses_lead', empty: false, digest: digestOf(state) });
+    expect(await actions.execute('lead.digest', {}, 'ses_lead')).toEqual({ sessionId: 'ses_lead', empty: false, digest: { ...digestOf(state), tracks: undefined } });
     expect(updateMetadata.mock.calls.length).toBe(writes);
   });
 
-  it('keeps squad links under the stored key earlier versions read and shows them to the lead as squadIds', async () => {
+  it('keeps squad links under the stored key earlier versions read ', async () => {
     const { actions, briefs, state } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
     const track = { id: 'ship', title: 'Release', line: 'Building' };
     await actions.execute('lead.digest', { tracks: [{ ...track, squadIds: ['squad_1'] }] }, 'ses_lead');
     expect(digestOf(state).tracks).toEqual([{ ...track, poolIds: ['pool_1'] }]);
-    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.tracks).toEqual([{ ...track, squadIds: ['squad_1'] }]);
   });
 
   it('keeps the time a question was first asked when it is replaced', async () => {
@@ -477,7 +476,7 @@ describe('lead actions', () => {
     const { actions, briefs, state } = await setup(legacy);
     await briefs.write('ses_lead', '# Goal\n');
     const result = await actions.execute('lead.digest', { tracks: [{ id: 's-1', close: true }, { id: 'git', title: 'Git panel', line: 'Green' }] }, 'ses_lead');
-    expect(result).toMatchObject({ questions: [expect.stringMatching(/^q-/)], tracks: ['git'], news: 1 });
+    expect(result).toMatchObject({ questions: [expect.stringMatching(/^q-/)], news: 1 });
     expect(state.stored.openchamber.lead.digest).not.toHaveProperty('needsYou');
     expect(state.stored.openchamber.lead.digest).not.toHaveProperty('now');
     expect(digestOf(state)).toMatchObject({ questions: [{ title: 'Keep it? Yes', at: 7 }], tracks: [{ id: 'git' }], news: [{ text: 'relay landed', at: 7 }] });

@@ -655,19 +655,27 @@ describe('lead history', () => {
     expect(system).not.toContain("the user's language");
   });
 
+  it('needs a summary for a lead that has only an open squad so far', () => {
+    const squad = { poolId: 'pool_a', title: 'Port', goal: 'Port it', state: 'running', revision: 1, done: 0, total: 2, running: 1, blocked: 0, createdAt: 1, updatedAt: 1 };
+    const needed = (pools) => createLeadOverview({ journal, ...sources, listPools: () => pools }).overview(owner).refresh.needed;
+    expect(needed([])).toBe(false);
+    expect(needed([squad])).toBe(true);
+  });
+
   it('marks an Overview summary outdated and needed when the locale changes', async () => {
     let at = HOUR;
     const generate = vi.fn(async () => ({ text: 'Summary' }));
-    const directions = createDirections({ journal });
-    const overview = createLeadOverview({ journal, ...sources, readDirections: directions.read, generate, now: () => at });
-    directions.save(owner, undefined, [{ id: 'chat', title: 'Chat', line: 'Working' }], 1);
-    const first = await overview.refreshOverview(owner, '/repo', undefined, 'en');
+    const digest = (...news) => ({ questions: [], tracks: [], suggestions: [], updatedAt: news.length, news: news.map((text, index) => ({ text, at: index + 1 })) });
+    let told;
+    const overview = createLeadOverview({ journal, ...sources, generate, now: () => at });
+    told = digest('Working');
+    const first = await overview.refreshOverview(owner, '/repo', told, 'en');
     expect(first.summaryOutdated).toBe(false);
-    expect(overview.overview(owner, undefined, undefined, 'zh-CN')).toMatchObject({
+    expect(overview.overview(owner, undefined, told, 'zh-CN')).toMatchObject({
       summaryOutdated: true, refresh: { needed: true },
     });
     at += 900_000;
-    const second = await overview.refreshOverview(owner, '/repo', undefined, 'zh-CN');
+    const second = await overview.refreshOverview(owner, '/repo', told, 'zh-CN');
     expect(second.summaryOutdated).toBe(false);
     expect(second.refresh.needed).toBe(false);
     expect(generate.mock.calls[1][0].system).toContain('Simplified Chinese');
@@ -678,15 +686,16 @@ describe('lead history', () => {
     const pending = Promise.withResolvers();
     const generate = vi.fn().mockResolvedValueOnce({ text: 'Waiting for a build' })
       .mockReturnValueOnce(pending.promise).mockResolvedValue({ text: '构建已完成' });
-    const directions = createDirections({ journal });
-    const overview = createLeadOverview({ journal, ...sources, readDirections: directions.read, generate, now: () => at });
-    const refresh = (language) => overview.refreshOverview(owner, '/repo', undefined, language);
-    directions.save(owner, undefined, [{ id: 'chat', title: 'Chat', line: 'Waiting for a build' }], 1);
+    const digest = (...news) => ({ questions: [], tracks: [], suggestions: [], updatedAt: news.length, news: news.map((text, index) => ({ text, at: index + 1 })) });
+    let told;
+    const overview = createLeadOverview({ journal, ...sources, generate, now: () => at });
+    const refresh = (language) => overview.refreshOverview(owner, '/repo', told, language);
+    told = digest('Waiting for a build');
     await refresh('en');
-    directions.save(owner, undefined, [{ id: 'chat', line: 'Build is ready' }], 2);
+    told = digest('Waiting for a build', 'Build is ready');
     at += 900_000;
     const clients = Promise.all([refresh('en'), refresh('zh-CN')]);
-    expect(overview.overview(owner, undefined, undefined, 'zh-CN')).toMatchObject({
+    expect(overview.overview(owner, undefined, told, 'zh-CN')).toMatchObject({
       summary: 'Waiting for a build', summaryOutdated: true, refresh: { running: true },
     });
     pending.resolve({ text: 'Build is ready' });
@@ -822,18 +831,19 @@ describe('lead history', () => {
     let at = HOUR;
     let stale = false;
     const pending = Promise.withResolvers();
-    const directions = createDirections({ journal });
+    const digest = (...news) => ({ questions: [], tracks: [], suggestions: [], updatedAt: news.length, news: news.map((text, index) => ({ text, at: index + 1 })) });
+    let told;
     const generate = vi.fn().mockResolvedValueOnce({ text: 'Waiting for a build' })
       .mockReturnValueOnce(pending.promise).mockImplementationOnce(async () => {
         stale = true;
         throw new Error('Offline');
       }).mockResolvedValue({ text: 'Manual stop still needs work' });
-    const overview = createLeadOverview({ journal, ...sources, readDirections: directions.read, generate, now: () => at,
+    const overview = createLeadOverview({ journal, ...sources, generate, now: () => at,
       readWatch: () => { if (stale) throw new Error('Offline'); return []; },
     });
-    const refresh = () => overview.refreshOverview(owner, '/repo');
-    const read = () => overview.overview(owner);
-    directions.save(owner, undefined, [{ id: 'chat', title: 'Chat', line: 'Waiting for a build' }], 1);
+    const refresh = () => overview.refreshOverview(owner, '/repo', told);
+    const read = () => overview.overview(owner, undefined, told);
+    told = digest('Waiting for a build');
     expect(read().refresh.needed).toBe(true);
     expect(generate).not.toHaveBeenCalled();
     const answer = `Short result\n\n${'Full answer. '.repeat(400)}`;
@@ -841,7 +851,7 @@ describe('lead history', () => {
     const first = await refresh();
     expect(first.evidence[0].text).toBe(answer);
     expect(first.summaryOutdated).toBe(false);
-    directions.save(owner, undefined, [{ id: 'chat', close: true, line: 'Chat is clear', results: ['Manual stop may call the model'] }], 2);
+    told = digest('Waiting for a build', 'Chat is clear');
     const previous = { summary: first.summary, summaryAt: first.summaryAt, summaryOutdated: true, refresh: { needed: true } };
     at += 899_999;
     expect(await refresh()).toMatchObject(previous);

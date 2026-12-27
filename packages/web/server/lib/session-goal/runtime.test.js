@@ -850,7 +850,7 @@ describe('session goal tick on v2 messages', () => {
     // and agent, nothing is re-selected.
     const continuation = calls.filter((call) => call.method === 'POST').map((call) => [call.path, call.body]);
     expect(continuation).toEqual([
-      [`/api/session/${SESSION_ID}/prompt`, { text: expect.stringContaining('Finish the task'), metadata: { openchamber: { goalContinuation: true } } }],
+      [`/api/session/${SESSION_ID}/prompt`, { text: expect.stringContaining('Finish the task') }],
     ]);
     runtime.stop();
   });

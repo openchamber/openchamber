@@ -67,7 +67,7 @@ entries (`../session-knowledge/`), the control service routes the actions
   `../orchestrator/` handles schema changes and imports the previous journal.
   Each row belongs to one session. Archive keeps it, deletion removes it.
   A fork or child gets no rows. The user-only control actions `lead.overview`, `lead.readBrief`,
-  `lead.refreshOverview`, `lead.strategy`, `lead.boardView` and `lead.setCap`
+  `lead.refreshOverview`, `lead.strategy` and `lead.boardView`
   require a lead and reject agent calls.
 - `lead.decisions` reads the caller's own history in descending sequence order,
   30 at a time. Pass `nextBefore` as `before` for the next page. A write needs
@@ -93,7 +93,7 @@ entries (`../session-knowledge/`), the control service routes the actions
   New reports and changes to the Squad snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
 - Reading or paging `lead.overview` costs no model call. Only a visible panel
-  requests `lead.refreshOverview`. New facts, direction changes, decisions and
+  requests `lead.refreshOverview`. New facts, news, decisions and
   UI locale changes permit a refresh after the 15-minute cooldown. Clients send
   the active locale on Overview reads and refreshes. Older clients omit it and
   use the saved server setting; an unrecognized tag falls back to English with a
@@ -147,8 +147,8 @@ refreshed by the wait poll, so a wait whose work just ended can still read
 
 ### Why an outdated summary stays visible
 
-The summary describes the lead's current directions, results and decisions.
-Worker excerpts provide context, not the current state. A fingerprint of the
+The summary is written from the lead's news and decisions, with the open squads
+and the latest worker reports as context, not as the current state. A fingerprint of the
 lead's input, including the requested UI locale, and the fact cursor travel with
 the summary.
 `summaryOutdated` marks the last success if either changed, a source is stale or
@@ -174,7 +174,13 @@ summary with its own locale, so the 15-minute cooldown bounds regeneration and
 one client can still see the summary as outdated. Per-language summary storage
 would require a journal migration and is outside this fix.
 
-### Directions and team statistics
+### Tracks of earlier versions
+
+A lead no longer writes tracks and the panel does not show them: they went stale,
+and the board lists the same work from its records. The agent tool drops `tracks`
+and `directionId` from a call, so a lead whose instructions still name them keeps
+working. Stored tracks are kept, and clients of earlier versions still get them
+from `lead.overview` as directions.
 
 `lead.overview` without selectors keeps the full response. `compact: true`
 on Overview, refresh or strategy returns direction previews (including results,
@@ -215,16 +221,11 @@ the nearest idle marker and at most two intervening non-system steps: a
 second step already rules out publication. Another idle during the walk
 requests one follow-up, so a newly completed turn is not lost.
 
-### Directions and team statistics: attribution
+### Assignments
 
-Track IDs survive closure. Reusing one resumes that direction. Pass
-`directionId` with an owned create or a send with result delivery. The hub
-records the returned prompt message ID (`assignmentId`) against the caller,
-machine and worker. `lead.digest` accepts `assignmentIds` for previous work,
-`reportIds` for citations only and `squadIds` for complete squads (stored as `poolIds`, see `../pools/DOCUMENTATION.md`). Reading it
-also lists recent report references. `sessionIds` are navigation only:
-sharing a session never imports its previous work. Decisions and questions
-use `directionId`.
+The hub records the prompt message ID a dispatch returned (`assignmentId`)
+against the calling lead, machine and worker. Reading `lead.digest` also lists
+recent report references.
 
 A message from another worker of the same lead can arrive during an active
 local assignment. Keep that assignment visible only for the uninterrupted
@@ -362,7 +363,7 @@ page and lets other clients pay only for the digest they already show.
 - Every `lead.brief` answer says how full the brief is and which strands are
   largest, and from 9,000 characters a write asks the lead to condense.
 - The agent-tool callback refuses unknown field names in `lead.brief` and
-  `lead.digest`, including inside edits, strands, tracks and question cards,
+  `lead.digest`, including inside edits, strands and question cards,
   before the lead action can write. The call's own scope (`sessionId`,
   `directory`, `projectId`) and empty fillers for shared fields pass.
   Top-level refusals retain the hints for old digest fields. The control
@@ -385,16 +386,16 @@ page and lets other clients pay only for the digest they already show.
   a news line `{ text, at }`. The UI reads this shape
   (`packages/ui/src/lib/sessionLead.ts`); the limits are `DIGEST_LIMITS`.
 - `lead.digest` changes parts of the digest and keeps what the call leaves
-  out: `questions` and `tracks` set or replace one by id or close it with
+  out: `questions` sets or replaces one by id or closes it with
   `{ id, close: true }`, `news` appends lines (a line equal to a stored one,
   ignoring case and spacing, is skipped; the newest 30 stay), `suggestions`
   replaces the list. `strands` is refused here; it belongs to `lead.brief`.
-  Without any of the four the call returns the open digest and
+  Without any of the three the call returns the open digest and
   writes nothing. One call is one write: a question without `about` or with
   one under 40 characters, fewer than 2 options, a recommendation that is no
   option label, a field over its limit, an id named twice, more than 12 open
-  questions or more than 20 tracks refuses the whole call. Closing an id that is
-  already gone is accepted, and a track change may name only what changed.
+  questions refuses the whole call. Closing an id that is already gone is
+  accepted.
   A lead without a brief file gets `409` and nothing is written, so the
   context a lead wakes up with never rests on the digest alone.
 - The server sets a question's `at` when its id is first stored and keeps it
@@ -457,8 +458,9 @@ page and lets other clients pay only for the digest they already show.
   200,000 tokens, or three quarters of a smaller window, once its provider cache
   has run out (the model's cache lifetime plus 30 seconds; when the lifetime is
   unknown, 5 minutes for a Claude model and an hour for any other). The global
-  `leadsAutoCompact` setting (Settings → General → OpenChamber Tools) turns off
-  only this sleep compaction. It is read from `settings.json` on every sleep,
+  `leadsAutoCompact` setting (Settings → Chat → Leads) turns off this sleep
+  compaction and, for leads only, the one at 160k tokens (`../agent-context/`).
+  It is read from `settings.json` on every sleep,
   before any other read or request, so turning it off stops a lead already
   waiting. A missing file or key means on; a read that fails skips that sleep
   instead of compacting, and the next readable read decides. The wait
@@ -694,7 +696,7 @@ are named in the role, because rules that spoke of branches and pull
 requests read as if a lead were only for repositories; the code-specific
 part is its own section.
 
-### Why questions and tracks are patched by id and not replaced whole
+### Why questions are patched by id and not replaced whole
 
 A lead after a compaction does not remember its queue. While a call replaced
 the whole digest, such a lead wrote the one question it had in mind and the
@@ -741,14 +743,6 @@ reads a card hours later with none of that context, so a card that does not
 say which part of the product it is about is refused where it is written,
 with the reason, while the lead still knows the answer.
 
-### Why a track's state comes from the child and not from the lead's text
-
-A lead writes only during its own turns, so "running" in a track's line was
-stale as soon as the child stopped. The track carries the child's session
-id, whose own status is live. The lead panel lists the work itself from
-`lead.boardView` and does not draw tracks. The line holds
-what the lead alone knows: what is reached and what comes next.
-
 ### Why the rule names the wake instead of stamping messages
 
 The lead rules are sent once, and an unchanged entry is never sent again, so a wake turn has to recognize itself from the message that started it. Naming those messages in the rule is one edit. Stamping each wake as a background turn would touch every producer, and OpenCode builds the `<background-result>` and `<subagent>` reports itself, where OpenChamber cannot add the stamp. The list lives in the rules alone: a copy in the `lead.publish` description left out Squad wakes and read as the full definition.
@@ -781,11 +775,7 @@ What reports cannot show (idleness, the age of a wait, spend) the lead reads
 in `lead.board` when woken and at moments it sets with a timer wait. The
 server still checks in with a child whose wait runs long
 (`../dispatch-results/`), so the lead needs no watchdog over single agents.
-Finished work that waits for a place on the branch, copies with changes nobody
-submitted and waits past their limit are the server's to notice
-(`../landing/`). A message used to ask a lead to set a wait whenever it ended a
-turn with work running; it is gone, because the lead then became the watcher
-of queues the server can read itself. A script wait remains for a condition only
+A script wait remains for a condition only
 the lead can name. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check
 finds nothing, which a wait that the lead re-arms each time would.

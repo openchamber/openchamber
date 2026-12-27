@@ -4,6 +4,7 @@
 
 - One request per compaction. A request that led to none is repeated after 10 minutes at the earliest.
 - A turn that ends above the limit is left alone the first time: finished work needs no summary. If the session goes on and is still above it, it is compacted.
+- The user's `leadsAutoCompact` setting turns this off for leads. Every other agent session is always kept under the limit.
 - Sessions on other machines are left to the OpenChamber that runs there.
 
 ## Why the server asks and OpenCode's settings stay as they are

@@ -7,8 +7,7 @@ many agents: a review per file, an audit across many routes, a migration of
 many files, research cross-checked across sources. OpenChamber runs the script
 here, in its own server, so the agent that asked stays free. The user approves
 each run's plan in the chat before anything starts, unless they let agents
-start runs without approval. At the daily cap of the project no new run starts
-(`admission.ts`, `../budgets/`), while running and resumed ones go on. When the run ends its report is delivered
+start runs without approval, and when the run ends its report is delivered
 into the session that proposed it.
 
 The tool is off until the user turns it on (`agentWorkflowToolEnabled`, Settings
@@ -150,12 +149,10 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
    and the proposing session a lead, the run is admitted as if approved
    instead: its first save is already `running`, its first log line says it
    started without approval, and the answer says so. A failed first save
-   publishes no run. `proposeToUser` ignores both settings and always waits:
-   `../landing/` asks with it before commands may run without a person.
+   publishes no run.
 2. The chat draws the run as a card in place of the call, with Run and Don't
    run; the work-status panel offers the same. Approve starts it; decline ends
-   it as `declined`. `withdraw` does the same for the server module that
-   proposed it, without telling the session that the user declined.
+   it as `declined`.
 3. Running: the sandbox calls `agent()`, each call waits for a permit on its
    target (`MAX_CONCURRENT_AGENTS`), creates its child session and waits for its turn.
    Every change is broadcast as `openchamber:workflow-run` (throttled per run)

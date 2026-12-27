@@ -1,8 +1,6 @@
 import type { Item, Pool } from '../pools/contracts.js';
-import { stopInstruction } from '../pools/budget.js';
 import { shownId } from '../pools/names.js';
 import type { SqliteConnection } from '../message-search/sqlite.js';
-import { stopChoices } from '../budgets/sessions.js';
 import { evidenceSchema } from '../session-lead/overview.js';
 import { oneLine, type BoardItem } from './contracts.js';
 import { age, type ItemDetails } from './render.js';
@@ -24,7 +22,6 @@ const taskNext = (pool: Pool, task: Item, { state }: BoardItem) => {
   if (state === 'submitted') return `Next: squad.rework with ${squad} and squad:{key:"${task.key}",reason}, or lead.board with judged:["${shownId(pool.poolId)}/${task.key}"] when nothing more is owed.`;
   if (task.escalated) return `Next: squad.resolve with ${squad} and squad:{key:"${task.key}",attempt:${task.attempts},decision:"retry" or "cancel",reason}. ${closing}`;
   if (task.state === 'blocked') {
-    if (task.overBudget !== undefined) return `Next: ${stopInstruction(task.key, task.spent?.tokens ?? task.overBudget)} squadId is ${shownId(pool.poolId)}.`;
     const help = task.continueAfterQuestion && task.history?.at(-1)?.requestedHelp;
     return `Next: squad.answer with ${squad} and squad:{key:"${task.key}",${help ? `attempt:${task.attempts},decision:"approve" or "decline",reason` : 'answer'}}. ${closing}`;
   }
@@ -69,7 +66,7 @@ export const sessionDetails = (database: () => SqliteConnection, owner: string, 
   return {
     attempts: sent.length ? [`Messages with work from you:\n${latest(sent)}`] : [],
     reports: shown.map(({ state, at, text }, index) => `${index ? 'Earlier report' : 'Last report'}, ${state}, ${age(at, team.at)} ago:\n${cut(text, index ? 1500 : REPORT_SHOWN, more)}`),
-    next: item.overBudget && item.state === 'needs decision' ? `Next: ${stopChoices(item.id, item.tokens ?? 0)}` : item.state === 'submitted' || item.state === 'needs decision' || item.state === 'stopped' ? next[item.state] : null,
+    next: item.state === 'submitted' || item.state === 'needs decision' || item.state === 'stopped' ? next[item.state] : null,
   };
 };
 

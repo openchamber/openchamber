@@ -11,7 +11,7 @@ import { WorkflowTriggerError, readTriggerMeta } from './triggers/meta.js';
 import type { WorkflowTriggerMeta } from './triggers/meta.js';
 
 const WORKFLOW_SCRIPT_MAX_LENGTH = 100_000;
-export const MAX_DESCRIPTION_LENGTH = 700;
+const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_PHASES = 20;
 const MAX_PHASE_TITLE_LENGTH = 80;
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
