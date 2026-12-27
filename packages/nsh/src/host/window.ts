@@ -1,3 +1,4 @@
+import "./storage";
 import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, pixelRatio, platform, reduceMotion, untracked, UrlScheme, wakeCount, windowSize } from "nsh";
 import { Application, currentWindow } from "nsh/desktop";
 
