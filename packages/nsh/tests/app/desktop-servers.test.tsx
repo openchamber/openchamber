@@ -231,6 +231,25 @@ test("an SSH server is listed before its first connection and its password is no
   await shows(app, "Forge");
 });
 
+test("a renamed server shows its new name at once where the window names the server it is on", async () => {
+  const app = await start({}, {
+    "http://box.test:3000/health": { body: { serverId: "box" } },
+    "http://box.test:3000/api/version": { body: { status: "ok", openchamberVersion: "2.0.0", compatibility: { capabilities: ["api.runtime-url.v1"], apiVersion: 1, minClientApiVersion: 1 } } },
+    "http://box.test:3000/auth/session": { body: { authenticated: true } },
+  });
+  const named = (current: string) => app.waitFor(`label:${t("header.services.openWithCurrent", { current })}`);
+  await shows(app, "Box");
+  await app.host.send("enter");
+  await named("Box");
+  await menu(app, "Box", t("settings.machines.window.edit"));
+  await app.clear("id:page-edit-label");
+  await app.type("id:page-edit-label", "Attic");
+  await app.press("id:page-edit-save");
+  await named("Attic");
+  await app.host.send("rename-ssh");
+  await named("Renamed over SSH");
+});
+
 test("the policy hides the servers and the way to add one", async () => {
   const app = await start({ policy: "off" });
   await shows(app, t("settings.machines.policyOff"));

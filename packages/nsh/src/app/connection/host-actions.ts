@@ -1,4 +1,4 @@
-import { effect } from "nsh";
+import { effect, signal } from "nsh";
 import { DesktopHosts, ServerSwitch } from "openchamber-native";
 
 import { parsePairingConnectionPayload } from "@/lib/connectionPayload";
@@ -11,6 +11,8 @@ import { desktopBridge } from "../../desktop";
 import { t } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
 import { switchFailure } from "./switch-failure";
+
+export const savedHostsVersion = signal(0);
 
 const addressOf = (raw: string): string => {
   if (!URL.canParse(raw)) return raw;

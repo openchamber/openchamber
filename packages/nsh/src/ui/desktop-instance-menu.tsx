@@ -56,7 +56,7 @@ function DesktopInstanceMenuContent(props: DesktopInstanceMenuProps) {
     currentLabel.set(resolved.label);
   };
 
-  void refreshCurrentInstance();
+  effect(() => { void refreshCurrentInstance(); });
   cleanup(subscribeRuntimeEndpointChanged(() => void refreshCurrentInstance()));
 
   const checkRemoteUpdate = async () => {

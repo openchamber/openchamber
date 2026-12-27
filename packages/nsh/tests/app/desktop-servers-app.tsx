@@ -6,10 +6,15 @@ import { z } from "zod";
 
 import type { DesktopSshInstance } from "@/lib/desktopSsh";
 
-import { HostSwitcher } from "../../src/app/connection/host-switcher";
+import { useDesktopSshStore } from "@/stores/useDesktopSshStore";
+
+import { activateHost } from "../../src/app/connection/host-actions";
+import { HostSwitcher, resolveCurrentHost } from "../../src/app/connection/host-switcher";
+import { followServerConnection } from "../../src/app/connection/server-connection";
 import { desktopServers } from "../../src/app/settings-pages/desktop-servers";
 import { sshServers } from "../../src/app/settings-pages/ssh-servers";
 import type { DesktopArgs } from "../../src/desktop";
+import { DesktopInstanceMenu } from "../../src/ui/desktop-instance-menu";
 import { RemoteInstancesPage } from "../../src/ui/remote-instances-page";
 
 const policy = { known: true, remoteMachines: host.params.policy !== "off" };
@@ -34,6 +39,8 @@ host.on("renew", () => {
   DesktopHosts.saveHost(JSON.stringify({ ...box, clientToken: "renewed-token" }));
   keep();
 });
+host.on("enter", () => void activateHost("box"));
+host.on("rename-ssh", () => void useDesktopSshStore.getState().createFromCommand("box", "ssh me@box.test", "Renamed over SSH"));
 host.on("forget", () => {
   DesktopHosts.removeHost("box");
   keep();
@@ -75,11 +82,13 @@ Object.assign(window, {
 });
 
 function App() {
+  followServerConnection();
   const servers = desktopServers({ machines: () => [], onMachine: () => undefined });
   const ssh = sshServers({ reloadServers: servers.reload, removeServer: servers.remove, openServer: servers.activate });
   return (
     <View class="flex-1 p-4">
       <HostSwitcher testID="footer" embedded open={listOpen()} onOpenChange={(open) => listOpen.set(open)} />
+      <DesktopInstanceMenu testID="current" isDesktopShell resolveCurrentInstance={resolveCurrentHost} />
       <RemoteInstancesPage
         testID="page"
         runtimeKey="local"

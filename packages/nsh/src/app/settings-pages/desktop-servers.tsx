@@ -27,7 +27,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { useConfirmRequest } from "../../ui/confirm-dialog";
 import type { RemoteHostActions, RemoteHostInput } from "../../ui/remote-instances-page";
 import { toast } from "../../ui/toast";
-import { activateHost, leadsToSamePlace, openHostInNewWindow, opensHostWindows } from "../connection/host-actions";
+import { activateHost, leadsToSamePlace, openHostInNewWindow, opensHostWindows, savedHostsVersion } from "../connection/host-actions";
 import { serverConnection } from "../connection/server-connection";
 import { sshStateText } from "./ssh-servers";
 
@@ -136,6 +136,7 @@ export function desktopServers(options: DesktopServersOptions): DesktopServers {
     const current = (await desktopHostsGet()).hosts.find((host) => host.id === change.id);
     if (!current && !isNew) throw new Error(t("desktopHostSwitcher.error.failedToSave"));
     await invokeDesktop("desktop_host_save", { host: Object.fromEntries(Object.entries({ ...current, ...change }).filter(([, value]) => value !== null && value !== undefined)) });
+    savedHostsVersion.update((version) => version + 1);
     await read();
   };
   const remove = async (id: string) => {

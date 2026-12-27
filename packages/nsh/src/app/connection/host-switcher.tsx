@@ -8,13 +8,15 @@ import { LOCAL_HOST_ID, withLocalDesktopHost } from "@/lib/desktopCurrentHost";
 import { desktopHostsGet, getDesktopHostApiUrl, normalizeHostUrl, redactSensitiveUrl, type DesktopHost } from "@/lib/desktopHosts";
 import { getDesktopHostStatusSnapshot, probeDesktopHosts, pruneDesktopHostStatuses, setDesktopHostStatus, subscribeDesktopHostStatuses } from "@/lib/desktopHostStatus";
 import { desktopSshInstancesGet, desktopSshStatus, type DesktopSshInstanceStatus } from "@/lib/desktopSsh";
+import { useDesktopSshStore } from "@/stores/useDesktopSshStore";
 
 import { t } from "../../lib/i18n";
+import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { DesktopHostSwitcherDialog, type DesktopHostSwitcherModal, type DesktopHostSwitcherRow } from "../../ui/desktop-host-switcher";
 import type { HostSwitcherProps } from "../../ui/host-switcher-props";
 import { toast } from "../../ui/toast";
-import { openHostInNewWindow, opensHostWindows } from "./host-actions";
+import { openHostInNewWindow, opensHostWindows, savedHostsVersion } from "./host-actions";
 import { serverConnection } from "./server-connection";
 import { switchFailure } from "./switch-failure";
 
@@ -23,9 +25,13 @@ type DesktopHostsConfig = Awaited<ReturnType<typeof desktopHostsGet>>;
 const CLOSED: DesktopHostSwitcherModal = { open: false, kind: "check", hostId: null, hostLabel: "", phase: "idle", detail: null, error: null };
 const EMPTY: DesktopHostsConfig = { hosts: [], defaultHostId: null, initialHostChoiceCompleted: false };
 
+const sshInstances = select(useDesktopSshStore, (state) => state.instances);
+
 const currentHostId = () => serverConnection().host || LOCAL_HOST_ID;
 
 export async function resolveCurrentHost(): Promise<{ label: string; isLocal: boolean }> {
+  savedHostsVersion();
+  sshInstances();
   const id = untracked(currentHostId);
   if (id === LOCAL_HOST_ID) return { label: "Local", isLocal: true };
   const host = (await desktopHostsGet()).hosts.find((entry) => entry.id === id);
