@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { applyAgentCompaction } from './agent-compaction-plugin.mjs';
 
 const PREPARE = 'Effect.fn("SessionModelRequest.prepare")(function* (kind, input, shape) {';
 export const RETRY_HOOK = 'retry: (event) => hooks.trigger("session", "retry", event).pipe(Effect.asVoid)';
@@ -29,8 +28,7 @@ export const retryKindPlugin = (rewritten) => ({
   setup(build) {
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
       const code = await fs.promises.readFile(path, 'utf8');
-      const summary = addSessionModel(code);
-      const contents = addRetryKind(code) ?? (summary && applyAgentCompaction(summary));
+      const contents = addRetryKind(code) ?? addSessionModel(code);
       if (contents === undefined) return undefined;
       rewritten.add(path);
       return { loader: 'js', contents };
