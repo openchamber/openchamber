@@ -375,8 +375,8 @@ describe('when to link', () => {
     expect(SESSION_LINK_GUIDANCE).toContain('if execute is unavailable call openchamber directly');
     expect(WORKFLOW_GUIDANCE).toContain('models.list via tools.openchamber inside execute');
     expect(DISPATCH_GUIDANCE).toContain('session.send');
-    expect(DISPATCH_GUIDANCE).toContain('nested ownership only from tools.openchamber({action:"session.create",parameters:{ownWork:true,...}}); tools.opencode.session.create cannot create an owned child.');
-    expect(MACHINES_GUIDANCE).toContain('in tools.openchamber session.create or models.search');
+    expect(DISPATCH_GUIDANCE).toContain('nested ownership only from openchamber session.create with ownWork: true, in execute tools.openchamber({action:"session.create",parameters:{ownWork:true,...}}); tools.opencode.session.create cannot create an owned child.');
+    expect(MACHINES_GUIDANCE).toContain('(openchamber session.create, models.search)');
     expect(DISPATCH_GUIDANCE).toMatch(/session\.send or session\.fork, pass returnResult: true with the prompt/);
     expect(DISPATCH_GUIDANCE).toContain('subagent tool');
   });

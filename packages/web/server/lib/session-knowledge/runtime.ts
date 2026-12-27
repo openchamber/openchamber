@@ -112,7 +112,7 @@ export const WAIT_GUIDANCE = 'Code Mode: JSON.parse openchamber results, check o
   + ' A background subagent or an ownWork session that reports back wakes you itself, so end your turn at dispatch and wait for that report instead of arming a timer for it.'
   + ' Check wait.list, register {source:"script",args:{code,minutes,hours}} for one model-free check and wake, then end turn. No polling or recurring model calls. A recurring check for a duty the user gave you: schedule.create with a check command, which wakes you only on a finding.';
 
-export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. New chat for user interaction: session.create without ownWork. Delegate for your own result (even if user requested): nested ownership only from tools.openchamber({action:"session.create",parameters:{ownWork:true,...}}); tools.opencode.session.create cannot create an owned child.'
+export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. New chat for user interaction: session.create without ownWork. Delegate for your own result (even if user requested): nested ownership only from openchamber session.create with ownWork: true, in execute tools.openchamber({action:"session.create",parameters:{ownWork:true,...}}); tools.opencode.session.create cannot create an owned child.'
   + ' Find existing sessions by title via session.list. For a result from session.send or session.fork, pass returnResult: true with the prompt.'
   + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing group sharing resources: weigh squad.create within the approved models, verify squad.result evidence.';
 
@@ -211,7 +211,7 @@ export const SECRET_REQUEST_GUIDANCE = 'Always request API keys, tokens, passwor
 
 export const PROJECT_ACTIONS_GUIDANCE = 'Start this app via saved actions.list then actions.run (tools.openchamber_actions in execute or direct if unavailable). Avoid duplicate shell runs.';
 
-export const MACHINES_GUIDANCE = 'machines.list: free slots and project folders. Target remote work by {kind:"node",node:"id or name"} in tools.openchamber session.create or models.search. session.create also takes {kind:"auto"} for most slots including local. Use project-relative prompts. Missing project: project menu → Use on a machine….';
+export const MACHINES_GUIDANCE = 'machines.list: free slots and project folders. Target remote work by {kind:"node",node:"id or name"} (openchamber session.create, models.search). session.create also takes {kind:"auto"} for most slots including local. Use project-relative prompts. Missing project: project menu → Use on a machine….';
 
 export const WORKFLOW_MACHINES_GUIDANCE = 'Workflow agent target: {kind:"node",node:"name"} or {kind:"auto"} (includes local); omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
 
