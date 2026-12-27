@@ -8,7 +8,7 @@ import { getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY } from '@/lib/runtime-sw
 import { refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from '@/lib/runtime-url';
-import { isFilePathWithinDirectory } from '@/lib/path-utils';
+import { isFilePathWithinDirectory, isForeignNetworkPath } from '@/lib/path-utils';
 import { isMarkdownDocumentReference, resolveMarkdownDocumentReference } from '@/components/views/files/previews/useMarkdownLocalAssets';
 import { getPreparedMarkdownImageUrl, isLocalMarkdownImageSource, loadMessageImageBlob, loadPreparedImageAsDataUrl, prepareLocalMarkdownImages, resolveMarkdownImageSource, resolveWorkspaceMarkdownImageSource, type PreparedMarkdownImage } from './markdownImageAssets';
 
@@ -124,6 +124,7 @@ export class MarkdownMediaOwner {
       }
       if (!isMarkdownDocumentReference(source)) throw new Error('Document source is unavailable');
       const path = resolveMarkdownDocumentReference(documentAssets.filePath, source);
+      if (isForeignNetworkPath(path, documentAssets.filePath)) throw new Error('Document source is unavailable');
       const workspace = documentAssets.workspaceRoot;
       const query = { path, directory: workspace || undefined, allowOutsideWorkspace: workspace && isFilePathWithinDirectory(path, workspace) ? undefined : 'true' };
       if (video) {
