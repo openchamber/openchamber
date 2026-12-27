@@ -47,3 +47,15 @@ describe("bulk Mark done", () => {
     expect(off.texts()).toContain("show:false enabled:false");
   });
 });
+
+describe("Escape in selection mode", () => {
+  for (const scenario of ["chat-idle", "chat-running"]) {
+    test(`leaves the selection though a chat that opened after it began bound Escape too (${scenario})`, async () => {
+      const app = await openBulk(scenario);
+      expect(app.texts()).toContain("submitted: selected:root,btw,subagent,other");
+      await app.press("id:open-chat");
+      await app.keyboard.press("Escape");
+      expect(app.texts()).toContain("submitted: selected:");
+    });
+  }
+});

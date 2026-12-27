@@ -16,6 +16,7 @@ import { takeSessionActionFailure } from "@/sync/session-action-failures";
 import { focusedField } from "../../../../../host/focus";
 import { t } from "../../../../../lib/i18n";
 import { toast } from "../../../../../ui/toast";
+import { onUnclaimedEscape } from "../../../../../ui/tooltip-escape";
 
 type RowOrder = {
   getSessionsById: () => ReadonlyMap<string, Session>;
@@ -197,9 +198,15 @@ export function useSidebarBulkActions(args: SidebarBulkActionsArgs) {
   );
   useEffect(() => {
     if (!selectionModeEnabled) return;
-    return keymap.bind("escape", () => {
+    const leave = () => {
       if (selectionKeysApply()) store().disable();
-    }, { when: "notEditing", overFocused: true });
+    };
+    const unbind = keymap.bind("escape", leave, { when: "notEditing", overFocused: true });
+    const unlisten = onUnclaimedEscape(leave);
+    return () => {
+      unlisten();
+      unbind();
+    };
   }, [selectionModeEnabled, selectionKeysApply, store]);
   useKeybinds(selectionModeEnabled ? {
     sessions_bulk_delete: () => {

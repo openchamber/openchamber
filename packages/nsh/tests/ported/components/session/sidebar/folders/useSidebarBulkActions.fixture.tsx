@@ -4,9 +4,11 @@ import { host, mount, signal, Text, View } from "nsh";
 
 import type { SessionRowOrderWork } from "@/components/session/sidebar/sessions/sessionRowOrder";
 import type { Session } from "@/lib/opencode/model";
+import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useSessionMultiSelectStore } from "@/stores/useSessionMultiSelectStore";
 import { recordSessionActionFailure } from "@/sync/session-action-failures";
 
+import { installShortcutBridge } from "../../../../../../src/host/shortcut-bridge";
 import { useSidebarBulkActions } from "../../../../../../src/ported/components/session/sidebar/folders/useSidebarBulkActions";
 import type { SidebarBulkActionsArgs } from "../../../../../../src/ported/components/session/sidebar/folders/useSidebarBulkActions";
 import { useHook } from "../../../../../../src/state/hooks/use-hook";
@@ -40,6 +42,7 @@ function work(id: string, ids: string[]): SessionRowOrderWork {
 
 function BulkActionsFixture() {
   const scenario = host.params.scenario;
+  if (scenario === "chat-idle" || scenario === "chat-running") installShortcutBridge();
   const works = signal([work("whole", ["root", "btw", "finished"]), work("part", ["btw", "other"])]);
   const called = signal("");
   const finished = signal<string[]>([]);
@@ -83,6 +86,7 @@ function BulkActionsFixture() {
   return (
     <View>
       <View role="button" testID="done" onPress={() => { void bulk().handleBulkMarkDone(); }}><Text>Mark done</Text></View>
+      <View role="button" testID="open-chat" onPress={() => { shortcutRegistry.register("abort_run", () => scenario === "chat-running"); }}><Text>Open chat</Text></View>
       <Text>{`show:${bulk().bulkShowsMarkDone} enabled:${bulk().bulkCanMarkDone}`}</Text>
       <Text>{`submitted:${called()} selected:${[...ids()].join(",")}`}</Text>
       <Text>{`finished:${finished().join(";")}`}</Text>
