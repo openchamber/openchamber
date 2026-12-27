@@ -3,6 +3,7 @@ import { cleanup } from "nsh";
 import { useWorktreeBootstrapPending } from "@/hooks/useWorktreeBootstrapPending";
 import { createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore } from "@/stores/messageQueueStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { hasActiveSubagent, useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../../lib/i18n";
@@ -30,6 +31,7 @@ export function ReadOnlySessionRows(props: ReadOnlySessionRowsProps) {
   const goal = observeSessionGoal(sessionId, directory, goalEnabled, () => props.busy);
   const shownGoal = () => (goalEnabled() ? goal() : null);
   const objective = observeGoalObjective(sessionId, shownGoal);
+  const waitingForSubagents = select(useGlobalSessionStatusStore, (state) => hasActiveSubagent(props.sessionId, state.activeSessionIds));
 
   const target = memo(() => createMessageQueueTarget(props.sessionId, directory(), getRuntimeKey()));
   const queues = select(useMessageQueueStore, (state) => state.queuedMessages);
@@ -47,11 +49,13 @@ export function ReadOnlySessionRows(props: ReadOnlySessionRowsProps) {
       {settingUp() ? <ComposerStatusStrip testID="read-only-worktree-setup" icon="loader-4" spin text={t("chat.worktreeSetup.running")} /> : null}
       {shownGoal() ? (
         <SessionGoalRow
+          testID="read-only-goal"
           sessionId={props.sessionId}
           directory={directory() ?? undefined}
           goal={shownGoal()}
           objectiveContent={objective()}
           sessionStatus={props.busy ? { type: "busy" } : { type: "idle" }}
+          waitingForSubagents={waitingForSubagents()}
           setSessionGoalStatus={setSessionGoalStatus}
         />
       ) : null}

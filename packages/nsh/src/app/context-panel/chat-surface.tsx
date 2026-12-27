@@ -1,20 +1,23 @@
-import { untracked, View } from "nsh";
+import { effect, untracked, View } from "nsh";
 import { Data } from "openchamber-native";
 
 import { useSessionPlace } from "@/components/session/useSessionPlace";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
+import { opencodeClient } from "@/lib/opencode/client";
 import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
 import { normalizePath } from "@/lib/pathNormalization";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
 import { t } from "../../lib/i18n";
-import { select } from "../../state/bind";
+import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
+import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { ReadOnlyPromptBanner } from "../../ui/read-only-prompt-banner";
 import { SideChatSessionLine } from "../../ui/side-chat-session-line";
 import { SideMessages } from "../btw/LiveBtwBody";
 import { claimSideSession } from "../btw/side-session";
 import { EngineArea } from "../../web/page/start/engine-part";
+import { ReadOnlySessionRows } from "../composer/read-only-rows";
 
 export function ChatSurface(props: { sessionId: string; directory: string; panelDirectory: () => string; testID?: string }) {
   const holds = claimSideSession(props.sessionId);
@@ -29,12 +32,26 @@ export function ChatSurface(props: { sessionId: string; directory: string; panel
       activeProjectFallback: false,
     });
   });
-  const bar = (busy: () => boolean) => () => session()?.parentID ? (
+  const known = memo(() => session() !== undefined);
+  effect(() => {
+    const { sessionId, directory } = props;
+    if (known()) return;
+    const controller = new AbortController();
+    const sameRuntime = captureRuntimeInstance();
+    void opencodeClient.getSession(sessionId, directory, controller.signal).then((read) => {
+      const store = useGlobalSessionsStore.getState();
+      if (!controller.signal.aborted && sameRuntime() && !store.entityById.has(sessionId)) store.upsertSession(read);
+    }).catch(() => undefined);
+    return () => controller.abort();
+  });
+  const isChild = memo(() => Boolean(session()?.parentID));
+  const bar = (busy: () => boolean) => () => isChild() ? (
     <ReadOnlyPromptBanner
       testID={props.testID ? `${props.testID}-read-only` : undefined}
       text={t(isOperatorChildSession(session()) ? "chat.container.readOnlyOperatorChildPromptBanner" : "chat.container.readOnlySubagentPromptBanner")}
       onStop={busy() ? () => void Data.abort(props.sessionId).catch(() => undefined) : undefined}
       stopLabel={t("chat.chatInput.actions.stopGeneratingAria")}
+      topRows={<ReadOnlySessionRows sessionId={props.sessionId} directory={props.directory} folderInBanner={false} busy={busy()} />}
     />
   ) : null;
   return (
