@@ -179,6 +179,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   effect(() => {
     if (listActive()) { openId.set(++generation); props.onListActive?.(); }
     else {
+      openId.set(0);
       changeQuery("");
       searchOpen.set(false);
       sort.set(false);

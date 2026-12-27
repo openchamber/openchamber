@@ -14,7 +14,7 @@ export function scrollToMachineCheckout(
 ): void {
   let negativeId = 0;
   const list = { scrollToIndex: (index: number) => request({ index, id: --negativeId, viewPosition: 0 }) };
-  // SAFETY: useScrollToMachineCheckout reads only clientHeight, to tell a laid-out list from a hidden one; NSH mounts the list only when it shows.
+  // SAFETY: useScrollToMachineCheckout reads only clientHeight, to tell a laid-out list from a hidden one; for a hidden list `scroll` gives null.
   const laidOut: HTMLElement = Object.assign(Object.create(null), { clientHeight: 1 });
   useHook(() => useScrollToMachineCheckout(model(), scroll() ? laidOut : null, list));
 }

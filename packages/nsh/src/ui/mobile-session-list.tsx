@@ -224,7 +224,7 @@ export function MobileSessionList(props: MobileSessionListProps) {
       if (index >= 0) scrollRequest.set({ index, id: openId });
     });
   });
-  scrollToMachineCheckout(() => props.model.rowModel, scrollElement, scrollRequest.set);
+  scrollToMachineCheckout(() => props.model.rowModel, () => props.openId === 0 ? null : scrollElement(), scrollRequest.set);
 
   const controlID = (row: SessionSidebarRow, index = 0) => props.testID ? `${props.testID}-${row.key}-control-${index}` : undefined;
   const render = (item: () => SessionSidebarRow): JSX.Element => {

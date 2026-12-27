@@ -8,7 +8,7 @@ import { Button } from "./button";
 import { Edge, HairlineRing } from "./edge";
 import type { ToastPosition } from "./sonner.states";
 import { Spinner } from "./spinner";
-import { dismissToast, setToasterExpanded, toasterOf, toastTimeLeft } from "./toast";
+import { descriptionLines, dismissToast, setToasterExpanded, toasterOf, toastTimeLeft } from "./toast";
 import type { ToastContent } from "./toast";
 import closeGlyph from "./toast-icons/close.svg";
 import errorIcon from "./toast-icons/error.svg";
@@ -129,7 +129,7 @@ function ToastItem(props: {
     if (kind === "default") return null;
     return <Image src={ICONS[kind].src} class={`size-5 tint-current ${ICONS[kind].class}`} />;
   };
-  const description = () => oneLine(content().description ?? "");
+  const lines = () => descriptionLines(content()).map(oneLine);
   const icon = (): JSX.Element => {
     if (!hasIcon()) return null;
     return (
@@ -145,7 +145,7 @@ function ToastItem(props: {
     <Toast
       testID={props.testID}
       transitionStatus={props.entry.status}
-      accessibilityLabel={[content().title, content().description].filter(Boolean).join(". ")}
+      accessibilityLabel={[content().title, ...descriptionLines(content())].filter(Boolean).join(". ")}
       onDismissRequest={() => {
         if (!content().pinned) close();
       }}
@@ -165,9 +165,9 @@ function ToastItem(props: {
         <View testID={part("title")} class={banner() ? "py-2 max-[1025px]:pointer-coarse:py-[6.5px]" : "py-0.5 max-[1025px]:pointer-coarse:py-[6.5px]"}>
           <Text class="self-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{content().title}</Text>
         </View>
-        {content().description ? (
-          <View testID={part("description")}>
-            <Text class="self-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{description()}</Text>
+        {lines().length > 0 ? (
+          <View testID={part("description")} class="flex-col gap-0.5">
+            {lines().map((line) => <Text class="self-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{line}</Text>)}
           </View>
         ) : null}
         {content().body?.() ?? null}

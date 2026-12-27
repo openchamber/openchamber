@@ -78,7 +78,7 @@ function reportFailures(failures: UploadFailure[]): void {
       ? "sidebarFilesTree.toast.uploadFailedAndMoreSingle"
       : "sidebarFilesTree.toast.uploadFailedAndMorePlural", { count: more }));
   }
-  toast.error(t("sidebarFilesTree.toast.uploadFailed"), lines.length ? { description: lines.join("\n") } : undefined);
+  toast.error(t("sidebarFilesTree.toast.uploadFailed"), lines.length ? { description: lines } : undefined);
 }
 
 export function useFileTreeUpload(options: FileTreeUploadOptions) {

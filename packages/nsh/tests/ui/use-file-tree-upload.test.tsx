@@ -193,7 +193,8 @@ describe("useFileTreeUpload", () => {
       const app = await openState(stateId);
       await app.waitFor(`id:${stateId}-notice-description`);
       expect(app.texts()).toContain("Some files could not be uploaded");
-      expect(app.texts()).toContain([...failures.slice(0, 3).map(([, message]) => message), remainder].join("\n"));
+      const lines = [...failures.slice(0, 3).map(([, message]) => message), remainder];
+      expect(app.texts().filter((text) => lines.includes(text))).toEqual(lines);
     });
   }
 

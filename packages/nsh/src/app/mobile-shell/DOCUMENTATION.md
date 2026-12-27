@@ -33,7 +33,7 @@ More in the sessions drawer and in the sidebar variant is the same anchored menu
 
 ### Top insets of the drawers
 
-The sessions drawer is a plain view in the shell's window, kept mounted after its first opening, so it takes the safe-area top on every platform. It keeps Tab inside itself (`ui/motion/drawer-focus.tsx`).
+The sessions drawer is a plain view in the shell's window, kept mounted after its first opening, so it takes the safe-area top on every platform. It keeps Tab inside itself (`ui/motion/drawer-focus.tsx`). While it is closed the list has `openId` 0, and a checkout to show from Settings > Machines waits for the opening, which scrolls to the current session first.
 
 The workspace drawer is a full-window `Dialog` from nsh/base. On Android the modal host already lays a dialog out below the status bar (the dialog starts at the bar's height while the chat's header sits under it), so padding the content by the safe-area top again dropped the drawer's header by a second status bar. `fullWindowDialogTopInset` (`ui/mobile-header/mobile-header.ts`) gives it no top padding on Android and the safe-area top elsewhere, where the dialog draws under the bar. The left, right and bottom insets and the keyboard padding are unchanged: on Android the dialog still reaches the bottom of the screen.
 

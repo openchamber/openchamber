@@ -12,7 +12,7 @@ export type ToastButton = { label: string; onClick: () => void };
 
 export type ToastOptions = {
   id?: string;
-  description?: string;
+  description?: string | readonly string[];
   body?: () => JSX.Element;
   pinned?: boolean;
   icon?: JSX.Element;
@@ -27,7 +27,7 @@ export type ToastContent = {
   id: string;
   kind: ToastKind;
   title: string;
-  description?: string;
+  description?: string | readonly string[];
   body?: () => JSX.Element;
   pinned?: boolean;
   icon?: JSX.Element;
@@ -170,8 +170,12 @@ function show(kind: ToastKind, title: string, options: ToastOptions = {}, timed 
   return id;
 }
 
+export function descriptionLines({ description }: Pick<ToastOptions, "description">): readonly string[] {
+  return [description ?? []].flat().filter(Boolean);
+}
+
 export function toastCopyText(title: string, options: ToastOptions = {}): string {
-  return options.description && options.description.length > 0 ? options.description : title;
+  return descriptionLines(options).join(" ") || title;
 }
 
 function withCopy(title: string, options: ToastOptions = {}): ToastOptions {
