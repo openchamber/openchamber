@@ -214,7 +214,7 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
   remainingPercent: { type: 'number', minimum: 0, maximum: 100 },
   reset: { type: 'boolean', description: 'Wake on a confirmed usage window reset' },
   item: { type: 'string', description: 'lead.board, lead.landing, lead.budget: one item id from the board. lead.board also takes unfinished or finished for a whole list' },
-  budget: { type: 'integer', minimum: 1000, description: 'Tokens the whole work may take, cache included, as the board counts them. At 75% the worker is told, at 100% its turn stops and you decide. session.create with ownWork; session.send and session.fork with returnResult; lead.budget with item. Without it squad tasks stop at 4 times what landed tasks of their kind usually take, and sessions have no limit' },
+  budget: { type: 'integer', minimum: 1000, description: 'Tokens the whole work may take, cache included, as the board counts them. At 75% the worker is told, at 100% its turn stops and you decide. session.create with ownWork on this machine; session.send to a session created so; lead.budget with item. No slash command in the prompt. Without it squad tasks stop at 4 times what landed tasks of their kind usually take, and sessions have no limit' },
   cap: {
     type: 'object',
     properties: {

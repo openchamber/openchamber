@@ -133,11 +133,11 @@ const attempt = z.object({
   admitted: z.boolean().default(false),
   knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
-  claimedAt: time, progressAt: time, waitUntil: time, waitSince: time, waitLimit: time, stallAt: time, stalls: time,
+  claimedAt: time, progressAt: time, waitUntil: time, waitSince: time, waitLimit: time, stallAt: time, stalls: time, warnedAt: time,
   resolution: z.object({ decision: z.enum([...RESOLUTIONS, 'limit']), reason: text }).optional(),
 });
 export const itemSchema = task.extend({
-  budgetWarned: z.boolean().optional(), overBudget: z.number().optional(),
+  overBudget: z.number().optional(),
   messageDepth: z.number().int().positive().optional(),
   replyTo: key.optional(), replyAttempt: z.number().int().positive().optional(),
   state: z.enum(['queued', 'running', 'blocked', 'done', 'cancelled']),

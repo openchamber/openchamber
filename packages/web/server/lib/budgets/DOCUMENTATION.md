@@ -7,6 +7,7 @@ The board says what a finished item cost. Provider quotas are another thing
 
 `runtime.ts` ties the parts together and ticks every 30 seconds: `limits.ts`
 (warning and stop of a kind), `sessions.ts` (ownWork sessions),
+`user-turn.ts` (who started the turn that runs),
 `../pools/budget.ts` (squad tasks), `daily.ts` (what a day cost), `caps.ts` and
 `settings.ts` (the cap), `costs.ts` (cost of finished items). Records live in
 the `budget_` tables of `<dataDir>/openchamber.sqlite` (`../orchestrator/`).
@@ -24,29 +25,53 @@ the `budget_` tables of `<dataDir>/openchamber.sqlite` (`../orchestrator/`).
   100%. Without it a squad task is warned at 2 times and stopped at 4 times the
   median of landed items of its kind. An ownWork session is only warned, at the
   95th percentile. Fewer than 8 landed items of the kind means no limit.
+- Only a budget somebody set stops work without a warning first. A stop learned
+  from other tasks needs a warning in the same attempt at least 5 minutes
+  before it, also when the task is first seen past the mark: after the update
+  that brought budgets, after a restart, or when an expensive task is reworked.
+- `budget` for a session works only for an ownWork child on this machine. It is
+  refused for a fork, for a chat of the user and for a session on another
+  machine: the user writes in the first two, and prompts sent to another
+  machine do not say who sent them. Squad tasks have budgets on every machine.
+- A turn the user started is never interrupted, not even in an ownWork session
+  past its budget. `user-turn.ts` reads the messages back to the prompt that
+  began the turn. A turn woken by a background job, a subagent or a session
+  belongs to whoever started the turn that launched it. A goal's continuation
+  is the worker's own turn: `../session-goal/continuation.ts` marks it. If
+  the messages cannot be read, nothing is stopped in that tick.
+- The same holds for each ownWork session under the stopped one, with everything
+  below it, and for an idle one whose background job the user's turn started.
+  Subagents are stopped with their parent: OpenCode does not mark who wrote
+  their prompt. After a stop, what the user's turn spends does not count towards
+  the next stop, as far as a check sees that turn while it runs.
+- Work with a budget cannot get a slash command. OpenCode records a command
+  without its sender, so its turn would look like the user's.
 - The kind of a squad task is role and model, plus area once that has 8 landed
   items. The kind of a session is its model. Both are learned per project from
   the latest 200.
 - The warning is one message inside the running turn. A raised budget gets its
-  own. A session on another machine cannot get one, so its owner does.
+  own, and so does the next attempt of a squad task. A session on another
+  machine cannot get one, so its owner does, and nothing stops it.
 - A squad task stops through `attempt.resolution`, the same path as
   `squad.resolve`: a second writer never starts. It becomes `blocked` with a
   question, and `squad.answer` with a higher `budget` resumes the same session.
+  It is not stopped while its final report is being submitted for landing.
+- An attempt whose usage could not be read at its end counts with the spend last
+  seen. If there was none, the next attempt in the same session counts for both.
 - A session stops by interrupt after its background jobs are cancelled. Its
   result reaches the owner once, with the spend and the choices in it. If no
   result came within a minute, the tick sends the message and repeats it until
-  it is delivered. A session that starts again within 2 minutes without its
+  it is delivered, or until the owner's session is gone. A session that starts again within 2 minutes without its
   owner is stopped again. Later it has 25% of its limit for a reply, then it is
   stopped again and its owner hears it again.
 - One session or owner that fails to answer does not hold up the others. A
   board that could not read everything means unknown, never that work is gone.
+  Whether a session missing from such a board works is read from OpenCode, so
+  its budget holds.
 - A fork, or a chat of the user that got work with `returnResult`, belongs to
-  the user and is not on the board. Whether it still works is read from
-  OpenCode. It settles once it is idle, checked every 10 minutes, so one that
-  waits longer for a background job is no longer held to its budget. While its assignment is open it counts
-  for the cap. On another machine nothing can count it, so `budget` is refused.
-  When one goes on more than 2 minutes after a stop, that is the user, and it
-  is left alone.
+  the user and is not on the board. It is never warned or stopped. It counts for
+  the cap until its result is delivered (`../dispatch-results/`), and settles
+  then.
 - Work that left the board because its session was archived or deleted settles
   with what it spent.
 - `queued`, `proving` and `landing` are never stopped.

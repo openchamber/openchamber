@@ -12,18 +12,18 @@ const ENDED = ['stopped', 'stopping'];
 export interface SquadBudgets {
   running: () => SquadTask[];
   readRemote: () => Promise<void>;
-  warn: (task: SquadTask, text: string) => boolean;
+  warn: (task: SquadTask, text: string, at: number) => boolean;
   stop: (task: SquadTask, limit: number) => boolean;
   entries: (squad: string) => Omit<Entry, 'project'>[] | null;
   setBudget: (owner: string, item: string, budget: number) => string | null;
-  interrupt: WorkflowAgentSessions['interrupt'];
   all: () => string[];
   wake: () => void;
 }
 interface Options {
   store: Pick<PoolStore, 'plans' | 'get' | 'ids'>;
-  agents: Pick<WorkflowAgentSessions, 'readUsage' | 'interrupt'>;
+  agents: Pick<WorkflowAgentSessions, 'readUsage'>;
   usageOf: UsageOf;
+  isSubmitting: (fence: string) => boolean;
   update: (id: string, change: (pool: Pool) => boolean) => boolean;
   wake: () => void;
 }
@@ -47,7 +47,7 @@ const returnedOf = ({ history = [] }: Item): Spend => history.slice(0, -1).reduc
   return goesOn || !spent ? sum : { tokens: sum.tokens + spent.tokens, cost: sum.cost + spent.cost };
 }, NOTHING);
 
-export function createSquadBudgets({ store, agents, usageOf, update, wake }: Options) {
+export function createSquadBudgets({ store, agents, usageOf, isSubmitting, update, wake }: Options) {
   const remote = new Map<string, LiveUsage & { at: number }>();
   const usage: UsageOf = (id, node) => usageOf(id, node) ?? (node ? remote.get(`${node}:${id}`) ?? null : null);
 
@@ -64,7 +64,7 @@ export function createSquadBudgets({ store, agents, usageOf, update, wake }: Opt
     const { tokens, cost } = spending(task, live);
     return {
       ...kindOf(task, attempt.profile.model), poolId: pool.poolId, item: `${shownId(pool.poolId)}/${task.key}`, owner: pool.owner, directory: pool.directory, fence: attempt.fence,
-      budget: task.budget, warned: task.budgetWarned === true, spent: { tokens, cost }, report: lastReport(task),
+      budget: task.budget, warnedAt: attempt.warnedAt, spent: { tokens, cost }, report: lastReport(task),
       remote: node && live ? { id: `${node}:${session}`, total: { tokens: live.tokens ?? 0, cost: live.cost ?? 0 }, startedAt: task.startedAt ?? attempt.claimedAt ?? 0, base: NOTHING } : null,
     };
   });
@@ -88,14 +88,14 @@ export function createSquadBudgets({ store, agents, usageOf, update, wake }: Opt
     return changed;
   };
 
-  const warn: SquadBudgets['warn'] = (given, text) => onRunning(given, (pool, task) => {
-    if (task.budgetWarned) return false;
-    task.budgetWarned = true;
+  const warn: SquadBudgets['warn'] = (given, text, at) => onRunning(given, (pool, task, attempt) => {
+    if (attempt.warnedAt !== undefined) return false;
+    attempt.warnedAt = at;
     pool.messages.push({ id: pool.messages.length + 1, at: Date.now(), from: 'owner', to: { task: task.key }, text, recipients: [task.key], pending: [task.key], addressed: [{ key: task.key, attempt: task.attempts }] });
     return true;
   });
 
-  const stop: SquadBudgets['stop'] = (given, limit) => onRunning(given, (_pool, task, attempt) => {
+  const stop: SquadBudgets['stop'] = (given, limit) => !isSubmitting(given.fence) && onRunning(given, (_pool, task, attempt) => {
     task.overBudget = limit;
     attempt.resolution = { decision: 'limit', reason: stopQuestion(given.spent, limit, given.report) };
     return true;
@@ -138,7 +138,7 @@ export function createSquadBudgets({ store, agents, usageOf, update, wake }: Opt
     return refusal;
   };
 
-  return { usage, running, readRemote, warn, stop, entries, setBudget, interrupt: agents.interrupt, all: () => store.ids(), wake };
+  return { usage, running, readRemote, warn, stop, entries, setBudget, all: () => store.ids(), wake };
 }
 
 export function raiseBudget(task: Item, budget: number | undefined) {
@@ -149,5 +149,5 @@ export function raiseBudget(task: Item, budget: number | undefined) {
   }
   if (budget === undefined) return;
   task.budget = budget;
-  delete task.budgetWarned;
+  delete task.attempt?.warnedAt;
 }

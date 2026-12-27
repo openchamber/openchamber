@@ -1,4 +1,10 @@
+import { z } from 'zod';
 import { GOAL_MISSION_INSTRUCTIONS, GOAL_REPORT_INSTRUCTIONS } from './audit.js';
+
+export const GOAL_CONTINUATION = { openchamber: { goalContinuation: true } } as const;
+const mark = z.object({ openchamber: z.object({ goalContinuation: z.literal(true) }) });
+
+export const isGoalContinuation = ({ metadata }: { metadata?: unknown }) => mark.safeParse(metadata).success;
 
 interface ContinuedGoal {
   objective: string;

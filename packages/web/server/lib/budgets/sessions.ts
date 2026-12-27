@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
+import { parseWorkTarget } from '../nodes/delegation.js';
 import { parseNodeKey } from '../nodes/paths.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { OPEN_STATES } from '../landing/contracts.js';
 import type { LandingView } from '../landing/runtime.js';
 import type { IndexedSession } from '../session-index/index.js';
+import { parseScheduledCommandPrompt } from '../scheduled-tasks/runtime.js';
 import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import type { SquadNote } from '../watch/contracts.js';
 import type { Board, BoardItem } from '../work-board/contracts.js';
@@ -28,7 +30,7 @@ const REPLY_OF_BUDGET = 0.25;
 const LOOK_AGAIN_MS = 10 * 60_000;
 
 const receipt = z.object({ sessionId: z.string(), directory: z.string() });
-type DispatchInput = Pick<ControlInput, 'ownWork' | 'returnResult' | 'sessionId' | 'budget' | 'directory' | 'projectId'>;
+type DispatchInput = Pick<ControlInput, 'ownWork' | 'returnResult' | 'sessionId' | 'budget' | 'directory' | 'projectId' | 'target' | 'prompt'>;
 type TreeSession = Pick<IndexedSession, 'id' | 'tokens' | 'cost' | 'model'>;
 
 export interface SessionPorts {
@@ -36,8 +38,10 @@ export interface SessionPorts {
   session: (id: string) => Pick<IndexedSession, 'kind' | 'parentID' | 'archived'> | null | undefined;
   boardItems: (owner: string) => Promise<Pick<Board, 'items' | 'unread' | 'complete'>>;
   landings: (owner: string) => Promise<LandingView>;
-  halt: (entry: Entry, sessions: ReadonlySet<string>) => Promise<void>;
-  isBusy: (sessions: ReadonlySet<string>) => Promise<boolean>;
+  awaitsResult: (sessionId: string, owner: string) => Promise<boolean>;
+  halt: (sessions: ReadonlySet<string>) => Promise<void>;
+  active: (sessions: ReadonlySet<string>) => Promise<string[]>;
+  isUserTurn: (sessionId: string) => Promise<boolean>;
   post: (sessionId: string, message: SyntheticMessage) => Promise<void>;
 }
 interface Options extends SessionPorts {
@@ -53,25 +57,28 @@ export const warning = ({ tokens }: Spend, { warn, stop, from }: Limit) => [
   `This work has spent ${spendText({ tokens, cost: 0 })}, past the mark of ${spendText({ tokens: warn, cost: 0 })}.`,
   stop === null
     ? `Nothing stops it: the mark is what ${from}. Go on if the work needs more, and say in your next report why it took more.`
-    : `At ${spendText({ tokens: stop, cost: 0 })}, ${from}, OpenChamber stops it. If what is done is enough, send the final report now. Otherwise report what is left, how much more it needs and why, as a question to the one who runs you.`,
+    : `${tokens < stop ? `At ${spendText({ tokens: stop, cost: 0 })}, ${from}, OpenChamber stops it.` : `It is already past ${spendText({ tokens: stop, cost: 0 })}, ${from}, where OpenChamber stops it, and that happens in about 5 minutes.`} If what is done is enough, send the final report now. Otherwise report what is left, how much more it needs and why, as a question to the one who runs you.`,
 ].join(' ');
 
-const goOn = (item: string, spent: number) => `go on in the same session, with the same or another brief, with session.send, sessionId ${item}, returnResult:true and budget:N, where N is the tokens for the whole work, more than ${spent}`;
-export const stopChoices = (item: string, spent: number) => `${goOn(item, spent)}; or leave it closed with lead.board and judged:["${item}"].`;
+export const stopChoices = (item: string, spent: number) => `go on in the same session, with the same or another brief, with session.send, sessionId ${item}, returnResult:true and budget:N, where N is the tokens for the whole work, more than ${spent}; or leave it closed with lead.board and judged:["${item}"].`;
+const NO_BUDGET = 'budget works for a session you started with session.create and ownWork:true on this machine. In a fork, a chat of the user or a session on another machine it could stop a turn the user started. Send this without budget, or start the work with session.create {prompt,ownWork:true,budget:5000000} and no other machine in it.';
+const NO_COMMAND = 'work with a budget cannot start with a slash command: OpenCode records it as written by the user, so the budget would not stop it. Say in words what to do and which skill to use.';
 
-const stopText = ({ item, stopped }: Entry, spent: Spend, onBoard: boolean) => {
+const stopText = ({ item, stopped }: Entry, spent: Spend) => {
   if (!stopped) return '';
   return [
     `OpenChamber stopped ${item} at its budget: it spent ${spendText(spent)} and may take ${spendText({ tokens: stopped.limit, cost: 0 })}. Its copy and its session are kept.`,
     ...(stopped.report ? [`Its last report: ${stopped.report}`] : []),
-    `Your decision: ${onBoard ? stopChoices(item, spent.tokens) : `${goOn(item, spent.tokens)}; or leave it as it is.`}`,
+    `Your decision: ${stopChoices(item, spent.tokens)}`,
   ].join('\n');
 };
 
 const isWhole = ({ unread, complete }: Pick<Board, 'unread' | 'complete'>) => complete && !unread.length;
+const isGone = (error: Error) => 'status' in error && error.status === 404;
+const isElsewhere = ({ directory, target }: DispatchInput) => Boolean(directory && parseNodeKey(String(directory))) || !['undefined', 'local'].includes(String(parseWorkTarget(target)?.kind));
 const skipped = (what: string) => (error: Error) => console.warn(`[budgets] could not check ${what}:`, error.message);
 
-export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, session, boardItems, landings, halt, isBusy, post, tellOwner, now }: Options) => {
+export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, session, boardItems, landings, awaitsResult, halt, active, isUserTurn, post, tellOwner, now }: Options) => {
   const sending = new Map<string, number>();
   const halting = new Map<string, Promise<void>>();
   const remote = new Map<string, Spend>();
@@ -93,14 +100,17 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
 
   const isChildOf = (item: string, owner: string) => {
     const found = session(item);
-    return found?.kind === OPERATOR_CHILD_KIND && found.parentID === owner;
+    if (found) return found.kind === OPERATOR_CHILD_KIND && found.parentID === owner;
+    const last = store.exists() ? store.latest(item) : null;
+    return last?.ownWork === true && last.owner === owner;
   };
-  const isListed = ({ item, owner, machine }: Entry) => Boolean(machine) || isChildOf(item, owner);
+  const isUsers = ({ item, owner, machine }: Entry) => !machine && !isChildOf(item, owner);
   const isHere = (item: string) => {
     const found = session(item);
     return Boolean(found && !found.archived);
   };
-  const isRunning = (item: string) => isBusy(new Set([item, ...Array.from(tree(item), ({ id }) => id)]));
+  const treeOf = (item: string) => new Set([item, ...Array.from(tree(item), ({ id }) => id)]);
+  const isRunning = async (item: string) => (await active(treeOf(item))).length > 0;
 
   const isOwnWork = async (action: string, { ownWork, returnResult, sessionId }: DispatchInput, owner: string) => {
     if (action === 'session.create') return ownWork === true;
@@ -125,7 +135,7 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
     const budget = input.budget === undefined ? undefined : budgetInput.safeParse(input.budget);
     if (budget?.error) throw new OpenChamberControlError(budget.error.issues[0]?.message ?? 'budget is a number of tokens', 400);
     if (!own) {
-      if (budget) throw new OpenChamberControlError('budget goes with work whose result comes back to you: ownWork:true on session.create, returnResult:true on session.send or session.fork, for example {sessionId,prompt,returnResult:true,budget:5000000}', 400);
+      if (budget) throw new OpenChamberControlError('budget goes with work whose result comes back to you: ownWork:true on session.create, or returnResult:true on session.send to a session created so, for example {sessionId,prompt,returnResult:true,budget:5000000}', 400);
       return null;
     }
     const known = action === 'session.send' ? String(input.sessionId) : null;
@@ -148,18 +158,18 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
   };
 
   const prepare = async (action: string, input: DispatchInput, owner: string, known: string | null, budget: number | undefined, home: () => Promise<string | null>, resolve: (projectId: string) => Promise<string | null>) => {
+    if (budget && (known ? !isChildOf(known, owner) : action === 'session.fork' || isElsewhere(input))) throw new OpenChamberControlError(NO_BUDGET, 400);
     const last = known ? store.latest(known) : null;
     const place = await placeOf(input, home, resolve);
     const project = last?.project ?? (place ? await projects.read(place) : '');
     const board = known ? await boardItems(owner).catch(() => null) : null;
     const item = board?.items.find(({ sessionId }) => sessionId === known);
-    const isUnlisted = known !== null && !item && board !== null && isWhole(board);
-    if (budget && (isUnlisted ? !session(known) : action === 'session.fork' && !session(String(input.sessionId)))) {
-      throw new OpenChamberControlError('OpenChamber cannot count this session on another machine, so a budget would not stop it. Send it without budget, or start the work there with session.create, ownWork:true and budget.', 400);
-    }
-    const goesOn = known !== null && (item ? !SETTLED.includes(item.state)
-      : last?.state === 'open' && (!isUnlisted || (isHere(known) && (last.stopped !== undefined || await isRunning(known)))));
-    const open = last?.state === 'open' && last.owner === owner && goesOn ? last : null;
+    if (action !== 'session.fork' && (budget ?? (last?.state === 'open' ? last.budget : undefined)) && parseScheduledCommandPrompt(String(input.prompt ?? ''))) throw new OpenChamberControlError(NO_COMMAND, 400);
+    const mine = last?.state === 'open' && last.owner === owner ? last : null;
+    const isUnlisted = board !== null && isWhole(board);
+    const goesOn = item ? !SETTLED.includes(item.state)
+      : mine !== null && (isUsers(mine) ? await awaitsResult(mine.item, owner) : !isUnlisted || isHere(mine.item));
+    const open = goesOn ? mine : null;
     if (!goesOn) {
       const refusal = caps.refusal(project);
       if (refusal) throw new OpenChamberControlError(refusal, 429);
@@ -180,7 +190,7 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
         const base = before ?? undefined;
         store.write({
           id: `${id}@${sent}`, project: project || directory, item: id, owner, state: 'open', at: sent, startedAt: sent, source: 'session', kind: 'session',
-          model: modelOf(id), spent: NOTHING, returned: NOTHING, directory, ...(node && { machine: node.nodeId }), ...(base && { base }), ...(budget && { budget }),
+          model: modelOf(id), spent: NOTHING, returned: NOTHING, directory, ...(node && { machine: node.nodeId }), ...(base && { base }), ...(budget && { budget }), ...(!node && (action === 'session.create' || isChildOf(id, owner)) && { ownWork: true }),
         });
     };
   };
@@ -212,15 +222,14 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
     }
   };
 
-  const lookAt = async ({ id, item, owner }: Entry, tokens: number, states: readonly BoardItem['state'][]) => {
+  const lookAt = async ({ id, item, owner }: Entry, tokens: number) => {
     const last = idle.get(id);
     if (last?.tokens === tokens && now() - last.at < LOOK_AGAIN_MS) return null;
-    const board = await boardItems(owner);
-    const found = board.items.find((one) => one.id === item);
-    if (found && states.includes(found.state)) return found;
-    const unlisted = !found && isWhole(board);
-    if (unlisted && isHere(item) && await isRunning(item)) return { state: 'working' as const, stuck: false, why: null };
-    if (found || unlisted) idle.set(id, { tokens, at: now() });
+    const board = await boardItems(owner).catch(() => null);
+    const found = board?.items.find((one) => one.id === item);
+    if (found && MAY_STOP.includes(found.state)) return found;
+    if (!found && isHere(item) && await isRunning(item)) return { state: 'working' as const, stuck: false, why: null };
+    if (found || (board && isWhole(board))) idle.set(id, { tokens, at: now() });
     return null;
   };
 
@@ -228,8 +237,8 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
 
   const stop = async (entry: Entry, limit: number) => {
     const { id, item, owner } = entry;
-    const found = await lookAt(entry, spentOf(entry).tokens, MAY_STOP);
-    if (!found || await isLanding(owner, item) || sending.has(item)) return;
+    const found = await lookAt(entry, spentOf(entry).tokens);
+    if (!found || await isLanding(owner, item) || await isUserTurn(item) || sending.has(item)) return;
     const spent = spentOf(entry);
     const saved = store.change(id, (current) => (current.state === 'open' && !current.stopped && (current.budget ?? 0) <= spent.tokens
       ? { spent, stopped: { at: now(), limit, ...spent, report: found.state === 'returned' || found.stuck ? null : found.why } } : {}));
@@ -237,16 +246,29 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
     await hold(saved);
   };
 
-  const hold = async (entry: Entry) => {
-    const { item } = entry;
-    const work = halt(entry, new Set([item, ...Array.from(tree(item), ({ id }) => id)])).catch((error: Error) => console.warn(`[budgets] could not stop ${item}:`, error.message)).finally(() => halting.delete(item));
+  const withoutUsers = async (item: string) => {
+    const sessions = treeOf(item);
+    for (const id of [...sessions]) {
+      const isAssigned = id === item || session(id)?.kind === OPERATOR_CHILD_KIND;
+      if (isAssigned && sessions.has(id) && await isUserTurn(id)) for (const under of treeOf(id)) sessions.delete(under);
+    }
+    return sessions;
+  };
+
+  const haltOwn = async (item: string) => {
+    const sessions = await withoutUsers(item);
+    if (sessions.size) await halt(sessions);
+  };
+
+  const hold = async ({ item }: Entry) => {
+    const work = haltOwn(item).catch((error: Error) => console.warn(`[budgets] could not stop ${item}:`, error.message)).finally(() => halting.delete(item));
     halting.set(item, work);
     await work;
   };
 
   const warn = async (entry: Entry, limit: Limit) => {
     const { id, item, owner, machine } = entry;
-    if (!await lookAt(entry, spentOf(entry).tokens, MAY_STOP)) return;
+    if (!await lookAt(entry, spentOf(entry).tokens)) return;
     const text = warning(spentOf(entry), limit);
     if (machine) await tellOwner(owner, { id: `budget_${id}_${limit.warn}`, squad: item, kind: 'limit', text: `${item} works on another machine, so tell it yourself if it should end. ${text}` });
     else await post(item, { id: createMessageId(now()), text, description: 'Budget', metadata: { source: BUDGET_SOURCE, item }, delivery: 'steer', resume: true });
@@ -254,31 +276,47 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
   };
 
   const watchStopped = async (entry: Entry) => {
-    const { id, item, owner, stopped, machine } = entry;
+    const { id, item, owner, stopped } = entry;
     if (!stopped) return;
     const age = now() - stopped.at;
     const spent = spentOf(entry);
     if (age < STAY_STOPPED_MS && spent.tokens > stopped.tokens) store.change(id, (current) => (current.stopped ? { stopped: { ...current.stopped, ...spent } } : {}));
-    if (age >= STAY_STOPPED_MS && !sending.has(item) && spent.tokens > stopped.tokens + stopped.limit * REPLY_OF_BUDGET) {
-      if (!isListed(entry)) {
-        settle(entry, 'dropped', now());
-        return;
-      }
+    const isBack = !sending.has(item) && (age < STAY_STOPPED_MS || spent.tokens > stopped.tokens + stopped.limit * REPLY_OF_BUDGET) && await isRunning(item);
+    const isFree = isBack && !(await active(await withoutUsers(item))).length;
+    if (isFree) store.change(id, (current) => (current.stopped ? { stopped: { ...current.stopped, ...spent } } : {}));
+    if (isBack && !isFree && age >= STAY_STOPPED_MS) {
       const again = store.change(id, (current) => (current.stopped ? { spent, stopped: { ...current.stopped, ...spent, at: now(), told: false } } : {}));
       if (again?.stopped) await hold(again);
       return;
     }
-    if (!machine && age < STAY_STOPPED_MS && !sending.has(item) && await isRunning(item)) await hold(entry);
+    if (isBack && !isFree) await hold(entry);
     if (stopped.told || age < TELL_MS) return;
-    await post(owner, { id: createMessageId(now()), text: stopText(entry, spent, isListed(entry)), description: 'Budget', metadata: { source: BUDGET_SOURCE, item }, delivery: 'steer', resume: true });
+    try {
+      await post(owner, { id: createMessageId(now()), text: stopText(entry, spent), description: 'Budget', metadata: { source: BUDGET_SOURCE, item }, delivery: 'steer', resume: true });
+    } catch (error) {
+      if (!(error instanceof Error) || !isGone(error)) throw error;
+      settle(entry, 'dropped', now());
+      return;
+    }
     store.change(id, (current) => (current.stopped ? { stopped: { ...current.stopped, told: true } } : {}));
   };
 
+  const settleUsers = async (entry: Entry) => {
+    const isNew = !session(entry.item) && now() - entry.at < SETTLE_MS;
+    if (isNew || await awaitsResult(entry.item, entry.owner) || sending.has(entry.item)) return;
+    settle(entry, entry.stopped || !spentOf(entry).tokens ? 'dropped' : 'landed', now());
+  };
+
   const checkOne = async (entry: Entry) => {
+    if (sending.has(entry.item)) return;
     const total = totalOf(entry);
-    if (!total || sending.has(entry.item)) return;
-    const current = entry.base && entry.model ? entry : store.change(entry.id, ({ base, model }) => ({ base: base ?? total, model: model ?? modelOf(entry.item) }));
+    const current = !total || (entry.base && entry.model) ? entry : store.change(entry.id, ({ base, model }) => ({ base: base ?? total, model: model ?? modelOf(entry.item) }));
     if (!current) return;
+    if (isUsers(current)) {
+      await settleUsers(current);
+      return;
+    }
+    if (!total) return;
     if (current.stopped) {
       await watchStopped(current);
       return;
@@ -299,7 +337,7 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
   };
 
   const settleEnded = async () => {
-    const open = store.openSessions();
+    const open = store.openSessions().filter((entry) => !isUsers(entry));
     for (const id of idle.keys()) if (!open.some((entry) => entry.id === id)) idle.delete(id);
     for (const owner of new Set(open.map((entry) => entry.owner))) {
       await settleOf(owner, open.filter((entry) => entry.owner === owner)).catch(skipped(`the finished work of ${owner}`));
@@ -314,7 +352,7 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
       const item = known.get(entry.item);
       const spent = spentOf(entry);
       if (!item) {
-        const isOver = isWhole(board) && now() - entry.at > SETTLE_MS && (!isHere(entry.item) || (!entry.stopped && !await isRunning(entry.item)));
+        const isOver = isWhole(board) && now() - entry.at > SETTLE_MS && !isHere(entry.item);
         if (isOver) settle(entry, entry.stopped || !spent.tokens ? 'dropped' : 'landed', now());
         continue;
       }
@@ -327,6 +365,7 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
 
   const setBudget = (owner: string, item: string, budget: number) => {
     const entry = store.latest(item);
+    if (!isChildOf(item, owner)) return NO_BUDGET;
     if (!entry || entry.owner !== owner || entry.state !== 'open') return `${item} is not open work of yours. lead.board shows what is.`;
     const { tokens } = spentOf(entry);
     if (entry.stopped) return `${item} is stopped. Send it on with session.send, sessionId ${item}, returnResult:true and budget:N above ${tokens}.`;
@@ -346,7 +385,7 @@ export const createSessionBudgets = ({ store, projects, caps, limitFor, tree, se
       const entry = store.exists() ? store.latest(item) : null;
       if (entry?.state !== 'open' || !entry.stopped || entry.stopped.told) return null;
       return {
-        text: stopText(entry, spentOf(entry), isListed(entry)),
+        text: stopText(entry, spentOf(entry)),
         sent: () => { store.change(entry.id, (current) => (current.stopped ? { stopped: { ...current.stopped, told: true } } : {})); },
       };
     },

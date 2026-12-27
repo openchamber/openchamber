@@ -35,7 +35,7 @@ export const entrySchema = z.object({
   source: z.enum(['squad', 'session']), kind: z.string(), area: z.string().optional(), model: z.string().nullable(),
   spent: spendSchema, returned: spendSchema,
   directory: z.string().optional(), machine: z.string().optional(), base: spendSchema.optional(),
-  budget: z.number().optional(), warned: z.boolean().optional(), stopped: stopSchema.optional(),
+  budget: z.number().optional(), warned: z.boolean().optional(), ownWork: z.boolean().optional(), stopped: stopSchema.optional(),
 });
 export type Entry = z.infer<typeof entrySchema>;
 export type Kind = Pick<Entry, 'source' | 'kind' | 'area' | 'model'>;
@@ -52,7 +52,7 @@ export interface SquadTask extends Kind {
   directory: string;
   fence: string;
   budget?: number | undefined;
-  warned: boolean;
+  warnedAt: number | undefined;
   spent: Spend;
   report: string | null;
   remote: { id: string; total: Spend; startedAt: number; base: Spend } | null;

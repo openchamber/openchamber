@@ -45,7 +45,8 @@ export function closeAttempt(pool: Pool, item: Item, result?: Report, failure?: 
     const name = bindingName(item, worker);
     pool.bindings = (pool.bindings ?? []).filter(b => b.name !== name);
     if (sessionId && idleId) {
-      pool.bindings.push({ name, sessionId, idleId, model: profile.model, target: profile.target, placed, baseline });
+      const uncounted = worker ? undefined : attempt.baseline ?? (attempt.afterIdleId ? undefined : { tokens: 0, cost: 0, missing: false });
+      pool.bindings.push({ name, sessionId, idleId, model: profile.model, target: profile.target, placed, baseline: baseline ?? uncounted });
     }
   }
   item.machine = placed ? { nodeId: placed.nodeId, name: placed.name } : null;

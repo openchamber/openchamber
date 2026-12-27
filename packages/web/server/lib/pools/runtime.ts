@@ -59,6 +59,7 @@ export function createPoolRuntime(options: Options) {
   const agents = createWorkflowAgentRouter(options);
   const live = new Map<string, AbortController>();
   const delivering = new Set<string>();
+  const submitting = new Map<symbol, string | undefined>();
   const rotatedNotes = new Set<string>();
   let closed = false;
   let preparing = false;
@@ -84,7 +85,7 @@ export function createPoolRuntime(options: Options) {
   }
 
   const landings = createSquadLandings({ port: () => options.landings?.(), get: store.get, finishedSince: store.finishedSince, update, wake });
-  const budgets = createSquadBudgets({ store, agents, usageOf: (id, node) => options.usageOf?.(id, node) ?? null, update, wake });
+  const budgets = createSquadBudgets({ store, agents, usageOf: (id, node) => options.usageOf?.(id, node) ?? null, isSubmitting: (fence) => [...submitting.values()].includes(fence), update, wake });
   const supervision = createSupervision({ update, wake, events: options.events, runsCommand: options.local.runsCommand });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
@@ -154,12 +155,16 @@ export function createPoolRuntime(options: Options) {
       Object.assign(attempt, patch);
       supervision.watch(poolId, attempt);
     };
+    const lastSeen = ({ attempt: ended }: Item): Usage | null => {
+      const seen = ended?.sessionId ? budgets.usage(ended.sessionId, ended.placed?.nodeId ?? null) : null;
+      return seen?.tokens === undefined ? null : { input: seen.tokens, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: seen.cost ?? 0 };
+    };
     const complete = (text: string, error?: string, idleId?: string, context?: string) => update(poolId, state => {
       const task = current(state);
       if (!task) return false;
       const delivered = task.attempt?.delivered;
       state.outbox = state.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
-      settle(state, task, text, error, delivered ? delivered.usage : usage, idleId, context);
+      settle(state, task, text, error, (delivered ? delivered.usage : usage) ?? lastSeen(task), idleId, context);
       if (!error) checkLinks(state);
       return true;
     });
@@ -421,12 +426,18 @@ export function createPoolRuntime(options: Options) {
 
   async function takeReport(session: string, id: string, raw: JsonValue, fence?: string, reportId?: string) {
     const input = readWorkerReport(raw);
-    const submission = await landings.submit(session, id, input, fence, reportId);
+    const mark = Symbol(fence);
+    submitting.set(mark, fence);
     try {
-      return receiveReport(session, id, input, undefined, fence, reportId, submission);
-    } catch (error) {
-      submission.undo();
-      throw error;
+      const submission = await landings.submit(session, id, input, fence, reportId);
+      try {
+        return receiveReport(session, id, input, undefined, fence, reportId, submission);
+      } catch (error) {
+        submission.undo();
+        throw error;
+      }
+    } finally {
+      submitting.delete(mark);
     }
   }
 

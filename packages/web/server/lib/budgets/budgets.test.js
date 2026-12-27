@@ -29,6 +29,12 @@ let board;
 let records;
 let busy;
 let halted;
+let halts;
+let userTurns;
+let resting;
+let awaited;
+let gone;
+let submitting;
 let posts;
 let notes;
 let collects;
@@ -79,13 +85,19 @@ const open = () => createBudgetRuntime({
     withdraw: async ({ runId }) => Object.assign(runs.get(runId), { state: 'declined' }),
   },
   squads: () => createSquadBudgets({
-    store: poolStore, agents: { readUsage: async () => null, interrupt: async () => {} }, usageOf: (id) => usage.get(id) ?? null,
+    store: poolStore, agents: { readUsage: async () => null }, usageOf: (id) => usage.get(id) ?? null, isSubmitting: (fence) => submitting.has(fence),
     update: (id, change) => change(pools.get(id)), wake: () => { woken += 1; },
   }),
   sessions: () => sessions.values(), leads: () => [{ id: LEAD, directory: repo }], ready: () => true, enforces: () => enforces,
   directoryOf: async () => repo, tree, session: (id) => sessions.get(id), boardItems: async (owner) => boardOf(owner), landings: async () => ({ records }),
-  halt: async ({ item }) => { halted.push(item); busy = false; }, isBusy: async () => busy,
-  post: async (to, message) => { if (failing.has(to)) throw new Error('restarting'); posts.push({ to, ...message }); }, note: async (owner, note) => { if (collects) notes.push({ owner, ...note }); return collects; },
+  halt: async (ids) => { halts.push([...ids]); halted.push([...ids][0]); busy = false; }, active: async (ids) => (busy ? [...ids].filter((id) => !resting.has(id)) : []),
+  isUserTurn: async (id) => userTurns.has(id), awaitsResult: async (id, owner) => owner === LEAD && awaited.has(id),
+  post: async (to, message) => {
+    if (gone.has(to)) throw Object.assign(new Error('gone'), { status: 404 });
+    if (failing.has(to)) throw new Error('restarting');
+    posts.push({ to, ...message });
+  },
+  note: async (owner, note) => { if (collects) notes.push({ owner, ...note }); return collects; },
   now: () => clock,
 });
 
@@ -102,6 +114,12 @@ beforeEach(() => {
   records = [];
   busy = true;
   halted = [];
+  halts = [];
+  userTurns = new Set();
+  resting = new Set();
+  awaited = new Set();
+  gone = new Set();
+  submitting = new Set();
   posts = [];
   notes = [];
   collects = true;
@@ -193,6 +211,7 @@ describe('an ownWork session', () => {
     clock += 5 * MINUTE;
     await runtime.tick();
     expect(posts).toHaveLength(1);
+    busy = true;
     spend(CHILD, 1400);
     await runtime.tick();
     expect(halted).toHaveLength(1);
@@ -250,55 +269,142 @@ describe('an ownWork session', () => {
     await expect(send('session.send', { sessionId: CHILD, returnResult: true })).rejects.toThrow(/has spent 1200/);
   });
 
-  it('counts a fork from its first token', async () => {
-    await send('session.fork', { sessionId: LEAD, returnResult: true, budget: 1000 }, CHILD);
-    spend(CHILD, 1100);
+  it('never interrupts a turn the user started in it, and stops the worker again once that turn is over', async () => {
+    await start({ budget: 1000 });
+    spend(CHILD, 1200);
+    userTurns.add(CHILD);
+    await runtime.tick();
+    expect(halted).toEqual([]);
+    userTurns.clear();
     await runtime.tick();
     expect(halted).toEqual([CHILD]);
-    expect(store.day(repo, '2026-06-10').tokens).toBe(1100);
-    expect(runtime.stopNotice(CHILD).text).toContain('or leave it as it is');
-    await expect(send('session.send', { sessionId: CHILD, returnResult: true })).rejects.toThrow(/has spent 1100/);
-    await send('session.send', { sessionId: CHILD, returnResult: true, budget: 2000 });
-    spend(CHILD, 1500);
-    busy = false;
-    clock += 11 * MINUTE;
-    await runtime.tick();
-    expect(store.landed(repo, 10)).toMatchObject([{ item: CHILD, spent: { tokens: 1500 } }]);
-  });
 
-  it('leaves a stopped fork to the user who goes on in it', async () => {
-    await send('session.fork', { sessionId: LEAD, returnResult: true, budget: 1000 }, CHILD);
-    spend(CHILD, 1100);
+    busy = true;
+    userTurns.add(CHILD);
+    clock += 30_000;
     await runtime.tick();
     clock += 5 * MINUTE;
-    busy = true;
     spend(CHILD, 9000);
     await runtime.tick();
+    expect(halted).toEqual([CHILD]);
+    userTurns.clear();
+    spend(CHILD, 9100);
     await runtime.tick();
     expect(halted).toEqual([CHILD]);
+    spend(CHILD, 9500);
+    await runtime.tick();
+    expect(halted).toEqual([CHILD, CHILD]);
+  });
+
+  it('leaves a session under it alone while the user writes there', async () => {
+    await start({ budget: 1000 });
+    spend(CHILD, 1200);
+    spend('ses_helper', 0, { parentID: CHILD });
+    spend('ses_nested', 0, { kind: 'operator-child', parentID: CHILD });
+    spend('ses_nested_helper', 0, { parentID: 'ses_nested' });
+    userTurns.add('ses_nested').add('ses_helper');
+    await runtime.tick();
+    expect(halts).toEqual([[CHILD, 'ses_helper']]);
+  });
+
+  it('leaves a session under it alone while it waits for a job of the user, and reports the stop once', async () => {
+    await start({ budget: 1000 });
+    spend(CHILD, 1200);
+    spend('ses_nested', 0, { kind: 'operator-child', parentID: CHILD });
+    resting.add('ses_nested');
+    userTurns.add('ses_nested');
+    await runtime.tick();
+    expect(halts).toEqual([[CHILD]]);
+
+    busy = true;
+    resting = new Set([CHILD]);
+    for (const tokens of [1000, 2000, 3000]) {
+      clock += 3 * MINUTE;
+      spend('ses_nested', tokens);
+      await runtime.tick();
+    }
+    expect(halts).toEqual([[CHILD]]);
+    expect(posts.filter(({ to }) => to === LEAD)).toHaveLength(1);
+  });
+
+  it('refuses a slash command while it has a budget', async () => {
+    await expect(send('session.create', { ownWork: true, prompt: '/deliver it', budget: 5000 })).rejects.toThrow(/cannot start with a slash command/);
+    await start({ budget: 5000, prompt: 'deliver it' });
+    await expect(send('session.send', { sessionId: CHILD, prompt: ' /deliver it' })).rejects.toThrow(/cannot start with a slash command/);
+    await expect(send('session.create', { ownWork: true, prompt: '/deliver it' }, 'ses_free')).resolves.toBeTruthy();
+  });
+
+  it('takes a new budget while the session index does not know it yet', async () => {
+    await start({ budget: 5000 });
+    sessions.delete(CHILD);
+    await expect(send('session.send', { sessionId: CHILD, budget: 9000 })).resolves.toBeTruthy();
+    expect(store.latest(CHILD)).toMatchObject({ budget: 9000 });
+  });
+
+  it('is held to its budget while its owner has a source that cannot be read', async () => {
+    await start({ budget: 1000 });
+    spend(CHILD, 1200);
+    boardOf = () => ({ items: [], unread: ['sessions'], complete: true });
+    busy = false;
+    await runtime.tick();
+    expect(halted).toEqual([]);
+    busy = true;
+    await runtime.tick();
+    expect(halted).toEqual([CHILD]);
+  });
+
+  it('ends the message about a stop when its owner is gone', async () => {
+    await start({ budget: 1000 });
+    spend(CHILD, 1200);
+    await runtime.tick();
+    clock += MINUTE;
+    gone.add(LEAD);
+    await runtime.tick();
     expect(store.openSessions()).toEqual([]);
   });
 
-  it('refuses a budget it could not hold on another machine', async () => {
-    await expect(send('session.fork', { sessionId: 'ses_far', returnResult: true, budget: 5000 })).rejects.toThrow(/another machine/);
-    await expect(send('session.send', { sessionId: 'ses_far', returnResult: true, budget: 5000 })).rejects.toThrow(/another machine/);
+  it('refuses a budget for a fork, a chat of the user and another machine', async () => {
+    spend(CHILD, 500);
+    const away = '/nodes/0123456789ab/home/project';
+    for (const [action, input] of [
+      ['session.fork', { sessionId: LEAD, returnResult: true }], ['session.send', { sessionId: CHILD, returnResult: true }], ['session.send', { sessionId: 'ses_far', returnResult: true }],
+      ['session.create', { ownWork: true, directory: away }], ['session.create', { ownWork: true, target: { kind: 'node', node: 'studio' } }], ['session.create', { ownWork: true, target: { kind: 'auto' } }],
+    ]) await expect(send(action, { ...input, budget: 5000 })).rejects.toThrow(/could stop a turn the user started/);
+    await send('session.send', { sessionId: CHILD, returnResult: true });
+    await expect(runtime.execute(LEAD, { item: CHILD, budget: 5000 })).rejects.toThrow(/could stop a turn the user started/);
+    await expect(send('session.create', { ownWork: true, target: { kind: 'local' }, budget: 5000 }, 'ses_here')).resolves.toBeTruthy();
   });
 
-  it('stops, holds and counts a session on another machine', async () => {
+  it.each([['session.fork', LEAD, 0], ['session.send', CHILD, 40_000]])('counts %s to the user until its result came back, and never touches it', async (action, sessionId, before) => {
+    spend(CHILD, before);
+    await runtime.tick();
+    awaited.add(CHILD);
+    await send(action, { sessionId, returnResult: true });
+    spend(CHILD, before + 1100);
+    busy = false;
+    clock += 30 * MINUTE;
+    await runtime.tick();
+    expect(store.openSessions()).toHaveLength(1);
+    expect(store.day(repo, '2026-06-10').tokens).toBe(1100);
+
+    awaited.clear();
+    busy = true;
+    await runtime.tick();
+    expect(store.landed(repo, 10)).toMatchObject([{ item: CHILD, spent: { tokens: 1100 } }]);
+    spend(CHILD, before + 90_000);
+    await runtime.tick();
+    expect(store.day(repo, '2026-06-10').tokens).toBe(1100);
+    expect([halted, posts]).toEqual([[], []]);
+  });
+
+  it('counts a session on another machine', async () => {
     const away = 'ses_away';
-    const sendAway = (action, input) => runtime.dispatch(action, input, LEAD, async () => null, async () => ({ sessionId: away, directory: '/nodes/0123456789ab/home/project' }));
     const show = (tokens, state = 'working') => { board = [{ id: away, sessionId: away, kind: 'session', state, why: 'works', since: clock, tokens, cost: 0, resultAt: clock }]; };
     show(90_000, 'submitted');
-    await sendAway('session.send', { sessionId: away, returnResult: true, budget: 1000 });
+    await runtime.dispatch('session.send', { sessionId: away, returnResult: true }, LEAD, async () => null, async () => ({ sessionId: away, directory: '/nodes/0123456789ab/home/project' }));
     show(90_400);
     await runtime.tick();
-    expect(halted).toEqual([]);
     expect(store.day(repo, '2026-06-10').tokens).toBe(400);
-    clock += 3 * MINUTE;
-    show(91_200);
-    await runtime.tick();
-    expect(halted).toEqual([away]);
-    await expect(sendAway('session.send', { sessionId: away })).rejects.toThrow(/has spent 1200/);
   });
 
   it('goes on in the same session only with a budget above what it has spent', async () => {
@@ -380,6 +486,11 @@ describe('a squad task', () => {
     expect((await runtime.view(LEAD)).limits.get(`${pool.poolId.replace('pool_', 'squad_')}/parser`)).toBe(4000);
 
     usage.set('ses_worker', { tokens: 4100, cost: 0 });
+    clock += 5 * MINUTE;
+    submitting.add(task.attempt.fence);
+    await runtime.tick();
+    expect(task.attempt.resolution).toBeUndefined();
+    submitting.clear();
     await runtime.tick();
     expect(task.attempt.resolution.decision).toBe('limit');
     settle(pool, task, '', undefined, { input: 4100, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, 'idle_1');
@@ -394,12 +505,33 @@ describe('a squad task', () => {
     expect(task.attempt.sessionId).toBe('ses_worker');
   });
 
-  it('is warned again after squad.configure raised its budget', () => {
+  it('is warned first when it is already past its stop, and stopped 5 minutes later', async () => {
+    for (let i = 0; i < 8; i += 1) store.write(landedRow(1000, i));
+    const pool = squad([{ key: 'parser' }]);
+    const [task] = pool.tasks;
+    task.spent = { tokens: 9000, cost: 0, missing: false };
+    usage.set('ses_worker', { tokens: 100, cost: 0 });
+    await runtime.tick();
+    clock += 4 * MINUTE;
+    await runtime.tick();
+    expect(task.attempt.resolution).toBeUndefined();
+    expect(pool.messages).toMatchObject([{ text: expect.stringContaining('happens in about 5 minutes') }]);
+    clock += MINUTE;
+    await runtime.tick();
+    expect(task.attempt.resolution.decision).toBe('limit');
+  });
+
+  it('is stopped at once at a budget its owner set', async () => {
+    const [task] = squad([{ key: 'parser', budget: 5000 }]).tasks;
+    usage.set('ses_worker', { tokens: 5100, cost: 0 });
+    await runtime.tick();
+    expect(task.attempt.resolution.decision).toBe('limit');
+  });
+
+  it('takes a budget from squad.configure and not from a repeated enqueue', () => {
     const pool = squad([{ key: 'parser' }, { key: 'later', dependsOn: ['parser'], budget: 5000 }]);
-    pool.tasks[1].budgetWarned = true;
     mutate(pool, 'squad.configure', { tasks: [{ key: 'later', budget: 9000 }] });
     expect(pool.tasks[1].budget).toBe(9000);
-    expect(pool.tasks[1].budgetWarned).toBeUndefined();
     expect(() => mutate(pool, 'squad.enqueue', { tasks: [{ key: 'later', brief: 'Do it', role: 'fix', dependsOn: ['parser'], budget: 5000 }] })).toThrow();
   });
 
@@ -408,8 +540,13 @@ describe('a squad task', () => {
     const item = `${pool.poolId.replace('pool_', 'squad_')}/parser`;
     pool.tasks[0].spent = { tokens: 3000, cost: 0 };
     await expect(runtime.execute(LEAD, { item, budget: 2000 })).rejects.toThrow(/already spent 3000/);
+    usage.set('ses_worker', { tokens: 1000, cost: 0 });
+    await runtime.tick();
     expect((await runtime.execute(LEAD, { item, budget: 8000 })).budget).toContain('8k tokens');
     expect(pool.tasks[0].budget).toBe(8000);
+    usage.set('ses_worker', { tokens: 3500, cost: 0 });
+    await runtime.tick();
+    expect(pool.messages).toHaveLength(2);
     usage.set('ses_worker', { tokens: 6000, cost: 0 });
     await expect(runtime.execute(LEAD, { item, budget: 8500 })).rejects.toThrow(/already spent 9000/);
     await expect(runtime.execute('ses_stranger', { item, budget: 9000 })).rejects.toThrow(/not a task of your squads/);

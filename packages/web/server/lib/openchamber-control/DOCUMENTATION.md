@@ -575,9 +575,10 @@ constructor retains its existing `Object.assign` behavior.
   `result-returns.ts` holds this registration. A later `session.send` from the
   parent without `returnResult` is only noted there, so the child's next answer
   still reaches the parent at once.
-- `budget` in tokens limits work whose result comes back to the caller
-  (`ownWork`, `returnResult`). `assignment.ts` passes those calls through
-  `../budgets/`, which refuses new work at the daily cap with a 429.
+- `budget` in tokens limits a session the caller started with `ownWork: true` on
+  this machine. Forks, chats of the user and sessions on other machines get a
+  400, and so does a slash command sent to work with a budget. `assignment.ts` passes every call whose result comes back to the caller
+  through `../budgets/`, which refuses new work at the daily cap with a 429.
 - `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.

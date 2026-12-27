@@ -18,6 +18,7 @@ const TICK_MS = 30_000;
 const FIRST_TICK_MS = 10_000;
 const LEARN_MS = 10 * 60_000;
 const COSTS_MS = 60_000;
+const WARNED_MS = 5 * 60_000;
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 export interface BudgetView {
@@ -41,7 +42,7 @@ export interface BudgetOptions extends SessionPorts {
   now?: () => number;
 }
 
-export const createBudgetRuntime = ({ dataDir, approval, squads, sessions, leads, ready, enforces, directoryOf, note, boardItems, landings, halt, isBusy, post, tree, session, now = Date.now }: BudgetOptions) => {
+export const createBudgetRuntime = ({ dataDir, approval, squads, sessions, leads, ready, enforces, directoryOf, note, boardItems, landings, awaitsResult, halt, active, isUserTurn, post, tree, session, now = Date.now }: BudgetOptions) => {
   const store = createBudgetStore(dataDir);
   const projects = createProjects();
   const settings = createBudgetSettings({ store, approval, now });
@@ -64,7 +65,7 @@ export const createBudgetRuntime = ({ dataDir, approval, squads, sessions, leads
     return known.limitOf(kind, kind.budget);
   };
 
-  const work = createSessionBudgets({ store, projects, caps, limitFor, tree, session, boardItems, landings, halt, isBusy, post, tellOwner, now });
+  const work = createSessionBudgets({ store, projects, caps, limitFor, tree, session, boardItems, landings, awaitsResult, halt, active, isUserTurn, post, tellOwner, now });
   const execute = createBudgetActions({
     store, settings, caps, daily, projects, sessions: work, directoryOf, now, setTaskBudget: (owner, item, budget) => squads().setBudget(owner, item, budget),
   });
@@ -76,8 +77,10 @@ export const createBudgetRuntime = ({ dataDir, approval, squads, sessions, leads
     for (const task of tasks) {
       const limit = limitFor(await projects.read(task.directory), task);
       if (!limit) continue;
-      if (limit.stop !== null && task.spent.tokens >= limit.stop) stop(task, limit.stop);
-      else if (!task.warned && task.spent.tokens >= limit.warn) warn(task, warning(task.spent, limit));
+      const { warnedAt, budget, spent } = task;
+      const mayStop = budget !== undefined || (warnedAt !== undefined && now() - warnedAt >= WARNED_MS);
+      if (limit.stop !== null && spent.tokens >= limit.stop && mayStop) stop(task, limit.stop);
+      else if (warnedAt === undefined && spent.tokens >= limit.warn) warn(task, warning(spent, limit), now());
     }
     return tasks.flatMap(({ remote, directory }) => (remote ? [{ ...remote, directory }] : []));
   };
@@ -106,10 +109,11 @@ export const createBudgetRuntime = ({ dataDir, approval, squads, sessions, leads
       console.warn(`[budgets] could not ${what}:`, error.message);
       return [];
     };
+    const assigned = work.assigned();
     const remote = await checkSquads().catch(failed('check squad tasks'));
     await work.check().catch(failed('check sessions'));
     await saveSquads().catch(failed('save what squad tasks cost'));
-    await daily.count([...remote, ...work.remoteSpend()], work.assigned()).catch(failed('count the day'));
+    await daily.count([...remote, ...work.remoteSpend()], assigned).catch(failed('count the day'));
     await caps.check().catch(failed('check the daily caps'));
   };
 
