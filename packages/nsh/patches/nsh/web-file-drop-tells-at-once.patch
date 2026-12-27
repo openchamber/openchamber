@@ -201,3 +201,25 @@ index 31cd43d..f8934fa 100644
        });
      });
    }
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 3c356c8..74fb9a4 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -581,7 +583,7 @@ test("a directory-only file drop keeps the async microtask and current-app guard
+   const { player } = fakePlayer();
+   const listeners = new Map();
+   const root = { parentNode: null, addEventListener: (type, fn) => listeners.set(type, fn) };
+-  const target = { _id: 5, _events: new Set(["onFileDrop"]), parentNode: root };
++  const target = { _id: 5, _events: new Set(["onFileDrop"]), parentNode: root, isConnected: true };
+   player.root = root;
+   player.app = 1;
+   player.point = () => [12, 34];
+@@ -601,7 +603,7 @@ test("a directory-only file drop keeps the async microtask and current-app guard
+   listeners.get("drop")(dirDrop());
+   assert.equal(calls.length, 0);
+   await new Promise((resolve) => setTimeout(resolve, 0));
+-  assert.deepEqual(calls, [{ id: 5, kind: 1, info: { mimeTypes: [""], x: 12, y: 34, files: [] }, parts: [] }]);
++  assert.deepEqual(calls, [{ id: 5, kind: 1, info: { mimeTypes: [""], x: 12, y: 34, files: [], reading: 1 }, parts: [] }]);
+ 
+   calls.length = 0;
+   listeners.get("drop")(dirDrop());

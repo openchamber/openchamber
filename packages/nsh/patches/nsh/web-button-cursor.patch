@@ -26,3 +26,113 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      if (!el._field) {
        set("aria-label", p.label ?? el._textLabel);
        set("aria-description", p.hint);
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 1bd7e81..74fb9a4 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -179,43 +179,45 @@ test("views are drawn as headings and links by their role, else the element they
+   // `web={{ element }}` names the rest, and wins over the role.
+   assert.equal(elementTag({ element: "nav" }), "nav");
+   assert.equal(elementTag({ role: "header", element: "p" }), "p");
+   assert.equal(elementTag({}), "div");
+ });
+ 
+ test("a textbox role is ARIA's textbox", () => {
+   const { player } = fakePlayer();
+   const attrs = new Map();
+   const el = {
+     attrs,
+     getAttribute: (name) => attrs.get(name) ?? null,
+     setAttribute: (name, value) => attrs.set(name, value),
+     removeAttribute: (name) => attrs.delete(name),
++    classList: { toggle() {} },
+   };
+   el._props = { role: "textbox" };
+   player.updateAria(el);
+   assert.equal(el.attrs.get("role"), "textbox");
+ });
+ 
+ test("a text box input is its field, multi-line as ARIA says", () => {
+   const { player } = fakePlayer();
+   const element = () => {
+     const attrs = new Map();
+     return {
+       attrs,
+       getAttribute: (name) => attrs.get(name) ?? null,
+       setAttribute: (name, value) => attrs.set(name, value),
+       removeAttribute: (name) => attrs.delete(name),
++      classList: { toggle() {} },
+     };
+   };
+   const el = element();
+   const field = element();
+   field.tagName = "TEXTAREA";
+   el._field = field;
+   el._props = { role: "textbox" };
+   player.updateAria(el);
+   // The field is the text box, never the view around it.
+   assert.equal(el.attrs.has("role"), false);
+   assert.equal(field.attrs.get("role"), "textbox");
+   assert.equal(field.attrs.get("aria-multiline"), "true");
+ 
+   // A single line input is a text box still, not multi-line.
+@@ -1172,28 +1174,29 @@ test("a batch measures the line baselines its runs need at once, before it chang
+   }
+ });
+ 
+ test("a combo box's field names its highlighted row and its list by DOM id", () => {
+   const { player } = fakePlayer();
+   player.classPrefix = "nsh-p1-";
+   const element = (extra = {}) => {
+     const attrs = new Map();
+     return {
+       attrs,
+       id: "",
+       getAttribute: (name) => attrs.get(name) ?? null,
+       setAttribute: (name, value) => attrs.set(name, value),
+       removeAttribute: (name) => attrs.delete(name),
++      classList: { toggle() {} },
+       ...extra,
+     };
+   };
+   const views = new Map();
+   player.view = (id) => views.get(id);
+   const field = element({ classList: { toggle() {} }, tagName: "INPUT" });
+   const el = element({ _field: field, _props: { role: "combobox", label: "Tags", expanded: true, hasPopup: true, activeDescendant: 6, controls: 4 } });
+   const list = element();
+   views.set(2, el);
+   views.set(4, list);
+   // The row named is made after the field's props: linked after the
+   // batch (`apply` ends with `linkRelations`).
+   player.updateAria(el);
+   player.linkRelations();
+@@ -10061,28 +10064,29 @@ test("one Ctrl + wheel notch pinches a view by one step in every browser", (t) =
+   // A touchpad pinch sends small pixel deltas, which keep their rate.
+   close(scale(-10, 0), Math.exp(0.1), "a touchpad pinch step");
+ });
+ 
+ test("a value is aria-value* on a range widget only", () => {
+   const { player } = fakePlayer();
+   const element = (props) => {
+     const attrs = new Map();
+     return {
+       attrs,
+       _props: props,
+       getAttribute: (name) => attrs.get(name) ?? null,
+       setAttribute: (name, value) => attrs.set(name, String(value)),
+       removeAttribute: (name) => attrs.delete(name),
++      classList: { toggle() {} },
+     };
+   };
+   // A date picker's trigger: a combo box with the picked date as its value text.
+   const picker = element({ role: "combobox", label: "When", value: [null, null, null, "Mar 4, 2026"] });
+   player.updateAria(picker);
+   assert.equal(picker.attrs.get("role"), "combobox");
+   assert.equal(picker.attrs.get("aria-label"), "When");
+   for (const name of ["aria-valuetext", "aria-valuenow", "aria-valuemin", "aria-valuemax"]) {
+     assert.equal(picker.attrs.has(name), false, name);
+   }
+   // A slider keeps every aria-value*.
+   const slider = element({ role: "adjustable", label: "Volume", value: [0, 100, 40, "40 percent"] });
+   player.updateAria(slider);
+   assert.equal(slider.attrs.get("role"), "slider");

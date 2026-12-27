@@ -1,0 +1,33 @@
+diff --git a/crates/nsh-engine/tests/engine/compiled.rs b/crates/nsh-engine/tests/engine/compiled.rs
+index 727aef3..b3e6241 100644
+--- a/crates/nsh-engine/tests/engine/compiled.rs
++++ b/crates/nsh-engine/tests/engine/compiled.rs
+@@ -2248,7 +2248,19 @@ mount(() => (
+ #[test]
+ fn set_routes_keeps_pages_that_stay_and_parts_take_test_ids() {
+     let (_engine, rx) = start_app(SET_ROUTES);
++    // How long the app takes to start says nothing about its pages: wait
++    // for the last new one, then see whatever else follows.
+     let mut batches = Vec::new();
++    loop {
++        let b = rx.recv_timeout(Duration::from_secs(5)).expect("page-b");
++        let made = b.items.iter().any(|i| {
++            matches!(i, MountItem::ViewProps { props, .. } if props.test_id.as_deref() == Some("page-b"))
++        });
++        batches.push(b);
++        if made {
++            break;
++        }
++    }
+     while let Ok(b) = rx.recv_timeout(Duration::from_millis(500)) {
+         batches.push(b);
+     }
+@@ -2318,7 +2330,7 @@ mount(() => (
+ #[test]
+ fn set_routes_keeps_the_pages_of_routes_of_every_kind() {
+     let (_engine, rx) = start_app(SET_ROUTES_KINDS);
+-    let mut all = Vec::new();
++    let mut all = texts(&rx.recv_timeout(Duration::from_secs(5)).expect("first frame"));
+     while let Ok(b) = rx.recv_timeout(Duration::from_millis(500)) {
+         all.extend(texts(&b));
+     }

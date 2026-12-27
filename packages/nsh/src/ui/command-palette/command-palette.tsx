@@ -10,9 +10,9 @@ import { GuestIcon, type GuestIconProps } from "../guest-rail-icon";
 import { Icon } from "../icon";
 import { McpIcon } from "../mcp-icon";
 import type { IconName } from "../icon";
-import { direction, getInlineStartSide } from "../../lib/i18n";
 import { MatchHighlight } from "../match-highlight/match-highlight";
 import { matchSegments } from "../match-highlight/match-highlight.states";
+import { startCutPath } from "../start-cut-path";
 
 type Ranges = readonly (readonly [number, number])[];
 
@@ -214,7 +214,7 @@ function PaletteRow(props: { entry: PaletteEntry }) {
         <MatchHighlight segments={matchSegments(entry().label, entry().ranges ?? [])} />
       </Text>
       {entry().path ? (
-        <Text class="min-w-0 flex-1 truncate text-muted-foreground" style={{ direction: "rtl", textAlign: getInlineStartSide(direction()) }}>
+        <Text class="min-w-0 flex-1 truncate text-muted-foreground" style={startCutPath()}>
           {LRM}<MatchHighlight segments={matchSegments(entry().path ?? "", entry().pathRanges ?? [])} />{LRM}
         </Text>
       ) : null}

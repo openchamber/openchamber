@@ -115,3 +115,27 @@ index 2efe4c4..abe37cb 100644
  }
  
  #[test]
+diff --git a/crates/nsh-platform-web/tests/text_engine/bidi.rs b/crates/nsh-platform-web/tests/text_engine/bidi.rs
+index 244d0a4..abdaa61 100644
+--- a/crates/nsh-platform-web/tests/text_engine/bidi.rs
++++ b/crates/nsh-platform-web/tests/text_engine/bidi.rs
+@@ -140,8 +140,8 @@ fn pure_ltr_layout_is_unchanged() {
+     assert_eq!(
+         drawn_runs(&layout),
+         [
+-            ("plain ".to_owned(), 0.0, 0.0, 60.0, 0..6),
+-            ("text".to_owned(), 60.0, 0.0, 40.0, 6..10),
++            ("plain ".to_owned(), 0.0, 0.0, 54.0, 0..6),
++            ("text".to_owned(), 54.0, 0.0, 36.0, 6..10),
+         ]
+     );
+ }
+@@ -151,7 +151,7 @@ fn pure_rtl_layout_is_unchanged() {
+     let (_, layout) = layout(&["אב גד"], true);
+     assert_eq!(
+         drawn_runs(&layout),
+-        [("אב גד".to_owned(), 0.0, 0.0, 50.0, 0..5)]
++        [("אב גד".to_owned(), 0.0, 0.0, 45.0, 0..5)]
+     );
+ }
+ 
