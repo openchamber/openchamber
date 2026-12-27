@@ -3,7 +3,7 @@ import { computed, effect, inputModality, platform, signal, Text, View, windowSi
 import type { ProjectActionsRunner } from "@/components/layout/useProjectActionsRunner";
 import type { ProjectActionsContext } from "@/hooks/useProjectActionsContext";
 import { isDesktopLocalOriginActive, isDesktopShell, openDesktopPath, openDesktopProjectInApp } from "@/lib/desktop";
-import { isDesktopSshRuntimeActive } from "@/lib/desktopSsh";
+import { isDesktopSshRuntimeActive, openDesktopProjectInAppOverSsh } from "@/lib/desktopSsh";
 import { traitsOf } from "@/lib/locations/traits";
 import { AUTO_DISCOVER_ACTION_ID, resolveProjectActionIconName } from "@/lib/projectActions";
 import { useOpenInAppsStore } from "@/stores/useOpenInAppsStore";
@@ -199,6 +199,7 @@ function HeaderOpenInApp(props: { directory: string; buttonClassName: string; te
       directory={props.directory}
       buttonClassName={props.buttonClassName}
       isDesktopLocal={local()}
+      isDesktopSsh={isDesktopSshRuntimeActive()}
       foreignDisk={traitsOf(props.directory).foreignDisk}
       availableApps={apps().availableApps}
       selectedAppId={apps().selectedAppId}
@@ -209,6 +210,7 @@ function HeaderOpenInApp(props: { directory: string; buttonClassName: string; te
       selectApp={apps().selectApp}
       openDesktopProjectInApp={openDesktopProjectInApp}
       openDesktopPath={openDesktopPath}
+      openDesktopProjectInAppOverSsh={openDesktopProjectInAppOverSsh}
     />
   );
 }

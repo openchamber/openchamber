@@ -14,6 +14,10 @@ const calls = signal<string[]>([]);
 installDesktopShell({
   invoke: async (command: string, args: Record<string, string> = {}) => {
     if (command === "desktop_open_in_app") calls.set([...calls(), `local ${args.appId} ${args.projectPath}`]);
+    if (command === "desktop_open_in_app_over_ssh") {
+      calls.set([...calls(), `over ssh ${args.appId} ${args.projectPath} ${args.runtimeKey}`]);
+      return { opened: true };
+    }
     return null;
   },
 }, { electron: { runtime: "electron", arch: "arm64", trayEnabled: false, nativeFrame: false, transparentWindow: false }, platform: "darwin" });
@@ -32,7 +36,7 @@ mount(() => (
   <View class="p-4">
     <HeaderProjectControls testID="header" buttonClassName="size-6" projectActionsContext={{ projectRef: { id: "p", path: "/srv/app" }, directory: "/srv/app" }} />
     <View testID="elsewhere" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: "http://other.test", runtimeKey: "url:http://other.test" })}><Text>Elsewhere</Text></View>
-    <View testID="ssh" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: BOX, runtimeKey: `url:${BOX}`, sshForwarded: true })}><Text>Over SSH</Text></View>
+    <View testID="ssh" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: BOX, runtimeKey: "host:box", sshForwarded: true })}><Text>Over SSH</Text></View>
     <Text testID="calls">{calls().join("\n")}</Text>
   </View>
 ));

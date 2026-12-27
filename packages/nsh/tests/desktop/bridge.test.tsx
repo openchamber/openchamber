@@ -55,6 +55,17 @@ describe("desktop bridge: windows", () => {
     expect(dispatched(app, "openchamber:window-visibility").at(-1)?.detail).toBe(false);
   });
 
+  test("a project on an SSH machine opens in an editor only from the window on that machine", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    const ask = (runtimeKey: string) => invoke(app, "desktop_open_in_app_over_ssh", { projectPath: "/srv/app", appId: "zed", runtimeKey });
+    const refused = { ok: true, value: { opened: false, reason: "instance-changed" } };
+    await invoke(app, "desktop_set_window_runtime_key", { runtimeKey: "host:box" });
+    expect(await ask("host:box")).toMatchObject(refused);
+    expect(await ask("host:other")).toMatchObject(refused);
+    expect(app.openedUrls()).toEqual([]);
+  });
+
   test("a pinned window floats and says so", async () => {
     const app = await open();
     await app.waitFor("id:desktop-main");

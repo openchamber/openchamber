@@ -211,20 +211,16 @@ impl DesktopSsh {
     }
 
     /// `desktop_open_in_app_over_ssh`: the remote editor link (VS Code,
-    /// VS Code Insiders, Zed) for `project_path` on the SSH machine whose
-    /// ready tunnel serves `local_url` (the window's runtime). JSON `{ url }`
+    /// VS Code Insiders, Zed) for `project_path` on SSH machine `id`, whose
+    /// tunnel is ready and leads where the saved entry says. JSON `{ url }`
     /// or Electron's `{ opened: false, reason, settings }`.
-    pub async fn editor_link(local_url: String, app_id: String, project_path: String) -> String {
+    pub async fn editor_link(id: String, app_id: String, project_path: String) -> String {
         let serving = move || {
-            connections().lock().ok().and_then(|connections| {
-                connections
-                    .values()
-                    .find(|c| {
-                        c.status.get("phase").and_then(Value::as_str) == Some("ready")
-                            && c.status.get("localUrl").and_then(Value::as_str) == Some(local_url.trim_end_matches('/'))
-                    })
-                    .map(|c| (c.generation, c.place.command.clone()))
-            })
+            let place = saved_place(&id)?;
+            let mut open = connections().lock().ok()?;
+            let connection = open.get_mut(&id).filter(|connection| connection.place == place)?;
+            connection.serving()?;
+            Some((connection.generation, connection.place.command.clone()))
         };
         let before = serving();
         let parsed = before.as_ref().map(|(_, parsed)| parsed.clone());
@@ -1304,6 +1300,36 @@ mod tests {
         set_phase("hub", "ready");
         end_tunnel("hub");
         assert_eq!(asked(), None);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_editor_link_names_the_machine_asked_for_and_only_while_its_tunnel_is_up() {
+        use super::{DesktopSsh, end_tunnel, hold_tunnel, set_list};
+        use nsh_core::element::{AppDirs, EngineContext};
+        let folder = std::env::temp_dir().join(format!("oc-ssh-editor-{}", std::process::id()));
+        let mut dirs = AppDirs::default();
+        dirs.data_dir = Some(folder.clone());
+        let _engine = EngineContext::default().with(dirs).enter();
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let link = |id: &str, path: &str| -> serde_json::Value {
+            let planned = DesktopSsh::editor_link(id.into(), "zed".into(), path.into());
+            serde_json::from_str(&runtime.block_on(planned)).unwrap()
+        };
+        let refused = |reason: &str| serde_json::json!({ "opened": false, "reason": reason, "settings": [] });
+        hold_tunnel("editor-box", "ssh -p 2222 me@editor-box.test", "http://127.0.0.1:4170");
+        assert_eq!(link("editor-box", "/srv/my app"), serde_json::json!({ "url": "zed://ssh/me@editor-box.test:2222/srv/my%20app" }));
+        assert_eq!(link("editor-box", "/../evil.test/app"), refused("unsupported"));
+        assert_eq!(link("another", "/srv/app"), refused("instance-changed"));
+        let moved = serde_json::json!({ "instances": [{
+            "id": "editor-box", "nickname": "Box", "sshCommand": "ssh me@elsewhere.test",
+            "remoteOpenchamber": { "mode": "external", "preferredPort": 3000 },
+        }] });
+        set_list(moved);
+        assert_eq!(link("editor-box", "/srv/app"), refused("instance-changed"));
+        end_tunnel("editor-box");
+        assert_eq!(link("editor-box", "/srv/app"), refused("instance-changed"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

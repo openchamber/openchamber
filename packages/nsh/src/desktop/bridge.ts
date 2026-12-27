@@ -163,10 +163,11 @@ export function shellCommands(shell: DesktopShell, windowId: string): Map<string
       return null;
     })],
     ["desktop_open_in_app_over_ssh", command(z.object({ projectPath: text, appId: text, runtimeKey: text }), async ({ projectPath, appId, runtimeKey }) => {
-      if (!runtimeKey.startsWith("url:") || runtimeKey !== shell.windowRuntimeKey(windowId)) {
+      const machine = deepLinkHostForRuntimeKey(runtimeKey);
+      if (!machine || runtimeKey !== shell.windowRuntimeKey(windowId)) {
         return { opened: false, reason: "instance-changed", settings: [] };
       }
-      const planned = editorPlanSchema.parse(JSON.parse(await DesktopSsh.editorLink(runtimeKey.slice(4), appId, projectPath)));
+      const planned = editorPlanSchema.parse(JSON.parse(await DesktopSsh.editorLink(machine, appId, projectPath)));
       if (!("url" in planned)) return planned;
       if (shell.windowRuntimeKey(windowId) !== runtimeKey) return { opened: false, reason: "instance-changed", settings: [] };
       try {
@@ -216,7 +217,6 @@ export function shellCommands(shell: DesktopShell, windowId: string): Map<string
     })],
   ]);
   for (const [name, run] of tunnelCommands(windowId)) handlers.set(name, run);
-  if (!DesktopNative.unproven()) handlers.delete("desktop_open_in_app_over_ssh");
   const openMiniChat = shell.openMiniChat;
   if (openMiniChat) {
     handlers.set("desktop_open_session_mini_chat_window", command(z.object({ sessionId: text, directory: text }), ({ sessionId, directory }) => {

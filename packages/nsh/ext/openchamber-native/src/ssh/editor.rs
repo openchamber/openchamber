@@ -50,9 +50,12 @@ pub(super) fn plan(app_id: &str, parsed: Option<&SshCommand>, project_path: &str
     let port = first(&connection, "port");
     let mut candidates = Vec::new();
     for host in [destination_host(&parsed.destination), first(&connection, "hostname")] {
-        if !host.is_empty() && !host.starts_with('-') && !candidates.contains(&host) {
+        if names_machine(&app_id, &host) && !candidates.contains(&host) {
             candidates.push(host);
         }
+    }
+    if candidates.is_empty() {
+        return refusal("unsupported", &[]);
     }
     let mut differing: Vec<&str> = Vec::new();
     for host in candidates {
@@ -76,6 +79,12 @@ pub(super) fn plan(app_id: &str, parsed: Option<&SshCommand>, project_path: &str
         }
     }
     refusal("settings-mismatch", &differing)
+}
+
+/// Whether a link can carry `host` as it is. Zed's link has it in the open, where an alias of
+/// `~/.ssh/config` such as `work/box` would be read as machine `work`.
+fn names_machine(app_id: &str, host: &str) -> bool {
+    !host.is_empty() && !host.starts_with('-') && !(app_id == "zed" && host.contains(['/', '?', '#', '@', '\\']))
 }
 
 /// Whether `path` is absolute with no `.` or `..` part. The machine stands in
@@ -174,7 +183,19 @@ fn link(app_id: &str, host: &str, user: &str, port: &str, path: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{SshCommand, destination_host, link, plan, refusal};
+    use super::{SshCommand, destination_host, link, names_machine, plan, refusal};
+
+    #[test]
+    fn an_alias_that_a_zed_link_would_read_as_another_machine_is_not_put_in_it() {
+        for host in ["work/box", "work?box", "work#box", "me@box", "work\\box"] {
+            assert!(!names_machine("zed", host), "{host}");
+            assert!(names_machine("vscode", host), "{host}");
+        }
+        for host in ["box", "box.test", "10.0.0.1", "::1"] {
+            assert!(names_machine("zed", host), "{host}");
+        }
+        assert!(!names_machine("vscode", "-oProxyCommand=x") && !names_machine("zed", ""));
+    }
 
     #[test]
     fn a_path_that_could_replace_the_machine_makes_no_link() {
