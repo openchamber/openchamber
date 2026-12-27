@@ -12,18 +12,22 @@ patches=$package/patches/nsh-compiler
 # The queue's own store of crates lacks some that the CLI needs.
 [[ $engine != "$lab_engine" ]] || export PATH="$lane/tools/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin:$PATH" CARGO_HOME=$machine_home/.cargo
 echo "7727806ca4b7068fa8762efe2b30a6e4bde9986e142aee5b8ae6e138138eb031  $engine/Cargo.lock" | shasum -a 256 -c -
-rsync -a --exclude target "$engine/" "$work/engine/"
+# Git Bash on Windows has no rsync, and there the sources are never built in place.
+if command -v rsync >/dev/null; then rsync -a --exclude target "$engine/" "$work/engine/"; else mkdir -p "$work/engine" && cp -R "$engine/." "$work/engine/"; fi
 cd "$work/engine"
 # NSH takes QuickJS from crates.io. A patch for it needs the sources here, in a folder that is no member of the workspace.
 if grep -qs '^+++ b/crates/quickjs-jit-sys/' "$patches"/*.patch; then
   cp -R "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/quickjs-jit-sys-0.14.2 crates/quickjs-jit-sys
   chmod -R u+w crates/quickjs-jit-sys
-  python3 - <<'PY'
+  # On Windows `python3` can be the Store's placeholder, which runs nothing.
+  python=python3
+  python3 -c '' 2>/dev/null || python=python
+  "$python" - <<'PY'
 from pathlib import Path
 def edit(path, old, new):
     text = Path(path).read_text()
     assert text.count(old) == 1, (path, old)
-    Path(path).write_text(text.replace(old, new))
+    Path(path).write_bytes(text.replace(old, new).encode())
 edit("Cargo.toml", 'exclude = ["crates/gpui"]', 'exclude = ["crates/gpui", "crates/quickjs-jit-sys"]')
 edit("Cargo.toml", "[patch.crates-io]\n", '[patch.crates-io]\nquickjs-jit-sys = { path = "crates/quickjs-jit-sys" }\n')
 edit("Cargo.lock", 'name = "quickjs-jit-sys"\nversion = "0.14.2"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'

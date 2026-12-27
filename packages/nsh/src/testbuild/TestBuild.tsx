@@ -18,7 +18,7 @@ import { status } from "../sources/desktop-data";
 import { switchRuntimeEndpoint } from "../state/runtime-switch";
 import { Button } from "../ui/button";
 import { OpenChamberLogo } from "../ui/openchamber-logo/openchamber-logo";
-import { connectOwnServer } from "./own-server";
+import { connectOwnServer, runsOnOwnServer } from "./own-server";
 import { TEST_BUILD_LABEL, WIRED } from "./wired";
 
 const CONNECTION_KEY = "openchamber.nsh.testbuild.connection";
@@ -114,7 +114,7 @@ async function connectFirst(): Promise<void> {
 
 export async function connectTestBuild(): Promise<void> {
   try {
-    if (platform.os === "macos") {
+    if (runsOnOwnServer()) {
       console.info("[startup] Starting the test app's own server");
       if (!(await connectOwnServer())) throw new Error("The bundled server is unavailable.");
       console.info("[startup] Local server ready; opening event stream");
@@ -124,7 +124,7 @@ export async function connectTestBuild(): Promise<void> {
     }
     if (!untracked(phoneSurface)) readRoutedSessionAhead();
   } catch (error) {
-    if (platform.os === "macos") console.error("[startup] Local server startup failed", error);
+    if (runsOnOwnServer()) console.error("[startup] Local server startup failed", error);
     discoveryError.set(String(error));
   } finally {
     discovering.set(false);
@@ -213,7 +213,7 @@ export const everConnected = platform.os === "web"
 export function connectionFailed(): boolean {
   if (everConnected()) return false;
   const current = status();
-  return current.state === "down" || (platform.os === "macos" && (
+  return current.state === "down" || (runsOnOwnServer() && (
     Boolean(discoveryError()) || current.state === "error" || (current.state === "connecting" && Boolean(current.error))
   ));
 }

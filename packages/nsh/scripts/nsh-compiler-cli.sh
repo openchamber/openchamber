@@ -20,27 +20,56 @@ revision=$(sh "$package/scripts/nsh-compiler.sh" --revision)
 released=$(cd "$home/nsh-$version" && pwd -P)
 [[ ! -x $released-$revision/bin/nsh ]] || { echo "nsh with the compiler patches $revision is there already"; exit; }
 
+# Windows refuses to rename what another program still reads, such as its virus scanner.
+rename() {
+  local try
+  for try in {1..60}; do
+    ! mv "$1" "$2" || return 0
+    sleep 2
+  done
+  return 1
+}
+
 work=$(mktemp -d "$home/.compiler-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-engine=$home/nsh-source-$commit
-if [[ ! -d $engine ]]; then
-  git init -q "$work/source"
-  git -C "$work/source" fetch -q --depth 1 https://github.com/longbridge/nsh "$commit"
-  git -C "$work/source" checkout -q --detach "$commit"
-  rm -rf "$work/source/.git"
-  mv "$work/source" "$engine"
+# The finished CLI waits here, out of reach of that cleanup: when a later step fails, the next run goes on from it.
+built=$home/.compiler-built-$version-$revision
+if [[ ! -f $built ]]; then
+  engine=$home/nsh-source-$commit
+  if [[ ! -d $engine ]]; then
+    git init -q "$work/source"
+    git -C "$work/source" fetch -q --depth 1 https://github.com/longbridge/nsh "$commit"
+    git -C "$work/source" -c core.autocrlf=false checkout -q --detach "$commit"
+    rm -rf "$work/source/.git"
+    rename "$work/source" "$engine"
+  fi
+  # The patches can name a crate of the registry, which has to hold it by then.
+  # From there: in packages/nsh cargo would take the app's own engine crates from .cargo/config.toml.
+  (cd "$engine" && cargo fetch --locked)
+  source "$own/../../tools/nsh-lab/loop/compiler-source.sh"
+  export CARGO_TARGET_DIR=$work/target CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0
+  export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64
+  unset CARGO_BUILD_BUILD_DIR
+  cargo build --release --offline --locked -p nsh-cli
+  made=$CARGO_TARGET_DIR/release/nsh
+  [[ ! -f $made.exe ]] || made=$made.exe
+  cp "$made" "$built.$$"
+  rename "$built.$$" "$built"
 fi
-# The patches can name a crate of the registry, which has to hold it by then.
-cargo fetch --locked --manifest-path "$engine/Cargo.toml"
-source "$own/../../tools/nsh-lab/loop/compiler-source.sh"
-export CARGO_TARGET_DIR=$work/target CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0
-export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64
-unset CARGO_BUILD_BUILD_DIR
-cargo build --release --offline --locked -p nsh-cli
+exe=
+[[ ! -f $released/bin/nsh.exe ]] || exe=.exe
 mkdir -p "$work/home/bin"
-mv "$CARGO_TARGET_DIR/release/nsh" "$work/home/bin/nsh"
-"$work/home/bin/nsh" --version
+cp "$built" "$work/home/bin/nsh$exe"
+"$work/home/bin/nsh" --version || {
+  rm -f "$built"
+  echo "the built nsh does not run; the next run builds it again" >&2
+  exit 1
+}
 # The CLI finds its runtimes and components next to where it runs.
 for entry in "$released"/*; do [[ ${entry##*/} == bin ]] || ln -s "$entry" "$work/home/"; done
-[[ -x $released-$revision/bin/nsh ]] || { rm -rf "$released-$revision"; mv "$work/home" "$released-$revision"; }
+if [[ ! -x $released-$revision/bin/nsh ]]; then
+  rm -rf "$released-$revision"
+  rename "$work/home" "$released-$revision"
+fi
+rm -f "$built"
 echo "nsh with the compiler patches $revision is ready"

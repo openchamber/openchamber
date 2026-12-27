@@ -20,7 +20,8 @@ if grep -q '[^[:space:]]' "$patches/series"; then
     done < "$patches/series"
   }
   present() { [ -f "$1" ] || { echo "nsh-compiler.sh: patches/nsh-compiler/${1##*/} is missing" >&2; exit 1; }; }
-  hash_of() { shasum -a 256 < "$1"; }
+  # Git Bash marks its input as binary ("*-"), which must not make another revision of the same patches.
+  hash_of() { shasum -a 256 < "$1" | sed 's/ \*-$/  -/'; }
   each_patch present
   # No temporary file: a build that prepares a base has a TMPDIR that does not exist.
   revision="$({ cat "$patches/series"; each_patch hash_of; } | shasum -a 256 | cut -c1-16)"

@@ -66,7 +66,8 @@ else
           echo "nsh-patches.sh: $name $release does not match its checksum" >&2
           exit 1
         fi
-        tar -xzf "$crate" -C "$work/crates"
+        # Without a drive letter in its arguments: tar takes E:/ for another machine.
+        (cd "$work/crates" && tar -xzf "../$name.crate")
         mv "$work/crates/$name-$release" "$work/crates/$name"
         rm "$crate"
       fi
@@ -163,7 +164,7 @@ if [ ! -d "$kit_tree" ]; then
   if [ -n "$checkout" ]; then
     cp -Rc "$checkout/." "$kit_work/" 2>/dev/null || cp -R "$checkout/." "$kit_work/"
   else
-    git clone -q https://github.com/anomalyco/opencode-rune "$kit_work/clone"
+    git clone -q -c core.autocrlf=false https://github.com/anomalyco/opencode-rune "$kit_work/clone"
     git -C "$kit_work/clone" checkout -q "$kit_rev"
     rm -rf "$kit_work/clone/.git"
     mv "$kit_work/clone/"* "$kit_work/clone/".[!.]* "$kit_work/" 2>/dev/null || true

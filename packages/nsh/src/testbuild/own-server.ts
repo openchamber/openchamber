@@ -2,7 +2,7 @@ import { platform, signal, Storage } from "nsh";
 import { Application } from "nsh/desktop";
 import { Data } from "openchamber-native";
 
-import { startLocalServer } from "../desktop";
+import { localServerSupported, startLocalServer } from "../desktop";
 
 const OWN_SERVER_KEY = "openchamber.nsh.testbuild.ownServer";
 const REAL_OPENCODE_KEY = "openchamber.nsh.testbuild.realOpencodeData";
@@ -10,8 +10,10 @@ const REAL_OPENCODE_KEY = "openchamber.nsh.testbuild.realOpencodeData";
 export const ownServer = signal(false);
 export const realOpencodeData = signal(false);
 
+export const runsOnOwnServer = (): boolean => platform.os === "macos" || (platform.os === "windows" && localServerSupported());
+
 export async function connectOwnServer(): Promise<boolean> {
-  if (platform.os === "macos") {
+  if (runsOnOwnServer()) {
     // Test builds never opt into a different app's server or OpenCode home.
     const started = startLocalServer({ realOpencodeData: false });
     if (!started) return false;

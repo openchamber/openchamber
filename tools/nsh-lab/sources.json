@@ -1266,7 +1266,7 @@
     },
     "loop/compiler-source.sh": {
       "executable": false,
-      "sha256": "47d7b3571058223964a715bd56938a5c4225199c2b79a25adc628911c930522a"
+      "sha256": "93797777f5543e40dd4af59c4945fb958641adf3d2ec7c2c3615871e95781ee4"
     },
     "loop/compiler.sh": {
       "executable": true,

@@ -24,6 +24,7 @@ import { getRuntimeKey, isTransientRuntimeKey } from "./src/state/runtime-switch
 import { DataScreen } from "./src/session/session-screen";
 import { AppRoot } from "./src/testbuild/AppRoot";
 import { enterDesktopShell } from "./src/testbuild/desktop-identity";
+import { runsOnOwnServer } from "./src/testbuild/own-server";
 import { connectionFailed, ConnectScreen, connectTestBuild, connectWindow, discoveryError, discovering, DiscoveringScreen, everConnected, needsConnection, WiredList } from "./src/testbuild/TestBuild";
 import { WindowResizeEdges } from "./src/ui/window-resize-edges";
 import { WindowsWindowControls } from "./src/ui/windows-window-controls";
@@ -128,7 +129,7 @@ export function Shell() {
           return MobileConnectionWelcome ? <MobileConnectionWelcome connection={mobileConnection} onConnected={() => page.set("app")} /> : <DiscoveringScreen />;
         })()
       ) : view() === "connect" ? (
-        platform.os === "macos" ? <ConnectScreen /> : platform.os === "windows" || platform.os === "linux" ? (
+        runsOnOwnServer() ? <ConnectScreen /> : platform.os === "windows" || platform.os === "linux" ? (
           <View class="flex-1">
             {startupFailed() ? (
               <View class="items-center gap-2 p-4">

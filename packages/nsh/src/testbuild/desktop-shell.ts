@@ -33,7 +33,7 @@ import { useHook } from "../state/hooks/use-hook";
 import { sessions as listed, status } from "../sources/desktop-data";
 import { toast } from "../ui/toast";
 import { registeredMenuShortcutIds } from "./menu-actions";
-import { ownServer, realOpencodeData, setOwnServer, setRealOpencodeData } from "./own-server";
+import { ownServer, realOpencodeData, runsOnOwnServer, setOwnServer, setRealOpencodeData } from "./own-server";
 
 const SHORTCUT_FOR_MENU_ACTION = {
   "new-session": "new_chat",
@@ -144,8 +144,8 @@ export function useTestBuildDesktopShell(props: TestBuildDesktopShell): void {
     const usesRealData = realOpencodeData();
     const appItems: MenuItem[] = [
       { label: "What works in this test build", onSelect: props.onShowWired },
-      ...(platform.os === "macos" ? [] : [{ label: "Change server…", onSelect: props.onChangeServer, disabled: usesOwnServer }]),
-      ...(platform.os !== "macos" && localServerSupported()
+      ...(runsOnOwnServer() ? [] : [{ label: "Change server…", onSelect: props.onChangeServer, disabled: usesOwnServer }]),
+      ...(!runsOnOwnServer() && localServerSupported()
         ? [
             { label: "Use the app's own server", checked: usesOwnServer, onSelect: () => void setOwnServer(!usesOwnServer) },
             {

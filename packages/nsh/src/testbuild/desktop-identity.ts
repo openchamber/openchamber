@@ -1,4 +1,3 @@
-import { platform } from "nsh";
 import { shellInfo } from "nsh/updater";
 
 import { openExternalUrl } from "@/lib/url";
@@ -8,9 +7,10 @@ import { useUpdateStore } from "@/stores/useUpdateStore";
 import { desktopBridge, desktopShellIdentity } from "../desktop";
 import { installDesktopShell } from "../host/window";
 import { browserPreviewAvailable } from "../lib/browser/preview-availability";
+import { runsOnOwnServer } from "./own-server";
 
 export function enterDesktopShell(): void {
-  if (platform.os !== "macos") return;
+  if (!runsOnOwnServer()) return;
   const bridge = desktopBridge();
   const identity = desktopShellIdentity();
   if (!bridge || !identity) return;
