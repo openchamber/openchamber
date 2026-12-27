@@ -246,6 +246,7 @@ export function Composer(props: ComposerProps) {
     visible,
   };
 
+  let redirecting = false;
   props.onReady?.({
     focus: () => editing.input?.focus(),
     blur: () => editing.input?.blur(),
@@ -258,7 +259,8 @@ export function Composer(props: ComposerProps) {
       if (!untracked(visible) || untracked(focused) || control || alt || command || [...event.key].length !== 1) return false;
       const end = untracked(draft).length;
       editing.input?.focus();
-      editing.input?.setSelection(end, end);
+      if (!redirecting) editing.input?.setSelection(end, end);
+      redirecting = true;
       if (platform.os !== "web") insertAtCaret(event.key);
       return true;
     },
@@ -499,8 +501,8 @@ export function Composer(props: ComposerProps) {
               inputOrigin.set({ x: bounds.origin.x, y: bounds.origin.y });
               inputWidth.set(bounds.size.width);
             }}
-            onFocus={() => { trace("chat-focus", "composer-input-focus", { t: Date.now() }); focused.set(true); report.onFocus(); }}
-            onBlur={() => { trace("chat-focus", "composer-input-blur", { t: Date.now() }); chipPointer.hide(); focused.set(false); report.onBlur(); }}
+            onFocus={() => { trace("chat-focus", "composer-input-focus", { t: Date.now() }); redirecting = false; focused.set(true); report.onFocus(); }}
+            onBlur={() => { trace("chat-focus", "composer-input-blur", { t: Date.now() }); chipPointer.hide(); redirecting = false; focused.set(false); report.onBlur(); }}
             onSubmit={() => { if (visible()) send(); }}
             captureKeys={listTakesKeys() ? ["ctrl+p", "ctrl+n"] : undefined}
             onKeyDown={({ key, modifiers }) => {

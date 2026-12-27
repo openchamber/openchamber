@@ -24,6 +24,7 @@ import { zoomTerminalWhile } from "../lib/zoom";
 import { select } from "../state/bind";
 import { terminalTrace, terminalTraceBytes, traceTerminalWrite, traceInputAllowed } from "../testbuild/terminal-trace";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
+import { cancelPanelFocus } from "./panel-focus";
 import { plainToast as toast } from "./toast";
 import { PaneZoneContext } from "./zone-pane";
 
@@ -280,6 +281,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
 
   const focus = () => {
     if (!visible() || !hasRenderer()) return;
+    cancelPanelFocus();
     surface()?.focus();
   };
 

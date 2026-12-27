@@ -31,6 +31,7 @@ import { PullRequestPanelContent } from "./pull-request-panel-content";
 import { ReceivedPagesTab } from "./received-pages-tab";
 import { ProjectContextPanel } from "./right-sidebar-tabs";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
+import { cancelPanelFocus, schedulePanelFocus } from "./panel-focus";
 import type { SortableTabsStripProps } from "./sortable-tabs-strip";
 import { SubagentsPanel } from "./subagents-panel";
 import { Tooltip } from "./tooltip";
@@ -285,14 +286,13 @@ export function ContextPanel(props: ContextPanelProps) {
   let focusSink: ViewRef | undefined;
   const sinkTakesFocus = signal(false);
   let previouslyOpen = false;
-  let focusing = 0;
-  cleanup(() => cancelAnimationFrame(focusing));
+  cleanup(cancelPanelFocus);
   effect(() => {
     const now = open();
-    if (now !== previouslyOpen) cancelAnimationFrame(focusing);
+    if (now !== previouslyOpen) cancelPanelFocus();
     if (now && !previouslyOpen) {
       sinkTakesFocus.set(true);
-      focusing = requestAnimationFrame(() => focusSink?.focus());
+      schedulePanelFocus(() => focusSink?.focus());
     }
     if (!now) {
       stopFollowing();
@@ -361,7 +361,7 @@ export function ContextPanel(props: ContextPanelProps) {
       testID={props.testID}
       ref={(ref) => { zoneView = ref; props.onZoneRef?.(ref); }}
       onTouchStartCapture={() => props.onPressInside?.()}
-      onFocusIn={() => props.onFocusInside?.()}
+      onFocusIn={() => { cancelPanelFocus(); props.onFocusInside?.(); }}
       class={`relative min-h-0 shrink-0 ${zone() !== "right" && props.besideSidebar && !moving() ? "" : "overflow-hidden"} ${center() ? "w-full flex-1" : vertical() ? "w-full" : "h-full"}`}
       style={center() ? undefined : vertical()
         ? { height: open() ? size() : closedSize(), maxHeight: "100%" }
