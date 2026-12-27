@@ -11,6 +11,11 @@ const FOUND: SkillsRepoScanResponse = {
   items: [],
 };
 
+const FOUND_ONE: SkillsRepoScanResponse = {
+  ok: true,
+  items: [{ sourceId: "scan", repoSource: "acme/team", skillDir: "review", skillName: "review", installable: true }],
+};
+
 export function AddCatalogDialogFixture() {
   const state = addCatalogStateOf(String(host.params.state ?? ""));
   const open = signal(true);
@@ -28,14 +33,19 @@ export function AddCatalogDialogFixture() {
         }}
         catalogId={state.catalogId}
         readCatalogs={async () => addCatalogExistingCatalogs}
-        writeCatalogs={async () => {
+        writeCatalogs={async (catalogs) => {
           saved();
+          probe(`${state.id}-saved:${JSON.stringify(catalogs.map(({ source, subpath }) => [source, subpath]))}`)();
           return { ok: true };
         }}
         identities={state.identities}
-        scanRepo={async () => {
+        remote={host.params.remote === "true"}
+        readRemoteIdentities={async () => [{ id: "remote-key", name: "Workshop key", transport: "ssh" }]}
+        loadIdentities={probe(`${state.id}-load-identities`)}
+        scanRepo={async ({ source, subpath }) => {
           scanned();
-          return FOUND;
+          probe(`${state.id}-scanned:${JSON.stringify([source, subpath])}`)();
+          return host.params.found === "one" ? FOUND_ONE : FOUND;
         }}
       />
     </View>

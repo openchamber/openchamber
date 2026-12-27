@@ -47,9 +47,9 @@ import icon_edit from "./edit.svg";
 ## Lifted props
 
 - `settingsDirectory`: `useSettingsDirectory`; no directory by default.
-- `skills`, `selectedSkillName`, `setSelectedSkill`, `setSkillDraft`, `loadSkills`, `invalidateSkillsLoadCache`, `deleteSkill`, `renameSkill` and `getSkillDetail`: `useSkillsStore` and the directory cache helpers. Missing data draws the empty sidebar. Operations are routed to the captured directory.
+- `skills`, `selectedSkillName`, `setSelectedSkill`, `setSkillDraft`, `loadSkills`, `invalidateSkillsLoadCache`, `deleteSkill`, `renameSkill` and `getSkillDetail`: `useSkillsStore` and the directory cache helpers. Missing data draws the empty sidebar. Rename and duplicate use the captured directory. Delete sends the exact installation from `skillDeletionTarget`, and closes without deleting when that installation is no longer listed.
 - `skillOffReason`: `getSkillSwitchState` plus the policy read. Missing policy results render no off or blocked marker.
-- `isMobile` and `hasFinePointer`: viewport and pointer capability. The desktop variant uses a context menu; the touch variant exposes the overflow button.
+- `isMobile` and `hasFinePointer`: both follow the kind of device, not the window width. The desktop variant uses a context menu; the touch variant exposes the overflow button.
 
 ## Integration notes
 

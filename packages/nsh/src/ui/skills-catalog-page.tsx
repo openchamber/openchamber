@@ -108,9 +108,9 @@ function ConfirmDialog(props: { open: boolean; setOpen: (open: boolean) => void;
   );
 }
 
-function IconAction(props: { testID?: string; label: string; icon: IconName; onPress: () => void; disabled?: boolean; busy?: boolean; color?: string }) {
+function IconAction(props: { testID?: string; label: string; icon: IconName; onPress: () => void; disabled?: boolean; busy?: boolean; large?: boolean; color?: string }) {
   return (
-    <Tooltip content={props.label}><Button testID={props.testID} variant="ghost" size="xs" class={`${BUTTON} ${props.color ?? ""}`} onPress={props.onPress} disabled={props.disabled} accessibilityLabel={props.label}><Icon name={props.icon} class={props.busy ? "size-4 animate-spin" : "size-4"} /></Button></Tooltip>
+    <Tooltip content={props.label}><Button testID={props.testID} variant="ghost" size="xs" class={`${props.large ? "size-7 px-0 font-normal" : BUTTON} ${props.color ?? ""}`} onPress={props.onPress} disabled={props.disabled} accessibilityLabel={props.label}><Icon name={props.icon} class={props.busy ? "size-4 animate-spin" : "size-4"} /></Button></Tooltip>
   );
 }
 
@@ -256,7 +256,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
         </View>
         <View class="shrink-0 flex-row items-center gap-1.5">
           {url ? <IconAction testID={part(`link-${id}`)} label={t("settings.skills.catalog.page.skill.viewOnGithub")} icon="external-link" onPress={() => external(url)} /> : null}
-          {installed ? <IconAction testID={part(`delete-${id}`)} label={t("settings.skills.sidebar.deleteDialog.title")} icon="check" onPress={() => uninstalling.set([item])} disabled={!canSelect(item)} color="text-status-success hover:text-status-error" />
+          {installed ? <IconAction testID={part(`delete-${id}`)} label={t("settings.skills.sidebar.deleteDialog.title")} icon="check" onPress={() => uninstalling.set([item])} disabled={!canSelect(item)} large color="text-status-success hover:text-status-error" />
             : <Button testID={part(`install-${id}`)} size="xs" variant="outline" class="font-normal" disabled={!item.installable} onPress={() => installing.set([item])} label={t("settings.skills.catalog.shared.actions.install")} />}
         </View>
       </View>

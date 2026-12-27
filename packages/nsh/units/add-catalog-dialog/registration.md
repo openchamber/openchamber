@@ -64,15 +64,17 @@ import icon_key from "./key.svg";
 |---|---|---|
 | `readCatalogs` | `readCatalogSettings(directory)` (`components/sections/skills/catalog/catalogSettings.ts`, with `SettingsDirectoryContext` from `hooks/useSettingsDirectory.ts`) | `null`: the catalogs are unknown and Add stays disabled, as after a failed read |
 | `writeCatalogs` | `writeCatalogSettings(catalogs, directory)` (same module) | `{ ok: false }`: the save-failed toast |
-| `identities` | `availableIdentities`: `readRemoteCatalogIdentities` on a remote location, else `useGitIdentitiesStore` profiles that sign in on their own (`stores/useGitIdentitiesStore.ts`, `catalogSettings.ts`) | none |
-| `knownIdentities` | the whole list the selected identity is looked up in (remote identities or every profile) | `identities` |
+| `loadIdentities` | `useGitIdentitiesStore.loadProfiles`, called on each open for this computer | nothing |
+| `readRemoteIdentities` | `readRemoteCatalogIdentities(directory)`, called on each open for a remote location | no identities |
+| `identities` | on this computer, `useGitIdentitiesStore` profiles that sign in on their own (`stores/useGitIdentitiesStore.ts`, `catalogSettings.ts`) | none |
+| `knownIdentities` | the whole list the selected identity is looked up in on this computer (every profile) | `identities` |
 | `remote` | `nodeIdOfLocation(directory)` (`lib/locations/location.ts`) | `false` |
 | `isVSCodeRuntime` | `isVSCodeRuntime()` (`lib/desktop.ts`) | `false` |
 | `descriptorOf` | `useSourceControlDescriptorOf()` (`lib/source-control/providers/registry.ts`) | `unknownProviderDescriptor` |
 | `scanRepo`, `isScanning` | the skills catalog store's `scanRepo` and `isScanning` (`components/sections/skills/catalog/settingsCatalogStore.ts`) | a scan that fails (`{ ok: false }`: the scan-failed toast); not scanning |
 | `onSaved` | `loadCatalog({ refresh: true })`, `loadSource(id, { refresh: true })`, `setSelectedSource(id)` of the same store | nothing |
 
-`useUIStore` (admitted) opens Settings at Git identities from the private-repository toast, as in React. On open React also calls `loadGitIdentityProfiles()` or `readRemoteCatalogIdentities`; here the caller keeps `identities` current.
+`useUIStore` (admitted) opens Settings at Git identities from the private-repository toast, as in React.
 
 ## Needs from other units
 

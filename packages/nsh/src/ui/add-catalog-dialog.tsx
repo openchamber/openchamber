@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 
 import type { GitIdentityProfile } from "@/lib/api/git-identity";
 import { identityTransport } from "@/lib/api/git-identity";
@@ -32,6 +32,8 @@ export type AddCatalogDialogProps = {
   catalogId?: string | null;
   readCatalogs?: () => Promise<SkillCatalogConfig[] | null>;
   writeCatalogs?: (catalogs: SkillCatalogConfig[]) => Promise<{ ok: boolean }>;
+  loadIdentities?: () => void;
+  readRemoteIdentities?: () => Promise<readonly CatalogIdentity[]>;
   identities?: readonly CatalogIdentity[];
   knownIdentities?: readonly CatalogIdentity[];
   remote?: boolean;
@@ -71,6 +73,7 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
   const scanCount = signal<number | null>(null);
   const scanOk = signal(false);
   const gitIdentityId = signal<string | null>(null);
+  const remoteIdentities = signal<readonly CatalogIdentity[]>([]);
   let scanRequestId = 0;
   let loadRequestId = 0;
 
@@ -92,6 +95,16 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
     scanOk.set(false);
     gitIdentityId.set(null);
     existingCatalogs.set(null);
+    if (props.remote) {
+      remoteIdentities.set([]);
+      void props.readRemoteIdentities?.().then((identities) => {
+        if (loadRequestId === requestId) remoteIdentities.set(identities);
+      }, () => {
+        if (loadRequestId === requestId) toast.error(t("common.unavailable"));
+      });
+    } else {
+      untracked(() => props.loadIdentities?.());
+    }
     void (props.readCatalogs ?? noCatalogs)().then((catalogs) => {
       if (loadRequestId !== requestId) return;
       existingCatalogs.set(catalogs);
@@ -110,8 +123,8 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
     };
   });
 
-  const available = () => props.identities ?? [];
-  const known = () => props.knownIdentities ?? available();
+  const available = () => props.remote ? remoteIdentities() : props.identities ?? [];
+  const known = () => props.remote ? remoteIdentities() : props.knownIdentities ?? available();
   const selectedValue = () => {
     const id = gitIdentityId();
     if (!id || id === GLOBAL_IDENTITY_ID) return NONE;
@@ -123,11 +136,10 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
 
   const isDuplicate = () => {
     const normalizedSource = source().trim();
-    const normalizedSubpath = subpath().trim();
     return (existingCatalogs() ?? []).some((catalog) => (
       catalog.id !== (props.catalogId ?? null)
-      && (catalog.source || "").trim() === normalizedSource
-      && (catalog.subpath || "").trim() === normalizedSubpath
+      && catalog.source.trim() === normalizedSource
+      && (catalog.subpath ?? "") === subpath()
     ));
   };
 
@@ -135,7 +147,7 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
     const catalogId = props.catalogId;
     return Boolean(catalogId) && (existingCatalogs() ?? []).some((catalog) => catalog.id === catalogId
       && catalog.source === source().trim()
-      && (catalog.subpath ?? "") === subpath().trim()
+      && (catalog.subpath ?? "") === subpath()
       && (catalog.gitIdentityId ?? null) === gitIdentityId());
   };
 
@@ -156,7 +168,7 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
     const identity = gitIdentityId();
     const result = await (props.scanRepo ?? noScan)({
       source: trimmedSource,
-      subpath: subpath().trim() || undefined,
+      subpath: subpath() || undefined,
       gitIdentityId: identity || undefined,
     });
     if (scanRequestId !== requestId) return;
@@ -198,7 +210,6 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
   const handleAdd = async () => {
     const trimmedLabel = label().trim();
     const trimmedSource = source().trim();
-    const trimmedSubpath = subpath().trim();
     const catalogId = props.catalogId ?? null;
     const catalogs = existingCatalogs();
     if (!trimmedLabel) {
@@ -211,7 +222,7 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
     }
     const original = catalogs?.find((catalog) => catalog.id === catalogId);
     const sourceChanged = !catalogId || !original || original.source !== trimmedSource
-      || (original.subpath ?? "") !== trimmedSubpath || (original.gitIdentityId ?? null) !== gitIdentityId();
+      || (original.subpath ?? "") !== subpath() || (original.gitIdentityId ?? null) !== gitIdentityId();
     if (sourceChanged && !scanOk()) {
       toast.error(t("settings.skills.catalog.add.toast.scanBeforeAdd"));
       return;
@@ -221,7 +232,7 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
       return;
     }
     const next: SkillCatalogConfig = { id: catalogId ?? generateCatalogId(), label: trimmedLabel, source: trimmedSource };
-    if (trimmedSubpath) next.subpath = trimmedSubpath;
+    if (subpath()) next.subpath = subpath();
     const identity = gitIdentityId();
     if (identity) next.gitIdentityId = identity;
     if (catalogs === null || (catalogId && !original)) {

@@ -38,7 +38,8 @@ type Options = {
 };
 const state = (key: string, options: Options = {}) => {
   const id = `skills-sidebar-${key}`;
-  const skills = options.scope === "empty" ? [] : mixed.filter((entry) => !options.scope || entry.scope === options.scope);
+  const skills = options.scope === "empty" ? [] : mixed.filter((entry) => !options.scope || entry.scope === options.scope)
+    .map((entry) => entry.scope === "project" ? { ...entry, path: `/skills-fixture/${key}/.opencode${entry.path}` } : entry);
   return { id, directory: `/skills-fixture/${key}`, width: options.width ?? 340, height: 640, direction: options.rtl ? "rtl" as const : "ltr" as const, skills, policies, options };
 };
 

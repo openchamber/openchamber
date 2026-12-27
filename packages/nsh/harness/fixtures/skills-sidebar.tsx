@@ -1,4 +1,4 @@
-import { host, signal, View } from "nsh";
+import { effect, host, keymap, signal, View } from "nsh";
 
 import { SkillsSidebar } from "../../src/ui/skills-sidebar";
 import { SettingsAvailabilityProvider } from "../../src/ui/settings-section";
@@ -10,6 +10,16 @@ function Frame({ state }: { state: (typeof skillsSidebarStates)[number] }) {
   const { id, directory, options } = state;
   const skills = signal(state.skills);
   const selectedSkillName = signal<string | null>("new-skill");
+  const { changes } = host.params;
+  effect(() => {
+    if (id !== "skills-sidebar-default" || !changes) return undefined;
+    return keymap.bind("f8", () => {
+      const others = skills().filter((skill) => skill.name !== "docs");
+      const docs = skills().find((skill) => skill.name === "docs");
+      if (changes === "reread") skills.set(skills().map((skill) => ({ ...skill })));
+      else skills.set(changes === "replaced" && docs ? [...others, { ...docs, scope: "user", path: "/skills/docs/SKILL.md" }] : others);
+    }, { when: "always" });
+  });
   return (
     <View testID={`${id}-frame`} style={{ width: state.width, height: state.height, direction: state.direction }} class="flex-col">
       <SkillsSidebar testID={id} skills={skills()} selectedSkillName={selectedSkillName()} settingsDirectory={directory}
@@ -20,8 +30,9 @@ function Frame({ state }: { state: (typeof skillsSidebarStates)[number] }) {
         setSkillDraft={(draft) => probe(`${id}:draft:${JSON.stringify(draft)}`)()}
         setSelectedSkill={(name) => { selectedSkillName.set(name); probe(`${id}:select:${name}`)(); }}
         onItemSelect={probe(`${id}:item-select`)}
-        deleteSkill={async (name, path) => {
+        deleteSkill={async (name, path, location) => {
           probe(`${id}:delete:${name}:${path}`)();
+          probe(`${id}:delete-at:${JSON.stringify(location)}`)();
           if (options.delete === "pending") return new Promise(() => undefined);
           if (options.delete === "fail") return false;
           skills.set(skills().filter((skill) => skill.name !== name));

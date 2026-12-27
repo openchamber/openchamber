@@ -54,7 +54,7 @@ import icon_user_3 from "./user-3.svg";
 
 ## Integration notes
 
-- The native unit keeps an entity-scoped hydration guard and serializes pending autosaves by entity. YAML uses the existing workspace package. Supporting-file editing preserves uniform CRLF and normalizes mixed line endings.
+- The native unit keeps an entity-scoped hydration guard and saves through the ported `useAutosave`, scoped by the open skill. Leaving the description or the editor saves the text it had then, even when the press that left it opens another skill. YAML uses the existing workspace package. Supporting-file editing preserves uniform CRLF and normalizes mixed line endings.
 - `CodeMirrorEditor` replaces browser CodeMirror extensions with its native language, soft wrapping and font-size props. The same native editor is used for the skill and its supporting files.
 - The native `Select` uses the option and selected-value renderers rather than the React compound exports. `SettingsPageLayout`, `SettingsSection`, `SettingsInfoHint`, `SkillUseField` and the catalog remain separate NSH units.
 - Both fixtures select `host.params.state` / `?state=<id>` because the React skill selection is shared across the window. The default layout capture must contain all three installed-skill sections.

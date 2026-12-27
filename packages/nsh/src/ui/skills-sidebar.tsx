@@ -1,7 +1,7 @@
-import { computed, effect, Text, signal, View } from "nsh";
+import { computed, effect, Text, signal, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
-import { mcpSkillServer } from "@/components/sections/skills/skillLocations";
+import { mcpSkillServer, skillDeletionTarget } from "@/components/sections/skills/skillLocations";
 import { matchesRankQuery } from "@/lib/search/fuzzySearch";
 import type { DiscoveredSkill, useSkillsStore } from "@/stores/useSkillsStore";
 
@@ -111,13 +111,15 @@ function SkillListItem(props: {
       ) : null}
     </View>
   );
-  return () => builtIn(props.skill) || props.isMobile ? row() : (
-    <ContextMenu open={contextMenuOpen()} onOpenChange={(open) => {
-      if (open) props.onMenuOpenChange(false);
-      contextMenuOpen.set(open);
-    }} trigger={row()} triggerTestID={part(props.testID, "context")} popupClass="min-w-20">
-      {menu(ContextMenuItem)}
-    </ContextMenu>
+  return (
+    <If when={!builtIn(props.skill) && !props.isMobile} else={row()}>
+      <ContextMenu open={contextMenuOpen()} onOpenChange={(open) => {
+        if (open) props.onMenuOpenChange(false);
+        contextMenuOpen.set(open);
+      }} trigger={row()} triggerTestID={part(props.testID, "context")} popupClass="min-w-20">
+        {menu(ContextMenuItem)}
+      </ContextMenu>
+    </If>
   );
 }
 
@@ -125,7 +127,7 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
   const query = signal("");
   const renameDialog = signal<PendingSkill | null>(null);
   const renameName = signal("");
-  const deleteDialog = signal<PendingSkill | null>(null);
+  const deleteDialog = signal<DiscoveredSkill | null>(null);
   const isDeletePending = signal(false);
   const openMenuSkill = signal<string | null>(null);
   const ownSelection = signal<string | null>(null);
@@ -140,7 +142,11 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
       any: list.length > 0,
     };
   });
-  effect(() => { void props.loadSkills?.(directory()); });
+  effect(() => {
+    const load = props.loadSkills;
+    const current = directory();
+    untracked(() => void load?.(current));
+  });
 
   const select = (name: string, notify: boolean) => {
     ownSelection.set(name);
@@ -209,11 +215,17 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
   };
   const remove = async () => {
     const pending = deleteDialog();
-    if (!pending || builtIn(pending.skill) || isDeletePending()) return;
+    if (!pending || isDeletePending()) return;
+    if (builtIn(pending) || !skills().some((skill) => skill.path === pending.path && skill.name === pending.name
+      && skill.scope === pending.scope && skill.source === pending.source)) {
+      deleteDialog.set(null);
+      return;
+    }
+    const target = skillDeletionTarget(pending, directory());
     isDeletePending.set(true);
     try {
-      if (await props.deleteSkill?.(pending.skill.name, pending.directory)) {
-        toast.success(t("settings.skills.sidebar.toast.skillDeleted", { name: pending.skill.name }));
+      if (target && await props.deleteSkill?.(target.name, target.directory, target.location)) {
+        toast.success(t("settings.skills.sidebar.toast.skillDeleted", { name: pending.name }));
         deleteDialog.set(null);
       } else {
         toast.error(t("settings.skills.sidebar.toast.deleteSkillFailed"));
@@ -224,28 +236,34 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
       isDeletePending.set(false);
     }
   };
-  const row = (skill: DiscoveredSkill) => (
-    <SkillListItem testID={part(props.testID, `skill-${skill.name}`)} skill={skill} off={props.skillOffReason?.(skill) ?? null}
-      selected={(props.selectedSkillName === undefined ? ownSelection() : props.selectedSkillName) === skill.name}
-      menuOpen={openMenuSkill() === skill.name} isMobile={props.isMobile ?? false} hasFinePointer={props.hasFinePointer ?? true}
-      onMenuOpenChange={(open) => openMenuSkill.set(open ? skill.name : null)} onSelect={() => select(skill.name, true)}
-      onRename={() => openRename(skill)} onDelete={() => { if (!builtIn(skill)) deleteDialog.set({ skill, directory: directory() }); }}
-      onDuplicate={() => void duplicate(skill)} />
+  const rows = (list: () => readonly DiscoveredSkill[]): JSX.Element => (
+    <Each of={list()} key={(skill) => skill.name}>
+      {(skill) => (
+        <SkillListItem testID={part(props.testID, `skill-${skill().name}`)} skill={skill()} off={props.skillOffReason?.(skill()) ?? null}
+          selected={(props.selectedSkillName === undefined ? ownSelection() : props.selectedSkillName) === skill().name}
+          menuOpen={openMenuSkill() === skill().name} isMobile={props.isMobile ?? false} hasFinePointer={props.hasFinePointer ?? true}
+          onMenuOpenChange={(open) => openMenuSkill.set(open ? skill().name : null)} onSelect={() => select(skill().name, true)}
+          onRename={() => openRename(skill())} onDelete={() => { if (!builtIn(skill())) deleteDialog.set(skill()); }}
+          onDuplicate={() => void duplicate(skill())} />
+      )}
+    </Each>
   );
-  const group = (scope: "project" | "user", data: ReturnType<typeof groupSkillsByFolder>): JSX.Element => {
-    if (!data.sortedGroups.length && !data.ungrouped.length) return null;
+  const group = (scope: "project" | "user"): JSX.Element => {
+    const data = () => shown()[scope];
     return (
-      <>
+      <If when={data().sortedGroups.length > 0 || data().ungrouped.length > 0}>
         <Text class={`px-2 pb-1.5 text-[12px] leading-[16px] font-semibold uppercase tracking-wide text-muted-foreground ${scope === "project" ? "pt-2" : "pt-3"}`}>
           {t(scope === "project" ? "settings.skills.sidebar.section.project" : "settings.skills.sidebar.section.user")}
         </Text>
-        {data.sortedGroups.map(({ name, skills: entries }) => (
-          <SidebarGroup testID={part(props.testID, `${scope}-${name}`)} label={name} count={entries.length} storageKey={`${scope}-skills`}>
-            {entries.map(row)}
-          </SidebarGroup>
-        ))}
-        {data.ungrouped.map(row)}
-      </>
+        <Each of={data().sortedGroups} key={(entry) => entry.name}>
+          {(entry) => (
+            <SidebarGroup testID={part(props.testID, `${scope}-${entry().name}`)} label={entry().name} count={entry().skills.length} storageKey={`${scope}-skills`}>
+              {rows(() => entry().skills)}
+            </SidebarGroup>
+          )}
+        </Each>
+        {rows(() => data().ungrouped)}
+      </If>
     );
   };
   const closeDelete = () => { if (!isDeletePending()) deleteDialog.set(null); };
@@ -272,21 +290,23 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
         </SettingsAnchorGate>
       </View>
       <ScrollableOverlay outerClass="min-h-0 flex-1" contentClass="gap-1 px-3 py-2" disableHorizontal>
-        {skills().length === 0 ? (
+        <If when={skills().length > 0} else={(
           <View testID={part(props.testID, "empty")} class="items-center px-4 py-12 text-muted-foreground">
             <Icon name="book-open" class="mb-3 size-10 opacity-50" />
             <Text class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium">{t("settings.skills.sidebar.empty.title")}</Text>
             <Text class="mt-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] opacity-75">{t("settings.skills.sidebar.empty.description")}</Text>
           </View>
-        ) : shown().any ? (
-          <>{group("project", shown().project)}{group("user", shown().user)}</>
-        ) : <SettingsSidebarNoMatches testID={part(props.testID, "no-matches")} query={query()} />}
+        )}>
+          <If when={shown().any} else={<SettingsSidebarNoMatches testID={part(props.testID, "no-matches")} query={query()} />}>
+            <>{group("project")}{group("user")}</>
+          </If>
+        </If>
       </ScrollableOverlay>
       <Dialog open={deleteDialog() !== null} onOpenChange={(open) => { if (!open) closeDelete(); }}>
         <DialogContent testID={part(props.testID, "delete-dialog")} class="max-w-md" closeOnEscape={!isDeletePending()} closeOnBackdropPress={!isDeletePending()}>
           <DialogHeader>
             <DialogTitle>{t("settings.skills.sidebar.deleteDialog.title")}</DialogTitle>
-            <DialogDescription>{t("settings.skills.sidebar.deleteDialog.description", { name: deleteDialog()?.skill.name ?? "" })}</DialogDescription>
+            <DialogDescription>{t("settings.skills.sidebar.deleteDialog.description", { name: deleteDialog()?.name ?? "" })}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button testID={part(props.testID, "delete-cancel")} size="sm" class={cancelClass} variant="ghost" onPress={closeDelete} disabled={isDeletePending()} label={t("settings.common.actions.cancel")} />

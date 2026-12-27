@@ -32,7 +32,7 @@ import { SkillUseFieldFixture } from "./skill-use-field";
 ## Lifted props
 
 - `skillSwitchState` is the result of `getSkillSwitchState` from `@/stores/skillSwitch` over the directory-scoped result of `selectSkillPoliciesForDirectory` from `@/stores/useSkillsStore`. Use `null` or omit it when policies are unknown. An existing skill then keeps its automatic or manual selection, disables all chips and explains why. A draft has only automatic and manual choices.
-- `setSkillEnabled` is the action from `@/stores/useSkillsStore`, with the same skill, enabled flag and directory arguments. It returns whether the write succeeded. If the caller provides a known switch state without a writer, an attempted switch uses the save-failure toast.
+- `setSkillEnabled` is the action from `@/stores/useSkillsStore`, with the same skill, enabled flag and directory arguments. It returns whether the write succeeded. If another skill or directory opened during the write, `onManualChange` is not called; React would change the skill that is open now. If the caller provides a known switch state without a writer, an attempted switch uses the save-failure toast.
 
 ## Needs from other units
 

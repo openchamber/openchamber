@@ -64,6 +64,7 @@ type Props = {
   lineHeight?: EditorProps["lineHeight"];
   decorations?: EditorProps["decorations"];
   onSelectionChange?: EditorProps["onSelectionChange"];
+  onBlur?: () => void;
   onLineNumberPress?: EditorProps["onLineNumberPress"];
   diagnostics?: EditorProps["diagnostics"];
   /** The file editor turns these on (React adds bracket aids and indent guides, and folding off phones); other editors keep them off. */
@@ -156,7 +157,7 @@ export function CodeMirrorEditor(props: Props) {
         decorations={marks()}
         diagnostics={props.diagnostics} onDefinitionRequest={props.onDefinitionRequest}
         onLineNumberPress={props.onLineNumberPress}
-        onFocus={() => editorFocused.set(true)} onBlur={() => editorFocused.set(false)}
+        onFocus={() => editorFocused.set(true)} onBlur={() => { editorFocused.set(false); props.onBlur?.(); }}
         onSelectionChange={(event) => {
           props.onSelectionChange?.(event);
           find.selected(event.selections);

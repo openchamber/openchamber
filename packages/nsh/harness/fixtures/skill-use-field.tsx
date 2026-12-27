@@ -13,10 +13,12 @@ function SkillUseFrame({ state }: { state: SkillUseFieldState }) {
   const { id, width, direction, props, write } = state;
   const manual = signal(props.manual);
   const switchState = signal(state.switchState);
+  const skill = signal(props.skill);
   return (
     <View testID={id} class="@container" style={{ width, direction }}>
       <SkillUseField
         {...props}
+        skill={skill()}
         testID={id}
         manual={manual()}
         skillSwitchState={switchState()}
@@ -24,12 +26,13 @@ function SkillUseFrame({ state }: { state: SkillUseFieldState }) {
           probe(`${id}:manual:${next}`)();
           manual.set(next);
         }}
-        setSkillEnabled={async (skill, enabled, directory) => {
-          probe(`${id}:switch:${skill.id}:${enabled}:${directory}`)();
+        setSkillEnabled={async (target, enabled, directory) => {
+          probe(`${id}:switch:${target.id}:${enabled}:${directory}`)();
           if (write === "pending") return new Promise<boolean>(() => {});
           if (write === "fail") return false;
           const restored = state.switchState?.enabled ? state.switchState : skillUseFieldOn;
           switchState.set(enabled ? restored : skillUseFieldOff);
+          if (host.params.moves === "true") skill.set({ ...target, id: "other", name: "Other" });
           return true;
         }}
       />

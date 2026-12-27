@@ -1,6 +1,6 @@
-import { computed, effect, platform, untracked } from "nsh";
+import { computed, platform, untracked } from "nsh";
 
-import { readCatalogSettings, writeCatalogSettings } from "@/components/sections/skills/catalog/catalogSettings";
+import { readCatalogSettings, readRemoteCatalogIdentities, writeCatalogSettings } from "@/components/sections/skills/catalog/catalogSettings";
 import { MCP_SKILLS_SETTING, useExperimentalFlagSetting } from "@/hooks/useExperimentalFlagSetting";
 import { SettingsDirectoryContext } from "@/hooks/useSettingsDirectory";
 import type { GitIdentityProfile } from "@/lib/api/git-identity";
@@ -18,7 +18,6 @@ import {
   useSkillsStore,
 } from "@/stores/useSkillsStore";
 import type { DiscoveredSkill } from "@/stores/useSkillsStore";
-import { useUIStore } from "@/stores/useUIStore";
 
 import { select, track } from "../../state/bind";
 import { t } from "../../lib/i18n";
@@ -89,9 +88,6 @@ export function SkillsCatalogPageHost(props: { testID?: string }) {
   const ordered = useHook(() => useProjectsInSidebarOrder(projects()));
   const activeProjectId = select(useProjectsStore, (state) => state.activeProjectId);
   const remote = computed(() => nodeIdOfLocation(directory()));
-  effect(() => {
-    if (!remote()) untracked(() => void useGitIdentitiesStore.getState().loadProfiles());
-  });
 
   const saveRemovedCatalog = async (id: string, target: string | null) => {
     const settings = await readCatalogSettings(target);
@@ -106,8 +102,13 @@ export function SkillsCatalogPageHost(props: { testID?: string }) {
       return settings ? settings.skillCatalogs ?? [] : null;
     },
     writeCatalogs: (catalogs) => writeCatalogSettings(catalogs, directory()),
-    get identities() { return remote() ? [] : profiles().filter(signsInOnItsOwn); },
-    get knownIdentities() { return remote() ? [] : profiles(); },
+    loadIdentities: () => void useGitIdentitiesStore.getState().loadProfiles(),
+    readRemoteIdentities: async () => {
+      const target = directory();
+      return target ? readRemoteCatalogIdentities(target) : [];
+    },
+    get identities() { return profiles().filter(signsInOnItsOwn); },
+    get knownIdentities() { return profiles(); },
     get remote() { return Boolean(remote()); },
     isVSCodeRuntime: host.vscode,
     descriptorOf: readSourceControlProvider,
@@ -150,11 +151,6 @@ export function SkillsCatalogPageHost(props: { testID?: string }) {
 export function SkillsSidebarHost(props: { onItemSelect?: () => void }) {
   const { host, directory } = skillsDirectory();
   const state = computed(() => track(useSkillsStore));
-  const isMobile = select(useUIStore, (ui) => ui.isMobile);
-  effect(() => {
-    const current = directory();
-    untracked(() => void useSkillsStore.getState().loadSkills(current));
-  });
   const offReason = (skill: DiscoveredSkill) => {
     const policies = selectSkillPoliciesForDirectory(state(), directory());
     if (!policies) return null;
@@ -185,7 +181,7 @@ export function SkillsSidebarHost(props: { onItemSelect?: () => void }) {
       renameSkill={store.renameSkill}
       getSkillDetail={store.getSkillDetail}
       skillOffReason={offReason}
-      isMobile={isMobile()}
+      isMobile={!pointerFine}
       hasFinePointer={pointerFine}
     />
     {host.dialog}

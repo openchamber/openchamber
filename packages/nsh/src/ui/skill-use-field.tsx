@@ -90,12 +90,14 @@ export function SkillUseField(props: SkillUseFieldProps) {
 
   const change = async (next: SkillUse) => {
     if (next === value() || options().find((option) => option.value === next)?.disabled !== false) return;
-    const { manual, onManualChange } = props;
+    const { manual, onManualChange, directory } = props;
+    const name = props.skill?.name;
     if (next === "off") {
       await switchSkill(false);
       return;
     }
     if (!state().enabled && !(await switchSkill(true))) return;
+    if (props.skill?.name !== name || props.directory !== directory) return;
     if ((next === "manual") !== manual) onManualChange(next === "manual");
   };
 

@@ -3,6 +3,7 @@ import { host, signal, View } from "nsh";
 import { useSkillsStore } from "@/stores/useSkillsStore";
 
 import { Button } from "../../src/ui/button";
+import { Input } from "../../src/ui/input/input";
 import { SkillsPage } from "../../src/ui/skills-page";
 import type { SkillsPageProps } from "../../src/ui/skills-page";
 import { builtInSkill, loadingSkill, makeSkill, secondSkill, selectionFor, skillDraftFixture, skillFileContents, skillReference, skillsPageStates } from "../../src/ui/skills-page.states";
@@ -37,6 +38,7 @@ export function SkillsPageFixture() {
         <Button testID={`${id}-finish-write`} size="xs" label="Finish write" onPress={() => finishSave?.()} />
         <Button testID={`${id}-finish-read`} size="xs" label="Finish read" onPress={() => finishLoad?.()} />
       </View>
+      {host.params.controls ? <Input testID={`${id}-focus-two`} label="focus-two" value="" onFocus={() => selected.set(secondSkill.name)} /> : null}
       <View testID={id} style={{ width: frame.width, height: frame.height, direction: frame.direction }} class="flex-col">
         <SkillsPage testID={id} view={options.kind === "catalog" ? "catalog" : "installed"}
           skills={skills()} skillsLoaded={loaded()} selectedSkillName={selected()} skillDraft={draft()}

@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { locationPartsFrom, locationValueFrom, mcpSkillServer, SKILL_LOCATION_OPTIONS } from "@/components/sections/skills/skillLocations";
 import type { SkillLocationValue } from "@/components/sections/skills/skillLocations";
-import { getRuntimeKey } from "@/lib/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
 import { getLanguageFromExtension } from "@/lib/toolHelpers";
 import { getSkillSwitchState } from "@/stores/skillSwitch";
 import { selectSkillPoliciesForDirectory, useSkillsStore } from "@/stores/useSkillsStore";
@@ -13,7 +13,15 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { onFieldLeave } from "../host/focus";
 import { t } from "../lib/i18n";
+import {
+  AUTOSAVE_SAVED,
+  AUTOSAVE_UNCHANGED,
+  autosaveFailed,
+  useAutosave,
+  type AutosaveResult,
+} from "../ported/components/sections/shared/SettingsAutosave";
 import { select } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
 import { Button } from "./button";
 import { CodeMirrorEditor } from "./code-mirror-editor/code-mirror-editor";
@@ -104,7 +112,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
   const draftLocation = signal<SkillLocationValue>("user-opencode");
   const preview = signal(false);
   const loading = signal(false);
-  const creating = signal<string | null>(null);
+  const creating = signal(false);
   const pendingFiles = signal<PendingFile[]>([]);
   const supportingFiles = signal<SupportingFile[]>([]);
   const fileEditor = signal<FileEditor | null>(null);
@@ -116,12 +124,10 @@ function SkillsInstalledPage(props: SkillsPageProps) {
   let currentKey: string | null = null;
   let initialized = false;
   let previousDraft: Draft | null = null;
-  let saved = initialDocument;
+  const saved = new Map<string, Document>();
   let fileRequest = 0;
   let writingFile = false;
-  let saveRunning = false;
-  const saves = new Map<string, () => Promise<void>>();
-  cleanup(() => { alive = false; saves.clear(); });
+  cleanup(() => { alive = false; });
 
   const directory = () => props.settingsDirectory ?? null;
   const policies = select(useSkillsStore, (state) => selectSkillPoliciesForDirectory(state, directory()));
@@ -141,11 +147,12 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     if (staleSelection()) props.setSelectedSkill?.(null);
   });
 
-  const hydrate = (next: Document) => {
+  const hydrate = (key: string, next: Document) => {
     const existing = document();
-    const textDirty = initialized && existing.markdown !== saved.markdown;
-    const manualDirty = initialized && existing.manual !== saved.manual;
-    saved = next;
+    const before = initialized ? saved.get(key) : undefined;
+    const textDirty = before !== undefined && existing.markdown !== before.markdown;
+    const manualDirty = before !== undefined && existing.manual !== before.manual;
+    saved.set(key, next);
     initialized = true;
     document.set({ ...(textDirty ? existing : next), manual: manualDirty ? existing.manual : next.manual });
   };
@@ -180,7 +187,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
         draftName.set(draft.name);
         draftLocation.set(locationValueFrom(draft.scope, draft.source === "agents" ? "agents" : "opencode"));
         pendingFiles.set(draft.pendingFiles ?? []);
-        hydrate(skillDocument(draft.description, draft.instructions ?? "", false));
+        hydrate(key, skillDocument(draft.description, draft.instructions ?? "", false));
       });
       return;
     }
@@ -193,7 +200,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     void read(name, path).then((detail) => {
       if (cancelled || !keyIsCurrent(key) || !detail) return;
       const md = detail.sources.md;
-      hydrate(skillDocument(md.description ?? "", md.instructions ?? "", md.disableModelInvocation === true));
+      hydrate(key, skillDocument(md.description ?? "", md.instructions ?? "", md.disableModelInvocation === true));
       supportingFiles.set(md.supportingFiles);
     }, () => undefined).finally(() => {
       if (!cancelled && keyIsCurrent(key)) loading.set(false);
@@ -201,55 +208,34 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     return () => { cancelled = true; };
   });
 
-  const saveError = (reason: string) => toast.error(t("settings.common.status.saveFailedReason", { reason }));
-  const drainSaves = async () => {
-    if (saveRunning) return;
-    saveRunning = true;
-    try {
-      for (const [key, save] of saves) {
-        saves.delete(key);
-        await save();
-      }
-    } finally {
-      saveRunning = false;
-    }
-  };
-  const requestSave = () => {
+  const prepareSave = () => {
     const name = props.selectedSkillName?.trim();
     const write = props.updateSkill;
-    if (isNew() || isReadOnly() || !name || !write || loading()) return;
-    const key = editorKey();
-    if (!initialized || currentKey !== key) return;
-    const runtime = getRuntimeKey();
     const next = document();
+    const key = editorKey();
     const path = directory();
     const targetPath = selected()?.path;
-    const displayed = () => alive && keyIsCurrent(key) && !saves.has(key);
-    saves.set(key, async () => {
-      if (!alive || getRuntimeKey() !== runtime || (keyIsCurrent(key) && sameDocument(next, saved))) return;
-      if (!next.description.trim()) {
-        if (displayed()) saveError(t("settings.skills.page.toast.descriptionRequired"));
-        return;
-      }
-      try {
-        const ok = await write(name, {
-          name, description: next.description.trim(), instructions: next.instructions.trim() || undefined,
-          targetPath, disableModelInvocation: next.manual,
-        }, path);
-        if (getRuntimeKey() !== runtime) return;
-        if (ok && keyIsCurrent(key)) saved = { ...next, markdown: skillDocument(next.description, next.instructions, next.manual).markdown };
-        if (!ok && displayed()) saveError(t("settings.skills.page.toast.updateSkillFailed"));
-      } catch (error) {
-        if (displayed()) saveError(error instanceof Error ? error.message : String(error));
-      }
-    });
-    void drainSaves();
+    const editable = !isNew() && !isReadOnly() && !loading();
+    return async (): Promise<AutosaveResult> => {
+      const before = saved.get(key);
+      if (!editable || !name || !write || !before || sameDocument(next, before)) return AUTOSAVE_UNCHANGED;
+      if (!next.description.trim()) return autosaveFailed(t("settings.skills.page.toast.descriptionRequired"));
+      const runtimeActive = captureRuntimeInstance();
+      const ok = await write(name, {
+        name, description: next.description.trim(), instructions: next.instructions.trim() || undefined,
+        targetPath, disableModelInvocation: next.manual,
+      }, path);
+      if (!ok) return autosaveFailed(t("settings.skills.page.toast.updateSkillFailed"));
+      if (runtimeActive()) saved.set(key, { ...next, markdown: skillDocument(next.description, next.instructions, next.manual).markdown });
+      return AUTOSAVE_SAVED;
+    };
   };
+  const autosave = useHook(() => useAutosave(prepareSave(), editorKey()));
+  const requestSave = () => autosave().requestSave();
   const instructionsVisit = onFieldLeave(requestSave);
 
   const create = async () => {
-    const key = editorKey();
-    if (creating() === key) return;
+    if (creating()) return;
     const name = draftName().trim().replace(/\s+/g, "-").toLowerCase();
     if (!name) { toast.error(t("settings.skills.page.toast.skillNameRequired")); return; }
     if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name) || name.length > 64) { toast.error(t("settings.skills.page.toast.invalidSkillName")); return; }
@@ -259,22 +245,24 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     const draft = props.skillDraft;
     const { scope, source } = locationPartsFrom(draftLocation());
     const files = pendingFiles();
-    creating.set(key);
+    const selectedName = props.selectedSkillName;
+    const runtimeActive = captureRuntimeInstance();
+    creating.set(true);
     try {
       const ok = await props.createSkill?.({
         name, description: current.description.trim(), instructions: current.instructions.trim() || undefined,
         scope, source, supportingFiles: files.length ? files : undefined, disableModelInvocation: current.manual,
       }, directory());
-      if (!keyIsCurrent(key) || props.skillDraft !== draft) return;
+      if (!alive || !runtimeActive() || props.skillDraft !== draft || props.selectedSkillName !== selectedName) return;
       if (!ok) { toast.error(t("settings.skills.page.toast.createSkillFailed")); return; }
       props.setSkillDraft?.(null);
       pendingFiles.set([]);
       props.setSelectedSkill?.(name);
       toast.success(t("settings.skills.page.toast.skillCreated"));
     } catch {
-      if (keyIsCurrent(key)) toast.error(t("settings.skills.page.toast.saveUnexpectedError"));
+      if (runtimeActive()) toast.error(t("settings.skills.page.toast.saveUnexpectedError"));
     } finally {
-      if (creating() === key) creating.set(null);
+      creating.set(false);
     }
   };
 
@@ -467,7 +455,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                 <CodeMirrorEditor testID={part(props.testID, "editor")} value={document().markdown} readOnly={isReadOnly()}
                   label={t("settings.skills.page.section.instructions")} language="markdown" fontSize={editorFontSize()} softWrap
                   lineHeight={Math.round((editorFontSize() ?? 13) * 5 / 3)} lineNumberMinWidth={42} classes={editorClasses} styles={editorStyles}
-                  class="h-full" enableSearch onChange={(markdown) => document.set(parseDocument(markdown, document().manual))} />
+                  class="h-full" enableSearch onBlur={requestSave} onChange={(markdown) => document.set(parseDocument(markdown, document().manual))} />
               )}
             </View>
           </SettingsSection>
@@ -493,8 +481,8 @@ function SkillsInstalledPage(props: SkillsPageProps) {
           {isNew() ? (
             <SettingsSection>
               <View class="flex-row items-center gap-2">
-                <Button testID={part(props.testID, "create")} disabled={creating() === editorKey() || !draftName().trim() || !document().description.trim()} size="xs" onPress={() => void create()} label={t(creating() === editorKey() ? "settings.common.actions.saving" : "settings.skills.page.actions.createSkill")} />
-                <Button testID={part(props.testID, "cancel-create")} disabled={creating() === editorKey()} size="xs" variant="ghost" label={t("settings.common.actions.cancel")} onPress={() => { props.setSkillDraft?.(null); props.setSelectedSkill?.(null); }} />
+                <Button testID={part(props.testID, "create")} disabled={creating() || !draftName().trim() || !document().description.trim()} size="xs" onPress={() => void create()} label={t(creating() ? "settings.common.actions.saving" : "settings.skills.page.actions.createSkill")} />
+                <Button testID={part(props.testID, "cancel-create")} disabled={creating()} size="xs" variant="ghost" label={t("settings.common.actions.cancel")} onPress={() => { props.setSkillDraft?.(null); props.setSelectedSkill?.(null); }} />
               </View>
             </SettingsSection>
           ) : null}
@@ -519,9 +507,9 @@ function SkillsInstalledPage(props: SkillsPageProps) {
               <DialogTitle>{t(fileEditor()?.editingPath ? "settings.skills.page.fileDialog.titleEdit" : "settings.skills.page.fileDialog.titleAdd")}</DialogTitle>
               <DialogDescription>{t(fileEditor()?.editingPath ? "settings.skills.page.fileDialog.descriptionEdit" : "settings.skills.page.fileDialog.descriptionAdd")}</DialogDescription>
             </DialogHeader>
-            {fileLoading() ? (
+            <If when={!fileLoading()} else={(
               <View class="flex-1 items-center justify-center py-8"><Text class={metaClass}>{t("settings.skills.page.loading.fileContent")}</Text></View>
-            ) : (
+            )}>
               <View class="min-h-0 flex-1 gap-4 pt-2">
                 <View class="shrink-0 gap-2">
                   <View class="flex-row items-center gap-1">
@@ -543,16 +531,16 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                   </View>
                 </View>
               </View>
-            )}
+            </If>
             <DialogFooter class="mt-4">
-              {fileEditor()?.editingPath ? (
+              <If when={!fileEditor()?.editingPath} else={(
                 <Button testID={part(props.testID, "file-close")} size="sm" disabled={fileEditor()?.loading} onPress={closeFile} label={t("settings.common.actions.close")} />
-              ) : (
+              )}>
                 <>
                   <Button testID={part(props.testID, "file-cancel")} size="sm" variant="ghost" onPress={dismissFile} label={t("settings.common.actions.cancel")} />
                   <Button testID={part(props.testID, "file-create")} size="sm" disabled={!fileEditor()?.path.trim()} onPress={() => void saveFile()} label={t("settings.skills.page.actions.createFile")} />
                 </>
-              )}
+              </If>
             </DialogFooter>
           </DialogContent>
         </Dialog>
