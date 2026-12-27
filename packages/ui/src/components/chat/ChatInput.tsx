@@ -41,7 +41,7 @@ import { useComposerMentionPaths } from './composer/input/useComposerMentionPath
 import { useComposerMobileActions } from './composer/input/useComposerMobileActions';
 import { useComposerMobilePanels } from './composer/input/useComposerMobilePanels';
 import { useComposerMobileShell } from './composer/input/useComposerMobileShell';
-import { useComposerParallelRun } from './composer/input/useComposerParallelRun';
+import { useComposerParallelRun, useComposerParallelState } from './composer/input/useComposerParallelRun';
 import { useComposerPaste } from './composer/input/useComposerPaste';
 import { useComposerPermissionSettings } from './composer/input/useComposerPermissionSettings';
 import { useComposerPreferences } from './composer/input/useComposerPreferences';
@@ -114,8 +114,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         sessionScope, draftHistory, column, editorState, mobilePanels, draftText, preferences,
         selection,
     });
+    const parallel = useComposerParallelState({ preferences, sessionScope, draftText });
     const parallelRun = useComposerParallelRun({
-        preferences, expansion, sessionScope, draftText, largePasteState, mobileShell,
+        parallel, expansion, sessionScope, draftText, largePasteState, mobileShell,
     });
     const sendAvailability = useComposerSendAvailability({
         draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle,

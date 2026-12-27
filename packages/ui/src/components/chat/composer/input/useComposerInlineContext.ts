@@ -10,6 +10,8 @@ import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useAnnotationScreenshots } from '@/hooks/useAnnotationScreenshots';
 import { useMobileCommentComposerController } from '../../composer/comment/MobileCommentComposerContext';
 import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
+import { getChatsRoot } from '@/lib/chatDirectories';
+import { NEW_CHAT_DRAFT_DIRECTORY } from './composerDraftIdentity';
 
 type Dependencies = {
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'btwComposerSessionId' | 'currentSessionId' | 'newSessionDraftOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'activeRuntimeKey' | 'chatDraftIdentity' | 'snippetDirectory'>;
@@ -29,10 +31,11 @@ export function useComposerInlineContext({
     const { isMobile } = preferences;
 
     const editorDraftId = getVSCodeBootstrapConfig()?.editorDraftId;
-    const draftSessionKey = editorDraftId ? chatDraftIdentity?.sessionId ?? 'draft' : 'draft';
+    const chat = newSessionDraftOpen && chatDraftIdentity?.directory === NEW_CHAT_DRAFT_DIRECTORY;
+    const draftSessionKey = editorDraftId || chat ? chatDraftIdentity?.sessionId ?? 'draft' : 'draft';
     const inlineDraftSessionKey = isBtwActive ? btwComposerSessionId ?? '' : currentSessionId ?? (newSessionDraftOpen ? draftSessionKey : '');
 
-    const inlineDraftDirectory = currentSessionDirectoryForSync ?? currentDirectory;
+    const inlineDraftDirectory = chat ? getChatsRoot() : currentSessionDirectoryForSync ?? currentDirectory;
 
     const inlineDraftTarget = React.useMemo<InlineCommentDraftTarget | null>(
         () => inlineDraftSessionKey && inlineDraftDirectory

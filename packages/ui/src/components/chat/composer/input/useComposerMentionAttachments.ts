@@ -7,7 +7,6 @@ import React from 'react';
 import { prepareLocalAttachments } from '@/sync/input-store';
 import { isReadOnSendMentionFilename } from '@/sync/attachment-files';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
-import { getRuntimeKey } from '@/lib/runtime-switch';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { opencodeClient } from '@/lib/opencode/client';
 import { isFileMentionCandidate, isMentionDismissed, scanMentions } from '../../composer/language/mentions';
@@ -135,23 +134,24 @@ export function useComposerMentionAttachments({
     type ReadOnSendMentionPreparation =
         | { status: 'ready'; prepared: Map<string, AttachedFile[]> }
         | { status: 'failed'; filename: string }
-        | { status: 'runtime-changed' };
+        | { status: 'cancelled' };
 
     const prepareReadOnSendMentions = React.useCallback(async (
         texts: readonly string[],
         reservedFilenames: Set<string>,
-        runtimeKey: string,
+        isCurrent: () => boolean,
         alreadyAttached: readonly AttachedFile[],
     ): Promise<ReadOnSendMentionPreparation> => {
         const prepared = new Map<string, AttachedFile[]>();
         for (const rawText of texts) {
+            if (!isCurrent()) return { status: 'cancelled' };
             const mentions = scanMentions(rawText, confirmedMentionsRef.current).flatMap((token) => {
                 const mention = resolveInlineFileMention(token.name);
                 return mention && isReadOnSendMentionFilename(mention.filename) ? [mention] : [];
             });
             const missing = await findMissingPaths(mentions.map((mention) => mention.serverPath), opencodeClient);
-            if (getRuntimeKey() !== runtimeKey) return { status: 'runtime-changed' };
             for (const mention of mentions) {
+                if (!isCurrent()) return { status: 'cancelled' };
                 if (
                     missing.has(mention.serverPath)
                     || prepared.has(mention.serverPath)
@@ -163,17 +163,18 @@ export function useComposerMentionAttachments({
                     const response = await runtimeFetch('/api/fs/raw', {
                         query: { path: mention.serverPath, directory: mention.root || undefined },
                     });
+                    if (!isCurrent()) return { status: 'cancelled' };
                     if (!response.ok) throw new Error(`Failed to read ${mention.filename}`);
                     const sourceBlob = await response.blob();
-                    if (getRuntimeKey() !== runtimeKey) return { status: 'runtime-changed' };
+                    if (!isCurrent()) return { status: 'cancelled' };
                     const source = new File([sourceBlob], mention.filename);
                     const converted = await prepareLocalAttachments(source, reservedFilenames);
+                    if (!isCurrent()) return { status: 'cancelled' };
                     if (!converted || converted.length === 0) throw new Error(`Failed to prepare ${mention.filename}`);
-                    if (getRuntimeKey() !== runtimeKey) return { status: 'runtime-changed' };
                     prepared.set(mention.serverPath, converted);
                     for (const attachment of converted) reservedFilenames.add(attachment.filename);
                 } catch {
-                    if (getRuntimeKey() !== runtimeKey) return { status: 'runtime-changed' };
+                    if (!isCurrent()) return { status: 'cancelled' };
                     return { status: 'failed', filename: mention.filename };
                 }
             }

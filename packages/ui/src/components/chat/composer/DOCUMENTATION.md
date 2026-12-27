@@ -359,14 +359,11 @@ for the next start, and so does a runtime switch while the server is asked:
 the answer came from another server. Files stay in memory, so only their
 names come back, as the dashed chips a reloaded draft draws.
 
-A new Chat's first send also leaves its prepared chat folder behind when the
-page dies before the session exists. The record carries that folder
-(`progress.sessionMinted` names it for a Chat draft only, never for a project
-folder). A first send that failed while the page lived but before its request
-left (the server down, say) leaves it too: the store's own removal waits in
-memory for the next connection and dies with the page, so `settle` keeps such
-a record, marked `textReturned` because the failure path already put the text
-back. A send whose request left has its session and settles without a trace.
+Before first Send dispatches session creation, the pending record can name
+the private Chat folder. If preparation fails, `settle` marks the text as
+returned and leaves the folder eligible for guarded cleanup. Dispatch clears
+the folder from the record while keeping the minted session ID and prompt
+for recovery. A lost create reply cannot authorize deleting that folder.
 
 The folder goes on the start after the one that first found the minted
 session missing (`orphanSeen`). The page that found it takes the record over
@@ -392,6 +389,13 @@ store already removed (draft closed, switched to a project) answers 404 to the
 delete and its record goes. A folder a send record still names waits until
 that record is settled, so the send's own grace start is never skipped, and a
 session list that does not load keeps both folder and record.
+
+For both materialization and first Send, dispatch retires the
+exact prepared-folder record for that page and runtime. This must reach the
+persistent store before the request leaves. An in-memory removal alone would
+let a later page retry recursive cleanup after a lost reply. Other clients can
+use the session before it appears here, so an empty local list cannot authorize
+cleanup after dispatch.
 
 No folder is ever deleted without Web Locks. There the records live in the
 tab's `sessionStorage`, which a duplicated tab copies, so a record's owner
@@ -2917,12 +2921,13 @@ but keeps the agent picker (`ModelControls` with `agentOnly`), because every
 lane starts on that agent, and the ordinary send button
 (`ComposerActionButtons` with a `sendLabel` naming the run count), disabled
 below two runs or while launching. Enter and the send button launch instead of
-sending. Launching goes through `useMultiRunStore.createMultiRun`, clears the
-draft text and attachments, and opens the run overview. Attachments go to every
-variant; prompt text is sent as typed, the way the old launcher sent it. An
+sending. After `useMultiRunStore.createMultiRun` succeeds, remove only the
+submitted attachments from the launch draft. Clear the text and open the run
+overview only while the same draft, mode, variants and text remain on screen.
+Attachments go to every variant. Each variant sends the prompt as typed. An
 armed goal button makes each lane a goal of its own, with its variant's prompt
-as the objective and the default token budget per lane; a launch that created
-sessions disarms the button.
+as the objective and the default token budget per lane. Opening the run
+overview after a successful launch disarms that draft's button.
 
 ## Chat quote highlights
 

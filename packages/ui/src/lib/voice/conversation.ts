@@ -6,6 +6,7 @@ import { int16ToBase64, type DictationAudioSource, type DictationLevelListener }
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { isCapacitorApp } from '@/lib/platform';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { captureChatDraftVisit } from '@/sync/draft-creation';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { abortCurrentOperation } from '@/sync/session-actions';
@@ -72,6 +73,7 @@ export class Conversation {
     private echoUntil = 0;
     private prompt?: string;
     private readonly draft?: ReturnType<typeof useSessionUIStore.getState>['newSessionDraft'];
+    private readonly chatVisit?: () => boolean;
     private ended = false;
     private busy = false;
     private blocked = false;
@@ -87,6 +89,7 @@ export class Conversation {
     ) {
         this.selection = voiceSelection(target.sessionId);
         if (!target.sessionId) this.draft = useSessionUIStore.getState().newSessionDraft;
+        if (this.draft?.target === 'chat') this.chatVisit = captureChatDraftVisit();
     }
 
     canSwitch() {
@@ -98,7 +101,7 @@ export class Conversation {
     }
 
     private sameDraft(next: ReturnType<typeof useSessionUIStore.getState>['newSessionDraft']) {
-        return next.open && this.draft?.draftId === next.draftId && this.draft.target === next.target
+        return next.open && this.chatVisit?.() !== false && this.draft?.draftId === next.draftId && this.draft.target === next.target
             && this.draft.directoryOverride === next.directoryOverride && this.draft.selectedProjectId === next.selectedProjectId;
     }
 

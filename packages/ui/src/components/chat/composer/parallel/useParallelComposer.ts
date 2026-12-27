@@ -1,13 +1,15 @@
 import React from 'react';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useInputStore } from '@/sync/input-store';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { saveAttachmentsHeldForSend } from '../input/saveAttachmentsHeldForSend';
-import { directAttachmentInputs } from '@/sync/model-attachment-paths';
+import { attachmentFilePart, directAttachmentInputs } from '@/sync/model-attachment-paths';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
-import { attachmentWireName, attachmentsCitedIn } from '@/lib/attachmentIdentity';
+import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useMultiRunStore } from '@/stores/useMultiRunStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
@@ -72,6 +74,7 @@ export function useParallelComposer(input: {
   const { enabled, draftOpen, draftProjectId, text: composerText, setMessage } = input;
   const [state, setState] = React.useState<ParallelComposerState | null>(null);
   const [isLaunching, setIsLaunching] = React.useState(false);
+  const liveState = useLatestRef(state);
 
   const enter = React.useCallback((text = '', isolate = false, plan: ParallelRunPlan | null = null) => {
     const config = useConfigStore.getState();
@@ -90,13 +93,6 @@ export function useParallelComposer(input: {
   React.useEffect(() => {
     if (!enabled || !draftOpen) setState(null);
   }, [draftOpen, enabled]);
-
-  const request = useUIStore((store) => store.parallelComposerRequest);
-  React.useEffect(() => {
-    if (!request || !enabled || !draftOpen) return;
-    useUIStore.getState().consumeParallelComposerRequest(request.id);
-    enter(request.prompt, request.isolate, request.plan);
-  }, [draftOpen, enabled, enter, request]);
 
   const update = React.useCallback((recipe: (current: ParallelComposerState) => ParallelComposerState) => {
     setState((current) => (current ? recipe(current) : current));
@@ -173,7 +169,7 @@ export function useParallelComposer(input: {
   const setSetupCommands = React.useCallback((setupCommands: string[]) => update((current) => ({ ...current, setupCommands })), [update]);
   const setFuse = React.useCallback((fuse: ParallelFuseJudge | null) => update((current) => ({ ...current, fuse })), [update]);
 
-  const launch = React.useCallback(async () => {
+  const launch = React.useCallback(async (inputMode: 'normal' | 'shell', modeSignal: AbortSignal, draft = useSessionUIStore.getState().newSessionDraft) => {
     const current = state;
     if (!current || isLaunching) return;
     const variants = current.variants.map((variant, index) => (index === current.active ? { ...variant, text: composerText.get() } : variant));
@@ -208,7 +204,7 @@ export function useParallelComposer(input: {
 
     const title = runTitleFrom(variants[0].text) || t('chat.parallel.defaultTitle');
     const prompts = variants.map((variant) => variant.text).join('\n');
-    const cited = attachmentsCitedIn(prompts, useInputStore.getState().attachedFiles);
+    const citedFiles = () => inputMode === 'shell' ? [] : attachmentsCitedIn(prompts, useInputStore.getState().attachedFiles);
     const projectPath = spaceDirectory ?? useProjectsStore.getState().projects.find((project) => project.id === projectId)?.path;
     setIsLaunching(true);
     const draftKey = useInputStore.getState().attachmentDraftKey;
@@ -216,12 +212,23 @@ export function useParallelComposer(input: {
     const { getModelMetadata } = useConfigStore.getState();
     const inputs = variants.flatMap(({ models }) => models.flatMap(({ providerID, modelID }) =>
       directAttachmentInputs(getModelMetadata(providerID, modelID))));
-    const held = await saveAttachmentsHeldForSend(null, projectPath, cited, t, inputs);
-    if (held === 'stopped' || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
+    const parallelCurrent = () => {
+      const live = activeSpaceTarget();
+      const now = useSessionUIStore.getState().newSessionDraft;
+      const projects = useProjectsStore.getState();
+      return isLaunchRuntime() && !modeSignal.aborted && useInputStore.getState().attachmentDraftKey === draftKey
+        && now.open === draft.open && now.draftId === draft.draftId && now.target === draft.target
+        && now.workDraftId === draft.workDraftId && now.selectedProjectId === draft.selectedProjectId
+        && (!now.open || (now.target === 'project' && (now.selectedProjectId ?? projectId) === projectId))
+        && live.directory === target.directory && live.requestId === target.requestId && projects.activeProjectId === projectId
+        && projects.projects.some(project => project.id === projectId && (spaceDirectory ?? project.path) === projectPath);
+    };
+    const held = await saveAttachmentsHeldForSend(null, projectPath, citedFiles(), t, inputs, inputMode, composerText, { modeSignal, parallelCurrent, draft });
+    if (held === 'stopped' || !parallelCurrent()) {
       setIsLaunching(false);
       return;
     }
-    const attachments = attachmentsCitedIn(prompts, useInputStore.getState().attachedFiles);
+    const attachments = citedFiles();
     const config = useConfigStore.getState();
     const ui = useUIStore.getState();
     const params: CreateMultiRunParams = {
@@ -241,7 +248,7 @@ export function useParallelComposer(input: {
       isolateRuns: current.isolate && !spaceDirectory,
       worktreeBaseBranch: current.isolate && !spaceDirectory ? current.baseBranch || undefined : undefined,
       files: attachments.length > 0
-        ? attachments.map((file) => ({ mime: file.mimeType, filename: attachmentWireName(file), url: file.dataUrl, size: file.size }))
+        ? attachments.map(attachmentFilePart)
         : undefined,
       setupCommands: current.isolate && !spaceDirectory ? current.setupCommands?.filter((command) => command.trim()) : undefined,
       autoFusion: current.fuse
@@ -254,24 +261,28 @@ export function useParallelComposer(input: {
 
     try {
       const result = await useMultiRunStore.getState().createMultiRun(params);
+      if (!isLaunchRuntime()) return;
       if (!result) {
         toast.error(useMultiRunStore.getState().error ?? t('chat.parallel.toast.failed'));
         return;
       }
       if (result.failedCount > 0) toast.error(t('multirun.launcher.toast.partialFailure', { failed: result.failedCount }));
       if (current.plan && result.firstSessionId) void useProjectContextStore.getState().linkPlanSession(current.plan.projectRef, current.plan.planId, result.firstSessionId);
+      useInputStore.getState().removeSubmittedFiles(draftKey, attachments);
+      if (modeSignal.aborted || useInputStore.getState().attachmentDraftKey !== draftKey || liveState.current !== current) return;
+      if (composerText.get() !== variants[current.active].text) return;
       setMessage('');
-      useInputStore.getState().clearAttachedFiles();
       setState(null);
       if (params.goal) useSessionGoalArmStore.getState().setArmed(false);
       useUIStore.getState().setRunOverviewKey(result.groupKey);
     } finally {
       setIsLaunching(false);
     }
-  }, [composerText, draftProjectId, isLaunching, setMessage, state, t]);
+  }, [composerText, draftProjectId, isLaunching, liveState, setMessage, state, t]);
 
   return {
     state,
+    canEnter: enabled && draftOpen,
     isActive: state !== null,
     isLaunching,
     runCount: state ? countParallelRuns(state) : 0,

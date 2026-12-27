@@ -14,11 +14,6 @@ import { failedSkillLoad } from '@/lib/opencode/skill-load-error';
 import { isLocationNotFoundError } from '@/lib/opencode/location-errors';
 import { isAmbiguousTransportFailure, isUndeliveredTransportFailure } from '@/lib/relay/transport-error';
 
-const isLostPromptTransport = (error: unknown): boolean => {
-    const cause = error instanceof Error ? error.cause : undefined;
-    return [error, cause].some((candidate) => isAmbiguousTransportFailure(candidate) || isUndeliveredTransportFailure(candidate));
-};
-
 type SendFailureContext = Pick<ReturnType<typeof useComposerDraftText>, 'currentChatDraftIdentityRef' | 'composerText'>
     & Pick<ReturnType<typeof useI18n>, 't'>
     & Pick<ReturnType<typeof useComposerDraftHistory>, 'handoffDraft' | 'restoreDraft'>
@@ -28,11 +23,12 @@ type SendFailureContext = Pick<ReturnType<typeof useComposerDraftText>, 'current
     submitRuntimeKey: string;
     restoreConsumedContext: (owner: ChatDraftIdentity | null) => void;
     restoreComposerText: (target?: ChatDraftIdentity | null) => void;
+    recoverInput: (target: ChatDraftIdentity | null, restore: () => void) => void;
 };
 
 export function handleComposerSendFailure(error: unknown, {
     currentChatDraftIdentityRef, handoffDraft, chatDraftIdentity, composerText, restoreDraft, t,
-    sessionFolder, isBtwActive, allAttachments, submitRuntimeKey, restoreConsumedContext, restoreComposerText,
+    sessionFolder, isBtwActive, allAttachments, submitRuntimeKey, restoreConsumedContext, restoreComposerText, recoverInput,
 }: SendFailureContext) {
         const rawMessage =
             error instanceof Error
@@ -53,7 +49,7 @@ export function handleComposerSendFailure(error: unknown, {
                 handoffDraft(chatDraftIdentity, composerText.get());
             } else {
                 const typedMeanwhile = readChatDraft(failedSessionIdentity).text;
-                if (typedMeanwhile) restoreDraft(chatDraftIdentity, typedMeanwhile, new Set());
+                if (typedMeanwhile) recoverInput(chatDraftIdentity, () => restoreDraft(chatDraftIdentity, typedMeanwhile, new Set()));
             }
             clearChatDraft(failedSessionIdentity);
         }
@@ -63,6 +59,9 @@ export function handleComposerSendFailure(error: unknown, {
         }
         restoreConsumedContext(restoreTarget);
         restoreComposerText(restoreTarget);
+        if (allAttachments.length > 0) {
+            recoverInput(restoreTarget, () => useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget));
+        }
 
         const isSoftNetworkError =
             normalized.includes('timeout') ||
@@ -77,38 +76,19 @@ export function handleComposerSendFailure(error: unknown, {
 
         if (normalized.includes('payload too large') || normalized.includes('413') || normalized.includes('entity too large')) {
             toast.error(t('chat.chatInput.toast.attachmentsTooLarge'));
-            if (allAttachments.length > 0) {
-                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
-            }
             return;
         }
 
         if (isSoftNetworkError) {
-            if (allAttachments.length > 0) {
-                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
-                toast.error(t('chat.chatInput.toast.sendAttachmentsFailed'));
-            }
+            if (allAttachments.length > 0) toast.error(t('chat.chatInput.toast.sendAttachmentsFailed'));
             return;
         }
 
-        if (isLostPromptTransport(error)) {
-            if (allAttachments.length > 0) {
-                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
-            }
+        const cause = error instanceof Error ? error.cause : undefined;
+        const lostTransport = [error, cause].some((candidate) => isAmbiguousTransportFailure(candidate) || isUndeliveredTransportFailure(candidate));
+        if (lostTransport || normalized.includes('runtime changed')) {
             toast.error(t('chat.chatInput.toast.messageSendFailed'));
             return;
-        }
-
-        if (normalized.includes('runtime changed')) {
-            if (allAttachments.length > 0) {
-                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
-            }
-            toast.error(t('chat.chatInput.toast.messageSendFailed'));
-            return;
-        }
-
-        if (allAttachments.length > 0) {
-            useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
         }
 
         if (normalized.includes('returned a web page instead of an api response') || normalized.includes('runtime_unavailable')) {

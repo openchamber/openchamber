@@ -15,12 +15,11 @@ import {
   PATH_NOTE_MEDIA_TYPE,
   prepareAttachmentFile,
   prepareAttachmentFiles,
-  SAVED_COPY_DETAIL,
-  savedFileNoteText,
   VIDEO_EXTENSION,
   withRestoredPathNoteMarker,
 } from "./attachment-files"
-import { probeVideoMetadata, type VideoMetadata } from "@/lib/video/metadata"
+import { probeVideoMetadata } from "@/lib/video/metadata"
+import { heldFileReference, prepareFileReference, prepareSavedCopyNote, readFileAsDataUrl } from "./attachment-notes"
 import { getChatDraftIdentityKey, subscribeChatDraftDeletion, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
 import { isElectronShell, pathForDroppedFile } from "@/lib/desktop"
 import { discardWindowAttachmentDraft, readWindowAttachmentDraft, saveWindowAttachmentDrafts, type WindowAttachmentEdit } from "./windowAttachmentDrafts"
@@ -39,21 +38,26 @@ const INTAKE_REDACTED_FILENAME = /\.(har|ipynb)$/i
 const pendingVSCodeSelectionKeys = new Set<string>()
 let attachmentReadGeneration = 0
 const heldSavesInFlight = new Map<string | null, Promise<string[]>>()
+const NO_ATTACHMENTS: AttachedFile[] = []
 
-const attachedFilesFor = (state: InputState, target?: ChatDraftIdentity | null): AttachedFile[] => {
-  if (!target) return state.attachedFiles
-  const key = getChatDraftIdentityKey(target)
-  return key === state.attachmentDraftKey ? state.attachedFiles : state.attachmentDrafts.get(key) ?? []
+const filesAtKey = (state: InputState, key: string | null): AttachedFile[] =>
+  key === state.attachmentDraftKey ? state.attachedFiles : (key && state.attachmentDrafts.get(key)) || NO_ATTACHMENTS
+
+const withDraftFiles = (state: InputState, key: string | null, attachedFiles: AttachedFile[]): Partial<InputState> => {
+  if (key === state.attachmentDraftKey) return { attachedFiles }
+  if (!key) return state
+  const attachmentDrafts = new Map(state.attachmentDrafts)
+  if (attachedFiles.length) attachmentDrafts.set(key, attachedFiles)
+  else attachmentDrafts.delete(key)
+  return { attachmentDrafts }
 }
 
-const appendAttachedFiles = (state: InputState, files: AttachedFile[], target?: ChatDraftIdentity | null): Partial<InputState> => {
-  const appended = [...attachedFilesFor(state, target), ...files]
-  if (!target) return { attachedFiles: appended }
-  const key = getChatDraftIdentityKey(target)
-  if (key === state.attachmentDraftKey) return { attachedFiles: appended }
-  const drafts = new Map(state.attachmentDrafts)
-  drafts.set(key, appended)
-  return { attachmentDrafts: drafts }
+const attachedFilesFor = (state: InputState, target?: ChatDraftIdentity | null) =>
+  target ? filesAtKey(state, getChatDraftIdentityKey(target)) : state.attachedFiles
+
+const appendAttachedFiles = (state: InputState, files: AttachedFile[], target?: ChatDraftIdentity | null) => {
+  const key = target ? getChatDraftIdentityKey(target) : state.attachmentDraftKey
+  return withDraftFiles(state, key, [...filesAtKey(state, key), ...files])
 }
 
 const encodeFilePath = (filepath: string): string => {
@@ -104,18 +108,6 @@ const hasGeneratedFilenameCollision = (filenames: string[], attachedFiles: Attac
   return filenames.some((filename) => attachedFilenames.has(filename.toLowerCase()))
 }
 
-const readFileAsDataUrl = (file: File, mime: string): Promise<string> => new Promise((resolve, reject) => {
-  const reader = new FileReader()
-  reader.onload = () => {
-    const value = typeof reader.result === "string" ? reader.result : ""
-    const commaIndex = value.indexOf(",")
-    resolve(commaIndex === -1 ? value : `data:${mime};base64,${value.slice(commaIndex + 1)}`)
-  }
-  reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"))
-  reader.onabort = () => reject(new Error("File read aborted"))
-  reader.readAsDataURL(file)
-})
-
 export const prepareLocalAttachments = async (
   file: File,
   reservedFilenames: Iterable<string> = [],
@@ -165,42 +157,11 @@ const prepareBinaryAttachment = async (file: File, inline = true): Promise<Attac
   }
 }
 
-const prepareFileReference = async (file: File, path: string, video?: VideoMetadata): Promise<AttachedFile> => {
-  const note = new File([fileReferenceNoteText(path, formatFileSize(file.size), video)], file.name, { type: "text/plain" })
-  return {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    file: note,
-    dataUrl: await readFileAsDataUrl(note, PATH_NOTE_MEDIA_TYPE),
-    mimeType: "text/plain",
-    filename: file.name,
-    size: file.size,
-    source: "local",
-    agentPath: path,
-    serverPath: path,
-  }
-}
-
-const prepareSavedCopyNote = async (attached: AttachedFile, path: string, video?: VideoMetadata): Promise<AttachedFile> => {
-  const note = new File(
-    [savedFileNoteText(attached.filename, path, SAVED_COPY_DETAIL, video)],
-    attached.filename,
-    { type: "text/plain" },
-  )
-  return {
-    id: `${attached.id}-saved-copy`,
-    file: note,
-    dataUrl: await readFileAsDataUrl(note, PATH_NOTE_MEDIA_TYPE),
-    mimeType: "text/plain",
-    filename: attached.filename,
-    size: video?.sizeBytes ?? note.size,
-    source: "local",
-    agentPath: path,
-    serverPath: path,
-  }
-}
-
 type HeldSaveOptions = {
+  prepared?: (files: AttachedFile[]) => void
   signal?: AbortSignal
+  isSendCurrent?: () => boolean
+  modeSignal?: AbortSignal
   onProgress?: (file: AttachedFile, loaded: number) => void
   mediaInputs?: readonly string[]
 }
@@ -210,15 +171,18 @@ const saveHeldFiles = async (
   target: ChatDraftIdentity | null,
   directory: string | undefined,
   sentIds: ReadonlySet<string>,
-  { signal, onProgress, mediaInputs }: HeldSaveOptions = {},
+  { signal, onProgress, mediaInputs, isSendCurrent, modeSignal, prepared }: HeldSaveOptions = {},
 ): Promise<string[]> => {
   const isCurrentRuntime = captureRuntimeInstance()
   const held = attachedFilesFor(get(), target).filter((file) => sentIds.has(file.id) && (file.saveOnSend || file.saveCopyOnSend))
   const failed: string[] = []
-  const replacements = new Map<string, AttachedFile[]>()
+  const replacements = new Map<AttachedFile, AttachedFile[]>()
   for (const file of held) {
     signal?.throwIfAborted()
+    if (isSendCurrent && !isSendCurrent()) return failed
+    if (modeSignal?.aborted) break
     onProgress?.(file, 0)
+    if (isSendCurrent && !isSendCurrent()) return failed
     try {
       const modality = getAttachmentInputModality(file.mimeType)
       const metadata = modality === "video" ? probeVideoMetadata(file.file) : undefined
@@ -234,14 +198,10 @@ const saveHeldFiles = async (
       if (file.saveCopyOnSend || sendMedia) {
         const { saveOnSend: _reference, saveCopyOnSend: _copy, ...sent } = file
         if (!sent.dataUrl) sent.dataUrl = await readFileAsDataUrl(file.file, file.mimeType)
-        replacements.set(file.id, [sent, await prepareSavedCopyNote(file, path, video)])
+        replacements.set(file, [sent, await prepareSavedCopyNote(file, path, video)])
       } else {
-        replacements.set(file.id, [{
-          ...await prepareFileReference(file.file, path, video),
-          id: file.id,
-          filename: file.filename,
-          ...(file.dataUrl && { original: { mimeType: file.mimeType, dataUrl: file.dataUrl, saveOnSend: true } }),
-        }])
+        const reference = await prepareFileReference(file.file, path, video)
+        replacements.set(file, [heldFileReference(file, reference)])
       }
     } catch (error) {
       signal?.throwIfAborted()
@@ -250,10 +210,14 @@ const saveHeldFiles = async (
     }
   }
   signal?.throwIfAborted()
-  const files = attachedFilesFor(get(), target)
-  if (!failed.length && isCurrentRuntime() && files.some((file) => replacements.has(file.id))) {
-    get().setAttachedFiles(files.flatMap((file) => replacements.get(file.id) ?? [file]), target ?? undefined)
-  }
+  if (isSendCurrent && !isSendCurrent()) return failed
+  const current = attachedFilesFor(get(), target)
+  const files = prepared ? current.filter(file => sentIds.has(file.id)) : current
+  if (!failed.length && isCurrentRuntime() && replacements.size) {
+    const saved = files.flatMap(file => replacements.get(file) ?? [file])
+    if (prepared) prepared(saved)
+    else get().setAttachedFiles(saved, target ?? undefined)
+  } else if (!failed.length && isCurrentRuntime()) prepared?.(files)
   return failed
 }
 
@@ -358,6 +322,7 @@ export type InputState = {
   ) => Promise<boolean>
   saveAttachmentsHeldForSend: (target: ChatDraftIdentity | null, directory: string | undefined, sentIds: ReadonlySet<string>, options?: HeldSaveOptions) => Promise<string[]>
   removeAttachedFile: (id: string) => void
+  removeSubmittedFiles: (draftKey: string | null, submitted: readonly AttachedFile[]) => void
   getAttachedFiles: (target?: ChatDraftIdentity | null) => AttachedFile[]
   setAttachedFiles: (files: AttachedFile[], target?: ChatDraftIdentity | null) => void
   clearAttachedFiles: (target?: ChatDraftIdentity | null) => void
@@ -441,8 +406,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
   restoreAttachedFiles: (files, target) => {
     const state = get()
     const key = target ? getChatDraftIdentityKey(target) : null
-    const existing = key === state.attachmentDraftKey ? state.attachedFiles : (key && state.attachmentDrafts.get(key)) || []
-    const present = new Set(existing.map((file) => file.id))
+    const present = new Set(filesAtKey(state, key).map((file) => file.id))
     const missing = files.filter((file) => !present.has(file.id))
     if (!missing.length || (!key && state.attachmentDraftKey)) return
     set((current) => appendAttachedFiles(current, missing, target))
@@ -452,7 +416,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
     const state = get()
     const fromKey = getChatDraftIdentityKey(from)
     if (fromKey === getChatDraftIdentityKey(to)) return
-    const files = fromKey === state.attachmentDraftKey ? state.attachedFiles : state.attachmentDrafts.get(fromKey) ?? []
+    const files = filesAtKey(state, fromKey)
     if (!files.length) return
     state.restoreAttachedFiles(files, to)
     get().clearAttachedFiles(from)
@@ -652,20 +616,20 @@ export const useInputStore = create<InputState>()((set, get) => ({
       return { attachedFiles: s.attachedFiles.filter((f) => f.id !== id) }
     }),
 
+  removeSubmittedFiles: (key, submitted) => {
+    if (!submitted.length) return
+    const state = get()
+    const files = filesAtKey(state, key)
+    if (!files.some(file => submitted.includes(file))) return
+    set(withDraftFiles(state, key, files.filter(file => !submitted.includes(file))))
+  },
+
   getAttachedFiles: (target) => attachedFilesFor(get(), target),
   setAttachedFiles: (files, target) => {
     const state = get()
     const key = target === undefined ? state.attachmentDraftKey : target ? getChatDraftIdentityKey(target) : null
-    if (key !== state.attachmentDraftKey) {
-      if (!key) return
-      const drafts = new Map(state.attachmentDrafts)
-      if (files.length) drafts.set(key, files)
-      else drafts.delete(key)
-      set({ attachmentDrafts: drafts })
-      return
-    }
-    attachmentReadGeneration += 1
-    set({ attachedFiles: files })
+    if (key === state.attachmentDraftKey) attachmentReadGeneration += 1
+    set(withDraftFiles(state, key, files))
   },
 
   clearAttachedFiles: (target) => {
@@ -749,7 +713,6 @@ export function restoredAttachedFile({ url, mimeType, filename, size, draftAttac
   }
 }
 
-const NO_ATTACHMENTS: AttachedFile[] = []
 const restoredWindowDrafts = new Set<string>()
 const pendingWindowAttachmentReads = new Map<string, Promise<void>>()
 const windowAttachmentEdits = new Map<string, WindowAttachmentEdit>()
@@ -787,10 +750,7 @@ if ("window" in globalThis) {
 
 export const useDraftAttachedFiles = (target: ChatDraftIdentity | null | undefined): AttachedFile[] => {
   const key = target === undefined ? undefined : target ? getChatDraftIdentityKey(target) : null
-  return useInputStore((state) => {
-    if (key === undefined || key === state.attachmentDraftKey) return state.attachedFiles
-    return key ? state.attachmentDrafts.get(key) ?? NO_ATTACHMENTS : NO_ATTACHMENTS
-  })
+  return useInputStore((state) => key === undefined ? state.attachedFiles : filesAtKey(state, key))
 }
 
 subscribeChatDraftDeletion((identity) => {

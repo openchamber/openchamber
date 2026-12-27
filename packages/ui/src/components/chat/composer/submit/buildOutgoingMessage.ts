@@ -75,6 +75,11 @@ export interface OutgoingMessageDeps {
     collectSkillNames: (text: string) => string[];
 }
 
+export function buildShellCommand(command: string): OutgoingMessage {
+    const primaryText = command.trim() ? withoutShareLinkKeys(command.replace(/^\n+|\n+$/g, '')) : '';
+    return { primaryText, primaryAttachments: [], additionalParts: [], skillNames: [], isEmpty: !primaryText };
+}
+
 export function buildOutgoingMessage(
     input: OutgoingMessageInput,
     deps: OutgoingMessageDeps,
