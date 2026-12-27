@@ -26,7 +26,6 @@ import { toast } from "../../ui/toast";
 import { registerFileMentionZone } from "../../ui/file-mention-drag";
 import { renderComposerForm } from "../../ui/render-composer-form";
 import { publishSessionDrafts } from "./session-draft-publishing";
-import { MobileDraftTargetSheets } from "../../ui/draft-target-selectors";
 import { ComposerEditorNode, trackDraftEditor } from "../draft/draft-exit";
 import { clearSessionGoal, setSessionGoal } from "../goals/goal-actions";
 import { observeGoalObjective } from "../goals/goal-objective";
@@ -42,6 +41,7 @@ import { drafts } from "./composer-host-model";
 import { lacksModel } from "./send-failure";
 import { createComposerDraft } from "./composer-host-draft";
 import { createComposerTargets } from "./composer-host-targets";
+import { DraftTargetDialogs } from "./draft-target-row";
 import { createComposerReferences } from "./composer-references";
 import { createComposerSending } from "./composer-host-sending";
 
@@ -111,8 +111,8 @@ export function ComposerHost(props: ComposerHostProps) {
 
   const targetState = createComposerTargets(draftState, props, { hasContext: () => hasContext() });
   const {
-    openBtw, btwSelection, working, queue, exitBtw, sendRest, sendBtw, followUp, promoteFork, destroyFork, mobileDraftPicker,
-    restWaits, reviewing, pageWaiting, sendQueued, permission, draftTargets, heading,
+    openBtw, btwSelection, working, queue, exitBtw, sendRest, sendBtw, followUp, promoteFork, destroyFork, draftTargetRow,
+    restWaits, reviewing, pageWaiting, sendQueued, permission, heading,
   } = targetState;
 
   const sendingState = createComposerSending(draftState, targetState, props);
@@ -333,7 +333,7 @@ export function ComposerHost(props: ComposerHostProps) {
     dictationHeightLimit: dictation.heightLimit, mobileDictation: IS_MOBILE ? dictation.overlay : undefined, desktopDictation: IS_MOBILE ? undefined : dictation.overlay,
     mobileModelControls: IS_MOBILE ? modelControlsProps : undefined,
     get mobileHolders() {
-      return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: attachSheet?.open() === true, systemPickerOpen: picking(), draftPickerOpen: mobileDraftPicker() !== null, referencePickerOpen: references.pickerOpen() };
+      return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: attachSheet?.open() === true, systemPickerOpen: picking(), draftPickerOpen: draftTargetRow.picker() !== null, referencePickerOpen: references.pickerOpen() };
     },
     onExpandMobile: () => mobileShell?.expand(),
     radius: Number.parseFloat(classes.radius),
@@ -427,7 +427,7 @@ export function ComposerHost(props: ComposerHostProps) {
     get largeTextPasteOffer() { return largePasteOffer() ?? undefined; },
     get composerTopRows() {
       if (btwActive()) return undefined;
-      if (props.draft) return <ComposerDraftRows targetDirectory={targetDirectory()} setupDirectory={draftDirectory()} workDraftId={newDraft().workDraftId} starting={starting() && !exiting()} />;
+      if (props.draft) return <ComposerDraftRows targetDirectory={targetDirectory()} setupDirectory={draftDirectory()} workDraftId={newDraft().workDraftId} starting={starting() && !exiting()} unavailableMachine={draftTargetRow.unavailableMachine()} />;
       return (
         <ComposerSessionRows
           sessionId={props.sessionId} directory={props.directory || undefined} targetDirectory={targetDirectory()}
@@ -483,7 +483,7 @@ export function ComposerHost(props: ComposerHostProps) {
       };
     },
     get draftTargets() {
-      return props.draft ? draftTargets() : undefined;
+      return props.draft ? draftTargetRow.targets() : undefined;
     },
     get draftPresentation() {
       return draftCentered()
@@ -507,7 +507,7 @@ export function ComposerHost(props: ComposerHostProps) {
       {attachSheet?.view()}
       {references.view}
       {sessionCommands.view}
-      {() => IS_MOBILE && props.draft ? <MobileDraftTargetSheets {...draftTargets()} openPicker={mobileDraftPicker()} onOpenPickerChange={mobileDraftPicker.set} /> : null}
+      {() => props.draft ? <DraftTargetDialogs row={draftTargetRow} sheets={IS_MOBILE} /> : null}
     </View>
   );
 }

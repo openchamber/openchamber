@@ -23,7 +23,7 @@ export type ComposerDraftTargetsProps = Omit<DraftTargetProps, "selectedProject"
   testID?: string;
 };
 
-function DraftWorktreeDialog(props: { project: ProjectRef; close: () => void }) {
+export function DraftWorktreeDialog(props: { project: ProjectRef; close: () => void }) {
   const projectId = props.project.id;
   return <WorktreeCreator
     open

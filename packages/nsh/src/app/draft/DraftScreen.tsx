@@ -7,23 +7,19 @@ import { useTabletLayout } from "@/lib/device";
 import { useHardwareKeyboard } from "@/lib/hardwareKeyboard";
 import { getDefaultTheme } from "@/lib/theme/themes";
 import { useInputStore } from "@/sync/input-store";
-import { useSessionUIStore } from "@/sync/session-ui-store";
-import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../../lib/i18n";
 import { phoneComposerInUse } from "../../mobile/composer-shell";
-import { select, snapshot } from "../../state/bind";
+import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { DraftTargetSelectors } from "../../ui/draft-target-selectors";
 import { DraftWelcome } from "../../ui/draft-welcome";
-import { selectShownDraft } from "./draft-exit";
+import { readDraftTarget } from "../composer/draft-target-state";
 import {
-  deriveDraftTarget,
   getProjectDisplayLabel,
   selectDraftDirectory,
   selectDraftProject,
-  type DraftTarget,
 } from "./draft-target";
 
 export type DraftScreenProps = {
@@ -36,10 +32,7 @@ const NO_OPTIONS: readonly never[] = [];
 
 export function DraftScreen(props: DraftScreenProps) {
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-  const projects = select(useProjectsStore, (state) => state.projects);
-  const activeProjectId = select(useProjectsStore, (state) => state.activeProjectId);
-  const draft = selectShownDraft();
-  const worktrees = select(useSessionUIStore, (state) => state.availableWorktreesByProject);
+  const { target, current } = readDraftTarget();
   const isMobile = select(useUIStore, (state) => state.isMobile);
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
   const theme = () => themeSystem()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark");
@@ -48,28 +41,7 @@ export function DraftScreen(props: DraftScreenProps) {
   const hardwareKeyboard = useHook(() => useHardwareKeyboard());
   const roomForStarters = () => tablet().enabled && (windowSize().height >= windowSize().width || hardwareKeyboard());
   const startersHidden = computed(() => isMobile() && phoneComposerInUse() && !roomForStarters());
-
-  const target = computed<DraftTarget>(() => deriveDraftTarget({
-    projects: projects(),
-    activeProjectId: activeProjectId(),
-    draft: draft(),
-    worktreesByProject: worktrees(),
-    chatLabel: t("layout.mainTab.chat"),
-  }));
-
   const heading = useHook(() => useDraftHeading(target().projectLabel));
-
-  const current = (): DraftTarget => {
-    const ui = snapshot(useSessionUIStore);
-    const configured = snapshot(useProjectsStore);
-    return deriveDraftTarget({
-      projects: configured.projects,
-      activeProjectId: configured.activeProjectId,
-      draft: ui.newSessionDraft,
-      worktreesByProject: ui.availableWorktreesByProject,
-      chatLabel: t("layout.mainTab.chat"),
-    });
-  };
 
   const announce = (changed: boolean) => {
     if (changed) props.onDirectoryChange?.(current().selectedDirectory);

@@ -3,6 +3,7 @@ import "../../src/host/install";
 import { host, mount, Text, View } from "nsh";
 
 import { clearWorktreeBootstrapState, setWorktreeBootstrapState } from "@/lib/worktrees/worktreeBootstrap";
+import { parseNodeMarks, useNodesStore } from "@/lib/locations/nodes-store";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -27,6 +28,12 @@ useSessionUIStore.setState((state) => ({
     : { ...state.newSessionDraft, open: true, target: "project", selectedProjectId: "p1", directoryOverride: PROJECT },
 }));
 
+const machine = (reach: "online" | "unreachable") => parseNodeMarks([{
+  id: "abcdef012345", name: "Build server", hubName: "Laptop", state: "complete", reach,
+  projects: [{ directory: "/nodes/abcdef012345/srv/gamma", path: "/srv/gamma", name: "Gamma" }],
+}]) ?? [];
+if (host.params.case === "machines") useNodesStore.getState().applyMarks(machine("online"));
+
 const draft = select(useSessionUIStore, (state) => state.newSessionDraft);
 // As the test build's AppRoot passes it: the shell's own directory, not the draft's.
 const directory = () => PROJECT;
@@ -48,6 +55,7 @@ mount(() => (
     </DraftColumn>
     <Button testID="worktree-starts" label="Worktree starts" onPress={startWorktree} />
     <Button testID="worktree-ready" label="Worktree ready" onPress={() => clearWorktreeBootstrapState(WORKTREE)} />
+    <View testID="machine-away" role="button" onPress={() => useNodesStore.getState().applyMarks(machine("unreachable"))}><Text>away</Text></View>
     <Text testID="probe-draft" accessibilityLabel={probe()}>{probe()}</Text>
   </View>
 ));

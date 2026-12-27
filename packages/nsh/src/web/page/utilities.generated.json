@@ -3917,6 +3917,7 @@
 "@media (pointer:fine) and (hover:hover){.pointer-fine\\:hover\\:bg-interactive-hover:where(:hover:not([data-off])){background-color:var(--p-interactive-hover)}}",
 "@media (pointer:fine) and (hover:hover){.pointer-fine\\:hover\\:text-foreground:where(:hover:not([data-off])){color:var(--p-foreground)}}",
 ".\\!p-1{padding:0.25rem !important}",
+".\\!px-1\\.5{padding-inline:0.375rem !important}",
 ".px-0\\!{padding-inline:0rem !important}",
 ".px-1\\.5\\!{padding-inline:0.375rem !important}",
 ".\\!font-normal{--tw-font-weight:400 !important;font-weight:400 !important}",

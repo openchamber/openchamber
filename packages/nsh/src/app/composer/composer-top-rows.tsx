@@ -18,7 +18,7 @@ import {
 } from "./session-rows";
 import { SessionWaitStrips } from "./session-wait-strips";
 
-export function ComposerDraftRows(props: { targetDirectory: string; setupDirectory: string; workDraftId?: string | null; starting: boolean }) {
+export function ComposerDraftRows(props: { targetDirectory: string; setupDirectory: string; workDraftId?: string | null; starting: boolean; unavailableMachine?: string | null }) {
   const pausedFolder = trustPaused(() => props.targetDirectory || null);
   const setupPending = worktreeSetupPending(() => props.setupDirectory || null);
   const creatingShown = creatingRowShown(() => props.starting && !setupPending());
@@ -28,6 +28,9 @@ export function ComposerDraftRows(props: { targetDirectory: string; setupDirecto
       {setupPending() ? <WorktreeSetupRow /> : null}
       {creatingShown() ? <ComposerStatusStrip testID="composer-creating-session" icon="loader-4" spin text={t("chat.draft.creatingSession")} /> : null}
       <DraftNotesRow draftId={props.workDraftId ?? null} />
+      {props.unavailableMachine != null ? (
+        <ComposerStatusStrip testID="composer-machine-unavailable" icon="alert" text={t("chat.chatInput.machines.unavailable", { machine: props.unavailableMachine })} />
+      ) : null}
     </KeepFieldFocus>
   );
 }

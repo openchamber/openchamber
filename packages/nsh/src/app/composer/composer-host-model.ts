@@ -36,10 +36,7 @@ export const sessionKey = (id: string, runtimeKey = getRuntimeKey()) => JSON.str
 export const folderDraftKey = (directory: string, workId?: string | null) => JSON.stringify([getRuntimeKey(), "draft", directory, workId ?? null]);
 export const draftSendKey = (draftId: number) => JSON.stringify([getRuntimeKey(), draftId]);
 
-export const NO_OPTIONS: readonly never[] = [];
 /** React's getSubmitErrorMessage for a /btw question that could not start its fork. */
 export const btwFailure = (error: unknown): string => createComposerSubmitErrorMessage(translateUi)(error, t("chat.btw.toast.createFailed"));
 
-export type RootBranch = { path: string; branch: string } | null;
-export type DraftPicker = "machine" | "project" | "branch";
 export const hasMessage = (message: ComposerMessage) => Boolean(message.text.trim()) || message.attachments.length > 0;

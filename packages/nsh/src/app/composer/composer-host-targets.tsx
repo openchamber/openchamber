@@ -1,8 +1,6 @@
 import { effect, signal, untracked } from "nsh";
 
-import { normalizePath } from "@/components/chat/composer/attachments/filePaths";
 import { useDraftHeading } from "@/components/chat/useDraftHeading";
-import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useHeldQueuedSendRestore } from "@/hooks/useHeldQueuedSendRestore";
 import { BTW_BOUNDARY_INSTRUCTION } from "@/lib/btw";
 import { getChatDraftIdentityKey } from "@/lib/chatDraftPersistence";
@@ -16,7 +14,6 @@ import { useIsPageWaiting } from "@/sync/global-blocking-requests";
 import { useInputStore } from "@/sync/input-store";
 import { useSelectionStore } from "@/sync/selection-store";
 
-import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
 import { sessions as listed } from "../../sources/desktop-data";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -26,14 +23,13 @@ import { toast } from "../../ui/toast";
 import { btwActions } from "../btw/btw-actions";
 import { btwPendingComposerKey, forgetStartedFork, noteStartedFork } from "../btw/btw-state";
 import { chatActionUnavailable } from "../connection/action-availability";
-import { getProjectDisplayLabel, selectDraftDirectory, selectDraftProject } from "../draft/draft-target";
-import { createDraftQuickWorktree } from "../draft/quick-worktree";
 import { picksOfBtw } from "./btw-selection";
 import { storePicks } from "./composer-choices";
 import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
 import type { ComposerHostDraft } from "./composer-host-draft";
-import { btwFailure, drafts, hasMessage, NO_OPTIONS, sessionKey, type DraftPicker, type RootBranch } from "./composer-host-model";
+import { btwFailure, drafts, hasMessage, sessionKey } from "./composer-host-model";
 import type { ComposerHostProps } from "./ComposerHost";
+import { createDraftTargetRow } from "./draft-target-row";
 import { createFollowUpSend } from "./follow-up-send";
 import { createMessageQueue } from "./message-queue";
 import { createPermissionControl } from "./permission-control";
@@ -45,7 +41,7 @@ import { reviewLoopRunning } from "./session-wait-strips";
 export function createComposerTargets(draftState: ComposerHostDraft, props: ComposerHostProps, { hasContext }: { hasContext: () => boolean }) {
   const {
     draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
-    blocked, checks, btwSelection, btwPanel, show, btwDirectory, current, target, targetDirectory, theme, refreshDraftTarget, exiting,
+    blocked, checks, btwSelection, btwPanel, show, btwDirectory, draftTargetState, target, targetDirectory, theme, exiting,
     prepareTypedChat, api, btwOn,
   } = draftState;
 
@@ -240,45 +236,6 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
     return btwActions.promote(ref);
   };
 
-  const announce = (changed: boolean) => {
-    if (changed) props.onDirectoryChange?.(current().selectedDirectory);
-  };
-
-  const rootBranch = signal<RootBranch>(null);
-  const dirtyDirectory = signal<string | null>(null);
-  effect(() => {
-    const path = props.draft ? target().selectedProjectPath : null;
-    const git = getRegisteredRuntimeAPIs()?.git;
-    rootBranch.set(null);
-    if (!path || !git) return;
-    let live = true;
-    void git.getGitStatus(path)
-      .then((status) => {
-        const branch = status.current?.trim() ?? "";
-        if (live && branch) rootBranch.set({ path, branch });
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  });
-  effect(() => {
-    const directory = props.draft ? target().selectedDirectory : null;
-    const git = getRegisteredRuntimeAPIs()?.git;
-    dirtyDirectory.set(null);
-    if (!directory || !git) return;
-    let live = true;
-    void git.getGitStatus(directory)
-      .then((status) => {
-        if (live && (status.files?.length ?? 0) > 0) dirtyDirectory.set(directory);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  });
-
-  const orderedProjects = useHook(() => useProjectsInSidebarOrder(target().projects, props.draft));
   const shortcutOverrides = select(useUIStore, (state) => state.shortcutOverrides);
   const shortcut = (action: string) => formatShortcutForDisplay(getEffectiveShortcutCombo(action, shortcutOverrides()), "");
   const permission = createPermissionControl({
@@ -289,47 +246,15 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
     btw: () => (btwActive() && props.sessionId ? { parentId: props.sessionId, forkId: btwPanel().btwSessionId } : null),
   });
 
-  const mobileDraftPicker = signal<DraftPicker | null>(null);
-  const draftTargets = () => {
-    const shown = target();
-    const root = rootBranch();
-    const rootValue = root && root.path === shown.selectedProjectPath ? normalizePath(root.path) : null;
-    const rootOption = root && rootValue ? { value: rootValue, label: root.branch } : null;
-    const branchItems = rootOption ? [rootOption, ...shown.branchItems.filter((item) => item.value !== rootOption.value)] : shown.branchItems;
-    const selected = shown.selectedDirectory ?? branchItems[0]?.value ?? null;
-    const selectedItem = selected ? branchItems.find((item) => item.value === selected) : undefined;
-    return {
-      projects: orderedProjects(),
-      selectedProject: shown.selectedProject,
-      selectedDirectory: shown.selectedDirectory,
-      selectedBranchLabel: selectedItem?.label ?? shown.selectedBranchLabel,
-      selectedBranchIsKnown: !shown.selectedDirectory || Boolean(selectedItem),
-      hasUncommittedChanges: dirtyDirectory() !== null && dirtyDirectory() === shown.selectedDirectory,
-      projectRootBranchOption: rootOption,
-      worktreeBranchOptions: shown.worktreeBranchOptions,
-      spaceBranchOptions: NO_OPTIONS,
-      machineBranchOptions: NO_OPTIONS,
-      branchItems,
-      showBranchSelector: Boolean(rootOption) || shown.worktreeBranchOptions.length > 0,
-      onProjectChange: (projectId: string) => announce(selectDraftProject(current(), projectId)),
-      onDirectoryChange: (directory: string) => announce(selectDraftDirectory(current(), directory)),
-      theme: theme(),
-      projectDisplayLabel: getProjectDisplayLabel,
-      onRefreshTarget: refreshDraftTarget,
-      onCreateQuickWorktree: () => void createDraftQuickWorktree(),
-      shortcuts: {
-        projectPicker: shortcut("open_draft_project_picker"),
-        worktreePicker: shortcut("open_draft_worktree_picker"),
-        addProject: shortcut("add_project"),
-        newLead: shortcut("new_lead"),
-      },
-      showSelectors: !exiting(),
-      exiting: exiting(),
-      presentationClassName: `transition-opacity duration-[120ms] ease-out motion-reduce:transition-none ${exiting() ? "pointer-events-none opacity-0" : ""}`,
-      onOpenPicker: (picker: DraftPicker) => mobileDraftPicker.set(picker),
-      getComposerInput: () => draftState.composer,
-    };
-  };
+  const draftTargetRow = createDraftTargetRow({
+    draft: () => props.draft,
+    exiting,
+    theme,
+    shortcut,
+    onDirectoryChange: (directory) => props.onDirectoryChange?.(directory),
+    getComposerInput: () => draftState.composer,
+    state: draftTargetState,
+  });
 
   const heading = useHook(() => useDraftHeading(target().projectLabel));
 
@@ -367,7 +292,7 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
 
   return {
     openBtw, btwSelection, setEditorText, working, queue, shortcut, exitBtw, sendRest, sendBtw, followUp, promoteFork, destroyFork,
-    mobileDraftPicker, restWaits, reviewing, pageWaiting, sendQueued, permission, draftTargets, heading,
+    draftTargetRow, restWaits, reviewing, pageWaiting, sendQueued, permission, heading,
   };
 }
 

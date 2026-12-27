@@ -86,7 +86,8 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   const composerMode = signal<"normal" | "shell">("normal");
 
   // The draft's targets (draft-target-state.ts); the project root's branch and the target's changes come from git.
-  const { newDraft, target, current, refresh: refreshDraftTarget } = createDraftTargetState();
+  const draftTargetState = createDraftTargetState(() => props.draft);
+  const { newDraft, target } = draftTargetState;
   const submitted = select(useSessionUIStore, submittedSession);
   const exiting = () => props.draft && submitted() !== null;
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
@@ -409,7 +410,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
 
   return {
     draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
-    blocked, checks, btwSelection, btwComposerId, btwPanel, show, btwDirectory, current, target, targetDirectory, theme, refreshDraftTarget, exiting,
+    blocked, checks, btwSelection, btwComposerId, btwPanel, show, btwDirectory, draftTargetState, target, targetDirectory, theme, exiting,
     prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, composerSession, draftDirectory, focusEditor, draftDefaultsPending, btwBusy,
     row, agentPick, agentSaved, agentPromptName, agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog,
     agentRoutedByAuto, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,

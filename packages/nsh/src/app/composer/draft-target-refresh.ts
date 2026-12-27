@@ -13,7 +13,7 @@ const draftTakesWorktrees = () => {
   return !pendingWorktreeRequestId && !bootstrapPendingDirectory;
 };
 
-export function draftTargetRefresh(target: Accessor<DraftTarget>, draftOpen: Accessor<boolean>): () => void {
+export function draftTargetRefresh(target: Accessor<DraftTarget>, draftOpen: Accessor<boolean>, onRefresh: () => void): () => void {
   let refreshed = { path: "", at: 0 };
   const refresh = () => {
     const { selectedProject: project, selectedProjectPath: path } = untracked(target);
@@ -23,6 +23,7 @@ export function draftTargetRefresh(target: Accessor<DraftTarget>, draftOpen: Acc
     const now = Date.now();
     if (refreshed.path === path && now - refreshed.at < THROTTLE_MS) return;
     refreshed = { path, at: now };
+    onRefresh();
     void refreshWorktreeTopology({ id: project.id, path: project.path }, draftTakesWorktrees).catch(() => undefined);
   };
   effect(() => {

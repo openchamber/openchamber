@@ -6,6 +6,9 @@ import { t } from "../../src/lib/i18n";
 const PERMISSION = "id:composer-form-footer-permission";
 const PROJECT = "id:composer-form-targets-selectors-project";
 
+const MACHINE = "id:composer-form-targets-selectors-machine";
+const GAMMA = "/nodes/abcdef012345/srv/gamma";
+
 const probe = (app: App) => app.accessibility("id:probe-draft")?.name;
 
 const openDraft = (params: Record<string, string> = {}) =>
@@ -75,5 +78,60 @@ describe("the desktop draft composer", () => {
     expect(app.texts()).toContain(t("chat.worktreeSetup.running"));
     await app.press("id:worktree-ready");
     await app.waitUntil(() => !app.shows("id:composer-worktree-setup"));
+  });
+
+  test("its machine button starts the chat on another computer and back, as React's", async () => {
+    const app = await openDraft({ case: "machines" });
+    const here = t("chat.chatInput.machines.thisComputer");
+    await app.waitFor(MACHINE);
+    expect(app.accessibility(MACHINE)?.name).toBe(here);
+    await app.press(MACHINE);
+    await app.waitFor(`${MACHINE}-item-abcdef012345`);
+    await app.press(`${MACHINE}-item-abcdef012345`);
+    await app.waitUntil(() => probe(app) === `project:${GAMMA}:-`);
+    await app.waitUntil(() => app.accessibility(MACHINE)?.name === "Build server");
+    expect(app.accessibility(PROJECT)?.name).toBe("Gamma");
+
+    await app.press(PROJECT);
+    await app.waitFor(`${PROJECT}-popup`);
+    expect(app.count(`${PROJECT}-command-p1`)).toBe(0);
+    await app.press(PROJECT);
+    await app.waitUntil(() => app.count(`${PROJECT}-popup`) === 0);
+
+    await app.press(MACHINE);
+    await app.waitFor(`${MACHINE}-item-local`);
+    await app.press(`${MACHINE}-item-local`);
+    await app.waitUntil(() => probe(app) === "project:/work/app:-");
+  });
+
+  test("a computer that went away is named above the message field", async () => {
+    const app = await openDraft({ case: "machines" });
+    await app.waitFor(MACHINE);
+    await app.press(MACHINE);
+    await app.waitFor(`${MACHINE}-item-abcdef012345`);
+    await app.press(`${MACHINE}-item-abcdef012345`);
+    await app.waitUntil(() => probe(app) === `project:${GAMMA}:-`);
+    expect(app.count("id:composer-machine-unavailable")).toBe(0);
+    await app.press("id:machine-away");
+    await app.waitFor("id:composer-machine-unavailable");
+    expect(app.accessibility("id:composer-machine-unavailable")?.name).toBe(t("chat.chatInput.machines.unavailable", { machine: "Build server" }));
+  });
+
+  test("without another computer it has no machine button", async () => {
+    const app = await openDraft();
+    await app.waitFor(PROJECT);
+    expect(app.count(MACHINE)).toBe(0);
+  });
+
+  test("a phone draft picks the computer in a sheet", async () => {
+    const app = await open("./composer-draft-app.tsx", { platform: "ios", width: 430, height: 844, host: { params: { case: "machines" } } });
+    const here = t("chat.chatInput.machines.thisComputer");
+    await app.waitFor("id:composer-form-targets-mobile-machine");
+    expect(app.accessibility("id:composer-form-targets-mobile-machine")?.name).toBe(here);
+    await app.press("id:composer-form-targets-mobile-machine");
+    await app.waitFor("text:Build server");
+    await app.press("text:Build server");
+    await app.waitUntil(() => probe(app) === `project:${GAMMA}:-`);
+    await app.waitUntil(() => app.accessibility("id:composer-form-targets-mobile-machine")?.name === "Build server");
   });
 });

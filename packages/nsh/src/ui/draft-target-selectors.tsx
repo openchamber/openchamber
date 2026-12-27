@@ -242,7 +242,7 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
         variant="ghost"
         size="sm"
         accessibilityLabel={props.selectedProject.kind === "chat" ? t("chat.chatInput.chooseProject") : displayLabel(props.selectedProject)}
-        class="h-7 w-fit shrink-0 justify-start gap-1 overflow-hidden px-1.5 hover:bg-transparent"
+        class="h-7 w-fit shrink-0 justify-start gap-1 overflow-hidden !px-1.5 hover:bg-transparent"
         onPress={() => {
           projectQuery.set("");
           openPicker.set(openPicker() === "project" ? null : "project");
@@ -560,6 +560,7 @@ export function MobileDraftTargetSheets(props: MobileDraftTargetSheetsProps) {
     <>
       {props.onMachineChange ? (
         <MobileDraftMachineSheet
+          testID={part("machine-sheet")}
           open={props.openPicker === "machine"}
           onClose={close}
           options={props.machineOptions ?? []}
