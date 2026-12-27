@@ -697,7 +697,12 @@ test('a Send click before the editor read the last committed character sends it 
   }
 });
 
-const withPhoneComposer = async (run: (composer: Composer) => Promise<void>) => {
+const expandPhoneComposer = async (container: HTMLElement) => {
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-composer-morph-prompt]')!.click());
+  await settle();
+};
+
+const withPhoneComposer = async (run: (composer: Composer) => Promise<void>, { expanded = true } = {}) => {
   // SAFETY: the shell reads window.Capacitor to tell the native app from a browser page, as the iOS shell provides it.
   const host = window as typeof window & { Capacitor?: unknown };
   const isMobile = useUIStore.getState().isMobile;
@@ -711,8 +716,7 @@ const withPhoneComposer = async (run: (composer: Composer) => Promise<void>) => 
       observeNativeKeyboardHeight(336);
       document.documentElement.classList.add('oc-keyboard-open');
       await settle();
-      await act(async () => container.querySelector<HTMLButtonElement>('[data-composer-morph-prompt]')!.click());
-      await settle();
+      if (expanded) await expandPhoneComposer(container);
       await run(composer);
     });
   } finally {
@@ -792,6 +796,94 @@ test('on a phone, a Send tap that queues a follow-up while an input method commi
     add.mockRestore();
   }
 });
+
+const finishTurnWithCommandRunning = async (sessionId: string) => {
+  const { applyBackgroundShellEvents } = await import('@/sync/background-shells');
+  const finished = session(sessionId, 'Finished chat');
+  await act(async () => {
+    getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({
+      session: [{ ...finished, time: { ...finished.time, idle: 2 } }], session_status: { [sessionId]: { type: 'idle' } },
+    });
+    applyBackgroundShellEvents(DIRECTORY, [
+      { type: 'shell.started', properties: { shell: { id: `sh_${sessionId}`, sessionID: sessionId, command: 'bun run dev', file: '/tmp/x', startedAt: 1 } } },
+      { type: 'message.tool.transition', properties: {
+        sessionID: sessionId, messageID: 'msg_1', partID: 'call_1',
+        transition: { kind: 'success', output: '', metadata: { status: 'running', shellID: `sh_${sessionId}` }, executed: true, end: 1 },
+      } },
+    ]);
+  });
+  await settle();
+};
+
+const phoneRows = (container: HTMLElement) => {
+  const box = container.querySelector('[data-composer-box]');
+  return {
+    workButtons: box?.querySelectorAll('[data-background-work]').length,
+    commandRow: box?.textContent?.includes('bun run dev'),
+    modelLine: Boolean(box?.querySelector('[title="Model"]')),
+  };
+};
+
+test('on a phone, a finished chat folds its command and its model line, and an open composer or a waiting draft shows the line', async () => {
+  const { resetBackgroundShells } = await import('@/sync/background-shells');
+  try {
+    await withPhoneComposer(async ({ container, sessionId }) => {
+      expect(phoneRows(container)).toEqual({ workButtons: 0, commandRow: false, modelLine: true });
+      await finishTurnWithCommandRunning(sessionId);
+      expect(phoneRows(container)).toEqual({ workButtons: 1, commandRow: false, modelLine: false });
+
+      await expandPhoneComposer(container);
+      expect(phoneRows(container)).toEqual({ workButtons: 1, commandRow: false, modelLine: true });
+      const content = container.querySelector<HTMLElement>('.cm-content')!;
+      await act(async () => EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: 'hello' }, userEvent: 'input.type' }));
+      await act(async () => {
+        content.blur();
+        hideNativeKeyboard();
+      });
+      await settle();
+      expectComposerCollapsedToPill(container);
+      expect(phoneRows(container)).toEqual({ workButtons: 1, commandRow: false, modelLine: true });
+    }, { expanded: false });
+  } finally {
+    resetBackgroundShells();
+  }
+});
+
+test('on a phone, the background work button of an open composer puts the keyboard away and opens the sheet', async () => {
+  const { resetBackgroundShells } = await import('@/sync/background-shells');
+  try {
+    await withPhoneComposer(async ({ container, sessionId }) => {
+      await finishTurnWithCommandRunning(sessionId);
+      const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-content')!)!;
+      expect(view.hasFocus).toBe(true);
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-background-work]')!.click());
+      expect(view.hasFocus).toBe(false);
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('bun run dev');
+    });
+  } finally {
+    resetBackgroundShells();
+  }
+});
+
+for (const { device, closed, attach } of [
+  { device: 'the closed composer of a tablet', closed: true, attach: () => browser.happyDOM.setViewport({ width: 1024, height: 1366 }) },
+  { device: 'a phone with a hardware keyboard', closed: false, attach: () => observeNativeKeyboardHeight(50) },
+]) {
+  test(`${device} keeps the command row and the model line of a finished chat`, async () => {
+    const { resetBackgroundShells } = await import('@/sync/background-shells');
+    try {
+      await withPhoneComposer(async ({ container, sessionId }) => {
+        await act(async () => attach());
+        await finishTurnWithCommandRunning(sessionId);
+        expect(container.querySelector('[data-mobile-composer-pill]') !== null).toBe(closed);
+        expect(phoneRows(container)).toEqual({ workButtons: 0, commandRow: true, modelLine: true });
+      }, { expanded: false });
+    } finally {
+      await act(async () => observeNativeKeyboardHeight(0));
+      resetBackgroundShells();
+    }
+  });
+}
 
 test('voice stays with the original session and waits for actual microphone input', async () => {
   const { rememberConversation, prefersConversation, useConversationOwner } = await import('@/lib/voice/conversation');

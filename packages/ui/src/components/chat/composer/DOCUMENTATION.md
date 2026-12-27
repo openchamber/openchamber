@@ -595,6 +595,34 @@ and hides when there are none. A count that includes an image reads "In the
 background", and expanding a command in a mixed list leaves the image rows in
 place.
 
+On a phone the extension waits and the background jobs take no rows above the
+input. `MobileBackgroundWork` shows them as one button beside the mic, in the
+collapsed pill and in the footer: a timer with the number of waits, and a job
+icon with the number of commands and media jobs. It opens a sheet with the same
+rows and every Stop. The sheet closes when its last item ends, and work that
+starts later does not open it again. When the footer runs out of room the button
+loses its numbers first and then goes away until the keyboard closes. In the pill
+a draft beside both counts leaves the icons alone, so the text keeps its room, and
+an outage that blocks Send or Stop shows its note in place of the button. A phone
+with a hardware keyboard never collapses the composer, so it keeps the rows, as
+tablets and the read-only banner do.
+
+The collapsed pill hides the model line when the next send holds no surprise
+(`state/useModelLineRests.ts`), and the open composer always shows it. The line
+stays in the pill for a waiting draft, for a new chat until its first turn ends
+or a second prompt goes out, for a model, effort or agent that was picked and not
+sent yet, and for one that is unavailable. It also stays when the model recorded
+on the session is gone from the catalog, because a send then switches to the model
+shown (`shownModelFallback` in `sync/DOCUMENTATION.md`). A ready reply sends from
+the pill with one tap, so a pick that nobody used yet has to be in view there.
+
+### Why the pill hides the model line and not only the rows
+
+At rest the line costs 36px of the transcript and repeats what the reply footers
+above it already name. The name matters when a message is about to go out, and
+that starts with the tap that opens the composer. A line that always stays would
+show the model at a glance, at the price of that height in every chat.
+
 ### Why a command row takes the shell call description and opens output in place
 
 The shell service exposes only the command and the call id, and OpenCode sets
@@ -2736,7 +2764,9 @@ verification on real hardware.
 in the native iOS shell only. The swap commits synchronously (`flushSync`); the box
 (`data-composer-box`) is then frozen at its old height and animated to the
 new one (WAAPI) with its rows anchored to the bottom edge, so the footer and
-model/agent rows stay where the pill's rows were; the prompt
+model/agent rows stay where the pill's rows were. When only one of the two
+shows the model line, the rows start that much lower or higher and glide to
+their place, so the icons never jump; the prompt
 (`data-composer-morph-prompt`: the pill's text line or the editor block)
 travels from its old position to its new one, gained editor lines unfurl
 beneath it, and footer controls that exist only expanded fade in over the

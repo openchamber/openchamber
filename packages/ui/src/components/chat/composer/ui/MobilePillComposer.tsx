@@ -16,11 +16,13 @@ import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
 import { ComposerAttachmentControls, type ComposerTrackerPicker } from './ComposerAttachmentControls';
+import { useModelLineRests } from '../state/useModelLineRests';
 
 export interface MobilePillComposerProps {
     message: string;
     messageContent?: React.ReactNode;
     sessionId: string | null;
+    directory?: string;
     newSessionDraftOpen: boolean;
     hasContent: boolean;
     isVSCode: boolean;
@@ -32,7 +34,9 @@ export interface MobilePillComposerProps {
     stopIconSizeClass: string;
     topRow?: React.ReactNode;
     attachments?: React.ReactNode;
-    bottomRow?: React.ReactNode;
+    modelLine?: React.ReactNode;
+    modelLineMayRest?: boolean;
+    backgroundWork?: React.ReactNode;
     onExpand: () => void;
     onPrimaryAction: () => void;
     onPickLocalFiles: () => void;
@@ -51,6 +55,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         message,
         messageContent,
         sessionId: currentSessionId,
+        directory,
         newSessionDraftOpen,
         hasContent,
         isVSCode,
@@ -62,7 +67,9 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         stopIconSizeClass,
         topRow,
         attachments,
-        bottomRow,
+        modelLine,
+        modelLineMayRest = false,
+        backgroundWork,
         onExpand,
         onPrimaryAction,
         onPickLocalFiles,
@@ -79,16 +86,16 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
     const queuesFollowUp = useMessageQueueStore((state) => state.followUpBehavior) === 'queue';
     const sendLabel = t(offline ? 'connection.unavailable.reconnectToSend' : canAbort && queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria');
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
+    const modelLineRests = useModelLineRests(modelLineMayRest ? currentSessionId : null, directory);
+    const shownModelLine = modelLineRests ? null : modelLine;
+    const radius = shownModelLine ? 'rounded-[calc(1.25rem*var(--oc-corners,1))]' : 'rounded-[calc(1.5rem*var(--oc-corners,1))]';
     const [dictationSupported] = useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
     const showDictation = dictationEnabled && dictationSupported;
 
     return (
         <div className="flex flex-col">
             <div
-                className={cn(
-                    'flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[calc(1.25rem*var(--oc-corners,1))]' : 'rounded-full',
-                )}
+                className={cn('flex min-w-0 flex-col', radius)}
             >
             <div
                 data-mobile-composer-pill="true"
@@ -96,12 +103,12 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                 data-theme-part="composer"
                 className={cn(
                     'oc-surface-floating oc-composer-surface oc-glass-floating oc-composer-sheen flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[calc(1.25rem*var(--oc-corners,1))]' : 'rounded-full',
+                    radius,
                 )}
             >
             {topRow}
             {attachments}
-            <div className="flex h-12 min-w-0 items-center gap-x-0.5 ps-2.5 pe-3.5">
+            <div className={cn('flex h-12 min-w-0 items-center gap-x-0.5 ps-2.5 pe-3.5', backgroundWork && '@container/composer-row')}>
                 <div className="composer-mobile-actions flex flex-shrink-0 items-center">
                     <ComposerAttachmentControls
                         isVSCode={isVSCode}
@@ -134,7 +141,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     </span>
                 </button>
                 <div className="flex flex-shrink-0 items-center gap-x-1">
-                {offline && (canPrimaryAction || canAbort) ? <span className="max-w-24 typography-micro text-muted-foreground">{canPrimaryAction ? sendLabel : t('connection.unavailable.reconnectToStop')}</span> : null}
+                {offline && (canPrimaryAction || canAbort) ? <span className="max-w-24 typography-micro text-muted-foreground">{canPrimaryAction ? sendLabel : t('connection.unavailable.reconnectToStop')}</span> : backgroundWork}
                 {showDictation ? (
                     <Tooltip>
                     <TooltipTrigger asChild>
@@ -193,7 +200,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                 ) : null}
                 </div>
             </div>
-            {bottomRow}
+            {shownModelLine}
             </div>
             </div>
         </div>

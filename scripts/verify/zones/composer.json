@@ -1032,6 +1032,35 @@
           ]
         }
       ]
+    },
+    {
+      "id": "phone-rest",
+      "name": "The phone's prompt box at rest",
+      "sources": ["packages/ui/src/components/chat/MobileBackgroundWork.tsx", "packages/ui/src/components/chat/useBackgroundJobs.ts", "packages/ui/src/components/chat/useSessionWaits.ts", "packages/ui/src/components/chat/composer/input/useComposerRows.tsx", "packages/ui/src/components/chat/composer/state/useModelLineRests.ts", "packages/ui/src/components/chat/composer/ui/MobilePillComposer.tsx"],
+      "what": "On a phone the closed prompt box is one line. Background work is a count beside the mic, and the model line shows when the box opens.",
+      "reach": "Open a chat with a command in the background on a phone, then tap the prompt or the count.",
+      "proof": "The closed box shows the count and no agent, the open box shows the agent, and Stop in the list ends the command and takes the count away.",
+      "scenarios": [
+        {
+          "id": "background-work",
+          "kind": "path",
+          "title": "The closed box counts a background command and hides the model line; its list stops the command",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Phone background work"},
+            {"do": "session.send", "session": "s", "prompt": "Run the verify watcher in the background."},
+            {"do": "open", "session": "s", "phone": true},
+            {"do": "see", "on": "phone.backgroundWork", "text": "1"},
+            {"do": "gone", "on": "phone.composerBox", "text": "Build"},
+            {"do": "click", "on": "phone.expandComposer"},
+            {"do": "see", "on": "phone.composerBox", "text": "Build"},
+            {"do": "click", "on": "phone.backgroundWork"},
+            {"do": "see", "on": "phone.backgroundWorkSheet", "text": "Background commands"},
+            {"do": "click", "on": "phone.backgroundWorkStop"},
+            {"do": "gone", "on": "phone.backgroundWorkSheet"},
+            {"do": "gone", "on": "phone.backgroundWork"}
+          ]
+        }
+      ]
     }
   ]
 }

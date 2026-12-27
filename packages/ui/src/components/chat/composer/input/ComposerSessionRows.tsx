@@ -15,6 +15,7 @@ import { BackgroundShellsStrip } from '../../BackgroundShellsStrip';
 import { ChatColumnSessionContext } from '../../chatColumnSession';
 import { ComposerStatusStrip } from '../../ComposerStatusStrip';
 import { ExtensionWaitStrip } from '../../ExtensionWaitStrip';
+import { BackgroundWorkCounts, BackgroundWorkSheet } from '../../MobileBackgroundWork';
 import { PullRequestWatchStrip } from '../../PullRequestWatchStrip';
 import { QueuedMessagesStrip } from '../../QueuedMessagesStrip';
 import { RevertedMessagesStrip } from '../../RevertedMessagesStrip';
@@ -39,7 +40,21 @@ const useRowsSession = ({ sessionId, directory, draftOpen }: ComposerSession) =>
     return { sessionId: shownId, directory: shownDirectory, early, btwOpen: isBtwOpen(btw), draftOpen: !early && draftOpen };
 };
 
-export function ComposerSessionRows({ folderMissing, busy, agentStatus, agentSettled, composerRows, composerAgentName, onEditQueued, onSendQueued, ...composer }: ComposerSession & {
+export function ComposerBackgroundWork({ onOpen, besideDraft, ...composer }: ComposerSession & {
+    onOpen: () => void;
+    besideDraft: boolean;
+}) {
+    const { sessionId, btwOpen, draftOpen } = useRowsSession(composer);
+    return btwOpen || draftOpen ? null : <BackgroundWorkCounts sessionId={sessionId} onOpen={onOpen} besideDraft={besideDraft} />;
+}
+
+export function ComposerBackgroundWorkSheet({ openings, ...composer }: ComposerSession & { openings: number }) {
+    const { sessionId, directory, btwOpen, draftOpen } = useRowsSession(composer);
+    return btwOpen || draftOpen || !sessionId ? null : <BackgroundWorkSheet key={sessionId} sessionId={sessionId} directory={directory} openings={openings} />;
+}
+
+export function ComposerSessionRows({ foldBackgroundWork, folderMissing, busy, agentStatus, agentSettled, composerRows, composerAgentName, onEditQueued, onSendQueued, ...composer }: ComposerSession & {
+    foldBackgroundWork: boolean;
     folderMissing: boolean;
     busy: boolean;
     agentStatus: string | undefined;
@@ -71,8 +86,12 @@ export function ComposerSessionRows({ folderMissing, busy, agentStatus, agentSet
                 <>
                     <ChatColumnSessionContext.Provider value={sessionContext}><AutoReviewStrip /></ChatColumnSessionContext.Provider>
                     <PullRequestWatchStrip key={`pr-watch:${sessionId ?? ''}`} sessionId={sessionId} />
-                    <ExtensionWaitStrip sessionId={sessionId} />
-                    <BackgroundShellsStrip key={sessionId ?? ''} sessionId={sessionId} directory={directory} />
+                    {foldBackgroundWork ? null : (
+                        <>
+                            <ExtensionWaitStrip sessionId={sessionId} />
+                            <BackgroundShellsStrip key={sessionId ?? ''} sessionId={sessionId} directory={directory} />
+                        </>
+                    )}
                     <RevertedMessagesStrip sessionId={sessionId} directory={directory} />
                     <div inert={early}>
                         <QueuedMessagesStrip target={queueTarget} composerAgentName={composerAgentName} onEditMessage={onEditQueued} onSendMessage={onSendQueued} />

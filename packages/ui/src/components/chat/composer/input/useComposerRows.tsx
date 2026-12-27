@@ -21,7 +21,7 @@ import { useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { ModelControls } from '../../ModelControls';
 import { ComposerContextRows } from '../../composer/ui/ComposerContextRows';
 import { DraftAttachmentNotes } from '../../composer/ui/DraftAttachmentNotes';
-import { ComposerSessionContext, ComposerSessionHints, ComposerSessionRows } from './ComposerSessionRows';
+import { ComposerBackgroundWork, ComposerBackgroundWorkSheet, ComposerSessionContext, ComposerSessionHints, ComposerSessionRows } from './ComposerSessionRows';
 import { ComposerStatusStrip } from '@/components/chat/ComposerStatusStrip';
 import { agentLabel } from '@/lib/agentLabel';
 import { useWorktreeBootstrapPending } from '@/hooks/useWorktreeBootstrapPending';
@@ -36,7 +36,7 @@ type Dependencies = {
     isLocalPrompt: boolean;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
-    preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'chatInputRadius'>;
+    preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'isTabletLayout' | 'hasHardwareKeyboard' | 'chatInputRadius'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'hasDrafts' | 'inlineDraftTarget'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openAttachmentByName'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'isPageWaiting'>;
@@ -57,7 +57,7 @@ export function useComposerRows({
 }: Dependencies) {
     const { composerRef } = editorState;
     const { t } = i18n;
-    const { isMobile } = preferences;
+    const { isMobile, isTabletLayout, hasHardwareKeyboard } = preferences;
     const { hasDrafts, inlineDraftTarget } = inlineContext;
     const { openAttachmentByName } = referenceActions;
     const { hasContent, pendingFirstSend, isPageWaiting } = sendAvailability;
@@ -124,11 +124,25 @@ export function useComposerRows({
     }
     const composerSession = { sessionId: currentSessionId, directory: currentSessionDirectoryForSync ?? currentDirectory, draftOpen: newSessionDraftOpen };
 
+    const { directory: rowsDirectory } = composerSession;
+    const foldBackgroundWork = isMobile && !isTabletLayout && !hasHardwareKeyboard;
+    const draftWaits = hasContent || attachedFiles.length > 0;
+    const [backgroundWorkOpenings, setBackgroundWorkOpenings] = React.useState(0);
+    const openBackgroundWork = React.useCallback(() => {
+        setBackgroundWorkOpenings((openings) => openings + 1);
+        composerRef.current?.blur();
+    }, [composerRef]);
+    const backgroundWork = React.useMemo(() => (foldBackgroundWork && !isBtwActive
+        ? <ComposerBackgroundWork sessionId={currentSessionId} directory={rowsDirectory} draftOpen={newSessionDraftOpen} onOpen={openBackgroundWork} besideDraft={draftWaits} />
+        : null), [currentSessionId, draftWaits, foldBackgroundWork, isBtwActive, newSessionDraftOpen, openBackgroundWork, rowsDirectory]);
+    const backgroundWorkSheet = foldBackgroundWork ? <ComposerBackgroundWorkSheet {...composerSession} openings={backgroundWorkOpenings} /> : null;
+
     const videoOffer = useComposerVideoOffer(composerRef, videoDraftKey(sessionScope.chatDraftIdentity, newSessionDraftOpen ? sessionScope.newSessionDraft.draftId : null));
     const composerTopRows = (
         <>
             <ComposerSessionRows
                 {...composerSession}
+                foldBackgroundWork={foldBackgroundWork}
                 folderMissing={sessionFolder.missing && Boolean(currentSessionDirectoryForSync)}
                 busy={sessionPhase !== 'idle'}
                 agentStatus={agentStatusText}
@@ -177,5 +191,7 @@ export function useComposerRows({
 
     return {
         composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, videoPending: videoOffer !== undefined,
+        modelLineMayRest: foldBackgroundWork && !newSessionDraftOpen && !draftWaits,
+        backgroundWork, backgroundWorkSheet,
     };
 }

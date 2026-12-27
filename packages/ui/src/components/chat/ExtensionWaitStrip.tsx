@@ -1,12 +1,11 @@
 import React, { memo } from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
-import { useExtensionWaitsStore, type ExtensionWait } from '@/sync/extension-waits';
-import { stopExtensionWaits } from '@/sync/extension-waits-sync';
+import type { ExtensionWait } from '@/sync/extension-waits';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
+import { useSessionWaits, useStopWaits } from './useSessionWaits';
 import { timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
 
 const NO_WAITS: readonly ExtensionWait[] = [];
@@ -32,7 +31,8 @@ const WaitText = ({ wait, now, more = 0 }: { wait: ExtensionWait; now: number; m
 
 export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | null }) => {
   const { t } = useI18n();
-  const waits = useExtensionWaitsStore(React.useCallback((state) => (sessionId ? state.bySession.get(sessionId) ?? NO_WAITS : NO_WAITS), [sessionId]));
+  const waits = useSessionWaits(sessionId);
+  const stop = useStopWaits(sessionId);
   const [openFor, setOpenFor] = React.useState<string | null>(null);
   const [heldList, setHeldList] = React.useState<readonly ExtensionWait[] | null>(null);
   const listId = React.useId();
@@ -47,13 +47,6 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
   const now = useMinuteTickerNow(isRunningTimer(shown) || (expanded && waits.some(isRunningTimer)));
 
   if (!shown) return null;
-
-  const stop = (waitId?: string) => {
-    void stopExtensionWaits(shown.sessionID, waitId).catch((error) => {
-      console.warn('[extension-waits] failed to stop waiting', error);
-      toast.error(t('chat.extensionWait.toast.stopFailed'));
-    });
-  };
 
   return (
     <div role="status" className="border-b border-edge">
