@@ -96,7 +96,11 @@ describe("useReferenceImagePreview", () => {
           expect(app.shows(fixtureID("frame"))).toBe(false);
           break;
         case referencePreviewImageId("next"):
+          expect(app.shows("text:After")).toBe(true);
+          await app.keyboard.press("left");
           await app.waitFor("text:Before");
+          await app.keyboard.press("right");
+          await app.waitFor("text:After");
           expect(probeCount(app, "open:after")).toBe(1);
           break;
         case referencePreviewImageId("next-rtl"):

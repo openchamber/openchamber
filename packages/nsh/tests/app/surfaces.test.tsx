@@ -29,13 +29,14 @@ describe("surfaces", () => {
 
   test("a pages tab without a received page shows the received pages list", async () => {
     const app = await openSurface("pages");
-    expect(app.count("id:surface-frame")).toBe(1);
+    expect(app.count("id:surface")).toBe(1);
+    await app.waitFor("text:Couldn't load the shared pages.");
   });
 
   test("a pages tab with a received page shows that page's panel, not the list", async () => {
     const app = await openSurface("page");
     expect(app.count("id:surface")).toBe(1);
-    expect(app.count("id:surface-frame")).toBe(0);
+    expect(app.shows("text:Couldn't load the shared pages.")).toBe(false);
   });
 
   test("a received page loads its document once into the page's web view", async () => {
