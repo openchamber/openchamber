@@ -378,6 +378,37 @@ describe('createWebFilesAPI', () => {
     expect(share).toHaveBeenCalledWith({ fileName: 'hello.txt', mimeType: 'text/plain', data: btoa('hello') });
   });
 
+  it('streams APK downloads chunked into Downloads on Android instead of opening the share sheet', async () => {
+    // The plugin handle is cached module-wide on first use, so reset modules
+    // to hand this test a fresh nativeFileShare with its own cache.
+    vi.resetModules();
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const share = vi.fn().mockResolvedValue(undefined);
+    const beginDownload = vi.fn().mockResolvedValue(undefined);
+    const writeDownloadChunk = vi.fn().mockResolvedValue(undefined);
+    const finishDownload = vi.fn().mockResolvedValue(undefined);
+    const registerPlugin = vi.fn(() => ({ share, beginDownload, writeDownloadChunk, finishDownload }));
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('navigator', {});
+    Object.defineProperty(window, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android', registerPlugin },
+    });
+    runtimeFetchMock.mockResolvedValueOnce(new Response('apk-bytes', { headers: { 'Content-Type': 'application/vnd.android.package-archive' } }));
+
+    await api.downloadFile?.('/workspace/OpenChamber-2.8.0-android.apk');
+
+    // Chunked, never one blob: a whole APK across the bridge OOMs the process.
+    expect(beginDownload).toHaveBeenCalledWith({
+      fileName: 'OpenChamber-2.8.0-android.apk',
+      mimeType: 'application/vnd.android.package-archive',
+    });
+    expect(writeDownloadChunk).toHaveBeenCalledWith({ data: btoa('apk-bytes') });
+    expect(finishDownload).toHaveBeenCalledTimes(1);
+    expect(share).not.toHaveBeenCalled();
+  });
+
   it('streams chunks directly to the desktop file download sink before EOF and reports progress', async () => {
     const { createWebFilesAPI } = await import('./files');
     const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
