@@ -2,6 +2,7 @@ import { Clipboard, computed, Image, platform, signal, Text, untracked, View } f
 import type { JSX } from "nsh";
 
 import type { FileManager } from "@/lib/api/files-api";
+import { machinePathOf } from "@/lib/locations/location";
 import { resolveProjectColor } from "@/lib/projectGlyphs";
 
 import { t, translate } from "../lib/i18n";
@@ -211,7 +212,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
   const handleCopyPath = () => {
     const directory = props.projectDirectory;
     if (!directory) return;
-    void (props.copyText ?? clipboardCopy)(directory)
+    void (props.copyText ?? clipboardCopy)(machinePathOf(directory))
       .then((result) => {
         if (result.ok) {
           toast.success(t("sessions.sidebar.project.copyPath.success"));

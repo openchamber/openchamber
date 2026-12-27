@@ -7,6 +7,7 @@ import { parseNodeMarks, useNodesStore } from "@/lib/locations/nodes-store";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 
+import { MachineWorkHost } from "../../src/app/shell/machine-work-host";
 import { SidebarScreen, type SidebarNative } from "../../src/app/sidebar";
 import type { SidebarSessionRow } from "../../src/app/sidebar/native-source";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
@@ -64,6 +65,8 @@ mount(() => (
     <Button id="split" onPress={() => display().setSplitByComputer(true)} />
     <Button id="hide" onPress={() => display().setShowOtherMachines(false)} />
     <Button id="show" onPress={() => display().setShowOtherMachines(true)} />
+    <Button id="unpair" onPress={() => useNodesStore.getState().applyMarks([])} />
     <SidebarScreen testID="sb" native={native} />
+    <MachineWorkHost testID="work" />
   </View>
 ));

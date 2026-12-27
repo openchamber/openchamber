@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
-const start = async () => {
-  const app = await open("./sidebar-computers-app.tsx");
+const start = async (platform?: "macos") => {
+  const app = await open("./sidebar-computers-app.tsx", platform ? { platform } : {});
   await app.waitFor("text:Alpha");
   await app.waitFor("text:Gamma");
   return app;
@@ -38,4 +38,31 @@ test("hiding other computers takes their projects and sessions out of the list, 
   expect(app.texts()).not.toContain("Gamma task");
   await app.press("id:show");
   await app.waitFor("text:Gamma");
+});
+
+test("a project's menu offers to use it on a paired computer and opens the dialog for that project", async () => {
+  const app = await start("macos");
+  await app.rightClick("text:Alpha");
+  await app.waitFor("text:Use on a machine…");
+  await app.press("text:Use on a machine…");
+  await app.waitFor("text:Use Alpha on a machine");
+  expect(app.count("id:work-use-project")).toBe(1);
+});
+
+test("a project that already lives on another computer is not offered to be sent, and Copy path gives its path there", async () => {
+  const app = await start("macos");
+  await app.rightClick("text:Gamma");
+  await app.waitFor("text:Copy path");
+  expect(app.texts()).not.toContain("Use on a machine…");
+  await app.press("text:Copy path");
+  await app.waitUntil(() => app.clipboard() === "/srv/gamma");
+});
+
+test("without a paired computer the project's menu has no entry for one", async () => {
+  const app = await start("macos");
+  await app.press("id:unpair");
+  await app.waitUntil(() => !app.texts().includes("Gamma"));
+  await app.rightClick("text:Alpha");
+  await app.waitFor("text:Copy path");
+  expect(app.texts()).not.toContain("Use on a machine…");
 });

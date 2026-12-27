@@ -2,6 +2,7 @@ import { cleanup, computed, effect, Overlay, signal, Text, untracked, View } fro
 import type { JSX, ScrollRef, ViewRef } from "nsh";
 import { trace, tracing } from "../testbuild/trace";
 
+import { openMachineWorkDialog } from "@/components/machine-work/machineWorkDialogState";
 import { SECTION_SORT_GROUP, sectionIdOfRow } from "@/components/session/sidebar/projects/sectionDrag";
 import type { SessionProjectListProps as ReactProps } from "@/components/session/sidebar/projects/SessionProjectScroller";
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from "@/components/session/sidebar/sessionSidebarActivityLabels";
@@ -9,6 +10,7 @@ import type { SessionSidebarRow, SessionSidebarRowModel } from "@/components/ses
 import { sectionSpacingAfter } from "@/components/session/sidebar/sessionSidebarVirtualization";
 import { SESSION_TREE_BASE_PADDING_PX } from "@/components/session/sidebar/sessions/sessionTreeGeometry";
 import { FILE_TREE_INDENT_PX } from "@/components/views/files/fileTreeRow";
+import { useNodesStore } from "@/lib/locations/nodes-store";
 import { traitsOf } from "@/lib/locations/traits";
 import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -124,6 +126,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
   const openDraftId = select(useSessionUIStore, (state) => (
     !state.currentSessionId && state.newSessionDraft.open ? state.newSessionDraft.workDraftId ?? null : null
   ));
+  const hasPairedMachines = select(useNodesStore, (state) => state.nodes.size > 0);
   const chatCovered = select(useUIStore, isChatCoveredByPage);
   const folderDelete = signal<DeleteFolder | null>(null);
   const firstVisible = signal(0);
@@ -386,6 +389,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       onOpenFolder={registered() && path() && props.actions.revealProjectFolder ? openFolder : undefined}
       onRenameStart={registered() ? edit : undefined} onArchiveAll={() => void archiveAll(label(), row().section.groups)}
       onClose={registered() ? close : undefined} showCreateButtons
+      hasPairedMachines={hasPairedMachines()} directoryOnOwnServer={traitsOf(path()).ownServer} openMachineWorkDialog={openMachineWorkDialog}
     />;
   };
   const groupHeader = (row: () => Row<"group-header">): JSX.Element => {
