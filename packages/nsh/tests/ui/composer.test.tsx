@@ -61,7 +61,7 @@ describe("Composer", () => {
     expect(box("id:send")).toEqual(reactBox((n) => n.name === "Send message" && n.role === "button"));
     const text = reactBox((n) => n.role === "textbox");
     const input = box(INPUT);
-    expect([input[0], input[1], input[3]]).toEqual([text[0] + 1, text[1], text[3]]);
+    expect([input[0], input[1], input[3]]).toEqual([text[0], text[1], text[3]]);
   });
 
   test("Enter sends the text and empties the composer", async () => {

@@ -18,7 +18,7 @@ const EVENTS = new Set([
   "onChange", "onSubmit", "onSelectionChange", "onPaste", "onCaretMove", "onKeyPress", "onCompositionChange", "onContentSizeChange",
   "onDecorationPress", "onDecorationHover", "onFocus", "onBlur",
 ]);
-const OWN = new Set([...CONFIG, ...EVENTS, "value", "defaultValue", "decorations", "ref", "caret", "autoFocus", "children"]);
+const OWN = new Set([...CONFIG, ...EVENTS, "value", "defaultValue", "decorations", "ref", "caret", "caretScale", "autoFocus", "children"]);
 const APP_NAMES = new Map([["onChangeText", "onChange"], ["onSubmitEditing", "onSubmit"]]);
 const RESIZES = ["value", "class", "style", "onContentSizeChange"];
 

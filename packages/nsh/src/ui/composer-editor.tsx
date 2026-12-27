@@ -7,7 +7,7 @@ import type { ComposerLanguageContext } from "@/components/chat/composer/languag
 
 import { cx } from "./class-names";
 import { decorationsFor } from "./composer/decorations";
-import { EDITOR_COLORS } from "./composer/field-colors";
+import { CARET_SCALE, EDITOR_COLORS } from "./composer/field-colors";
 import { cardTakesKey } from "./permission-keys";
 
 export interface ComposerSelection {
@@ -263,6 +263,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
         }}
         testID={props.testID ? `${props.testID}-input` : undefined}
         multiline
+        caretScale={CARET_SCALE}
         value={props.value}
         decorations={decorations()}
         placeholder={platform.os === "web" ? undefined : props.placeholder}

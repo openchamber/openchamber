@@ -57,6 +57,7 @@ declare module "nsh/base" {
   }
 
   interface InputProps {
+    caretScale?: number;
     decorations?: InputDecoration[];
     onDecorationPress?: (event: DecorationPressEvent) => void;
     onDecorationHover?: (event: DecorationHoverEvent) => void;

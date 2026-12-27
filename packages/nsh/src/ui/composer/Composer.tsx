@@ -20,7 +20,7 @@ import { TINT, FooterButton, SuggestionRow } from "./composer-parts";
 import type { ComposerCompletion } from "./composer-model";
 import { createComposerEditing } from "./composer-editing";
 import { createComposerKeys } from "./composer-keys";
-import { FIELD_COLORS } from "./field-colors";
+import { CARET_SCALE, FIELD_COLORS } from "./field-colors";
 const COMMIT_SETTLE_MS = 50;
 const AUTO_CORRECT = platform.os === "windows" || platform.os === "ios" || platform.os === "android";
 
@@ -340,7 +340,7 @@ export function Composer(props: ComposerProps) {
   const placeholder = () => {
     if (!usesDefaultPlaceholder()) return props.placeholder;
     const measured = placeholderMeasure();
-    return measured?.text === fullPlaceholder() && editorWidth() > 0 && measured.width + 12 > editorWidth()
+    return measured?.text === fullPlaceholder() && editorWidth() > 0 && measured.width + 13 > editorWidth()
       ? t("chat.chatInput.placeholder.chatCompact")
       : fullPlaceholder();
   };
@@ -381,7 +381,7 @@ export function Composer(props: ComposerProps) {
         <View
           testID="chat-input"
           onTouchStart={() => { if (untracked(externalTrigger)) props.autocomplete?.onKey("Escape"); }}
-          class={`relative pt-4 ${props.bare ? `min-h-[52px] ${props.mobile ? "pb-2.5" : expanded() ? "pb-4" : "pb-2"}` : "pb-[15px]"} ps-[13px] ${expanded() ? props.bare ? "flex min-h-0 flex-1 flex-col" : "flex-1" : ""}`}>
+          class={`relative pt-4 ${props.bare ? `min-h-[52px] ${props.mobile ? "pb-2.5" : expanded() ? "pb-4" : "pb-2"}` : "pb-[15px]"} ps-3 ${expanded() ? props.bare ? "flex min-h-0 flex-1 flex-col" : "flex-1" : ""}`}>
           <If when={usesDefaultPlaceholder()}>
             <View accessibilityElementsHidden class="invisible pointer-events-none absolute inset-0 flex-row items-start">
               <Text
@@ -409,6 +409,7 @@ export function Composer(props: ComposerProps) {
             ref={(ref) => (editing.input = ref)}
             testID="composer-input"
             multiline
+            caretScale={CARET_SCALE}
             value={draft()}
             decorations={decorations()}
             placeholder={platform.os === "web" ? undefined : placeholder()}
@@ -515,7 +516,7 @@ export function Composer(props: ComposerProps) {
               else if (suggestionPlacement()) moveHighlight(key === "p" ? -1 : 1);
             }}
             onPaste={files.onPaste}
-            class={`pe-3 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} ${FIELD_COLORS}`}
+            class={`pe-3 ps-px ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} ${FIELD_COLORS}`}
             style={expanded() ? { flexGrow: 1 } : { height: editorHeight() }}
           />
         </View>

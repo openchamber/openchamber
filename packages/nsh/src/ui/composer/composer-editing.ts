@@ -10,6 +10,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { reportFocus } from "../../host/focus";
 import { touchType } from "../../host/touch-type";
+import { direction } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
@@ -138,6 +139,7 @@ export function createComposerEditing(props: ComposerProps) {
     if (caretStale()) return;
     const origin = inputOrigin();
     const key = `${current.kind}:${current.start}`;
+    const textLeft = origin.x + (untracked(direction) === "rtl" ? 0 : 1);
     const left = origin.x + local.origin.x;
     if (triggerStartLeft?.key !== key) {
       const typed = current.end - current.start;
@@ -145,7 +147,7 @@ export function createComposerEditing(props: ComposerProps) {
       const measured = typed > 1 && current.start > 0 ? tokenMeasure() : null;
       if (typed > 1 && current.start > 0 && measured?.text !== token) return;
       const width = measured ? measured.width : SIGIL_WIDTH[current.kind];
-      triggerStartLeft = { key, left: current.start === 0 ? origin.x : Math.max(origin.x, left - width) };
+      triggerStartLeft = { key, left: current.start === 0 ? textLeft : Math.max(textLeft, left - width) };
     }
     const top = origin.y + local.origin.y;
     untracked(() => host.onChange({

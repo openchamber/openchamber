@@ -1,0 +1,358 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 7f82c46..70871a4 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -9080,6 +9080,10 @@ impl<M: TextEngine> Core<M> {
+                         c.caret_hidden = !on;
+                         false
+                     }
++                    Prop::CaretScale(scale) => {
++                        c.caret_scale = scale;
++                        false
++                    }
+                     Prop::InputAccessoryViewId(name) => {
+                         c.accessory_id = name;
+                         false
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 929212c..a48dfb0 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -7085,6 +7085,27 @@ fn an_input_takes_its_caret_and_selection_colors_apart() {
+     );
+ }
+ 
++#[test]
++fn an_input_takes_its_carets_height() {
++    let scale = |set: Option<f32>| {
++        let mut c = input_core();
++        if let Some(scale) = set {
++            c.apply(Op::SetProp {
++                id: 2,
++                prop: Prop::CaretScale(scale),
++            })
++            .unwrap();
++        }
++        let batch = c.commit().unwrap();
++        batch.items.iter().rev().find_map(|i| match i {
++            MountItem::Input { id: 2, config } => Some(config.caret_scale),
++            _ => None,
++        })
++    };
++    assert_eq!(scale(None), Some(1.0));
++    assert_eq!(scale(Some(1.15)), Some(1.15));
++}
++
+ #[test]
+ fn input_measures_its_placeholder_and_reports_its_content_box() {
+     let mut c = input_core();
+diff --git a/crates/nsh-core/src/element/host.rs b/crates/nsh-core/src/element/host.rs
+index 393287f..062769d 100644
+--- a/crates/nsh-core/src/element/host.rs
++++ b/crates/nsh-core/src/element/host.rs
+@@ -893,6 +893,12 @@ impl Input {
+         self.bind_prop(caret, |caret: bool| Prop::Caret(caret))
+     }
+ 
++    /// How tall a multiline input's caret is, as a factor of the platform's
++    /// own (default 1; macOS; TS: `caretScale`).
++    pub fn caret_scale(self, scale: impl IntoReactive<f32>) -> Self {
++        self.bind_prop(scale, |scale: f32| Prop::CaretScale(scale))
++    }
++
+     /// Shows the input accessory with this `nativeID` over the keyboard
+     /// ([`input_accessory_view`]; iOS).
+     pub fn input_accessory(self, native_id: impl IntoReactive<String>) -> Self {
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+index e5a9a83..d68307f 100644
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -793,6 +793,9 @@ pub struct InputConfig {
+     pub locale: Option<crate::platform::Locale>,
+     /// No caret is drawn (`caret={false}`).
+     pub caret_hidden: bool,
++    /// How tall the caret of a multiline input is, as a factor of the
++    /// platform's own (`caretScale`).
++    pub caret_scale: f32,
+     /// `inputAccessoryViewID` as set.
+     pub accessory_id: Option<Box<str>>,
+     /// The input accessory it names, if one is mounted.
+@@ -866,6 +869,7 @@ impl Default for InputConfig {
+             logical_align: Some(TextAlign::Auto),
+             locale: None,
+             caret_hidden: false,
++            caret_scale: 1.0,
+             accessory_id: None,
+             accessory: None,
+             scrollbar_visible: true,
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index 6fdf857..fa102f1 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -4061,6 +4061,10 @@ pub enum Prop {
+     /// `caret`: the caret is drawn (default true; `false` hides it).
+     #[prop(js = "caret", default = true, on = INPUT)]
+     Caret(bool),
++    /// `caretScale`: how tall a multiline input's caret is, as a factor of
++    /// the platform's own, around its middle (default 1; macOS).
++    #[prop(js = "caretScale", default = 1.0, on = INPUT)]
++    CaretScale(f32),
+     /// `inputAccessoryViewID`: the `nativeID` of an `InputAccessoryView`
+     /// (`nsh/ios`) shown over the keyboard while the input has focus.
+     #[prop(ios = "inputAccessoryViewID", on = INPUT)]
+diff --git a/crates/nsh-platform-macos/src/text_decorations.rs b/crates/nsh-platform-macos/src/text_decorations.rs
+index de1be20..20ccc7e 100644
+--- a/crates/nsh-platform-macos/src/text_decorations.rs
++++ b/crates/nsh-platform-macos/src/text_decorations.rs
+@@ -161,10 +161,15 @@ pub(crate) fn composition_ended(view: &NSTextView, decor: &Decor, base: &Base) {
+     }
+ }
+ 
++/// How wide `view`'s text can be, without the room for the caret at its sides.
++fn text_width(view: &NSTextView) -> CGFloat {
++    view.bounds().size.width - 2.0 * view.textContainerInset().width
++}
++
+ /// Fits the chips again when the text got wider or narrower than they were
+ /// fitted to.
+ pub(crate) fn resized(view: &NSTextView, decor: &Decor, base: impl FnOnce() -> Base) {
+-    if (view.bounds().size.width - decor.fitted.get()).abs() > 0.5
++    if (text_width(view) - decor.fitted.get()).abs() > 0.5
+         && decor.list().iter().any(|d| d.label.is_some() && d.max_width > 0.0)
+     {
+         apply(view, decor, &base());
+@@ -369,7 +374,7 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
+         (end > start).then(|| NSRange::new(start, end - start))
+     };
+     let list = decor.list();
+-    decor.fitted.set(view.bounds().size.width);
++    decor.fitted.set(text_width(view));
+     let mut fonts: Vec<(NSRange, Retained<NSFont>)> = Vec::new();
+     let mut kerns: Vec<(NSRange, f64)> = Vec::new();
+     for d in list.iter() {
+@@ -535,7 +540,7 @@ fn pieces<'a>(
+         return out;
+     };
+     let origin = view.textContainerOrigin();
+-    let width = view.bounds().size.width;
++    let width = text_width(view);
+     let font = FontBox {
+         ascent: base.ascender() as f32,
+         descent: -base.descender() as f32,
+@@ -593,7 +598,7 @@ fn pieces<'a>(
+                 rect.size.width = CGFloat::from(chip.fill);
+             }
+             if d.block {
+-                rect.origin.x = 0.0;
++                rect.origin.x = origin.x;
+                 rect.size.width = width;
+             }
+             // A line's frame starts at the top of its font's box, with the
+@@ -802,7 +807,7 @@ fn label_width(label: &str, font: &NSFont) -> f64 {
+ fn chip<'a>(view: &NSTextView, d: &InputDecoration, label: &'a str, base: &NSFont) -> ChipFit<'a> {
+     let font = label_font(base, d);
+     let zero = if d.max_width > 0.0 { label_width("0", base) } else { 0.0 };
+-    let container = view.bounds().size.width;
++    let container = text_width(view);
+     fit_chip(d, label, container as f32, zero as f32, |text| label_width(text, &font) as f32)
+ }
+ 
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 99f4ac7..5328f50 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -411,6 +411,11 @@ pub(crate) struct InputState {
+     selection: Cell<(u32, u32)>,
+     /// The caret as last reported, in the input view.
+     caret: Cell<Bounds<Points>>,
++    /// The frame [`InputState::size_caret`] last gave AppKit's caret, and the
++    /// height AppKit had given it.
++    sized_caret: Cell<Option<(NSRect, CGFloat)>>,
++    /// The caret's frame changes by [`InputState::size_caret`] now.
++    sizing_caret: Cell<bool>,
+     /// A deferred authoritative caret report is already queued.
+     caret_queued: Cell<bool>,
+     /// A selection set while the field was not edited, applied when it is.
+@@ -1837,9 +1842,12 @@ thread_local! {
+     static CARET_TURN: Cell<u64> = const { Cell::new(0) };
+ }
+ 
+-/// `editor`'s caret, a view of AppKit's (`NSTextInsertionIndicator`, macOS 14).
++/// AppKit's caret view, macOS 14.
++const CARET_CLASS: &std::ffi::CStr = c"NSTextInsertionIndicator";
++
++/// `editor`'s caret.
+ fn caret_view(editor: &NSTextView) -> Option<Retained<NSView>> {
+-    let class = AnyClass::get(c"NSTextInsertionIndicator")?;
++    let class = AnyClass::get(CARET_CLASS)?;
+     editor.subviews().iter().find(|view| view.isKindOfClass(class))
+ }
+ 
+@@ -1989,6 +1997,32 @@ define_text_view!(
+             blink_caret(self);
+         }
+ 
++        /// AppKit made its caret: it is sized as AppKit places it.
++        #[unsafe(method(didAddSubview:))]
++        fn did_add_subview(&self, subview: &NSView) {
++            // SAFETY: NSView's own method.
++            let _: () = unsafe { msg_send![super(self), didAddSubview: subview] };
++            if AnyClass::get(CARET_CLASS).is_none_or(|class| !subview.isKindOfClass(class)) {
++                return;
++            }
++            let Some(input) = self.ivars().get().and_then(|cx| cx.input.upgrade()) else {
++                return;
++            };
++            subview.setPostsFrameChangedNotifications(true);
++            // SAFETY: the delegate answers the selector
++            // (`caretFrameChanged:`); a selector-based observer goes away
++            // with it.
++            unsafe {
++                NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
++                    &input.delegate,
++                    sel!(caretFrameChanged:),
++                    Some(objc2_app_kit::NSViewFrameDidChangeNotification),
++                    Some(subview),
++                );
++            }
++            input.size_caret(self);
++        }
++
+         /// The fills of the text's decorations, under its text.
+         #[unsafe(method(drawViewBackgroundInRect:))]
+         fn draw_background(&self, rect: NSRect) {
+@@ -3391,6 +3425,22 @@ define_class!(
+             self.ivars().resized();
+             self.ivars().caret_later();
+         }
++
++        /// AppKit placed the caret of a multiline input
++        /// ([`InputState::size_caret`]).
++        #[unsafe(method(caretFrameChanged:))]
++        fn caret_frame_changed(&self, notification: &NSNotification) {
++            let editor = notification
++                .object()
++                .and_then(|caret| caret.downcast::<NSView>().ok())
++                // SAFETY: a view's superview, read on the main thread.
++                .and_then(|caret| unsafe { caret.superview() })
++                .and_then(|editor| editor.downcast::<NSTextView>().ok())
++                .filter(|editor| editor.delegate().is_some_and(|of| std::ptr::addr_eq(&*of, self)));
++            if let (Some(input), Some(editor)) = (self.ivars().input.upgrade(), editor) {
++                input.size_caret(&editor);
++            }
++        }
+     }
+ 
+     unsafe impl NSTextLayoutManagerDelegate for InputDelegate {
+@@ -3894,6 +3944,40 @@ impl InputState {
+         let _: () = unsafe { msg_send![&clip, scrollToPoint: NSPoint::new(rest, bounds.origin.y)] };
+     }
+ 
++    /// Makes the caret AppKit placed in `editor` as tall as `caretScale`
++    /// says, around its middle. AppKit places it again without a word to the
++    /// text view, so each change of its frame comes here
++    /// (`caretFrameChanged:`).
++    fn size_caret(&self, editor: &NSTextView) {
++        let scale = CGFloat::from(self.config.borrow().caret_scale);
++        let Some(caret) = caret_view(editor) else {
++            return;
++        };
++        let mut frame = caret.frame();
++        let sized = self.sized_caret.get();
++        if scale == 1.0
++            || !scale.is_finite()
++            || self.sizing_caret.get()
++            || sized.is_some_and(|(sized, _)| sized == frame)
++        {
++            return;
++        }
++        // Moved with the height it got here: only its place is AppKit's.
++        let height = sized
++            .filter(|(sized, _)| sized.size.height == frame.size.height)
++            .map_or(frame.size.height, |(_, height)| height);
++        // On whole pixels, as its ends would each blur into one more, and
++        // not above the text view, where it would be cut off.
++        let pixels = editor.window().map_or(1.0, |window| window.backingScaleFactor());
++        let whole = |points: CGFloat| (points * pixels).round() / pixels;
++        frame.origin.y = whole(frame.origin.y - height * (scale - 1.0) / 2.0).max(0.0);
++        frame.size.height = whole(height * scale);
++        self.sizing_caret.set(true);
++        caret.setFrame(frame);
++        self.sizing_caret.set(false);
++        self.sized_caret.set(Some((caret.frame(), height)));
++    }
++
+     /// Caret and selection colors of the view that edits now (the window's
+     /// field editor is shared, so a field sets them when it takes the
+     /// focus).
+@@ -4019,6 +4103,8 @@ pub(crate) fn create(surface: &Rc<Surface>, view: &NshView) {
+             focused: Cell::new(false),
+             selection: Cell::new((0, 0)),
+             caret: Cell::new(Bounds::default()),
++            sized_caret: Cell::new(None),
++            sizing_caret: Cell::new(false),
+             caret_queued: Cell::new(false),
+             pending_selection: Cell::new(None),
+             pressing: Cell::new(false),
+@@ -4209,6 +4295,12 @@ fn new_editor(
+         scroller.setHasVerticalScroller(true);
+         scroller.setHasHorizontalScroller(false);
+         scroller.setAutohidesScrollers(true);
++        scroller.setScrollerInsets(objc2_foundation::NSEdgeInsets {
++            top: 0.0,
++            left: CARET_ROOM.into(),
++            bottom: 0.0,
++            right: CARET_ROOM.into(),
++        });
+         let size = scroller.contentSize();
+         let cell = OnceCell::new();
+         let _ = cell.set(cx.clone());
+@@ -4520,8 +4612,9 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+             apply_kern(text, Some(storage), input_kern(&config.style));
+             let applied = apply_text_locale(text, Some(storage), config.locale);
+             input.pending_locale.set(!applied);
+-            // The space above the first line and below the last.
+-            text.setTextContainerInset(CGSize::new(0.0, line.inset));
++            // The space above the first line and below the last, and the
++            // caret's at the sides.
++            text.setTextContainerInset(CGSize::new(CARET_ROOM.into(), line.inset));
+             let label = &input.placeholder;
+             let placeholder_color = placeholder_color(config);
+             label.setFont(Some(&font));
+@@ -4604,7 +4697,7 @@ fn report_scroll(surface: &Surface, view: &NshView, input: &InputState) {
+     // The clip view is flipped as the text view is: its bounds origin is
+     // the offset from the top.
+     let bounds = clip.bounds();
+-    let width = bounds.size.width as f32;
++    let width = bounds.size.width as f32 - 2.0 * CARET_ROOM;
+     let page = bounds.size.height as f32;
+     let height = (text.frame().size.height as f32).max(page);
+     let id = view.state().id;
+@@ -5348,7 +5441,16 @@ fn place(view: &NshView, input: &InputState) {
+             };
+             host(&input.placeholder, label);
+             let before = scroller.frame().size;
+-            host(scroller, content);
++            // The scroll view cuts off what is past it: it is wider than the
++            // text by half a caret at each side, its bar stays in the box.
++            let room = px(CARET_ROOM);
++            host(
++                scroller,
++                Bounds {
++                    origin: Point::new(content.origin.x - room, content.origin.y),
++                    size: Size::new(content.size.width + room + room, content.size.height),
++                },
++            );
+             if scroller.frame().size != before && editor.focused() {
+                 reveal_caret_later(view);
+             }
+@@ -5795,6 +5897,10 @@ fn place_pad(
+ /// How far a borderless field's cell insets its text horizontally.
+ const FIELD_PADDING: f32 = 2.0;
+ 
++/// Half the width of a multiline input's caret, which is centered on the
++/// edge of the text at a line's start or end.
++const CARET_ROOM: f32 = 1.0;
++
+ /// The text input `view` holds now (`None`: it is no input).
+ #[cfg(feature = "dev")]
+ pub(crate) fn current_text(view: &NshView) -> Option<String> {
