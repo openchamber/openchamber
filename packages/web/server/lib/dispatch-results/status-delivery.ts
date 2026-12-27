@@ -47,6 +47,7 @@ export const statusEntryFields = {
   episode: waitingSchema.extend({ openTurn: time.optional() }).optional(),
   interim: z.literal(true).optional(),
   promptedAt: time.optional(),
+  handedIdle: z.literal(true).optional(),
   asked: askedSchema.optional().catch(undefined),
   quiet: z.array(z.string()).optional(),
   claimed: z.array(z.string()).optional(),

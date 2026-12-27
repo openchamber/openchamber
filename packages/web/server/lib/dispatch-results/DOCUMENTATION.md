@@ -123,9 +123,8 @@ aside as `dispatch-results.json.corrupt-<timestamp>`; a failed read keeps writes
 until a load succeeds; one malformed entry is dropped alone. At most 200
 entries. A registration that finds 200 frees the place of the follower that
 has been idle longest (oldest cursor, `afterIdleId`; message ids rise with
-time) and owes nothing: its answer went out (`awaitingTurn` is set at registration,
-except for a session handed to a lead while idle, and on every new prompt to the
-pair, and cleared when a turn is delivered),
+time) and owes nothing: its answer went out (`awaitingTurn` is set at registration
+and on every new prompt to the pair, and cleared when a turn is delivered),
 nothing of it is held, minted or waiting, a check-in is not out, OpenCode does
 not list it as running, and no timer or tick of this server is on it. With no
 such follower, or when the running sessions cannot be read, the registration
@@ -235,7 +234,7 @@ runs after each tick, after `unregister` and after each result from another
 machine. `readTeam` places every session the lead runs in one of three states:
 
 - `stopped`: a local child whose entry owes nothing and that is not active in
-  OpenCode, also while a background command of it still runs;
+  OpenCode;
 - `waiting`: the same with a `waiting` report standing, or a child whose turn
   is still open and whose newest report, made in that turn and after the
   newest prompt to it (`promptedAt`), is `waiting`;
@@ -354,12 +353,13 @@ registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
 began is the baseline). A registration for a pair that already has a follower
 folds into it, marks it `awaitingTurn` again and takes no new place, so it is
-accepted at 200 too. A session handed over while idle owes no answer, so its
-registration sets no `awaitingTurn` and leaves a follower it folds into as it is.
-Older servers set it there too, and the lead's batch waited its full time for a
-turn nobody had asked for. A tick clears it (`settleIdleHandovers`) once the idle
-session has an idle record and no turn after the baseline, with no prompt noted on
-the entry. An entry stored before
+accepted at 200 too, unless it was handed over while idle. Such a session has
+nothing to answer yet, so its entry is marked `handedIdle` and counts as `stopped`
+until a prompt goes to it; otherwise the lead's batch waited its full time for a
+turn nobody had asked for. `awaitingTurn` still keeps its place at 200 until its
+first answer went out. A tick marks an entry stored without the mark
+(`markIdleHandovers`) when the idle session has an idle record, no turn after the
+baseline and no prompt noted on the entry. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.
