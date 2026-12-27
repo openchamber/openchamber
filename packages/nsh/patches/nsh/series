@@ -243,6 +243,7 @@ web-field-direction.patch
 text-view-formula-sizes.patch
 restart-discard-at-exit.patch
 editor-undo-bursts.patch
+editor-block-height-keeps-content.patch
 text-view-summary-looks.patch
 web-wheel-stays-in-popup-lists.patch
 set-routes-tests-wait-for-pages.patch

@@ -32,7 +32,7 @@ const KIND_ICON = {
 
 const symbolID = ({ from }: DocumentSymbol) => String(from);
 
-async function covers(view: ViewRef | null | undefined, { x, y }: Point): Promise<boolean> {
+export async function covers(view: ViewRef | null | undefined, { x, y }: Point): Promise<boolean> {
   const box = await view?.measure().catch(() => null);
   if (!box) return false;
   const { pagePosition: at, bounds: { size } } = box;

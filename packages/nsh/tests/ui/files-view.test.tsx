@@ -32,6 +32,45 @@ describe("FilesView", () => {
     expect(selected.count(id("source"))).toBe(1);
   });
 
+  test("a press on a line number opens a comment for that line and a second press closes it", async () => {
+    const app = await open("selected");
+    await app.press(`${id("source")} >> text:1`);
+    await app.waitFor("id:files-new-comment-input");
+    expect(app.texts()).toContain("Line 1");
+    await app.press(`${id("source")} >> text:1`);
+    await app.waitUntil(() => app.count("id:files-new-comment-input") === 0);
+  });
+
+  test("a press outside closes an empty line comment and keeps one with text", async () => {
+    const app = await open("selected");
+    await app.press(`${id("source")} >> text:1`);
+    await app.waitFor("id:files-new-comment-input");
+    await app.wait(150);
+    await app.press("text:Second line to edit.");
+    await app.waitUntil(() => app.count("id:files-new-comment-input") === 0);
+    await app.press(`${id("source")} >> text:1`);
+    await app.waitFor("id:files-new-comment-input");
+    await app.type("id:files-new-comment-input-text-field", "why");
+    await app.wait(150);
+    await app.press("text:Second line to edit.");
+    await app.wait(150);
+    expect(app.count("id:files-new-comment-input")).toBe(1);
+  });
+
+  test("a comment keeps every line typed while its block grows", async () => {
+    const app = await open("selected");
+    await app.press(`${id("source")} >> text:1`);
+    await app.waitFor("id:files-new-comment-input");
+    await app.wait(150);
+    const typed = ["one", "two", "three", "four"];
+    for (const [index, line] of typed.entries()) {
+      if (index) await app.keyboard.press("shift+enter");
+      await app.type("id:files-new-comment-input-text-field", line);
+      await app.wait(50);
+    }
+    expect(app.value("id:files-new-comment-input-text-field")).toBe(typed.join("\n"));
+  });
+
   test("a pending or failed read does not leave a stale editor visible", async () => {
     const pending = await open("loading");
     expect(pending.count(id("source"))).toBe(0);

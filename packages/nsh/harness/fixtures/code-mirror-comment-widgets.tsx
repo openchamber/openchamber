@@ -30,7 +30,7 @@ export function CodeMirrorCommentWidgetsFixture() {
           <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
             <View testID={state.id} class="gap-2">
               {widgets.map((widget) => (
-                <View testID={`${state.id}-${widget.id}`} accessibilityLabel={String(widget.afterLine)}>{widget.content(() => undefined)}</View>
+                <View testID={`${state.id}-${widget.id}`} accessibilityLabel={String(widget.afterLine)}>{widget.content(() => undefined, () => widget.lineRange)}</View>
               ))}
             </View>
           </View>

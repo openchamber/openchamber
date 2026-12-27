@@ -1,0 +1,18 @@
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index 1ec2a61..81a08ed 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -1304,10 +1304,12 @@ fn blocks(ed: Ed) -> impl IntoElement {
+             move |b, _| {
+                 let id = b.with_untracked(|b| b.block.id.clone());
+                 // Rendered again only when the app changes the block, not
+-                // as it moves: its line left out (text typed above it).
++                // as it moves or grows: its line (text typed above it) and
++                // its height (a field that grows as one types) left out.
+                 let content = computed(move || {
+                     b.with(|b| EditorBlock {
+                         line: 0,
++                        height: Default::default(),
+                         ..b.block.clone()
+                     })
+                 });

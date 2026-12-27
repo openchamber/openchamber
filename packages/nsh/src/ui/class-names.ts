@@ -34,3 +34,5 @@ export function tokenFillClass(color: string | null | undefined): string | undef
 export function customColor(color: string | null | undefined): string | undefined {
   return color && !tokenName(color) ? color : undefined;
 }
+
+export const INTERFACE_FONT_CLASS = 'font-[family-name:-apple-system,BlinkMacSystemFont,"Segoe_UI",system-ui,sans-serif]';

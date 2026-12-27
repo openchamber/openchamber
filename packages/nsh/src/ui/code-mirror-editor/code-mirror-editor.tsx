@@ -32,10 +32,12 @@ const VIM_BLOCK_CARET = { backgroundColor: "#ff9696" };
 const NO_SCOPES: NonNullable<EditorProps["stickyScopes"]> = [];
 
 type CommentFieldFocus = (field: ViewRef | null) => void;
-export type BlockWidgetDef = { afterLine: number; id: string; height: number; content: (onCommentFocus: CommentFieldFocus) => JSX.Element };
+type BlockLineRange = { start: number; end: number; side?: "additions" | "deletions" };
+export type BlockWidgetDef = { afterLine: number; id: string; height: number; lineRange?: BlockLineRange; content: (onCommentFocus: CommentFieldFocus, lineRange: () => BlockLineRange | undefined) => JSX.Element };
 
 function EditorBlockContent(props: {
   widget: BlockWidgetDef;
+  lineRange: () => BlockLineRange | undefined;
   focusedComment: () => ViewRef | null;
   setFocusedComment: CommentFieldFocus;
 }) {
@@ -48,7 +50,7 @@ function EditorBlockContent(props: {
     if (field) props.setFocusedComment(field);
     else release();
     ownField = field;
-  });
+  }, props.lineRange);
 }
 type Props = {
   value: string;
@@ -76,6 +78,8 @@ type Props = {
   onSelectionChange?: EditorProps["onSelectionChange"];
   onBlur?: () => void;
   onLineNumberPress?: EditorProps["onLineNumberPress"];
+  lineNumberSelection?: EditorProps["lineNumberSelection"];
+  onLineNumberSelectionChange?: EditorProps["onLineNumberSelectionChange"];
   diagnostics?: EditorProps["diagnostics"];
   /** The file editor turns these on (React adds bracket aids and indent guides, and folding off phones); other editors keep them off. */
   folding?: boolean;
@@ -167,10 +171,11 @@ export function CodeMirrorEditor(props: Props) {
     const range = props.highlightLines;
     if (!range) return decorations();
     const start = Math.max(1, range.start) - 1;
-    const end = Math.min(props.value.split("\n").length, Math.max(range.start, range.end, 1)) - 1;
+    const lines = props.value.split("\n");
+    const end = Math.min(lines.length, Math.max(range.start, range.end, 1)) - 1;
     if (end < start) return decorations();
     return [...(decorations() ?? []), {
-      range: { start: { line: start, column: 0 }, end: { line: end, column: Number.MAX_SAFE_INTEGER } },
+      range: { start: { line: start, column: 0 }, end: { line: end, column: lines[end]?.length ?? 0 } },
       lineClass: "bg-interactive-selection",
     }];
   };
@@ -227,6 +232,7 @@ export function CodeMirrorEditor(props: Props) {
         decorations={marks()}
         diagnostics={props.diagnostics} onDefinitionRequest={props.onDefinitionRequest}
         onLineNumberPress={props.onLineNumberPress}
+        lineNumberSelection={props.lineNumberSelection} onLineNumberSelectionChange={props.onLineNumberSelectionChange}
         onFocus={() => editorFocused.set(true)} onBlur={() => { editorFocused.set(false); vim.blurred(); props.onBlur?.(); }}
         captureKeys={vim.captureKeys()} onKeyCapture={vim.onKeyCapture}
         onSelectionChange={(event) => {
@@ -238,8 +244,9 @@ export function CodeMirrorEditor(props: Props) {
         blocks={blocks()}
         renderBlock={(block) => {
           if (block.id === GIT_HUNK_BLOCK) return () => hunkBlock();
-          const widget = props.blockWidgets?.find((item) => item.id === block.id);
-          return widget ? <EditorBlockContent widget={widget} focusedComment={focusedComment} setFocusedComment={focusedComment.set} /> : null;
+          const current = () => props.blockWidgets?.find((item) => item.id === block.id);
+          const widget = untracked(current);
+          return widget ? <EditorBlockContent widget={widget} lineRange={() => (current() ?? widget).lineRange} focusedComment={focusedComment} setFocusedComment={focusedComment.set} /> : null;
         }}
         onChange={e => { vim.changed(e.value); if (e.value !== props.value && !props.readOnly) props.onChange(e.value); }}
       />

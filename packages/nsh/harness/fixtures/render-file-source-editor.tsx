@@ -23,7 +23,7 @@ function Editor(props: { state: RenderFileSourceEditorFixtureState }) {
       setIsSearchOpen: (open) => searchOpen.set(open instanceof Function ? open(searchOpen()) : open),
       setIsSymbolsOpen: (open) => symbolsOpen.set(open instanceof Function ? open(symbolsOpen()) : open),
     },
-    fileComments: { lineNumbersConfig: {}, lineSelection: state.selection ?? null },
+    fileComments: { editingDraftId: null, lineSelection: state.selection ?? null, onLineNumberSelectionChange: () => undefined },
     fileDocument: { filePositionKey: state.id, loadedFilePath: `/repo/${state.id}.ts` },
     fileEditorExtensions: { applyGitBaseline: () => undefined, editorExtensions: {} },
     fileKinds: { canEdit: state.canEdit },

@@ -17,6 +17,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
 import { memo, select } from "../state/bind";
+import { INTERFACE_FONT_CLASS } from "./class-names";
 import { DiffCommentsContext } from "./diff-comments";
 import type { DiffCommentsState } from "./diff-comments";
 import { DiffStickyScrollbar } from "./diff-sticky-scrollbar";
@@ -94,7 +95,6 @@ const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 // Named as a style: the diff view hands its code font (fontFamily) down to everything it draws, classes included.
 const LABEL_CLASS = TOUCH ? "truncate whitespace-nowrap text-[12px] leading-none text-diff-fg-number" : "truncate whitespace-nowrap text-[12px] leading-[17px] text-diff-fg-number";
 const LABEL_STYLE = { fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif' };
-const INTERFACE_FONT_CLASS = 'font-[family-name:-apple-system,BlinkMacSystemFont,"Segoe_UI",system-ui,sans-serif]';
 const SEPARATOR_CLASS = TOUCH ? "h-6 w-full flex-row items-center gap-2 px-3 pointer-coarse:ps-14 pointer-coarse:pe-3 bg-diff-bg" : "h-6 w-full flex-row items-center pb-[0.5px] bg-diff-bg";
 const LABEL_HOVER_CLASS = `${LABEL_CLASS} hover:text-foreground`;
 const GLYPH_INSET = 29;

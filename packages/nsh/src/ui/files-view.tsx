@@ -88,6 +88,7 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
   const visible = () => props.visible !== false;
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const canvasState = props.canvasState ?? useFileCanvasState();
+  const outsidePresses = new Set<() => void>();
   const comments = useFileComments({
     get draft() { return b().comments.draft; },
     get editor() { return b().comments.editor; },
@@ -97,7 +98,10 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     get visible() { return visible(); },
     inlineCommentController: b().comments.inlineCommentController,
     lineNumberDragSelection: b().comments.lineNumberDragSelection,
-    subscribeOutsidePress: b().comments.subscribeOutsidePress,
+    subscribeOutsidePress: b().comments.subscribeOutsidePress ?? ((handler) => {
+      outsidePresses.add(handler);
+      return () => { outsidePresses.delete(handler); };
+    }),
   });
   const assets = useHook(() => useFileAssets({ ...b().assets, isMobile: mobile(), t }));
   const treeRows = useFileTreeRendering({
@@ -189,7 +193,7 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     t,
     testID: id("toolbar"),
   });
-  const sourceArgs = () => ({ ...b().source(comments, preview), filePreviewRendering: { blockWidgets: preview.blockWidgets() }, isMobile: mobile(), visible: visible(), t, testID: id("source") });
+  const sourceArgs = () => ({ ...b().source(comments, preview), filePreviewRendering: { blockWidgets: preview.blockWidgets() }, onPressOutsideComment: () => { for (const handler of [...outsidePresses]) handler(); }, isMobile: mobile(), visible: visible(), t, testID: id("source") });
   const sourceEditor = computed(() => {
     void sourceKey();
     return <FileSourceEditor args={sourceArgs} />;

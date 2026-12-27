@@ -1,6 +1,6 @@
 import { computed, effect, signal, untracked } from "nsh";
-import type { lineNumbers } from "@codemirror/view";
 import type { JSX, ViewRef } from "nsh";
+import type { EditorProps } from "nsh/base";
 
 import { isWholeFileComment } from "@/components/comments/wholeFileComment";
 import type { SelectedLineRange } from "@/components/views/files/view/fileViewTypes";
@@ -55,7 +55,7 @@ export type LineNumberDragSelectionOptions = {
 
 export type LineNumberDragSelection = {
   readonly isDragging: boolean;
-  readonly lineNumbersConfig: LineNumbersConfig;
+  onLineNumberSelectionChange: LineNumberSelectionHandler;
   isDragReleaseClick: () => boolean;
 };
 
@@ -66,7 +66,7 @@ export type FileEditorView = {
 
 export type ElementRef = { current: ViewRef | null };
 
-type LineNumbersConfig = NonNullable<Parameters<typeof lineNumbers>[0]>;
+type LineNumberSelectionHandler = NonNullable<EditorProps["onLineNumberSelectionChange"]>;
 
 type WholeFileComment = ReturnType<typeof useWholeFileComment>;
 type CodeSelectionComment = ReturnType<typeof useCodeSelectionComment>;
@@ -86,7 +86,7 @@ export type FileComments = {
   wholeFileComment: WholeFileComment;
   codeSelectionComment: CodeSelectionComment;
   readonly isDragging: boolean;
-  readonly lineNumbersConfig: LineNumbersConfig;
+  onLineNumberSelectionChange: LineNumberSelectionHandler;
   handleSaveComment: (text: string, range?: SelectedLineRange) => boolean;
 };
 
@@ -160,10 +160,17 @@ function localCommentController(): InlineCommentController {
   };
 }
 
-function idleLineNumberDragSelection(): LineNumberDragSelection {
+function editorLineNumberDragSelection(options: LineNumberDragSelectionOptions): LineNumberDragSelection {
+  const dragging = signal(false);
   return {
-    isDragging: false,
-    lineNumbersConfig: {},
+    get isDragging() {
+      return dragging();
+    },
+    onLineNumberSelectionChange: ({ range, phase }) => {
+      dragging.set(phase === "start" || phase === "drag");
+      options.setLineSelection(range);
+      if (!range) options.onClear();
+    },
     isDragReleaseClick: () => false,
   };
 }
@@ -210,7 +217,7 @@ export function useFileComments(params: UseFileCommentsParams): FileComments {
     source: "file",
   });
 
-  const dragSelection = (params.lineNumberDragSelection ?? idleLineNumberDragSelection)({
+  const dragSelection = (params.lineNumberDragSelection ?? editorLineNumberDragSelection)({
     get lineSelection() {
       return lineSelection();
     },
@@ -324,9 +331,7 @@ export function useFileComments(params: UseFileCommentsParams): FileComments {
     get isDragging() {
       return dragSelection.isDragging;
     },
-    get lineNumbersConfig() {
-      return dragSelection.lineNumbersConfig;
-    },
+    onLineNumberSelectionChange: (event) => dragSelection.onLineNumberSelectionChange(event),
     handleSaveComment,
   };
 }

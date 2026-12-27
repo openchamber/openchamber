@@ -106,14 +106,15 @@ export function buildCodeMirrorCommentWidgets(options: CodeMirrorCommentWidgetsO
       afterLine: normalizedSelection.end,
       id: newWidgetId,
       height: inputHeight,
-      content: (onCommentFocus) => (
+      lineRange: normalizedSelection,
+      content: (onCommentFocus, lineRange) => (
         <InlineCommentInput
           testID={newWidgetId}
           onCommentFocus={onCommentFocus}
           initialText={commentText}
           onTextChange={onTextChange}
           fileLabel={fileLabel}
-          lineRange={normalizedSelection}
+          lineRange={lineRange()}
           isEditing={false}
           onSave={onSave}
           onCancel={onCancel}
