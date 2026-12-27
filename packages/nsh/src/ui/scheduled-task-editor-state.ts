@@ -6,15 +6,14 @@ import { canonicalizeTimezone } from "@/lib/timezones";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
-import type { Snippet } from "@/types/snippet";
 
 import { t, translate } from "../lib/i18n";
 import { select as selectStore } from "../state/bind";
-import type { CommandInfo } from "./command-autocomplete";
 import type { ScheduledTaskEditorDialogProps } from "./scheduled-task-editor-dialog";
 import { PLAIN_DRAFTS } from "./scheduled-task-editor-model";
 import type { DraftDefaults } from "./scheduled-task-editor-sources";
 import { promptFieldHeight } from "./scheduled-task-prompt-field";
+import { createPromptLists } from "./scheduled-task-prompt-lists";
 import { FALLBACK_TIMEZONES } from "./scheduled-task-schedule-fields";
 import { toast } from "./toast";
 
@@ -39,18 +38,18 @@ export function createTaskEditor(props: ScheduledTaskEditorDialogProps) {
   const projectId = signal(props.projectId);
   const draft = signal<ScheduledTaskDraft>(drafts().toDraft(props.task, defaults()));
   const saving = signal(false);
-  const showFileMention = signal(false);
-  const mentionQuery = signal("");
-  const showCommandAutocomplete = signal(false);
-  const commandQuery = signal("");
-  const showSnippetAutocomplete = signal(false);
-  const snippetQuery = signal("");
   const promptHeight = promptFieldHeight(() => props.open);
 
   const projectPath = selectStore(useProjectsStore, (state) => state.projects.find((entry) => entry.id === projectId())?.path ?? null);
   const live = props.connect?.({ open: () => props.open, projectId, projectPath });
   const isGitRepositoryAt = (path: string | null) => (live ? live.branches().isGitRepository ?? undefined : props.isGitRepository?.(path));
   const update = (change: (prev: ScheduledTaskDraft) => ScheduledTaskDraft) => draft.set(change(draft()));
+  const promptLists = createPromptLists({
+    value: () => draft().execution.prompt,
+    setValue: (prompt) => update((prev) => ({ ...prev, execution: { ...prev.execution, prompt } })),
+    data: () => live?.prompt ?? props.prompt,
+    testID: part("prompt"),
+  });
 
   effect(() => {
     if (props.open) projectId.set(props.projectId);
@@ -66,10 +65,7 @@ export function createTaskEditor(props: ScheduledTaskEditorDialogProps) {
   effect(() => {
     if (!props.open) return;
     draft.set(drafts().toDraft(props.task, defaults()));
-    showCommandAutocomplete.set(false);
-    showFileMention.set(false);
-    commandQuery.set("");
-    mentionQuery.set("");
+    promptLists.close();
   });
 
   const variantOptions = () => {
@@ -106,93 +102,6 @@ export function createTaskEditor(props: ScheduledTaskEditorDialogProps) {
 
   const setTimezone = (timezone: string) => update((prev) => ({ ...prev, schedule: { ...prev.schedule, timezone } }));
 
-  const updateAutocompleteState = (value: string, cursorPosition: number) => {
-    if (value.startsWith("/")) {
-      const firstSpace = value.indexOf(" ");
-      const firstNewline = value.indexOf("\n");
-      const commandEnd = Math.min(firstSpace === -1 ? value.length : firstSpace, firstNewline === -1 ? value.length : firstNewline);
-      if (cursorPosition <= commandEnd && firstSpace === -1) {
-        commandQuery.set(value.substring(1, commandEnd));
-        showCommandAutocomplete.set(true);
-        showFileMention.set(false);
-        showSnippetAutocomplete.set(false);
-        return;
-      }
-    }
-    showCommandAutocomplete.set(false);
-
-    const textBeforeCursor = value.substring(0, cursorPosition);
-    const lastHashSymbol = textBeforeCursor.lastIndexOf("#");
-    if (lastHashSymbol !== -1) {
-      const charBefore = lastHashSymbol > 0 ? textBeforeCursor[lastHashSymbol - 1] : null;
-      const textAfterHash = textBeforeCursor.substring(lastHashSymbol + 1);
-      const isWordBoundary = !charBefore || /\s/.test(charBefore);
-      if (isWordBoundary && !textAfterHash.includes(" ") && !textAfterHash.includes("\n")) {
-        snippetQuery.set(textAfterHash);
-        showSnippetAutocomplete.set(true);
-        showFileMention.set(false);
-        return;
-      }
-    }
-    showSnippetAutocomplete.set(false);
-
-    const lastAtSymbol = textBeforeCursor.lastIndexOf("@");
-    if (lastAtSymbol !== -1) {
-      const charBefore = lastAtSymbol > 0 ? textBeforeCursor[lastAtSymbol - 1] : null;
-      const textAfterAt = textBeforeCursor.substring(lastAtSymbol + 1);
-      const isWordBoundary = !charBefore || /\s/.test(charBefore);
-      if (isWordBoundary && !textAfterAt.includes(" ") && !textAfterAt.includes("\n")) {
-        mentionQuery.set(textAfterAt);
-        showFileMention.set(true);
-      } else {
-        showFileMention.set(false);
-      }
-      return;
-    }
-    showFileMention.set(false);
-  };
-
-  const setPromptValue = (prompt: string) => update((prev) => ({ ...prev, execution: { ...prev.execution, prompt } }));
-
-  const insertAt = (symbol: "@" | "#", inserted: string) => {
-    const promptValue = draft().execution.prompt;
-    const cursorPosition = promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastSymbol = textBeforeCursor.lastIndexOf(symbol);
-    const startIndex = lastSymbol !== -1 ? lastSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}${symbol}${inserted} ${promptValue.substring(cursorPosition)}`;
-    setPromptValue(nextPrompt);
-    updateAutocompleteState(nextPrompt, startIndex + inserted.length + 2);
-  };
-
-  const handleFileSelect = (file: { name: string; path: string; relativePath?: string }) => {
-    const mentionPath = file.relativePath && file.relativePath.trim().length > 0 ? file.relativePath.trim() : (file.path || file.name);
-    showFileMention.set(false);
-    mentionQuery.set("");
-    insertAt("@", mentionPath);
-  };
-
-  const handleAgentSelect = (agentName: string) => {
-    showFileMention.set(false);
-    mentionQuery.set("");
-    insertAt("@", agentName);
-  };
-
-  const handleCommandSelect = (command: CommandInfo) => {
-    const nextPrompt = `/${command.name} `;
-    setPromptValue(nextPrompt);
-    showCommandAutocomplete.set(false);
-    commandQuery.set("");
-    showSnippetAutocomplete.set(false);
-    updateAutocompleteState(nextPrompt, nextPrompt.length);
-  };
-
-  const handleSnippetSelect = (_snippet: Snippet, trigger: string) => {
-    showSnippetAutocomplete.set(false);
-    snippetQuery.set("");
-    insertAt("#", trigger);
-  };
-
   const handleSubmit = async () => {
     const current = draft();
     const source = drafts();
@@ -225,9 +134,8 @@ export function createTaskEditor(props: ScheduledTaskEditorDialogProps) {
 
   return {
     timeFormat, weekStart, draft, live, projectId, variantOptions, part, update, timezones, setTimezone, toggleWeekday, updateTimeAt,
-    removeTimeAt, addTime, changeProject, isMobile, projectPath, isGitRepositoryAt, setPromptValue, updateAutocompleteState,
-    promptHeight, showCommandAutocomplete, commandQuery, handleCommandSelect, showFileMention, mentionQuery, handleFileSelect,
-    handleAgentSelect, showSnippetAutocomplete, snippetQuery, handleSnippetSelect, saving, handleSubmit,
+    removeTimeAt, addTime, changeProject, isMobile, projectPath, isGitRepositoryAt, promptLists,
+    promptHeight, saving, handleSubmit,
   };
 }
 

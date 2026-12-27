@@ -6,7 +6,7 @@ import { findSnippetByTrigger, isValidSnippetName } from "@/lib/snippetNames";
 import { useUIStore } from "@/stores/useUIStore";
 import type { Snippet } from "@/types/snippet";
 import { t } from "../lib/i18n";
-import { AutocompleteRowDetail } from "./autocomplete-row-parts";
+import { AutocompleteRowDetail, autocompleteRowHeight, autocompleteRowText } from "./autocomplete-row-parts";
 import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
@@ -38,9 +38,7 @@ const NO_ROW = -1;
 
 type PickerAction = { id: string; label: string; icon: IconName; run: () => void };
 
-export const SNIPPET_ROW_HEIGHT = 32;
 const LIST_PADDING = 4;
-const LABEL = "text-[13.5px] leading-[20px]";
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
@@ -54,6 +52,8 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
   let viewport = 0;
   props.loadSnippets?.();
 
+  const mobile = () => useUIStore((state) => state.isMobile);
+  const label = () => autocompleteRowText(mobile());
   const query = () => props.searchQuery.trim();
   const snippets = () => props.snippets ?? [];
 
@@ -102,8 +102,8 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
   };
 
   effect(() => {
-    const top = LIST_PADDING + selectedIndex() * SNIPPET_ROW_HEIGHT;
-    const bottom = top + SNIPPET_ROW_HEIGHT;
+    const top = LIST_PADDING + selectedIndex() * autocompleteRowHeight(mobile());
+    const bottom = top + autocompleteRowHeight(mobile());
     if (selectedIndex() === NO_ROW || !scroller || viewport === 0) return;
     if (top < scrollY) scroller.scrollTo({ y: top - LIST_PADDING, animated: false });
     else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom + LIST_PADDING - viewport, animated: false });
@@ -174,7 +174,7 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
                 class={cx("min-w-0 flex-row items-center gap-2 rounded-lg px-2 py-1.5", selectedIndex() === index ? "bg-interactive-selection" : null)}
               >
                 <Icon name={action.icon} class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <Text class={cx(LABEL, "truncate text-muted-foreground")}>{action.label}</Text>
+                <Text class={cx(label(), "truncate text-muted-foreground")}>{action.label}</Text>
               </View>
             ))}
             {currentSnippets.length ? currentSnippets.map((snippet, index) => {
@@ -187,14 +187,14 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
                   accessibilityState={{ selected: itemIndex === selectedIndex() }}
                   onPress={() => chooseSnippet(snippet)}
                   onMouseEnter={() => pointAt(itemIndex)}
-                  class={cx("flex-row items-center gap-2 rounded-lg px-2 py-1.5", LABEL, itemIndex === selectedIndex() ? "bg-interactive-selection" : null)}
+                  class={cx("flex-row items-center gap-2 rounded-lg px-2 py-1.5", label(), itemIndex === selectedIndex() ? "bg-interactive-selection" : null)}
                 >
-                  <Text class={cx(LABEL, "max-w-[60%] shrink-0 truncate font-semibold")}>{`#${snippet.name}`}</Text>
+                  <Text class={cx(label(), "max-w-[60%] shrink-0 truncate font-semibold")}>{`#${snippet.name}`}</Text>
                   <AutocompleteRowDetail scope={snippet.source === "project" ? "project" : "user"} description={snippetPreview(snippet)} />
                 </View>
               );
             }) : (
-              <Text testID={part(props.testID, "empty")} class={cx(LABEL, "px-2 py-1.5 text-muted-foreground")}>{t("chat.snippetAutocomplete.empty")}</Text>
+              <Text testID={part(props.testID, "empty")} class={cx(label(), "px-2 py-1.5 text-muted-foreground")}>{t("chat.snippetAutocomplete.empty")}</Text>
             )}
       </>
     );
@@ -227,7 +227,7 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
             {rows}
           </ScrollableOverlay>
         </View>
-        {useUIStore((state) => state.isMobile) ? null : (
+        {mobile() ? null : (
           <Text testID={part(props.testID, "footer")} class="border-t border-border px-3 py-1.5 text-[12.5px] leading-[18px] text-muted-foreground">
             {t("chat.snippetAutocomplete.footer")}
           </Text>

@@ -19,6 +19,7 @@ export type TextareaProps = {
   value?: string;
   defaultValue?: string;
   onChange?: (value: string) => void;
+  onFocus?: () => void;
   onBlur?: () => void;
   onPaste?: (event: PasteEvent) => void;
   placeholder?: string;
@@ -56,6 +57,7 @@ export function Textarea(props: TextareaProps) {
     escape.onFocus();
     report.onFocus();
     visit.onFocus();
+    props.onFocus?.();
   };
   const visit = onFieldLeave(() => {
     escape.onBlur();
@@ -162,7 +164,11 @@ export function Textarea(props: TextareaProps) {
           onFocus={focused}
           onBlur={visit.onBlur}
           onPaste={props.onPaste}
-          onCompositionChange={escape.onCompositionChange}
+          onSelectionChange={({ start, end }) => props.onSelectionChange?.({ start, end })}
+          onCompositionChange={(event) => {
+            escape.onCompositionChange(event);
+            props.onComposingChange?.(event.composing);
+          }}
           placeholder={props.placeholder}
           maxLength={props.maxLength}
           accessibilityLabel={props.accessibilityLabel}

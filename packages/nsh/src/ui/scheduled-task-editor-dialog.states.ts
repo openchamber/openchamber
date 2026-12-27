@@ -37,6 +37,7 @@ export const scheduledTaskEditorDialogStates: readonly ScheduledTaskEditorDialog
   { ...DAILY, id: "sched-existing", task: task({ targetSessionId: "ses_target", schedule: { kind: "daily", times: ["10:00"], timezone: "UTC" } }), scopes: [{ id: "proj-app", label: "app" }, { id: "proj-docs", label: "docs" }] },
   { ...DAILY, id: "sched-mobile", mobile: true },
   { ...DAILY, id: "sched-rtl", direction: "rtl" },
+  { ...DAILY, id: "sched-command", task: task({ schedule: { kind: "daily", times: ["09:00"], timezone: "UTC" }, execution: { prompt: "", useDefaults: true } }) },
 ];
 
 export const scheduledTaskEditorStateOf = (id: string | null | undefined): ScheduledTaskEditorDialogState => (

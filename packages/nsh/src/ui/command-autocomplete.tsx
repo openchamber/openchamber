@@ -48,6 +48,7 @@ type CommandAutocompleteProps = {
   isVSCodeRuntime?: boolean;
   mobileMaxHeight?: number;
   rankedCommands?: readonly CommandInfo[];
+  inline?: boolean;
   testID?: string;
 };
 
@@ -265,6 +266,61 @@ export function CommandAutocomplete(props: CommandAutocompleteProps) {
   animateHeightOn(() => String(commands().length), () => popup);
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
 
+  const list = () => (
+    <View
+      ref={(ref) => { popup = ref; }}
+      testID={props.testID}
+      role="listbox"
+      accessibilityLabel={t("commandPalette.title")}
+      class={`${props.inline ? "absolute z-[100]" : "w-full"} min-w-0 flex-col rounded-xl bg-oc-glass-popover text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`}
+      style={{ ...(props.inline ? { ...anchorStyle(), marginBottom: offset() } : undefined), height: boxHeight(), maxHeight: maxHeight() }}
+    >
+      <ScrollableOverlay outerClass="flex-1 min-h-0" contentClass="p-1" class="overscroll-none">
+        {() => commands().map((command, index) => {
+          const id = command.id;
+          const scope = () => command.isOpenChamber ? "openchamber" : command.isBuiltIn ? "opencode" : command.scope === "project" ? "project" : command.scope ? "user" : null;
+          cleanup(() => { refs.delete(id); });
+          return (
+            <View
+              testID={part(`row-${index}`)}
+              ref={(ref) => {
+                refs.set(id, ref);
+                if (selectedIndex() === index) reveal(ref);
+              }}
+              role="option"
+              accessibilityLabel={`/${command.name}`}
+              accessibilityState={{ selected: selectedIndex() === index }}
+              focusable={false}
+              onPress={() => props.onCommandSelect(command)}
+              onMouseMove={({ pointerType }) => {
+                if (pointerType !== "touch" && selectedIndex() !== index) selectIndex(index);
+              }}
+              class={`${mobile() ? "h-[35px]" : "h-8"} shrink-0 flex-row items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg ${autocompleteRowText(mobile())} ${selectedIndex() === index ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
+            >
+              <Text class="max-w-[60%] shrink-0 truncate font-medium">{`/${command.name}`}</Text>
+              <AutocompleteRowDetail scope={scope()} extension={command.extensionName} description={command.description} />
+            </View>
+          );
+        })}
+        <If when={!commands().length}>
+          <Text testID={part("empty")} class={`px-2 py-1.5 ${autocompleteRowText(mobile())} text-muted-foreground`}>
+            {t("chat.commandAutocomplete.empty")}
+          </Text>
+        </If>
+      </ScrollableOverlay>
+      <If when={!mobile()}>
+        <View
+          testID={part("hint")}
+          class="shrink-0 border-t border-border px-3 py-1.5"
+          onLayout={({ bounds }) => footerHeight.set(bounds.size.height)}
+        >
+          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("chat.autocomplete.keyboardHint")}</Text>
+        </View>
+      </If>
+    </View>
+  );
+
+  if (props.inline) return list();
   return (
     <>
       <View
@@ -285,57 +341,7 @@ export function CommandAutocomplete(props: CommandAutocompleteProps) {
             style={{ width: width(), height: overlayHeight() }}
             onPressOutside={() => props.onClose()}
           >
-            <View
-              ref={(ref) => { popup = ref; }}
-              testID={props.testID}
-              role="listbox"
-              accessibilityLabel={t("commandPalette.title")}
-              class={`w-full min-w-0 flex-col rounded-xl bg-oc-glass-popover text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`}
-              style={{ height: boxHeight(), maxHeight: maxHeight() }}
-            >
-              <ScrollableOverlay outerClass="flex-1 min-h-0" contentClass="p-1" class="overscroll-none">
-                {() => commands().map((command, index) => {
-                  const id = command.id;
-                  const scope = () => command.isOpenChamber ? "openchamber" : command.isBuiltIn ? "opencode" : command.scope === "project" ? "project" : command.scope ? "user" : null;
-                  cleanup(() => { refs.delete(id); });
-                  return (
-                    <View
-                      testID={part(`row-${index}`)}
-                      ref={(ref) => {
-                        refs.set(id, ref);
-                        if (selectedIndex() === index) reveal(ref);
-                      }}
-                      role="option"
-                      accessibilityLabel={`/${command.name}`}
-                      accessibilityState={{ selected: selectedIndex() === index }}
-                      focusable={false}
-                      onPress={() => props.onCommandSelect(command)}
-                      onMouseMove={({ pointerType }) => {
-                        if (pointerType !== "touch" && selectedIndex() !== index) selectIndex(index);
-                      }}
-                      class={`${mobile() ? "h-[35px]" : "h-8"} shrink-0 flex-row items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg ${autocompleteRowText(mobile())} ${selectedIndex() === index ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
-                    >
-                      <Text class="max-w-[60%] shrink-0 truncate font-medium">{`/${command.name}`}</Text>
-                      <AutocompleteRowDetail scope={scope()} extension={command.extensionName} description={command.description} />
-                    </View>
-                  );
-                })}
-                <If when={!commands().length}>
-                  <Text testID={part("empty")} class={`px-2 py-1.5 ${autocompleteRowText(mobile())} text-muted-foreground`}>
-                    {t("chat.commandAutocomplete.empty")}
-                  </Text>
-                </If>
-              </ScrollableOverlay>
-              <If when={!mobile()}>
-                <View
-                  testID={part("hint")}
-                  class="shrink-0 border-t border-border px-3 py-1.5"
-                  onLayout={({ bounds }) => footerHeight.set(bounds.size.height)}
-                >
-                  <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("chat.autocomplete.keyboardHint")}</Text>
-                </View>
-              </If>
-            </View>
+            {list()}
           </Overlay>
         )}
       </If>

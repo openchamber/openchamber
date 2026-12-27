@@ -5,17 +5,10 @@ import { Emoji } from "openchamber-native";
 import { reservedComposerCommandNames } from "@/components/chat/composer/submit/guestCommands";
 import { rankSessionMentions } from "@/components/chat/sessionMentionResults";
 import { rankSkillAutocompleteItems } from "@/components/chat/skillAutocompleteItems";
-import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
-import { useDirectoryShowHidden } from "@/lib/directoryShowHidden";
-import { useFilesViewShowGitignored } from "@/lib/filesViewShowGitignored";
 import type { GuestCommandEntry } from "@/lib/guests/commands";
 import { withoutSnippetToken } from "@/lib/snippetNames";
-import { useConfigStore } from "@/stores/useConfigStore";
-import { useFileSearchStore } from "@/stores/useFileSearchStore";
-import { useFilesViewTabsStore } from "@/stores/useFilesViewTabsStore";
 import { ensureGlobalSessionsLoaded, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { isCommandOfferedInComposer, selectCommandsForDirectory, useCommandsStore } from "@/stores/useCommandsStore";
-import { useProjectsStore } from "@/stores/useProjectsStore";
 import { selectAvailableSkillsForDirectory, selectSkillsLoadedForDirectory, useSkillsStore } from "@/stores/useSkillsStore";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -27,9 +20,10 @@ import type { ComposerAutocompletePopupsProps } from "../../ui/composer-autocomp
 import type { ComposerApi, ComposerAutocompleteState, ComposerProps } from "../../ui/composer/Composer";
 import { sessionLink } from "../../ui/composer/suggestions";
 import type { EmojiAutocompleteHandle } from "../../ui/emoji-autocomplete";
-import type { FileMentionAgent, FileMentionHandle } from "../../ui/file-mention-autocomplete";
+import type { FileMentionHandle } from "../../ui/file-mention-autocomplete";
 import type { SkillAutocompleteHandle } from "../../ui/skill-autocomplete";
 import type { SnippetAutocompleteHandle } from "../../ui/snippet-autocomplete";
+import { createMentionFiles } from "./mention-files";
 
 const WIDTH = { mention: 560, command: 560, snippet: 420, skill: 420, emoji: 280 } as const;
 const GAP = 6;
@@ -112,14 +106,6 @@ export function createComposerAutocomplete(options: {
   const snippets = select(useSnippetsStore, (store) => store.snippets);
   const snippetNames = computed(() => [...new Set(snippets().flatMap((snippet) => [snippet.name, ...(snippet.aliases ?? [])].map((name) => name.toLowerCase())))]);
   const skillsLoaded = select(useSkillsStore, (store) => selectSkillsLoadedForDirectory(store, options.directory() || null));
-  const configAgents = select(useConfigStore, (config) => config.agents);
-  const subagents = computed((): FileMentionAgent[] => configAgents()
-    .filter((agent) => {
-      const extended = agent as typeof agent & { hidden?: boolean; options?: { hidden?: boolean } };
-      return extended.hidden !== true && extended.options?.hidden !== true && Boolean(agent.mode) && agent.mode !== "primary";
-    })
-    .map((agent) => ({ name: agent.name, displayName: agent.displayName, description: agent.description, mode: agent.mode }))
-    .sort((a, b) => a.name.localeCompare(b.name)));
   const kind = computed(() => state()?.kind ?? null);
   const emojiResults = computed(() => {
     const current = state();
@@ -137,23 +123,7 @@ export function createComposerAutocomplete(options: {
     });
   });
 
-  // React's FileMentionAutocomplete lists the project's open file tabs as recent files: the
-  // project's root (the active project, else the chat's directory) keys the Files view's tabs.
-  const activeProjectPath = select(useProjectsStore, (store) => store.projects.find((project) => project.id === store.activeProjectId)?.path ?? null);
-  const projectRoot = computed(() => {
-    const candidate = activeProjectPath() || options.directory();
-    return candidate ? candidate.replace(/\\/g, "/").replace(/\/+$/, "") : null;
-  });
-  const tabsByRoot = select(useFilesViewTabsStore, (store) => store.byRoot);
-  const projectTabs = computed(() => {
-    const root = projectRoot();
-    return root ? tabsByRoot()[root] ?? null : null;
-  });
-  const showHidden = useHook(() => useDirectoryShowHidden());
-  const showGitignored = useHook(() => useFilesViewShowGitignored());
-  const statFile = (filePath: string, statOptions: { directory: string }) =>
-    getRegisteredRuntimeAPIs()?.files.statFile?.(filePath, statOptions) ?? Promise.resolve(null);
-  const dropStaleRecentPath = (root: string, filePath: string) => useFilesViewTabsStore.getState().removeUnselectedOpenPath(root, filePath);
+  const mentionFiles = createMentionFiles(options.directory);
 
   effect(() => {
     if (kind() === "mention") void untracked(() => ensureGlobalSessionsLoaded()).catch(() => undefined);
@@ -204,7 +174,6 @@ export function createComposerAutocomplete(options: {
       if (directory) void useCommandsStore.getState().loadCommands(directory);
     };
   });
-  const { searchFiles, invalidateDirectory } = useFileSearchStore.getState();
   const frameBinding = { ref: frame.set, onLayout: () => frameLayout.update((revision) => revision + 1) };
   const popups = (): Omit<ComposerAutocompletePopupsProps, "currentSessionId"> & { frame: typeof frameBinding } => {
     const current = state();
@@ -244,18 +213,7 @@ export function createComposerAutocomplete(options: {
         commandsWithMetadata: commands().filter((command) => isCommandOfferedInComposer(command, goalModeEnabled())),
         refreshCommands: refreshCommands(),
       },
-      mentionProps: {
-        directory: options.directory() || undefined,
-        subagents: subagents(),
-        sessions: mentionSessions(),
-        projectTabs: projectTabs(),
-        statFile,
-        onStaleRecentPath: dropStaleRecentPath,
-        showHidden: showHidden(),
-        showGitignored: showGitignored(),
-        searchFiles,
-        invalidateDirectory,
-      },
+      mentionProps: { ...mentionFiles(), sessions: mentionSessions() },
       emojiProps: {
         results: emojiResults(),
         emojiTable: EMOJI_TABLE,

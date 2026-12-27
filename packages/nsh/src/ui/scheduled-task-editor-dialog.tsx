@@ -5,12 +5,10 @@ import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import type { ScheduledTask } from "@/lib/scheduledTasksApi";
 
 import { t } from "../lib/i18n";
-import { CommandAutocomplete } from "./command-autocomplete";
 import { AgentSelector } from "./commands-agent-selector";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog/dialog";
-import { FileMentionAutocomplete } from "./file-mention-autocomplete";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
@@ -24,7 +22,6 @@ import { ScheduledTaskTargetPicker } from "./scheduled-task-target-picker";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
 import { SettingsStackedField } from "./settings-section";
-import { SnippetAutocomplete } from "./snippet-autocomplete";
 import { ScheduledTaskPromptField } from "./scheduled-task-prompt-field";
 import { TooltipContent, TooltipView } from "./tooltip";
 import { EDITOR_TOGGLE_BUTTON_CLASS, META, MICRO, createScheduleFields } from "./scheduled-task-schedule-fields";
@@ -43,21 +40,19 @@ export type ScheduledTaskEditorDialogProps = ScheduledTaskEditorSources & {
   isGitRepository?: (projectPath: string | null) => boolean | undefined;
   testID?: string;
 };
-const AUTOCOMPLETE_STYLE = { left: 0, top: "auto", bottom: "100%", marginBottom: 6, maxWidth: "100%" } as const;
 
 export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps) {
   const editor = createTaskEditor(props);
   const {
-    draft, live, projectId, variantOptions, part, update, changeProject, isMobile, projectPath, isGitRepositoryAt, setPromptValue,
-    updateAutocompleteState, promptHeight, showCommandAutocomplete, commandQuery, handleCommandSelect, showFileMention, mentionQuery,
-    handleFileSelect, handleAgentSelect, showSnippetAutocomplete, snippetQuery, handleSnippetSelect, saving, handleSubmit,
+    draft, live, projectId, variantOptions, part, update, changeProject, isMobile, projectPath, isGitRepositoryAt, promptLists,
+    promptHeight, saving, handleSubmit,
   } = editor;
 
   const scheduleFields = createScheduleFields(editor, props);
   const { targets, scheduleKinds, scheduleKindLabel, schedule, isScheduleKind, repeatingFields, onceFields, cronFields, execution, selectedVariant } = scheduleFields;
 
   const formBody = () => (
-    <View testID={part("form")} class="flex-col gap-5">
+    <View testID={part("form")} class="flex-col gap-5" onTouchStart={promptLists.onPressStart}>
       <If when={props.scopes.length > 1}>
         <SettingsStackedField label={t("sessions.scheduledTasks.dialog.project.label")}>
           <Select
@@ -256,37 +251,10 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
           <ScheduledTaskPromptField
             testID={part("prompt")}
             value={execution().prompt}
-            onChange={(nextPrompt: string) => {
-              setPromptValue(nextPrompt);
-              updateAutocompleteState(nextPrompt, nextPrompt.length);
-            }}
+            lists={promptLists.field}
             height={promptHeight}
           />
-          {showCommandAutocomplete() ? (
-            <CommandAutocomplete
-              searchQuery={commandQuery()}
-              onCommandSelect={handleCommandSelect}
-              onClose={() => showCommandAutocomplete.set(false)}
-              style={AUTOCOMPLETE_STYLE}
-            />
-          ) : null}
-          {showFileMention() ? (
-            <FileMentionAutocomplete
-              searchQuery={mentionQuery()}
-              onFileSelect={handleFileSelect}
-              onAgentSelect={handleAgentSelect}
-              onClose={() => showFileMention.set(false)}
-              style={AUTOCOMPLETE_STYLE}
-            />
-          ) : null}
-          {showSnippetAutocomplete() ? (
-            <SnippetAutocomplete
-              searchQuery={snippetQuery()}
-              onSnippetSelect={handleSnippetSelect}
-              onClose={() => showSnippetAutocomplete.set(false)}
-              style={AUTOCOMPLETE_STYLE}
-            />
-          ) : null}
+          {promptLists.popups}
         </View>
       </View>
 
@@ -322,7 +290,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
   );
 
   const footerRow = () => (
-    <View testID={part("footer")} class="flex-row items-center justify-between gap-3">
+    <View testID={part("footer")} class="flex-row items-center justify-between gap-3" onTouchStart={promptLists.onPressStart}>
       <View class="flex-row">
         <CheckRow
           testID={part("enabled")}

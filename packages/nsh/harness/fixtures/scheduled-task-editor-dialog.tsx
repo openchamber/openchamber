@@ -3,10 +3,11 @@ import { host, signal, View } from "nsh";
 import type { ScheduledTaskDraft } from "@/components/session/scheduledTaskEditorDraft";
 import type { ScheduledTask } from "@/lib/scheduledTasksApi";
 import { useProjectsStore } from "@/stores/useProjectsStore";
+import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { ScheduledTaskEditorDialog } from "../../src/ui/scheduled-task-editor-dialog";
-import type { ScheduledTaskDraftSource } from "../../src/ui/scheduled-task-editor-sources";
+import type { ScheduledTaskDraftSource, ScheduledTaskPromptData } from "../../src/ui/scheduled-task-editor-sources";
 import { SCHEDULED_TASK_EDITOR_FRAME, SCHEDULED_TASK_PROJECT, scheduledTaskEditorStateOf } from "../../src/ui/scheduled-task-editor-dialog.states";
 import { probe } from "../probe";
 
@@ -43,10 +44,19 @@ const draftOf = (task: ScheduledTask | null, defaults: { providerID: string; mod
   state: task?.state,
 });
 
+const PROMPT_DATA: ScheduledTaskPromptData = {
+  commands: () => ({ commandsWithMetadata: [{ name: "review", description: "Review changes" }, { name: "pr-review" }, { name: "deploy" }] }),
+  mentions: () => ({ subagents: [{ name: "explore", displayName: "Explore" }, { name: "general", displayName: "General" }] }),
+};
+
 export function ScheduledTaskEditorDialogFixture() {
   const state = scheduledTaskEditorStateOf(String(host.params.state ?? ""));
   useProjectsStore.setState({ projects: [SCHEDULED_TASK_PROJECT] });
   useUIStore.setState({ isMobile: state.mobile });
+  useSnippetsStore.setState({
+    snippets: [{ name: "release-note", aliases: [], content: "Write the note.", filePath: "/s/release-note.md", source: "project" }],
+    loadSnippets: async () => true,
+  });
   const open = signal(true);
   const saved = probe(`${state.id}-saved`);
   const closed = probe(`${state.id}-closed`);
@@ -66,6 +76,7 @@ export function ScheduledTaskEditorDialogFixture() {
         drafts={drafts}
         cron={{ isValid: (expression) => ({ valid: expression.trim().split(/\s+/).length === 5 }), nextRuns: () => [], examples: [] }}
         isGitRepository={() => true}
+        prompt={PROMPT_DATA}
         onOpenChange={(next) => {
           if (!next) closed();
           open.set(next);

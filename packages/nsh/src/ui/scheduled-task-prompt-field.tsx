@@ -1,6 +1,7 @@
 import { effect, signal } from "nsh";
 
 import { t } from "../lib/i18n";
+import type { PromptLists } from "./scheduled-task-prompt-lists";
 import { Textarea } from "./textarea";
 
 export function promptFieldHeight(open: () => boolean) {
@@ -14,7 +15,7 @@ export function promptFieldHeight(open: () => boolean) {
 export type ScheduledTaskPromptFieldProps = {
   testID?: string;
   value: string;
-  onChange: (value: string) => void;
+  lists: PromptLists["field"];
   height: ReturnType<typeof promptFieldHeight>;
 };
 
@@ -23,7 +24,12 @@ export function ScheduledTaskPromptField(props: ScheduledTaskPromptFieldProps) {
     <Textarea
       testID={props.testID}
       value={props.value}
-      onChange={props.onChange}
+      onChange={props.lists.onChange}
+      fieldRef={props.lists.fieldRef}
+      onSelectionChange={props.lists.onSelectionChange}
+      onComposingChange={props.lists.onComposingChange}
+      onFocus={() => props.lists.onFocusChange(true)}
+      onBlur={() => props.lists.onFocusChange(false)}
       accessibilityLabel={t("sessions.scheduledTasks.editor.prompt.label")}
       placeholder={t("sessions.scheduledTasks.editor.prompt.placeholder")}
       fieldHeight={154}

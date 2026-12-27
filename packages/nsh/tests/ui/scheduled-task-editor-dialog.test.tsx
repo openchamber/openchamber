@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
+import { promptListAt } from "../../src/ui/scheduled-task-prompt-lists";
 import { scheduledTaskEditorDialogStates } from "../../src/ui/scheduled-task-editor-dialog.states";
 import reactDark from "../../units/scheduled-task-editor-dialog/react.dark.layout.json";
 import reactLight from "../../units/scheduled-task-editor-dialog/react.light.layout.json";
@@ -183,5 +184,57 @@ describe("ScheduledTaskEditorDialog", () => {
     for (const key of ["1", "1", "4", "5"]) await app.keyboard.press(key);
     expect(app.value("id:sched-daily-time-0-hour")).toBe("11");
     expect(app.value("id:sched-daily-time-0-minute")).toBe("45");
+  });
+
+  test("a prompt list opens for the word before the caret", () => {
+    expect(promptListAt("fix @re now", 7, true)).toEqual({ kind: "mention", query: "re" });
+    expect(promptListAt("fix #re now", 7, true)).toEqual({ kind: "snippet", query: "re" });
+    expect(promptListAt("fix #re now", 7, false)).toBe(null);
+    expect(promptListAt("fix @re now", 11, true)).toBe(null);
+    expect(promptListAt("a@re", 4, true)).toBe(null);
+    expect(promptListAt("/review", 3, true)).toEqual({ kind: "command", query: "review" });
+    expect(promptListAt("/review all", 3, true)).toBe(null);
+    expect(promptListAt("/review\nnow", 11, true)).toBe(null);
+  });
+
+  const PROMPT = "id:sched-daily-prompt-field";
+  const list = (part: string) => `id:sched-daily-prompt-${part}`;
+
+  test("the open prompt list takes the arrows and Enter, and the prompt keeps the keyboard", async () => {
+    const app = await open("sched-daily");
+    await app.type(PROMPT, " @");
+    await app.waitFor(list("mentions-row-1"));
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.count(list("mentions")) === 0);
+    expect(app.value(PROMPT)?.endsWith("@general ")).toBe(true);
+    await app.keyboard.press("x");
+    expect(app.value(PROMPT)?.endsWith("@general x")).toBe(true);
+  });
+
+  test("Tab picks a snippet, and Enter without one starts a new line", async () => {
+    const app = await open("sched-daily");
+    await app.type(PROMPT, " #re");
+    await app.waitFor(list("snippets-snippet-0"));
+    await app.keyboard.press("tab");
+    await app.waitUntil(() => app.count(list("snippets")) === 0);
+    expect(app.value(PROMPT)?.endsWith("#release-note ")).toBe(true);
+    await app.type(PROMPT, "#zz");
+    await app.waitFor(list("snippets-action-create"));
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.count(list("snippets")) === 0);
+    expect(app.value(PROMPT)?.endsWith("#zz\n")).toBe(true);
+  });
+
+  test("a slash lists the commands above the prompt", async () => {
+    const app = await open("sched-command");
+    await app.type("id:sched-command-prompt-field", "/re");
+    await app.waitFor("id:sched-command-prompt-commands-row-1");
+    const box = app.layout("id:sched-command-prompt-commands");
+    const field = app.layout("id:sched-command-prompt");
+    expect(Math.round((field?.y ?? 0) - (box?.y ?? 0) - (box?.height ?? 0))).toBe(6);
+    await app.press("id:sched-command-prompt-commands-row-0");
+    await app.waitUntil(() => app.count("id:sched-command-prompt-commands") === 0);
+    expect(app.value("id:sched-command-prompt-field")?.endsWith("/review ")).toBe(true);
   });
 });
