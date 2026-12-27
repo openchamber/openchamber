@@ -17,14 +17,16 @@ import { messageSelectionKey, useMessageSelectionStore } from '@/stores/useMessa
 import { useUIStore } from '@/stores/useUIStore';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { isElectronShell } from '@/lib/desktopRuntime';
 import { assistantImageActions } from '../../../message/body/useAssistantImageShare';
+import { compactFooterMenu, footerMenuKey, type MenuOpenKey } from '../../../message/body/compactFooterMenu';
 import { reviewTransferAction } from '../../../message/body/useReviewTransferAction';
 import { imageExportActionKey } from '../../../message/imageExportTarget';
 import { copyMessageLinkAction, messageLinkCopier } from '../../../message/useCopyMessageLink';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { OverlayHandle } from '../islandHub';
 import type { NativeContext } from '../types';
-import { assistantActionDialog, assistantActionOverlay, type MenuOpenKey } from './assistantActionOverlays';
+import { assistantActionDialog, assistantActionOverlay } from './assistantActionOverlays';
 import type { AssistantMessageInput } from './assistantMessage';
 import type { Part } from '@/lib/opencode/model';
 
@@ -62,6 +64,13 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
     let generation = 0;
     const buttons = new Map<string, { node: HTMLButtonElement; root: HTMLElement; status?: HTMLElement; props: Button; listeners: AbortController; iconKey?: string }>();
 
+    function syncPopup(node: HTMLButtonElement, trigger: MenuKind | undefined) {
+        const hasPopup = trigger && (trigger !== 'sheet' || isElectronShell());
+        const active = overlay?.anchor === node ? overlay.menu : undefined;
+        syncAttribute(node, 'aria-haspopup', hasPopup ? (active === 'sheet' ? 'dialog' : 'menu') : undefined);
+        syncAttribute(node, 'aria-expanded', hasPopup ? String(!!active) : undefined);
+    }
+
     function paintButton(props: Button) {
         let entry = buttons.get(props.id);
         if (!entry) {
@@ -75,22 +84,23 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             }
             const button = entry;
             const options = { signal: listeners.signal };
-            const click = (fromKeyboard: boolean) => {
-                const action = button.props;
-                if (node.disabled) return;
-                if (action.menu) openMenu(node, action.menu, fromKeyboard && action.menu !== 'sheet' ? 'ArrowDown' : undefined);
-                else action.click?.(node);
-            };
             node.addEventListener('pointerdown', (event) => event.stopPropagation(), options);
             node.addEventListener('click', (event) => {
                 event.stopPropagation();
                 event.preventDefault();
-                click(event.detail === 0);
+                const action = button.props;
+                if (node.disabled) return;
+                const menu = action.menu === 'sheet' ? compactFooterMenu(event) : action.menu;
+                if (menu) openMenu(node, menu, event.detail === 0 && menu !== 'sheet' ? 'ArrowDown' : undefined);
+                else action.click?.(node);
             }, options);
             node.addEventListener('keydown', (event) => {
-                if (button.props.menu && button.props.menu !== 'sheet' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                const menu = button.props.menu === 'sheet' ? compactFooterMenu(event) : button.props.menu;
+                const key = menu && menu !== 'sheet' && footerMenuKey(event);
+                if (menu && key) {
                     event.preventDefault();
-                    openMenu(node, button.props.menu, event.key);
+                    event.stopPropagation();
+                    openMenu(node, menu, key);
                 }
             }, options);
             if (props.id === 'copy') {
@@ -107,8 +117,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         syncAttribute(node, 'aria-label', props.label);
         syncAttribute(node, 'aria-hidden', props.hidden === undefined ? undefined : String(props.hidden));
         syncAttribute(node, 'aria-pressed', props.pressed === undefined ? undefined : String(props.pressed));
-        syncAttribute(node, 'aria-haspopup', menu ? 'menu' : undefined);
-        syncAttribute(node, 'aria-expanded', menu ? String(overlay?.anchor === node) : undefined);
+        syncPopup(node, props.menu);
         syncAttribute(node, 'tabindex', menu ? '0' : undefined);
         syncAttribute(node, 'data-message-action-group', props.menu === 'sheet' ? 'true' : undefined);
         syncAttribute(node, 'data-visible', props.visible ? 'true' : undefined);
@@ -148,12 +157,12 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                     if (anchor.isConnected && (doc.activeElement === doc.body || doc.activeElement === active)) anchor.focus({ preventScroll: true });
                 });
             }
-            if (menu && menu !== 'sheet') syncAttribute(anchor, 'aria-expanded', 'false');
+            if (menu) syncPopup(anchor, menu);
             syncAttribute(anchor, 'data-popup-open', undefined);
             syncAttribute(anchor, 'aria-controls', undefined);
         };
         overlay = { anchor, handle: sink.open(anchor, render(close)), close, ...presentation };
-        if (menu && menu !== 'sheet') syncAttribute(anchor, 'aria-expanded', 'true');
+        if (menu) syncPopup(anchor, menu);
         if (menu) syncAttribute(anchor, 'data-popup-open', '');
     }
 

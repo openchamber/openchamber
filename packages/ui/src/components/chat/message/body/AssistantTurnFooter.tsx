@@ -1,5 +1,8 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { isElectronShell } from '@/lib/desktopRuntime';
+import { attachFooterMenu, compactFooterMenu, footerMenuKey, type MenuOpenKey } from './compactFooterMenu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow } from '@/components/ui/MobileSheetList';
@@ -14,6 +17,63 @@ import { AgentModelIcon } from './AgentModelIcon';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from './messageBodyStyles';
 import { TurnChangedFilePills } from './TurnChangedFilePills';
 import type { FooterSheetAction } from './useFooterSheetActions';
+
+function CompactFooterActions({ label, actions, timestamp, sheetOpen, openSheet }: {
+    timestamp: string | null;
+    label: string;
+    actions: FooterSheetAction[];
+    sheetOpen: boolean;
+    openSheet: () => void;
+}) {
+    const [menu, setMenu] = React.useState<{ anchor: HTMLButtonElement; key?: MenuOpenKey } | null>(null);
+    const desktop = isElectronShell();
+    const close = () => {
+        menu?.anchor.removeAttribute('aria-controls');
+        setMenu(null);
+    };
+    return <>
+        <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            aria-label={label}
+            aria-haspopup={desktop ? (sheetOpen ? 'dialog' : 'menu') : undefined}
+            aria-expanded={desktop ? !!menu || sheetOpen : undefined}
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+                const key = desktop && footerMenuKey(event.nativeEvent);
+                if (!key) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setMenu({ anchor: event.currentTarget, key });
+            }}
+            onClick={(event) => {
+                event.stopPropagation();
+                if (menu) close();
+                else if (compactFooterMenu(event.nativeEvent) === 'sheet') openSheet();
+                else setMenu({ anchor: event.currentTarget, key: event.detail === 0 ? 'ArrowDown' : undefined });
+            }}
+            data-message-action-group="true"
+        >
+            <Icon name="more" className="h-3.5 w-3.5" />
+        </Button>
+        {menu ? (
+            <DropdownMenu defaultOpen onOpenChange={(open) => { if (!open) close(); }}>
+                <DropdownMenuContent anchor={menu.anchor} align="end" aria-label={label} finalFocus={{ current: menu.anchor }}
+                    ref={(popup) => attachFooterMenu(menu.anchor, popup, menu.key)} onPointerDown={(event) => event.stopPropagation()}>
+                    {timestamp ? <div className="px-2 py-1 typography-meta text-muted-foreground">{timestamp}</div> : null}
+                    {actions.map((action) => (
+                        <DropdownMenuItem key={action.id} className="typography-meta" disabled={action.disabled} onSelect={action.onSelect}>
+                            <span className="flex size-4 shrink-0 items-center justify-center">{action.icon}</span>
+                            {action.label}
+                        </DropdownMenuItem>
+                    ))}
+                </DropdownMenuContent>
+            </DropdownMenu>
+        ) : null}
+    </>;
+}
 
 export const AssistantTurnFooter = ({
     footerFactsRef,
@@ -93,23 +153,6 @@ export const AssistantTurnFooter = ({
         ) : null}
     </>;
     const touchActions = alwaysShowMessageActions || isTouchContext;
-    const actions = touchActions ? (
-        <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 shrink-0"
-            aria-label={t('chat.messageBody.actions.moreActions')}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-                event.stopPropagation();
-                setActionSheetOpen(true);
-            }}
-            data-message-action-group="true"
-        >
-            <Icon name="more" className="h-3.5 w-3.5" />
-        </Button>
-    ) : actionButtons;
     const sheet = (
         <MobileOverlayPanel
             open={actionSheetOpen}
@@ -143,9 +186,12 @@ export const AssistantTurnFooter = ({
                 <div ref={footerFactsRef} className="message-footer__facts whitespace-nowrap typography-meta text-muted-foreground">
                     {facts}
                 </div>
-                {touchActions ? actions : (
+                {touchActions ? (
+                    <CompactFooterActions label={t('chat.messageBody.actions.moreActions')} actions={footerSheetActions}
+                        timestamp={footerTimestamp} sheetOpen={actionSheetOpen} openSheet={() => setActionSheetOpen(true)} />
+                ) : (
                     <div className={TURN_ACTION_GROUP_CLASS} data-message-action-group="true">
-                        {actions}
+                        {actionButtons}
                     </div>
                 )}
             </div>

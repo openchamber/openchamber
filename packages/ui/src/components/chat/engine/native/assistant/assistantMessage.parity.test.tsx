@@ -801,6 +801,87 @@ test('mobile puts answer actions behind the sheet button', async () => {
     expect(document.querySelector('#mobile-overlay-root [role="dialog"]')?.getAttribute('aria-label')).toBe(button.getAttribute('aria-label'));
     expect(hub.getOverlaySnapshot().length).toBe(1);
 });
+function desktopPointer() {
+    Object.defineProperty(browser, '__OPENCHAMBER_ELECTRON__', { value: { runtime: 'electron' } });
+    let coarse = true;
+    const match = browser.matchMedia.bind(browser);
+    browser.matchMedia = (query) => {
+        const media = match(query);
+        if (query === '(pointer: coarse)' || query === '(hover: none)') Object.defineProperty(media, 'matches', { value: coarse });
+        return media;
+    };
+    return async (next: boolean) => {
+        coarse = next;
+        await act(async () => {
+            window.dispatchEvent(new Event('resize'));
+            await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+        });
+    };
+}
+
+const compactTrigger = '[data-message-footer] button[data-message-action-group]';
+for (const renderer of ['react', 'native'] as const) {
+    test(`${renderer} drops the open menu when leaving the compact footer`, async () => {
+        const setCoarse = desktopPointer();
+        const container = (await draw(assistant()))[renderer];
+        const button = container.querySelector<HTMLButtonElement>(compactTrigger);
+        if (!button) throw new Error('Missing compact footer trigger');
+        await act(async () => { button.click(); });
+        expect(document.querySelector('[role="menu"]')).not.toBeNull();
+        await setCoarse(false);
+        expect(button.isConnected).toBe(false);
+        expect(document.querySelector('[role="menu"]')).toBeNull();
+        await setCoarse(true);
+        expect(container.querySelector(compactTrigger)).not.toBeNull();
+        expect(document.querySelector('[role="menu"]')).toBeNull();
+    });
+    test(`${renderer} compact keyboard menu keeps its trigger and focus across redraws`, async () => {
+        desktopPointer();
+        const fixture = await draw(assistant());
+        const button = fixture[renderer].querySelector<HTMLButtonElement>(compactTrigger);
+        if (!button) throw new Error('Missing compact footer trigger');
+        for (const key of ['ArrowDown', 'ArrowUp', 'n', 'p']) {
+            button.focus();
+            await act(async () => { button.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: key.length === 1, bubbles: true, cancelable: true })); });
+            const menu = document.querySelector('[role="menu"]');
+            if (!menu) throw new Error('Missing keyboard menu');
+            const items = menu.querySelectorAll('[role="menuitem"]:not([aria-disabled="true"])');
+            const target = items[key === 'ArrowUp' || key === 'p' ? items.length - 1 : 0];
+            expect(document.activeElement === target).toBe(true);
+            await draw(assistant(), 'default', fixture.hub);
+            expect(button.getAttribute('aria-haspopup')).toBe('menu');
+            expect(button.getAttribute('aria-expanded')).toBe('true');
+            expect(button.getAttribute('aria-controls')).toBe(menu.id);
+            expect(document.activeElement === target).toBe(true);
+            await act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+            await act(async () => { await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())); });
+            expect(document.querySelector('[role="menu"]')).toBeNull();
+            expect(button.getAttribute('aria-expanded')).toBe('false');
+            expect(button.hasAttribute('aria-controls')).toBe(false);
+            expect(document.activeElement === button).toBe(true);
+        }
+    });
+    for (const input of ['mouse', 'keyboard', 'touch'] as const) {
+        test(`${renderer} compact desktop footer opens the correct actions for ${input} on a coarse pointer device`, async () => {
+            desktopPointer();
+            const container = (await draw(assistant()))[renderer];
+            const button = container.querySelector<HTMLButtonElement>(compactTrigger);
+            if (!button) throw new Error('Missing compact footer trigger');
+            await act(async () => {
+                if (input === 'keyboard') button.click();
+                else button.dispatchEvent(Object.assign(new MouseEvent('click', { bubbles: true, detail: 1 }), { pointerType: input }));
+            });
+            const menu = document.querySelector('[role="menu"]');
+            const sheet = document.querySelector('#mobile-overlay-root [role="dialog"]');
+            expect(input === 'touch' ? menu : sheet).toBeNull();
+            const actions = input === 'touch' ? sheet : menu;
+            expect(button.getAttribute('aria-haspopup')).toBe(input === 'touch' ? 'dialog' : 'menu');
+            expect(button.getAttribute('aria-expanded')).toBe('true');
+            expect(actions?.textContent).toContain('Copy answer');
+            expect(actions?.textContent).toContain('Fork from here');
+        });
+    }
+}
 test('tablet uses the same sheet trigger as the React footer', async () => {
     browser.happyDOM.setViewport({ width: 900, height: 1100 });
     Object.defineProperty(browser.navigator, 'maxTouchPoints', { configurable: true, value: 1 });
