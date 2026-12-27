@@ -155,4 +155,11 @@ describe("ProjectActionEditorDialog", () => {
     const desktop = await open("edit-shared");
     expect(Math.abs((desktop.layout(part("run-in"))?.y ?? 0) - (desktop.layout(part("name"))?.y ?? 0)) < 80).toBe(true);
   });
+
+  test("the command field is two lines tall on a phone and six on a desktop", async () => {
+    const phone = await openUnit("project-action-editor-dialog", { platform: "ios", width: 390, height: 844 }, { state: "project-action-editor-dialog-new" });
+    expect(Math.round(phone.layout(part("command"))?.height ?? 0)).toBe(82);
+    const desktop = await open("new");
+    expect(Math.round(desktop.layout(part("command"))?.height ?? 0)).toBe(162);
+  });
 });

@@ -5,6 +5,7 @@ import { buildProjectActionDesktopForwardOptions, PROJECT_ACTION_ICONS } from "@
 import { PROJECT_ACTION_PLATFORMS as PLATFORMS, projectActionIconName } from "@/components/sections/projects/projectSetupModel";
 import type { ProjectActionPlatform as Platform } from "@/components/sections/projects/projectSetupModel";
 
+import { touchType } from "../host/touch-type";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
@@ -202,7 +203,7 @@ export function ProjectActionEditorDialog(props: ProjectActionEditorDialogProps)
                   onChange={(value) => update({ command: value })}
                   placeholder={t("settings.projects.actions.field.commandPlaceholder")}
                   accessibilityLabel={t("settings.projects.actions.field.command")}
-                  fieldMinHeight={132}
+                  fieldMinHeight={touchType() ? 52 : 132}
                   class="font-mono text-xs leading-[16px] max-[1025px]:pointer-coarse:leading-[21.333px]"
                 />
               </View>
