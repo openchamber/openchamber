@@ -12,6 +12,7 @@ import type { FormRequest, PermissionRequest } from "@/lib/opencode/model";
 
 import { isFormRequestNotFoundError } from "@/sync/form-request-error";
 
+import { livePermissionHints } from "../../chat/contracts/permission";
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
 import { filesystemHome } from "../../sources/filesystem-home";
 import { sideForms, sidePermissions as sideAsks } from "../../sources/native-signals";
@@ -54,6 +55,7 @@ export type BtwRequestCards = {
  * the fork's forms appears or settles (`Data.sideForms`). A failed read keeps the forms already shown.
  */
 export function createBtwRequests(sessionId: string, directory: string): BtwRequestCards {
+  const shortcutHints = livePermissionHints();
   const offline = chatActionUnavailable;
   const displayPath = (path: string) => formatPathForDisplay(path, filesystemHome()?.home);
   const asks = computed(() => sideAsks().items
@@ -74,7 +76,12 @@ export function createBtwRequests(sessionId: string, directory: string): BtwRequ
           });
         },
       },
-      actions: { offline: offline(), canSave: canSavePermission(ask.save), savePatterns: describeSavePatterns(ask.action, ask.save).map(displayPath) },
+      actions: {
+        offline: offline(),
+        canSave: canSavePermission(ask.save),
+        savePatterns: describeSavePatterns(ask.action, ask.save).map(displayPath),
+        shortcutHints: shortcutHints(permission),
+      },
     } satisfies PermissionCardProps,
   }));
 

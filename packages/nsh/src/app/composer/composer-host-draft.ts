@@ -150,6 +150,8 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     return id ? listed().items.find((item) => item.id === id) : undefined;
   };
   const btwBusy = () => btwRow()?.busy === true;
+  const btwTurnHeld = signal(false);
+  const btwWorking = () => btwBusy() && !btwTurnHeld();
   const btwDirectory = () => btwPanel().btwDirectory ?? props.directory;
   effect(() => {
     if (btwActive()) return holdActiveBtwComposer();
@@ -424,7 +426,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   return {
     drafts, PINNED, MAILBOX, pinnedSelection, pinnedCatalog, draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
     blocked, checks, btwSelection, btwComposerId, btwPanel, show, btwDirectory, draftTargetState, target, targetDirectory, theme, exiting,
-    prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, composerSession, draftDirectory, focusEditor, draftDefaultsPending, btwBusy,
+    prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, composerSession, draftDirectory, focusEditor, draftDefaultsPending, btwBusy, btwTurnHeld, btwWorking,
     row, agentPick, agentSaved, agentPromptName, agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog,
     agentRoutedByAuto, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,
     starting, missingAttachments, editKey, sessionCommands, btwPanels, submitGuest, start, publishClearance, btwVisible, draftCentered,

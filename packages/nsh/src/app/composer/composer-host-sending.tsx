@@ -46,7 +46,7 @@ import { stopSession } from "./stop-take-back";
 export function createComposerSending(draftState: ComposerHostDraft, targetState: ComposerHostTargets, props: ComposerHostProps) {
   const {
     drafts, PINNED, MAILBOX, pinnedSelection, pinnedCatalog, choices, IS_MOBILE, btwActive, btwComposerId, newDraft, api, key, blocked, composerSession, draftDirectory, focusEditor,
-    draftDefaultsPending, referenceTarget, inlineTarget, btwBusy, btwDirectory, busy, row, agentPick, agentSaved, agentPromptName,
+    draftDefaultsPending, referenceTarget, inlineTarget, btwWorking, btwDirectory, busy, row, agentPick, agentSaved, agentPromptName,
     agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog, agentRoutedByAuto, draftIdentity, checks,
   } = draftState;
   const { btwSelection, setEditorText, working, queue, shortcut } = targetState;
@@ -169,7 +169,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
   // session UI store, under React's non-customizable abort_run shortcut, which the shortcut bridge
   // binds). React logs a failed abort; here it says so in a toast rather than doing nothing visible.
   // Stopping a prompt nothing answered yet takes it back into an empty composer (stop-take-back.ts).
-  const canStop = () => btwActive() ? btwBusy() : Boolean(props.sessionId) && working();
+  const canStop = () => btwActive() ? btwWorking() : Boolean(props.sessionId) && working();
   const stopping = new Set<string>();
   const stop = (sessionId: string) => {
     if (stopping.has(sessionId)) return;

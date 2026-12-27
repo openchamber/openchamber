@@ -1,12 +1,14 @@
-import { computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { Data } from "openchamber-native";
+import { Data, Transcript as NativeTranscript } from "openchamber-native";
 
 import type { LastMessageState } from "@/components/chat/sessionErrorNoticeState";
+import { useRecoverableQuestionsStore } from "@/sync/recoverable-questions";
 
 import { t } from "../../lib/i18n";
 import { unreadHistory } from "../../sources/native-signals";
 import { Transcript, type TranscriptView } from "../../chat/Transcript";
+import { select } from "../../state/bind";
 import type { TranscriptStore } from "../../stores/transcript";
 import { chatColumnPadding } from "../../ui/chat-column-padding";
 import { FormCard } from "../../ui/form-card";
@@ -16,6 +18,7 @@ import { PermissionCard } from "../../ui/permission-card";
 import { SessionErrorNotice } from "../../ui/session-error-notice";
 import { fadeMask, scrollEdges, type ScrollEdges, type ScrollGeometry } from "../../ui/scroll-shadow";
 import { Spinner } from "../../ui/spinner";
+import { formsHoldTurn } from "../chat/assistant-status";
 import { createBtwRequests, type BtwRequestCards } from "./btw-requests";
 import { claimSideSession, createSideTranscript } from "./side-session";
 
@@ -31,14 +34,24 @@ const FADE = 32;
  * session (`Data.followSide`), its rows past the boundary fill a transcript store of their own, and
  * its permission requests and forms come from `createBtwRequests`.
  */
-export function LiveBtwBody(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; testID?: string }) {
+export function LiveBtwBody(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; onTurnHeld?: (held: boolean) => void; testID?: string }) {
   const holds = claimSideSession(props.sessionId);
   return () => holds() ? untracked(() => <SideMessages {...props} />) : null;
 }
 
-export function SideMessages(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; testID?: string }) {
+export function SideMessages(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; onTurnHeld?: (held: boolean) => void; testID?: string }) {
   const store = createSideTranscript(props.sessionId, props.boundaryMessageID, true);
   const requests = createBtwRequests(props.sessionId, props.directory);
+  const releasedForms = select(useRecoverableQuestionsStore, (state) => state.releasedForms);
+  const turnHeld = computed(() => {
+    if (requests.permissions().length > 0) return true;
+    const forms = requests.forms().map(({ props: { form } }) => form);
+    if (forms.length === 0) return false;
+    store.rows();
+    return formsHoldTurn(forms, NativeTranscript.sideMessages(), props.sessionId, releasedForms());
+  });
+  effect(() => props.onTurnHeld?.(turnHeld()));
+  cleanup(() => props.onTurnHeld?.(false));
   return (
     <BtwMessages
       testID={props.testID}

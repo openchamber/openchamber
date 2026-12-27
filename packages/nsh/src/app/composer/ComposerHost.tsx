@@ -109,7 +109,7 @@ export function ComposerHost(props: ComposerHostProps) {
   const {
     PINNED, pinnedSelection, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder, blocked, checks,
     btwComposerId, btwPanel, show, target, targetDirectory, exiting, prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, draftDirectory, focusEditor,
-    btwBusy, agentPromptName, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,
+    btwBusy, btwTurnHeld, agentPromptName, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,
     starting, missingAttachments, editKey, sessionCommands, btwPanels, submitGuest, start, publishClearance, btwVisible, draftCentered,
   } = draftState;
 
@@ -244,6 +244,7 @@ export function ComposerHost(props: ComposerHostProps) {
         directory={ref.directory}
         boundaryMessageID={btwPanel().boundaryMessageID}
         working={btwBusy()}
+        onTurnHeld={(held) => btwTurnHeld.set(held)}
       />
     )),
   };
