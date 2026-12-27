@@ -63,12 +63,13 @@ export const createSubmit = ({ store, settings, now }: { store: LandingStore; se
     await checkChanges(top, project, landing, current);
     if (args.length && !landing.command) throw refuse(`args go to the project's own landing command, and this project has none. Leave args out. ${again}`);
 
-    const judgedByLead = proof === 'lead' || (!landing.proof && !landing.command);
     const state = await readState(top);
     const earlier = store.ofItem(submitter.item).filter((record) => OPEN_STATES.includes(record.state));
+    const byLead = proof === 'lead' || earlier.some((record) => record.byLead);
+    const judgedByLead = byLead || (!landing.proof && !landing.command);
     const same = earlier.findLast((record) => record.tree === state.tree && record.message === message && record.args.join('\0') === args.join('\0')
       && ['judge', 'queued', 'proving', 'landing'].includes(record.state));
-    if (same) return { record: same, repeated: true, judgedByLead };
+    if (same) return { record: same, repeated: true, judgedByLead: same.state === 'judge' };
 
     const reused = earlier.findLast((record) => REUSED.includes(record.state));
     const id = reused?.id ?? landingId();
@@ -77,7 +78,7 @@ export const createSubmit = ({ store, settings, now }: { store: LandingStore; se
     await keepSnapshot(project, id, snapshot);
     const at = now();
     return { repeated: false, judgedByLead, record: {
-      ...submitter, id, project, directory: top, message, args, snapshot, tree: state.tree,
+      ...submitter, id, project, directory: top, message, args, snapshot, tree: state.tree, ...(byLead && { byLead }),
       state: judgedByLead ? 'judge' : 'queued', at, submitted: reused?.snapshot ? reused.submitted : at,
       returns: reused?.returns ?? earlier.at(-1)?.returns ?? 0, runs: 0, turns: reused?.turns ?? 0, outbox: [],
     } };

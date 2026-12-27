@@ -26,6 +26,7 @@ let busy;
 let archived;
 let squads;
 let store;
+let cardsOff;
 
 const git = (directory, ...args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const write = (directory, name, text) => fs.writeFileSync(path.join(directory, name), text);
@@ -38,6 +39,7 @@ const server = () => {
     dataDir,
     approval: {
       propose: async ({ script }, { sessionId }) => {
+        if (cardsOff) throw new OpenChamberControlError('Workflows are turned off in OpenChamber settings', 403);
         const runId = `wf_${runs.size + 1}`;
         runs.set(runId, { attempt: 0, state: 'awaiting-approval', script, sessionId });
         return { runId };
@@ -46,7 +48,7 @@ const server = () => {
         if (!runs.has(runId)) throw new OpenChamberControlError('gone', 404);
         return runs.get(runId);
       },
-      decline: async ({ runId }) => Object.assign(runs.get(runId), { state: 'declined' }),
+      withdraw: async ({ runId }) => Object.assign(runs.get(runId), { state: 'declined' }),
     },
     squads: () => squads,
     leads: () => [LEAD],
@@ -102,6 +104,7 @@ beforeEach(() => {
   git(repo, 'commit', '-qm', 'first');
   git(repo, 'branch', 'work');
   clock = Date.now();
+  cardsOff = false;
   open = [];
   posts = [];
   notes = [];
@@ -121,7 +124,7 @@ afterEach(async () => {
 });
 
 describe('turning landing on', () => {
-  it('refuses work until the user pressed Run, and shows them every setting', async () => {
+  it('refuses work until the user approved the card, and shows them every setting', async () => {
     const runtime = server();
     const directory = copyOf('one');
     write(directory, 'a.txt', 'two\n');
@@ -129,7 +132,7 @@ describe('turning landing on', () => {
     await expect(submit(runtime, 'ses_one', land)).rejects.toThrow(/user has not turned landing on/);
     const { runId, landing } = await runtime.execute(LEAD, { landing: { branch: 'work', proof: 'test -f a.txt', minutes: 7 } });
     expect(landing).toContain('It is not on yet');
-    for (const shown of ['work', 'test -f a.txt', '7 min', repo, 'never pushes']) expect(runs.get(runId).script).toContain(shown);
+    for (const shown of ['work', 'test -f a.txt', 'up to 7 minutes', repo, 'nothing is pushed']) expect(runs.get(runId).script).toContain(shown);
     await expect(submit(runtime, 'ses_one', land)).rejects.toThrow(/user has not turned landing on/);
     await runtime.execute(LEAD, { landing: { branch: 'work', proof: 'true' } });
     expect(runs.get(runId).state).toBe('declined');
@@ -143,11 +146,25 @@ describe('turning landing on', () => {
     await turnOn(runtime, { proof: 'true' });
     await runtime.execute(LEAD, { landing: { branch: 'work', proof: 'false' } });
     const { landing } = await runtime.execute(LEAD, {});
-    expect(landing).toContain('Proof: true');
+    expect(landing).toContain('checks them with "true"');
     expect(landing).toContain('Waits for the user');
     await runtime.execute(LEAD, { landing: { off: true } });
     expect((await runtime.execute(LEAD, {})).landing).toContain('Landing is off');
     expect(runs.get('wf_2').state).toBe('declined');
+  });
+
+  it('says on the card that the own command of a project may push', async () => {
+    const runtime = server();
+    const { runId } = await runtime.execute(LEAD, { landing: { branch: 'work', command: 'sh land.sh', minutes: 1 } });
+    expect(runs.get(runId).script).toContain('may also send them to a server');
+    expect(runs.get(runId).script).not.toContain('nothing is pushed');
+  });
+
+  it('names the switch when workflows are off, and keeps nothing waiting', async () => {
+    const runtime = server();
+    cardsOff = true;
+    await expect(runtime.execute(LEAD, { landing: { branch: 'work', proof: 'true' } })).rejects.toThrow(/Workflow tool/);
+    expect((await runtime.execute(LEAD, {})).landing).not.toContain('Waits for the user');
   });
 
   it('forgets a proposal whose card is gone', async () => {
@@ -215,6 +232,8 @@ describe('landing with the built-in queue', () => {
     expect(posts[0].text).toContain('ended with exit code 1');
     expect(posts[0].text).toContain('expected two');
     expect(posts[0].text).toContain(last('ses_one').log);
+    expect(posts[0].text).toContain(`land:{directory:${JSON.stringify(directory)},message:"fix: a"}`);
+    await expect(submit(runtime, 'ses_one', { directory, message: 'fix(chat): keep the draft on a failed send' })).rejects.toThrow(/message of the example/);
     expect(posts[2].text).toContain('needs your decision');
     expect(store.ofItem('ses_one')).toHaveLength(1);
     expect(last('ses_one')).toMatchObject({ state: 'decision', returns: 3 });
@@ -456,6 +475,26 @@ it('waits for the lead when there is no proof, and lands once it judged the item
   await runtime.settledNow();
   expect(notes).toHaveLength(1);
   expect(notes[0]).toMatchObject({ owner: LEAD, kind: 'limit', text: expect.stringContaining('waits for your judgement for 5 h') });
+  runtime.judged(LEAD, ['ses_one']);
+  await runtime.settledNow();
+  expect(last('ses_one').state).toBe('landed');
+});
+
+it('keeps the judgement a worker asked for when it submits again without asking', async () => {
+  const runtime = server();
+  await turnOn(runtime, { proof: 'grep -q good a.txt' });
+  const directory = copyOf('one');
+  write(directory, 'a.txt', 'bad\n');
+  const land = { directory, message: 'a' };
+  expect((await submit(runtime, 'ses_one', { ...land, proof: 'lead' })).judgedByLead).toBe(true);
+  expect(await submit(runtime, 'ses_one', land)).toMatchObject({ repeated: true, judgedByLead: true });
+  runtime.judged(LEAD, ['ses_one']);
+  await runtime.settledNow();
+  expect(last('ses_one').state).toBe('returned');
+  write(directory, 'a.txt', 'good\n');
+  expect((await submit(runtime, 'ses_one', land)).judgedByLead).toBe(true);
+  await runtime.settledNow();
+  expect(last('ses_one').state).toBe('judge');
   runtime.judged(LEAD, ['ses_one']);
   await runtime.settledNow();
   expect(last('ses_one').state).toBe('landed');

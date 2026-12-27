@@ -1,6 +1,7 @@
 import type { SqliteConnection } from '../message-search/sqlite.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { LandingView } from '../landing/runtime.js';
+import { APPROVAL_RUN } from '../landing/settings.js';
 import { shownId, storedId } from '../pools/names.js';
 import { boardInput, inputError, LISTS, type Board, type BoardItem } from './contracts.js';
 import { copiesLines, landingDetails, landingItems } from './landing-items.js';
@@ -64,7 +65,7 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, 
   const project = (owner: string, { team, squads, closedTasks, followUps, runs, landings, unread }: Awaited<ReturnType<typeof gather>>): Board => {
     const at = now();
     const judged = marks.read(owner);
-    const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.map(runItem)]
+    const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.filter(({ name, state }) => name !== APPROVAL_RUN || state === 'awaiting-approval').map(runItem)]
       .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over' } : item));
     const items = landingItems(found, landings).map((item) => applyMark(item, judged.get(item.id)));
     return {

@@ -15,7 +15,8 @@ const recordOf = (records: readonly LandingRecord[], item: string) => {
 const queueText = (record: LandingRecord, { branches }: LandingView) => (branches.has(record.project)
   ? 'waits in the landing queue' : 'landing was turned off for its project, so it waits');
 
-const settled = (item: BoardItem, { endedAt = 0 }: LandingRecord) => (item.state === 'submitted' || item.state === 'landed') && (item.resultAt ?? 0) <= endedAt;
+const covers = ({ endedAt = 0 }: LandingRecord, { lands, resultAt }: BoardItem) => lands === true || (resultAt ?? 0) <= endedAt;
+const settled = (item: BoardItem, record: LandingRecord) => (item.state === 'submitted' || item.state === 'landed') && covers(record, item);
 
 const overlay = (item: BoardItem, record: LandingRecord, view: LandingView): BoardItem => {
   const { state, at: since, why = null, commit } = record;
@@ -65,7 +66,7 @@ const nextFor = (record: LandingRecord, { state, settledBy }: BoardItem, native:
 
 export const landingDetails = (details: ItemDetails, item: BoardItem, view: LandingView, now: number): ItemDetails => {
   const record = recordOf(view.records, item.id);
-  if (!record || record.state === 'closed' || (record.endedAt !== undefined && (item.resultAt ?? 0) > record.endedAt)) return details;
+  if (!record || record.state === 'closed' || (record.endedAt !== undefined && !covers(record, item))) return details;
   const { project, directory, state, at, why, commit, log, returns } = record;
   const branch = view.branches.get(project);
   const lines = [

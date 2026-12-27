@@ -38,6 +38,11 @@ questions go out at once.
   gone (cause `stopped`) and a failed turn are shown as `stopped without a
   result`. For other sessions failures, cancellations, decisions and
   `wakesLead` pass a watch at once.
+- A lead's child that handed its changes over with `land` and needs no judging
+  (`metadata.lands`, `../landing/`) is stored and wakes nobody,
+  unless it also answers a message of the lead (`wakesLead`). A squad's result
+  note is `quiet` the same way when all its work landed. An owner that is no
+  lead, or that chose `immediate`, still gets both.
 - `acceptNote` puts a squad's result and silence notes, and what waits past its
   limit (`../landing/`, state `overdue`), into the lead's
   catch-all batch, so agents and squads that stop together arrive as one

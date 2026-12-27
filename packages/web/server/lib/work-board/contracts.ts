@@ -23,6 +23,7 @@ export interface BoardItem {
   tokens: number | null;
   cost: number | null;
   resultAt: number | null;
+  lands?: true | undefined;
   settledBy?: string | undefined;
   owed?: Owed | undefined;
   free?: boolean | undefined;

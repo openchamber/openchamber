@@ -7,7 +7,8 @@ projection over what other modules store. The only thing it owns is the
 ## Invariants
 
 - An item is a squad task (`<squadId>/<key>`), an `ownWork` session (its
-  session ID) or a workflow run (its run ID). IDs are stable, agents keep them
+  session ID) or a workflow run (its run ID; the
+  `turn-on-landing` card only while the user has not answered it). IDs are stable, agents keep them
   between calls.
 - States: `planned` (a dependency is unmet), `ready` (waits only for a slot, a
   lock or a pause), `working` (also while it waits on its own build or timer),
@@ -40,7 +41,9 @@ projection over what other modules store. The only thing it owns is the
   the mark would start its landing.
 - The landing record decides over the source of an item, except where the
   source needs the owner: a question stays a question. Judging an item that lands
-  only after acceptance starts its landing.
+  only after acceptance starts its landing. Landing can end before the turn that
+  submitted it does, so a last report with `lands` is settled by the record
+  whichever came first; any other result counts by time.
 - Copies with changes that no agent claims are one line per project.
 - A mark holds through the time of the result it saw (`through`). A newer
   result puts the item back.

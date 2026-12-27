@@ -28,7 +28,7 @@ export interface ObservedTeam {
   live: ReadonlyMap<string, number>;
   held: ReadonlySet<string>;
   known: ReadonlySet<string>;
-  reports: ReadonlyMap<string, { state: string; at: number; text: string; wait?: WaitNote | undefined }>;
+  reports: ReadonlyMap<string, { state: string; at: number; text: string; wait?: WaitNote | undefined; lands?: true | undefined }>;
 }
 interface Options extends TeamStatusSources {
   journal: LeadJournal;
@@ -143,7 +143,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
         sessionId: worker.sessionId, title: worker.title ?? title, machine: worker.machine, model: worker.model ?? null,
         state, stateSince,
         lastProgressAt: steps.get(key) ?? (Math.max(worker.idle ?? 0, report?.at ?? 0) || null),
-        lastReport: report ? { state: report.state, at: report.at, summary: shorten(report.text) } : null,
+        lastReport: report ? { state: report.state, at: report.at, summary: shorten(report.text), ...(report.lands && { lands: report.lands }) } : null,
         wait, idle: state === 'idle', stalled: measured ? isOverEstimate(measured, now) : wait ? null : false,
         hung: state === 'waiting' && measured !== undefined && isHung(measured, now),
         assignmentId: assignment?.id ?? null, assignedAt, assignments: assignment?.total ?? (assignedAt === null ? 0 : 1),

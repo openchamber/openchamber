@@ -278,6 +278,8 @@ A final report can hand the worker's copy over with `land` (`../landing/`).
 open: dependents wait for it, except a `result` dependency and its check, and the
 squad does not finish. A returned change requeues the task with the log and does
 not use up `maxRework`. Work the owner has to judge first gets `requireAcceptance`.
+When every task landed, apart from checks that passed and cancelled tasks, the result note is `quiet`:
+a lead finds it on the board and is not woken.
 
 At the correction limit `squad.resolve` names the escalated attempt so a
 replayed decision cannot grant another retry. Cancellation skips its blocked

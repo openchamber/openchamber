@@ -39,14 +39,14 @@ function workers() {
   return { local, prompts, sessions, notes: owner.state.notes };
 }
 
-async function runSquad(tasks, scenario, limit = 2, landings = undefined) {
+async function runSquad(tasks, scenario, limit = 2, landings = undefined, collect = undefined) {
   const dataDir = mkdtempSync(join(tmpdir(), 'squad-flow-'));
   const { local, prompts, notes, sessions } = workers();
   const owner = 'ses_owner';
   const client = () => ({ session: { get: async ({ sessionID }) => ({
     id: sessionID, location: { directory: dataDir }, metadata: sessions.get(sessionID)?.state.metadata,
   }) } });
-  const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), () => {}, undefined, undefined, undefined, landings);
+  const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), () => {}, undefined, undefined, collect, landings);
   let runtime = open();
   const poolRuntime = { executeAction: (...args) => runtime.executeAction(...args), readCaller: (id) => runtime.readCaller(id),
     details: (...args) => runtime.details(...args), landings: () => runtime.landings };
@@ -467,4 +467,21 @@ it('lands a task its owner has to judge only after they accept it', () => {
     await act('squad.accept', { key: 'build', reason: 'Good' });
     expect(runtime.landings().gate(records[0])).toBe('go');
   }, 2, port);
+});
+
+it('says quietly that a squad ended when all its work landed, and aloud when something is left to read', async () => {
+  for (const [others, quiet] of [[[{ key: 'check', brief: 'Check', verifies: 'build' }], true], [[{ key: 'read', brief: 'Read' }], undefined]]) {
+    const { records, port } = landingDesk();
+    const collect = vi.fn(async () => true);
+    await runSquad([{ key: 'build', brief: 'Build' }, ...others], async ({ runtime, prompts, tick, report, idle }) => {
+      await report(prompts[0], 'Built', { land });
+      await idle(prompts[0]);
+      await tick();
+      await report(prompts[1], 'Fine');
+      await idle(prompts[1]);
+      runtime.landings().release({ ...records[0], state: 'landed' });
+      await tick();
+      expect(collect.mock.calls.filter(([, { kind }]) => kind === 'result').map(([, note]) => note.quiet)).toEqual([quiet]);
+    }, 2, port, collect);
+  }
 });

@@ -43,7 +43,7 @@ export const parseInput = <T>(result: z.ZodSafeParseResult<T>) => {
 };
 export type Config = z.infer<typeof config>;
 export type QuotaConfig = Extract<Config, { mode: 'quota' }>;
-export interface SquadNote { id: string; squad: string; kind: 'result' | 'stall' | 'limit'; text: string }
+export interface SquadNote { id: string; squad: string; kind: 'result' | 'stall' | 'limit'; text: string; quiet?: true | undefined }
 export type WatchReports = {
   accept: (owner: string, id: string, message: DispatchResultMessage, wake: boolean) => Promise<boolean>;
   matches: (owner: string, child: string) => boolean;

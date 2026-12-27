@@ -337,10 +337,11 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     console.log(`[dispatch-results] gave ${entry.sessionId} the report tool`);
   };
 
-  const mintForParent = (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true; cause?: ReportCause }, wait = entry.waiting) => {
+  const mintForParent = (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true; cause?: ReportCause; lands?: true | undefined }, wait = entry.waiting) => {
     entry.messageId = createMessageId(now());
     if (target) entry.targetIdleId = target;
     const outgoing = buildMessage({ sessionId: entry.sessionId, title, ...message });
+    if (message.lands) outgoing.metadata.lands = true;
     if (message.status === 'waiting' && wait) outgoing.metadata.wait = waitNote(wait);
     entry.outgoing = outgoing;
     return 'minted' as const;
@@ -382,7 +383,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
         delete entry.episode;
       }
       const { outcome, body } = turns.length > 0 || entry.held ? combinedOutcome(turns, entry, notice) : { outcome: COMPLETED, body: '' };
-      const message: Parameters<typeof mintForParent>[3] = { outcome, body: [statusHeader(report), ...passed, body].filter(Boolean).join('\n\n'), status: report.state };
+      const message: Parameters<typeof mintForParent>[3] = { outcome, body: [statusHeader(report), ...passed, body].filter(Boolean).join('\n\n'), status: report.state, lands: report.lands };
       if (answersParent) message.wakesLead = true;
       if (answerNow) message.cause = 'answer';
       return mintForParent(entry, child.title, target.idleId, message);

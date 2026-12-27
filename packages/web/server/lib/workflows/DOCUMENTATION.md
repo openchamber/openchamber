@@ -153,7 +153,8 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
    `../landing/` asks with it before commands may run without a person.
 2. The chat draws the run as a card in place of the call, with Run and Don't
    run; the work-status panel offers the same. Approve starts it; decline ends
-   it as `declined`.
+   it as `declined`. `withdraw` does the same for the server module that
+   proposed it, without telling the session that the user declined.
 3. Running: the sandbox calls `agent()`, each call waits for a permit on its
    target (`MAX_CONCURRENT_AGENTS`), creates its child session and waits for its turn.
    Every change is broadcast as `openchamber:workflow-run` (throttled per run)

@@ -162,13 +162,13 @@ describe('openchamber_report', () => {
 
   describe('land', () => {
     const land = { directory: '/copy', message: 'fix: a' };
-    const desk = (refusal) => {
+    const desk = (refusal, judgedByLead = false) => {
       const calls = [];
       return { calls, landings: {
         prepare: async (given, submitter) => {
           if (refusal) throw new Error(refusal);
           calls.push(['prepare', given, submitter]);
-          return { judgedByLead: false };
+          return { judgedByLead };
         },
         insert: () => calls.push(['insert']), discard: async () => calls.push(['discard']), withoutLand: (item) => calls.push(['withoutLand', item]),
       } };
@@ -180,6 +180,17 @@ describe('openchamber_report', () => {
       await expect(report({ state: 'done', summary: 'Fixed', land }, 'ses_child')).resolves.toMatchObject({ accepted: true, note: expect.stringContaining('Do not wait or watch') });
       expect(writes).toHaveLength(1);
       expect(calls).toEqual([['prepare', land, { item: 'ses_child', owner: 'ses_lead', worker: 'ses_child', title: 'Fixed', directory: '/repo' }], ['insert']]);
+    });
+
+    it('marks the report that needs nothing from the owner, until the next report', async () => {
+      const { report, sessions } = setup(CHILD, { landings: desk().landings });
+      await report({ state: 'done', summary: 'Fixed', land }, 'ses_child');
+      expect(sessions.ses_child.metadata.openchamber.report.lands).toBe(true);
+      await report({ state: 'done', summary: 'Left as it is' }, 'ses_child');
+      expect(sessions.ses_child.metadata.openchamber.report).not.toHaveProperty('lands');
+      const judged = setup(CHILD, { landings: desk(undefined, true).landings });
+      await judged.report({ state: 'done', summary: 'Fixed', land }, 'ses_child');
+      expect(judged.sessions.ses_child.metadata.openchamber.report).not.toHaveProperty('lands');
     });
 
     it('leaves nothing written when it is refused, and nothing queued when the report is', async () => {

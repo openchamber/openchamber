@@ -1294,6 +1294,16 @@ describe('workflow runtime', () => {
     expect(status.agents.filter((agent) => agent.state === 'completed').map((agent) => agent.label).sort()).toEqual(['A', 'B', 'C']);
   });
 
+  it('withdraws a waiting run without a word to the session', async () => {
+    const agents = fakeAgentSessions();
+    const { runtime, act } = await setup(agents);
+    const { runId } = await runtime.proposeToUser({ script: script('return 1') }, { sessionId: 'ses_parent', directory: '/project' });
+    await runtime.withdraw({ runId });
+    await runtime.deliverPending();
+    expect(agents.reports).toEqual([]);
+    expect(await act('workflow.status', { runId })).toMatchObject({ state: 'declined' });
+  });
+
   it('records a decline without waking the session', async () => {
     const agents = fakeAgentSessions();
     const { runtime, act } = await setup(agents);

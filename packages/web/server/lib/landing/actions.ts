@@ -45,7 +45,7 @@ export const createLandingActions = ({ store, settings, queue, directoryOf, now 
     const copies = store.copies(project);
     return [
       approved ? `Landing is on for ${project}. ${describeSettings(project, approved.settings)}` : `Landing is off for ${project}.`,
-      ...(pending ? [`Waits for the user: ${describeSettings(project, pending.settings)} They press Run on the workflow card "turn-on-landing" in the chat of ${pending.by}.`] : []),
+      ...(pending ? [`Waits for the user: ${describeSettings(project, pending.settings)} They press "Run workflow" on the card "turn-on-landing" in the chat of ${pending.by}.`] : []),
       ...(open.length ? [[`Items: ${open.length}`, ...open.slice(0, RECORDS_SHOWN).map(recordText)].join('\n')] : []),
       ...(copies && approved?.settings.copies ? [copiesText(copies)] : []),
       EXAMPLES,
@@ -66,7 +66,7 @@ export const createLandingActions = ({ store, settings, queue, directoryOf, now 
       return { landing: was ? `Landing is off for ${project}. Items on the way wait in the queue. Turning it on again takes the user.` : `Landing was not on for ${project}.` };
     }
     const { runId, description } = await settings.propose(settingsSchema.safeParse(rest), { id: session, directory }, project);
-    return { runId, landing: `Asked the user: ${description} It is not on yet. They press Run on the card "turn-on-landing" in this chat, or Decline. Nothing lands before that. Do not wait for it: end your turn or carry on.` };
+    return { runId, landing: `Asked the user: ${description} It is not on yet. They press "Run workflow" on the card "turn-on-landing" in this chat, or "Don't run". Nothing lands before that. Do not wait for it: end your turn or carry on.` };
   };
 
   const settle = async (session: string, input: Input) => {

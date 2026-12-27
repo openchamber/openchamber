@@ -131,6 +131,7 @@ export const createSessionReport = ({ updateSessionMetadata, readSession, readLa
           at,
           afterIdleId: afterIdleId === undefined ? null : afterIdleId ?? REPORT_NO_IDLE,
           episode: nextEpisode(sessionReportMetadataSchema.safeParse(metadata).data ?? null, { state, minutes, at, waitOver, waitingOn: bound }),
+          lands: prepared && !prepared.judgedByLead ? true : null,
         },
       },
     } : null), { directory });

@@ -265,7 +265,7 @@ the batch comes from the owner's board (`../work-board/`).
   A failure or stop says so ("The session failed: …", "stopped before it
   finished") and keeps any last reply; an empty completed answer says it had
   no text, never silence.
-- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto?, wakesLead?, cause?, wait? }`,
+- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto?, wakesLead?, cause?, wait?, lands? }`,
   `state` one of `completed`, `error`, `cancelled`: how the turn ended.
   `status` is what the child reported (`done`, `waiting`, `needs-decision`,
   `failed`) and is absent when it reported nothing. The UI reads it in
@@ -280,7 +280,8 @@ the batch comes from the owner's board (`../work-board/`).
   escalated? }` from the entry's `waiting`, so a hub can tell the age of a wait
   against its first estimate (`lead.team`, `../session-lead/`) without reading
   the prose. A machine without this change leaves it out. `blocked` is not in
-  it, because a blocker clears without another note.
+  it, because a blocker clears without another note. `lands: true` says the
+  report handed its changes to the landing queue and nobody has to judge them.
 - `delivery: 'steer'`: a parent that is busy reads it at its next step, the
   way OpenCode delivers a subagent report; an idle one is woken by `resume`.
   A parent waiting on a page or a secret card reads it right after the user's

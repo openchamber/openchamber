@@ -698,8 +698,11 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
 
 const VERB_KEYS = new Map(Object.entries(OPENCHAMBER_ACTION_VERB_KEYS));
 
+const landingAskedSchema = z.object({ runId: z.string() });
+
 export const openChamberVerbKey = (envelope: { action: string; data?: unknown } | null | undefined, input: ToolInput | undefined) => {
   if (envelope?.action === 'lead.brief') return leadBriefVerbKey(envelope.data, input);
+  if (envelope?.action === 'lead.landing' && landingAskedSchema.safeParse(envelope.data).success) return 'chat.toolPart.openchamber.action.leadLandingAsk';
   return envelope ? VERB_KEYS.get(envelope.action) : undefined;
 };
 

@@ -6,7 +6,7 @@ import type { createWorkflowServices } from '../workflows/services.js';
 import { createLandingRuntime, type LandingOptions } from './runtime.js';
 
 interface Options extends Pick<LandingOptions, 'dataDir' | 'squads' | 'boardItems' | 'note' | 'post' | 'archiveState' | 'directoryOf' | 'environment'> {
-  workflows: Pick<ReturnType<typeof createWorkflowServices>, 'proposeToUser' | 'status' | 'decline'>;
+  workflows: Pick<ReturnType<typeof createWorkflowServices>, 'proposeToUser' | 'status' | 'withdraw'>;
   index: () => Pick<SessionIndex, 'entries' | 'leads'>;
   client: () => Pick<ReturnType<typeof createOpenCodeClient>, 'session'>;
   readMetadata: (id: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
@@ -14,7 +14,7 @@ interface Options extends Pick<LandingOptions, 'dataDir' | 'squads' | 'boardItem
 
 export const createLandingServer = ({ workflows, index, client, readMetadata, ...options }: Options) => createLandingRuntime({
   ...options,
-  approval: { propose: workflows.proposeToUser, status: workflows.status, decline: workflows.decline },
+  approval: { propose: workflows.proposeToUser, status: workflows.status, withdraw: workflows.withdraw },
   leads: () => Array.from(index().leads(), ({ id }) => id),
   sessions: () => index().entries(),
   busy: async () => new Set(Object.keys(await client().session.active({ signal: AbortSignal.timeout(10_000) }))),

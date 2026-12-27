@@ -50,5 +50,6 @@ export const sessionItems = (team: Team): BoardItem[] => team.members.map((membe
     worker: member.model, machine: member.machine, attempts: member.assignments,
     tokens: sum(member.tokens, subtree.tokens), cost: sum(member.cost, subtree.cost),
     resultAt: Math.max(lastReport?.at ?? 0, member.assignedAt ?? 0) || null, sessionId: member.sessionId,
+    lands: lastReport && lastReport.at >= (member.assignedAt ?? 0) ? lastReport.lands : undefined,
   };
 });

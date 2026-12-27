@@ -3,7 +3,7 @@
 Finished work of agents reaches a local branch without the session that runs
 them. An agent hands over its copy, the server proves the change on top of the
 branch, puts it there as one commit, or gives it back with the reason. It never
-pushes. Web, desktop, hosted mobile and Capacitor share the server. Windows and
+pushes, though a landing command of the project may, and the card says so. Web, desktop, hosted mobile and Capacitor share the server. Windows and
 work on another machine are refused, the agent then says where its changes are.
 
 `runtime.ts` ties the parts together: `settings.ts` (what the user turned on),
@@ -18,7 +18,9 @@ Records live in the `landing_` tables of `<dataDir>/openchamber.sqlite`
 - Landing is a project setting, keyed by the primary worktree root. An agent
   proposes it with `lead.landing`, only the user turns it on. The proposal is a
   workflow run that always waits for approval (`proposeToUser` ignores "start
-  without approval"), and its description shows every setting. An approved
+  without approval"), and its description shows every setting in
+  words for a person who does not read code. With the Workflow tool switched off
+  there is no card, so the proposal is refused and names the switch. An approved
   setting holds until the next one is approved. An agent may turn landing off.
 - `land:{directory,message}` in a final report (`report.send`) is the submit. It
   is checked before the report is stored: a refused submit refuses the report
@@ -60,7 +62,11 @@ Records live in the `landing_` tables of `<dataDir>/openchamber.sqlite`
 - The author gets the first 2 failures, the owner the third. An error of the
   queue itself is tried 3 times in a row and then goes to the owner without
   counting as a return. Waiting for a folder is not an error. An archived or deleted author sends it to the owner at once.
-- A landed item wakes nobody.
+- A landed item wakes nobody, and neither does the report that submitted it
+  (`lands` in the report, `../watch/`). A returned one goes to its author
+  with its own `land` call to repeat, args included. The
+  owner of `judge` work hears of it with its next batch, and work submitted once
+  with `proof:"lead"` keeps that for every later submit until it ends (`byLead`).
 - A squad task with `land` stays open for its squad until it landed: what
   depends on it waits, and the squad does not finish (`../pools/landing.ts`).
   A return requeues the task and does not count toward `maxRework`. The squad is

@@ -67,7 +67,7 @@ const entrySchema = z.object({
   outgoing: z.object({
     text: z.string(),
     description: z.string(),
-    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), assignment: assignmentSchema.optional(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional(), cause: z.enum(REPORT_CAUSES).optional().catch(undefined), wait: waitNoteSchema.optional() }),
+    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), assignment: assignmentSchema.optional(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional(), cause: z.enum(REPORT_CAUSES).optional().catch(undefined), wait: waitNoteSchema.optional(), lands: z.literal(true).optional() }),
   }).optional(),
   ...statusEntryFields,
 });

@@ -64,7 +64,7 @@ it('sorts squad tasks and runs by what the owner has to do with them', async () 
   finish(pool, 'asks', { summary: 'Which color?', state: 'needs-decision', question: 'Red or blue?' });
   finish(pool, 'partial', { summary: 'Half of it works', outcome: 'partial' });
   finish(pool, 'accepted', { summary: 'All green', outcome: 'pass' });
-  const text = (await board({ pools: [pool], runs: [run(), run({ id: 'wf_87654321', state: 'waiting', questions: [{ question: 'Ship it?', askedAt: NOW }] })] }).execute(owner, {})).board;
+  const text = (await board({ pools: [pool], runs: [run(), run({ id: 'wf_landing1', name: 'turn-on-landing' }), run({ id: 'wf_87654321', state: 'waiting', questions: [{ question: 'Ship it?', askedAt: NOW }] })] }).execute(owner, {})).board;
   const { 'Need a decision': decisions, 'To judge': judge, Finished: finished, Working: working, Counts: counts } = sections(text);
   expect(decisions).toContain(`${idOf(pool, 'asks')}`);
   expect(decisions).toContain('Red or blue?');
@@ -72,6 +72,7 @@ it('sorts squad tasks and runs by what the owner has to do with them', async () 
   expect(judge).toContain('ended as partial: Half of it works');
   expect(finished).toContain('wf_12345678');
   expect(judge).not.toContain('wf_12345678');
+  expect(text).not.toContain('wf_landing1');
   expect(judge).not.toContain(idOf(pool, 'accepted'));
   expect(working).toContain(idOf(pool, 'works'));
   expect(counts).toContain('1 planned');
@@ -358,6 +359,22 @@ it('shows where each submitted item is, and only a decision asks for the owner',
   const { item } = await work.execute(owner, { item: idOf(pool, 'stuck') });
   for (const part of ['returned 3 times', 'log /log', 'decision:"retry"', 'squad.rework']) expect(item).toContain(part);
   expect((await work.execute(owner, { item: idOf(pool, 'arrived') })).item).toContain('0123456789abcdef');
+});
+
+it('counts work as landed when landing ended before the turn that submitted it', async () => {
+  const member = (sessionId, lands, assignedAt = NOW - 30 * MINUTE) => ({
+    sessionId, title: sessionId, machine: null, model: 'p/m', state: 'done', stateSince: NOW, lastProgressAt: null,
+    lastReport: { state: 'done', at: NOW, summary: 'Done', ...(lands && { lands }) }, wait: null,
+    idle: false, stalled: null, hung: false, assignmentId: null, assignedAt, assignments: 1, trackId: null, tokens: 1, cost: 0,
+    subtree: { agents: 0, active: 0, tokens: null, cost: null },
+  });
+  const readTeam = async () => ({ at: NOW, complete: true, members: [member('ses_fast', true), member('ses_later', false)], squads: [], totals: { tokens: 1, cost: 0, missingTokens: 0, lead: { tokens: 0 } } });
+  const landed = { state: 'landed', commit: '0123456789abcdef', at: NOW - MINUTE, endedAt: NOW - MINUTE };
+  const work = board({ readTeam, readLandings: landingsOf([record('ses_fast', landed), record('ses_later', landed)]) });
+  const { Finished: judge } = sections((await work.execute(owner, {})).board);
+  expect(judge).toContain('ses_later');
+  expect(judge).not.toContain('ses_fast');
+  expect((await work.execute(owner, { item: 'ses_fast' })).item).toContain('Landing: landed');
 });
 
 it('tells landing what the owner judged', async () => {

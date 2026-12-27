@@ -143,7 +143,7 @@ export const itemSchema = task.extend({
   machine: z.object({ nodeId: z.string(), name: z.string() }).nullable().optional(),
   sessionId: z.string().optional(), model: model.optional(), attempts: z.number().int().default(0),
   queuedAt: time, startedAt: time, finishedAt: time, spent: spent.optional(),
-  landing: z.object({ id: z.string(), open: z.boolean() }).optional(),
+  landing: z.object({ id: z.string(), open: z.boolean(), landed: z.literal(true).optional() }).optional(),
   accepted: z.boolean().optional(), closed: text.optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
   linkedFinding: findings.element.optional(),
   history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional() })).optional(),
@@ -173,7 +173,7 @@ export const poolSchema = config.extend({
   knowledge: z.array(publication),
   knowledgeNewest: z.number().int().nonnegative().optional(),
   messages: poolMessages,
-  outbox: z.array(z.object({ id: z.string(), kind: z.enum(['question', 'result', 'stall']), key: key.optional(), text: z.string() })),
+  outbox: z.array(z.object({ id: z.string(), kind: z.enum(['question', 'result', 'stall']), key: key.optional(), text: z.string(), quiet: z.literal(true).optional() })),
 });
 export type Pool = z.infer<typeof poolSchema>;
 export type Item = Pool['tasks'][number];

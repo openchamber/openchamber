@@ -439,12 +439,15 @@ export function rework(author: Item, verifier: Item | undefined, reason: string,
   return true;
 }
 
+const nothingToJudge = ({ state, tasks }: Pool) => state === 'done' && tasks.some(({ landing }) => landing?.landed)
+  && tasks.every((task) => task.state === 'cancelled' || task.landing?.landed || (task.verifies && task.accepted));
+
 export function finish(pool: Pool) {
   if (pool.state === 'stopping' && !pool.tasks.some(t => t.attempt)) pool.state = 'stopped';
   else if (pool.tasks.every(t => (t.state === 'done' && (!t.landing?.open || t.closed)) || t.state === 'cancelled')) pool.state = 'done';
   else return;
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'result',
-    text: completionNote(pool) });
+    text: completionNote(pool), ...(nothingToJudge(pool) && { quiet: true }) });
 }
 
 function reviewLine(pool: Pool, item: Item) {

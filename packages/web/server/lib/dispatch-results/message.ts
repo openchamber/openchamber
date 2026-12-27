@@ -38,6 +38,7 @@ export interface DispatchResultMessage {
     wakesLead?: true | undefined;
     cause?: ReportCause | undefined;
     wait?: WaitNote | undefined;
+    lands?: true | undefined;
   };
 }
 

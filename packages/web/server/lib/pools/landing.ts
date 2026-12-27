@@ -40,6 +40,7 @@ export function createSquadLandings({ port, get, finishedSince, update, wake }: 
       const task = taskOf(pool, record);
       if (task?.landing?.id !== record.id || !task.landing.open) return false;
       task.landing.open = false;
+      if (record.state === 'landed') task.landing.landed = true;
       if (pool.state !== 'done' && pool.state !== 'stopped') finish(pool);
       return true;
     });

@@ -80,18 +80,18 @@ export const openWatchStore = (directory: string, now: () => number) => {
     const minutes = sub.watchId === LEAD_WATCH ? DEFAULT_MINUTES : sub.config.minutes;
     save({ ...sub, due: now() + minutes * 60_000 });
   };
-  const acceptNote = (owner: string, { id, squad, kind, text }: SquadNote) => db.transaction(() => {
+  const acceptNote = (owner: string, { id, squad, kind, text, quiet }: SquadNote) => db.transaction(() => {
     if (db.get('SELECT 1 FROM watch_events WHERE owner=? AND id=?', [owner, id])) return true;
     const sub = list(owner).find(({ config }) => config.mode !== 'quota' && !config.childIds) ?? create(owner, LEAD_WATCH, LEAD_CONFIG);
     if (sub.config.mode !== 'batch') return false;
-    insert(owner, { id, at: now(), source: kind === 'limit' ? 'landing' : 'squad', watchId: sub.watchId, title: squad, state: NOTE_STATES[kind], text }, true, true);
-    schedule(sub);
+    insert(owner, { id, at: now(), source: kind === 'limit' ? 'landing' : 'squad', watchId: sub.watchId, title: squad, state: NOTE_STATES[kind], text }, true, !quiet);
+    if (!quiet) schedule(sub);
     return true;
   });
   const accept = (owner: string, id: string, message: DispatchResultMessage, wake: boolean, lead: boolean) => db.transaction(() => {
     const seen = db.get('SELECT deferred FROM watch_events WHERE owner=? AND id=?', [owner, id]);
     if (seen) return seen.deferred === 1 ? 'replay' : 'deliver';
-    const { sessionID, state, status, title, origin, wakesLead } = message.metadata;
+    const { sessionID, state, status, title, origin, wakesLead, lands } = message.metadata;
     const cause = causeOf(message);
     const sub = find(owner, sessionID) ?? (lead ? create(owner, LEAD_WATCH, LEAD_CONFIG) : undefined);
     if (!sub) return 'deliver';
@@ -100,7 +100,7 @@ export const openWatchStore = (directory: string, now: () => number) => {
       : state !== 'completed' || status === 'needs-decision' || status === 'failed' || wakesLead;
     const waiting = !BATCHED_CAUSES.has(cause) && (status === 'waiting' || (lead && cause === 'works'));
     const deferred = !urgent && (waiting || sub.config.mode !== 'immediate');
-    const pending = deferred && !waiting && wake;
+    const pending = deferred && !waiting && wake && !(lead && lands && !wakesLead);
     if (pending) schedule(sub);
     insert(owner, {
       id, at: now(), source: 'session', watchId: sub.watchId, sessionId: sessionID,

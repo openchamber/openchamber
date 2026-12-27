@@ -26,6 +26,7 @@ export type LeadPool = z.infer<typeof poolSchema>;
 export const evidenceSchema = z.object({
   assignment: assignmentSchema.optional(),
   wait: waitNoteSchema.optional(),
+  lands: z.literal(true).optional(),
   id: z.string(), at: count, source: z.enum(['session', 'quota', 'pool']), state: z.string(), text: z.string(),
   sessionId: z.string().optional(), title: z.string().optional(), machine: z.string().optional(), machineId: z.string().optional(),
   poolId: z.string().optional(), watchId: z.string().optional(), batchId: z.string().optional(),
@@ -72,7 +73,7 @@ export function createLeadOverview({ journal, listPools, readWatch, clock, eligi
     fact(owner, {
       id, at: now(), source: 'session', sessionId: sessionID, state: status ?? state,
       text: dispatchResultBody(message.text), title, machine: origin?.name, machineId: origin?.id, assignment: message.metadata.assignment,
-      wait: message.metadata.wait,
+      wait: message.metadata.wait, lands: message.metadata.lands,
     });
     return db().get('SELECT changes() AS inserted')?.inserted === 1;
   };

@@ -92,7 +92,7 @@ export function createPoolRuntime(options: Options) {
     try {
       try {
         const { kind } = note;
-        const collected = kind !== 'question' && await options.collect?.(pool.owner, { id: note.id, squad: shownId(pool.poolId), kind, text: shownNote(note.text) });
+        const collected = kind !== 'question' && await options.collect?.(pool.owner, { id: note.id, squad: shownId(pool.poolId), kind, text: shownNote(note.text), quiet: note.quiet });
         const outcome = collected ? 'sent' : await sendSyntheticWithConflictRecovery(currentId, {
           isCurrent: () => !closed && Boolean(store.get(pool.poolId)?.outbox.some(n => n.id === currentId)),
           send: (id) => options.postSynthetic(pool.owner, {
