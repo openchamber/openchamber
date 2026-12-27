@@ -271,11 +271,11 @@ The same sessions are told how to hand work to another session
 (`DISPATCH_GUIDANCE`). The shared control rule names `tools.openchamber` inside `execute`, and the direct
 `openchamber` tool when `execute` is unavailable. Told only "the openchamber tool", an agent looked for a direct tool
 of that name, found `openchamber_secret` and `openchamber_render`, and called
-those again and again (#6608). `session.create` is written out as a full call,
-because OpenCode has a tool of the same name in Code Mode: agents picked it with
-`ownWork: true`, which it drops, and got sessions without a parent (#9648). The
-guidance also sends part of the agent's own task to its subagent tool, so a
-dispatch stays something the user asked for.
+those again and again (#6608). The owned `session.create` is written out as a
+full call, because OpenCode has a tool of the same name in Code Mode: agents
+picked it with `ownWork: true`, which it drops, and got sessions without a parent
+(#9648). The guidance also sends part of the agent's own task to its subagent
+tool, so a dispatch stays something the user asked for.
 
 ### Why one wake instruction and not one per reply setting
 
