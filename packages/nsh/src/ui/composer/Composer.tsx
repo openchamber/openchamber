@@ -406,7 +406,7 @@ export function Composer(props: ComposerProps) {
             multiline
             value={draft()}
             decorations={decorations()}
-            placeholder={placeholder()}
+            placeholder={platform.os === "web" ? undefined : placeholder()}
             accessibilityLabel={placeholder()}
             autoFocus={props.autoFocus}
             autoCorrect={AUTO_CORRECT}
