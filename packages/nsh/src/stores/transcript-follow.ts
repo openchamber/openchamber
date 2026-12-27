@@ -1,6 +1,7 @@
 import { untracked, type Accessor } from "nsh";
 import type { SessionShell, TranscriptChange } from "openchamber-native";
 
+import { subscribeGuests } from "@/lib/guests/machine-store";
 import { selectWorkflowsShown } from "@/lib/workflows/availability";
 import { useWorkflowRunsStore } from "@/lib/workflows/store";
 import { useUIStore } from "@/stores/useUIStore";
@@ -11,13 +12,14 @@ import type { Row } from "../chat/rows";
 import type { TranscriptSource } from "../sources/transcript-source";
 import { subscribeSessionRecords } from "../state/session-records";
 
-export function followTranscript({ source, session, rows, apply, readServerActive, updateLeadChat, updateRuns, recordsMoveTurns, rebuildAll, refresh }: {
+export function followTranscript({ source, session, rows, apply, readServerActive, updateLeadChat, reproject, updateRuns, recordsMoveTurns, rebuildAll, refresh }: {
   source: TranscriptSource;
   session: Accessor<SessionShell | null>;
   rows: Accessor<readonly Row[]>;
   apply: (changes: TranscriptChange[]) => void;
   readServerActive: () => void;
   updateLeadChat: () => void;
+  reproject: () => void;
   updateRuns: () => void;
   recordsMoveTurns: () => boolean;
   rebuildAll: () => void;
@@ -32,6 +34,7 @@ export function followTranscript({ source, session, rows, apply, readServerActiv
     else if (selectWorkflowsShown(next) !== selectWorkflowsShown(previous)) updateRuns();
   });
   const unsubscribeGap = subscribeStreamGap(readServerActive);
+  const unsubscribeGuests = subscribeGuests(reproject);
   updateLeadChat();
   const unsubscribeRecords = subscribeSessionRecords(() => {
     updateLeadChat();
@@ -49,5 +52,5 @@ export function followTranscript({ source, session, rows, apply, readServerActiv
     const id = untracked(session)?.id ?? "";
     if (next.bySession[id] !== previous.bySession[id]) updateRuns();
   });
-  return () => { unsubscribe(); unsubscribeSettings(); unsubscribeGap(); unsubscribeRecords(); unsubscribeActive(); unsubscribeWorkflows(); };
+  return () => { unsubscribe(); unsubscribeSettings(); unsubscribeGap(); unsubscribeGuests(); unsubscribeRecords(); unsubscribeActive(); unsubscribeWorkflows(); };
 }

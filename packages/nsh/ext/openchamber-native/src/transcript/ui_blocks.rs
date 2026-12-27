@@ -326,6 +326,12 @@ pub fn has_ui_block(text: &str) -> bool {
     fence_ui_blocks(text, false).contains("openui-lang oc-ui-block:")
 }
 
+/// How many UI blocks of a streaming text are closed.
+pub fn closed_blocks(text: &str) -> usize {
+    let Cow::Owned(fenced) = fence_ui_blocks(text, true) else { return 0 };
+    fenced.lines().filter(|line| line.contains("openui-lang oc-ui-block:") && !line.contains(OPEN)).count()
+}
+
 /// `text` with every UI block as an `openui-lang` fence that names its
 /// place and whether it is complete: closed, or `live` is off. The text as
 /// it is when it holds no block.
@@ -469,6 +475,14 @@ mod tests {
         );
         assert_eq!(blocks("<openui-lang>root = Stack([a])</openui-lang>", false), "```openui-lang oc-ui-block:0:first:last\nroot = Stack([a])\n```");
         assert_eq!(blocks("<openui-lang>\nroot = Stack([", true), "```openui-lang oc-ui-block:0:open:first:last\nroot = Stack([");
+    }
+
+    #[test]
+    fn only_finished_blocks_of_a_streaming_text_are_closed() {
+        let open = "Intro\n\n```openui-lang\nroot = Stack([a])";
+        assert_eq!(closed_blocks(open), 0);
+        assert_eq!(closed_blocks(&format!("{open}\n```\n\n```openui-lang\nroot")), 1);
+        assert_eq!(closed_blocks("```rust\nfn main() {}\n```"), 0);
     }
 
     #[test]

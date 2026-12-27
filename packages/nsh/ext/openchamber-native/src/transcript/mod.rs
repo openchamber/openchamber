@@ -133,6 +133,12 @@ impl Transcript {
         }).flatten()
     }
 
+    /// A text part's Markdown source, for the UI blocks TSX reads out of a
+    /// reply that a lead's Chat shows only in part.
+    pub fn part_source(part_id: SharedString) -> Option<String> {
+        store::with_part(&part_id, |part| (part.kind == model::PartKind::Text).then(|| part.text.clone())).flatten()
+    }
+
     /// The inline code of a settled text part, each once, in reading order,
     /// outside links and code blocks: the code TSX checks for file names.
     /// None while the part streams.

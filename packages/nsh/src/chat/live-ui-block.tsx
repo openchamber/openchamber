@@ -1,3 +1,4 @@
+import { View } from "nsh";
 import type { Accessor } from "nsh";
 
 import { uiBlockKey } from "@/components/chat/uiBlocks/answer";
@@ -60,5 +61,19 @@ export function LiveUiBlock(props: { code: string; complete: boolean; partId: st
       directory={props.blocks.directory() ?? ""}
       replyUiBlockComponent={renderer()}
     />
+  );
+}
+
+export function ReplyBlocks(props: { programs: readonly string[]; partId: string; settled: boolean; blocks?: LiveUiBlocks }) {
+  return (
+    <View class="w-full gap-[10.4px]">
+      <Each of={props.programs.map((code, index) => ({ code, index }))} key={(block) => block.index}>
+        {(block) => (props.blocks ? (
+          <View class="-my-[10.4px]">
+            <LiveUiBlock code={block().code} complete partId={props.partId} settled={props.settled} blocks={props.blocks} />
+          </View>
+        ) : null)}
+      </Each>
+    </View>
   );
 }

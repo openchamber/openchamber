@@ -15,6 +15,7 @@ import {
 } from "@/lib/opencode/tools";
 import { isInvisibleText } from "@/lib/invisibleText";
 import { type CallState, oncePer, readCallState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
+import { hiddenReplyBlocks } from "./lead-conversation";
 import { readShownBlocks, type ShownBlock, type ShownBlocks } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
 import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
@@ -35,7 +36,7 @@ type RowContent =
   | { kind: "origin"; key: string; turnId: string; messageId: string; partIds: string[]; origin: PromptOrigin }
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
   | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean } }
-  | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean }
+  | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean; blocks?: readonly string[] }
   | (ShownBlock & { kind: "page"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null })
   | (ShownBlock & { kind: "card"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null; above?: "text" | "card"; below?: "text" })
   | { kind: "reasoning"; key: string; turnId: string; depth: number; partId: string; open: boolean; inline: boolean; live: boolean; preview: string }
@@ -233,6 +234,7 @@ export type Around = SubagentsAround & {
   lineFollows?: boolean;
   sessionPrompt?: boolean;
   outputOf?: (partId: string) => string | null;
+  runningReply?: string;
 };
 
 const LIVE_ITEMS = 6;
@@ -352,7 +354,7 @@ export function turnRows(
   const messageOf = new Map<string, MessageShell>();
   for (const message of turn.assistant) {
     for (const part of message.parts) {
-      const read = readShownBlocks(part, states, around.outputOf ?? (() => null), live);
+      const read = readShownBlocks(part, states, around.outputOf ?? (() => null), live || around.runningReply === message.id);
       const pagesOf = read && isLeadProjection(timelineMessage(message)) ? read.blocks.filter(({ kind }) => kind === "page") : null;
       const shown = pagesOf ? { blocks: pagesOf, replacesRow: true } : read;
       if (!shown) continue;
@@ -393,7 +395,7 @@ export function turnRows(
     if (notice) return noticeRow(turnId, notice, depth);
     if (!part) return null;
     if (part.kind === "text") {
-      return { kind: "text", key: `t:${part.id}`, turnId, depth, partId: part.id, live: part.live, finalizedContent: part.finalizedContent ?? undefined, opensAnswer: part.id === answerOpening };
+      return { kind: "text", key: `t:${part.id}`, turnId, depth, partId: part.id, live: part.live, finalizedContent: part.finalizedContent ?? undefined, opensAnswer: part.id === answerOpening, blocks: hiddenReplyBlocks(part) };
     }
     if (part.kind === "reasoning") {
       const key = `r:${part.id}`;

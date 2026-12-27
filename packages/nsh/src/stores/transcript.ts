@@ -4,7 +4,8 @@ import { Transcript as NativeTranscript, type MessageShell, type PartShell, type
 import { dropUnreadInboxPrompts, pendingPrompts } from "../chat/pending-prompts";
 import { promptSkillNames } from "../chat/prompt-skills";
 import { setStagedRevert } from "../chat/staged-reverts";
-import { projectLeadChat, sameProjection, sameTurn, type LeadProjection } from "../chat/lead-conversation";
+import { leadSources } from "../chat/lead-blocks";
+import { hiddenReplyText, projectLeadChat, sameProjection, sameTurn, type LeadProjection } from "../chat/lead-conversation";
 import { findUnreadReply } from "../chat/open-position";
 import { carryingTurn, reuseRows, splitTurns, toolPart, turnRows, type Around, type Row, type Turn } from "../chat/rows";
 import { finalMessage, isHiddenPrompt, keepShownReports, lastTurn, movesTurnBounds, opensWithSessionPrompt, subagentReports, timelineMessage } from "../chat/turns";
@@ -15,6 +16,7 @@ import { leadActivity, leadChatOf, sameLeadChat, type LeadChat } from "../state/
 import { sessionStartedAt } from "../state/session-records";
 import { dropReplyCommandRows } from "../chat/reply-command-state";
 import { createTranscriptSearch } from "./transcript-search";
+import { leadInput } from "@/lib/leadConversation";
 import type { Message } from "@/lib/opencode/model";
 import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
 import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
@@ -96,7 +98,7 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   const search = createTranscriptSearch({
     ownerOfPart,
-    textPartsOf,
+    textPartsOf: (messageId) => (hiddenReplyText(projection, messageId) === null ? textPartsOf(messageId) : []),
     countMatches: (partId, terms) => NativeTranscript.countMatches(partId, terms, untracked(promptSkillNames)),
   });
 
@@ -139,13 +141,15 @@ export function createTranscriptStore(source: TranscriptSource) {
       lead.set(null);
       return false;
     }
-    const next = projectLeadChat(messages, chat, partOf);
+    const next = projectLeadChat(messages, chat, sources);
     if (sameProjection(projection, next)) return false;
     const previous = lead();
     if (previous?.background !== next.background || previous.hasHuman !== next.hasHuman) lead.set({ background: next.background, hasHuman: next.hasHuman });
     projection = next;
     return true;
   };
+  const reproject = () => { if (chat && project()) rebuildAll(); };
+  const sources = leadSources(partOf, () => session()?.directory, reproject);
   const readRuns = () => {
     if (chat) return [];
     const id = untracked(session)?.id;
@@ -178,6 +182,12 @@ export function createTranscriptStore(source: TranscriptSource) {
     }
   };
 
+  const runningReply = () => {
+    if (!running()) return undefined;
+    const newest = messages.findLast((message) => message.role === "assistant" || (!message.waiting && leadInput(timelineMessage(message)) !== undefined));
+    return newest?.role === "assistant" ? newest.id : undefined;
+  };
+
   const around = (turn: Turn): Around => ({
     footerMovesOn: turnEnds.footerMovesOn(turn.id),
     lineFollows: turnEnds.lineFollows(turn.id),
@@ -185,6 +195,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     runs: reports,
     active: useGlobalSessionStatusStore.getState().activeSessionIds,
     cancelled: (id) => findSubagentCancellation(untracked(notices), id),
+    runningReply: runningReply(),
     outputOf: (partId) => NativeTranscript.copyableToolOutput(partId) ?? null,
   });
 
@@ -380,10 +391,12 @@ export function createTranscriptStore(source: TranscriptSource) {
         const previous = messages[index.get(message.id) ?? -1];
         const previousLast = lastTurn(turns)?.id;
         const newest = messages.at(-1);
+        const wasRunning = untracked(runningReply);
         const affectsBoundary = movesTurnBounds(message) || (previous !== undefined && movesTurnBounds(previous))
           || (fresh && newest !== undefined && movesTurnBounds(newest));
         touch(placeMessage(message));
         if (fresh && !message.waiting && untracked(serverActive) === false) activity.ask();
+        if (wasRunning !== undefined && wasRunning !== untracked(runningReply)) touch(turnOf.get(wasRunning));
         if (previousLast !== lastTurn(turns)?.id) touch(previousLast);
         calls ||= message.parts.some((part) => isSubagentTool(part.tool ?? ""));
         whole ||= affectsBoundary || (fresh && runs.length > 0) || (reports.size > 0 && previous?.finish !== message.finish);
@@ -515,6 +528,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       apply,
       readServerActive: activity.read,
       updateLeadChat,
+      reproject,
       updateRuns,
       recordsMoveTurns: () => promptsAreOwn() !== promptsWereOwn || unknownChildren.some((id) => sessionStartedAt(id) !== undefined),
       rebuildAll,
@@ -534,6 +548,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     /** The newest delivered prompt or answer, also one a lead's Chat hides, so it can change while `rows()` does not. */
     lastConversationMessage: shown.lastConversation,
     messages: shown.all,
+    shownText: (messageId: string) => hiddenReplyText(projection, messageId),
     assistantMessageIds: (turnId: string) => turns[turnAt.get(turnId) ?? -1]?.assistant.map((message) => message.id) ?? [],
     busy,
     running,

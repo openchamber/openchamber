@@ -8,12 +8,12 @@ export type ActionScope = {
   actions: NonNullable<ChatData["messageActions"]>;
   isCurrent: () => boolean;
 };
-type TurnMessages = { assistantMessageIds: (turnId: string) => readonly string[] };
+type TurnMessages = { assistantMessageIds: (turnId: string) => readonly string[]; shownText: (messageId: string) => string | null };
 
 export function createActionText(transcript: TurnMessages) {
   const readTexts = async (scope: ActionScope, row: ActionRow, wholeTurn: boolean) => {
     const ids = wholeTurn && row.kind === "footer" ? transcript.assistantMessageIds(row.turnId) : [row.messageId];
-    const texts = await Promise.all(ids.map((id) => scope.actions.readText(scope.sessionId, id, scope.directory)));
+    const texts = await Promise.all(ids.map((id) => transcript.shownText(id) ?? scope.actions.readText(scope.sessionId, id, scope.directory)));
     return texts.filter(Boolean);
   };
   const readText = async (scope: ActionScope, row: ActionRow, wholeTurn = false) => {

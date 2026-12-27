@@ -38,7 +38,7 @@ import { PromptFiles } from "./PromptFiles";
 import type { OpenPromptFile } from "./prompt-file-preview";
 import { SteerWaitOutline } from "../ui/steer-wait-outline";
 import type { RoundedBox } from "@/hooks/useRoundedBox";
-import type { LiveUiBlocks } from "./live-ui-block";
+import { ReplyBlocks, type LiveUiBlocks } from "./live-ui-block";
 import { BUBBLE_CORNERS, useShownSteerWait } from "./steer-wait";
 import { useOriginTitle } from "./origin-title";
 import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
@@ -474,7 +474,7 @@ export function TextRow(props: {
   });
   const result = computed(() => {
     const row = props.row();
-    const source = row.live ? null : NativeTranscript.finalizedResultSource(row.partId);
+    const source = row.live || row.blocks ? null : NativeTranscript.finalizedResultSource(row.partId);
     return source ? parseGeneratedJsonResult(source) : null;
   });
   const margins = () => {
@@ -486,7 +486,7 @@ export function TextRow(props: {
     <View ref={(node: ViewRef) => view.set(node)} class={`group/answer-unit relative ${margins()}`} style={indent(props.row().depth)}>
       <SelectionTint group="answer" class="-inset-x-2.5 -bottom-1.5 -top-1 rounded-xl" selection={props.selection} />
       <SelectionMark kind="answer" selection={props.selection} showCheckbox={() => props.row().opensAnswer === true} />
-      <If when={result()} else={
+      <If when={result()} else={<If when={props.uiBlocks && props.row().blocks} else={
         <View style={growing.style()}>
           <View class="shrink-0" onLayout={({ bounds }) => growing.laidOut(bounds.size)}>
             <ChatPartText
@@ -504,6 +504,8 @@ export function TextRow(props: {
           </View>
         </View>
       }>
+        {(programs) => <ReplyBlocks programs={programs()} partId={props.row().partId} settled={!props.row().live} blocks={props.uiBlocks} />}
+      </If>}>
         {(value) => <GeneratedJsonResultCard result={value()} testID="generated-json-result" />}
       </If>
     </View>

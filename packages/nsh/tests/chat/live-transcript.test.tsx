@@ -1,6 +1,6 @@
 import { computed } from "nsh";
 import { expect, test } from "nsh/test";
-import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
+import { Transcript as NativeTranscript, type MessageShell, type PartShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
 import { opencodeClient } from "@/lib/opencode/client";
 import type { SyntheticMessage } from "@/lib/opencode/model";
@@ -713,5 +713,85 @@ for (const listed of [true, false]) test(`a chat opened in the middle of a silen
     expect(store.busy()).toBe(false);
   } finally {
     opencodeClient.getActiveSessionStatuses = read;
+  }
+});
+
+const waitingPage = (id: string) => ({ ...part(id, "page-reply", "tool", "openchamber_render"), status: "running" });
+const waits = (rows: Row[]) => rows.flatMap((row) => (row.kind === "page" ? [row.waits] : []));
+
+test("a page of hidden work waits for an answer only while its own reply runs", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const read = NativeTranscript.toolState;
+  const input = { action: "render.page", parameters: { title: "Day", ui: "root = Stack([q])\nq = Text(\"Which day?\")", awaitAnswer: true } };
+  NativeTranscript.toolState = (id) => (id === "page" ? JSON.stringify({ callID: "call", input }) : null);
+  try {
+    const live = source([user("u"), answered("reply")]);
+    const store = createTranscriptStore(live);
+    store.load();
+    live.emit([{ kind: "message", message: wake("w1", 4) }, { kind: "busy", busy: true }, { kind: "message", message: { ...step("page-reply", undefined, [waitingPage("page")]), completed: undefined } }]);
+    expect(waits(store.rows())).toEqual([true]);
+    live.emit([{ kind: "busy", busy: false }]);
+    expect(waits(store.rows())).toEqual([false]);
+    live.emit([{ kind: "message", message: wake("w2", 5) }, { kind: "busy", busy: true }, { kind: "message", message: step("later", undefined, calls("later", 1)) }]);
+    expect(waits(store.rows())).toEqual([false]);
+  } finally {
+    NativeTranscript.toolState = read;
+  }
+});
+
+for (const woken of [true, false]) test(`a page left by a dead server stays unanswered ${woken ? "when a wake starts new work in a lead's Chat" : "when a prompt starts new work"}`, async () => {
+  leadRecord();
+  if (!woken) useGlobalSessionsStore.getState().upsertSessions([{ ...useGlobalSessionsStore.getState().entityById.get("s")!, metadata: {} }]);
+  leadActivity.set(null);
+  const read = NativeTranscript.toolState;
+  const statuses = opencodeClient.getActiveSessionStatuses;
+  const input = { action: "render.page", parameters: { title: "Day", ui: "root = Stack([q])\nq = Text(\"Which day?\")", awaitAnswer: true } };
+  NativeTranscript.toolState = (id) => (id === "page" ? JSON.stringify({ callID: "call", input }) : null);
+  let listed = true;
+  opencodeClient.getActiveSessionStatuses = async () => listed ? { s: { type: "busy" } } : {};
+  const settle = async () => { for (let turn = 0; turn < 5; turn += 1) await Promise.resolve(); };
+  try {
+    const live = source([user("u"), answered("reply")]);
+    const store = createTranscriptStore(live);
+    store.load();
+    live.emit([{ kind: "message", message: woken ? wake("w1", 4) : user("u1") }, { kind: "busy", busy: true }]);
+    live.emit([{ kind: "message", message: step("page-reply", undefined, [waitingPage("page")]) }]);
+    await settle();
+    expect(waits(store.rows())).toEqual([true]);
+    listed = false;
+    live.emit([{ kind: "busy", busy: true }]);
+    await settle();
+    expect(waits(store.rows())).toEqual([false]);
+    listed = true;
+    live.emit([{ kind: "message", message: woken ? wake("w2", 5) : user("u2") }]);
+    expect(waits(store.rows())).toEqual([false]);
+    await settle();
+    expect(waits(store.rows())).toEqual([false]);
+    live.emit([{ kind: "message", message: step("later", undefined, calls("later", 1)) }]);
+    expect(waits(store.rows())).toEqual([false]);
+  } finally {
+    NativeTranscript.toolState = read;
+    opencodeClient.getActiveSessionStatuses = statuses;
+  }
+});
+
+test("a waiting page stops waiting when a delivered wake follows it, not a queued one", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const read = NativeTranscript.toolState;
+  const input = { action: "render.page", parameters: { title: "Day", ui: "root = Stack([q])\nq = Text(\"Which day?\")", awaitAnswer: true } };
+  NativeTranscript.toolState = (id) => (id === "page" ? JSON.stringify({ callID: "call", input }) : null);
+  try {
+    const live = source([user("u"), answered("reply")]);
+    const store = createTranscriptStore(live);
+    store.load();
+    live.emit([{ kind: "message", message: wake("w1", 4) }, { kind: "busy", busy: true }, { kind: "message", message: step("page-reply", undefined, [waitingPage("page")]) }]);
+    live.emit([{ kind: "message", message: { ...wake("w2", 5), waiting: true } }]);
+    expect(waits(store.rows())).toEqual([true]);
+    live.emit([{ kind: "message", message: wake("w2", 5) }]);
+    expect(waits(store.rows())).toEqual([false]);
+  } finally {
+    NativeTranscript.toolState = read;
   }
 });

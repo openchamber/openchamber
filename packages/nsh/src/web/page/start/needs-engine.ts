@@ -21,6 +21,6 @@ export const NEEDS_ENGINE = [
   "Native.version",
   "Routes.openStream", "Routes.openWorkStream",
   "TextProbe.now",
-  "Transcript.openLive", "Transcript.openSide", "Transcript.sideMessages", "Transcript.sideBusy", "Transcript.subscribeSide", "Transcript.openFixture", "Transcript.messages", "Transcript.promptTexts", "Transcript.fileUrl", "Transcript.finalizedResultSource", "Transcript.inlineCodes", "Transcript.links", "Transcript.countMatches", "Transcript.partText", "Transcript.replyCommandRun", "Transcript.renderTerminalOutput", "Transcript.toolState", "Transcript.shellCommand", "Transcript.hasCopyableToolOutput", "Transcript.copyableToolOutput", "Transcript.diffFiles", "Transcript.busy", "Transcript.subscribe",
+  "Transcript.openLive", "Transcript.openSide", "Transcript.sideMessages", "Transcript.sideBusy", "Transcript.subscribeSide", "Transcript.openFixture", "Transcript.messages", "Transcript.promptTexts", "Transcript.fileUrl", "Transcript.finalizedResultSource", "Transcript.partSource", "Transcript.inlineCodes", "Transcript.links", "Transcript.countMatches", "Transcript.partText", "Transcript.replyCommandRun", "Transcript.renderTerminalOutput", "Transcript.toolState", "Transcript.shellCommand", "Transcript.hasCopyableToolOutput", "Transcript.copyableToolOutput", "Transcript.diffFiles", "Transcript.busy", "Transcript.subscribe",
   "WebContextWindow.open",
 ] as const;

@@ -42,6 +42,8 @@ struct Entry {
     signals: Option<PartSignals>,
     /// A streaming answer that shows something already.
     shown: bool,
+    /// How many closed UI blocks a streaming answer holds.
+    blocks: usize,
 }
 
 /// Whether `part` is a streaming answer that shows something.
@@ -561,7 +563,7 @@ impl Store {
             self.writes.push(Box::new(|| global::<PartArrivals>().update(|arrivals| arrivals.0 += 1)));
         }
         let shown = shows_live_text(&part);
-        self.parts.insert(part.id.clone(), Entry { part, signals: None, shown });
+        self.parts.insert(part.id.clone(), Entry { part, signals: None, shown, blocks: 0 });
         true
     }
 
@@ -732,6 +734,11 @@ impl Store {
                         // once it shows something, so that moment is structure.
                         let appeared = !entry.shown && shows_live_text(&entry.part);
                         entry.shown |= appeared;
+                        // A lead's Chat shows a hidden answer's UI block as soon as it closes.
+                        let closed = delta.contains(['`', '~', '>']) && {
+                            let blocks = super::ui_blocks::closed_blocks(&entry.part.text);
+                            std::mem::replace(&mut entry.blocks, blocks) != blocks
+                        };
                         if let Some(signals) = entry.signals {
                             let text = SharedString::from(entry.part.text.clone());
                             self.writes.push(Box::new(move || {
@@ -741,7 +748,7 @@ impl Store {
                                 }
                             }));
                         }
-                        if appeared {
+                        if appeared || closed {
                             self.queue_part(&mut changes, &part_id);
                         }
                     }
