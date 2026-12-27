@@ -17,14 +17,15 @@ const latest = (lines: string[]) => (lines.length > LIST_SHOWN ? [`${lines.lengt
 
 const taskNext = (pool: Pool, task: Item, { state }: BoardItem) => {
   const squad = `squadId ${shownId(pool.poolId)}`;
+  const closing = `Close it as it is with squad.resolve, ${squad} and squad:{key:"${task.key}",decision:"close",reason}. If other work waits for it, the refusal names that work.`;
   if (state === 'submitted' && task.outcome === 'pass') return `Next: squad.accept with ${squad} and squad:{key:"${task.key}",reason}, ${task.escalated ? `or squad.resolve with squad:{key:"${task.key}",attempt:${task.attempts},decision:"retry",reason} to return it.` : 'or squad.rework with the same fields to return it.'}`;
   if (state === 'submitted') return `Next: squad.rework with ${squad} and squad:{key:"${task.key}",reason}, or lead.board with judged:["${shownId(pool.poolId)}/${task.key}"] when nothing more is owed.`;
-  if (task.escalated) return `Next: squad.resolve with ${squad} and squad:{key:"${task.key}",attempt:${task.attempts},decision:"retry" or "cancel",reason}.`;
+  if (task.escalated) return `Next: squad.resolve with ${squad} and squad:{key:"${task.key}",attempt:${task.attempts},decision:"retry" or "cancel",reason}. ${closing}`;
   if (task.state === 'blocked') {
     const help = task.continueAfterQuestion && task.history?.at(-1)?.requestedHelp;
-    return `Next: squad.answer with ${squad} and squad:{key:"${task.key}",${help ? `attempt:${task.attempts},decision:"approve" or "decline",reason` : 'answer'}}.`;
+    return `Next: squad.answer with ${squad} and squad:{key:"${task.key}",${help ? `attempt:${task.attempts},decision:"approve" or "decline",reason` : 'answer'}}. ${closing}`;
   }
-  return state === 'needs decision' ? `Next: squad.rework with ${squad} and squad:{key:"${task.key}",reason}, or let work after it take the result with squad.configure dependencyConditions.` : null;
+  return state === 'needs decision' ? `Next: squad.rework with ${squad} and squad:{key:"${task.key}",reason}, or ${closing[0]?.toLowerCase()}${closing.slice(1)}` : null;
 };
 
 export const taskDetails = (pool: Pool, task: Item, item: BoardItem): ItemDetails => {

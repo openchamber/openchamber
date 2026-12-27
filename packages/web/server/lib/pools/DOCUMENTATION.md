@@ -81,6 +81,12 @@ new attempt, `cancel` drops the task and the work that depends on it, `finish`
 settles on the final report already accepted. The decision is stored on the
 attempt and applied only when the worker is idle and its commands have ended, so
 it never lets a second writer in. An unreachable machine therefore delays it.
+`close` ends a finished partial or failed result, or a blocked task, as it is:
+the outcome stays, the reason is kept in `closed`, and the task counts as
+accepted. Closing a check also accepts the work it checked, unless that work has
+`requireAcceptance`. When other work waits for the result the call is refused
+with its keys until `dependents` says `start` or `cancel`.
+
 Cancelling a check drops that requirement and asks the owner to accept the
 checked work, and a new check may take its place.
 

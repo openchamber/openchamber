@@ -59,7 +59,8 @@ export const answerInput = z.union([
   }).optional() }),
 ]);
 export const decisionInput = z.strictObject({ key, reason: text });
-export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel', 'finish']), attempt: z.number().int().nonnegative().default(0) });
+export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel', 'finish', 'close']), attempt: z.number().int().nonnegative().default(0),
+  dependents: z.enum(['start', 'cancel']).optional() });
 export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
 const findings = z.array(z.strictObject({ id: key, title: text.max(160), detail: text })).max(64)
   .refine(list => new Set(list.map(f => f.id)).size === list.length, 'Give each finding a unique id');
@@ -139,7 +140,7 @@ export const itemSchema = task.extend({
   machine: z.object({ nodeId: z.string(), name: z.string() }).nullable().optional(),
   sessionId: z.string().optional(), model: model.optional(), attempts: z.number().int().default(0),
   queuedAt: time, startedAt: time, finishedAt: time, spent: spent.optional(),
-  accepted: z.boolean().optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
+  accepted: z.boolean().optional(), closed: text.optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
   linkedFinding: findings.element.optional(),
   history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional() })).optional(),
   phaseIndex: z.number().int().nonnegative().optional(), reworks: z.number().int().nonnegative().optional(),

@@ -11,6 +11,7 @@ export interface Squad {
 type TaskStatus = Squad['status']['tasks'][number];
 
 const WHY_SHOWN = 240;
+const CLOSE = 'squad.resolve with decision "close"';
 
 const blockerText = (blocker: Blocker) => {
   switch (blocker.reason) {
@@ -53,7 +54,7 @@ const running = (attempt: NonNullable<Item['attempt']>, now: number): Placed => 
 const blocked = ({ history, question, finishedAt }: Item): Placed => {
   const report = history?.at(-1)?.report;
   const asks = Boolean(report?.question) || report?.state === 'needs-decision' || report?.outcome === 'blocked';
-  return { state: asks ? 'needs decision' : 'stopped', since: finishedAt ?? null, why: question ? oneLine(question, WHY_SHOWN) : null, settledBy: 'squad.answer' };
+  return { state: asks ? 'needs decision' : 'stopped', since: finishedAt ?? null, why: question ? oneLine(question, WHY_SHOWN) : null, settledBy: `squad.answer or ${CLOSE}` };
 };
 
 const finished = (pool: Pool, item: Item): Placed => {
@@ -72,7 +73,7 @@ const finished = (pool: Pool, item: Item): Placed => {
     return { state: 'submitted', since: finishedAt, why: `passed, waits for your acceptance: ${why ?? ''}`, settledBy: 'squad.accept or squad.rework' };
   }
   if (question) {
-    return { state: 'needs decision', since: finishedAt, why: `${escalated ? 'correction limit reached; ' : 'work after it is held; '}${why ?? ''}` };
+    return { state: 'needs decision', since: finishedAt, why: `${escalated ? 'correction limit reached; ' : 'work after it is held; '}${why ?? ''}`, settledBy: `squad.rework or ${CLOSE}` };
   }
   return { state: 'submitted', since: finishedAt, why };
 };

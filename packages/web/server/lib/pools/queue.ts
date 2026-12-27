@@ -45,6 +45,7 @@ function canAnalyze(pool: Pool, task: Item) {
 export function dependencyMet(pool: Pool, item: Item, key: string) {
   const task = pool.tasks.find(t => t.key === key);
   if (task?.state !== 'done') return false;
+  if (task.closed) return true;
   const condition = item.dependencyConditions?.[key] ?? 'accepted';
   if (item.verifies === key) return !task.outcome || task.outcome === 'pass';
   if (condition === 'result' && canAnalyze(pool, task)) {
@@ -126,6 +127,7 @@ function requeue(task: Item) {
   task.queuedAt = Date.now();
   task.accepted = false;
   delete task.escalated;
+  delete task.closed;
   delete task.outcome;
   delete task.question;
   delete task.finishedAt;
@@ -189,6 +191,10 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     const item = pool.tasks.find(t => t.key === key);
     if (!item) throw new Error(`No task ${key} in this squad`);
     if (pool.state === 'stopping' || pool.state === 'stopped') throw new Error('This squad is stopping or stopped');
+    if (resolution?.decision === 'close') {
+      closeResult(pool, item, resolution);
+      return;
+    }
     if (resolution && item.attempt) {
       stopAttempt(pool, item, item.attempt, resolution);
       return;
@@ -209,7 +215,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         const checks = pool.tasks.filter(t => t.verifies === key && t.state !== 'cancelled' && !t.accepted).map(t => `${t.key} (${t.state}${t.outcome ? `, ${t.outcome}` : ''})`);
         throw new Error(item.outcome === 'pass'
           ? `${key} still waits for its checks: ${checks.join(', ')}. Accept a check that passed, or cancel one you no longer need with squad.resolve.`
-          : `${key} ended as ${item.outcome ?? 'no outcome'}, and only a pass can be accepted. Return it with squad.rework, or let dependents take it as it is with squad.configure tasks:[{key:"<dependent>",dependencyConditions:{"${key}":"result"}}].`);
+          : `${key} ended as ${item.outcome ?? 'no outcome'}, and only a pass can be accepted. Close it as it is with squad.resolve squad:{key:"${key}",decision:"close",reason}, return it with squad.rework, or let dependents take it as it is with squad.configure tasks:[{key:"<dependent>",dependencyConditions:{"${key}":"result"}}].`);
       }
       item.accepted = true;
       delete item.escalated;
@@ -320,7 +326,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
 function wayOut(item: Item) {
   const { key, state, attempts } = item;
   if (state === 'running') return `${key} is running attempt ${attempts}. To stop its worker use squad.resolve with squad:{key:"${key}",attempt:${attempts},decision:"retry" or "cancel",reason}.`;
-  if (state === 'blocked') return `${key} waits for squad.answer.`;
+  if (state === 'blocked') return `${key} waits for squad.answer. To close it as it is use squad.resolve with decision "close".`;
   return `${key} is ${state}.`;
 }
 
@@ -344,6 +350,40 @@ function dropWaiting(pool: Pool, item: Item, reason: string) {
   const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
   if (author && author.state === 'done' && author.outcome === 'pass') requestAcceptance(pool, author);
   cancelBranch(pool, item, reason);
+}
+
+function closeResult(pool: Pool, item: Item, { attempt, reason, dependents }: z.infer<typeof resolutionInput>) {
+  const { key, state, outcome } = item;
+  if (item.attempt) throw new Error(wayOut(item));
+  if (state !== 'done' && state !== 'blocked') throw new Error(`${key} is ${state}. Only a result can be closed. Drop a queued task with decision "cancel".`);
+  if (item.accepted) throw new Error(`${key} is already ${item.closed ? 'closed' : 'accepted'}`);
+  if (state === 'done' && outcome === 'pass') throw new Error(`${key} passed. Take it with squad.accept.`);
+  if (attempt && attempt !== item.attempts) throw new Error(`The latest attempt of ${key} is ${item.attempts}, not ${attempt}`);
+  const held = pool.tasks.filter(t => (t.state === 'queued' || t.state === 'blocked') && t !== item
+    && dependenciesFor(pool, t).includes(key) && !dependencyMet(pool, t, key));
+  if (held.length && !dependents) {
+    throw new Error(`Work waits for ${key}: ${held.map(t => t.key).join(', ')}. Add dependents:"start" to let it start with this result, or dependents:"cancel" to cancel it with everything after it.`);
+  }
+  if (state === 'blocked') {
+    item.state = 'done';
+    item.outcome = outcome ?? 'fail';
+    item.finishedAt ??= Date.now();
+    delete item.continueAfterQuestion;
+    readdressPending(pool, item);
+  }
+  if (held.length && dependents === 'cancel') cancelBranch(pool, item, reason);
+  item.closed = reason;
+  item.accepted = true;
+  delete item.question;
+  delete item.escalated;
+  pool.outbox = pool.outbox.filter(note => note.key !== key);
+  (item.decisions ??= []).push({ action: 'close', by: pool.owner, at: Date.now(), attempt: item.attempts, reason });
+  const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
+  if (author && author.state === 'done') {
+    if (author.requireAcceptance) requestAcceptance(pool, author);
+    else author.accepted = true;
+  }
+  if (pool.state !== 'done') finish(pool);
 }
 
 function cancelBranch(pool: Pool, item: Item, reason: string) {
@@ -502,6 +542,7 @@ function requestCorrection(pool: Pool, item: Item, acceptance = false) {
   const instruction = exhausted
     ? `Correction limit reached. Use squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"retry" or "cancel",reason}. Retry allows one more correction and check. Cancel skips only the work waiting on this result.`
     : 'Review squad.result. Use squad.rework with squad:{key,reason} to return the work to its author.';
+  const closing = ' If nothing more is owed, close the result as it is with squad.resolve and squad:{key,decision:"close",reason}.';
   if (acceptance) {
     ask(pool, item, 'Review the evidence before accepting this work.',
       `Use squad.accept with squad:{key,reason} if satisfactory. Otherwise: ${instruction}`);
@@ -512,7 +553,7 @@ function requestCorrection(pool: Pool, item: Item, acceptance = false) {
   const advice = dependent
     ? `If ${dependent.key} only analyzes this verdict, use squad.configure with squad:{tasks:[{key:"${dependent.key}",dependencyConditions:{"${item.key}":"result"}}]}, adding any conditions it already has. Keep required checks in place.\n`
     : '';
-  ask(pool, item, `${resultLabel(item)}: ${item.summary ?? 'Work requires review.'}`, advice + instruction);
+  ask(pool, item, `${resultLabel(item)}: ${item.summary ?? 'Work requires review.'}`, advice + instruction + closing);
 }
 
 export function validateReport(item: Item, result: Report) {
