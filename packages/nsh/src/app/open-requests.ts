@@ -7,7 +7,7 @@ import { resolveProjectContextId } from "@/lib/projectContextApi";
 import { useViewedNodePlan } from "@/lib/viewedNodePlan";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 
-import { browserPreviewAvailable } from "../lib/browser/preview-availability";
+import { browserOpensForAgents } from "../lib/browser/preview-availability";
 import { wakeBrowserTab } from "./browser/live-tabs";
 
 function answerBrowserRequests(shownDirectory: () => string | null): void {
@@ -18,7 +18,7 @@ function answerBrowserRequests(shownDirectory: () => string | null): void {
     ui.closeContextPanelTab(directory, tabId);
     return true;
   }));
-  if (!browserPreviewAvailable) return;
+  if (!browserOpensForAgents) return;
   cleanup(registerBrowserOpener((url, context, options) => {
     const directory = normalizeContextPanelDirectoryKey(context.directory ?? shownDirectory() ?? "");
     if (!directory) return null;

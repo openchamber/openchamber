@@ -28,7 +28,7 @@ paste-grant = []
 # this feature changes nothing.
 desktop-sidecar-bearer = []
 # The browser panel's native operations (partition stores, HTTP sign-in, the
-# file grant, captures, new windows) on macOS. Needs the seven
+# file grant, captures, new windows, page scripts) on macOS. Needs the
 # patches/nsh/pending patches in patches/nsh/series (DESKTOP.md, step 3).
 nsh-engine-drafts = []
 # Commands marked for security review that have not had their headed proof

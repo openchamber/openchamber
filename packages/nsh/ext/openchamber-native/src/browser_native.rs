@@ -54,6 +54,36 @@ impl BrowserNative {
             .to_string())
     }
 
+    /// Runs `expression` (awaited) in page `page`, in a script world of its
+    /// own: Electron's `openchamber-agent` or `openchamber-annotation`, which
+    /// the page's scripts can neither read nor change. Resolves with JSON.
+    pub async fn evaluate_page(page: NodeRef, world: String, expression: String) -> Result<String, String> {
+        if world != "openchamber-agent" && world != "openchamber-annotation" {
+            return Err("Unknown script world".into());
+        }
+        let body = format!("return JSON.stringify((await ({expression}\n)) ?? null);");
+        let (send, receive) = tokio::sync::oneshot::channel();
+        run_on_main_thread(move || platform::evaluate_page(page.0, &world, &body, send))
+            .await
+            .map_err(|e| e.to_string())??;
+        receive.await.map_err(|_| "The page went away".to_owned())?
+    }
+
+    /// Loads page `page` again past every cache.
+    pub async fn hard_reload_page(page: NodeRef) -> Result<(), String> {
+        run_on_main_thread(move || platform::hard_reload_page(page.0)).await.map_err(|e| e.to_string())?
+    }
+
+    /// Shows page `page` and the pages after it at `factor` of their size.
+    pub async fn set_page_zoom(page: NodeRef, factor: f64) -> Result<(), String> {
+        run_on_main_thread(move || platform::set_page_zoom(page.0, factor)).await.map_err(|e| e.to_string())?
+    }
+
+    /// Opens Web Inspector for page `page`.
+    pub async fn inspect_page(page: NodeRef) -> Result<(), String> {
+        run_on_main_thread(move || platform::inspect_page(page.0)).await.map_err(|e| e.to_string())?
+    }
+
     /// The rectangle `x`, `y`, `width`, `height` (points, from the top left
     /// of the content of the window the user is in) as the window shows it.
     pub async fn capture_window(x: f64, y: f64, width: f64, height: f64) -> Result<String, String> {
@@ -230,6 +260,7 @@ impl BrowserNative {
     }
 }
 
+type EvaluateSender = tokio::sync::oneshot::Sender<Result<String, String>>;
 type CaptureSender = tokio::sync::oneshot::Sender<Result<(Vec<u8>, isize, isize), String>>;
 
 struct Auth {
@@ -521,6 +552,33 @@ mod platform {
     }
 
     #[cfg(feature = "nsh-engine-drafts")]
+    pub(super) fn evaluate_page(
+        node: nsh_core::NodeId,
+        world: &str,
+        body: &str,
+        send: super::EvaluateSender,
+    ) -> Result<(), String> {
+        nsh_platform_macos::evaluate_web_page(node, world, body, move |result| {
+            let _ = send.send(result);
+        })
+    }
+
+    #[cfg(feature = "nsh-engine-drafts")]
+    pub(super) fn hard_reload_page(node: nsh_core::NodeId) -> Result<(), String> {
+        nsh_platform_macos::reload_web_page_from_origin(node)
+    }
+
+    #[cfg(feature = "nsh-engine-drafts")]
+    pub(super) fn set_page_zoom(node: nsh_core::NodeId, factor: f64) -> Result<(), String> {
+        nsh_platform_macos::set_web_page_zoom(node, factor)
+    }
+
+    #[cfg(feature = "nsh-engine-drafts")]
+    pub(super) fn inspect_page(node: nsh_core::NodeId) -> Result<(), String> {
+        nsh_platform_macos::inspect_web_page(node)
+    }
+
+    #[cfg(feature = "nsh-engine-drafts")]
     pub(super) fn watch_open_windows(node: nsh_core::NodeId, page_id: f64, partition: String) -> Result<(), String> {
         use nsh_platform_macos::{WebOpenDecision, WebOpenRequest};
         let browsing = partition.starts_with("persist:openchamber-browser");
@@ -617,8 +675,8 @@ mod platform {
 
     #[cfg(not(feature = "nsh-engine-drafts"))]
     pub(super) use super::unpatched::{
-        capture_page, clear_partition, grant_files, respond_auth, restrict_partition, restrict_space_previews,
-        watch_auth, watch_open_windows,
+        capture_page, clear_partition, evaluate_page, grant_files, hard_reload_page, inspect_page, respond_auth,
+        restrict_partition, restrict_space_previews, set_page_zoom, watch_auth, watch_open_windows,
     };
 }
 
@@ -639,6 +697,22 @@ mod unpatched {
         _: &[String],
         _: tokio::sync::oneshot::Sender<Result<(), String>>,
     ) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    pub(super) fn evaluate_page(_: nsh_core::NodeId, _: &str, _: &str, _: super::EvaluateSender) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    pub(super) fn hard_reload_page(_: nsh_core::NodeId) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    pub(super) fn set_page_zoom(_: nsh_core::NodeId, _: f64) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    pub(super) fn inspect_page(_: nsh_core::NodeId) -> Result<(), String> {
         Err(UNAVAILABLE.into())
     }
 
@@ -675,8 +749,8 @@ mod unpatched {
 #[cfg(not(target_os = "macos"))]
 mod platform {
     pub(super) use super::unpatched::{
-        capture_page, clear_partition, grant_files, respond_auth, restrict_partition, restrict_space_previews,
-        watch_auth, watch_open_windows,
+        capture_page, clear_partition, evaluate_page, grant_files, hard_reload_page, inspect_page, respond_auth,
+        restrict_partition, restrict_space_previews, set_page_zoom, watch_auth, watch_open_windows,
     };
 
     pub(super) fn capture_window(_: f64, _: f64, _: f64, _: f64) -> Result<String, String> {

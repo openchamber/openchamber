@@ -102,6 +102,14 @@ function pageFor(args: DesktopArgs): BrowserPage {
   return page;
 }
 
+export async function evaluateInPage(ref: WebViewRef, world: "openchamber-agent" | "openchamber-annotation", script: string): Promise<z.infer<typeof jsonValue>> {
+  return jsonValue.parse(JSON.parse(await BrowserNative.evaluatePage(ref, world, script.trim().replace(/;+$/, ""))));
+}
+
+export async function capturePageImage(ref: WebViewRef): Promise<z.infer<typeof captureSchema>> {
+  return captureSchema.parse(JSON.parse(await BrowserNative.capturePage(ref)));
+}
+
 function topFrameOnly(frameId: string | undefined): void {
   if (frameId && frameId !== TOP_FRAME) throw new Error("That frame is gone from the page; take a new snapshot");
 }
@@ -123,9 +131,8 @@ async function drive(args: DesktopArgs): Promise<DesktopValue> {
       return { x: 0, y: 0 };
     case "evaluate": {
       topFrameOnly(request.data.frameId);
-      if (!(await WebView.evaluateAvailable())) throw new Error("This platform cannot run scripts in the page");
-      const { value } = await page.ref.evaluate(request.data.expression ?? "");
-      return jsonValue.parse(value);
+      if (!BrowserNative.engineDrafts()) throw new Error("This platform cannot run scripts in the page");
+      return evaluateInPage(page.ref, "openchamber-agent", request.data.expression ?? "null");
     }
     case "click": {
       const at = point.parse(args);
@@ -153,7 +160,7 @@ async function drive(args: DesktopArgs): Promise<DesktopValue> {
       topFrameOnly(request.data.frameId);
       if (!BrowserNative.engineDrafts()) throw new Error("Attaching files is not available in this build");
       const files = stagedPaths.parse(args.files ?? []);
-      const target = filePoint.parse((await page.ref.evaluate(fileInputScript(request.data.expression ?? ""))).value);
+      const target = filePoint.parse(await evaluateInPage(page.ref, "openchamber-agent", fileInputScript(request.data.expression ?? "null")));
       if (!target.file) throw new Error("That element is not a file input");
       if (target.width <= 0 || target.height <= 0) throw new Error("The file input is hidden; click the control that opens it instead");
       await requireInput();
@@ -244,7 +251,7 @@ export function browserCommands(): Map<string, (args: DesktopArgs) => Promise<De
     });
   }
   if (BrowserNative.engineDrafts()) {
-    commands.set("desktop_browser_capture_page", async (args) => captureSchema.parse(JSON.parse(await BrowserNative.capturePage(pageFor(args).ref))));
+    commands.set("desktop_browser_capture_page", async (args) => capturePageImage(pageFor(args).ref));
     commands.set("desktop_browser_clear_data", async (args) => {
       const { partition, cookies, cache } = clearRequest.parse(args);
       return { cleared: await BrowserNative.clearPartition(partition, cookies, cache) };

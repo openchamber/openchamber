@@ -9,10 +9,11 @@ import { BROWSER_APP_DIRECTORY, BROWSER_APP_FIRST_URL, BROWSER_APP_SECOND_URL, B
 
 // The UI store React's context panel keeps its tabs in, seeded through its own actions.
 const ui = useUIStore.getState();
-const key = normalizeContextPanelDirectoryKey(BROWSER_APP_DIRECTORY);
+const scenario = host.params.scenario ?? "active";
+const directory = scenario === "space" ? "/spaces/0123456789ab" : BROWSER_APP_DIRECTORY;
+const key = normalizeContextPanelDirectoryKey(directory);
 useUIStore.setState({ contextPanelByDirectory: {}, contextSurfaceZones: {} });
 
-const scenario = host.params.scenario ?? "active";
 if (scenario === "none") {
   ui.openContextSurface(key, "git");
 } else {
@@ -30,7 +31,7 @@ mount(() => (
       <Text>Select first</Text>
     </View>
     <View class="relative flex-1">
-      <BrowserPanel directory={BROWSER_APP_DIRECTORY} tabId={tabId} testID="browser" />
+      <BrowserPanel directory={directory} tabId={tabId} testID="browser" />
     </View>
   </View>
 ));

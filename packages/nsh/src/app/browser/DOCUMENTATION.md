@@ -41,7 +41,9 @@ On the desktop (`desktop-page.ts`, with the engine drafts): the page renders its
 
 The empty state reads announced dev servers from `lib/browser/announcedServers` through `useHook`. When Auto-discover finds several URLs, the project actions runner publishes the choices there for its execution folder.
 
-Still unset: `waitingForServer` (`hooks/useDevServerWait`, a React hook over the Electron webview's status), the annotation session, devtools and a cache-ignoring hard reload (NSH's `WebViewRef` has no such calls; hard reload reloads).
+Page scripts (`evaluateInPage`), the reload past the cache and the inspector go through `BrowserNative`, which runs scripts in a content world the page cannot see. `page-annotation.ts` runs React's annotation session there and draws the marks on a capture of the page. `useDevServerWait` gets the page's state from the pane's `onStatus`; the engine's error codes become Chromium's in `pageFailureOf`.
+
+Agents do not open or drive the panel on macOS: nothing registers `registerBrowserController`, and `browserOpensForAgents` keeps the opener on web.
 
 ## Unadmitted modules used
 

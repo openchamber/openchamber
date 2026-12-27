@@ -255,3 +255,4 @@ terminal-hold-size.patch
 text-view-nested-footnotes.patch
 diff-separators-hide-lines.patch
 scroll-keeps-right-end.patch
+pending/webview-page-isolation.patch

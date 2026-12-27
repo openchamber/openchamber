@@ -1,0 +1,397 @@
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -97,7 +97,11 @@ pub use crate::{
+         run_app, set_components, set_ui_sets, wait_for_startup_paint,
+     },
+     image::AssetBase,
+-    native::{ComponentContext, ComponentFactory, Components, NativeComponent, capture_web_view},
++    native::{
++        ComponentContext, ComponentFactory, Components, NativeComponent, capture_web_view,
++        evaluate_web_page, inspect_web_page, reload_web_page_from_origin,
++        set_web_page_zoom,
++    },
+     presenting::{native_view, presenting_view},
+     text::CoreTextEngine,
+ };
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -2014,14 +2014,28 @@ type OpenListener = Rc<dyn Fn(WebOpenRequest) -> WebOpenDecision>;
+ /// Lets the app decide the new windows `node`'s pages ask for; without a
+ /// listener they open nothing, as before.
+ pub fn on_web_open_window(node: NodeId, listener: OpenListener) -> Result<(), String> {
+-    let (_, handler) = mounted_web_view(node)?;
++    let handler = web_handler(node)?;
+     handler.ivars().open_listener.replace(Some(listener));
+     Ok(())
+ }
+ 
+ thread_local! {
+     /// The popup windows pages opened, alive until they close.
+-    static POPUPS: RefCell<Vec<(Retained<NSWindow>, Retained<PopupDelegate>)>> = RefCell::default();
++    static POPUPS: RefCell<Vec<Popup>> = RefCell::default();
++}
++
++/// The most popups one page may have open: a click may open a few, a page
++/// must not cover the screen with them.
++const MAX_PAGE_POPUPS: usize = 5;
++
++/// A popup window. Its web view is kept here: in a page's own full screen
++/// WebKit shows it in another window and leaves a stand-in in this one.
++struct Popup {
++    window: Retained<NSWindow>,
++    delegate: Retained<PopupDelegate>,
++    web: Retained<AnyObject>,
++    /// The web view it was opened from, only to count: never read through.
++    opener: *const AnyObject,
+ }
+ 
+ define_class!(
+@@ -2069,19 +2083,37 @@ define_class!(
+             decide.call((2,));
+         }
+ 
+-        #[unsafe(method(webViewDidClose:))]
+-        fn did_close(&self, web: &AnyObject) {
++        /// The popup shows another page: its title says whose.
++        #[unsafe(method(webView:didCommitNavigation:))]
++        fn did_commit(&self, web: &AnyObject, _navigation: Option<&AnyObject>) {
++            // SAFETY: WebKit's documented API.
++            let url: Option<Retained<NSURL>> = unsafe { msg_send![web, URL] };
++            let title = url.and_then(|url| url.absoluteString()).map(|url| popup_title(&url.to_string())).unwrap_or_default();
+             POPUPS.with(|popups| {
+-                let mut popups = popups.borrow_mut();
+-                if let Some(at) = popups.iter().position(|(window, _)| {
+-                    window.contentView().is_some_and(|view| std::ptr::eq(Retained::as_ptr(&view).cast::<AnyObject>(), web))
+-                }) {
+-                    let (window, _) = popups.remove(at);
+-                    window.close();
++                if let Some(popup) = popups.borrow().iter().find(|popup| std::ptr::eq(&*popup.delegate, self)) {
++                    popup.window.setTitle(&NSString::from_str(&title));
+                 }
+             });
+         }
+ 
++        /// The page closed itself.
++        #[unsafe(method(webViewDidClose:))]
++        fn did_close(&self, _web: &AnyObject) {
++            close_popup(self);
++        }
++
++        /// The window the popup was opened from closes: the popup goes too.
++        #[unsafe(method(openerWillClose:))]
++        fn opener_will_close(&self, _notification: &NSNotification) {
++            close_popup(self);
++        }
++
++        /// The popup closes, by its button, a shortcut or [`close_popup`].
++        #[unsafe(method(windowWillClose:))]
++        fn window_will_close(&self, _notification: &NSNotification) {
++            end_popup(self);
++        }
++
+         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+         fn create_web_view(
+             &self,
+@@ -2100,10 +2132,62 @@ define_class!(
+     }
+ );
+ 
++/// What a popup's title says for the page at `url`: its origin, never a text
++/// the page chose, so a copy of a sign-in screen cannot pass for the app's.
++fn popup_title(url: &str) -> String {
++    let Some((scheme, rest)) = url.split_once("://") else { return "about:blank".into() };
++    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
++    // A name before `@` is the address's sign-in, not its host.
++    format!("{scheme}://{}", host.rsplit('@').next().unwrap_or_default())
++}
++
++/// Closes the window of the popup `delegate` belongs to; AppKit then calls
++/// its `windowWillClose:`, so the list must not be borrowed here.
++fn close_popup(delegate: &PopupDelegate) {
++    let window = POPUPS.with(|popups| {
++        let popups = popups.borrow();
++        popups.iter().find(|popup| std::ptr::eq(&*popup.delegate, delegate)).map(|popup| popup.window.clone())
++    });
++    if let Some(window) = window {
++        window.close();
++    }
++}
++
++/// Ends the page of a closing popup. A hidden window would keep its web view,
++/// and the page would go on running with nothing left to stop it.
++fn end_popup(delegate: &PopupDelegate) {
++    let gone = POPUPS.with(|popups| {
++        let mut popups = popups.borrow_mut();
++        let at = popups.iter().position(|popup| std::ptr::eq(&*popup.delegate, delegate))?;
++        Some(popups.remove(at))
++    });
++    let Some(Popup { window, delegate, web, .. }) = gone else { return };
++    // SAFETY: WebKit's documented API; `_close` ends the page at once, also
++    // one in full screen, and is sent only where WebKit answers it. Without
++    // it the page ends when the web view is released below.
++    unsafe {
++        let _: () = msg_send![&web, stopLoading];
++        let _: () = msg_send![&web, setUIDelegate: std::ptr::null::<AnyObject>()];
++        let _: () = msg_send![&web, setNavigationDelegate: std::ptr::null::<AnyObject>()];
++        let closes: Bool = msg_send![&web, respondsToSelector: objc2::sel!(_close)];
++        if closes.as_bool() {
++            let _: () = msg_send![&web, _close];
++        }
++    }
++    window.setContentView(None);
++    // WebKit or AppKit may still be inside a call of these objects.
++    let _ = Retained::autorelease_ptr(web);
++    let _ = Retained::autorelease_ptr(window);
++    let _ = Retained::autorelease_ptr(delegate);
++}
++
+ /// A popup window showing a web view made with WebKit's `config` (the
+ /// opener's process and `window.opener`), `features`' size or 600 × 700.
+ fn open_popup(opener: &AnyObject, config: &AnyObject, features: &AnyObject) -> Option<Retained<AnyObject>> {
+     let mtm = MainThreadMarker::new()?;
++    if POPUPS.with(|popups| popups.borrow().iter().filter(|popup| std::ptr::eq(popup.opener, opener)).count()) >= MAX_PAGE_POPUPS {
++        return None;
++    }
+     // SAFETY: WebKit's documented WKWindowFeatures (NSNumber or nil) and
+     // AppKit's documented NSWindow API on the main thread.
+     unsafe {
+@@ -2111,6 +2195,13 @@ fn open_popup(opener: &AnyObject, config: &AnyObject, features: &AnyObject) -> O
+         let height: Option<Retained<AnyObject>> = msg_send![features, height];
+         let width = width.map(|v| -> f64 { msg_send![&*v, doubleValue] }).filter(|w| (200.0..4000.0).contains(w)).unwrap_or(600.0);
+         let height = height.map(|v| -> f64 { msg_send![&*v, doubleValue] }).filter(|h| (200.0..4000.0).contains(h)).unwrap_or(700.0);
++        // No larger than the free part of the opener's screen.
++        let opener_window: Option<Retained<NSWindow>> = opener.downcast_ref::<NSView>().and_then(|v| v.window());
++        let screen: Option<Retained<AnyObject>> = opener_window.as_ref().and_then(|window| msg_send![window, screen]);
++        let (width, height) = screen.map_or((width, height), |screen| {
++            let free: NSRect = msg_send![&screen, visibleFrame];
++            (width.min(free.size.width), height.min(free.size.height))
++        });
+         let frame = NSRect::new(NSPoint::new(0.0, 0.0), CGSize::new(width, height));
+         let alloc: Allocated<AnyObject> = msg_send![class(c"WKWebView")?, alloc];
+         let web: Retained<AnyObject> = msg_send![alloc, initWithFrame: frame, configuration: config];
+@@ -2128,14 +2219,23 @@ fn open_popup(opener: &AnyObject, config: &AnyObject, features: &AnyObject) -> O
+         window.setReleasedWhenClosed(false);
+         let view: &NSView = &*Retained::as_ptr(&web).cast::<NSView>();
+         window.setContentView(Some(view));
+-        let opener_window: Option<Retained<NSWindow>> = opener.downcast_ref::<NSView>().and_then(|v| v.window());
++        // The window does not retain it; `POPUPS` does.
++        let _: () = msg_send![&window, setDelegate: &*delegate];
++        window.setTitle(&NSString::from_str(&popup_title("about:blank")));
+         if let Some(parent) = opener_window {
++            // A selector-based observer goes away with the delegate.
++            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
++                &delegate,
++                objc2::sel!(openerWillClose:),
++                Some(objc2_app_kit::NSWindowWillCloseNotification),
++                Some(&parent),
++            );
+             window.setFrameTopLeftPoint(NSPoint::new(parent.frame().origin.x + 40.0, parent.frame().origin.y + parent.frame().size.height - 40.0));
+         } else {
+             window.center();
+         }
+         window.makeKeyAndOrderFront(None);
+-        POPUPS.with(|popups| popups.borrow_mut().push((window, delegate)));
++        POPUPS.with(|popups| popups.borrow_mut().push(Popup { window, delegate, web: web.clone(), opener }));
+         Some(web)
+     }
+ }
+@@ -2169,10 +2269,140 @@ fn mounted_web_view(node: NodeId) -> Result<(Retained<AnyObject>, Retained<WebHa
+     }
+ }
+ 
++/// The delegate of the web view `node` shows. It is there before the web view
++/// itself, which a `dataPartition` makes only with its first page, so an app
++/// can register what must hear that page from the start.
++fn web_handler(node: NodeId) -> Result<Retained<WebHandler>, String> {
++    let surface = crate::presenting::current().ok_or("No app surface runs this call")?;
++    let hosts = surface.native.hosts.borrow();
++    match hosts.get(&node) {
++        Some(Host::Web(host)) if host.handler.ivars().access.as_ref().is_some_and(|a| a.allows_webviews()) => {
++            Ok(host.handler.clone())
++        }
++        _ => Err("This node is not a web view the app may show".into()),
++    }
++}
++
++/// The longest answer [`evaluate_web_page`] hands on, in bytes.
++const MAX_PAGE_ANSWER: usize = 8 * 1024 * 1024;
++
++/// Runs `body`, the body of an async function, in the main frame of the page
++/// web view `node` shows, in the content world `world`: the page's scripts
++/// see neither its globals nor its answer, and cannot replace the built-ins
++/// it uses. `complete` hears the string it returns, once. Main thread.
++pub fn evaluate_web_page(
++    node: NodeId,
++    world: &str,
++    body: &str,
++    complete: impl FnOnce(Result<String, String>) + 'static,
++) -> Result<(), String> {
++    let (web, _) = mounted_web_view(node)?;
++    let worlds = class(c"WKContentWorld").ok_or("This macOS has no isolated page scripts")?;
++    let complete = RefCell::new(Some(complete));
++    let done = RcBlock::new(move |value: *mut AnyObject, error: *mut AnyObject| {
++        // SAFETY: WebKit lends the value and the NSError for this call.
++        let result = unsafe {
++            if let Some(error) = error.as_ref() {
++                let info: Option<Retained<AnyObject>> = msg_send![error, userInfo];
++                let thrown: Option<Retained<AnyObject>> = info.and_then(|info| {
++                    msg_send![&*info, objectForKey: &*NSString::from_str("WKJavaScriptExceptionMessage")]
++                });
++                Err(thrown
++                    .as_deref()
++                    .and_then(|text| text.downcast_ref::<NSString>())
++                    .map_or_else(|| "The page could not run the script".to_owned(), ToString::to_string))
++            } else {
++                match value.as_ref().and_then(|value| value.downcast_ref::<NSString>()) {
++                    Some(text) if text.len() > MAX_PAGE_ANSWER => Err("The page's answer is too large".to_owned()),
++                    Some(text) => Ok(text.to_string()),
++                    None => Err("The page gave no answer".to_owned()),
++                }
++            }
++        };
++        if let Some(complete) = complete.borrow_mut().take() {
++            complete(result);
++        }
++    });
++    // SAFETY: WebKit's documented API (macOS 11); it copies the block and
++    // calls it on the main thread.
++    unsafe {
++        let world: Retained<AnyObject> = msg_send![worlds, worldWithName: &*NSString::from_str(world)];
++        let _: () = msg_send![
++            &web,
++            callAsyncJavaScript: &*NSString::from_str(body),
++            arguments: std::ptr::null::<AnyObject>(),
++            inFrame: std::ptr::null::<AnyObject>(),
++            inContentWorld: &*world,
++            completionHandler: &*done
++        ];
++    }
++    Ok(())
++}
++
++/// Loads the page web view `node` shows again, past every cache. Main thread.
++pub fn reload_web_page_from_origin(node: NodeId) -> Result<(), String> {
++    let (web, _) = mounted_web_view(node)?;
++    // SAFETY: WebKit's documented API.
++    unsafe {
++        let _: Option<Retained<AnyObject>> = msg_send![&web, reloadFromOrigin];
++    }
++    Ok(())
++}
++
++/// Sizes the pages web view `node` shows by `factor`, this one and the next
++/// ones. WebKit does it: a script would run in the page with the rights of a
++/// click, and the page could use them. Main thread.
++pub fn set_web_page_zoom(node: NodeId, factor: f64) -> Result<(), String> {
++    if !(0.25..=5.0).contains(&factor) {
++        return Err("The page cannot be shown at this size".into());
++    }
++    let (web, _) = mounted_web_view(node)?;
++    // SAFETY: WebKit's documented API (macOS 11).
++    unsafe {
++        let _: () = msg_send![&web, setPageZoom: factor];
++    }
++    Ok(())
++}
++
++/// Opens Web Inspector for the page web view `node` shows, in a window of its
++/// own: docked, it would lay itself out over the app's other views. Main
++/// thread.
++pub fn inspect_web_page(node: NodeId) -> Result<(), String> {
++    let (web, _) = mounted_web_view(node)?;
++    // SAFETY: `inspectable` is WebKit's documented API (macOS 13.3);
++    // `_inspector`, its `show` and `_setDeveloperExtrasEnabled:` are sent only
++    // where WebKit answers them. The preferences are the web view's own object,
++    // though its configuration is a copy.
++    unsafe {
++        let inspectable: Bool = msg_send![&web, respondsToSelector: objc2::sel!(setInspectable:)];
++        let has: Bool = msg_send![&web, respondsToSelector: objc2::sel!(_inspector)];
++        if !inspectable.as_bool() || !has.as_bool() {
++            return Err("This macOS cannot open the page's inspector".into());
++        }
++        let config: Retained<AnyObject> = msg_send![&web, configuration];
++        let preferences: Retained<AnyObject> = msg_send![&config, preferences];
++        let extras: Bool = msg_send![&preferences, respondsToSelector: objc2::sel!(_setDeveloperExtrasEnabled:)];
++        // Without them `show` does nothing, and says nothing.
++        extras.as_bool().then_some(()).ok_or("This macOS cannot open the page's inspector")?;
++        let _: () = msg_send![&preferences, _setDeveloperExtrasEnabled: true];
++        objc2_foundation::NSUserDefaults::standardUserDefaults().setBool_forKey(
++            false,
++            &NSString::from_str("__WebInspectorPageGroupLevel1__.WebKit2InspectorStartsAttached"),
++        );
++        let _: () = msg_send![&web, setInspectable: true];
++        let inspector: Option<Retained<AnyObject>> = msg_send![&web, _inspector];
++        let inspector = inspector.ok_or("The page has no inspector")?;
++        let shows: Bool = msg_send![&inspector, respondsToSelector: objc2::sel!(show)];
++        shows.as_bool().then_some(()).ok_or("This macOS cannot open the page's inspector")?;
++        let _: () = msg_send![&inspector, show];
++    }
++    Ok(())
++}
++
+ /// Sends the HTTP sign-in challenges of `node`'s pages to `listener`; until
+ /// a listener is set, WebKit handles them as before (no prompt).
+ pub fn on_web_auth_challenge(node: NodeId, listener: AuthListener) -> Result<(), String> {
+-    let (_, handler) = mounted_web_view(node)?;
++    let handler = web_handler(node)?;
+     handler.ivars().auth_listener.replace(Some(listener));
+     Ok(())
+ }
+@@ -2714,7 +2944,17 @@ impl WebHandler {
+         }
+         // SAFETY: `localizedDescription` of an NSError.
+         let message: Retained<NSString> = unsafe { msg_send![err, localizedDescription] };
+-        self.emit(EventKind::Error, || error(message.to_string()));
++        // The message is in the user's language; the code tells an app
++        // which failure it is.
++        self.emit(EventKind::Error, || {
++            EventPayload::Map(vec![
++                ("message", PayloadValue::Str(message.to_string())),
++                (
++                    "code",
++                    PayloadValue::Str(format!("{domain}:{code}")),
++                ),
++            ])
++        });
+     }
+ 
+     fn cancel_downloads(&self) {
+@@ -3172,12 +3412,19 @@ impl WebHost {
+                 let _: Option<Retained<AnyObject>> = msg_send![&config, processPool];
+                 self.schemes =
+                     nsh_platform_apple::web_scheme::serve(handler.mtm(), &config, &p.url_schemes);
+-                let content: Retained<AnyObject> = msg_send![&config, userContentController];
+-                let _: () = msg_send![
+-                    &content,
+-                    addScriptMessageHandler: &**handler,
+-                    name: &*NSString::from_str("nsh")
+-                ];
++                // A partition is for pages that are not the app's: they get
++                // no channel to it, in any frame or popup.
++                // Nor may they open windows without a click, as in a browser.
++                if p.data_partition.is_some() {
++                    let _: () = msg_send![&preferences, setJavaScriptCanOpenWindowsAutomatically: false];
++                } else {
++                    let content: Retained<AnyObject> = msg_send![&config, userContentController];
++                    let _: () = msg_send![
++                        &content,
++                        addScriptMessageHandler: &**handler,
++                        name: &*NSString::from_str("nsh")
++                    ];
++                }
+                 Some(config)
+             })()
+         };
+@@ -3278,7 +3525,9 @@ impl WebHost {
+                     ];
+                     let _: () = msg_send![&content, addUserScript: &*script];
+                 };
+-                add(BRIDGE, false);
++                if p.data_partition.is_none() {
++                    add(BRIDGE, false);
++                }
+                 if let Some(js) = &p.injected_js_before {
+                     add(js, false);
+                 }

@@ -3,13 +3,24 @@
 Scope: the Browser tab and the dev-server pages it opens. Files and Markdown
 viewers and Local/Machine extension webviews have their own contracts.
 
-Status: lifted for the web build only, through `src/host/page-frame.tsx`. The
-findings on NSH's `WebView` below still hold, which is why web does not use it.
-Desktop, Android and iOS stay on hold. Checked on web next to React, with the
-same results in both: the sandbox tokens, no access to the app's document or
-storage, no bridge, no top navigation or dialogs, popups that stay sandboxed,
-no authorization header and no referrer. As in React, a page on the app's host
-with another port gets the app's host cookies, because cookies ignore ports.
+Status: open on web through `src/host/page-frame.tsx`, and on macOS where the
+crate is built with `nsh-engine-drafts`. The findings on NSH's plain `WebView`
+below still hold for Android and iOS, which stay on hold, and are why web does
+not use it.
+
+- **Web.** Checked next to React, with the same results in both: the sandbox
+  tokens, no access to the app's document or storage, no bridge, no top
+  navigation or dialogs, popups that stay sandboxed, no authorization header
+  and no referrer. As in React, a page on the app's host with another port gets
+  the app's host cookies, because cookies ignore ports.
+- **macOS.** `webview-page-isolation.patch` gives a view with a
+  `dataPartition` neither the `nsh` message handler nor the injected bridge.
+  The panel always names a partition. Scripts of the app run in a content world
+  of their own. A space's page is made only after its network rules exist, and
+  a page that needs a tunnel never falls back to its direct address.
+  `BrowserNative.engineDrafts()` is false in a build without the patches, and
+  then the panel is not offered. Agents do not drive the panel on macOS yet
+  (`browserOpensForAgents`).
 
 ## React baseline
 

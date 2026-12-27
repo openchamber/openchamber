@@ -1,4 +1,5 @@
 import { cleanup, effect, platform, signal, untracked } from "nsh";
+import { BrowserNative } from "openchamber-native";
 import type { Accessor, WebViewRef } from "nsh";
 
 import type { BrowserColorScheme } from "@/components/browser/BrowserDeviceBar";
@@ -33,6 +34,12 @@ export type DesktopBrowserPage = {
   onAuthAnswer: (credentials: BrowserCredentials | null) => void;
   onClearBrowsingData: (what: "cookies" | "cache") => void;
   onColorSchemeChange: (scheme: BrowserColorScheme) => void;
+  onHardReload: () => void;
+  onZoom: (factor: number) => void;
+  onOpenDevTools: () => void;
+  page: () => WebViewRef | null;
+  sessionReady: Accessor<boolean>;
+  sessionFailed: Accessor<boolean>;
 };
 
 export type DesktopBrowserPageOptions = {
@@ -49,6 +56,21 @@ export function desktopBrowserPage(options: DesktopBrowserPageOptions): DesktopB
   nextPageId += 1;
   const authRequest = signal<BrowserAuthRequest | null>(null);
   let unregister: (() => void) | null = null;
+  let page: WebViewRef | null = null;
+  const spaceId = spaceIdOfLocation(untracked(options.directory));
+  const sessionReady = signal(spaceId === null);
+  const sessionFailed = signal(false);
+  if (spaceId !== null) {
+    let live = true;
+    cleanup(() => { live = false; });
+    void bridge.invoke("desktop_space_preview_prepare", { spaceId }).then(
+      () => { if (live) sessionReady.set(true); },
+      () => { if (live) sessionFailed.set(true); },
+    );
+  }
+  const run = (step: (ref: WebViewRef) => Promise<void>) => {
+    if (page) void step(page).catch((error: Error) => console.warn(`[desktop] browser page: ${error.message}`));
+  };
   cleanup(() => unregister?.());
 
   effect(() => {
@@ -81,6 +103,7 @@ export function desktopBrowserPage(options: DesktopBrowserPageOptions): DesktopB
   return {
     onWebView: ({ ref, url }) => {
       unregister?.();
+      page = ref;
       unregister = registerBrowserPage(id, {
         ref,
         url,
@@ -100,5 +123,11 @@ export function desktopBrowserPage(options: DesktopBrowserPageOptions): DesktopB
     onColorSchemeChange: (scheme) => {
       void bridge.invoke("desktop_browser_set_color_scheme", { webContentsId: id, scheme });
     },
+    onHardReload: () => run((ref) => BrowserNative.hardReloadPage(ref)),
+    onZoom: (factor) => run((ref) => BrowserNative.setPageZoom(ref, factor)),
+    onOpenDevTools: () => run((ref) => BrowserNative.inspectPage(ref)),
+    page: () => page,
+    sessionReady,
+    sessionFailed,
   };
 }

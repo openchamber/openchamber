@@ -1,7 +1,17 @@
-import { platform, untracked } from "nsh";
+import { cleanup, platform, signal, untracked } from "nsh";
 
-import { opensPreviewOutsideTheApp, toDisplayUrl } from "@/lib/browser/devTunnel";
+import { useDevServerWait } from "@/hooks/useDevServerWait";
+import { IDLE_NAV_STATUS } from "@/lib/browser/contract";
+import type { BrowserNavStatus } from "@/lib/browser/contract";
+import {
+  acceptsBrowserTabLoadRequest,
+  forgetBrowserTabOpenedWithAddress,
+  subscribeBrowserTabLoadRequests,
+  wasBrowserTabOpenedWithAddress,
+} from "@/lib/browser/devServerWait";
+import { opensPreviewOutsideTheApp, shouldTunnelLoopbackUrl, toDisplayUrl } from "@/lib/browser/devTunnel";
 import { normalizeBrowserUrl } from "@/lib/browser/url";
+import { spaceIdOfLocation } from "@/lib/locations/location";
 import { selectBrowserHistory, useBrowserHistoryStore } from "@/stores/useBrowserHistoryStore";
 import { isZoneShown, resolveZoneActiveTab, zoneOfMode } from "@/lib/workspace/zones";
 import type { ContextPanelTab } from "@/stores/ui/types";
@@ -10,11 +20,14 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUISto
 import { browserPreviewAvailable } from "../../lib/browser/preview-availability";
 import { useRightSlotStore } from "../../ported/components/layout/rightSlot";
 import { memo, select, snapshot } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
 import { BrowserPane } from "../../ui/browser-pane";
+import type { BrowserPaneController } from "../../ui/browser-pane";
 import { FolderGonePane } from "../../ui/folder-gone-pane";
 import { SpacePreparing } from "../../ui/space-preparing";
 import { createPanelSpace } from "../files/panel-space";
 import { FrameBrowserPane, openBrowserPageOutside } from "./frame-pane";
+import { createPageAnnotation } from "./page-annotation";
 import { browserPartitionOf, desktopBrowserPage, partitionStoresAvailable, usesOwnStore } from "./desktop-page";
 import { addressMarkOf, browserEmptyStateData, resolveBrowserAddress, BrowserTunnelFailed, isTunnelUnavailable, spaceMarkLabel } from "./browser-data";
 
@@ -102,6 +115,32 @@ export function BrowserPanel(props: BrowserPanelProps) {
         const agentProfile = tab.ownerSessionId !== null && !tab.usesUserLogins && !untracked(agentBrowserSharesLogins);
         const partition = browserPartitionOf(untracked(directoryKey), agentProfile);
         const desktop = desktopBrowserPage({ partition, directory: directoryKey, ownerSessionId: tab.ownerSessionId, usesUserLogins: tab.usesUserLogins ?? false });
+        const visible = () => shown() && zoneOpen();
+        const status = signal<BrowserNavStatus>(IDLE_NAV_STATUS);
+        let pane: BrowserPaneController | undefined;
+        let hasShownPage = false;
+        const tabDirectory = untracked(directoryKey);
+        const startsRestored = Boolean(tab.targetPath) && !wasBrowserTabOpenedWithAddress(tabDirectory, tab.id);
+        const restoredLoadRef = { current: startsRestored };
+        forgetBrowserTabOpenedWithAddress(tabDirectory, tab.id);
+        const wait = useHook(() => useDevServerWait({
+          status: status(),
+          directory: directoryKey(),
+          visible: visible(),
+          watchedOutOfSight: tab.ownerSessionId !== null,
+          restoredLoadRef,
+          reload: () => pane?.retry(),
+        }));
+        cleanup(subscribeBrowserTabLoadRequests(tabDirectory, tab.id, (url) => {
+          if (!acceptsBrowserTabLoadRequest(untracked(status), hasShownPage)) return;
+          untracked(wait).rearm();
+          pane?.load(url);
+        }));
+        const annotation = desktop ? createPageAnnotation({
+          page: desktop.page,
+          url: () => { const current = untracked(status); return current.kind === "idle" ? "" : current.url; },
+          directory: directoryKey,
+        }) : null;
         return (
         <BrowserPane
           testID={props.testID}
@@ -111,10 +150,24 @@ export function BrowserPanel(props: BrowserPanelProps) {
           tabID={entry().tab.id}
           ownerSessionId={entry().tab.ownerSessionId}
           usesUserLogins={entry().tab.usesUserLogins}
-          visible={shown() && zoneOpen()}
+          visible={visible()}
           panelOpen={zoneOpen()}
           normalizeUrl={normalizeBrowserUrl}
           resolveUrl={(url: string) => resolveBrowserAddress(url, directoryKey())}
+          retunnels={(url: string) => shouldTunnelLoopbackUrl(url, directoryKey())}
+          sessionReady={desktop ? desktop.sessionReady() : spaceIdOfLocation(directoryKey()) === null}
+          tunnelFailedUrl={desktop?.sessionFailed() ? entry().tab.targetPath || "http://localhost/" : null}
+          onController={(controller: BrowserPaneController) => { pane = controller; }}
+          onStatus={(next: BrowserNavStatus) => {
+            if (next.kind === "ready") hasShownPage = true;
+            status.set(next);
+          }}
+          waitingForServer={wait().isWaitingForServer}
+          isAnnotating={annotation?.active() ?? false}
+          onAnnotate={annotation?.toggle}
+          onHardReload={desktop?.onHardReload}
+          onZoom={desktop?.onZoom}
+          onOpenDevTools={desktop?.onOpenDevTools}
           isTunnelUnavailable={isTunnelUnavailable}
           renderTunnelFailed={(url: string) => <BrowserTunnelFailed testID={part("tunnel-failed")} directory={directoryKey()} url={url} />}
           toDisplayUrl={toDisplayUrl}
