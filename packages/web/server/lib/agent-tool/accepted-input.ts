@@ -94,7 +94,7 @@ const nestSquad = (action: string, given: Fields): AcceptedInput => {
   return { input, note: `The squad is not linked to a track yet. Link it with lead.digest tracks:[{id:${JSON.stringify(directionId)},squadIds:["<squadId>"]}].` };
 };
 
-const MAP_FIELDS = ['title', 'files', 'rules', 'run', 'traps', 'commit', 'replace'];
+const MAP_FIELDS = ['title', 'files', 'rules', 'run', 'traps', 'commit', 'replace', 'checked'];
 
 const mapFile = (file: JsonValue): JsonValue => {
   if (!isString(file)) return isFields(file) ? renamed(file, 'description', 'what') : file;

@@ -33,8 +33,14 @@ const freshnessLine = (id: string, commit: string | null, freshness: Freshness) 
   return `Changed since this map was written: ${listed}. Check these files, then correct the map with map.write {area:"${id}",map:{files:[{path,what}]}}.`;
 };
 
+const checkLine = ({ checked }: AreaMap) => {
+  if (!checked) return 'Unchecked: no other agent compared this map with the code. Use it to find files. Before you build on what it says, confirm that line in the code or the quoted source.';
+  const by = checked.model ? `another agent (${checked.model})` : 'another agent';
+  return `Checked against the code${checked.commit ? ` of commit ${checked.commit.slice(0, 10)}` : ''} by ${by}${checked.edited ? '. Parts were edited since, so confirm a line before you build on it' : ''}.`;
+};
+
 export const shownMap = (id: string, map: AreaMap, freshness: Freshness) => {
-  const lines = [mapText(id, map), freshnessLine(id, map.commit, freshness)].filter(Boolean);
+  const lines = [mapText(id, map), checkLine(map), freshnessLine(id, map.commit, freshness)].filter(Boolean);
   if (!map.corrections.length) return lines.join('\n');
   const heading = 'Corrections from earlier workers, newest first:';
   const reserved = 60;
@@ -51,7 +57,7 @@ export const shownMap = (id: string, map: AreaMap, freshness: Freshness) => {
 };
 
 export const attachedText = (maps: string[], several: boolean) => [
-  'Map of your area, written by earlier agents. Start from its files instead of searching the project, and do not reread the sources of the rules it quotes. Your assignment and the code win where they differ from it.',
+  'Map of your area, written by earlier agents. Start from its files instead of searching the project. Where a map is checked and was not edited since, do not reread the sources of the rules it quotes. Your assignment and the code win where they differ from it.',
   `In your final report, if openchamber_report lists map, say what the map lacked or had wrong: map:{${several ? 'area:"id",' : ''}missing:["..."],wrong:["..."]}, one short line each. Leave it out when the map was enough.`,
   ...maps,
 ].join('\n');

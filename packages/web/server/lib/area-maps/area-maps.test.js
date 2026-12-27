@@ -108,6 +108,49 @@ it('recovers a map whose commit is gone once every file was sent again', async (
   expect(await maps.write(repo, 'composer', { files })).toMatchObject({ freshness: { state: 'fresh' } });
 });
 
+it('says who checked a map and never lets a writer do it', async () => {
+  const author = { session: 'ses_author', model: 'a/light' };
+  const checker = { session: 'ses_checker', model: 'b/strong' };
+  const shown = async () => (await maps.attach(repo, ['composer'])).text;
+  const checkId = async () => (await maps.read(repo, 'composer')).checkId;
+  await maps.write(repo, 'composer', whole, author);
+  expect(await shown()).toContain('Unchecked');
+  await expect(maps.write(repo, 'composer', { checked: await checkId() }, author)).rejects.toThrow(/another agent/);
+  await expect(maps.write(repo, 'composer', { ...whole, replace: true, checked: await checkId() }, checker)).rejects.toThrow(/replace/);
+  put('chat/Composer.tsx', 'two');
+  const head = commit('composer');
+  expect(await maps.write(repo, 'composer', { traps: ['Two'], checked: await checkId() }, checker)).toMatchObject({ freshness: { state: 'fresh' }, checked: { by: 'ses_checker', commit: head, edited: false } });
+  expect(await shown()).toContain(`Checked against the code of commit ${head.slice(0, 10)} by another agent (b/strong).`);
+  await maps.write(repo, 'composer', { commit: 'HEAD' }, author);
+  expect((await maps.list(repo)).maps[0].checked).toMatchObject({ edited: false });
+  await maps.write(repo, 'composer', { traps: ['Three'] }, author);
+  expect(await shown()).toContain('Parts were edited since');
+  await maps.write(repo, 'composer', { ...whole, replace: true }, checker);
+  expect(await shown()).toContain('Unchecked');
+  await expect(maps.write(repo, 'composer', { checked: await checkId() }, checker)).rejects.toThrow(/another agent/);
+});
+
+it('a check covers only what the checker read', async () => {
+  const checker = { session: 'ses_checker' };
+  const checkId = async () => (await maps.read(repo, 'composer')).checkId;
+  await maps.write(repo, 'composer', whole, { session: 'ses_author' });
+  const old = await checkId();
+  await maps.write(repo, 'composer', { traps: ['Not read by the checker'] }, { session: 'ses_other' });
+  await expect(maps.write(repo, 'composer', { checked: old }, checker)).rejects.toThrow(/changed after you read it/);
+  await expect(maps.write(repo, 'composer', { checked: await checkId() }, { session: 'ses_other' })).rejects.toThrow(/another agent/);
+
+  const read = await checkId();
+  put('chat/Composer.tsx', 'landed during the check');
+  commit('landed');
+  expect(await maps.write(repo, 'composer', { checked: read }, checker)).toMatchObject({ freshness: { state: 'changed' }, checked: { commit: read.split('.')[1] } });
+
+  await maps.learn(repo, ['composer'], { wrong: ['Composer does not send'] }, 'squad/a');
+  await expect(maps.write(repo, 'composer', { checked: await checkId() }, checker)).rejects.toThrow(/corrections/);
+  await maps.write(repo, 'composer', { traps: ['It does not send'], checked: await checkId() }, checker);
+  expect((await maps.read(repo, 'composer')).corrections).toEqual([]);
+  await expect(maps.write(repo, 'composer', { checked: `${(await checkId()).split('.')[0]}.none` }, checker)).rejects.toThrow(/Read it again/);
+});
+
 it('asks which of several maps a correction is about', async () => {
   await maps.write(repo, 'composer', whole);
   await expect(maps.learn(repo, ['composer', 'other'], { wrong: ['x'] }, 's')).rejects.toThrow(/one of composer, other/);
@@ -169,7 +212,7 @@ it('starts an ownWork session with its map and keeps what its report says the ma
   const lead = { metadata: { openchamber: { lead: { at: 1 } } } };
   const { run, created } = control({
     ses_lead: lead, ses_plain: { metadata: {} }, ses_sub: { ...lead, parentID: 'ses_lead' },
-    ses_child: { metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_lead' } } },
+    ses_child: { model: { providerID: 'b', id: 'strong' }, metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_lead' } } },
     ses_far: { metadata: { openchamber: { kind: 'operator-child', remoteOwner: { hub: 'h', hubLabel: 'Mac', sessionId: 'ses_lead' } } } },
   });
   const flat = { area: 'composer', title: 'Composer', files: ['chat/Composer.tsx: draws the composer'], traps: 'Enter fires twice' };
@@ -177,6 +220,11 @@ it('starts an ownWork session with its map and keeps what its report says the ma
   await expect(run('map.read', { area: 'composer' }, 'ses_far')).rejects.toThrow(/final report/);
   await expect(run('map.write', { area: 'composer', map: { titel: 'x' } }, 'ses_lead')).rejects.toThrow(/map\.titel is not a field.*Example/);
   expect(await run('map.write', flat, 'ses_lead')).toMatchObject({ area: 'composer', files: 1, traps: 1 });
+
+  await expect(run('map.write', { area: 'composer', checked: true }, 'ses_lead')).rejects.toThrow(/checkId/);
+  const { checkId } = await run('map.read', { area: 'composer' }, 'ses_child');
+  await expect(run('map.write', { area: 'composer', checked: checkId }, 'ses_lead')).rejects.toMatchObject({ statusCode: 409 });
+  expect(await run('map.write', { area: 'composer', checked: checkId }, 'ses_child')).toMatchObject({ checked: { by: 'ses_child', model: 'b/strong' } });
 
   const start = { prompt: 'Fix paste', ownWork: true, returnResult: false };
   await expect(run('session.create', { ...start, area: 'typo' }, 'ses_lead')).rejects.toThrow(/No map of area "typo".*Known areas: composer/);

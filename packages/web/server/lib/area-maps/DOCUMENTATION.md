@@ -32,7 +32,24 @@ of `session.create` and takes `map` out of an ownWork session's `report.send`.
 - Only a lead, an ownWork session and a squad worker write. A subagent carries a
   copy of its parent's metadata, so `parentID` is checked first.
 
+- `checked` holds the session that checked the map, its model and the commit it
+  compared with. `map.read` gives a `checkId` over the content, the corrections
+  and HEAD at that moment. A check sends it back, so it cannot vouch for a line
+  or a commit the checker did not read. Fixes go in the same call.
+- `writers` are the sessions that wrote since the last check, and none of them
+  may check. A later edit marks the check edited, `replace` drops it, and open
+  corrections refuse a check that changes nothing. Without a check, or after an
+  edit, the worker is told to confirm a line before it builds on it.
+
 ## Decisions
+
+### Why a map says who checked it, and when one is worth writing
+
+In a trial on real fixes of a port (2026-12, nine pairs), light models wrote maps
+that were accurate on the whole but shallow, with some false lines. Authors with a
+map used 19% fewer tokens, all of it from fewer returns. With reviews and map
+writing counted, the map side used 3% more. So the lead is told to map an area
+only when five or more items queue there.
 
 ### Why the size limit has a gap
 

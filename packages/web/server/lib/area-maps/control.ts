@@ -12,6 +12,7 @@ import type { AreaMaps } from './runtime.js';
 
 const createdSchema = z.object({ sessionId: z.string().min(1), directory: z.string().min(1) });
 const reportAnswerSchema = z.looseObject({ note: z.string().optional() });
+const modelSchema = z.object({ model: z.object({ providerID: z.string(), id: z.string() }) }).transform(({ model }) => `${model.providerID}/${model.id}`);
 const leadSchema = z.object({ openchamber: z.object({ lead: z.object({}) }) });
 
 const REPORT_CORRECTIONS = 'Put corrections in your final report as map:{missing:["..."],wrong:["..."]}; the agent that started you keeps them.';
@@ -94,5 +95,5 @@ async function runMapAction(action: string, input: ControlInput, directory: stri
   if (!session || asNonEmptyString(session.parentID) || !(isLead || child || workerLink(session.metadata))) {
     throw new OpenChamberControlError('Only a lead, a session started with ownWork and a squad worker write area maps. Hand your map to the agent that started you.', 403);
   }
-  return maps.write(directory, area, parseMapInput('map.write', 'map', mapPatchSchema, input.map ?? {}));
+  return maps.write(directory, area, parseMapInput('map.write', 'map', mapPatchSchema, input.map ?? {}), { session: session.id, model: modelSchema.safeParse(session).data });
 }
