@@ -17,7 +17,7 @@ interface LeadHandoverOptions {
   updateMetadata: (sessionId: string, decide: MetadataDecider, directory: string) => Promise<{ changed: boolean }>;
   openCode: (directory: string) => SessionClient;
   isBusy: (sessionId: string) => Promise<boolean>;
-  registerResult: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; followOnly?: boolean }) => Promise<{ id: string }>;
+  registerResult: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; awaitingTurn?: boolean }) => Promise<{ id: string }>;
   createError: (message: string, status: number) => Error;
   warn?: (...args: unknown[]) => void;
   now?: () => number;
@@ -116,9 +116,8 @@ export const createLeadHandover = ({
       throw error;
     }
     await admitOperatorChildNote(client, sessionId, leadId);
-    const registration: Parameters<typeof registerResult>[0] = { parentSessionId: leadId, sessionId, dispatchedAt: handedAt };
+    const registration: Parameters<typeof registerResult>[0] = { parentSessionId: leadId, sessionId, dispatchedAt: handedAt, awaitingTurn: running };
     if (lastIdleId !== undefined) registration.afterIdleId = lastIdleId;
-    if (!running) registration.followOnly = true;
     await registerResult(registration)
       .catch((error: Error) => warn('[session-lead] the handed-over session\'s answer will not reach its lead:', error.message));
     return { sessionId, leadId };

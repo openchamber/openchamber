@@ -3,7 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import type { SessionActivityProbe } from '../opencode/session-activity.js';
 import { mergeAsked } from './asked.js';
+import { idleRecordSchema } from './assignment.js';
 import type { DispatchEntry } from './runtime.js';
+import { hasUnendedTurn, turnsAfter } from './turns.js';
 
 interface StoreOptions {
   filePath: string;
@@ -22,6 +24,16 @@ const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
   && !entry.watching && !entry.waiting && !entry.checkIn;
 
 export const hasSettled = (entry: DispatchEntry) => owesNothing({ ...entry, waiting: undefined });
+
+const isIdleHandover = (entry: DispatchEntry, records: unknown[]) => entry.awaitingTurn && !entry.asked && !entry.promptedAt
+  && hasSettled({ ...entry, awaitingTurn: undefined }) && !hasUnendedTurn(records) && turnsAfter(records, entry).length === 0;
+
+export const settleIdleHandovers = (entries: readonly DispatchEntry[], records: unknown[]) => {
+  if (!records.some((record) => idleRecordSchema.safeParse(record).success)) return [];
+  const settled = entries.filter((entry) => isIdleHandover(entry, records));
+  for (const entry of settled) delete entry.awaitingTurn;
+  return settled.map(({ id }) => id);
+};
 
 const longestIdleFirst = (left: DispatchEntry, right: DispatchEntry) => {
   const leftCursor = left.afterIdleId ?? '';
@@ -140,7 +152,6 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
   };
 
   const register = async (entry: DispatchEntry) => {
-    const owesTurn = entry.awaitingTurn === true;
     const takesPrompt = (candidate: DispatchEntry) => candidate.follow && samePair(candidate, entry);
     const foldsHere = Array.from(entries.values()).some(takesPrompt);
     const readBefore = !foldsHere && entries.size >= maxEntries ? await readCanYield() : undefined;
@@ -148,7 +159,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
       const claim = (canYield: CanYield | null | undefined) => update((latest, next) => {
         const follower = Array.from(latest.values()).find(takesPrompt);
         if (follower) {
-          if (!owesTurn || entries.has(follower.id)) return { follower, freed: [] };
+          if (!entry.awaitingTurn || entries.has(follower.id)) return { follower, freed: [] };
           const asked = { ...follower, awaitingTurn: true as const };
           next.set(follower.id, asked);
           return { follower: asked, freed: [] };
@@ -184,7 +195,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
       throw new Error(`too many saved result subscriptions (limit: ${maxEntries} across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place, or could not read which sessions were active`);
     }
     const local = entries.get(registered.id);
-    if (local && local.id !== entry.id && owesTurn) {
+    if (local && local.id !== entry.id && entry.awaitingTurn) {
       await markSent(local, entry);
     }
     return registered;

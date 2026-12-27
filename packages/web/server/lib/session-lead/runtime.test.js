@@ -1250,7 +1250,7 @@ describe('handing a session to a lead', () => {
     await handover.handOver('ses_old', 'ses_lead');
     expect(metadata.ses_old).toEqual({ openchamber: { kind: 'operator-child', parentID: 'ses_lead' } });
     expect(calls[0]).toEqual(['update', 'ses_old', ['edit', 'question', 'openchamber_secret', 'openchamber_report']]);
-    expect(calls).toContainEqual(['register', { parentSessionId: 'ses_lead', sessionId: 'ses_old', dispatchedAt: 7, afterIdleId: 'msg_idle' }]);
+    expect(calls).toContainEqual(['register', { parentSessionId: 'ses_lead', sessionId: 'ses_old', dispatchedAt: 7, afterIdleId: 'msg_idle', awaitingTurn: true }]);
     const wake = calls.find(([kind, id]) => kind === 'synthetic' && id === 'ses_lead');
     expect(wake[2]).toBe(true);
     expect(wake[3]).toContain('"Old work" (ses_old)');
@@ -1260,7 +1260,7 @@ describe('handing a session to a lead', () => {
   it('starts following an idle session too, so every later answer of it reaches the lead', async () => {
     const { handover, calls } = setup({ busy: false });
     await handover.handOver('ses_old', 'ses_lead');
-    expect(calls).toContainEqual(['register', { parentSessionId: 'ses_lead', sessionId: 'ses_old', dispatchedAt: 7, afterIdleId: 'msg_idle', followOnly: true }]);
+    expect(calls).toContainEqual(['register', { parentSessionId: 'ses_lead', sessionId: 'ses_old', dispatchedAt: 7, afterIdleId: 'msg_idle', awaitingTurn: false }]);
   });
 
   it('refuses a lead, a session another one runs and the lead itself, and undoes the permissions when the link fails', async () => {

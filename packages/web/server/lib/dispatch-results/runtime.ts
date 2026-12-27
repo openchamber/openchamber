@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
-import { createDispatchResultStore } from './store.js';
+import { createDispatchResultStore, settleIdleHandovers } from './store.js';
 import { createTeamStanding, type LeadReportSources } from './team-standing.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { createOwnWork, type OwnWorkSources } from './own-work.js';
@@ -16,8 +16,6 @@ import { REPORT_STATES, sessionReportMetadataSchema, waitNoteSchema, type Sessio
 import { assignmentSchema, idleRecordSchema, measureAssignment } from './assignment.js';
 import { mergeAsked, owesAnswerNow, type SentPrompt } from './asked.js';
 import { latestIdleId, readDispatchOutcome, realIdleId, turnsAfter, withOlderRecords, type FollowedTurn } from './turns.js';
-import { afterIdleSchema, createDispatchEntry } from './entry.js';
-import { settleIdleHandovers } from './idle-handover.js';
 import { createTickTimers } from './tick-timers.js';
 import { createParentDelivery } from './parent-delivery.js';
 import { createStatusDelivery, openTurnDeadline, statusEntryFields } from './status-delivery.js';
@@ -46,6 +44,8 @@ function includeContext(message: DispatchResultMessage, context: string) {
 const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
 const messageIdSchema = z.string().regex(/^msg_[A-Za-z0-9]{8,64}$/);
 const timeSchema = z.number().finite().nonnegative();
+
+const afterIdleSchema = z.string().min(1).nullable();
 
 const entrySchema = z.object({
   id: z.string().min(1),
@@ -99,7 +99,6 @@ export interface DispatchRegistration {
   follow?: boolean;
   chosenByAuto?: true;
   prompt?: SentPrompt;
-  followOnly?: boolean;
 }
 
 export type ParentMessage = Pick<DispatchRegistration, 'parentSessionId' | 'sessionId' | 'dispatchedAt' | 'remoteOwner'> & { prompt: SentPrompt };
@@ -552,14 +551,10 @@ export function createDispatchResultsRuntime({
       if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
       if (watched.kind !== 'deleted') {
         const following = new Set(pendingFor(sessionId).filter((entry) => entry.follow).map((entry) => entry.id));
-        await persist(reconcileFollowers(sessionId, watched.ownerId, watched.archived));
+        await persist([...reconcileFollowers(sessionId, watched.ownerId, watched.archived), ...settleIdleHandovers(pendingFor(sessionId), watched.kind === 'ended' ? watched.records : [])]);
         for (const entry of pendingFor(sessionId)) if (entry.follow && !following.has(entry.id)) void upgradeChild(entry);
       }
-      if (watched.kind === 'ended' && !watched.archived) {
-        for (const entry of sendable(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
-        const settled = settleIdleHandovers(pendingFor(sessionId), watched.records);
-        if (settled.length > 0) await persist(settled);
-      }
+      if (watched.kind === 'ended' && !watched.archived) for (const entry of sendable(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
       let holdMs: number | undefined;
       if (watched.kind === 'running') {
         if (watched.archived) for (const entry of pendingFor(sessionId)) nothingRunsSince.delete(entry.id);
@@ -674,7 +669,7 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto, prompt, followOnly }: DispatchRegistration) => {
+  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto, prompt, awaitingTurn = true }: DispatchRegistration & { awaitingTurn?: boolean }) => {
     const parent = parsedData(sessionIdSchema.safeParse(parentSessionId));
     const watched = parsedData(sessionIdSchema.safeParse(sessionId));
     if (!parent || !watched) throw new TypeError('parentSessionId and sessionId must be session ids');
@@ -682,7 +677,13 @@ export function createDispatchResultsRuntime({
     const at = parsedData(timeSchema.safeParse(dispatchedAt));
     if (at === null) throw new TypeError('dispatchedAt must be a timestamp');
     await load();
-    const entry = createDispatchEntry({ id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at, afterIdleId, remoteOwner, follow, chosenByAuto, prompt, followOnly });
+    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at, ...(awaitingTurn && { awaitingTurn }) };
+    if (remoteOwner) entry.remoteOwner = remoteEntryOwnerSchema.parse(remoteOwner);
+    if (follow) entry.follow = true;
+    if (chosenByAuto) entry.chosenByAuto = true;
+    if (prompt) entry.asked = [prompt];
+    const baseline = afterIdleSchema.safeParse(afterIdleId);
+    if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
     const registration = await saveRegistration(entry);
     arm(watched);
     return registration;

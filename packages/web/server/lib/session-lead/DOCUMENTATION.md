@@ -437,9 +437,8 @@ page and lets other clients pay only for the digest they already show.
   `ownWork` child and wakes the lead with a note naming the session; when the
   link or the wake fails, the session gets its permissions and its place back.
   A session running at that moment returns its answer to the lead through
-  dispatch results, counted from its last idle record; a session idle at that
-  moment is only followed, so it owes nothing and counts as stopped until a
-  later answer.
+  dispatch results, counted from its last idle record; an idle one owes no
+  answer until it gets a prompt.
 - A lead whose agent has the `openchamber` tool gets two instruction entries:
   the lead rules (`leadGuidance`) and its brief. A session that is no
   lead, or whose agent has no tool, has both removed. Unknown metadata leaves
