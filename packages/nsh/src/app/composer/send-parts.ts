@@ -3,6 +3,8 @@ import type { PromptAttachment } from "openchamber-native";
 import { isAutoModel } from "@/lib/routing/autoModel";
 import { selectCatalogLoadedForDirectory, selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
 import { useSelectionStore } from "@/sync/selection-store";
+import { findLiveSession } from "@/sync/session-actions";
+import { resolveSendSelection } from "@/sync/session-selection";
 
 export type ModelPair = { providerID: string; modelID: string };
 
@@ -44,6 +46,28 @@ export function selectionAfterCreate(picks: SendPicks, directory: string) {
   const unlisted = agent !== undefined && selectCatalogLoadedForDirectory(config, "agents", directory)
     && !selectConfigAgentsForDirectory(config, directory).some((entry) => entry.id === agent);
   return { model: model && isAutoModel(model.providerID, model.id) ? model : undefined, agent: unlisted ? agent : undefined };
+}
+
+export type ShownModel = ModelPair & { variant: string | null };
+
+export function shownSelection(): ShownModel | null {
+  const model = currentModel();
+  const { currentVariant, currentVariantSelection: { override } } = useConfigStore.getState();
+  return model && { ...model, variant: override === null ? null : override ?? currentVariant ?? null };
+}
+
+export function sendSelection(input: SendPicks & { sessionId: string; directory: string | null; createdIn?: string; fallback?: ShownModel | null }) {
+  if (input.createdIn !== undefined) return selectionAfterCreate(input, input.createdIn);
+  const picked = pickedSelection(input), { fallback } = input;
+  if (picked.model || !fallback) return picked;
+  const recorded = findLiveSession(input.sessionId)?.model;
+  if (recorded?.providerID === fallback.providerID && recorded.id === fallback.modelID) return picked;
+  return {
+    resolveSelection: async () => ({
+      model: (await resolveSendSelection(input.sessionId, input.directory ?? undefined, { ...fallback, keepSessionModel: true, shownModelFallback: true })).model,
+      agent: picked.agent,
+    }),
+  };
 }
 
 export function sendTarget(model: string | null, shownModel: ModelPair | null): ModelPair | null {

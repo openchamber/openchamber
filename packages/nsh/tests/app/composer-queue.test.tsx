@@ -237,6 +237,20 @@ describe("Return without a loaded model list", () => {
     expect(models).toEqual(["live-provider/live-model"]);
   });
 
+  test("answers with the shown model when the chat's own has left the catalog", async () => {
+    const { app, sent, models } = await openComposer({ idle: "1", recorded: "live-provider/retired-model" });
+    await submit(app, "Still there?");
+    await app.waitUntil(() => sent.length === 1);
+    expect(models).toEqual(["live-provider/live-model"]);
+  });
+
+  test("keeps the chat's own model while the catalog has it", async () => {
+    const { app, sent, models } = await openComposer({ idle: "1", recorded: "live-provider/live-model" });
+    await submit(app, "Carry on");
+    await app.waitUntil(() => sent.length === 1);
+    expect(models).toEqual([null]);
+  });
+
   test("says that no model is selected and keeps the text", async () => {
     const { app, sent } = await openComposer({ idle: "1", models: "none" });
     await submit(app, "Keep me");

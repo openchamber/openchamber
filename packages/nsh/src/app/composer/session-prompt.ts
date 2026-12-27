@@ -19,7 +19,7 @@ import { takeComposerContext } from "./composer-context";
 import { deliverMessage } from "./deliver-message";
 import { holdPendingParts, takePendingParts } from "./held-parts";
 import { prepareMentionAttachments } from "./mention-attachments";
-import { currentModel } from "./send-parts";
+import { currentModel, shownSelection } from "./send-parts";
 import { promptFiles } from "./prompt-files";
 import { trackSend } from "./unconfirmed-sends";
 
@@ -109,6 +109,7 @@ export function createSessionPrompt(host: SessionPromptHost) {
     const unconfirmed = typed ? trackSend(identity, typed) : null;
     const picks = { ...choices.picks(id), ...(!typed && options.queued?.sendConfig && queuedPicks(options.queued.sendConfig)) };
     const shownModel = !typed && options.queued?.sendConfig ? options.queued.sendConfig : currentModel();
+    const fallback = typed ? shownSelection() : null;
     const directory = host.directory();
     const context = takeComposerContext(typed ? host.inlineTarget() : null, typed ? host.referenceTarget() : null, message.text);
     const synthetic = typed ? takePendingParts() : [];
@@ -145,7 +146,7 @@ export function createSessionPrompt(host: SessionPromptHost) {
       assertRuntime();
       const notes = (goal ?? armed)?.synthetic ?? [];
       const route = await deliverMessage({
-        context, isCurrent, assertRuntime, sessionId: id, directory: directory || null, text: message.text, confirmedMentions: message.confirmedMentions, agents, shownModel,
+        context, isCurrent, assertRuntime, sessionId: id, directory: directory || null, text: message.text, confirmedMentions: message.confirmedMentions, agents, shownModel, fallback,
         files, queued: taken, picks, synthetic: [...synthetic, ...notes.map((note) => ({ text: note }))], delivery: options.delivery, unconfirmed,
       });
       if (options.deferred?.length && isCurrent()) void deferQuestionsAfterSend(options.deferred, { route, sessionId: id });

@@ -11,7 +11,7 @@ import { readOutgoingText, type OutgoingAgents } from "./outgoing-text";
 import { promptCommandOf, renderPromptCommand } from "./prompt-commands";
 import { sendPrompt } from "./prompt-send";
 import { promptFile } from "./queued-files";
-import type { ModelPair, SendPicks } from "./send-parts";
+import type { ModelPair, SendPicks, ShownModel } from "./send-parts";
 import { readSlashRoute, sendSlashCommand } from "./slash-command-send";
 import type { TrackedSend } from "./unconfirmed-sends";
 
@@ -28,6 +28,7 @@ export async function deliverMessage(send: {
   picks: SendPicks;
   agents: OutgoingAgents;
   shownModel: ModelPair | null;
+  fallback?: ShownModel | null;
   createdIn?: string;
   synthetic: readonly Pick<SyntheticContextPart, "id" | "text">[];
   delivery?: "steer";
@@ -56,7 +57,7 @@ export async function deliverMessage(send: {
   assertRuntime();
   const files = [...queued.flatMap((item) => (item.attachments ?? []).map(promptFile)), ...send.files];
   const route = {
-    runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant, shownModel: send.shownModel, createdIn: send.createdIn,
+    runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant, shownModel: send.shownModel, fallback: send.fallback, createdIn: send.createdIn,
     context: items, delivery, skills, onContextAdmitted: context.delivered, onLeaving: send.onLeaving ?? unconfirmed?.progress.requestLeaving, ready: send.ready,
   };
   if (slash?.kind === "command") {

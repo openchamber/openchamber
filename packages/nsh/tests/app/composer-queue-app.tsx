@@ -53,6 +53,14 @@ if (host.params.waits === "1") {
   } }, getRuntimeKey());
 }
 
+if (host.params.recorded) {
+  const [providerID, id] = host.params.recorded.split("/");
+  const { providers } = catalogFor("live");
+  opencodeClient.getSession = async (sessionID) => ({
+    id: sessionID, projectID: "p1", title: "Session", directory: DIRECTORY, location: { directory: DIRECTORY }, model: { providerID, id }, time: { created: 1, updated: 1 },
+  });
+  opencodeClient.getProvidersForConfig = async () => ({ providers, models: providers.flatMap(({ models }) => models.map((model) => ({ ...model, type: "chat" as const }))) });
+}
 opencodeClient.getLocationAvailability = async () => "available";
 opencodeClient.addSessionNote = async (note) => { probe(`note:${note.text.includes("Rename this") ? "comment" : "other"}`)(); };
 
