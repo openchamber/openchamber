@@ -1,7 +1,4 @@
-import { DesktopNative } from "openchamber-native";
-
 import {
-  deepLinkScheme,
   INSTALL_LINK_TYPES,
   installLinkEvent,
   installLinkUrl,
@@ -18,6 +15,9 @@ import {
 } from "./links";
 import type { ShellHostLinks } from "./shell-host-links";
 import type { DesktopValue } from "./shell-types";
+
+const HOST_LINK_TYPES: ReadonlySet<string> = new Set(["connect", "host"]);
+const LAUNCH_LINK_DELAY_MS = 400;
 
 type ShellLinksHost = {
   fallbackMs: number | null | undefined;
@@ -38,6 +38,11 @@ export class ShellLinks {
   constructor(private readonly host: ShellLinksHost) {}
 
   mainWindowLoaded(): void {
+    if (this.pendingLinks.some((link) => HOST_LINK_TYPES.has(link.type))) {
+      setTimeout(() => {
+        for (const link of this.takePending(({ type }) => HOST_LINK_TYPES.has(type))) this.dispatchLink(link);
+      }, LAUNCH_LINK_DELAY_MS);
+    }
     if (this.sessionLinksAsked || this.sessionLinkTimer || this.host.fallbackMs === null) return;
     this.sessionLinkTimer = setTimeout(() => {
       this.sessionLinkTimer = null;
@@ -118,10 +123,6 @@ export class ShellLinks {
       } else if (link.value) {
         void this.host.openServerNotification(link.value);
       }
-      return;
-    }
-    if ((link.type === "connect" || link.type === "host") && !DesktopNative.unproven()) {
-      console.warn(`[desktop] ${deepLinkScheme()}://${link.type} links are held until their proof`);
       return;
     }
     if (link.type === "connect") {

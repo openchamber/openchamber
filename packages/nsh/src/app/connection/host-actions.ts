@@ -12,12 +12,17 @@ import { t } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
 import { switchFailure } from "./switch-failure";
 
-const originOf = (url: string) => URL.canParse(url) ? new URL(url).origin : url;
+const addressOf = (raw: string): string => {
+  if (!URL.canParse(raw)) return raw;
+  const url = new URL(raw);
+  url.hash = "";
+  return url.href.replace(/\/+$/, "");
+};
 
 export const leadsToSamePlace = (host: DesktopHost, url: string, relay: DesktopHostRelay | null): boolean => {
   const saved = host.relay;
   const sameRelay = !relay || (saved?.relayUrl === relay.relayUrl && saved.hostEncPubJwk.x === relay.hostEncPubJwk.x && saved.hostEncPubJwk.y === relay.hostEncPubJwk.y);
-  return sameRelay && originOf(host.apiUrl || host.url) === originOf(url);
+  return sameRelay && addressOf(host.apiUrl || host.url) === addressOf(url);
 };
 
 const labelOf = async (id: string): Promise<string> =>
@@ -31,14 +36,24 @@ export async function activateHost(id: string): Promise<boolean> {
 }
 
 export async function pairAndActivate(link: string): Promise<void> {
+  const payload = parsePairingConnectionPayload(link);
+  if (!payload) throw new Error("invalid-connect-link");
   const config = await desktopHostsGet();
   const imported = await importDesktopHostPairing(link, config.hosts);
   const paired = imported.hosts.find((host) => host.id === imported.hostId);
   if (!paired) throw new Error("pairing-redeem-failed");
   const before = config.hosts.find((host) => host.id === imported.hostId);
-  const keepsHeaders = parsePairingConnectionPayload(link)?.headers || !before || leadsToSamePlace(before, paired.url, paired.relay ?? null);
-  DesktopHosts.saveHost(JSON.stringify(keepsHeaders ? paired : { ...paired, requestHeaders: undefined }));
-  await activateHost(imported.hostId);
+  const added = !before || leadsToSamePlace(before, paired.url, paired.relay ?? null) ? paired : {
+    id: crypto.randomUUID(),
+    label: payload.label || redactSensitiveUrl(paired.url),
+    url: paired.url,
+    apiUrl: paired.apiUrl,
+    clientToken: paired.clientToken,
+    relay: paired.relay,
+    requestHeaders: payload.headers,
+  };
+  DesktopHosts.saveHost(JSON.stringify(added));
+  await activateHost(added.id);
 }
 
 const failureText = (message: string) => {
@@ -47,8 +62,9 @@ const failureText = (message: string) => {
   return t("onboarding.remoteConnection.errors.failedToSaveConnection");
 };
 
-export function followHostLinks(): void {
+export function followHostLinks(ownServerOpened: Promise<void>): void {
   const run = async () => {
+    await ownServerOpened;
     for (const action of await takePendingDesktopHostActions()) {
       try {
         if (action.type === "pairing") await pairAndActivate(action.link);

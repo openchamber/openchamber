@@ -1,113 +1,42 @@
+import { parsePairingConnectionPayload, type PairingEndpointCandidate } from "@/lib/connectionPayload";
 import { connectLinkHeadersI18n } from "@/lib/i18n/messages/connect-link-headers.i18n";
-import { maskedPairingHeaderLines, pairingHeaderOrigin, pairingHeadersSchema } from "@/lib/pairingHeaders";
-import { z } from "zod";
+import { maskedPairingHeaderLines, pairingHeaderOrigin } from "@/lib/pairingHeaders";
 
 export type PairingPreview = { label: string; fingerprint: string; target: string; headerNames: string[] };
 
-const candidateSchema = z.looseObject({
-  type: z.string().catch(""),
-  url: z.string().optional().catch(undefined),
-  priority: z.number().refine(Number.isFinite).catch(100),
-  serverId: z.string().optional().catch(undefined),
-  relayUrl: z.string().optional().catch(undefined),
-  hostEncPubJwk: z.looseObject({ kty: z.literal("EC"), crv: z.literal("P-256"), x: z.string(), y: z.string() }).optional().catch(undefined),
-});
+const MAX_ADDRESSES = 16;
 
-const payloadSchema = z.looseObject({
-  v: z.literal(2),
-  pairingId: z.string().trim().min(1),
-  secret: z.string().trim().min(1),
-  expiresAt: z.string().optional().catch(undefined),
-  label: z.string().optional().catch(undefined),
-  fingerprint: z.string().optional().catch(undefined),
-  candidates: z.array(z.json()).catch([]),
-  headers: z.json().optional(),
-});
-
-function parseUrl(raw: string): URL | null {
-  try {
-    return new URL(raw);
-  } catch {
-    return null;
-  }
+function oneLine(text: string, limit: number): string {
+  const line = text.replace(/[\p{C}\p{Z}\s]+/gu, " ").trim();
+  return line.length > limit ? `${line.slice(0, limit).trimEnd()}…` : line;
 }
 
-const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-function decodeBase64Url(text: string): string | null {
-  const bytes: number[] = [];
-  let bits = 0;
-  let value = 0;
-  for (const char of text.replace(/=+$/, "")) {
-    const index = BASE64URL.indexOf(char === "+" ? "-" : char === "/" ? "_" : char);
-    if (index < 0) return null;
-    value = (value << 6) | index;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((value >> bits) & 0xff);
-    }
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
-  } catch {
-    return null;
-  }
+function addressOf(raw: string): string {
+  const url = new URL(raw);
+  return `${url.protocol}//${url.host}${oneLine(url.pathname.replace(/\/+$/, ""), 60)}`;
 }
 
-function directUrl(raw: string | undefined): string | null {
-  const url = parseUrl((raw ?? "").trim());
-  return url && (url.protocol === "http:" || url.protocol === "https:") ? url.toString().replace(/\/+$/, "") : null;
+function placeOf(candidate: PairingEndpointCandidate): string {
+  return candidate.type === "relay" ? `${addressOf(candidate.relayUrl)} (relay, ${oneLine(candidate.serverId, 48)})` : addressOf(candidate.url);
 }
 
-function preview(candidate: z.infer<typeof candidateSchema>): { direct: boolean; target: string; priority: number } | null {
-  if (candidate.type === "lan" || candidate.type === "tunnel") {
-    const url = directUrl(candidate.url);
-    return url ? { direct: true, target: url, priority: candidate.priority } : null;
-  }
-  if (candidate.type === "relay") {
-    const serverId = candidate.serverId?.trim() ?? "";
-    const relay = parseUrl((candidate.relayUrl ?? "").trim());
-    const relayOk = relay && (relay.protocol === "ws:" || relay.protocol === "wss:");
-    return serverId && candidate.hostEncPubJwk && relayOk ? { direct: false, target: `relay://${serverId}`, priority: candidate.priority } : null;
-  }
-  return null;
-}
+const contactOf = (candidate: PairingEndpointCandidate): string =>
+  candidate.type === "relay" ? JSON.stringify([candidate.relayUrl, candidate.serverId]) : candidate.url;
 
-export function parsePairingLink(raw: string, now = Date.now()): PairingPreview | null {
-  const url = parseUrl(raw.trim());
-  if (!url || url.protocol !== "openchamber:" || url.hostname !== "connect" || url.searchParams.get("v") !== "2") return null;
-  const decoded = decodeBase64Url(url.searchParams.get("p")?.trim() ?? "");
-  if (!decoded) return null;
-  let json: z.infer<ReturnType<typeof z.json>>;
-  try {
-    json = z.json().parse(JSON.parse(decoded));
-  } catch {
-    return null;
-  }
-  const payload = payloadSchema.safeParse(json);
-  if (!payload.success) return null;
-  const { expiresAt } = payload.data;
-  if (expiresAt?.trim()) {
-    const expires = Date.parse(expiresAt);
-    if (!Number.isFinite(expires) || expires <= now) return null;
-  }
-  const routes = payload.data.candidates.flatMap((entry) => {
-    const candidate = candidateSchema.safeParse(entry);
-    return candidate.success && preview(candidate.data) ? [candidate.data] : [];
-  });
-  const candidates = routes.flatMap((route) => preview(route) ?? []).sort((left, right) => left.priority - right.priority);
-  if (candidates.length === 0) return null;
-  const headers = pairingHeadersSchema.safeParse(payload.data.headers);
-  if (!headers.success) return null;
-  const origin = headers.data ? pairingHeaderOrigin(routes.map((route) => ({ type: route.type, url: route.url }))) : null;
-  if (origin?.ok === false) return null;
-  const preferred = candidates.find((candidate) => candidate.direct) ?? candidates[0];
+export function parsePairingLink(raw: string): PairingPreview | null {
+  if (!URL.canParse(raw) || new URL(raw).searchParams.get("v") !== "2") return null;
+  const payload = parsePairingConnectionPayload(raw);
+  if (!payload) return null;
+  const direct = payload.candidates.filter((candidate) => candidate.type !== "relay");
+  const relays = payload.candidates.filter((candidate) => candidate.type === "relay");
+  const reached = [...new Map([...direct, ...relays].map((candidate) => [contactOf(candidate), placeOf(candidate)])).values()];
+  if (reached.length > MAX_ADDRESSES) return null;
+  const origin = payload.headers ? pairingHeaderOrigin(payload.candidates) : null;
   return {
-    label: payload.data.label?.trim() || "OpenChamber",
-    fingerprint: payload.data.fingerprint?.trim() ?? "",
-    target: origin?.ok ? origin.origin : preferred.target,
-    headerNames: Object.keys(headers.data ?? {}),
+    label: oneLine(payload.label ?? "", 64) || "OpenChamber",
+    fingerprint: oneLine(payload.fingerprint ?? "", 64),
+    target: origin?.ok ? origin.origin : reached.join(", "),
+    headerNames: Object.keys(payload.headers ?? {}),
   };
 }
 

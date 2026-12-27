@@ -48,23 +48,27 @@ describe("the server list", () => {
     const app = await start();
     await app.press(step);
     await app.waitUntil(() => sent(app).includes("http://paired.test/auth/session"));
-    const doors = (await saved(app)).hosts.filter((host: { id: string }) => host.id === "door");
-    expect(doors).toHaveLength(1);
-    expect(doors[0]).toMatchObject({ url: "http://paired.test/", clientToken: "token-paired" });
-    return { door: doors[0], requests: sent(app) };
+    const { hosts } = await saved(app);
+    const paired = hosts.filter((host: { clientToken: string }) => host.clientToken === "token-paired");
+    expect(paired).toHaveLength(1);
+    expect(paired[0].url).toBe("http://paired.test/");
+    return { door: hosts.find((host: { id: string }) => host.id === "door"), paired: paired[0], requests: sent(app) };
   };
 
   for (const [difference, step] of [["address", "id:pair-elsewhere"], ["relay", "id:pair-other-relay"], ["relay key", "id:pair-other-key"]] as const) {
-    test(`a connect link that names a saved server but leads to another ${difference} does not get its secret headers`, async () => {
-      const { door, requests } = await pairDoor(step);
+    test(`a connect link that names a saved server but leads to another ${difference} is saved beside it, without its secret headers`, async () => {
+      const { door, paired, requests } = await pairDoor(step);
       expect(requests).not.toContain("secret-door");
       expect(requests).not.toContain("token-door");
-      expect(door.requestHeaders).toBeUndefined();
+      expect(paired.id).not.toBe("door");
+      expect(paired.requestHeaders).toBeUndefined();
+      expect(door).toMatchObject({ clientToken: "token-door", requestHeaders: { "X-Door": "secret-door" } });
     });
   }
 
-  test("a connect link to a saved server at the same place keeps its secret headers", async () => {
-    const { door, requests } = await pairDoor("id:pair-same");
+  test("a connect link to a saved server at the same place renews it and keeps its secret headers", async () => {
+    const { door, paired, requests } = await pairDoor("id:pair-same");
+    expect(paired).toEqual(door);
     expect(door.requestHeaders).toEqual({ "X-Door": "secret-door" });
     expect(requests).toContain("secret-door");
   });

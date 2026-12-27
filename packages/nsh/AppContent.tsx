@@ -92,7 +92,7 @@ export function Shell() {
       const runtimeKey = getRuntimeKey();
       if (!isTransientRuntimeKey(runtimeKey)) void desktopBridge()?.invoke("desktop_set_window_runtime_key", { runtimeKey });
     });
-    if (!windowRequest) followHostLinks();
+    if (windowRequest?.kind !== "mini-chat") followHostLinks(startAppConnection());
   }
   if (windowRequest) {
     effect(() => {
