@@ -12,7 +12,10 @@ const selector = (name: string) => `id:${id(name)}`;
 const openCase = (name: string, params: Record<string, string> = {}) => openUnit("markdown-media", {}, { case: id(name), decoded: "true", ...params });
 type References = { light: ReferenceDump; dark: ReferenceDump };
 const references: References = { light: reactLight, dark: reactDark };
-const textReference: { nodes: { text?: string | null }[] } = reactLight;
+const textReference: { nodes: { testID?: string | null; text?: string | null }[] } = reactLight;
+
+// React's capture asks github.com for this clip, gets no video and falls back to its label. A test has no network, so the player stays.
+const isUnreachableClip = (testID: string | null | undefined) => testID?.startsWith(id("bare-document")) ?? false;
 
 describe("Markdown media", () => {
   for (const scheme of ["light", "dark"] as const) {
@@ -36,7 +39,7 @@ describe("Markdown media", () => {
 
   test("draws the reference labels and prose", async () => {
     const app = await openUnit("markdown-media");
-    const texts = textReference.nodes.flatMap(({ text }) => text ? [text] : []);
+    const texts = textReference.nodes.flatMap(({ testID, text }) => text && !isUnreachableClip(testID) ? [text] : []);
     expect(texts.length).toBeGreaterThan(0);
     for (const text of texts) expect(app.texts()).toContain(text);
   });
