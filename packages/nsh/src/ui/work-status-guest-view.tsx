@@ -444,7 +444,7 @@ function ActionSelect(props: SelectAction & { testID?: string }) {
         }}
       >
         {props.options.map((option) => (
-          <DropdownMenuRadioItem testID={part(props.testID, `option-${option.value}`)} value={option.value} label={option.label} />
+          <DropdownMenuRadioItem testID={part(props.testID, `option-${option.value}`)} value={option.value} label={option.label} truncate />
         ))}
       </DropdownMenuRadioGroup>
     </DropdownMenu>

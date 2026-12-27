@@ -81,8 +81,6 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
     if (allEntries().length === 0 && !threadsUnavailable()) return "empty";
     return visibleEntries().length === 0 && effectiveFilter() !== "all" ? "empty-filter" : "entries";
   });
-  const optionLabel = (value: ReferenceActivityFilter, labelKey: (typeof ACTIVITY_FILTER_OPTIONS)[number]["labelKey"]) =>
-    (value === "all" ? t(labelKey) : `${t(labelKey)} ${counts()[value]}`);
 
   const body = () => {
     const shown = shownBody();
@@ -124,7 +122,7 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
         <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">
           {t(activity() ? "references.picker.preview.activity" : "references.picker.preview.comments")}
         </Text>
-        {showFilter() ? (
+        <If when={showFilter()}>
           <DropdownMenu
             testID={testID("filter-menu")}
             align="start"
@@ -146,11 +144,11 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
               }}
             >
               {ACTIVITY_FILTER_OPTIONS.map((option) => (
-                <DropdownMenuRadioItem testID={testID(`filter-${option.value}`)} value={option.value} label={optionLabel(option.value, option.labelKey)} />
+                <DropdownMenuRadioItem testID={testID(`filter-${option.value}`)} value={option.value} label={t(option.labelKey)} detail={option.value === "all" ? undefined : String(counts()[option.value])} truncate />
               ))}
             </DropdownMenuRadioGroup>
           </DropdownMenu>
-        ) : null}
+        </If>
         {showLatest() ? (
           <Text class={cx(META, "font-normal", REFERENCE_META_TEXT)}>
             {t("references.picker.preview.commentsLatest", { shown: counts().comments, total: props.total ?? 0 })}

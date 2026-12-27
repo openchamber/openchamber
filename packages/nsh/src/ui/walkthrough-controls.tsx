@@ -121,7 +121,7 @@ export function WalkthroughLanguagePicker(props: {
           </DropdownTrigger>
         )}
       >
-        <DropdownMenuLabel label={t("walkthrough.language.menuLabel")} />
+        <DropdownMenuLabel label={t("walkthrough.language.menuLabel")} meta />
         <DropdownMenuRadioGroup
           value={props.review.activeLanguage}
           onValueChange={(value) => {
@@ -246,12 +246,14 @@ export function WalkthroughStepMenu(props: {
             {props.view.chapters.map(({ chapter, stops }, index) => (
               <>
                 {index > 0 ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuLabel testID={part(`chapter-${index}`)} label={chapter.title} />
+                <DropdownMenuLabel testID={part(`chapter-${index}`)} label={chapter.title} meta truncate />
                 {stops.map((stopView) => (
                   <DropdownMenuRadioItem
                     testID={part(`stop-${stopView.position}`)}
                     value={stopView.stop.id}
-                    label={`${stopView.position} ${stopView.stop.title}`}
+                    leading={<Text class="w-5 shrink-0 tabular-nums text-muted-foreground">{String(stopView.position)}</Text>}
+                    label={stopView.stop.title}
+                    truncate
                   />
                 ))}
               </>

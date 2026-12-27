@@ -124,6 +124,7 @@ function HeaderControl(props: Pick<Props, "onActivate" | "touch" | "testID"> & {
                     testID={id() && `${id()}-option-${option().value}`}
                     value={option().value}
                     label={option().label}
+                    truncate
                   />
                 )}
               </Each>

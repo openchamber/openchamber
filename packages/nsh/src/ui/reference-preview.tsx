@@ -188,20 +188,23 @@ export function ReferencePreview(props: ReferencePreviewProps) {
     const item = props.item;
     return item?.source === "repository" ? [item] : [];
   });
-  const other = () => {
+  const trackerItems = computed(() => {
     const item = props.item;
-    if (!item) {
-      return (
+    return item?.source === "tracker" ? [item] : [];
+  });
+  const empty = computed(() => !props.item);
+  const markdown = (): ReferenceMarkdown => ({ rewrite: props.rewriteMarkdown, links: props.referenceLinks, openLink: props.onOpenLink });
+  return (
+    <ReferenceMarkdownContext.Provider value={markdown}>
+      <If when={empty()}>
         <View testID={props.testID} class="h-full items-center justify-center px-6">
           <Text class="text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.preview.empty")}</Text>
         </View>
-      );
-    }
-    if (item.source === "tracker") {
-      return (
+      </If>
+      <Each of={trackerItems()} key={referencePickerItemKey}>{(item) => (
         <TrackerPreview
           testID={props.testID}
-          issue={item.item}
+          issue={item().item}
           detail={props.trackerDetail}
           purpose={props.purpose}
           pinned={props.pinned}
@@ -215,14 +218,7 @@ export function ReferencePreview(props: ReferencePreviewProps) {
           display={props.display}
           onDisplayChange={props.onDisplayChange}
         />
-      );
-    }
-    return null;
-  };
-  const markdown = (): ReferenceMarkdown => ({ rewrite: props.rewriteMarkdown, links: props.referenceLinks, openLink: props.onOpenLink });
-  return (
-    <ReferenceMarkdownContext.Provider value={markdown}>
-      {other}
+      )}</Each>
       <Each of={repositories()} key={referencePickerItemKey}>{(item) => {
         const descriptor = computed(() => providerOf(item().reference.provider));
         return (

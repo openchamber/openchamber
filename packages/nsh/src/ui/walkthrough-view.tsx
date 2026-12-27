@@ -298,7 +298,7 @@ export function WalkthroughView(props: WalkthroughViewProps) {
             </DropdownTrigger>
           </Tooltip>}>
           <DropdownMenuRadioGroup value={choice()} onValueChange={changeSource}>
-            <DropdownMenuLabel label={t("walkthrough.scope.group.workingTree")} />
+            <DropdownMenuLabel label={t("walkthrough.scope.group.workingTree")} meta />
             {SCOPES.map((item) => <DropdownMenuRadioItem testID={part(`scope-${item}`)} value={item} label={scopeLabel(item)} />)}
             {props.currentBranch ? <><DropdownMenuSeparator /><DropdownMenuRadioItem testID={part("scope-branch")} value="branch" label={t("walkthrough.scope.branch")} /></> : null}
             <DropdownMenuSeparator />

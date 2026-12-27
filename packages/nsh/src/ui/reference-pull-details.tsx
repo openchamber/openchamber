@@ -67,11 +67,18 @@ function RevisionPicker(props: { choice: RevisionChoice; testID?: string }) {
     revision.sha === latest()?.sha
       ? t("references.picker.preview.revision.latest", { number: revision.number })
       : t("references.picker.preview.revision.number", { number: revision.number });
-  return () => {
-    const last = latest();
-    const current = shown();
-    if (!last || !current || props.choice.revisions.length < 2) return null;
-    return (
+  const shas = memo(() => props.choice.revisions.map((revision) => revision.sha).reverse(), (before, after) => before.join() === after.join());
+  const revisionOf = (sha: string) => props.choice.revisions.find((revision) => revision.sha === sha);
+  const rowLabel = (sha: string) => {
+    const revision = revisionOf(sha);
+    return revision ? labelOf(revision) : "";
+  };
+  const rowKind = (sha: string) => {
+    const kind = revisionOf(sha)?.kind;
+    return kind && kind !== "rework" ? revisionKindLabel(kind) : undefined;
+  };
+  return (
+    <If when={shas().length > 1}>
       <DropdownMenu
         align="start"
         contentClass="w-64"
@@ -84,23 +91,20 @@ function RevisionPicker(props: { choice: RevisionChoice; testID?: string }) {
               class={`${dropdownTriggerVariants()} min-w-0 max-w-[14rem]`}
             >
               <DropdownTriggerEdges />
-              <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{labelOf(current)}</Text>
+              <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{rowLabel(shown()?.sha ?? "")}</Text>
               <Icon name="arrow-down-s" class="size-3.5" />
             </View>
           </Tooltip>
         }
       >
-        <DropdownMenuRadioGroup value={current.sha} onValueChange={(value: string) => props.choice.onSelect(value === last.sha ? null : value)}>
-          {[...props.choice.revisions].reverse().map((revision) => (
-            <DropdownMenuRadioItem
-              value={revision.sha}
-              label={revision.kind && revision.kind !== "rework" ? `${labelOf(revision)} · ${revisionKindLabel(revision.kind)}` : labelOf(revision)}
-            />
-          ))}
+        <DropdownMenuRadioGroup value={shown()?.sha ?? null} onValueChange={(value: string) => props.choice.onSelect(value === latest()?.sha ? null : value)}>
+          <Each of={shas()}>
+            {(sha) => <DropdownMenuRadioItem value={sha()} label={rowLabel(sha())} detail={rowKind(sha())} truncate />}
+          </Each>
         </DropdownMenuRadioGroup>
       </DropdownMenu>
-    );
-  };
+    </If>
+  );
 }
 
 export function PullDetailRows(props: {
@@ -118,31 +122,32 @@ export function PullDetailRows(props: {
   const pull = memo(() => (props.detail.status === "ready" ? props.detail.value.pull ?? null : null));
   const showsReviews = memo(() => Boolean(pull() || props.reviewersControl));
   const reviews = memo(() => (showsReviews() ? [true] : []), (before, after) => before.length === after.length);
-  const changes = () => {
+  const counts = () => {
     const detail = props.detail;
     const current = pull();
+    if (detail.status === "error") return <LoadError error={detail.error} />;
+    if (!current) return <Pending />;
     return (
-      <MetaRow label={t("references.picker.preview.changes")}>
-        <View testID={part(props.testID, "changes")} class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-          {props.revisionChoice ? <RevisionPicker choice={props.revisionChoice} testID={part(props.testID, "revision")} /> : null}
-          {detail.status === "error" ? (
-            <LoadError error={detail.error} />
-          ) : current ? (
-            <View class="flex-row items-center gap-2">
-              <DiffCount added={current.additions} removed={current.deletions} />
-              <View class="flex-row items-center gap-0.5">
-                <Icon name="file-list-2" class="size-3.5 text-muted-foreground" />
-                <Text class="text-muted-foreground">{String(current.changedFiles)}</Text>
-              </View>
-            </View>
-          ) : (
-            <Pending />
-          )}
-          {props.links}
+      <View class="flex-row items-center gap-2">
+        <DiffCount added={current.additions} removed={current.deletions} />
+        <View class="flex-row items-center gap-0.5">
+          <Icon name="file-list-2" class="size-3.5 text-muted-foreground" />
+          <Text class="text-muted-foreground">{String(current.changedFiles)}</Text>
         </View>
-      </MetaRow>
+      </View>
     );
   };
+  const changes = () => (
+    <MetaRow label={t("references.picker.preview.changes")}>
+      <View testID={part(props.testID, "changes")} class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+        <If when={props.revisionChoice}>
+          {(choice) => <RevisionPicker choice={choice()} testID={part(props.testID, "revision")} />}
+        </If>
+        {counts}
+        {props.links}
+      </View>
+    </MetaRow>
+  );
   const checkRow = () => {
     const checks = props.checks;
     return checks.status === "ready" ? (

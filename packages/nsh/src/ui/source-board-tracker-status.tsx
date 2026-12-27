@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { RuntimeAPIs, TrackerItemSummary, TrackerWorkflowState } from "@/lib/api/types";
 import { isExtensionTrackerId } from "@/lib/trackers/extension";
 import { trackerStateCategoryRank, trackerStateGlyph } from "@/lib/trackers/stateLook";
@@ -33,6 +33,15 @@ const sameScope = (left: WorkflowScope, right: WorkflowScope) =>
   left.provider === right.provider && left.container === right.container && left.instance?.toLowerCase() === right.instance?.toLowerCase();
 
 const part = (id: string | undefined, name: string) => id ? `${id}-${name}` : undefined;
+
+const GLYPH_TEXT = {
+  "record-circle": "text-pr-open",
+  "checkbox-circle": "text-pr-merged",
+  "close-circle": "text-pr-closed",
+  "checkbox-blank-circle": "text-surface-muted-foreground",
+} as const;
+
+const glyphText = (icon: string) => Object.entries(GLYPH_TEXT).find(([name]) => name === icon)?.[1] ?? GLYPH_TEXT["checkbox-blank-circle"];
 
 export function SourceBoardTrackerStatus(props: SourceBoardTrackerStatusProps) {
   const loaded = signal<Loaded | null>(null);
@@ -85,46 +94,52 @@ export function SourceBoardTrackerStatus(props: SourceBoardTrackerStatusProps) {
     }
   };
 
-  return () => {
-    const item = props.item;
-    const label = item.state?.name;
-    if (!label) return null;
-    const look = trackerStateGlyph(item.state?.category);
+  const label = () => props.item.state?.name;
+  const look = () => trackerStateGlyph(props.item.state?.category);
+  const states = () => {
     const result = loaded();
-    const current = item.state?.id;
-    if (!result || !canUpdate() || result.tracker !== props.tracker || !sameScope(result.scope, scope()) || result.states.length === 0 || !current) {
-      return <View testID={props.testID} class="self-start max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center"><StatePill icon={look.icon} color={look.color} label={label} /></View>;
-    }
-
-    return (
-      <View testID={props.testID} class="self-start">
-        <Tooltip side="bottom" triggerClass="shrink-0" content={<Text>{t("contextTooltips.tracker.changeStatus")}</Text>}>
-          <DropdownMenu
-            align="start"
-            contentClass="w-56"
-            trigger={(
-              <View
-                testID={part(props.testID, "status")} role="button" disabled={updating()}
-                accessibilityLabel={t("sourceBoard.tracker.statusAria", { status: label })}
-                class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-              >
-                <StatePill icon={look.icon} color={look.color} label={label} trailing={(
-                  <Icon name={updating() ? "loader-4" : "arrow-down-s"} class={updating() ? "size-3.5 animate-spin" : "size-3.5 opacity-70"} />
-                )} />
-              </View>
-            )}
-          >
-            <DropdownMenuRadioGroup value={current} onValueChange={(value) => void update(value)}>
-              {result.states.map((state) => (
-                <DropdownMenuRadioItem
-                  testID={part(props.testID, `state-${state.id}`)}
-                  value={state.id} label={state.name} closeOnSelect
-                />
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenu>
-        </Tooltip>
-      </View>
-    );
+    if (!result || !canUpdate() || !props.item.state?.id || result.tracker !== props.tracker || !sameScope(result.scope, scope())) return [];
+    return result.states;
   };
+  const editable = computed(() => states().length > 0);
+
+  return (
+    <If when={Boolean(label())}>
+      <View testID={props.testID} class="self-start">
+        <If when={editable()} else={<View class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center"><StatePill icon={look().icon} color={look().color} label={label() ?? ""} /></View>}>
+          <Tooltip side="bottom" triggerClass="shrink-0" content={<Text>{t("contextTooltips.tracker.changeStatus")}</Text>}>
+            <DropdownMenu
+              align="start"
+              contentClass="w-56"
+              trigger={(
+                <View
+                  testID={part(props.testID, "status")} role="button" disabled={updating()}
+                  accessibilityLabel={t("sourceBoard.tracker.statusAria", { status: label() ?? "" })}
+                  class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                >
+                  <StatePill icon={look().icon} color={look().color} label={label() ?? ""} trailing={(
+                    <Icon name={updating() ? "loader-4" : "arrow-down-s"} class={updating() ? "size-3.5 animate-spin" : "size-3.5 opacity-70"} />
+                  )} />
+                </View>
+              )}
+            >
+              <DropdownMenuRadioGroup value={props.item.state?.id ?? null} onValueChange={(value) => void update(value)}>
+                <Each of={states()} key={(state) => state.id}>
+                  {(state) => (
+                    <DropdownMenuRadioItem
+                      testID={part(props.testID, `state-${state().id}`)}
+                      value={state().id}
+                      leading={<Icon name={trackerStateGlyph(state().category).icon} class={`mt-0.5 size-3.5 ${glyphText(trackerStateGlyph(state().category).icon)}`} />}
+                      label={state().name}
+                      closeOnSelect
+                    />
+                  )}
+                </Each>
+              </DropdownMenuRadioGroup>
+            </DropdownMenu>
+          </Tooltip>
+        </If>
+      </View>
+    </If>
+  );
 }
