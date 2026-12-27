@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { useForegroundShellStoppingIds } from "@/components/chat/message/parts/foregroundShellStop";
 import { useResumeOpenCodeFolder } from "@/components/projects/useOpenCodeTrustPause";
+import { useWorktreeBootstrapPending } from "@/hooks/useWorktreeBootstrapPending";
 import { opencodeClient } from "@/lib/opencode/client";
 import type { Metadata, Session, SessionStatus } from "@/lib/opencode/model";
 import { isOpenCodeTrustPaused, subscribeOpenCodeTrust } from "@/lib/opencodeTrust";
@@ -19,6 +20,7 @@ import { patchSessionMetadata, setSessionWorkState } from "@/sync/session-action
 import { useSession, useSessionStatus } from "@/sync/sync-context";
 
 import { stagedReverts } from "../../chat/staged-reverts";
+import { t } from "../../lib/i18n";
 import { sessions as listed } from "../../sources/desktop-data";
 import { followRunningShells } from "../../state/background-work-bridge";
 import { memo, select, track } from "../../state/bind";
@@ -26,6 +28,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { getRuntimeKey } from "../../state/runtime-switch";
 import { shallow } from "../../state/zustand-shallow";
 import { BackgroundShellsStrip } from "../../ui/background-shells-strip";
+import { ComposerStatusStrip } from "../../ui/composer-status-strip";
 import { DraftAttachmentNotes } from "../../ui/draft-attachment-notes";
 import { SessionDoneHintRow } from "../../ui/session-done-hint-row";
 import { SessionReviewHintRow } from "../../ui/session-review-hint-row";
@@ -75,6 +78,13 @@ export function trustPaused(directory: Accessor<string | null>): Accessor<string
 export function TrustPausedRow(props: { directory: string }) {
   const resume = useHook(useResumeOpenCodeFolder);
   return <SessionTrustPausedRow testID="composer-trust-paused" directory={props.directory} resumeFolder={(directory) => resume()(directory)} />;
+}
+
+export const worktreeSetupPending = (directory: Accessor<string | null>): Accessor<boolean> =>
+  useHook(() => useWorktreeBootstrapPending(directory()));
+
+export function WorktreeSetupRow() {
+  return <ComposerStatusStrip testID="composer-worktree-setup" icon="loader-4" spin text={t("chat.worktreeSetup.running")} />;
 }
 
 const NO_NOTES: readonly SessionDraftAttachmentNote[] = [];

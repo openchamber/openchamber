@@ -2,6 +2,7 @@ import { describe, expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
+import { t } from "../../src/lib/i18n";
 
 const INPUT = "id:composer-input";
 const openRows = async (params: Record<string, string> = {}) => {
@@ -58,5 +59,31 @@ describe("rows above the composer", () => {
     await app.waitFor("id:composer-review-hint");
     await app.press("id:composer-review-hint-ai-review");
     await app.waitFor("id:composer-review");
+  });
+
+  test("a goal says it waits for subagents only while one of this chat's own runs", async () => {
+    const app = await openRows({ goal: "1" });
+    await app.waitFor("id:composer-goal-status-active");
+    expect(app.texts()).toContain(t("chat.goal.status.evaluating"));
+    await app.press("id:subagent-starts");
+    await app.waitUntil(() => app.texts().includes(t("chat.goal.status.waitingForSubagents")));
+    expect(app.texts().includes(t("chat.goal.status.evaluating"))).toBe(false);
+    await app.press("id:other-subagent");
+    await app.waitUntil(() => app.texts().includes(t("chat.goal.status.evaluating")));
+  });
+
+  test("the worktree's setup shows above the goal and hides the creating row until it ends", async () => {
+    const app = await openRows({ goal: "1" });
+    await app.waitFor("id:composer-goal");
+    await app.press("id:creation-starts");
+    await app.waitFor("id:composer-creating-session");
+    await app.press("id:setup-starts");
+    await app.waitFor("id:composer-worktree-setup");
+    expect(app.texts()).toContain(t("chat.worktreeSetup.running"));
+    expect(app.shows("id:composer-creating-session")).toBe(false);
+    expect(top(app, "composer-worktree-setup") < top(app, "composer-goal")).toBe(true);
+    await app.press("id:setup-ends");
+    await app.waitFor("id:composer-creating-session");
+    expect(app.shows("id:composer-worktree-setup")).toBe(false);
   });
 });

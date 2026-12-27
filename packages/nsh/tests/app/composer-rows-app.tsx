@@ -4,15 +4,18 @@ import { host, mount, signal, View } from "nsh";
 
 import { opencodeClient } from "@/lib/opencode/client";
 import type { Session } from "@/lib/opencode/model";
+import { clearWorktreeBootstrapState, setWorktreeBootstrapState } from "@/lib/worktrees/worktreeBootstrap";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useMessageQueueStore } from "@/stores/messageQueueStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { applyBackgroundShellEvents, replaceDirectoryShells } from "@/sync/background-shells";
+import { setSessionParentResolver, useGlobalSessionStatusStore } from "@/sync/global-session-status";
 
 import { probe } from "../../harness/probe";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
+import { holdSessionCreation } from "../../src/app/composer/first-sends";
 import { setStreamingSession } from "../../src/state/sync-bridge";
 import { Button } from "../../src/ui/button";
 import { Toaster } from "../../src/ui/sonner";
@@ -46,10 +49,18 @@ const openchamber = {
   work: { state: "open", suggestDoneAt: NEWER },
   assist: { recap: "", suggestion: "Add a test", forMessageID: "msg_1", generatedAt: NEWER },
 };
-useGlobalSessionsStore.getState().upsertSessions([
-  record(SESSION, { metadata: { openchamber: host.params.review === "1" ? { reviewOffer: { at: NEWER } } : openchamber } }),
-  record(CHILD, { parentID: SESSION }),
-]);
+const goal = { id: "goal", objective: "Fix the flaky test", status: "active", tokensUsed: 0, turnsUsed: 1, createdAt: 1, updatedAt: 1 };
+const shownMetadata = () => {
+  if (host.params.review === "1") return { reviewOffer: { at: NEWER } };
+  return host.params.goal === "1" ? { goal } : openchamber;
+};
+const chat = record(SESSION, { metadata: { openchamber: shownMetadata() } });
+const child = record(CHILD, { parentID: SESSION });
+useGlobalSessionsStore.getState().upsertSessions([chat, child]);
+opencodeClient.getSession = async (id) => (id === CHILD ? child : chat);
+setSessionParentResolver((id) => useGlobalSessionsStore.getState().entityById.get(id)?.parentID ?? undefined);
+const working = (...ids: string[]) => useGlobalSessionStatusStore.setState({ activeSessionIds: new Set(ids) });
+const setUp = () => setWorktreeBootstrapState(DIRECTORY, { status: "pending", error: null, updatedAt: 1 });
 
 const shell = (id: string, sessionID: string, startedAt: number) => ({ id, sessionID, command: `run ${id}`, file: `/tmp/${id}`, startedAt });
 opencodeClient.getLocationAvailability = async () => "available";
@@ -66,6 +77,11 @@ mount(() => (
       { type: "shell.ended", properties: { shellID: "one", end: { kind: "exited", status: "exited", exit: 0 }, endedAt: 3 } },
     ])} />
     <Button testID="another-chat" label="Another chat's command" onPress={() => replaceDirectoryShells("/work/other", [shell("other", "ses_other", 4)], Number.MAX_SAFE_INTEGER)} />
+    <Button testID="subagent-starts" label="A subagent starts" onPress={() => working(CHILD)} />
+    <Button testID="other-subagent" label="Another chat's subagent" onPress={() => working("ses_other")} />
+    <Button testID="creation-starts" label="The session is being created" onPress={() => holdSessionCreation(SESSION)} />
+    <Button testID="setup-starts" label="Setup starts" onPress={setUp} />
+    <Button testID="setup-ends" label="Setup ends" onPress={() => clearWorktreeBootstrapState(DIRECTORY)} />
     <Toaster />
   </View>
 ));

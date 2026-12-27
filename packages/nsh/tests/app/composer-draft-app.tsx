@@ -2,6 +2,7 @@ import "../../src/host/install";
 
 import { host, mount, Text, View } from "nsh";
 
+import { clearWorktreeBootstrapState, setWorktreeBootstrapState } from "@/lib/worktrees/worktreeBootstrap";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -9,10 +10,12 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
 import { DraftColumn } from "../../src/app/draft/DraftColumn";
 import { select } from "../../src/state/bind";
+import { Button } from "../../src/ui/button";
 import { installScreenProviders } from "./screen-providers";
 import { bridgeThemes } from "../../src/state/theme-bridge";
 
 const PROJECT = "/work/app";
+const WORKTREE = "/work/worktrees/app-fix";
 installScreenProviders(PROJECT);
 bridgeThemes();
 
@@ -27,6 +30,12 @@ useSessionUIStore.setState((state) => ({
 const draft = select(useSessionUIStore, (state) => state.newSessionDraft);
 // As the test build's AppRoot passes it: the shell's own directory, not the draft's.
 const directory = () => PROJECT;
+const startWorktree = () => {
+  setWorktreeBootstrapState(WORKTREE, { status: "pending", error: null, updatedAt: 1 });
+  useSessionUIStore.setState((state) => ({
+    newSessionDraft: { ...state.newSessionDraft, directoryOverride: `${WORKTREE}/packages/web`, bootstrapPendingDirectory: WORKTREE },
+  }));
+};
 const probe = () => {
   const shown = draft();
   return `${shown.target}:${shown.directoryOverride ?? "-"}:${shown.permissionMode ?? "-"}`;
@@ -37,6 +46,8 @@ mount(() => (
     <DraftColumn draft={draft} effectiveDirectory={directory}>
       <ComposerHost sessionId={null} directory={directory()} draft testID="composer-host" />
     </DraftColumn>
+    <Button testID="worktree-starts" label="Worktree starts" onPress={startWorktree} />
+    <Button testID="worktree-ready" label="Worktree ready" onPress={() => clearWorktreeBootstrapState(WORKTREE)} />
     <Text testID="probe-draft" accessibilityLabel={probe()}>{probe()}</Text>
   </View>
 ));

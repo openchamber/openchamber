@@ -65,4 +65,15 @@ describe("the desktop draft composer", () => {
     await app.wait(500);
     expect(probe(app)).toBe("chat:-:-");
   });
+
+  test("a draft shows its worktree's setup while it runs, also when the chat starts in a subfolder", async () => {
+    const app = await openDraft();
+    await app.waitFor("id:composer-form-surface");
+    expect(app.shows("id:composer-worktree-setup")).toBe(false);
+    await app.press("id:worktree-starts");
+    await app.waitFor("id:composer-worktree-setup");
+    expect(app.texts()).toContain(t("chat.worktreeSetup.running"));
+    await app.press("id:worktree-ready");
+    await app.waitUntil(() => !app.shows("id:composer-worktree-setup"));
+  });
 });

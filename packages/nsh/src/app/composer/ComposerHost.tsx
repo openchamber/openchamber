@@ -104,7 +104,7 @@ export function ComposerHost(props: ComposerHostProps) {
   const draftState = createComposerDraft(props, { openBtw: (...args) => openBtw(...args), followDictation: (...args) => dictation.followMoved(...args) });
   const {
     inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder, blocked, checks,
-    btwComposerId, btwPanel, show, target, targetDirectory, exiting, prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, focusEditor,
+    btwComposerId, btwPanel, show, target, targetDirectory, exiting, prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, draftDirectory, focusEditor,
     btwBusy, agentPromptName, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,
     starting, missingAttachments, editKey, sessionCommands, btwPanels, submitGuest, start, publishClearance, btwVisible, draftCentered,
   } = draftState;
@@ -427,7 +427,7 @@ export function ComposerHost(props: ComposerHostProps) {
     get largeTextPasteOffer() { return largePasteOffer() ?? undefined; },
     get composerTopRows() {
       if (btwActive()) return undefined;
-      if (props.draft) return <ComposerDraftRows targetDirectory={targetDirectory()} workDraftId={newDraft().workDraftId} starting={starting() && !exiting()} />;
+      if (props.draft) return <ComposerDraftRows targetDirectory={targetDirectory()} setupDirectory={draftDirectory()} workDraftId={newDraft().workDraftId} starting={starting() && !exiting()} />;
       return (
         <ComposerSessionRows
           sessionId={props.sessionId} directory={props.directory || undefined} targetDirectory={targetDirectory()}
