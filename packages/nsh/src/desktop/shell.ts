@@ -83,7 +83,7 @@ export class DesktopShell {
       showCountdown: options.showIdleUpdateCountdown ?? (() => undefined),
       install: async () => {
         await this.quit.prepare(true);
-        await this.updater.installAndRestart();
+        await this.updater.installAndRestart().catch((error) => { this.quit.installFailed(); throw error; });
       },
     });
     this.hotkeys = new DesktopHotkeys({
@@ -128,6 +128,7 @@ export class DesktopShell {
       keepAwake: this.keepAwake,
       flushOthers: async () => { await this.others?.flush(); },
       revealMainWindow: () => this.revealMainWindow(),
+      quitting: (now) => { if (!this.link) this.emitAll("openchamber:quitting", now); },
     });
   }
 
@@ -187,6 +188,7 @@ export class DesktopShell {
     }
     this.stops.push(Application.on("quitRequest", () => { void this.requestQuit(); }));
     this.stops.push(Application.on("quit", () => this.quit.prepare(this.updater.hasDownloaded())));
+    if (!appInfo().development) void this.quit.followSignals().catch((error: Error) => console.warn(`[desktop] ${error.message}`));
     if (this.platform !== "macos") {
       Application.setQuitMode("explicit");
       this.stops.push(Application.on("lastWindowClosed", () => { void this.requestQuit(false, false); }));
@@ -467,7 +469,7 @@ export class DesktopShell {
     const update = this.updater.hasDownloaded();
     await this.quit.prepare(update);
     if (update) {
-      await this.updater.installAndRestart().catch((error) => { this.emitAll("openchamber:quitting", false); throw error; });
+      await this.updater.installAndRestart().catch((error) => { this.quit.installFailed(); throw error; });
     } else Application.restart();
   }
 

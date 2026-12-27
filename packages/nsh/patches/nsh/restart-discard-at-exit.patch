@@ -1,0 +1,49 @@
+diff --git a/crates/nsh-core/src/restart.rs b/crates/nsh-core/src/restart.rs
+--- a/crates/nsh-core/src/restart.rs
++++ b/crates/nsh-core/src/restart.rs
+@@ -66,6 +66,9 @@
+ /// process, as the program on disk is one per process.
+ static AT_EXIT: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+ 
++/// Whether [`discard_at_exit`] was called.
++static DISCARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// Sets what runs once the app's run has ended, replacing (and dropping)
+ /// what was set before; `None` clears it. Only `nsh/updater` sets any, on
+ /// the desktops.
+@@ -80,7 +83,7 @@
+ pub(crate) fn set_at_exit(work: Option<Box<dyn FnOnce() + Send>>) {
+     let previous = std::mem::replace(
+         &mut *AT_EXIT.lock().unwrap_or_else(|e| e.into_inner()),
+-        work,
++        work.filter(|_| !DISCARDED.load(std::sync::atomic::Ordering::SeqCst)),
+     );
+     drop(previous);
+ }
+@@ -98,6 +101,15 @@
+     }
+ }
+ 
++/// Drops what [`run_at_exit`] would run, and what is set from here on, so
++/// that the app quits as the version it is: a process told to end by a
++/// signal may have no time for an installation.
++pub fn discard_at_exit() {
++    let mut work = AT_EXIT.lock().unwrap_or_else(|e| e.into_inner());
++    DISCARDED.store(true, std::sync::atomic::Ordering::SeqCst);
++    *work = None;
++}
++
+ /// The environment variable that names the process a restarted app
+ /// replaces (its id, in decimal). Set by [`spawn_after_exit`] on Windows;
+ /// the runner of the new process takes it ([`wait_for_pid`]) and waits for
+@@ -329,5 +341,10 @@
+         set_at_exit(Some(Box::new(|| panic!("cleared"))));
+         set_at_exit(None);
+         run_at_exit();
++        set_at_exit(Some(Box::new(|| panic!("discarded"))));
++        discard_at_exit();
++        run_at_exit();
++        set_at_exit(Some(Box::new(|| panic!("set after the discard"))));
++        run_at_exit();
+     }
+ }

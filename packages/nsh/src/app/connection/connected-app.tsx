@@ -127,13 +127,15 @@ export function ConnectedApp(props: { children?: JSX.Element }) {
   const auth = platform.os === "web" ? webSessionAuth() : onAnotherServer() ? remoteSessionAuth() : null;
   return (
     <View class="relative flex-1">
-      {auth ? (
-        <SessionAuthGate auth={auth} testID="session-auth">
-          <OpenCodeCompatibilityGate host={{ takeCompatibilityCheck, runCompatibilityCheck, recoverOpenCode, reload: () => pageWindow().location.reload() }} testID="opencode-compatibility">
-            <StartedApp>{props.children}</StartedApp>
-          </OpenCodeCompatibilityGate>
-        </SessionAuthGate>
-      ) : <StartedApp>{props.children}</StartedApp>}
+      <View class="relative min-h-0 flex-1">
+        {auth ? (
+          <SessionAuthGate auth={auth} testID="session-auth">
+            <OpenCodeCompatibilityGate host={{ takeCompatibilityCheck, runCompatibilityCheck, recoverOpenCode, reload: () => pageWindow().location.reload() }} testID="opencode-compatibility">
+              <StartedApp>{props.children}</StartedApp>
+            </OpenCodeCompatibilityGate>
+          </SessionAuthGate>
+        ) : <StartedApp>{props.children}</StartedApp>}
+      </View>
       <ServerOutage />
     </View>
   );

@@ -531,6 +531,39 @@ describe("desktop bridge: the updater", () => {
     await invoke(app, "desktop_restart");
     expect(calls).toEqual(["download", "installOnQuit", "installAndRestart"]);
   });
+
+  test("a second Restart joins the installation that runs, and a failed one can be tried again", async () => {
+    let installs = 0;
+    let fail: () => void = () => undefined;
+    const app = await open({
+      modules: {
+        "nsh/updater": {
+          shellInfo: shell,
+          checkForUpdate: () => update,
+          downloadUpdate: () => null,
+          installOnQuit: () => null,
+          installAndRestart: () => {
+            installs += 1;
+            return new Promise((_, reject) => { fail = () => reject(new Error("No space left")); });
+          },
+        },
+      },
+    });
+    await app.waitFor("id:desktop-main");
+    await invoke(app, "desktop_check_for_updates");
+    await invoke(app, "desktop_download_and_install_update");
+    const restarts = [invoke(app, "desktop_restart"), invoke(app, "desktop_restart")];
+    await app.waitUntil(() => installs > 0);
+    await invoke(app, "desktop_get_keep_awake");
+    expect(installs).toBe(1);
+    fail();
+    expect(await Promise.all(restarts)).toMatchObject([{ ok: false }, { ok: false }]);
+    expect(dispatched(app, "openchamber:quitting").map((entry) => entry.detail)).toEqual([true, false]);
+    const again = invoke(app, "desktop_restart");
+    await app.waitUntil(() => installs > 1);
+    fail();
+    expect(await again).toMatchObject({ ok: false });
+  });
 });
 
 describe("desktop bridge: keep awake", () => {

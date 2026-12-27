@@ -190,12 +190,21 @@ fn a_machine_without_openchamber_gets_it_and_is_signed_in_to() {
 fn a_server_that_is_not_kept_ends_with_the_connection() {
     let stand = Box::new("ended");
     let _engine = stand.enter();
-    stand.save(json!({ "remoteOpenchamber": { "mode": "managed", "keepRunning": false } }));
-    stand.ready();
+    let save = |name: &str| stand.save(json!({ "nickname": name, "remoteOpenchamber": { "mode": "managed", "keepRunning": false } }));
+    save("Started for me");
+    let ready = stand.ready();
     assert_eq!(stand.servers().len(), 1);
+    // Without a password the windows know the machine by its name too.
+    let host = || stand.saved("desktop-hosts.json")["hosts"][0].clone();
+    assert_eq!((&host()["label"], &host()["url"], host().get("clientToken")), (&json!("Started for me"), &ready["localUrl"], None));
     stand.end();
     assert!(stand.servers().is_empty());
     assert_eq!(stand.status()["phase"], "idle");
+    save("Renamed");
+    assert_eq!(host()["label"], "Renamed");
+    stand.ready();
+    assert_eq!(host()["label"], "Renamed");
+    stand.end();
     let left: Vec<_> = fs::read_dir(stand.folder.join("data/ssh/ended")).unwrap().collect();
     assert!(left.is_empty(), "the programs ssh asks stay behind");
 }

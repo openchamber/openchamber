@@ -35,6 +35,7 @@ mod idle_reuse_tests;
 mod server_identity_tests;
 mod server_service;
 mod open_in;
+mod quit_signal;
 mod packed;
 #[cfg(test)]
 mod page_classes;
@@ -72,6 +73,7 @@ pub use page_chat::{ChatPages, PageOutput};
 pub use page_markdown::{MarkdownPages, PageMarkdown};
 pub use perf::Perf;
 pub use secure_store::SecureStore;
+pub use quit_signal::QuitSignal;
 pub use system_idle::SystemIdle;
 pub use sync::{Data, Machines, MessageText, Workspace};
 pub use sync::switch::{ServerConnection, ServerSwitch, SwitchOutcome};
@@ -100,6 +102,7 @@ fn native(registry: &mut Registry) {
         .module::<AppWindows>()
         .module::<KeepAwake>()
         .module::<Microphone>()
+        .module::<QuitSignal>()
         .module::<SystemIdle>()
         .module::<DesktopHosts>()
         .module::<DesktopSsh>()

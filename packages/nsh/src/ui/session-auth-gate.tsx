@@ -422,7 +422,7 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
     if (current === "pending") return <View testID={props.testID} class="w-full flex-1 bg-background" />;
     return (
       <View testID={props.testID} class="w-full flex-1">
-        {props.children}
+        <View class="relative min-h-0 w-full flex-1">{props.children}</View>
         {expiredBanner}
       </View>
     );

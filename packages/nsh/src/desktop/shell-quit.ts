@@ -1,6 +1,6 @@
 import { AlertDialog } from "nsh/base";
 import { Application } from "nsh/desktop";
-import { DesktopSsh } from "openchamber-native";
+import { DesktopSsh, QuitSignal } from "openchamber-native";
 
 import type { DesktopHotkeys } from "./hotkeys";
 import type { IdleUpdateQueue } from "./idle-update";
@@ -12,19 +12,22 @@ import type { DesktopUpdater } from "./updater";
 
 type ShellQuitHost = {
   platform: DesktopPlatform;
-  updater: DesktopUpdater;
-  server: DesktopServerLink;
-  idleUpdate: IdleUpdateQueue;
-  hotkeys: DesktopHotkeys;
-  keepAwake: KeepAwakeControl;
+  updater: Pick<DesktopUpdater, "hasDownloaded">;
+  server: Pick<DesktopServerLink, "end" | "quitRisk" | "stopOnQuit">;
+  idleUpdate: Pick<IdleUpdateQueue, "stop">;
+  hotkeys: Pick<DesktopHotkeys, "dispose">;
+  keepAwake: Pick<KeepAwakeControl, "dispose">;
   flushOthers: () => Promise<void>;
   revealMainWindow: () => boolean;
+  quitting: (now: boolean) => void;
 };
 
 export class ShellQuit {
   private pendingRequest: Promise<boolean> | null = null;
   private preparation: Promise<void> | null = null;
-  private readonly aborted = new AbortController();
+  private signalled = false;
+  private leaving: Promise<void> | null = null;
+  private aborted = new AbortController();
   private readonly downloads = new Set<Promise<unknown>>();
 
   constructor(private readonly host: ShellQuitHost) {}
@@ -43,16 +46,22 @@ export class ShellQuit {
   }
 
   async flush(): Promise<void> {
-    this.aborted.abort();
+    this.stopWork();
     await flushDesktopState();
     await desktopCleanupDeadline(Promise.allSettled(this.downloads));
+  }
+
+  private stopWork(): void {
+    if (this.aborted.signal.aborted) return;
+    this.aborted.abort();
+    this.host.quitting(true);
   }
 
   prepare(updatePending: boolean): Promise<void> {
     this.preparation ??= Promise.resolve().then(async () => {
       this.host.idleUpdate.stop();
       this.host.hotkeys.dispose();
-      this.aborted.abort();
+      this.stopWork();
       try {
         this.host.keepAwake.dispose();
       } catch (error) {
@@ -67,6 +76,30 @@ export class ShellQuit {
       ]);
     });
     return this.preparation;
+  }
+
+  async followSignals(): Promise<void> {
+    await QuitSignal.first();
+    this.signalled = true;
+    if (!this.preparation) await this.leave();
+  }
+
+  installFailed(): void {
+    if (this.leaving || !this.preparation) return;
+    this.preparation = null;
+    this.aborted = new AbortController();
+    this.host.quitting(false);
+    if (this.signalled) void this.leave();
+  }
+
+  private leave(): Promise<void> {
+    this.leaving ??= this.prepare(false)
+      .catch((error) => console.warn("[desktop] could not prepare to quit:", error))
+      .then(() => {
+        QuitSignal.keepVersion();
+        Application.quit();
+      });
+    return this.leaving;
   }
 
   request(stopServer: boolean, confirm: boolean): Promise<boolean> {

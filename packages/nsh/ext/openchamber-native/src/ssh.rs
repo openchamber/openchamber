@@ -129,8 +129,12 @@ impl DesktopSsh {
         let removed: Vec<String> = before.keys().filter(|id| !after.contains_key(*id)).cloned().collect();
         let moved: Vec<String> = before.iter().filter(|(id, place)| after.get(*id).is_some_and(|now| now != *place))
             .map(|(id, _)| id.clone()).collect();
+        let named = store.get("instances").and_then(Value::as_array).into_iter().flatten().filter_map(|entry| {
+            let name = entry.get("nickname")?.as_str()?.trim();
+            (!name.is_empty()).then_some((entry.get("id")?.as_str()?.to_owned(), name.to_owned()))
+        }).collect();
         // The credentials go first: a list that then fails to save asks for sign-in again at worst.
-        crate::hosts::forget_tunnels(&removed, &moved)?;
+        crate::hosts::follow_instances(&removed, &moved, &named)?;
         for id in removed.iter().chain(&moved) {
             disconnect_inner(id);
         }
@@ -177,7 +181,6 @@ impl DesktopSsh {
     /// The tunnels' state (JSON list of Electron's `DesktopSshInstanceStatus`),
     /// of `id` only when given.
     pub fn status(id: Option<String>) -> Result<String, String> {
-        keep_fresh();
         let connections = connections().lock().map_err(|_| "ssh: lock poisoned")?;
         let list: Vec<Value> = match id {
             Some(id) => vec![
@@ -188,6 +191,9 @@ impl DesktopSsh {
             ],
             None => connections.values().map(|c| c.status.clone()).collect(),
         };
+        drop(connections);
+        // After the reading: a machine told as ready is a saved one.
+        keep_fresh();
         Ok(Value::Array(list).to_string())
     }
 
@@ -691,7 +697,7 @@ struct Fresh {
 }
 
 /// Saves what the connects found out: the local port, so that the next one takes the same, and the
-/// sign-in for the saved password. Runs where the rest of the app writes these files, not on the
+/// machine's entry with the sign-in for the saved password. Runs where the rest of the app writes these files, not on the
 /// thread of the connect.
 fn keep_fresh() {
     let fresh: Vec<_> = {
@@ -700,7 +706,7 @@ fn keep_fresh() {
             .filter_map(|(id, connection)| Some((id.clone(), connection.fresh.take()?, connection.place.text(), connection.logs.clone()))).collect()
     };
     for (id, Fresh { local_port, given }, place, logs) in fresh {
-        let signed_in = given.map_or(Ok(()), |given| crate::hosts::keep_given(&id, &place, &format!("http://127.0.0.1:{local_port}"), given));
+        let signed_in = crate::hosts::keep_connected(&id, &place, &format!("http://127.0.0.1:{local_port}"), given);
         for error in [signed_in, keep_local_port(&id, local_port)].into_iter().filter_map(Result::err) {
             session::log(&logs, "WARN", &format!("Could not save the connection: {error}"));
         }
@@ -1272,7 +1278,9 @@ mod tests {
         assert_eq!(answer("direct", "http://elsewhere.test"), Poll::Ready("error"));
 
         DesktopSsh::set_instances(json!({ "instances": [{ "id": "box", "sshCommand": "ssh box", "nickname": "New" }] }).to_string()).unwrap();
-        assert_eq!(hosts(), json!([tunnel, direct]));
+        let mut named = tunnel.clone();
+        named["label"] = json!("New");
+        assert_eq!(hosts(), json!([named, direct]));
         DesktopSsh::set_instances(json!({ "instances": [] }).to_string()).unwrap();
         assert_eq!(hosts(), json!([direct]));
     }

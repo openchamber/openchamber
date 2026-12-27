@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The `openchamber` command of the other machine in tests: `VERSION` below is what it was installed as,
 `servers` in the home folder has one JSON file per running server."""
-import glob, json, os, signal, subprocess, sys, time, urllib.request
+import glob, json, os, signal, socket, subprocess, sys, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -27,6 +27,13 @@ elif told[0] == 'stop':
         os.remove(file(port))
 elif told[0] == 'serve':
     port = option('--port')
+    with socket.socket() as free:
+        free.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Another program of a busy build machine may have the port the app chose.
+        try: free.bind(('127.0.0.1', int(port)))
+        except OSError:
+            free.bind(('127.0.0.1', 0))
+            port = str(free.getsockname()[1])
     child = subprocess.Popen([sys.executable, __file__, 'run', '--port', port, '--hostname', option('--hostname')],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(servers + '.log', 'a'), start_new_session=True)
     for _ in range(600):

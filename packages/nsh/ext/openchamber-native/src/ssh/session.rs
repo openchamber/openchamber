@@ -260,12 +260,15 @@ pub(super) fn closed(id: Option<&str>) {
     let _ = WORK.1.wait_timeout_while(work, STOP_LIMIT + Duration::from_secs(5), runs);
 }
 
-/// A folder of its own for ssh's socket: whoever could put a socket there would get the commands. The
-/// temp folder keeps the path within the 104 bytes a socket's may have.
-fn control_folder() -> Result<PathBuf, String> {
+/// A folder of its own for ssh's socket: whoever could put a socket there would get the commands.
+/// In `/tmp` when `temp` is too long: a socket's path has at most 103 bytes on macOS, and ssh first
+/// makes it under a name 17 bytes longer.
+fn control_folder(temp: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.subsec_nanos());
-    let folder = std::env::temp_dir().join(format!("ocssh-{:x}-{:x}{now:x}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let name = format!("ocssh-{:x}-{:x}{now:x}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let fits = temp.join(&name).as_os_str().len() + "/s".len() + 17 <= 103;
+    let folder = if fits || cfg!(windows) { temp } else { Path::new("/tmp") }.join(name);
     #[cfg(unix)]
     let made = std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&folder);
     #[cfg(not(unix))]
@@ -402,7 +405,7 @@ impl Attempt {
         self.phase("auth_check", "Checking SSH connectivity", None);
         let (auth, mut files) = Auth::write(&self.id, self.generation, &self.instance)?;
         let control = if cfg!(windows) { None } else {
-            let folder = control_folder()?;
+            let folder = control_folder(&std::env::temp_dir())?;
             files.0.push(folder.clone());
             Some(folder.join("s"))
         };
@@ -611,6 +614,24 @@ pub(super) fn log(logs: &Mutex<VecDeque<String>>, level: &str, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::{Auth, SshCommand, options};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_long_temp_folder_leaves_room_for_the_socket() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let short = std::env::temp_dir().join(format!("oc-t{}", std::process::id()));
+        let long = short.join("long".repeat(20));
+        std::fs::create_dir_all(&long).unwrap();
+        for (temp, within) in [(&short, short.as_path()), (&long, std::path::Path::new("/tmp"))] {
+            let folder = super::control_folder(temp).unwrap();
+            assert_eq!(folder.parent(), Some(within));
+            assert_eq!(folder.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+            let made = UnixListener::bind(folder.join(format!("s.{}", "x".repeat(16))));
+            std::fs::remove_dir_all(&folder).unwrap();
+            made.unwrap();
+        }
+        std::fs::remove_dir_all(short).unwrap();
+    }
 
     #[test]
     fn what_the_user_set_about_unknown_machines_comes_before_ours() {

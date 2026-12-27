@@ -23,6 +23,7 @@ export class DesktopUpdater {
   private found: AppUpdate | null = null;
   private downloadedVersion: string | null = null;
   private downloading: Promise<void> | null = null;
+  private installing: Promise<void> | null = null;
   private autoTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(events: UpdaterEvents) {
@@ -108,7 +109,8 @@ export class DesktopUpdater {
   }
 
   async installAndRestart(): Promise<void> {
-    await installAndRestart();
+    this.installing ??= installAndRestart().finally(() => { this.installing = null; });
+    await this.installing;
   }
 
   startAutoUpdates(): void {

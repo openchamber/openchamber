@@ -34,7 +34,6 @@ export function startDesktopShell(options: Omit<DesktopShellOptions, "platform" 
   const started = new DesktopShell({ ...options, platform: os, link: link ?? undefined });
   shell = started;
   if (link) return started;
-  started.quitSignal.addEventListener("abort", () => started.emitAll("openchamber:quitting", true));
   started.start();
   return started;
 }

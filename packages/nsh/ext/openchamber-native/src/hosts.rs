@@ -468,8 +468,9 @@ pub(crate) fn carrier(url: &str, token: &str, request_headers: &str) -> Option<S
 }
 
 /// Drops the entries of the SSH machines `removed`, and the credentials of those that now lead to
-/// another place (`moved`): the token was given by the server that was there before.
-pub(crate) fn forget_tunnels(removed: &[String], moved: &[String]) -> Result<(), String> {
+/// another place (`moved`): the token was given by the server that was there before. A machine with a
+/// nickname in `named` goes by it at once, as Electron's `setSshInstances` has it.
+pub(crate) fn follow_instances(removed: &[String], moved: &[String], named: &std::collections::HashMap<String, String>) -> Result<(), String> {
     let mut store = read_store()?;
     let Some(hosts) = store.get_mut("hosts").and_then(Value::as_array_mut) else { return Ok(()) };
     let before = hosts.clone();
@@ -480,6 +481,11 @@ pub(crate) fn forget_tunnels(removed: &[String], moved: &[String]) -> Result<(),
             for key in ["clientToken", "requestHeaders", "serverId"] {
                 host.remove(key);
             }
+        }
+    }
+    for host in hosts.iter_mut() {
+        if let Some(name) = host.get("id").and_then(Value::as_str).and_then(|id| named.get(id)) {
+            host["label"] = json!(name);
         }
     }
     if *hosts == before { Ok(()) } else { write_store(&store) }
@@ -550,14 +556,14 @@ pub(crate) async fn sign_in_with(id: &str, client: &Server, login: impl AsyncFnO
     if !still_there(&saved(&store)) {
         return "error";
     }
-    keep_token(&mut store, id, ready.as_ref().map_or(address, |ready| ready.at.as_str()), token, led_to);
+    keep_token(&mut store, id, ready.as_ref().map_or(address, |ready| ready.at.as_str()), Some(token), led_to);
     if write_store(&store).is_ok() { "ok" } else { "error" }
 }
 
-/// Puts `token` into machine `id`'s entry. An SSH machine gets its entry here, as the Electron
+/// Puts `token`, if there is one, into machine `id`'s entry. An SSH machine gets its entry here, as the Electron
 /// app's `updateHostRuntime` makes one.
 /// `led_to` is where that machine leads now.
-fn keep_token(store: &mut Map<String, Value>, id: &str, address: &str, token: String, led_to: Option<&str>) {
+fn keep_token(store: &mut Map<String, Value>, id: &str, address: &str, token: Option<String>, led_to: Option<&str>) {
     let hosts = store.entry("hosts").or_insert_with(|| json!([]));
     let Some(hosts) = hosts.as_array_mut() else { return };
     let known = hosts.iter().position(|host| host.get("id").and_then(Value::as_str) == Some(id)).unwrap_or_else(|| {
@@ -566,28 +572,37 @@ fn keep_token(store: &mut Map<String, Value>, id: &str, address: &str, token: St
     });
     let Some(entry) = hosts[known].as_object_mut() else { return };
     if let Some(place) = led_to {
-        // What an earlier place was given does not go to this one along with the new token.
+        // What an earlier place was given does not go to this one.
         if entry.get(SSH_PLACE).and_then(Value::as_str) != Some(place) {
+            entry.remove("clientToken");
             entry.remove("requestHeaders");
             entry.remove("serverId");
         }
         entry.insert(SSH_PLACE.into(), json!(place));
     }
-    entry.insert("clientToken".into(), Value::String(token));
+    if let Some(token) = token {
+        entry.insert("clientToken".into(), Value::String(token));
+    }
     mark_own_address(&mut hosts[known]);
 }
 
-/// Keeps the sign-in machine `id`'s server gave for the saved password, for the place its tunnel led to.
-pub(crate) fn keep_given(id: &str, place: &str, address: &str, given: crate::ssh::Given) -> Result<(), String> {
+/// Keeps the connected machine `id` as Electron's `updateSshHostRuntime` does: its name, its address and
+/// the sign-in its server gave for the saved password, for the place its tunnel led to.
+pub(crate) fn keep_connected(id: &str, place: &str, address: &str, given: Option<crate::ssh::Given>) -> Result<(), String> {
     let mut store = read_store()?;
-    keep_token(&mut store, id, address, given.token, Some(place));
+    let (token, server_id) = given.map_or((None, None), |given| (Some(given.token), Some(given.server_id)));
+    keep_token(&mut store, id, address, token, Some(place));
     let entry = store.get_mut("hosts").and_then(Value::as_array_mut)
         .and_then(|hosts| hosts.iter_mut().find(|host| host.get("id").and_then(Value::as_str) == Some(id)));
     if let Some(entry) = entry.and_then(Value::as_object_mut) {
-        match given.server_id {
-            Some(server_id) => entry.insert("serverId".into(), Value::String(server_id)),
-            None => entry.remove("serverId"),
-        };
+        entry.insert("label".into(), json!(crate::ssh::label(id)));
+        entry.insert("url".into(), json!(address));
+        entry.insert("apiUrl".into(), json!(address));
+        match server_id {
+            Some(Some(server_id)) => { entry.insert("serverId".into(), Value::String(server_id)); }
+            Some(None) => { entry.remove("serverId"); }
+            None => {}
+        }
     }
     write_store(&store)
 }
@@ -1193,10 +1208,10 @@ mod tests {
 
     #[test]
     fn an_ssh_machine_that_leads_elsewhere_keeps_its_entry_without_credentials() {
-        use super::{forget_tunnels, read_store, write_store};
+        use super::{follow_instances, read_store, write_store};
         let given = |id: &str| json!({ "id": id, "label": id, "clientToken": id, "requestHeaders": { "X-Door": id }, "serverId": id });
         write_store(json!({ "hosts": [given("gone"), given("moved"), given("kept")] }).as_object().unwrap()).unwrap();
-        forget_tunnels(&["gone".into()], &["moved".into()]).unwrap();
+        follow_instances(&["gone".into()], &["moved".into()], &Default::default()).unwrap();
         assert_eq!(read_store().unwrap()["hosts"], json!([{ "id": "moved", "label": "moved" }, given("kept")]));
     }
 
@@ -1247,7 +1262,7 @@ mod tests {
         assert_eq!(Credentials::given_at(&entry(), &crate::ssh::place_text("box").unwrap()).token, "");
 
         let mut store = read_store().unwrap();
-        super::keep_token(&mut store, "box", url, "new".into(), crate::ssh::place_text("box").as_deref());
+        super::keep_token(&mut store, "box", url, Some("new".into()), crate::ssh::place_text("box").as_deref());
         super::write_store(&store).unwrap();
         assert_eq!(Credentials::given_at(&entry(), &crate::ssh::place_text("box").unwrap()).token, "new");
         assert_eq!(entry().get("requestHeaders"), None);
@@ -1273,7 +1288,7 @@ mod tests {
         use crate::ssh::{end_tunnel, hold_tunnel, place_text};
         hold_tunnel("update", "ssh box", "http://127.0.0.1:4100");
         let mut store = read_store().unwrap();
-        keep_token(&mut store, "update", "http://127.0.0.1:4100", "box".into(), place_text("update").as_deref());
+        keep_token(&mut store, "update", "http://127.0.0.1:4100", Some("box".into()), place_text("update").as_deref());
         store["hosts"][0]["requestHeaders"] = json!({ "X-Door": "box" });
         write_store(&store).unwrap();
         let asked = || update_target("update").map(|(base, credentials)| (base, credentials.token, credentials.headers));
@@ -1302,7 +1317,7 @@ mod tests {
         hold_tunnel("way", "ssh a", url);
         let give = |token: &str| {
             let mut store = read_store().unwrap();
-            keep_token(&mut store, "way", url, token.into(), place_text("way").as_deref());
+            keep_token(&mut store, "way", url, Some(token.into()), place_text("way").as_deref());
             write_store(&store).unwrap();
         };
 
@@ -1341,7 +1356,7 @@ mod tests {
         let probe = || {
             hold_tunnel("list", "ssh a", url);
             let mut store = read_store().unwrap();
-            keep_token(&mut store, "list", url, "of-list".into(), place_text("list").as_deref());
+            keep_token(&mut store, "list", url, Some("of-list".into()), place_text("list").as_deref());
             write_store(&store).unwrap();
             ASKED.take();
             let status = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
@@ -1413,7 +1428,7 @@ mod tests {
             let stranger = std::net::TcpListener::bind(("127.0.0.1", if ran { ssh.port } else { 0 })).unwrap();
             let url = format!("http://{}", stranger.local_addr().unwrap());
             let mut store = read_store().unwrap();
-            keep_token(&mut store, "deleted", &url, "secret".into(), place_text("deleted").as_deref());
+            keep_token(&mut store, "deleted", &url, Some("secret".into()), place_text("deleted").as_deref());
             write_store(&store).unwrap();
             assert_eq!(probed(&url, "secret"), "unreachable");
             DesktopSsh::set_instances(json!({ "instances": [] }).to_string()).unwrap();
@@ -1470,7 +1485,7 @@ mod tests {
 
             // Signed in again, now for the address itself.
             let mut store = read_store().unwrap();
-            keep_token(&mut store, "lost", url, "new".into(), None);
+            keep_token(&mut store, "lost", url, Some("new".into()), None);
             write_store(&store).unwrap();
             assert_eq!(update_target("lost").unwrap().1.token, "new");
             assert!(carrier(url, "new", "{}").as_deref() == Some(url) && !DesktopHosts::get().unwrap().contains("ownAddress"));
@@ -1583,7 +1598,7 @@ mod tests {
     fn a_new_token_goes_to_its_own_entry_only() {
         let mut store = json!({ "hosts": [{ "id": "a", "clientToken": "one" }, { "id": "b", "clientToken": "two" }] });
         let store = store.as_object_mut().unwrap();
-        keep_token(store, "b", "http://b", "three".into(), None);
+        keep_token(store, "b", "http://b", Some("three".into()), None);
         assert_eq!(store["hosts"], json!([{ "id": "a", "clientToken": "one" }, { "id": "b", "clientToken": "three" }]));
     }
 
