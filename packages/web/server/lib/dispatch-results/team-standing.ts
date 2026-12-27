@@ -93,6 +93,7 @@ const listed = (label: string, names: string[]) => {
 };
 
 export const describeTeam = (team: readonly AgentStanding[], now: number) => {
+  if (team.length === 0) return 'This session runs no agents outside its Squads.';
   if (team.every(({ state }) => state === 'stopped')) return 'Every agent this session runs has stopped.';
   const name = ({ sessionId, machine }: AgentStanding) => `${sessionId}${machine ? ` on ${machine}` : ''}`;
   const named = (state: AgentStanding['state']) => team.filter((agent) => agent.state === state).map((agent) => {

@@ -38,6 +38,10 @@ const EXTENSION_WAIT_ID_PREFIX = 'wait_';
 
 const sourceSchema = z.string().trim();
 const waitIdSchema = z.string().trim().min(1);
+const startedSchema = z.union([
+  z.object({ waiting: z.object({ waitId: z.string().min(1) }) }).transform(({ waiting }) => waiting.waitId),
+  z.object({ watching: z.object({ url: z.string().min(1) }) }).transform(({ watching }) => watching.url),
+]);
 const jsonTextSchema = z.string().transform((text, context) => {
   try {
     return JSON.parse(text);
@@ -108,9 +112,14 @@ const runAction = async ({ action, input, sessionID, extensionWaits, prWatch, re
 };
 
 export const runWaitAction = async (request: WaitActionRequest) => {
-  const { waitId, ...input } = request.input;
-  if (request.action !== 'wait.start' || waitId === undefined) return runAction(request);
+  if (request.action !== 'wait.start') return runAction(request);
+  const { waitId: _replaced, ...input } = request.input;
+  const replaced = waitIdSchema.safeParse(request.input.waitId);
   const started = await runAction({ ...request, input });
+  if (!replaced.success) return started;
+  const waitId = replaced.data;
+  const created = startedSchema.safeParse(started);
+  if (created.success && (waitId === created.data || waitId.startsWith(`${created.data}/`))) return started;
   try {
     await runAction({ ...request, action: 'wait.stop', input: { waitId } });
   } catch (error) {

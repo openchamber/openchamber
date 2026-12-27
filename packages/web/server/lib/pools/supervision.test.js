@@ -199,6 +199,27 @@ it('restarts the clock on every waiting report, and still raises one alarm for a
     expect(sent).toHaveLength(1);
   }));
 
+it('reports a new silence after 15 minutes again once the worker has recovered, and later while it only flickers', () =>
+  exercise(async ({ create, emit, sent }) => {
+    await create([{ key: 'job' }]);
+    await tick(1);
+    emit('ses_job');
+    await tick(16);
+    expect(sent).toHaveLength(1);
+    emit('ses_job');
+    await tick(20);
+    expect(sent).toHaveLength(1);
+    await tick(11);
+    expect(sent).toHaveLength(2);
+    for (let i = 0; i < 8; i++) {
+      emit('ses_job');
+      await tick(10);
+    }
+    expect(sent).toHaveLength(2);
+    await tick(6);
+    expect(sent).toHaveLength(3);
+  }));
+
 it('stays silent while the squad is paused and while the worker runs a command', () =>
   exercise(async ({ create, act, sent, machine }) => {
     const id = await create([{ key: 'build' }]);

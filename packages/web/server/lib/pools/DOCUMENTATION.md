@@ -168,8 +168,9 @@ owner gets a notice naming the worker, machine and reserved resources. Each
 `waiting` report moves the deadline to twice the estimate it gives, or one hour
 without one; a running command counts as a 60 minute wait, and a paused squad
 raises nothing. Repeated waits get one alarm once they pass twice the first
-estimate and at least two hours. Further alarms on one silence come at doubled
-intervals. Of 549 measured alarms 69% fired inside an estimate the worker had
+estimate and at least two hours. One silence raises one alarm. A worker that
+moves briefly and goes silent again is reported after a doubled interval, up to
+2 hours, until it has worked longer than that interval. Of 549 measured alarms 69% fired inside an estimate the worker had
 renewed. For a lead, silence and completion notes join its batch (`collect`,
 `../watch/`); questions go out at once. A progress or final report ends that wait. The owner can investigate
 without interrupting a long command or freeing a resource on a disconnected

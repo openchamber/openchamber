@@ -2864,6 +2864,21 @@ describe('pr.unwatch', () => {
       }
     });
 
+    it('renews a pull request wait under its own id, and an empty waitId replaces nothing', async () => {
+      const extensionWaits = fakeExtensionWaits();
+      const { run, watched, cleanup } = await createWatching({ extensionWaits });
+      try {
+        await run('wait.start', { source: 'pr', url: URL_8, waitId: URL_8 });
+        for (const waitId of ['', null]) await run('wait.start', { source: 'pr', url: URL_9, waitId });
+        expect(watched()).toEqual([7, 8, 9]);
+        expect(extensionWaits.stopWaits).not.toHaveBeenCalled();
+        await run('wait.start', { source: 'pr', url: URL_9, waitId: URL_7 });
+        expect(watched()).toEqual([8, 9]);
+      } finally {
+        await cleanup();
+      }
+    });
+
     it('lists pull requests beside the timer and extension waits, with pr as a source after the timer', async () => {
       const { run, cleanup } = await createWatching({ extensionWaits: fakeExtensionWaits() });
       try {

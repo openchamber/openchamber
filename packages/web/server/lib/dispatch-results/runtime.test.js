@@ -2475,9 +2475,10 @@ describe('dispatch results runtime', () => {
       expect(runtime.pending()).toEqual([expect.not.objectContaining({ waiting: expect.anything() })]);
     });
 
-    it('leaves the parent alone after two check-ins while the work still runs, and tells it once that work is gone', async () => {
+    it('tells the parent once that work still runs far past its estimate, and once when that work is gone', async () => {
       const { openCode, sentTo, end, reaches, pass } = await start();
-      const stopped = () => sentTo('ses_parent').filter(({ metadata }) => metadata.cause === 'stopped');
+      const told = (cause) => sentTo('ses_parent').filter(({ metadata }) => metadata.cause === cause);
+      const stopped = () => told('stopped');
       const checkIns = () => sentTo('ses_child').length;
       end(waitingOnVerify, 'Started verify');
       await reaches('ses_parent', 1);
@@ -2492,12 +2493,14 @@ describe('dispatch results runtime', () => {
       await settle();
       expect(checkIns()).toBeGreaterThanOrEqual(2);
       expect(stopped()).toEqual([]);
+      expect(told('hung')).toHaveLength(1);
       openCode.state.jobs = [];
       for (let hour = 0; hour < 3 && stopped().length === 0; hour += 1) {
         pass(60 * 60_000);
         await settle();
       }
       expect(stopped()).toHaveLength(1);
+      expect(told('hung')).toHaveLength(1);
       expect(stopped()[0].text).toContain('nothing it started is running now');
     });
 

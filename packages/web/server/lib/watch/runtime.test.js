@@ -178,12 +178,29 @@ describe('a lead that started no watch', () => {
   });
 
   it('never wakes for a child that still works, whatever it reports', async () => {
-    for (const [id, message] of [report('waiting'), caused(undefined, 'waiting'), caused('works', undefined)].entries()) {
+    const estimatePassed = caused(undefined, 'waiting');
+    estimatePassed.text += '\nIt is being told to stop polling and report the cause.';
+    for (const [id, message] of [report('waiting'), estimatePassed, caused('works', undefined)].entries()) {
       expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(true);
     }
     await later(30);
     expect(sent).toEqual([]);
     expect(runtime.read(owner, {}).events.map(({ state }) => state)).toEqual(['waiting', 'waiting', 'waiting']);
+  });
+
+  it('gets a routine answer from a child that goes on waiting in the next batch, and word of a wait far past its estimate', async () => {
+    for (const [id, message] of [caused('reply', 'waiting'), caused(undefined, 'waiting'), caused('hung', 'waiting')].entries()) {
+      expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(true);
+    }
+    await later(2);
+    expect(sent.map(({ metadata }) => metadata.count)).toEqual([3]);
+    expect(sent[0].text.match(/\((answered your message|waiting far past its estimate)\)/g)).toEqual(['(waiting far past its estimate)', '(answered your message)', '(answered your message)']);
+  });
+
+  it('hears at once of an approval reported by a machine on an older version', async () => {
+    const message = caused(undefined, 'waiting');
+    message.text += '\nSomething it runs waits on an answer or an approval right now.';
+    expect(await runtime.reports.accept(owner, 'old', message, true)).toBe(false);
   });
 
   it('gets everything that stopped within 2 minutes as one message, squads included, and says who left no result', async () => {

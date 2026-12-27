@@ -79,6 +79,7 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
           arm(entry, now + QUIET);
           return false;
         }
+        if (attempt.stallAt !== undefined && entry.at - attempt.stallAt > quietFor(attempt.stalls)) delete attempt.stalls;
         const wait = attempt.waitUntil ?? (busy ? entry.at + COMMAND_LIMIT : 0);
         const deadline = Math.max(entry.at + quietFor(attempt.stalls), Math.min(wait, attempt.waitLimit ?? Infinity));
         if (deadline > now) {

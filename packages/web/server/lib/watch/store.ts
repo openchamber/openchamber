@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { openOrchestrator } from '../orchestrator/database.js';
 import type { SqliteConnection } from '../message-search/sqlite.js';
 import { isString } from '../shared/guards.js';
-import { createMessageId, dispatchResultBody, type DispatchResultMessage } from '../dispatch-results/message.js';
+import { ASKS_LINE, createMessageId, dispatchResultBody, OVER_ESTIMATE_LINE, type DispatchResultMessage, type ReportCause } from '../dispatch-results/message.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { batchSchema, DEFAULT_MINUTES, eventSchema, LEAD_WATCH, page, parseInput, storedConfigSchema } from './contracts.js';
 import type { Batch, Config, SquadNote, WatchEvent, WatchQuery } from './contracts.js';
@@ -25,8 +25,15 @@ const readable = <T>(schema: z.ZodType<T>, value: SQLOutputValue | undefined): T
 };
 const LEAD_CONFIG: Config = { mode: 'batch', minutes: DEFAULT_MINUTES };
 export const NO_RESULT = 'stopped without a result';
-const leadState = ({ metadata: { state, status, cause } }: DispatchResultMessage) => {
+const BATCHED_CAUSES: ReadonlySet<ReportCause | undefined> = new Set(['reply', 'stopped', 'hung']);
+const causeOf = ({ text, metadata: { status, wakesLead, cause } }: DispatchResultMessage): ReportCause | undefined => {
+  if (cause || status !== 'waiting' || !wakesLead || text.includes(OVER_ESTIMATE_LINE)) return cause;
+  return text.includes(ASKS_LINE) ? 'asks' : 'reply';
+};
+const leadState = ({ metadata: { state, status } }: DispatchResultMessage, cause: ReportCause | undefined) => {
   if (cause === 'works') return 'waiting';
+  if (cause === 'reply' && (status === 'waiting' || status === undefined)) return 'answered your message';
+  if (cause === 'hung') return 'waiting far past its estimate';
   if (cause === 'stopped' || (state === 'completed' && status === undefined)) return NO_RESULT;
   return status ?? `${NO_RESULT}: ${state}`;
 };
@@ -83,19 +90,20 @@ export const openWatchStore = (directory: string, now: () => number) => {
   const accept = (owner: string, id: string, message: DispatchResultMessage, wake: boolean, lead: boolean) => db.transaction(() => {
     const seen = db.get('SELECT deferred FROM watch_events WHERE owner=? AND id=?', [owner, id]);
     if (seen) return seen.deferred === 1 ? 'replay' : 'deliver';
-    const { sessionID, state, status, title, origin, wakesLead, cause } = message.metadata;
+    const { sessionID, state, status, title, origin, wakesLead } = message.metadata;
+    const cause = causeOf(message);
     const sub = find(owner, sessionID) ?? (lead ? create(owner, LEAD_WATCH, LEAD_CONFIG) : undefined);
     if (!sub) return 'deliver';
     const urgent = lead
       ? cause === 'asks' || cause === 'answer' || status === 'needs-decision'
       : state !== 'completed' || status === 'needs-decision' || status === 'failed' || wakesLead;
-    const waiting = cause !== 'stopped' && (status === 'waiting' || (lead && cause === 'works'));
+    const waiting = !BATCHED_CAUSES.has(cause) && (status === 'waiting' || (lead && cause === 'works'));
     const deferred = !urgent && (waiting || sub.config.mode !== 'immediate');
     const pending = deferred && !waiting && wake;
     if (pending) schedule(sub);
     insert(owner, {
       id, at: now(), source: 'session', watchId: sub.watchId, sessionId: sessionID,
-      title, machine: origin?.name, machineId: origin?.id, state: lead ? leadState(message) : status ?? state, text: dispatchResultBody(message.text),
+      title, machine: origin?.name, machineId: origin?.id, state: lead ? leadState(message, cause) : status ?? state, text: dispatchResultBody(message.text),
     }, deferred, pending);
     return deferred ? 'deferred' : 'deliver';
   });

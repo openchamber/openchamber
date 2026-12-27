@@ -15,6 +15,7 @@ describe('forms agents send for the same call', () => {
     ['lead.brief', { strands: [{ id: 'a', closed: true }] }, { strands: [{ id: 'a', close: true }] }],
     ['lead.digest', { questions: [{ id: 'q', options: [{ label: 'Yes', description: 'Faster', recommended: true }, 'No'] }] }, { questions: [{ id: 'q', recommended: 'Yes', options: [{ label: 'Yes', effect: 'Faster' }, 'No'] }] }],
     ['wait.start', { kind: 'timer', minutes: 60, note: 'Read quotas' }, { source: 'timer', args: { minutes: 60, note: 'Read quotas' } }],
+    ['wait.start', { source: 'kit/deploy', note: 'Mine', args: { label: 'prod', note: 'Night' } }, { source: 'kit/deploy', args: { label: 'prod', note: 'Night' } }],
     ['wait.start', { source: 'pr', url: 'https://x/pull/1' }, { source: 'pr', url: 'https://x/pull/1' }],
     ['session.messages', { sessionId: 'x', last: 60, limit: 60 }, { sessionId: 'x', limit: 60 }],
     ['session.messages', { sessionId: 'x', last: true }, { sessionId: 'x', last: true }],

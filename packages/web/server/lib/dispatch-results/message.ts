@@ -18,8 +18,10 @@ interface ResultOrigin {
   name: string;
 }
 
-export const REPORT_CAUSES = ['asks', 'answer', 'stopped', 'works'] as const;
+export const REPORT_CAUSES = ['asks', 'answer', 'reply', 'stopped', 'hung', 'works'] as const;
 export type ReportCause = typeof REPORT_CAUSES[number];
+export const ASKS_LINE = 'Something it runs waits on an answer or an approval right now.';
+export const OVER_ESTIMATE_LINE = 'It is being told to stop polling and report the cause.';
 
 export interface DispatchResultMessage {
   text: string;

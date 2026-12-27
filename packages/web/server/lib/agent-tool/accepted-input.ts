@@ -119,9 +119,15 @@ const leadFields = (input: Fields) => {
 
 const waitFields = (input: Fields) => {
   rename(input, 'kind', 'source');
-  rename(input, 'label', 'note');
   const args = parsed(input.args);
   if (args !== undefined && !isFields(args)) return input;
+  if (isString(input.source) && input.source.includes('/')) {
+    const { label, note, ...given } = take(input, [...WAIT_ARGS, 'label']);
+    const merged = { ...given, ...args };
+    if (Object.keys(merged).length > 0) input.args = merged;
+    return input;
+  }
+  rename(input, 'label', 'note');
   const merged = { ...take(input, input.source === 'pr' ? WAIT_ARGS.filter((name) => name !== 'url') : WAIT_ARGS), ...args };
   rename(merged, 'label', 'note');
   if (input.source !== 'timer') delete merged.note;

@@ -11,8 +11,9 @@ the record limit and the page text budget. A single large report remains whole.
 
 Web, desktop, hosted mobile and Capacitor share the server. A standalone VS Code
 host has no Watch service. Watch handles OpenChamber dispatch reports, not
-OpenCode's native subagent inbox, user messages, PR and extension waits,
-workflow triggers or squad notifications.
+OpenCode's native subagent inbox, user messages, PR and extension waits or
+workflow triggers. A lead's squad completions and silences join its batch; squad
+questions go out at once.
 
 ## Invariants
 

@@ -495,6 +495,9 @@ only watches: while anything the child started still runs, nobody is woken, and
 once nothing does the parent is woken (`resume: true`, cause `stopped`) with the
 note and how long the child waited on what. The watch then stops until the child
 reports again. `done` and `failed` end the wait and its count.
+While the work still runs the parent hears nothing until the wait has lasted 4
+times its first estimate and at least 2 hours. Then it hears once (`hungTold`,
+cause `hung`), and the wait stays watched.
 
 The check-in that says to stop polling (`stop` on it) goes out whatever the
 child did since, unless its newest report is no longer `waiting`.
@@ -510,7 +513,7 @@ lead's batching (`../watch/`) unless the message was sent with `answerNow`,
 which marks it `now` in `asked` and the answer with cause `answer`. Later turns
 are quiet again until the parent writes again.
 
-- `waiting`: the note wakes the parent and carries the full answer instead of
+- `waiting`: the note wakes the parent (a lead with its next batch) and carries the full answer instead of
   the pointer.
 - No status while a wait stands: the answer goes out with the line that the
   child goes on waiting. No reminder, and the wait is not touched.

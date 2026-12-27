@@ -67,7 +67,7 @@ const entrySchema = z.object({
   outgoing: z.object({
     text: z.string(),
     description: z.string(),
-    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), assignment: assignmentSchema.optional(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional(), cause: z.enum(REPORT_CAUSES).optional(), wait: waitNoteSchema.optional() }),
+    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), assignment: assignmentSchema.optional(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional(), cause: z.enum(REPORT_CAUSES).optional().catch(undefined), wait: waitNoteSchema.optional() }),
   }).optional(),
   ...statusEntryFields,
 });
@@ -341,7 +341,14 @@ export function createDispatchResultsRuntime({
     if (target) entry.targetIdleId = target;
     delete entry.watching;
     if (watch) entry.watching = true;
-    entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice), wakesLead: notice || blocked || owesAnswerNow(entry, turns) ? true : undefined, cause: blocked ? 'asks' : wantsAnswerNow(entry, turns) ? 'answer' : watch || works ? 'works' : undefined });
+    const causeOf = () => {
+      if (blocked) return 'asks';
+      if (wantsAnswerNow(entry, turns)) return 'answer';
+      if (watch) return 'stopped';
+      if (!works) return undefined;
+      return owesAnswerNow(entry, turns) ? 'reply' : 'works';
+    };
+    entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice), wakesLead: notice || blocked || owesAnswerNow(entry, turns) ? true : undefined, cause: causeOf() });
   };
 
   const readInbox = (sessionId: string) => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/inbox`, z.array(z.unknown())).catch(() => null);

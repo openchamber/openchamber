@@ -8,7 +8,7 @@ import { endedLine, endedText, historyNotices, inboxNotices, isLive, watchedItem
 import type { ShellState } from './bound-wait.js';
 import type { OwnWork } from './own-work.js';
 import type { SessionReport, WaitNote } from './report.js';
-import type { ReportCause } from './message.js';
+import { ASKS_LINE, OVER_ESTIMATE_LINE, type ReportCause } from './message.js';
 import type { DispatchEntry, DispatchOutcome, DispatchPermissionRule, DispatchResultMessage } from './runtime.js';
 import { cutOffTurn, hasUnendedTurn, realIdleId, turnEndedBy, type FollowedTurn } from './turns.js';
 import { ownerKeyOf } from './remote-owner.js';
@@ -16,6 +16,8 @@ import { ownerKeyOf } from './remote-owner.js';
 export const CHECK_IN_SOURCE = 'openchamber-check-in';
 const CHECK_INS_BEFORE_PARENT = 2;
 const OVER_ESTIMATE_FACTOR = 2;
+const HUNG_FACTOR = 4;
+const HUNG_AFTER_MIN = 120;
 const PASSED_KEPT = 3;
 const MINUTE_MS = 60_000;
 
@@ -34,6 +36,7 @@ const waitingSchema = z.object({
   stopAsked: z.literal(true).optional(),
   asked: z.literal(true).optional(),
   escalated: z.literal(true).optional(),
+  hungTold: z.literal(true).optional(),
   blocked: z.literal(true).optional(),
   on: z.array(watchedItemSchema).optional(),
 });
@@ -119,7 +122,6 @@ const REPORT_RULE = { action: REPORT_TOOL, resource: '*', effect: 'allow' } as c
 const reportRuleSchema = z.object({ action: z.literal(REPORT_TOOL), effect: z.literal('allow') });
 const isReportRule = (rule: DispatchPermissionRule) => reportRuleSchema.safeParse(rule).success;
 
-const ASKS_LINE = 'Something it runs waits on an answer or an approval right now.';
 
 const unusedReport = (entry: DispatchEntry, report: SessionReport | null) =>
   (report && report.at > Math.max(entry.reportAt ?? 0, entry.dispatchedAt) ? report : null);
@@ -180,6 +182,7 @@ const waitFrom = (entry: DispatchEntry, report: SessionReport): Waiting => {
   };
   if (same?.overTold) wait.overTold = true;
   if (same?.stopAsked) wait.stopAsked = true;
+  if (same?.hungTold) wait.hungTold = true;
   if (report.waitingOn) wait.on = report.waitingOn;
   return wait;
 };
@@ -354,8 +357,11 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     const answerNow = wantsAnswerNow(entry, turns);
     if (report.state === 'waiting' && (entry.held || (turns.length > 1 && !entry.waiting))) {
       const earlier = turns.slice(0, -1);
-      const message: Parameters<typeof mintForParent>[3] = { ...combinedOutcome(earlier, entry, ''), cause: wantsAnswerNow(entry, earlier) ? 'answer' : 'works' };
-      if (owesAnswerNow(entry, earlier)) message.wakesLead = true;
+      const message: Parameters<typeof mintForParent>[3] = { ...combinedOutcome(earlier, entry, ''), cause: 'works' };
+      if (owesAnswerNow(entry, earlier)) {
+        message.wakesLead = true;
+        message.cause = wantsAnswerNow(entry, earlier) ? 'answer' : 'reply';
+      }
       return mintForParent(entry, child.title, earlier.at(-1)?.idleId ?? entry.afterIdleId, message);
     }
     entry.reportAt = report.at;
@@ -397,7 +403,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     const note: Parameters<typeof mintForParent>[3] = { outcome: target.outcome, body, status: 'waiting' };
     if (wakes) note.wakesLead = true;
     if (asks) note.cause = 'asks';
-    else if (answerNow) note.cause = 'answer';
+    else if (answersParent) note.cause = answerNow ? 'answer' : 'reply';
     return mintForParent(entry, child.title, target.idleId, note);
   };
 
@@ -415,8 +421,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     keepForLater(entry, turns.slice(0, -1));
     delete entry.reminded;
     const body = `${outcomeBody(target.outcome, entry.sessionId)}\n\nIt gave no new status and goes on waiting for: ${wait.waitingFor}.`;
-    const message: Parameters<typeof mintForParent>[3] = { outcome: target.outcome, body, status: 'waiting', wakesLead: true };
-    if (wantsAnswerNow(entry, turns)) message.cause = 'answer';
+    const message: Parameters<typeof mintForParent>[3] = { outcome: target.outcome, body, status: 'waiting', wakesLead: true, cause: wantsAnswerNow(entry, turns) ? 'answer' : 'reply' };
     return mintForParent(entry, title, target.idleId, message);
   };
 
@@ -425,9 +430,8 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     const sent = new Set(turns.map(({ outcome }) => outcomeBody(outcome, entry.sessionId)));
     entry.quiet = entry.quiet?.filter((idleId) => !missed.includes(idleId));
     entry.passed = entry.passed?.filter((body) => !sent.has(body));
-    const message: Parameters<typeof mintForParent>[3] = { ...combinedOutcome(turns, entry, ''), wakesLead: true };
+    const message: Parameters<typeof mintForParent>[3] = { ...combinedOutcome(turns, entry, ''), wakesLead: true, cause: missedNow ? 'answer' : 'reply' };
     if (entry.waiting) message.status = 'waiting';
-    if (missedNow) message.cause = 'answer';
     return mintForParent(entry, child.title, entry.afterIdleId, message);
   };
 
@@ -492,7 +496,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
 
   const overNote = (wait: Waiting): Parameters<typeof mintForParent>[3] => ({
     outcome: COMPLETED,
-    body: [`Status: waiting\n${wait.summary}\n${waitingLine(wait)}`, `${episodeLine(wait, now())} It is being told to stop polling and report the cause.`].join('\n\n'),
+    body: [`Status: waiting\n${wait.summary}\n${waitingLine(wait)}`, `${episodeLine(wait, now())} ${OVER_ESTIMATE_LINE}`].join('\n\n'),
     status: 'waiting',
     wakesLead: true,
   });
@@ -588,18 +592,20 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       if (left > 0) return { hold: left, newTurn: false };
       reason = 'nothing-runs';
     }
-    if (wait.checkIns >= CHECK_INS_BEFORE_PARENT && (work === null || work.running.length > 0)) {
+    const runs = work === null || work.running.length > 0;
+    const hungAt = wait.since + Math.max(HUNG_AFTER_MIN, HUNG_FACTOR * firstEstimate(wait)) * MINUTE_MS;
+    if (wait.checkIns >= CHECK_INS_BEFORE_PARENT && runs && (wait.hungTold || now() < hungAt)) {
       nothingRunsSince.delete(entry.id);
       return { hold: waitCheckMs, newTurn: false };
     }
     nothingRunsSince.delete(entry.id);
     if (wait.checkIns >= CHECK_INS_BEFORE_PARENT) {
-      entry.waiting = { ...wait, escalated: true };
+      entry.waiting = { ...wait, ...(runs ? { hungTold: true } : { escalated: true }) };
       const body = [
         `Status: waiting\n${wait.summary}\n${waitingLine(wait)}`,
-        `It has been waiting for ${minutesSince(wait.since, now())} minutes on: ${wait.waitingFor}. ${CHECK_INS_BEFORE_PARENT} check-ins with it did not end the wait, and nothing it started is running now.`,
+        `It has been waiting for ${minutesSince(wait.since, now())} minutes on: ${wait.waitingFor}. ${CHECK_INS_BEFORE_PARENT} check-ins with it did not end the wait, ${runs ? 'and what it started may still be running' : 'and nothing it started is running now'}.`,
       ].join('\n\n');
-      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true, cause: 'stopped' });
+      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true, cause: runs ? 'hung' : 'stopped' });
     }
     entry.checkIn = { messageId: createMessageId(now()), reason, text: checkInText(reason, wait, now()), waitAt: wait.at };
     entry.waiting = { ...wait, at: now(), asked: true };
