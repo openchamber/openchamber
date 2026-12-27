@@ -2,6 +2,7 @@ import "../../src/host/install";
 
 import { mount, signal, Text, View } from "nsh";
 
+import { opencodeClient } from "@/lib/opencode/client";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useSelectionStore } from "@/sync/selection-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -17,6 +18,12 @@ const RECORD = { agent: "review", model: "openai-provider/openai-model", variant
 
 const { providers } = catalogFor("openai");
 
+const listed = [...providers, ...catalogFor("other").providers];
+let listAnswer = listed;
+opencodeClient.getProvidersForConfig = async () => ({
+  providers: listAnswer, models: listAnswer.flatMap(({ models }) => models.map((model) => ({ ...model, type: "chat" as const }))),
+});
+
 function App() {
   const chat = signal("ses_1");
   const records = signal<Record<string, SessionRecordChoice>>({});
@@ -28,6 +35,11 @@ function App() {
   const choices = createComposerChoices(() => "/repo/app", chat, () => records()[chat()] ?? null, reply, () => null);
   const shown = select(useConfigStore, (state) => `${storePicks(state).model}:${storePicks(state).agent}`);
   const saved = select(useSelectionStore, (state) => state.getSessionModelSelection("ses_1")?.modelId ?? "none");
+  const lists = signal(0);
+  const readList = (answer: typeof listed) => {
+    listAnswer = answer;
+    void useConfigStore.getState().loadProviders({ directory: "/repo/app", fresh: true }).then(() => lists.update((count) => count + 1));
+  };
   const press = () => {
     if (lacksModel(storePicks().model)) return pressed.set("refused");
     const { model, agent } = choices.picks(chat());
@@ -52,11 +64,16 @@ function App() {
       {button("pick-agent", () => choices.controls(chat).onSelectAgent("build"))}
       {button("agent-followed-before", () => useSelectionStore.getState().followSessionAgent("ses_1", "build"))}
       {button("models-load", () => useConfigStore.setState({ providers, providersLoaded: true }))}
+      {button("default-is-listed", () => useConfigStore.setState({ settingsDefaultModel: "other-provider/other-model" }))}
+      {button("list-with", () => readList(listed))}
+      {button("list-without", () => readList(listed.filter(({ id }) => id !== "openai-provider")))}
+      {button("pick-own", () => choices.controls(chat).onSelectModel("openai-provider", "openai-model", { agentName: "review", applyVariant: false }))}
       {button("agents-load", () => useConfigStore.setState({ agentsLoaded: true }))}
       {button("open-second", openSecond)}
       {button("return", press)}
       <Text>{`shown:${shown()}`}</Text>
       <Text>{`pressed:${pressed()}`}</Text>
+      <Text>{`lists:${lists()}`}</Text>
       <Text>{`saved:${saved()}`}</Text>
     </View>
   );

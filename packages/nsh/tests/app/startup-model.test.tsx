@@ -119,3 +119,53 @@ test("an agent picked again after this window followed it still goes out", async
   await app.press("id:return");
   await app.waitFor("text:pressed:carries null:build");
 });
+
+const OWN = "text:shown:openai-provider/openai-model:review";
+const DEFAULT = "text:shown:other-provider/other-model:review";
+
+/** Every answer of the model list is applied before the next press, so the order is always the same. */
+const inOrder = async (...presses: string[]) => {
+  const app = await start("default-is-listed", "open-project", "agents-load");
+  let lists = 0;
+  for (const id of presses) {
+    await app.press(`id:${id}`);
+    if (!id.startsWith("list-")) continue;
+    lists += 1;
+    await app.waitFor(`text:lists:${lists}`);
+  }
+  return app;
+};
+
+for (const order of [
+  ["list-with", "read-record", "list-without"],
+  ["read-record", "list-with", "list-without"],
+  ["read-record", "list-with", "list-with", "list-without"],
+  ["read-record", "list-without"],
+  ["list-without", "read-record"],
+  ["read-record", "list-without", "list-without"],
+]) {
+  test(`a chat whose model is gone shows the default and leaves the pick to the send: ${order.join(", ")}`, async () => {
+    const app = await inOrder(...order);
+    await app.waitFor(DEFAULT);
+    await app.press("id:return");
+    await app.waitFor("text:pressed:carries null:null");
+    expect(app.count(DEFAULT)).toBe(1);
+  });
+}
+
+test("a chat goes back to its own model when the list has it again", async () => {
+  const app = await inOrder("read-record", "list-with", "list-without");
+  await app.waitFor(DEFAULT);
+  await app.press("id:list-with");
+  await app.waitFor(OWN);
+});
+
+test("a list that comes twice with the chat's model keeps it", async () => {
+  const app = await inOrder("read-record", "list-with", "list-with");
+  await app.waitFor(OWN);
+});
+
+test("a model the person picked stays when the list loses it", async () => {
+  const app = await inOrder("read-record", "list-with", "pick-own", "list-without");
+  await app.waitFor(OWN);
+});

@@ -512,6 +512,17 @@ export function createComposerChoices(
     });
   });
 
+  effect(() => {
+    const current = scope();
+    const own = sessionRecord()?.model ?? latestReply()?.model;
+    if (!storeReady() || !modelMissing() || !own || current.startsWith("draft:") || !isMainChat()) return;
+    if (shownSelection().model !== own || chatSelection().pick) return;
+    untracked(() => {
+      followedChoice = null;
+      fillWithDefault();
+    });
+  });
+
   const catalogDirectory = select(useConfigStore, (state) => (
     state.providersLoaded && state.agentsLoaded && state.settingsDefaultsLoaded ? state.activeDirectoryKey : null
   ));
