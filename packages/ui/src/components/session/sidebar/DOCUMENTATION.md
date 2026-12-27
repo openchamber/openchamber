@@ -676,7 +676,7 @@ A child at the group's root or with a worktree gets no group branch. For every
 child `useSessionRowContext` reads the live branch of its own folder, then of
 its checkout root (`checkoutRootOfChild`), and only then a stored label: a
 subfolder rarely has a Git status entry, and the group's branch comes from
-`projectRootBranches`, which can lag behind Git by minutes. A detached `HEAD`
+`projectRootBranches`, which describes the project root. A detached `HEAD`
 therefore hides the stored branch instead of contradicting live Git state. The
 zones follow the same order in `sessionLocation`.
 
