@@ -548,16 +548,20 @@ changed the entry meanwhile, the mark is applied again to the stored one.
 ### What a wait episode is
 
 An episode is one thing a child waits for, from its first accepted `waiting`
-report until the child itself ends it. The report carries it
+report until the child ends it or waits for new work. The report carries it
 (`report.episode`: `since`, the time of the first report; `first`, its
-estimate; `reports`, the count), written by the report tool from the report it
+estimate; `reports`, the count; `restarts`), written by the report tool from the report it
 replaces, under the metadata lock. So the first report is never lost, even
 when a second one replaces it inside the same open turn before a tick reads it.
 
 Ends an episode: a `done` report, a `failed` report, or `waitOver: true` on a
 `waiting` or `needs-decision` report, which says that what the child waited
 for has come or is no longer needed. A `waiting` report with it begins a new
-episode. Everything else leaves it going: a `needs-decision` and its answer, a
+episode. So does a `waiting` report bound only to work the previous `waiting`
+report did not name, such as a landing started after the first one ended, but
+at most twice in a row (`restarts`): a poll is a new command each time too, and
+the third one keeps its clock. New words alone never restart it. Everything
+else leaves it going: a `needs-decision` and its answer, a
 new prompt, a turn that failed or was stopped, a turn without a report. While
 the child is not waiting the follower keeps the episode aside (`episode` on
 the entry) with what was already told, so one episode wakes the parent for its
@@ -710,7 +714,7 @@ counted against it, and the parent hears once at twice that. The child is
 told to find the cause instead of being asked where it stands again, because
 it already answered that question dozens of times.
 
-### Why the episode is carried by the report and ended only by the child
+### Why the episode is carried by the report
 
 A lead once heard "waiting 32 min, first estimate 12" of a wait that had run
 69 minutes on an estimate of 3. The session keeps one report and the follower
@@ -720,7 +724,10 @@ ended the episode, and the answer "keep waiting" began a new one with a new
 clock. The tool sees every report, so it keeps the clock. A question does not
 mean the awaited thing came, and neither does a crashed turn; whether two
 reports wait for the same thing cannot be told from their words or from the
-ids, since each poll is a new command. Only the child knows, so it says so.
+ids alone, since each poll is a new command. Only the child knows, so it says
+so. Children forget to: one landing 2 minutes old was called stalled because
+the wait before it had begun 54 minutes earlier. New work therefore restarts
+the clock by itself, twice at most, so a loop of polls is still caught.
 
 ### Why a turn without a status is silent while the wait still runs
 

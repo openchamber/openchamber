@@ -51,9 +51,9 @@ describe('openchamber_report', () => {
   it('keeps only the fields of the state reported, so a later status carries nothing of an earlier one', async () => {
     const { report, sessions } = setup();
     await report({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: '20' }, 'ses_child');
-    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20, at: 1_000, afterIdleId: 'msg_idle', episode: { since: 1_000, first: 20, reports: 1 } });
+    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20, at: 1_000, afterIdleId: 'msg_idle', episode: { since: 1_000, first: 20, reports: 1, restarts: 0 } });
     await report({ state: 'needs-decision', summary: 'Two ways to fix it', question: 'Keep the old shortcut?', waitingFor: 'nothing', minutes: 5 }, 'ses_child');
-    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'needs-decision', summary: 'Two ways to fix it', question: 'Keep the old shortcut?', at: 1_000, afterIdleId: 'msg_idle', episode: { since: 1_000, first: 20, reports: 1 } });
+    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'needs-decision', summary: 'Two ways to fix it', question: 'Keep the old shortcut?', at: 1_000, afterIdleId: 'msg_idle', episode: { since: 1_000, first: 20, reports: 1, restarts: 0 } });
     await report({ state: 'failed', summary: 'No access to the registry', question: '', waitingFor: null }, 'ses_child');
     expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'failed', summary: 'No access to the registry', at: 1_000, afterIdleId: 'msg_idle' });
   });
@@ -67,9 +67,9 @@ describe('openchamber_report', () => {
     await wait(10, 3);
     await decision();
     await wait(20, 12);
-    expect(episode()).toEqual({ since: 10, first: 3, reports: 2 });
+    expect(episode()).toEqual({ since: 10, first: 3, reports: 2, restarts: 0 });
     await wait(30, 7, { waitOver: 'true' });
-    expect(episode()).toEqual({ since: 30, first: 7, reports: 1 });
+    expect(episode()).toEqual({ since: 30, first: 7, reports: 1, restarts: 0 });
     await decision({ waitOver: true });
     expect(episode()).toBeUndefined();
     await wait(40, 5);
@@ -103,6 +103,24 @@ describe('openchamber_report', () => {
       expect(sessions.ses_child.metadata.openchamber.report.waitingOn).toEqual([{ kind: 'shell', id: 'sh_build', label: 'bun run build', file: '/data/shell/sh_build.out', directory: '/repo' }]);
       await report({ state: 'done', summary: 'Built' }, 'ses_child');
       expect(sessions.ses_child.metadata.openchamber.report).not.toHaveProperty('waitingOn');
+    });
+
+    it('restarts the clock for newly started work, twice at most, and never for new words', async () => {
+      let clock = 0;
+      let running = [];
+      const { report, sessions } = setup(CHILD, { readWork: async () => running, now: () => clock });
+      const wait = async (at, minutes, id, extra) => {
+        clock = at;
+        running = [{ ...build, id }];
+        await report({ ...waiting, waitingFor: `landing at ${at}`, minutes, ...extra }, 'ses_child');
+        return sessions.ses_child.metadata.openchamber.report.episode;
+      };
+      await expect(wait(10, 25, 'sh_1')).resolves.toEqual({ since: 10, first: 25, reports: 1, restarts: 0 });
+      await expect(wait(20, 40, 'sh_1')).resolves.toEqual({ since: 10, first: 25, reports: 2, restarts: 0 });
+      await expect(wait(30, 17, 'sh_2')).resolves.toEqual({ since: 30, first: 17, reports: 1, restarts: 1 });
+      await expect(wait(40, 5, 'sh_3')).resolves.toEqual({ since: 40, first: 5, reports: 1, restarts: 2 });
+      await expect(wait(50, 5, 'sh_4')).resolves.toEqual({ since: 40, first: 5, reports: 2, restarts: 2 });
+      await expect(wait(60, 5, 'sh_5', { waitOver: true })).resolves.toEqual({ since: 60, first: 5, reports: 1, restarts: 0 });
     });
 
     it('binds to everything the session runs when it names nothing', async () => {
