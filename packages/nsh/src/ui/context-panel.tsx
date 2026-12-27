@@ -368,7 +368,7 @@ export function ContextPanel(props: ContextPanelProps) {
         : { width: open() ? size() : closedSize(), maxWidth: "100%" }}
     >
       <PageRoot surface="context">{() => <>
-      <View class="pointer-events-none absolute size-px opacity-0" ref={(ref) => { focusSink = ref; }} focusable={sinkTakesFocus()} onBlur={() => sinkTakesFocus.set(false)} />
+      <View class="absolute size-px opacity-0" ref={(ref) => { focusSink = ref; }} focusable={sinkTakesFocus()} onBlur={() => sinkTakesFocus.set(false)} />
       {open() && !center() ? (
         <View
           testID={id("resize")}

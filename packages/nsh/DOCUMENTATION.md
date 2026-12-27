@@ -153,7 +153,7 @@ A file's name has no chip around it, so it is narrower than other inline code, a
 
 KaTeX's stylesheet sets formulas 1.21 times the size of the text around them. The chat asks for the same through [`TextViewFormulaSizes`](patches/nsh/text-view-formula-sizes.md).
 
-The context panel moves the focus to a hidden view when it opens, as React does. That view is one clear pixel: the web engine gives no focus to a view without an area.
+The context panel moves the focus to a hidden view when it opens, as React does. That view is one clear pixel: the web engine gives no focus to a view without an area. It must take the pointer too: macOS, Linux and Windows give no focus to a view with `pointer-events-none`.
 
 `scripts/nsh` runs `scripts/nsh-patches.sh` before entering NSH. The materializer applies the ordered series to one pinned source tree, then atomically writes `.cargo/config.toml` with all local NSH overrides and the pinned Rune `parley_engine`. Both the generated build workspace and the native extension resolve that same core. The [macOS text patch](patches/nsh/macos-oversized-text-rgba8.md) limits the backing format only for text too large for the atlas. The [glyph position patch](patches/nsh/macos-text-unquantized-glyphs.md) draws macOS text with each glyph at its fractional position, as Chromium does, instead of Core Graphics' quantized origins, and [the input patch](patches/nsh/macos-input-text-like-texts.md) makes AppKit's text inputs draw the same way. Before running Cargo directly in a fresh checkout, run `sh packages/nsh/scripts/nsh-patches.sh` from the repository root, then run Cargo from the crate directory so it reads the package configuration.
 
