@@ -221,7 +221,8 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
         try {
           const text = await readActionText(scope, row(), true);
           if (!text || !scope.isCurrent()) return false;
-          const result = await Clipboard.writeText(text);
+          const result = prompt ? await Clipboard.writeText(text)
+            : await Clipboard.write((await import("./answer-copy")).answerClipboardItem(text, useUIStore.getState().copyMessagesAsPlainText));
           if (!scope.isCurrent()) return false;
           if (result === "failed") throw new Error("Clipboard write failed");
           if (!inline) (prompt ? plainToast : toast).success(t("chat.messageBody.toast.copied"));

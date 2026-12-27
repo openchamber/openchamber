@@ -5,7 +5,7 @@ import { unified } from "unified";
 
 type Context = { definitions: Map<string, Definition>; notes: Map<string, FootnoteDefinition>; noteOrder: string[] };
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
 const SAFE_URL = /^(?:https?:|mailto:|tel:|#|\/|\.)/i;
 const SAFE_TAG = /^<\/?(?:br|b|i|em|strong|s|del|ins|mark|sub|sup|kbd|small|p|div|details|summary)\s*\/?>$/i;
 
