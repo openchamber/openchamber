@@ -1,4 +1,4 @@
-import { Image, signal, Text, View } from "nsh";
+import { computed, Image, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { ContextPanelTab } from "@/stores/ui/types";
@@ -23,6 +23,7 @@ const WIDE_HEADER_REM = 24;
 export function ContextPagesHeader(props: ContextPagesHeaderProps) {
   const width = signal(Infinity);
   const compact = () => width() < rem(WIDE_HEADER_REM);
+  const onPages = computed(() => props.tab?.mode === "pages");
   const listLabel = () => t("contextPanel.mode.pages");
   const pageTitle = () => props.tab?.targetPath
     ? props.tab.label?.trim() || t("chat.sharedPage.untitled")
@@ -35,7 +36,7 @@ export function ContextPagesHeader(props: ContextPagesHeaderProps) {
     }
   };
 
-  return () => props.tab?.mode !== "pages" ? props.children : (
+  return () => !onPages() ? props.children : (
     <View
       testID={props.testID}
       class="min-w-0 flex-1 flex-row items-stretch"

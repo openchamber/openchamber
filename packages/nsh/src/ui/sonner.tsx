@@ -1,4 +1,4 @@
-import { Canvas, createAnimatedValue, effect, Image, Overlay, Text, token, View } from "nsh";
+import { Canvas, createAnimatedValue, effect, Image, Overlay, signal, Text, token, View } from "nsh";
 import type { JSX } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import type { ToastEntry } from "nsh/base";
@@ -102,6 +102,8 @@ function ToastItem(props: {
   entry: ToastEntry;
   content: ToastContent;
   layout: ToastLayout;
+  top: boolean;
+  front: boolean;
   paused: boolean;
   closeLabel: string;
   toasterId: string;
@@ -121,6 +123,12 @@ function ToastItem(props: {
   const timeLeft = () => toastTimeLeft(props.entry.id, props.toasterId);
   const close = () => {
     dismissToast(props.entry.id, props.toasterId);
+  };
+  const swiped = signal(false);
+  const outward = () => (props.top ? "-translate-y-full" : "translate-y-full");
+  const leaving = () => {
+    if (swiped()) return "opacity-0";
+    return props.front || props.paused ? `opacity-0 ${outward()}` : "opacity-0 translate-y-[40%] duration-[200ms]";
   };
   const iconGlyph = (): JSX.Element | null => {
     const kind = content().kind;
@@ -147,14 +155,16 @@ function ToastItem(props: {
       transitionStatus={props.entry.status}
       accessibilityLabel={[content().title, ...descriptionLines(content())].filter(Boolean).join(". ")}
       onDismissRequest={() => {
-        if (!content().pinned) close();
+        if (content().pinned) return;
+        swiped.set(true);
+        close();
       }}
       swipeDirection={content().pinned ? undefined : "right"}
-      class={`relative w-full flex-row items-start gap-2 rounded-xl bg-surface-elevated text-foreground antialiased transition duration-[400ms] motion-reduce:transition-none ${
+      class={`relative w-full flex-row items-start gap-2 rounded-xl bg-surface-elevated text-foreground antialiased transition duration-[400ms] ease-[cubic-bezier(0.25,0.1,0.25,1)] motion-reduce:transition-none ${
         banner() ? "py-2.5 ps-3.5 pe-2" : "flex-wrap px-3.5 py-3"
       } shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_8px_-2px_rgba(0,0,0,0.08),0_12px_20px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_1px_-0.5px_rgba(0,0,0,0.22),0_3px_3px_-1.5px_rgba(0,0,0,0.20),0_6px_6px_-3px_rgba(0,0,0,0.16)]`}
-      startingClass="opacity-0 translate-y-full"
-      endingClass="opacity-0"
+      startingClass={`opacity-0 ${outward()}`}
+      endingClass={leaving()}
       swipingClass="transition-none"
     >
       <View class="pointer-events-none absolute top-0 h-px bg-white/80 dark:bg-white/12" style={{ left: 12, right: 12 }} />
@@ -263,6 +273,8 @@ export function Toaster(props: ToasterProps) {
                     entry={entry()}
                     content={current()}
                     layout={props.layout ?? "corner"}
+                    top={top()}
+                    front={toaster.shown().at(-1)?.id === entry().id}
                     paused={toaster.expanded()}
                     closeLabel={props.closeLabel ?? "Close"}
                     toasterId={props.id ?? "default"}

@@ -3,6 +3,8 @@ import type { Accessor, JSX, ViewRef } from "nsh";
 
 import { placeCaretPopup } from "@/components/inline-picker/placement";
 
+import { GlassPopupMotion } from "./glass-popup-motion";
+
 export interface InlinePickerHandle {
   hasResults?: () => boolean;
   takesTab?: () => boolean;
@@ -59,6 +61,7 @@ export type InlinePickerControls = {
   picker: () => JSX.Element;
   isOpen: Accessor<boolean>;
   passesTab: Accessor<boolean>;
+  takesKeys: Accessor<boolean>;
 };
 
 type OpenPicker = { picker: InlinePicker; match: InlinePickerMatch };
@@ -173,7 +176,7 @@ export function useInlinePicker(host: InlinePickerHost): InlinePickerControls {
 
   const handleKeyDown = (event: InlinePickerKeyEvent): boolean => {
     const current = list();
-    if (!open() || !current || current.hasResults?.() === false) return false;
+    if (!current || !takesKeys()) return false;
     const key = navigationKey(event) ?? (PICKER_KEYS.has(event.key) && !event.shiftKey ? event.key : null);
     if (!key || current.handleKeyDown(key) === false) return false;
     event.preventDefault();
@@ -187,7 +190,7 @@ export function useInlinePicker(host: InlinePickerHost): InlinePickerControls {
     if (!showing || !anchor) return null;
     return (
       <Overlay anchor={anchor} placement={placed()?.placement ?? "top"} align="start" offset={GAP}>
-        <View testID={host.testID} class="flex-col" style={{ width: placed()?.style.width }}>
+        <GlassPopupMotion pace="brief" testID={host.testID} class="flex-col" style={{ width: placed()?.style.width }}>
           {untracked(() => showing.render({
             ref: (handle) => list.set(handle),
             get query() { return open()?.match.query ?? ""; },
@@ -195,7 +198,7 @@ export function useInlinePicker(host: InlinePickerHost): InlinePickerControls {
             close,
             write,
           }))}
-        </View>
+        </GlassPopupMotion>
       </Overlay>
     );
   };
@@ -220,5 +223,9 @@ export function useInlinePicker(host: InlinePickerHost): InlinePickerControls {
   };
 
   const passesTab = () => open() !== null && (list()?.hasResults?.() === false || list()?.takesTab?.() === false);
-  return { sync, close, handleKeyDown, picker, isOpen, passesTab };
+  const takesKeys = () => {
+    const current = list();
+    return open() !== null && current !== null && current.hasResults?.() !== false;
+  };
+  return { sync, close, handleKeyDown, picker, isOpen, passesTab, takesKeys };
 }

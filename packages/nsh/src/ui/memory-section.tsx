@@ -291,7 +291,7 @@ function MemoryView(props: {
   });
 
   const bodyRef: InputHolder = { current: null };
-  const emoji = useEmojiPicker(bodyRef, true, { value: () => untracked(bodyDraft) });
+  const emoji = useEmojiPicker(bodyRef, true, { value: () => untracked(bodyDraft), textClass: "text-[13.5px] leading-[21.94px]" });
 
   const commit = () => {
     const title = titleDraft().trim();
@@ -331,24 +331,26 @@ function MemoryView(props: {
           submitBehavior="submit"
           class="w-full shrink-0 bg-transparent text-[14px] font-semibold text-foreground"
         />
-        <BaseInput
-          {...emoji.input}
-          ref={(ref) => { bodyRef.current = ref; }}
-          testID={part(props.testID, "body")}
-          multiline
-          value={bodyDraft()}
-          onChange={(event) => {
-            bodyDraft.set(event.value.slice(0, props.bodyMaxLength));
-            emoji.input.onChange?.(event);
-          }}
-          onBlur={() => {
-            emoji.input.onBlur();
-            commit();
-          }}
-          accessibilityLabel={t("rightSidebar.contextNotesTodo.memory.actions.editBody")}
-          class="min-h-0 w-full flex-1 bg-transparent text-[13.5px] leading-[21.94px] text-foreground"
-        />
-        {emoji.picker()}
+        <View class="relative min-h-0 w-full flex-1">
+          <BaseInput
+            {...emoji.input}
+            ref={(ref) => { bodyRef.current = ref; }}
+            testID={part(props.testID, "body")}
+            multiline
+            value={bodyDraft()}
+            onChange={(event) => {
+              bodyDraft.set(event.value.slice(0, props.bodyMaxLength));
+              emoji.input.onChange?.(event);
+            }}
+            onBlur={() => {
+              emoji.input.onBlur();
+              commit();
+            }}
+            accessibilityLabel={t("rightSidebar.contextNotesTodo.memory.actions.editBody")}
+            class="min-h-0 w-full flex-1 bg-transparent text-[13.5px] leading-[21.94px] text-foreground"
+          />
+          {emoji.picker()}
+        </View>
       </View>
     </KnowledgeEntryView>
   );

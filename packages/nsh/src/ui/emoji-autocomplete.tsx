@@ -107,6 +107,7 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
             <View
               testID={part(props.testID, `row-${index}`)}
               role="button"
+              focusable={false}
               accessibilityState={{ selected: index === selectedIndex() }}
               onPress={() => props.onEmojiSelect(entry.emoji)}
               onMouseEnter={() => selectedIndex.set(index)}

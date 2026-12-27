@@ -1,0 +1,114 @@
+diff --git a/crates/nsh-base/src/tabs.rs b/crates/nsh-base/src/tabs.rs
+index 605b4cf..af356d8 100644
+--- a/crates/nsh-base/src/tabs.rs
++++ b/crates/nsh-base/src/tabs.rs
+@@ -5,18 +5,17 @@
+ 
+ use nsh_core::{
+     AccessibilityState,
+-    element::{LayoutTransition, Spring, Style},
++    element::{LayoutCurve, LayoutTransition, Style},
+     geometry::Axis,
+     prelude::*,
+ };
+ 
+ use crate::roving::{Pattern, Roving, member};
+ 
+-/// The indicator's travel to another tab: `gpui-component`'s tab bar
+-/// indicator's `spring_move` (a 280 ms response, a damping ratio of 0.85:
+-/// `theme/motion.rs`), a little springy.
++/// The indicator's travel to another tab: 280 ms that settle without overshoot, the app's
++/// `cubic-bezier(0.22, 1, 0.36, 1)`.
+ fn indicator_motion() -> LayoutTransition {
+-    LayoutTransition::spring(Spring::new(280.0).damping_ratio(0.85))
++    LayoutTransition::new(LayoutCurve::bezier(0.22, 1.0, 0.36, 1.0), 280.0)
+ }
+ 
+ /// What a [`Tab`] finds of its [`Tabs`] through context.
+diff --git a/crates/nsh-base/tests/base/tabs.rs b/crates/nsh-base/tests/base/tabs.rs
+index cd8c03e..e0e4ac9 100644
+--- a/crates/nsh-base/tests/base/tabs.rs
++++ b/crates/nsh-base/tests/base/tabs.rs
+@@ -7,7 +7,7 @@
+ //! stops at views that take presses.
+ //!
+ //! Its indicator: on the selected tab along the list, placed by the core
+-//! (no layout events, no JS), springing to the next tab natively as a
++//! (no layout events, no JS), moving to the next tab natively as a
+ //! layout animation of its frame alone, at once with reduced motion and as
+ //! the list is resized; none without `indicatorClass` / `indicatorStyle`.
+ 
+@@ -18,8 +18,7 @@ use std::sync::{
+ 
+ use nsh_base::{tab, tabs};
+ use nsh_core::{
+-    Color, LayoutCurve, MountItem, NodeId, Size, element::Spring, geometry::Axis, platform::Os,
+-    prelude::*,
++    Color, LayoutCurve, MountItem, NodeId, Size, geometry::Axis, platform::Os, prelude::*,
+ };
+ use nsh_engine::EngineConfig;
+ use nsh_testing::Headless;
+@@ -658,7 +657,7 @@ fn the_indicator_spans_the_selected_tab_along_the_list() {
+ }
+ 
+ #[test]
+-fn a_selection_moves_only_the_indicator_with_a_spring() {
++fn a_selection_moves_only_the_indicator_along_its_curve() {
+     let mut app = Indicated::start(UNDERLINE, false);
+     let id = indicator(&app.take()).expect("an indicator");
+     app.app.press("text:Three").unwrap();
+@@ -667,9 +666,9 @@ fn a_selection_moves_only_the_indicator_with_a_spring() {
+     assert_eq!(frame_of(&pressed, id), Some([158.0, 28.0, 100.0, 2.0]));
+     assert_eq!(
+         motion_of(&pressed, id),
+-        Some(LayoutCurve::Spring(Spring::new(280.0).damping_ratio(0.85)))
++        Some(LayoutCurve::bezier(0.22, 1.0, 0.36, 1.0))
+     );
+-    // Its frame alone moves under its spring (plus the closing empty marker so
++    // Its frame alone moves (plus the closing empty marker so
+     // later commits merged into the same frame do not inherit it); the rest is
+     // the two tabs' states (selected, the focus stop).
+     assert_eq!(frames(&pressed), [id]);
+@@ -681,7 +680,7 @@ fn a_selection_moves_only_the_indicator_with_a_spring() {
+     assert_eq!(frame_of(&back, id), Some([10.0, 28.0, 60.0, 2.0]));
+     assert_eq!(
+         motion_of(&back, id),
+-        Some(LayoutCurve::Spring(Spring::new(280.0).damping_ratio(0.85)))
++        Some(LayoutCurve::bezier(0.22, 1.0, 0.36, 1.0))
+     );
+ }
+ 
+@@ -775,13 +774,13 @@ fn with_no_tab_selected_the_indicator_is_hidden_and_shows_at_once() {
+     assert_eq!(frame_of(&pressed, id), Some([74.0, 28.0, 80.0, 2.0]));
+     assert_eq!(motion_of(&pressed, id), None);
+     assert_eq!(layout_animations(&pressed), 0, "{pressed:#?}");
+-    // From there, a selection springs it.
++    // From there, a selection moves it.
+     app.app.press("text:Three").unwrap();
+     let moved = app.take();
+     assert_eq!(frame_of(&moved, id), Some([158.0, 28.0, 100.0, 2.0]));
+     assert_eq!(
+         motion_of(&moved, id),
+-        Some(LayoutCurve::Spring(Spring::new(280.0).damping_ratio(0.85)))
++        Some(LayoutCurve::bezier(0.22, 1.0, 0.36, 1.0))
+     );
+ }
+ 
+@@ -797,7 +796,7 @@ fn with_several_tabs_selected_the_indicator_is_on_the_first() {
+     assert_eq!(frame_of(&pressed, id), Some([10.0, 28.0, 60.0, 2.0]));
+     assert_eq!(
+         motion_of(&pressed, id),
+-        Some(LayoutCurve::Spring(Spring::new(280.0).damping_ratio(0.85)))
++        Some(LayoutCurve::bezier(0.22, 1.0, 0.36, 1.0))
+     );
+ }
+ 
+@@ -819,7 +818,7 @@ fn a_tab_that_grows_as_it_is_selected_takes_the_indicator_animated_once() {
+         animated,
+         [&(
+             id,
+-            Some(LayoutCurve::Spring(Spring::new(280.0).damping_ratio(0.85)))
++            Some(LayoutCurve::bezier(0.22, 1.0, 0.36, 1.0))
+         )],
+         "the indicator's frame alone springs, once; the tabs resize at once: {moved:?}"
+     );

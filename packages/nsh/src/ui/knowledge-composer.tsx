@@ -104,8 +104,15 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
   };
 
   const text = () => draft().text;
+  const fieldText = () => {
+    if (phoneSurface()) return "text-[16px] leading-[23px]";
+    return isMobile() ? "text-[12.5px] leading-[18px]" : "text-[14px] leading-[21px]";
+  };
   const fieldRef: InputHolder = { current: null };
-  const emoji = useEmojiPicker(fieldRef, () => !disabled(), { value: () => untracked(text) });
+  const emoji = useEmojiPicker(fieldRef, () => !disabled(), {
+    value: () => untracked(text),
+    get textClass() { return fieldText(); },
+  });
   const focused = signal(false);
   const composing = signal(false);
   effect(() => {
@@ -126,49 +133,52 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
       )}
     >
       {isMobile() ? null : <FieldEdges radius={9} />}
-      <BaseInput
-        {...emoji.input}
-        ref={(ref) => { fieldRef.current = ref; }}
-        testID={part(props.testID, "field")}
-        multiline
-        maxLength={props.maxLength}
-        value={text()}
-        onFocus={() => {
-          emoji.input.onFocus();
-          focused.set(true);
-        }}
-        onBlur={() => {
-          emoji.input.onBlur();
-          focused.set(false);
-          composing.set(false);
-        }}
-        onCompositionChange={(event) => {
-          emoji.input.onCompositionChange?.(event);
-          composing.set(event.composing);
-        }}
-        onChange={(event) => {
-          draft().setText(normalize(event.value));
-          emoji.input.onChange?.(event);
-        }}
-        submitBehavior={multiline() && isMobile() ? "newline" : "submit"}
-        onSubmit={() => void submit()}
-        placeholder={props.placeholder}
-        readonly={disabled()}
-        disabled={disabled()}
-        accessibilityState={{ disabled: disabled() }}
-        autoCorrect={multiline()}
-        autoComplete="off"
-        accessibilityLabel={props.placeholder}
-        class={cx(
-          phoneSurface()
-            ? cx("text-[16px] leading-[23px]", multiline() ? "max-h-[280px]" : "max-h-[142px]")
-            : isMobile()
-              ? cx("text-[12.5px] leading-[18px]", multiline() ? "max-h-[220px]" : "max-h-[112px]")
-              : cx("text-[14px] leading-[21px]", multiline() ? "max-h-[256px]" : "max-h-[130px]"),
-          "min-h-6 w-full min-w-0 flex-1 bg-transparent py-0.5 text-foreground placeholder:text-muted-foreground",
-        )}
-      />
-      {emoji.picker()}
+      <View class="relative min-w-0 flex-1">
+        <BaseInput
+          {...emoji.input}
+          ref={(ref) => { fieldRef.current = ref; }}
+          testID={part(props.testID, "field")}
+          multiline
+          maxLength={props.maxLength}
+          value={text()}
+          onFocus={() => {
+            emoji.input.onFocus();
+            focused.set(true);
+          }}
+          onBlur={() => {
+            emoji.input.onBlur();
+            focused.set(false);
+            composing.set(false);
+          }}
+          onCompositionChange={(event) => {
+            emoji.input.onCompositionChange?.(event);
+            composing.set(event.composing);
+          }}
+          onChange={(event) => {
+            draft().setText(normalize(event.value));
+            emoji.input.onChange?.(event);
+          }}
+          submitBehavior={multiline() && isMobile() ? "newline" : "submit"}
+          onSubmit={() => void submit()}
+          placeholder={props.placeholder}
+          readonly={disabled()}
+          disabled={disabled()}
+          accessibilityState={{ disabled: disabled() }}
+          autoCorrect={multiline()}
+          autoComplete="off"
+          accessibilityLabel={props.placeholder}
+          class={cx(
+            fieldText(),
+            phoneSurface()
+              ? multiline() ? "max-h-[280px]" : "max-h-[142px]"
+              : isMobile()
+                ? multiline() ? "max-h-[220px]" : "max-h-[112px]"
+                : multiline() ? "max-h-[256px]" : "max-h-[130px]",
+            "min-h-6 w-full min-w-0 bg-transparent py-0.5 text-foreground placeholder:text-muted-foreground",
+          )}
+        />
+        {emoji.picker()}
+      </View>
       {showCounter() ? (
         <View testID={part(props.testID, "counter")} class="h-6 shrink-0 flex-row items-center">
           <Text class={cx("text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{`${text().length}/${props.maxLength}`}</Text>

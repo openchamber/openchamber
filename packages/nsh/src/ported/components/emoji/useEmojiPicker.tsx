@@ -1,13 +1,14 @@
-import { effect, keymap, Overlay, Scroll, signal, Text, untracked, View } from "nsh";
-import type { Bounds, InputHostProps, InputRef, ViewRef } from "nsh";
-import { Emoji } from "openchamber-native";
+import { effect, keymap, signal, untracked } from "nsh";
+import type { Bounds, InputHostProps, InputRef } from "nsh";
 
-const RESULT_LIMIT = 40;
+import { direction } from "../../../lib/i18n";
+import { emojiInlinePicker } from "../../../ui/emoji-inline-picker";
+import { useInlinePicker } from "../../../ui/use-inline-picker";
+
+const EMOJI_ONLY = [emojiInlinePicker];
 
 type FieldRef = { readonly current: InputRef | null };
 type Selection = { start: number; end: number };
-type Match = { from: number; to: number; query: string };
-type Choice = ReturnType<typeof Emoji.search>[number];
 type Bindings = Pick<InputHostProps, "onChange" | "onSelectionChange" | "onCaretMove" | "onPaste" | "onCompositionChange"> & {
   onFocus: () => void;
   onBlur: () => void;
@@ -15,15 +16,9 @@ type Bindings = Pick<InputHostProps, "onChange" | "onSelectionChange" | "onCaret
 type Options = {
   value?: () => string;
   replaceRange?: (from: number, to: number, insertion: string) => void;
-  search?: typeof Emoji.search;
+  textClass?: string;
   testID?: string;
 };
-
-function matchAt(value: string, { start, end }: Selection): Match | null {
-  if (start !== end || start < 0 || end > value.length) return null;
-  const match = /(?:^|\s):([a-z0-9_+-]{2,})$/i.exec(value.slice(0, end));
-  return match ? { from: end - match[1].length - 1, to: end, query: match[1].toLowerCase() } : null;
-}
 
 function caretAfterEdit(previous: string, next: string, selection: Selection): number {
   const suffix = previous.slice(selection.end);
@@ -42,78 +37,74 @@ export function useEmojiPicker(fieldRef: FieldRef, enabled: boolean | (() => boo
   const focused = signal(false);
   const composing = signal(false);
   const anchor = signal<Bounds | null>(null);
-  const results = signal<Choice[]>([]);
-  const highlighted = signal(0);
-  const rows = new Map<string, ViewRef>();
   const allowed = () => enabled === true || (enabled !== false && enabled());
   let value = "";
   let selection: Selection = { start: 0, end: 0 };
-  let match: Match | null = null;
   let pasted = false;
+  const text = () => untracked(() => options.value?.()) ?? value;
 
-  const close = () => {
-    match = null;
-    if (untracked(results).length) results.set([]);
-  };
+  const controls = useInlinePicker({
+    pickers: EMOJI_ONLY,
+    getText: text,
+    getCaret: () => selection.start,
+    replaceRange: (from, to, insertion) => {
+      if (options.replaceRange) {
+        options.replaceRange(from, to, insertion);
+        return;
+      }
+      const field = fieldRef.current;
+      if (!field) return;
+      field.focus();
+      field.setSelection(from, to);
+      field.insertText(insertion);
+    },
+    caretCoords: (position) => {
+      const caret = anchor();
+      if (!caret || position !== selection.start) return null;
+      const { origin, size } = caret;
+      return { left: origin.x, top: origin.y, bottom: origin.y + size.height };
+    },
+    get rightToLeft() { return direction() === "rtl"; },
+    get textClass() { return options.textClass; },
+    get testID() { return options.testID; },
+  });
+
   const sync = (typed: boolean) => {
-    const next = allowed() && untracked(focused) && (typed || match) ? matchAt(value, selection) : null;
-    if (!next) {
-      close();
-      return;
-    }
-    if (match?.query === next.query) {
-      match = next;
-      return;
-    }
-    const found = (options.search ?? Emoji.search)(next.query, RESULT_LIMIT);
-    if (!found.length) {
-      close();
-      return;
-    }
-    match = next;
-    highlighted.set(0);
-    results.set(found);
+    if (!untracked(allowed) || !untracked(focused) || selection.start !== selection.end || selection.start > text().length) controls.close();
+    else controls.sync(text(), selection.start, typed);
   };
-  const select = (choice: Choice | undefined) => {
-    if (!choice || !match || !allowed() || untracked(composing)) return;
-    const current = matchAt(options.value?.() ?? value, selection);
-    close();
-    if (!current) return;
-    const insertion = `${choice.emoji} `;
-    if (options.replaceRange) options.replaceRange(current.from, current.to, insertion);
-    else if (fieldRef.current) {
-      fieldRef.current.focus();
-      fieldRef.current.setSelection(current.from, current.to);
-      fieldRef.current.insertText(insertion);
-    }
+  const press = (key: string, ctrlKey = false) => () => {
+    controls.handleKeyDown({
+      key, ctrlKey, metaKey: false, altKey: false, shiftKey: false,
+      preventDefault: () => undefined, stopPropagation: () => undefined,
+    });
   };
-  const move = (delta: number) => {
-    const choices = untracked(results);
-    if (!choices.length) return;
-    const index = (untracked(highlighted) + delta + choices.length) % choices.length;
-    highlighted.set(index);
-    rows.get(choices[index].emoji)?.reveal({ vertical: "nearest", animated: false });
-  };
-  const selectHighlighted = () => select(untracked(results)[untracked(highlighted)]);
 
   effect(() => {
-    if (!allowed()) close();
+    if (!allowed()) controls.close();
   });
   effect(() => {
-    if (!allowed() || !focused() || composing() || !anchor() || !results().length) return;
+    if (!controls.takesKeys() || !anchor() || composing()) return;
     return keymap.bind(
-      { up: () => move(-1), down: () => move(1), enter: selectHighlighted, tab: selectHighlighted, escape: close },
+      {
+        up: press("ArrowUp"), down: press("ArrowDown"), enter: press("Enter"), tab: press("Tab"), escape: press("Escape"),
+        "ctrl+p": press("p", true), "ctrl+n": press("n", true),
+      },
       { when: "always", repeat: true, forFocus: true, overFocused: true },
     );
   });
 
   const input: Bindings = {
     onFocus: () => {
-      value = options.value?.() ?? value;
+      value = text();
       selection = { start: value.length, end: value.length };
       focused.set(true);
     },
-    onBlur: () => { focused.set(false); pasted = false; close(); },
+    onBlur: () => {
+      focused.set(false);
+      pasted = false;
+      controls.close();
+    },
     onChange: ({ value: next }) => {
       const end = caretAfterEdit(value, next, selection);
       const typed = !pasted;
@@ -123,35 +114,14 @@ export function useEmojiPicker(fieldRef: FieldRef, enabled: boolean | (() => boo
       sync(typed);
     },
     onPaste: ({ text }) => { pasted = text.length > 0; },
-    onSelectionChange: (next) => { selection = next; sync(false); },
+    onSelectionChange: (next) => {
+      value = text();
+      selection = next;
+      sync(false);
+    },
     onCaretMove: ({ pageBounds }) => anchor.set(pageBounds),
     onCompositionChange: ({ composing: next }) => composing.set(next),
   };
 
-  const picker = () => allowed() && focused() && anchor() && results().length ? (
-    <Overlay anchor={anchor()} placement="top" align="start" offset={8} margin={8} onPressOutside={close} onCancel={composing() ? undefined : close}>
-      <View testID={options.testID} role="listbox" class="w-[280px] max-w-full max-h-64 min-h-0 overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
-        <Scroll class="min-h-0" contentClass="p-1">
-          <Each of={results()} key={(choice: Choice) => choice.emoji}>
-            {(choice: () => Choice, index: () => number) => (
-              <View
-                ref={(ref) => { if (ref) rows.set(choice().emoji, ref); else rows.delete(choice().emoji); }}
-                role="option"
-                focusable={false}
-                accessibilityLabel={`:${choice().name}:`}
-                accessibilityState={{ selected: index() === highlighted() }}
-                class={`flex-row items-center gap-2 rounded-lg px-2 py-1.5 ${index() === highlighted() ? "bg-interactive-selection" : ""}`}
-                onPress={() => select(choice())}
-                onMouseEnter={() => highlighted.set(index())}
-              >
-                <Text class="w-5 shrink-0 text-center text-[16px] leading-none">{choice().emoji}</Text>
-                <Text class="min-w-0 truncate text-[13.5px] leading-5 text-foreground">{`:${choice().name}:`}</Text>
-              </View>
-            )}
-          </Each>
-        </Scroll>
-      </View>
-    </Overlay>
-  ) : null;
-  return { input, picker };
+  return { input, picker: controls.picker };
 }
