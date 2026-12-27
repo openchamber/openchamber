@@ -1,5 +1,5 @@
 import express from 'express';
-import { mintOutsideFileGrant } from '../fs/routes.js';
+import { mintOutsideFileGrant } from '../fs/outside-file-grants.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { fitRenderPageImages, renderPageImageSources } from '../openchamber-control/render-page.js';
 import { generatedImagePaths } from '../openchamber-control/generate-image.js';

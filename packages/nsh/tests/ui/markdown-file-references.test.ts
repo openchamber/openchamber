@@ -30,5 +30,9 @@ test("a text opens a file on a network server only when the project is on that s
   expect(onServer.resolve("../../../evil.example/share/a.txt", "click", "path")).toBeNull();
   expect(onServer.resolve("src/a.txt", "click", "path")?.resolvedPath).toBe("//nas/work/repo/src/a.txt");
   expect(onServer.resolve("file:///%2FNAS/work/other/a.txt", "click", "href")?.resolvedPath).toBe("//NAS/work/other/a.txt");
+  for (const path of ["//wsl$/Ubuntu/home/me/a.txt", "//wsl.localhost/Ubuntu/home/me/a.txt"]) {
+    for (const directory of ["C:/repo", "//wsl$/Ubuntu/home/me"]) expect(references(directory).resolve(path, "click", "path")?.resolvedPath).toBe(path);
+  }
+  expect(references("C:/repo").resolve("//wsl$.evil.example/share/a.txt", "click", "path")).toBeNull();
   expect(references("C:/repo").resolve("file:///C:/repo/a.txt", "click", "href")?.resolvedPath).toBe("C:/repo/a.txt");
 });

@@ -24,7 +24,7 @@ const isWithin = (target: string, root: string, path: LocalImageInspectionOption
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 };
 
-const networkServer = (target: string) => /^[\\/]{2,}([^\\/]+)/.exec(target)?.[1]?.toLowerCase();
+const networkServer = (target: string) => /^[\\/]{2,}(?![\\/])(?!wsl(?:\$|\.localhost)(?:[\\/](?![\\/.])|$))([^\\/]+)/i.exec(target)?.[1]?.toLowerCase();
 
 const isForeignNetworkPath = (target: string, root: string) => {
   const server = networkServer(target);

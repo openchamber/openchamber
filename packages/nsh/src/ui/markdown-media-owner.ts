@@ -46,6 +46,12 @@ const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,/i;
 const videoKey = (source: string) => `video\0${source}`;
 const assistantFile = (source: string) => !REMOTE_IMAGE.test(source) && !/^data:/i.test(source);
 
+const asksForNetworkServer = (source: string): boolean => {
+  if (!URL.canParse(source, "http://app.local")) return false;
+  const { pathname, searchParams } = new URL(source, "http://app.local");
+  return pathname.toLowerCase().startsWith("/api/") && [...searchParams.values()].some((value) => /^[\s"']*[\\/]{2}/.test(value));
+};
+
 // A native document owns its image grants and blob URLs; a hidden or changed owner must release them.
 //
 // Wired in markdown-renderer-impl.tsx (`MarkdownContent`, `renderImage`, `renderCustom`): the host passes
@@ -134,6 +140,7 @@ export function createMarkdownMediaOwner(options: Options) {
       const asset = await read;
       return registered() && assetsBySource.get(source) === read ? asset : null;
     }
+    if (asksForNetworkServer(source)) return null;
     if (REMOTE_IMAGE.test(source) || scope.mode === "local") return { src: source };
     if (scope.mode === "page") {
       const readProjectUpload = options.readProjectUpload;
@@ -160,6 +167,7 @@ export function createMarkdownMediaOwner(options: Options) {
     const { source, key } = image;
     const registered = () => current() && registrations.get(key) === source;
     if (!registered() || /^data:/i.test(source)) return null;
+    if (asksForNetworkServer(source)) return null;
     if (REMOTE_IMAGE.test(source) || scope.mode === "local" || scope.mode === "page") return { src: source };
     if (scope.mode === "assistant" && !eligible().includes(source)) return null;
     const resolveLocalVideo = options.resolveLocalVideo;

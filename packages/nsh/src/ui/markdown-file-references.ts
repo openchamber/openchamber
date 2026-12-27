@@ -26,7 +26,7 @@ const DRIVE = /^[A-Za-z]:[\\/]/;
 const MAX_CONFIRMATIONS = 80;
 const MAX_CODE_LENGTH = 200_000;
 
-const networkServer = (path: string) => /^\/{2,}([^/]+)/.exec(normalizeReferencePath(path))?.[1]?.toLowerCase();
+const networkServer = (path: string) => /^\/{2,}(?!\/)(?!wsl(?:\$|\.localhost)(?:\/(?![/.])|$))([^/]+)/i.exec(normalizeReferencePath(path))?.[1]?.toLowerCase();
 
 export const isForeignNetworkPath = (path: string, directory: string): boolean => {
   const server = networkServer(path);
