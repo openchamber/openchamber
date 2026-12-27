@@ -16,6 +16,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUISto
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { PanelViewHeader } from '@/components/layout/PanelViewHeader';
 import { SubagentsPanel } from '../subagents/SubagentsPanel';
+import { LeadAsks } from './LeadAsks';
 import { LeadSettings } from './LeadResults';
 import { useOverview } from './useOverview';
 import { LeadScope } from './LeadScope';
@@ -122,7 +123,7 @@ function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => vo
     <PanelViewHeader tabs={leaveWorkspace ? DRAWER_TABS : LEAD_TABS} selected={agents ? 'agents' : 'overview'} label={t('sessions.sidebar.session.leadMark')}
       leading={!leaveWorkspace && title ? <span dir="auto" title={title} className="workflows-header__run-name hidden min-w-24 max-w-[40%] truncate typography-meta font-medium @min-[34rem]:block">{title}</span> : null}
       onSelect={(id) => useAgentsKey.setState(id === 'agents' ? props.owner : null)}>
-      <LeadSettings overview={overview} />
+      {isVSCodeRuntime() ? null : <LeadSettings overview={overview} />}
     </PanelViewHeader>
   );
   return (
@@ -206,7 +207,7 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
   overview: ReturnType<typeof useOverview>;
 }) => {
   const { t } = useI18n();
-  const { digest, current, sending, isSending, replies, openQuestions, runs, count } = state;
+  const { digest, current, sending, isSending, replies, openQuestions, asks, runs, count } = state;
   const childIds = React.useMemo(() => openQuestions.flatMap((item) => item.sessionId ? [item.sessionId] : []), [openQuestions]);
   const children = useSessionsByIds(childIds);
   const now = useMinuteTickerNow(useLeadVisible() && openQuestions.length > 0);
@@ -288,7 +289,7 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
     ...draft,
     suggestions: withEntry(draft.suggestions, item, draft.suggestions.get(item) === accepted ? undefined : accepted),
   });
-  const needsYou = openQuestions.length + sentCards.length + runs.length > 0 ? (
+  const needsYou = openQuestions.length + sentCards.length + asks.length + runs.length > 0 ? (
     <section data-lead-board="needs" className="flex scroll-mt-2 flex-col gap-1.5">
       <SectionTitle waiting={count > 0}>{t('chat.leadDigest.needsYou')}</SectionTitle>
       <ul className="flex flex-col gap-2">
@@ -316,6 +317,7 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
         {sentCards.map(({ item, draft: answer }) => (
           <AnsweredQuestionCard key={answeredQuestionKey(item)} item={item} draft={answer} disabled />
         ))}
+        <LeadAsks asks={asks} onNavigate={onNavigate} />
         {runs.map((run) => (
           <li key={run.runId} data-lead-run={run.runId}>
             {run.from !== undefined ? <div dir="auto" className="truncate typography-meta text-muted-foreground">

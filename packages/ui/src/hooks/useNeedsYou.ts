@@ -1,5 +1,6 @@
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import type { OverviewAsk } from '@/components/overview/useOverviewData';
 import { useOperatorChildren } from '@/components/chat/workflows/operatorChildren';
 import { useLeadReplies } from '@/components/chat/column/leadReplies';
 import type { Session } from '@/lib/opencode/model';
@@ -7,7 +8,11 @@ import { answeredQuestionKey, getLeadDigest } from '@/lib/sessionLead';
 import { openWorkflowQuestions, type WorkflowRun } from '@/lib/workflows/model';
 import { useSessionWorkflowRuns, useWorkflowRunsStore } from '@/lib/workflows/store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { holdsTurn, useGlobalBlockingRequestsStore, type PendingBlockingRequests } from '@/sync/global-blocking-requests';
+import { collectSessionAndAncestorIds } from '@/sync/global-session-status';
 import { useLeadSessionSelector } from '@/sync/live-session-hooks';
+import { getChildLinkVersion, subscribeChildLinks } from '@/sync/session-children-window';
 import { useUIStore } from '@/stores/useUIStore';
 import { useLeadDraft, useVisibleDigest } from './useLeadOverview';
 
@@ -53,6 +58,28 @@ function useWaitingRuns(sessionId: string | null) {
   return { runs, runsFailed: !off && failed.length > 0, runsOff: off, reloadRuns: () => { for (const id of failed) void useWorkflowRunsStore.getState().load(id); } };
 }
 
+export type SessionAsk = { sessionId: string; nodeId: string | null; ask: OverviewAsk };
+
+const firstAsk = ({ permissions: [permission], forms: [form], pages }: PendingBlockingRequests): OverviewAsk | null => {
+  if (permission) return { kind: 'permission', request: permission };
+  if (form) return { kind: 'form', request: form };
+  const page = pages.find(holdsTurn);
+  return page ? { kind: 'page', request: page } : null;
+};
+
+const isBelow = (sessionId: string, leadId: string) => sessionId !== leadId && collectSessionAndAncestorIds(sessionId).includes(leadId);
+
+function useSessionAsks(leadId: string | null) {
+  React.useSyncExternalStore(subscribeChildLinks, getChildLinkVersion, getChildLinkVersion);
+  const bySession = useGlobalBlockingRequestsStore((state) => state.bySession);
+  const ids = useGlobalSessionsStore(useShallow(() => (leadId ? [...bySession.keys()].filter((id) => isBelow(id, leadId)) : [])));
+  return React.useMemo(() => ids.flatMap((sessionId): SessionAsk[] => {
+    const entry = bySession.get(sessionId);
+    const ask = entry && firstAsk(entry);
+    return ask ? [{ sessionId, nodeId: nodeIdOfLocation(entry.directory), ask }] : [];
+  }), [bySession, ids]);
+}
+
 export function useNeedsYou(sessionId: string | null, directory: string | undefined, owner: string | null, visible = true) {
   const active = visible && sessionId !== null && owner !== null;
   const selectDigest = React.useMemo(digestSelector, []);
@@ -63,9 +90,18 @@ export function useNeedsYou(sessionId: string | null, directory: string | undefi
   const replies = useLeadReplies(active ? sessionId : '', directory, digest?.updatedAt ?? Number.POSITIVE_INFINITY);
   const { current, sending, isSending } = useLeadDraft(owner ?? '', active ? resolved : undefined);
   const waiting = useWaitingRuns(active ? sessionId : null);
+  const asks = useSessionAsks(active ? sessionId : null);
   const openQuestions = digest?.questions.filter((item) => (
     !current.sentAnswers.has(answeredQuestionKey(item)) && !replies.answered.has(answeredQuestionKey(item)) && !replies.answered.has(item.id) && !replies.answered.has(item.title)
   )) ?? [];
-  return useVisibleDigest(active, { digest, current, sending, isSending, replies, openQuestions, ...waiting, count: openQuestions.length + waiting.runs.length });
+  return useVisibleDigest(active, { digest, current, sending, isSending, replies, openQuestions, asks, ...waiting, count: openQuestions.length + asks.length + waiting.runs.length });
 }
 export type NeedsYou = ReturnType<typeof useNeedsYou>;
+
+export const waitingSessionIds = (leadId: string, { asks, runs }: Pick<NeedsYou, 'asks' | 'runs'>): string[] => (
+  [...new Set([...asks, ...runs].flatMap(({ sessionId }) => {
+    const path = collectSessionAndAncestorIds(sessionId);
+    const lead = path.indexOf(leadId);
+    return lead < 0 ? path : path.slice(0, lead);
+  }))]
+);

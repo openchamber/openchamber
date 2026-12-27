@@ -47,7 +47,7 @@ const finish = (pool, key, report, at = NOW) => {
 };
 const run = (extra) => ({ id: 'wf_1', name: 'audit', description: 'Audit every route', state: 'completed', agents: [], questions: [], attempt: 1, createdAt: NOW, endedAt: NOW, ...extra });
 
-const stand = ({ pools = [], runs = [], ...extra } = {}) => {
+const stand = ({ pools = [], runs = [], held = [], nodes = [], ...extra } = {}) => {
   const reads = [];
   const readSquads = (_owner, id) => {
     if (id) reads.push(id);
@@ -63,7 +63,7 @@ const stand = ({ pools = [], runs = [], ...extra } = {}) => {
     readTeam: async () => ({ at: Date.now(), complete: true, members: [], squads: [], totals: { tokens: 5_400_000, cost: 12.5, missingTokens: 0, lead: { tokens: 1000 } } }),
     ...extra,
   });
-  const read = createUserBoard({ board, createError, readSquad: (id, poolId) => readSquads(id, poolId).squads, readNodes: () => new Map() });
+  const read = createUserBoard({ board, createError, readSquad: (id, poolId) => readSquads(id, poolId).squads, readNodes: () => new Map(nodes), isHeld: (key) => held.includes(key) });
   return { board, reads, read: (lists) => read(owner, { sessionId: owner, lists }) };
 };
 const ids = ({ items }) => items.map(({ id }) => id);
@@ -153,4 +153,24 @@ it('says that returned work went silent, not only that it was returned', () => {
   const view = { records: [{ item: item.id, state: 'returned', at: 9, returns: 2, why: 'tests failed' }], branches: new Map(), copies: [] };
   expect(landingItems([item], view)[0]).toMatchObject({ state: 'returned', stuck: true, cause: { code: 'silent', at: 5 }, said: 'tests failed', why: 'return 2, tests failed; no sign of work for 90 min' });
   expect(landingItems([{ ...item, stuck: false }], view)[0].cause).toEqual({ code: 'returned', count: 2 });
+});
+
+it('leaves work that waits for the user in its session out of every section, and still tells the lead about it', async () => {
+  const pool = squad(['local', 'remote', 'other', 'works']);
+  for (let i = 0; i < 4; i += 1) claim(pool, new Map());
+  for (const key of ['local', 'remote', 'other', 'works']) taskOf(pool, key).attempt.sessionId = `ses_${key}`;
+  for (const key of ['remote', 'other']) taskOf(pool, key).attempt.placed = { nodeId: 'node1', name: 'VM' };
+  const member = { sessionId: 'ses_member', title: 'Docs', state: 'blocked', stateSince: NOW, assignedAt: NOW, assignments: 1, model: null, tokens: 1, cost: 0, subtree: { tokens: null, cost: null }, wait: null, lastReport: null, machine: 'VM', hung: false };
+  const { board, read } = stand({
+    pools: [pool], held: ['ses_local', 'node1:ses_remote', 'ses_other'], nodes: [['ses_member', 'node2']],
+    readLandings: async () => ({ records: [{ item: idOf(pool, 'local'), state: 'returned', at: NOW, returns: 1, why: 'tests failed' }], branches: new Map(), copies: [] }),
+    readTeam: async () => ({ at: NOW, complete: true, members: [member], squads: [], totals: { tokens: 0, cost: 0, missingTokens: 0, lead: { tokens: 0 } } }),
+  });
+  const { asks, sections } = await read();
+  expect(asks.map(({ sessionId, nodeId }) => [sessionId, nodeId]).sort()).toEqual([['ses_local', null], ['ses_member', 'node2'], ['ses_remote', 'node1']]);
+  expect(ids(sections.working).sort()).toEqual([idOf(pool, 'other'), idOf(pool, 'works')].sort());
+  expect(sections.stuck.total).toBe(0);
+  const { items } = await board.items(owner);
+  expect(items.find(({ sessionId }) => sessionId === 'ses_member')).toMatchObject({ cause: { code: 'asksInSession' } });
+  expect(items.find(({ id }) => id === idOf(pool, 'local'))).toMatchObject({ state: 'returned' });
 });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -9,7 +9,12 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { BoardNeeds } from './LeadBoard';
 import type { BoardRow, LeadBoard as Board, LeadBoardState } from '@/hooks/useLeadBoard';
+import { useNeedsYou, type SessionAsk } from '@/hooks/useNeedsYou';
 import { I18nProvider } from '@/lib/i18n';
+import { runNextTask } from '@/lib/timing/runNextTask';
+import type { Session } from '@/lib/opencode/model';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { applyGlobalBlockingRequestEvents, useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { SyncProvider } from '@/sync/sync-context';
 import { createWebAPIs } from '../../../../../web/src/api/index';
@@ -20,6 +25,7 @@ plugin({ name: 'lead-digest-worker-url', setup(build) {
   build.onLoad({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({ contents: 'export default "";', loader: 'js' }));
 } });
 const { AnsweredQuestionCard, LeadQuestionCard } = await import('./LeadQuestionCard');
+const { LeadAsks } = await import('./LeadAsks');
 const { LeadBoard } = await import('./LeadBoard');
 const { LeadScope } = await import('./LeadScope');
 const { loadMarkdownRendererModule } = await import('../markdownRendererLoader');
@@ -55,6 +61,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setSystemTime();
   await act(async () => root.unmount());
   fetchMock.mockRestore();
   await win.happyDOM.close();
@@ -210,14 +217,14 @@ const row = (id: string, extra: Partial<BoardRow> = {}): BoardRow => ({
 const section = (items: BoardRow[] = [], total = items.length) => ({ total, more: total > items.length, items });
 const costs = (tokens: number) => ({ landed: 2, dropped: 1, median: 4_000_000, total: { tokens, cost: 0 }, wasted: 0.25 });
 const board = (extra: Partial<Board> = {}): Board => ({
-  sessionId: 'ses_lead', at: 10 * 60_000, complete: true, unread: [], asking: 0, spend: { tokens: 90_000_000, cost: 12.5, missing: 0, own: 7_000_000 },
+  sessionId: 'ses_lead', at: 10 * 60_000, complete: true, unread: [], asking: 0, asks: [], spend: { tokens: 90_000_000, cost: 12.5, missing: 0, own: 7_000_000 },
   budget: { project: '/repo', spent: { tokens: 30_000_000, cost: 0 }, cap: { tokens: 40_000_000 }, percent: 75, asked: null, today: costs(1), week: costs(1) },
   sections: { stuck: section(), working: section(), landing: section(), planned: section(), done: section(), dropped: section() }, ...extra,
 });
 const boardState = (data: Board | undefined, extra: Partial<LeadBoardState> = {}): LeadBoardState => ({
-  data, failed: false, reload: () => {}, expanded: () => false, more: () => {}, less: () => {}, saveCap: async () => {}, ...extra,
+  data, failed: false, missed: [], reload: () => {}, expanded: () => false, more: () => {}, less: () => {}, saveCap: async () => {}, ...extra,
 });
-const needs = { count: 2, runs: [], runsFailed: false, runsOff: false, reloadRuns: () => {} };
+const needs = { count: 2, asks: [], runs: [], runsFailed: false, runsOff: false, reloadRuns: () => {} };
 const showBoard = (state: LeadBoardState, opened: string[] = [], waiting: Partial<BoardNeeds> = {}) => render(
   <LeadBoard state={state} needs={{ ...needs, ...waiting }} needsYou={null} summary={null} sessionId="ses_lead" directory="/repo" openTask={({ poolId, key }) => opened.push(`${poolId}/${key}`)} />,
 );
@@ -322,4 +329,145 @@ test('a grouped number is not taken for a thousand times smaller cap', async () 
     await type(value);
     expect([value, save()]).toEqual([value, refused]);
   }
+});
+
+const session = (id: string, parentID?: string): Session => ({
+  parentID,
+  id, directory: '/repo', projectID: 'project', title: `Title of ${id}`, time: { created: 1, updated: 1 }, cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+});
+const Asks = () => {
+  const { asks, count } = useNeedsYou('ses_lead', '/repo', 'lead');
+  return <><output>{count}</output><ul><LeadAsks asks={asks} /></ul></>;
+};
+const asked = () => Array.from(host.querySelectorAll('[data-lead-ask]')).map((item) => item.getAttribute('data-lead-ask'));
+
+test('a session of the lead that waits for a permission or an answer is one row and one in the count until it is answered', async () => {
+  useGlobalSessionsStore.getState().applySnapshot([session('ses_lead'), session('ses_a', 'ses_lead'), session('ses_deep', 'ses_a'), session('ses_other')], [], 'ready');
+  const permission = (sessionID: string, id: string) => ({ type: 'permission.asked' as const, properties: { id, sessionID, action: 'bash', resources: ['rm -rf build'] } });
+  try {
+    await render(<Asks />);
+    expect(host.querySelector('output')?.textContent).toBe('0');
+    await act(async () => applyGlobalBlockingRequestEvents('/repo', [
+      permission('ses_a', 'per_1'), permission('ses_a', 'per_2'), permission('ses_other', 'per_3'), permission('ses_lead', 'per_4'), permission('ses_late', 'per_5'),
+      { type: 'form.created', properties: { form: { id: 'form_1', sessionID: 'ses_deep', title: 'Which port?', fields: [{ key: 'port', type: 'string' }] } } },
+    ]));
+    expect([host.querySelector('output')?.textContent, asked()]).toEqual(['2', ['ses_a', 'ses_deep']]);
+    expect(host.querySelector('[data-lead-ask="ses_a"]')?.textContent).toContain('Title of ses_a');
+    expect(host.querySelector('[data-lead-ask="ses_a"]')?.textContent).toContain('rm -rf build');
+    expect(host.querySelector('[data-lead-ask="ses_deep"]')?.textContent).toContain('Which port?');
+    expect(host.querySelectorAll('[data-lead-ask="ses_a"] button')).toHaveLength(1);
+    await act(async () => useGlobalSessionsStore.getState().upsertSession(session('ses_late', 'ses_lead')));
+    expect(asked()).toEqual(['ses_a', 'ses_late', 'ses_deep']);
+    await act(async () => applyGlobalBlockingRequestEvents('/repo', [
+      { type: 'permission.replied', properties: { sessionID: 'ses_a', requestID: 'per_1' } },
+      { type: 'permission.replied', properties: { sessionID: 'ses_late', requestID: 'per_5' } },
+    ]));
+    expect(asked()).toEqual(['ses_a', 'ses_deep']);
+    await act(async () => applyGlobalBlockingRequestEvents('/repo', [{ type: 'permission.replied', properties: { sessionID: 'ses_a', requestID: 'per_2' } }]));
+    expect([host.querySelector('output')?.textContent, asked()]).toEqual(['1', ['ses_deep']]);
+  } finally {
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+    useGlobalBlockingRequestsStore.setState({ bySession: new Map() });
+  }
+});
+
+const asksIn = (sessionId: string): SessionAsk => ({ sessionId, nodeId: null, ask: { kind: 'permission', request: { id: 'per_1', sessionID: sessionId, action: 'bash', resources: [], save: [] } } });
+
+test('a waiting session leaves its section at once, and one the panel cannot read is named and never counted as none', async () => {
+  const sections = { ...board().sections, stuck: section([row('Docs'), row('Relay')], 14), working: section([row('Site')]) };
+  await showBoard(boardState(board({ sections })), [], { count: 2, asks: [asksIn('Docs'), asksIn('Site')] });
+  expect(['needs', 'stuck', 'working'].map(tile)).toEqual(['2', '13', '0']);
+  expect(list('stuck')?.textContent).not.toContain('Docs');
+  expect(list('working')).toBeNull();
+  const earlier = row('first', { kind: 'task', state: 'needs decision', stuck: true, sessionId: 'Docs', task: { poolId: 'pool_1', key: 'first' } });
+  await showBoard(boardState(board({ sections: { ...sections, stuck: section([earlier]) } })), [], { count: 1, asks: [asksIn('Docs')] });
+  expect(tile('stuck')).toBe('1');
+  await showBoard(boardState(board(), { missed: [{ sessionId: 'ses_x', title: 'Relay', nodeId: null }] }), [], { count: 0 });
+  expect(tile('needs')).toBe('—');
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('waits for your answer in “Relay”');
+  expect(host.textContent).not.toContain('No work yet');
+});
+
+const emptyOverview: OverviewState = {
+  data: undefined, busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, reload: () => {}, run: async () => {},
+};
+const showPage = (waiting: Partial<BoardNeeds> = {}) => render(<LeadScope directory="/repo" sessionId="ses_lead" overview={emptyOverview} summaryTab={false}
+  news={[]} needs={{ ...needs, count: 0, ...waiting }} sent={0} needsYou={<p>Your turn</p>} suggestions={null} send={null} />);
+const controlReads = () => {
+  const reads: { action: string; answer: (body: Board | Board['budget']) => Promise<void> }[] = [];
+  let arrived = () => {};
+  fetchMock.mockImplementation((input, init) => {
+    if (!(input instanceof Request ? input.url : String(input)).endsWith('/api/openchamber/control')) return pendingFetch();
+    return new Promise<Response>((resolve) => {
+      reads.push({ action: JSON.parse(String(init?.body)).action, answer: (body) => act(async () => resolve(Response.json(body))) });
+      arrived();
+    });
+  });
+  return { reads, wait: async (count: number) => {
+    while (reads.length < count) await act(() => new Promise<void>((resolve) => { arrived = resolve; }));
+    expect(reads.length).toBe(count);
+  } };
+};
+
+test('a read that started before the cap was saved never brings the old cap back', async () => {
+  const { reads, wait } = controlReads();
+  const old = board({ sections: { ...board().sections, done: section([row('d1')], 9) } });
+  const saved = { ...old.budget!, cap: { tokens: 90_000_000 } };
+  const cap = () => host.querySelector('[data-lead-cost="cap"]')?.textContent;
+  await showPage();
+  await wait(1);
+  await reads[0].answer(old);
+  expect(cap()).toContain('40M');
+  await click(host.querySelector('[data-board-more="done"]') ?? undefined);
+  await wait(2);
+  await click(host.querySelector('[data-lead-cap-edit]') ?? undefined);
+  await act(async () => { host.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await wait(3);
+  expect(reads.map(({ action }) => action)).toEqual(['lead.boardView', 'lead.boardView', 'lead.setCap']);
+  await reads[2].answer(saved);
+  expect(cap()).toContain('90M');
+  await reads[1].answer(old);
+  expect(cap()).toContain('90M');
+  await wait(4);
+  await reads[3].answer({ ...old, budget: { ...saved, cap: { tokens: 70_000_000 } } });
+  expect(cap()).toContain('70M');
+});
+
+test('an answered session is read again at once and is not reported as unreadable', async () => {
+  const { reads, wait } = controlReads();
+  await showPage({ count: 1, asks: [asksIn('Docs')] });
+  await wait(1);
+  const waiting = board({ asks: [{ sessionId: 'Docs', title: 'Docs', nodeId: null }, { sessionId: 'Relay', title: 'Relay', nodeId: null }] });
+  await reads[0].answer(waiting);
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(1);
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Relay');
+  const answeredAt = Date.now();
+  await showPage();
+  await wait(2);
+  expect(Date.now() - answeredAt).toBeLessThan(1000);
+  const late = { ...waiting, asks: [waiting.asks[0]] };
+  await reads[1].answer(late);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  await showPage({ count: 1, asks: [asksIn('Site')] });
+  await wait(3);
+  await reads[2].answer(late);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  setSystemTime(answeredAt + 120_000);
+  await showPage();
+  await wait(4);
+  await reads[3].answer(late);
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Docs');
+});
+
+test('VS Code says why there is no board, keeps what needs the user and asks its server for nothing', async () => {
+  const { reads } = controlReads();
+  Object.assign(window, { __VSCODE_CONFIG__: {} });
+  await showPage({ count: 1 });
+  await act(() => new Promise<void>((resolve) => { runNextTask(resolve); }));
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('isn’t available in VS Code');
+  expect(host.textContent).toContain('Your turn');
+  expect(host.querySelector('[data-spinner]')).toBeNull();
+  expect(host.querySelector('[data-lead-brief]')).toBeNull();
+  expect(reads).toHaveLength(0);
 });

@@ -61,7 +61,10 @@ projection over what other modules store. The only thing it owns is the
 - `lead.boardView` (`user-board.ts`) is a user action: refused for an agent and
   absent from its tool. It returns counts for every list and a bounded number of
   rows, more through `lists`. A waiting run with a decision is left out of the
-  rows because the panel shows its card. Causes are codes with their data; the
+  rows because the panel shows its card. A session that waits for a permission
+  or an answer to its own form, a squad worker included, is left out too and
+  named in `asks`: only the user can answer it. The lead's text still lists it.
+  Causes are codes with their data; the
   UI words them.
 - A source that cannot be read is named in the answer. The other sources still
   show. `complete: false` from the team is said too.

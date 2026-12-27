@@ -18,10 +18,12 @@ interface Options {
   board: Pick<WorkBoard, 'items'>;
   readSquad: (owner: string, poolId: string) => Squad[];
   readNodes: (owner: string) => ReadonlyMap<string, string>;
+  isHeld: (key: string) => boolean;
   createError: (message: string, status: number) => Error;
 }
 
-export const sectionOf = ({ kind, state, stuck }: BoardItem): Section | null => {
+export const sectionOf = ({ kind, state, stuck, cause }: BoardItem): Section | null => {
+  if (cause?.code === 'asksInSession') return null;
   switch (state) {
     case 'needs decision': return kind === 'run' ? null : 'stuck';
     case 'stopped': case 'unsubmitted': return 'stuck';
@@ -38,7 +40,7 @@ const nodeOf = (pool: Pool, key: string) => {
   return task?.attempt ? task.attempt.placed?.nodeId ?? null : task?.history?.at(-1)?.machineId ?? null;
 };
 
-export const createUserBoard = ({ board, readSquad, readNodes, createError }: Options) => {
+export const createUserBoard = ({ board, readSquad, readNodes, isHeld, createError }: Options) => {
   const closedRows = new Map<string, { revision: number; items: BoardItem[] }>();
 
   const closedItems = (owner: string, { poolId, revision }: ClosedSquad, at: number) => {
@@ -52,6 +54,15 @@ export const createUserBoard = ({ board, readSquad, readNodes, createError }: Op
       closedRows.delete(oldest);
     }
     return items;
+  };
+
+  const workerAsks = (owner: string, { id, machine, sessionId }: BoardItem) => {
+    if (!sessionId) return false;
+    if (!machine) return isHeld(sessionId);
+    const slash = id.indexOf('/');
+    const pool = readSquad(owner, storedId(id.slice(0, slash)))[0]?.pool;
+    const nodeId = pool ? nodeOf(pool, id.slice(slash + 1)) : null;
+    return isHeld(nodeId ? `${nodeId}:${sessionId}` : sessionId);
   };
 
   const place = (owner: string, items: readonly BoardItem[]) => {
@@ -75,8 +86,12 @@ export const createUserBoard = ({ board, readSquad, readNodes, createError }: Op
 
   const sections = (owner: string, { items, closed, closedTasks, at }: Board, lists: z.infer<typeof viewInput>['lists']) => {
     const found = new Map(SECTIONS.map((name) => [name, new Array<BoardItem>()]));
+    const waiting = new Array<BoardItem>();
     for (const item of items) {
-      const name = sectionOf(item);
+      const { kind, state, cause } = item;
+      const asking = cause?.code === 'asksInSession' || (kind === 'task' && (state === 'working' || state === 'returned') && workerAsks(owner, item));
+      if (asking) waiting.push(item);
+      const name = asking ? null : sectionOf(item);
       if (name) found.get(name)?.push(item);
     }
     const section = (name: Section) => {
@@ -89,7 +104,10 @@ export const createUserBoard = ({ board, readSquad, readNodes, createError }: Op
         more: listed.length > most, items: place(owner, listed.slice(0, most)),
       };
     };
-    return { stuck: section('stuck'), working: section('working'), landing: section('landing'), planned: section('planned'), done: section('done'), dropped: section('dropped') };
+    return {
+      asks: place(owner, waiting).flatMap(({ sessionId, title, nodeId }) => (sessionId ? [{ sessionId, title, nodeId }] : [])),
+      sections: { stuck: section('stuck'), working: section('working'), landing: section('landing'), planned: section('planned'), done: section('done'), dropped: section('dropped') },
+    };
   };
 
   return async (owner: string, given: Parameters<typeof viewInput.safeParse>[0]) => {
@@ -97,7 +115,7 @@ export const createUserBoard = ({ board, readSquad, readNodes, createError }: Op
     if (!parsed.success) throw createError('lists says how many rows each section shows', 400);
     const read = await board.items(owner);
     const { at, complete, unread, spend, figures } = read;
-    return { sessionId: owner, at, complete, unread, spend, budget: figures, asking: read.items.filter(({ kind, state }) => kind === 'run' && state === 'needs decision').length, sections: sections(owner, read, parsed.data.lists) };
+    return { sessionId: owner, at, complete, unread, spend, budget: figures, asking: read.items.filter(({ kind, state }) => kind === 'run' && state === 'needs decision').length, ...sections(owner, read, parsed.data.lists) };
   };
 };
 export type UserBoard = ReturnType<typeof createUserBoard>;

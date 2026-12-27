@@ -318,7 +318,7 @@ export const createSessionLeadServer = ({
     },
   });
   const userBoard = createUserBoard({
-    board, createError, readSquad: (owner, poolId) => readSquads(owner, poolId).squads,
+    board, createError, isHeld: team.isHeld, readSquad: (owner, poolId) => readSquads(owner, poolId).squads,
     readNodes: (owner) => new Map([...directions.inventory(owner).workers].flatMap(([key, { sessionId, machine }]) => (machine && key !== sessionId ? [[sessionId, key.slice(0, -sessionId.length - 1)] as const] : []))),
   });
   const actions = createLeadActions({

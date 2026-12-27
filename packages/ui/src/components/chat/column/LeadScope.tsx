@@ -7,7 +7,9 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Spinner } from '@/components/ui/spinner';
 import { useElementSize } from '@/hooks/useElementSize';
 import { useLeadBoard } from '@/hooks/useLeadBoard';
+import { waitingSessionIds } from '@/hooks/useNeedsYou';
 import { LeadPageValues, useLeadPages, usePageValue } from '@/hooks/useLeadPages';
+import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { LeadBoard, type BoardNeeds } from './LeadBoard';
@@ -99,7 +101,9 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   const { detail, failed } = useDirection(sessionId, directory, direction?.id, data);
   const brief = selection === 'brief';
   const overall = !direction && !brief && !squads;
-  const board = useLeadBoard({ sessionId, directory, digestAt, sent, active: overall });
+  const available = !isVSCodeRuntime();
+  const waiting = React.useMemo(() => waitingSessionIds(sessionId, needs), [sessionId, needs]);
+  const board = useLeadBoard({ sessionId, directory, digestAt, sent, waiting, active: available && overall });
   const scopeKey = squads ? 'squads' : direction ? `direction:${direction.id}` : brief ? 'brief' : 'overview';
   const presentation = leadPresentation(data, news);
   const intro = presentation.summary || presentation.fallback;
@@ -136,7 +140,7 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
               showSquads={(page, from) => visit(page, from || (direction ? directionLabel(direction) : overviewTitle))}>
               {overall ? <>
                 {pools.length ? <PageLink icon="group" title={t('lead.squad.title')} count={pools.length} data-lead-squads="" onClick={() => select({ squads: true })} /> : null}
-                <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} />
+                {available ? <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} /> : null}
                 {directions.length ? <LeadSection kind="directions" count={directions.length}>{() => <Directions directions={directions} select={select} intro={intro} />}</LeadSection> : null}
               </> : null}
             </LeadResults> : null}

@@ -1,6 +1,7 @@
 import React from 'react';
 import { z } from 'zod';
 import { useI18n, type Locale } from '@/lib/i18n';
+import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useLeadOverviewSync, useSelectedDirection } from '@/hooks/useLeadOverview';
 import { squadOutcomeSchema } from '@/hooks/usePoolDetails';
@@ -96,9 +97,10 @@ export function useDirection(sessionId: string, directory: string, id: string | 
 
 export function useOverview({ sessionId, directory, digestAt, sent, agents }: Props) {
   const { locale } = useI18n();
+  const available = !isVSCodeRuntime();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [data, setData] = React.useState<Overview>();
-  const [busy, setBusy] = React.useState<'read' | 'refresh' | 'strategy' | 'older' | null>('read');
+  const [busy, setBusy] = React.useState<'read' | 'refresh' | 'strategy' | 'older' | null>(available ? 'read' : null);
   const [failed, setFailed] = React.useState(false);
   const [deadline, setDeadline] = React.useState<number | null>(null);
   const request = React.useRef<AbortController | null>(null);
@@ -188,7 +190,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     request.current?.abort();
     request.current = null;
   }, []);
-  const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: agents || busy ? null : deadline, active: !agents || settingsOpen }, run, abort, stopRefresh);
+  const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: agents || busy ? null : deadline, active: available && (!agents || settingsOpen) }, run, abort, stopRefresh);
   return { data, busy, failed, reload: () => {
     if (!data) {
       setFailed(false);

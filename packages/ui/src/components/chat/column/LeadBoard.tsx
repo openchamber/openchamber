@@ -12,12 +12,12 @@ import { usePageValue } from '@/hooks/useLeadPages';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
-import { openSessionLink, openSessionOnMachine } from '@/lib/router/openSessionFromRoute';
 import { cn } from '@/lib/utils';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { boardAge, boardAgo, boardCause, boardCount, boardMoney, boardUnread } from './boardText';
 import { LeadCosts } from './LeadCosts';
+import { openLeadSession } from './openLeadSession';
 import { useLeadDate } from './useLeadDate';
 
 const NEWEST = 3;
@@ -51,14 +51,7 @@ function openerOf({ kind, id, task, sessionId, nodeId }: BoardRow, place: Place)
       void openWorkflowRunInPanel(place.directory, place.sessionId, id);
     };
   }
-  if (!sessionId) return undefined;
-  if (nodeId) {
-    return () => void openSessionOnMachine(sessionId, nodeId).then((opened) => { if (opened) place.onNavigate?.(); });
-  }
-  return () => {
-    place.onNavigate?.();
-    void openSessionLink(sessionId, null);
-  };
+  return sessionId ? () => openLeadSession(sessionId, nodeId, place.onNavigate) : undefined;
 }
 
 const Row = React.memo(function Row({ row, section, now, place }: { row: BoardRow; section: BoardSection; now: number; place: Place }) {
@@ -130,7 +123,7 @@ function Section({ name, board, state, now, place }: { name: BoardSection; board
   </section>;
 }
 
-export type BoardNeeds = Pick<NeedsYou, 'count' | 'runs' | 'runsFailed' | 'runsOff' | 'reloadRuns'>;
+export type BoardNeeds = Pick<NeedsYou, 'count' | 'asks' | 'runs' | 'runsFailed' | 'runsOff' | 'reloadRuns'>;
 
 function Tiles({ board, needs, needsKnown }: { board: Board; needs: number; needsKnown: boolean }) {
   const { t, locale } = useI18n();
@@ -151,13 +144,27 @@ function Tiles({ board, needs, needsKnown }: { board: Board; needs: number; need
   </div>;
 }
 
-function Notice({ children, retry }: { children: React.ReactNode; retry?: () => void }) {
+function Notice({ children, retry, open }: { children: React.ReactNode; retry?: () => void; open?: () => void }) {
   const { t } = useI18n();
   return <div role="status" className="flex flex-wrap items-center gap-2 typography-meta text-muted-foreground">
     <Icon name="alert" aria-hidden="true" className="size-4 shrink-0 text-status-warning" />
     <span className="min-w-0 flex-1">{children}</span>
     {retry ? <Button variant="outline" size="xs" className="pointer-coarse:min-h-9" onClick={retry}>{t('contextPanel.preview.actions.retry')}</Button> : null}
+    {open ? <Button variant="outline" size="xs" className="pointer-coarse:min-h-9" onClick={open}>{t('subagents.panel.openSession')}</Button> : null}
   </div>;
+}
+
+const ASKED_ELSEWHERE = ['stuck', 'working', 'landing', 'planned'] as const;
+
+function withoutAsking(board: Board, asks: NeedsYou['asks']): Board {
+  const asking = new Set(asks.map(({ sessionId }) => sessionId));
+  const sections = { ...board.sections };
+  for (const name of ASKED_ELSEWHERE) {
+    const { items, total } = sections[name];
+    const kept = items.filter(({ sessionId, task, state }) => !sessionId || !asking.has(sessionId) || (task && state !== 'working' && state !== 'returned'));
+    if (kept.length < items.length) sections[name] = { ...sections[name], items: kept, total: total - items.length + kept.length };
+  }
+  return { ...board, sections };
 }
 
 export function LeadBoard({ state, needs, needsYou, summary, ...rest }: Place & {
@@ -165,21 +172,22 @@ export function LeadBoard({ state, needs, needsYou, summary, ...rest }: Place & 
 }) {
   const { t } = useI18n();
   const date = useLeadDate();
-  const { data, failed, reload } = state;
+  const { data: read, failed, reload, missed } = state;
+  const data = React.useMemo(() => read && withoutAsking(read, needs.asks), [read, needs.asks]);
   const { sessionId, directory, openTask, onNavigate } = rest;
   const now = useMinuteTickerNow(useLeadVisible() && data !== undefined);
   const latest = useLatestRef(openTask);
   const left = useLatestRef(onNavigate);
   const place = React.useMemo<Place>(() => ({ sessionId, directory, openTask: (task) => latest.current(task), onNavigate: () => left.current?.() }), [sessionId, directory, latest, left]);
   if (!data) return <>
-    {failed ? <Notice retry={reload}>{t('lead.board.failed')}</Notice> : <Spinner className="size-4" />}
+    {isVSCodeRuntime() ? <Notice>{t('lead.board.notInVSCode')}</Notice> : failed ? <Notice retry={reload}>{t('lead.board.failed')}</Notice> : <Spinner className="size-4" />}
     {needsYou}
     {summary}
   </>;
   const clock = Math.max(now, data.at);
   const sections = Object.values(data.sections);
   const hiddenRuns = needs.runsOff && data.asking > 0;
-  const needsKnown = !hiddenRuns && !needs.runsFailed;
+  const needsKnown = !hiddenRuns && !needs.runsFailed && !missed.length;
   const unread = needs.runsFailed ? [...new Set([...data.unread, 'workflow runs'])] : data.unread;
   const readAgain = () => { needs.reloadRuns(); reload(); };
   const empty = !needs.count && needsKnown && data.complete && !data.unread.length && sections.every(({ total }) => !total);
@@ -187,6 +195,7 @@ export function LeadBoard({ state, needs, needsYou, summary, ...rest }: Place & 
   return <div className="space-y-4 typography-meta">
     {failed ? <Notice retry={reload}>{t('lead.board.old', { time: date(data.at) })}</Notice> : null}
     {hiddenRuns ? <Notice>{t('lead.board.runsOff')}</Notice> : null}
+    {missed.map((ask) => <Notice key={ask.sessionId} open={() => openLeadSession(ask.sessionId, ask.nodeId, onNavigate)}>{t('lead.board.asksUnseen', { name: ask.title })}</Notice>)}
     {unread.length ? <Notice retry={needs.runsFailed ? readAgain : undefined}>{t('lead.board.unread', { sources: boardUnread(unread, t) })}</Notice>
       : data.complete ? null : <Notice>{t('lead.board.incomplete')}</Notice>}
     <section className="oc-tile space-y-3 rounded-[0.65rem] px-2 py-3" data-lead-totals="">
