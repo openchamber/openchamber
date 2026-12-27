@@ -1,3 +1,5 @@
+import { computed } from "nsh";
+
 import { collectNestedWorkInWork, type resolveSessionMenuPlacement } from "@/components/session/sidebar/sessions/sessionMenuPlacement";
 import { toggleSessionWork } from "@/components/session/sidebar/sessions/sessionWorkToggle";
 import { useSessionWorktreeMenuLoader } from "@/components/session/sidebar/sessionWorktreeMenuLoader";
@@ -61,44 +63,49 @@ export function HeaderSessionActionsMenuItems(props: HeaderSessionActionsMenuIte
     else void toggleSessionWork(id, directory, nestedInWork, translateUi);
   };
 
-  return () => {
-    const current = session() ?? props.listedSession;
-    if (!current) return null;
-    const placement = props.placement ?? props.placementOf?.(current) ?? null;
-    const archived = Boolean(current.time?.archived);
-    const directory = normalizePath(current.directory ?? null);
-    const pinned = props.pinned ?? isSessionPinnedInMetadata(current);
-    const isChatDirectory = props.isChatDirectory ?? isChatDirectoryPath(current.directory);
-    const ownsWork = placement !== null && sessionWorkEnabled() && placement.ownsWork && !archived && !current.parentID && !isChatDirectory;
-    const pinnedOutOfWork = ownsWork && pinned && !(props.pinnedInWork ?? storedPinnedInWork());
-    const workSessions = props.workSessionsInWork ?? (ownsWork && !pinnedOutOfWork ? collectNestedWorkInWork(current, activeSessions()) : []);
-    const work = pinnedOutOfWork ? "blocked-by-pin" : ownsWork ? {
-      inWork: workSessions.length > 0,
-      toggle: () => toggleWork(current.id, directory, workSessions),
-    } : null;
+  const items = (current: () => Session) => {
+    const placement = () => props.placement ?? props.placementOf?.(current()) ?? null;
+    const archived = computed(() => Boolean(current().time?.archived));
+    const directory = () => normalizePath(current().directory ?? null);
+    const pinned = () => props.pinned ?? isSessionPinnedInMetadata(current());
+    const work = () => {
+      const isChatDirectory = props.isChatDirectory ?? isChatDirectoryPath(current().directory);
+      if (!sessionWorkEnabled() || !placement()?.ownsWork || archived() || current().parentID || isChatDirectory) return null;
+      if (pinned() && !(props.pinnedInWork ?? storedPinnedInWork())) return "blocked-by-pin";
+      const workSessions = props.workSessionsInWork ?? collectNestedWorkInWork(current(), activeSessions());
+      return { inWork: workSessions.length > 0, toggle: () => toggleWork(current().id, directory(), workSessions) };
+    };
+    const folders = () => {
+      const place = placement();
+      return place?.folderOwnerKey ? { ownerKey: place.folderOwnerKey, projectId: place.projectId } : null;
+    };
     return (
       <SessionActionsMenuItems
         {...props.menuSupport}
         testID={props.testID}
-        session={current}
-        directory={directory}
+        session={current()}
+        directory={directory()}
         open={props.open}
         slots={props.slots}
-        archived={archived}
-        pinned={pinned}
-        work={work}
-        projectId={placement?.projectId ?? null}
+        archived={archived()}
+        pinned={pinned()}
+        work={work()}
+        projectId={placement()?.projectId ?? null}
         currentWorktree={currentWorktree() ?? null}
         descendants={[]}
         startWorktreeLoad={startWorktreeLoad()}
-        folders={placement?.folderOwnerKey ? { ownerKey: placement.folderOwnerKey, projectId: placement.projectId } : null}
+        folders={folders()}
         onRename={props.onRename}
-        onExport={() => props.onExport(current, directory)}
-        onMoveSession={() => { if (directory) props.onMoveSession(current.id, directory); }}
+        onExport={() => props.onExport(current(), directory())}
+        onMoveSession={() => {
+          const from = directory();
+          if (from) props.onMoveSession(current().id, from);
+        }}
         onArchive={props.onArchive}
-        onRestore={archived && restorable() ? () => { void restore(current.id); } : null}
+        onRestore={archived() && restorable() ? () => { void restore(current().id); } : null}
         onDelete={props.onDelete}
       />
     );
   };
+  return <If when={session() ?? props.listedSession}>{(current) => items(current)}</If>;
 }

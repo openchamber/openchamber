@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 
 import { useProjectLeads } from "@/components/session/sidebar/sessions/useProjectLeads";
 import type { LeadAvatar } from "@/lib/leadAvatar";
@@ -108,9 +108,9 @@ export type HandToLeadSubmenuProps = LeadTargetsInput & {
 export function HandToLeadSubmenu(props: HandToLeadSubmenuProps) {
   const targets = leadTargets(props);
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
+  const hasLeads = computed(() => targets.leads().length > 0);
   return () => {
-    const leads = targets.leads();
-    if (leads.length === 0) return null;
+    if (!hasLeads()) return null;
     const { Item, Sub, SubTrigger, SubContent } = props.slots;
     return (
       <Sub>
@@ -119,16 +119,15 @@ export function HandToLeadSubmenu(props: HandToLeadSubmenuProps) {
           <Text class="min-w-0 flex-1 truncate">{t("sessions.sidebar.session.menu.handToLead")}</Text>
         </SubTrigger>
         <SubContent class="min-w-[200px] max-w-[320px]">
-          {leads.map((lead) => {
-            const avatar = getLeadAvatar(lead);
-            const title = lead.title || t("sessions.sidebar.session.untitled");
+          <Each of={targets.leads()} key={(lead) => lead.id}>{(lead) => {
+            const title = () => lead().title || t("sessions.sidebar.session.untitled");
             return (
-              <Item testID={partID(`lead-${lead.id}`)} accessibilityLabel={title} onSelect={() => targets.handTo(lead)}>
-                {avatar ? <LeadAvatarIcon sessionId={lead.id} avatar={avatar} class="me-1 size-3.5 shrink-0" /> : null}
-                <Text class="truncate">{title}</Text>
+              <Item testID={partID(`lead-${lead().id}`)} accessibilityLabel={title()} onSelect={() => targets.handTo(lead())}>
+                <If when={getLeadAvatar(lead())}>{(avatar) => <LeadAvatarIcon sessionId={lead().id} avatar={avatar()} class="me-1 size-3.5 shrink-0" />}</If>
+                <Text class="truncate">{title()}</Text>
               </Item>
             );
-          })}
+          }}</Each>
         </SubContent>
       </Sub>
     );

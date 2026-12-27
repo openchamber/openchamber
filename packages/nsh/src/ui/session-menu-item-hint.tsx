@@ -11,7 +11,7 @@ export type SessionMenuItemHintProps = {
 const SESSION_MENU_HINT_DELAY_MS = 500;
 
 export function SessionMenuItemHint(props: SessionMenuItemHintProps) {
-  return () => (
+  return (
     <Tooltip
       triggerTestID={props.testID}
       hold={false}

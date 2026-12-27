@@ -445,6 +445,8 @@ The chips of `SettingsChipGroup` open their hint on hover and on keyboard focus.
 
 `SessionWorkSettings` returns its view directly. As a render function it would rebuild the day picker after a choice, and the picker would lose the focus it gets back. `OpenChamberPage` passes its sections `liveProps` for the same reason: spreading a changing object rebuilds the section and drops the focus inside it. `SettingsMachinePicker` and `SettingsNavGroup` keep `shown` and `area` in a `computed`: each machine update brings a new target object, and reading it directly in the condition would rebuild the picker and close its open menu.
 
+The chat menu (`SessionActionsMenuItems`), its row and header wrappers and `SessionMenuItemHint` build their views once too. A render function there would replace the menu's items whenever the chat's record or a hint changes, as it does right after a reload, and a press that began on the old item would do nothing. Read changing state in a prop, a `computed`, `<If>` or `<Each>`.
+
 ### Focus of a context menu opened from the keyboard
 
 `nsh/base` opens a context menu from the keyboard with the focus on its first item. React's menu takes the focus itself, so no item is highlighted until an arrow key moves there. `src/ui/context-menu.tsx` passes that first focus on to the menu, in a microtask, so the item notes the focus before it notes losing it. After a right click nothing is focused, and the first arrow key goes straight to an item.

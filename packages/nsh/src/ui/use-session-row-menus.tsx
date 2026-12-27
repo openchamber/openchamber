@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import type { JSX } from "nsh";
 import type { Session } from "@/lib/opencode/model";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -77,13 +77,11 @@ export function useSessionRowMenus(props: SessionRowMenusInput) {
     return restore;
   };
   const isSessionMenuOpen = () => openFor("overflow") || openFor("context");
+  const session = () => props.node.session;
+  const archived = computed(() => props.archivedBucket && Boolean(session().time?.archived));
   const renderItems = (kind: MenuKind, slots: SessionMenuSlots) => () => {
-    const node = props.node;
-    const session = node.session;
-    const directory = props.sessionDirectory;
-    const worktree = node.worktree ?? snapshot(useSessionUIStore).getWorktreeMetadata(session.id) ?? null;
-    const archived = props.archivedBucket && Boolean(session.time?.archived);
-    const folder = props.hasFolderMutationAuthority ? {
+    const worktree = () => props.node.worktree ?? snapshot(useSessionUIStore).getWorktreeMetadata(session().id) ?? null;
+    const folder = () => props.hasFolderMutationAuthority ? {
       ownerKey: props.folderOwnerKey ?? null,
       projectId: props.sessionProjectId ?? null,
       createInline: props.isZoneRow ? undefined : (scope: string) => {
@@ -92,31 +90,31 @@ export function useSessionRowMenus(props: SessionRowMenusInput) {
         return created;
       },
     } : null;
-    const work = props.canTrackWork ? { inWork: props.isInWork, toggle: props.toggleWork } : props.pinBlocksWork ? "blocked-by-pin" : null;
+    const work = () => props.canTrackWork ? { inWork: props.isInWork, toggle: props.toggleWork } : props.pinBlocksWork ? "blocked-by-pin" : null;
     return (
       <SessionActionsMenuItems
         {...props.menuSupport}
         testID={props.testID}
-        session={session}
-        directory={directory}
+        session={session()}
+        directory={props.sessionDirectory}
         open={isSessionMenuOpen()}
         slots={slots}
-        archived={archived}
+        archived={archived()}
         pinned={props.isPinnedSession}
-        work={work}
+        work={work()}
         projectId={props.projectId ?? null}
-        currentWorktree={worktree}
-        descendants={props.descendants ?? collectNodeDescendantSessions(node)}
+        currentWorktree={worktree()}
+        descendants={props.descendants ?? collectNodeDescendantSessions(props.node)}
         startWorktreeLoad={props.startSessionWorktreeMenuLoad}
         isStreaming={props.isStreaming}
-        folders={folder}
+        folders={folder()}
         touch={props.mobileVariant}
-        onRename={() => { rename = { kind, id: session.id, title: props.sessionTitle, rowKey: props.sessionRowKey }; }}
-        onExport={() => exporter().requestExport(session, directory, node)}
+        onRename={() => { rename = { kind, id: session().id, title: props.sessionTitle, rowKey: props.sessionRowKey }; }}
+        onExport={() => exporter().requestExport(session(), props.sessionDirectory, props.node)}
         onMoveSession={() => moveOpen.set(true)}
-        onArchive={() => props.handleDeleteSession(session, { archivedBucket: props.archivedBucket })}
-        onRestore={archived ? () => props.handleRestoreSession(session) : null}
-        onDelete={() => props.handleDeleteSession(session, { archivedBucket: props.archivedBucket, hardDelete: true })}
+        onArchive={() => props.handleDeleteSession(session(), { archivedBucket: props.archivedBucket })}
+        onRestore={archived() ? () => props.handleRestoreSession(session()) : null}
+        onDelete={() => props.handleDeleteSession(session(), { archivedBucket: props.archivedBucket, hardDelete: true })}
       />
     );
   };

@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 
 import type { IconName as PackagesIconName } from "@/components/icon/icons";
 import { requestNewFolder } from "@/components/session/sidebar/folders/newFolderRequest";
@@ -104,7 +104,7 @@ export type SessionActionsMenuItemsProps = {
 
 function StoredAiRenameMenuItem(props: Omit<SessionAiRenameMenuItemProps, "aiRenameAction">) {
   const action = useHook(() => useSessionAiRenameAction(props.sessionID, props.directory, props.open));
-  return () => <SessionAiRenameMenuItem sessionID={props.sessionID} directory={props.directory} open={props.open} Item={props.Item} testID={props.testID} aiRenameAction={action()} />;
+  return <SessionAiRenameMenuItem sessionID={props.sessionID} directory={props.directory} open={props.open} Item={props.Item} testID={props.testID} aiRenameAction={action()} />;
 }
 
 export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
@@ -116,14 +116,16 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
     readAvailable, unread, canKeepWarm, warming, toggleSessionWarm, exportMarkdownItem, copySessionId, archiveShortcut,
   } = actions;
 
-  const renderMoveMenu = (worktree: SessionWorktreeMenu | null, machine: SessionMachineMove | null) => {
+  const renderMoveMenu = (worktree: () => SessionWorktreeMenu | null, machine: () => SessionMachineMove | null) => {
     const { Item, Separator, Sub, SubTrigger, SubContent } = props.slots;
-    const isDisabled = () => worktree?.disabled ?? (isStreaming() || isMovingToWorktree());
+    const loadFailed = computed(() => worktree()?.loadFailed === true);
+    const showsNewWorktree = computed(() => worktree()?.showNewWorktreeAction === true);
+    const isDisabled = () => worktree()?.disabled ?? (isStreaming() || isMovingToWorktree());
     const hint = () => isMovingToWorktree()
       ? t("sessions.sidebar.session.moveToWorktree.tooltipMoving")
       : isStreaming() ? t("sessions.sidebar.session.moveToWorktree.tooltipBusy") : null;
     return (
-      <Sub onOpenChange={worktree ? worktree.onOpenChange : undefined}>
+      <Sub onOpenChange={(open) => worktree()?.onOpenChange(open)}>
         <SubTrigger testID={testID("move-to")} class="[&>svg]:me-1" disabled={isDisabled()} hint={hint()}>
           <MenuIcon name="folder-shared" />
           <ItemLabel text={t("sessions.sidebar.session.menu.moveTo")} />
@@ -139,46 +141,46 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
                       <ItemLabel text={t("sessions.sidebar.session.menu.moveToAnotherProject")} />
                     </Item>
                   </SessionMenuItemHint>
-                  {worktree ? <Separator /> : null}
+                  {worktree() ? <Separator /> : null}
                 </>
               ) : null}
-              {(worktree?.targets ?? []).map((target, index) => (
+              <Each of={worktree()?.targets ?? []} key={(target) => target.path}>{(target, index) => (
                 <Item
-                  testID={testID(`worktree-${index}`)}
-                  disabled={target.disabled}
-                  accessibilityLabel={target.current ? `${target.label} ${t("sessions.sidebar.session.moveToWorktree.current")}` : target.label}
+                  testID={testID(`worktree-${index()}`)}
+                  disabled={target().disabled}
+                  accessibilityLabel={target().current ? `${target().label} ${t("sessions.sidebar.session.moveToWorktree.current")}` : target().label}
                   onSelect={() => {
-                    if (!target.disabled) target.move();
+                    if (!target().disabled) target().move();
                   }}
                 >
-                  <ItemLabel text={target.primary ? t("sessions.sidebar.session.moveToWorktree.main") : target.label} />
-                  {target.current ? <Icon name="check" class="ms-2 size-3.5 shrink-0 text-primary" /> : null}
+                  <ItemLabel text={target().primary ? t("sessions.sidebar.session.moveToWorktree.main") : target().label} />
+                  {target().current ? <Icon name="check" class="ms-2 size-3.5 shrink-0 text-primary" /> : null}
                 </Item>
-              ))}
-              {worktree?.loadFailed ? (
+              )}</Each>
+              {loadFailed() ? (
                 <Item disabled class="py-0.5 text-muted-foreground">
                   <Text class="text-[12px] leading-[17px]">{t("sessions.sidebar.session.moveToWorktree.loadFailed")}</Text>
                 </Item>
               ) : null}
-              {worktree && worktree.targets.length > 0 ? <Separator /> : null}
-              {worktree?.showNewWorktreeAction ? (
+              {worktree()?.targets.length ? <Separator /> : null}
+              {showsNewWorktree() ? (
                 <Item
                   testID={testID("new-worktree")}
-                  disabled={worktree.disabled}
+                  disabled={worktree()?.disabled}
                   onSelect={() => {
-                    if (!worktree.disabled) worktree.moveToNew();
+                    if (!worktree()?.disabled) worktree()?.moveToNew();
                   }}
                 >
                   <MenuIcon name="add" />
                   <ItemLabel text={t("sessions.sidebar.session.menu.newWorktree")} />
                 </Item>
               ) : null}
-              {machine ? (
+              <If when={machine()}>{(machine) => (
                 <SessionMachineMoveItems
                   Item={Item}
-                  directory={machine.directory}
-                  source={machine.source}
-                  projectLabel={machine.projectLabel}
+                  directory={machine().directory}
+                  source={machine().source}
+                  projectLabel={machine().projectLabel}
                   sessionId={props.session.id}
                   title={sessionTitle()}
                   machines={wiring.machines()}
@@ -186,7 +188,7 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
                   openMachineWorkDialog={openMachineWorkDialog}
                   testID={testID("machines")}
                 />
-              ) : null}
+              )}</If>
             </>
           )}
         </SubContent>
@@ -259,8 +261,11 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
     };
   };
 
-  const renderFolderMenu = (menu: SessionFolderMenu) => {
+  const renderFolderMenu = (menu: () => SessionFolderMenu) => {
     const { Item, Separator, Sub, SubTrigger, SubContent } = props.slots;
+    const isEmpty = computed(() => menu().entries.length === 0);
+    const canCreate = computed(() => menu().canCreate);
+    const canRemove = computed(() => menu().removeCurrent !== null);
     return (
       <Sub>
         <SubTrigger testID={testID("move-to-folder")} class="[&>svg]:me-1" hint={t("sessions.sidebar.session.menuHint.moveToFolder")}>
@@ -268,29 +273,29 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
           <ItemLabel text={t("sessions.sidebar.folders.moveToFolder")} />
         </SubTrigger>
         <SubContent class="min-w-[180px]">
-          {menu.entries.length === 0 ? (
+          {isEmpty() ? (
             <Item disabled class="text-muted-foreground">
               <ItemLabel text={t("sessions.sidebar.folders.none")} />
             </Item>
           ) : (
-            menu.entries.map((entry, index) => (
-              <Item testID={testID(`folder-${index}`)} onSelect={entry.select}>
-                <ItemLabel text={entry.name} class="text-start" />
-                {entry.current ? <Icon name="check" class="ms-2 size-3.5 shrink-0 text-primary" /> : null}
+            <Each of={menu().entries} key={(entry) => entry.key}>{(entry, index) => (
+              <Item testID={testID(`folder-${index()}`)} onSelect={() => entry().select()}>
+                <ItemLabel text={entry().name} class="text-start" />
+                {entry().current ? <Icon name="check" class="ms-2 size-3.5 shrink-0 text-primary" /> : null}
               </Item>
-            ))
+            )}</Each>
           )}
-          {menu.canCreate ? (
+          {canCreate() ? (
             <>
               <Separator />
-              <Item testID={testID("new-folder")} onSelect={menu.create}>
+              <Item testID={testID("new-folder")} onSelect={() => menu().create()}>
                 <MenuIcon name="add" />
                 <ItemLabel text={t("sessions.sidebar.folders.newFolderEllipsis")} />
               </Item>
             </>
           ) : null}
-          {menu.removeCurrent ? (
-            <Item testID={testID("remove-from-folder")} class="text-destructive focus:text-destructive" onSelect={menu.removeCurrent}>
+          {canRemove() ? (
+            <Item testID={testID("remove-from-folder")} class="text-destructive focus:text-destructive" onSelect={() => menu().removeCurrent?.()}>
               <MenuIcon name="close" destructive />
               <ItemLabel text={t("sessions.sidebar.folders.removeFromFolder")} />
             </Item>
@@ -300,173 +305,182 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
     );
   };
 
-  return () => {
-    const { Item, Separator, Sub, SubTrigger, SubContent } = props.slots;
-    const targets = openTargets();
-    const work = props.work;
-    const avatar = leadAvatar();
-    const isLead = avatar !== null;
-    const worktree = props.worktreeMenu !== undefined
-      ? (props.worktreeMenu && !isSubtaskSession() && !props.archived ? props.worktreeMenu : null)
-      : (props.startWorktreeLoad && canShowSessionWorktreeMenu({
-        isSubtaskSession: isSubtaskSession(),
-        archivedBucket: props.archived,
-        isVSCode: false,
-        sessionDirectory: props.directory,
-      }) ? builtWorktreeMenu : null);
-    const machine = machineSource();
-    const guestActions = props.guestActions ?? wiring.guestActions();
-    const folderMenu = props.directory && !props.archived && props.folders ? props.folderMenu ?? buildFolderMenu(props.folders, props.directory) : null;
-    return (
-      <MenuAvailability reason={props.machineActionUnavailable ?? wiring.unavailable()}>
-        {targets.length > 1 ? (
-          <Sub>
-            <SubTrigger testID={testID("open-in")} class="[&>svg]:me-1">
-              <MenuIcon name="external-link" />
-              <ItemLabel text={t("sessions.sidebar.session.menu.openIn")} />
-            </SubTrigger>
-            <SubContent class="min-w-[180px]">
-              {targets.map((target) => renderOpenTarget(target, true))}
-            </SubContent>
-          </Sub>
-        ) : targets.map((target) => renderOpenTarget(target, false))}
-        {targets.length > 0 ? <Separator /> : null}
-
-        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.rename")}>
-          <Item testID={testID("rename")} accessibilityLabel={t("sessions.sidebar.session.menu.rename")} onSelect={props.onRename}>
-            <MenuIcon name="pencil-ai" />
-            <ItemLabel text={t("sessions.sidebar.session.menu.rename")} />
-            {isCurrentSession() && renameShortcut() ? <Text class="ms-auto ps-3 text-[12.5px] leading-[18px] text-muted-foreground">{renameShortcut()}</Text> : null}
-          </Item>
-        </SessionMenuItemHint>
-        {props.aiRenameAction
-          ? <SessionAiRenameMenuItem sessionID={props.session.id} directory={props.directory} open={props.open} Item={Item} aiRenameAction={props.aiRenameAction} />
-          : <StoredAiRenameMenuItem sessionID={props.session.id} directory={props.directory} open={props.open} Item={Item} />}
-        <Separator />
-
-        {work === "blocked-by-pin" ? <TrackBlockedByPinItem Item={Item} touch={props.touch === true} /> : work ? (
-          <SessionMenuItemHint hint={work.inWork ? t("sessions.sidebar.session.menuHint.markDone") : t("sessions.sidebar.session.menuHint.track")}>
-            <Item testID={testID("work")} onSelect={work.toggle}>
-              <MenuIcon name={work.inWork ? "check" : "eye"} />
-              <ItemLabel text={work.inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")} />
-            </Item>
-          </SessionMenuItemHint>
-        ) : null}
-        {!props.archived && isOperatorChildSession(props.session) ? (
-          <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.takeOver")}>
-            <Item testID={testID("take-over")} onSelect={takeOver}>
-              <MenuIcon name="user" />
-              <ItemLabel text={t("sessions.sidebar.session.menu.takeOver")} />
-            </Item>
-          </SessionMenuItemHint>
-        ) : null}
-        {canLead() ? (
-          <SessionMenuItemHint hint={isLead ? t("sessions.sidebar.session.menuHint.stopLead") : t("sessions.sidebar.session.menuHint.makeLead")}>
-            <Item testID={testID("lead")} onSelect={toggleLead}>
-              <MenuIcon name="lead" />
-              <ItemLabel text={isLead ? t("sessions.sidebar.session.menu.stopLead") : t("sessions.sidebar.session.menu.makeLead")} />
-            </Item>
-          </SessionMenuItemHint>
-        ) : null}
-        {canLead() && avatar ? <LeadAppearanceMenuItem session={props.session} avatar={avatar} Item={Item} /> : null}
-        {props.open && canLead() && !isLead ? <HandToLeadSubmenu testID={testID("hand-to-lead")} session={props.session} projectId={props.projectId} slots={props.slots} /> : null}
-        <PinToMenu
-          slots={props.slots}
-          current={props.pinned ? (props.pinList === undefined ? getSessionPinList(props.session) : props.pinList) ?? DEFAULT_PIN_LIST : null}
-          onPin={pin}
-          onUnpin={unpin}
-          pinLists={pinLists()}
-          canCreateList={canCreatePinList()}
-          requestNewPinList={requestNewPinList}
-          triggerClassName="[&>svg]:me-1"
-          itemClassName="[&>svg]:me-1"
-        />
-        {folderMenu ? renderFolderMenu(folderMenu) : null}
-        <SessionReadMenuItem
-          sessionId={props.session.id}
-          Item={Item}
-          className="[&>svg]:me-1"
-          iconClassName="me-1 size-3.5"
-          showShortcut={props.touch !== true}
-          available={readAvailable()}
-          unread={unread()}
-          toggleSessionRead={(_sessionId, isUnread) => toggleSessionMenuRead(props.session, isUnread, props.directory)}
-        />
-        {canKeepWarm() ? (
-          <SessionMenuItemHint hint={warming().warmed ? t("sessions.sidebar.session.menuHint.stopWarm") : t("sessions.sidebar.session.menuHint.keepWarm")}>
-            <Item testID={testID("warm")} onSelect={() => void toggleSessionWarm()}>
-              <MenuIcon name={warming().warmed ? "fire-fill" : "fire"} />
-              <ItemLabel text={warming().warmed ? t("sessions.sidebar.session.menu.stopWarm") : t("sessions.sidebar.session.menu.keepWarm")} />
-            </Item>
-          </SessionMenuItemHint>
-        ) : null}
-        {worktree || machine ? renderMoveMenu(worktree, machine) : canMoveToProject() ? (
-          <SessionMenuItemHint hint={isStreaming() ? t("sessions.sidebar.session.moveToWorktree.tooltipBusy") : t("sessions.moveSession.hint")}>
-            <View class="w-full">
-              <Item testID={testID("move-session")} disabled={isStreaming() || isMovingToWorktree()} onSelect={props.onMoveSession}>
-                <MenuIcon name="folder-received" />
-                <ItemLabel text={t("sessions.moveSession.menu")} />
-              </Item>
-            </View>
-          </SessionMenuItemHint>
-        ) : null}
-        <Separator />
-
-        {guestActions.length > 0 ? (
-          <Sub>
-            <SubTrigger testID={testID("export")} class="[&>svg]:me-1">
-              <MenuIcon name="download" />
-              <ItemLabel text={t("sessions.sidebar.session.menu.export")} />
-            </SubTrigger>
-            <SubContent class="min-w-[180px]">
-              {exportMarkdownItem(true)}
-              {guestActions.map((entry) => (
-                <Item testID={testID(`guest-${entry.key}`)} onSelect={entry.run}>
-                  <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class="me-1 size-4" />
-                  <ItemLabel text={entry.label} />
-                </Item>
-              ))}
-            </SubContent>
-          </Sub>
-        ) : exportMarkdownItem(false)}
-        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.copyId")}>
-          <Item testID={testID("copy-id")} onSelect={copySessionId}>
-            <MenuIcon name="file-copy" />
-            <ItemLabel text={t("sessions.sidebar.session.menu.copyId")} />
-          </Item>
-        </SessionMenuItemHint>
-        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.copySessionLink")}>
-          <Item testID={testID("copy-link")} onSelect={() => { void copySessionLink(props.session.id); }}>
-            <MenuIcon name="link" />
-            <ItemLabel text={t("sessions.sidebar.session.menu.copySessionLink")} />
-          </Item>
-        </SessionMenuItemHint>
-        <Separator />
-
-        {!props.archived ? (
-          <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.archive")}>
-            <Item testID={testID("archive")} accessibilityLabel={t("sessions.sidebar.bulkActions.archive")} onSelect={props.onArchive}>
-              <MenuIcon name="inbox-archive" />
-              <ItemLabel text={t("sessions.sidebar.bulkActions.archive")} />
-              {isCurrentSession() && archiveShortcut() ? <Text class="ms-auto ps-3 text-[12.5px] leading-[18px] text-muted-foreground">{archiveShortcut()}</Text> : null}
-            </Item>
-          </SessionMenuItemHint>
-        ) : null}
-        {props.archived && props.onRestore ? (
-          <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.restore")}>
-            <Item testID={testID("restore")} onSelect={props.onRestore}>
-              <MenuIcon name="inbox-unarchive" />
-              <ItemLabel text={t("sessions.sidebar.bulkActions.restore")} />
-            </Item>
-          </SessionMenuItemHint>
-        ) : null}
-        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.delete")}>
-          <Item testID={testID("delete")} class="text-destructive focus:text-destructive [&>svg]:me-1" onSelect={props.onDelete}>
-            <MenuIcon name="delete-bin" destructive />
-            <ItemLabel text={t("sessions.sidebar.bulkActions.delete")} />
-          </Item>
-        </SessionMenuItemHint>
-      </MenuAvailability>
-    );
+  const { Item, Separator, Sub, SubTrigger, SubContent } = props.slots;
+  const severalTargets = computed(() => openTargets().length > 1);
+  const workKind = computed(() => props.work && (props.work === "blocked-by-pin" ? "blocked" : "toggle"));
+  const inWork = computed(() => props.work !== null && props.work !== "blocked-by-pin" && props.work.inWork);
+  const toggleWork = () => {
+    if (props.work !== null && props.work !== "blocked-by-pin") props.work.toggle();
   };
+  const canTakeOver = computed(() => !props.archived && isOperatorChildSession(props.session));
+  const isLead = computed(() => leadAvatar() !== null);
+  const canHandToLead = computed(() => props.open && canLead() && !isLead());
+  const worktree = computed(() => {
+    if (props.worktreeMenu !== undefined) return isSubtaskSession() || props.archived ? null : props.worktreeMenu;
+    return props.startWorktreeLoad && canShowSessionWorktreeMenu({
+      isSubtaskSession: isSubtaskSession(),
+      archivedBucket: props.archived,
+      isVSCode: false,
+      sessionDirectory: props.directory,
+    }) ? builtWorktreeMenu : null;
+  });
+  const hasMoveMenu = computed(() => worktree() !== null || machineSource() !== null);
+  const guestActions = () => props.guestActions ?? wiring.guestActions();
+  const hasGuestActions = computed(() => guestActions().length > 0);
+  const folderMenu = computed(() => props.directory && !props.archived && props.folders ? props.folderMenu ?? buildFolderMenu(props.folders, props.directory) : null);
+  const canArchive = computed(() => !props.archived);
+  const canRestore = computed(() => props.archived && props.onRestore !== null);
+
+  return (
+    <MenuAvailability reason={props.machineActionUnavailable ?? wiring.unavailable()}>
+      {severalTargets() ? (
+        <Sub>
+          <SubTrigger testID={testID("open-in")} class="[&>svg]:me-1">
+            <MenuIcon name="external-link" />
+            <ItemLabel text={t("sessions.sidebar.session.menu.openIn")} />
+          </SubTrigger>
+          <SubContent class="min-w-[180px]">
+            <Each of={openTargets()} key={(target) => target.key}>{(target) => renderOpenTarget(target, true)}</Each>
+          </SubContent>
+        </Sub>
+      ) : <Each of={openTargets()} key={(target) => target.key}>{(target) => renderOpenTarget(target, false)}</Each>}
+      <Separator />
+
+      <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.rename")}>
+        <Item testID={testID("rename")} accessibilityLabel={t("sessions.sidebar.session.menu.rename")} onSelect={props.onRename}>
+          <MenuIcon name="pencil-ai" />
+          <ItemLabel text={t("sessions.sidebar.session.menu.rename")} />
+          {isCurrentSession() && renameShortcut() ? <Text class="ms-auto ps-3 text-[12.5px] leading-[18px] text-muted-foreground">{renameShortcut()}</Text> : null}
+        </Item>
+      </SessionMenuItemHint>
+      {props.aiRenameAction
+        ? <SessionAiRenameMenuItem sessionID={props.session.id} directory={props.directory} open={props.open} Item={Item} aiRenameAction={props.aiRenameAction} />
+        : <StoredAiRenameMenuItem sessionID={props.session.id} directory={props.directory} open={props.open} Item={Item} />}
+      <Separator />
+
+      {workKind() === "blocked" ? <TrackBlockedByPinItem Item={Item} touch={props.touch === true} /> : workKind() ? (
+        <SessionMenuItemHint hint={inWork() ? t("sessions.sidebar.session.menuHint.markDone") : t("sessions.sidebar.session.menuHint.track")}>
+          <Item testID={testID("work")} onSelect={toggleWork}>
+            <MenuIcon name={inWork() ? "check" : "eye"} />
+            <ItemLabel text={inWork() ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")} />
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
+      {canTakeOver() ? (
+        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.takeOver")}>
+          <Item testID={testID("take-over")} onSelect={takeOver}>
+            <MenuIcon name="user" />
+            <ItemLabel text={t("sessions.sidebar.session.menu.takeOver")} />
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
+      {canLead() ? (
+        <SessionMenuItemHint hint={isLead() ? t("sessions.sidebar.session.menuHint.stopLead") : t("sessions.sidebar.session.menuHint.makeLead")}>
+          <Item testID={testID("lead")} onSelect={toggleLead}>
+            <MenuIcon name="lead" />
+            <ItemLabel text={isLead() ? t("sessions.sidebar.session.menu.stopLead") : t("sessions.sidebar.session.menu.makeLead")} />
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
+      <If when={canLead() ? leadAvatar() : null}>{(avatar) => <LeadAppearanceMenuItem session={props.session} avatar={avatar()} Item={Item} />}</If>
+      {canHandToLead() ? <HandToLeadSubmenu testID={testID("hand-to-lead")} session={props.session} projectId={props.projectId} slots={props.slots} /> : null}
+      <PinToMenu
+        testID={testID("pin-to")}
+        slots={props.slots}
+        current={props.pinned ? (props.pinList === undefined ? getSessionPinList(props.session) : props.pinList) ?? DEFAULT_PIN_LIST : null}
+        onPin={pin}
+        onUnpin={unpin}
+        pinLists={pinLists()}
+        canCreateList={canCreatePinList()}
+        requestNewPinList={requestNewPinList}
+        triggerClassName="[&>svg]:me-1"
+        itemClassName="[&>svg]:me-1"
+      />
+      <If when={folderMenu()}>{(menu) => renderFolderMenu(menu)}</If>
+      <SessionReadMenuItem
+        sessionId={props.session.id}
+        Item={Item}
+        className="[&>svg]:me-1"
+        iconClassName="me-1 size-3.5"
+        showShortcut={props.touch !== true}
+        available={readAvailable()}
+        unread={unread()}
+        toggleSessionRead={(_sessionId, isUnread) => toggleSessionMenuRead(props.session, isUnread, props.directory)}
+      />
+      {canKeepWarm() ? (
+        <SessionMenuItemHint hint={warming().warmed ? t("sessions.sidebar.session.menuHint.stopWarm") : t("sessions.sidebar.session.menuHint.keepWarm")}>
+          <Item testID={testID("warm")} onSelect={() => void toggleSessionWarm()}>
+            <MenuIcon name={warming().warmed ? "fire-fill" : "fire"} />
+            <ItemLabel text={warming().warmed ? t("sessions.sidebar.session.menu.stopWarm") : t("sessions.sidebar.session.menu.keepWarm")} />
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
+      {hasMoveMenu() ? renderMoveMenu(worktree, machineSource) : canMoveToProject() ? (
+        <SessionMenuItemHint hint={isStreaming() ? t("sessions.sidebar.session.moveToWorktree.tooltipBusy") : t("sessions.moveSession.hint")}>
+          <View class="w-full">
+            <Item testID={testID("move-session")} disabled={isStreaming() || isMovingToWorktree()} onSelect={props.onMoveSession}>
+              <MenuIcon name="folder-received" />
+              <ItemLabel text={t("sessions.moveSession.menu")} />
+            </Item>
+          </View>
+        </SessionMenuItemHint>
+      ) : null}
+      <Separator />
+
+      {hasGuestActions() ? (
+        <Sub>
+          <SubTrigger testID={testID("export")} class="[&>svg]:me-1">
+            <MenuIcon name="download" />
+            <ItemLabel text={t("sessions.sidebar.session.menu.export")} />
+          </SubTrigger>
+          <SubContent class="min-w-[180px]">
+            {exportMarkdownItem(true)}
+            <Each of={guestActions()} key={(entry) => entry.key}>{(entry) => (
+              <Item testID={testID(`guest-${entry().key}`)} onSelect={() => entry().run()}>
+                <GuestIcon icon={entry().icon} iconSrc={entry().iconSrc} class="me-1 size-4" />
+                <ItemLabel text={entry().label} />
+              </Item>
+            )}</Each>
+          </SubContent>
+        </Sub>
+      ) : exportMarkdownItem(false)}
+      <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.copyId")}>
+        <Item testID={testID("copy-id")} onSelect={copySessionId}>
+          <MenuIcon name="file-copy" />
+          <ItemLabel text={t("sessions.sidebar.session.menu.copyId")} />
+        </Item>
+      </SessionMenuItemHint>
+      <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.copySessionLink")}>
+        <Item testID={testID("copy-link")} onSelect={() => { void copySessionLink(props.session.id); }}>
+          <MenuIcon name="link" />
+          <ItemLabel text={t("sessions.sidebar.session.menu.copySessionLink")} />
+        </Item>
+      </SessionMenuItemHint>
+      <Separator />
+
+      {canArchive() ? (
+        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.archive")}>
+          <Item testID={testID("archive")} accessibilityLabel={t("sessions.sidebar.bulkActions.archive")} onSelect={props.onArchive}>
+            <MenuIcon name="inbox-archive" />
+            <ItemLabel text={t("sessions.sidebar.bulkActions.archive")} />
+            {isCurrentSession() && archiveShortcut() ? <Text class="ms-auto ps-3 text-[12.5px] leading-[18px] text-muted-foreground">{archiveShortcut()}</Text> : null}
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
+      {canRestore() ? (
+        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.restore")}>
+          <Item testID={testID("restore")} onSelect={() => props.onRestore?.()}>
+            <MenuIcon name="inbox-unarchive" />
+            <ItemLabel text={t("sessions.sidebar.bulkActions.restore")} />
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
+      <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.delete")}>
+        <Item testID={testID("delete")} class="text-destructive focus:text-destructive [&>svg]:me-1" onSelect={props.onDelete}>
+          <MenuIcon name="delete-bin" destructive />
+          <ItemLabel text={t("sessions.sidebar.bulkActions.delete")} />
+        </Item>
+      </SessionMenuItemHint>
+    </MenuAvailability>
+  );
 }

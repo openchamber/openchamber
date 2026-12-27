@@ -12,6 +12,7 @@ export type HeaderSessionMenuState = {
   pinnedInWork?: boolean;
   direction?: "rtl";
   width?: number;
+  late?: boolean;
 };
 
 const directory = "/workspace";
@@ -33,6 +34,7 @@ export const headerSessionMenuStates = [
   { id: "current", session: target, current: true, shortcut: "mod+shift+x" },
   { id: "empty" },
   { id: "active", session: target },
+  { id: "late-record", session: target, late: true },
   { id: "timestamp-zero", session: session("target", 0) },
   { id: "disabled-shortcut", session: target, current: true, shortcut: "__unassigned__" },
   { id: "archived", session: archived },

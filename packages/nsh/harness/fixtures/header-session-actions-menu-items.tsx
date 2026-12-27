@@ -19,7 +19,12 @@ export function HeaderSessionActionsMenuItemsFixture() {
   const menuOpen = signal(true);
   const initial = useGlobalSessionsStore.getState();
   if (state.parent) initial.upsertSession(state.parent);
-  if (state.session) initial.upsertSession(state.session);
+  const listed = state.session;
+  if (listed) initial.upsertSession(listed);
+  if (listed && state.late) setTimeout(() => {
+    useGlobalSessionsStore.getState().upsertSession({ ...listed, title: "Renamed session", time: { ...listed.time, updated: 3 } });
+    probe("late")();
+  }, 3000);
   useUIStore.setState({ sessionWorkEnabled: state.workEnabled ?? true });
   useSessionUIStore.setState({ currentSessionId: state.current ? "target" : "another-session", unarchiveSession: async (id) => {
     probe(`restore:${id}`)();

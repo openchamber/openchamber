@@ -15,7 +15,7 @@ export type SessionWorktreeMenu = {
   moveToNew: () => void;
 };
 export type SessionWarming = { enabled: boolean; warmed: boolean; setWarm: (warm: boolean) => Promise<void> };
-export type OpenTarget = { key: string; icon: JSX.Element; label: string; targetLabel: string; hint: string; disabled: boolean; run: () => void };
+export type OpenTarget = { key: string; icon: () => JSX.Element; label: string; targetLabel: string; hint: string; disabled: boolean; run: () => void };
 
 export const MENU_ICON_CLASS = "me-1 size-3.5";
 export const SHORTCUT_PLATFORM: ShortcutDisplayPlatform = platform.os === "macos" || platform.os === "ios" ? "macos" : platform.os === "windows" ? "windows" : "other";

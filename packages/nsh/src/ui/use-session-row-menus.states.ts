@@ -13,6 +13,7 @@ export type RowMenuState = {
   folders?: boolean;
   zone?: boolean;
   mobile?: boolean;
+  late?: "record" | "hint";
   rtl?: boolean;
   width?: number;
 };
@@ -26,6 +27,10 @@ const archive = { ...node, session: { ...target, time: { ...target.time, archive
 
 export const rowMenuStates: readonly RowMenuState[] = [
   { id: "overflow", node, track: true },
+  { id: "late-record", node, track: true, late: "record" },
+  { id: "late-folder", node, folders: true, late: "record" },
+  { id: "late-pinned", node, pinned: true, late: "record" },
+  { id: "late-hint", node, track: true, late: "hint" },
   { id: "context", node, context: true },
   { id: "legacy-context", node, context: true, legacy: true },
   { id: "archived", node: archive, archived: true },

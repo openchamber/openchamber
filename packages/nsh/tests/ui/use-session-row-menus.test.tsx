@@ -58,3 +58,28 @@ test("archive, restore and hard delete preserve the source bucket", async () => 
   await archived.press("id:row-menu-delete");
   expect(probeCount(archived, "delete:target:true")).toBe(1);
 });
+
+for (const [state, submenu, item, result] of [
+  ["late-record", null, "id:row-menu-rename", "editing:target"],
+  ["late-hint", null, "id:row-menu-rename", "editing:target"],
+  ["late-record", null, "id:row-menu-archive", "archive:target:false"],
+  ["late-folder", "id:row-menu-move-to-folder", "id:row-menu-new-folder", "folder:/repo"],
+  ["late-pinned", "id:row-menu-pin-to", "id:row-menu-pin-to-unpin", "menu:closed"],
+] as const) {
+  test(`${state}: a press on ${item} counts when the menu's data changes before the button is let go`, async () => {
+    const app = await openUnit(unit, { clock: {} }, { state });
+    if (submenu) {
+      await app.press(submenu);
+      await app.waitFor(item);
+      await app.wait(300);
+    }
+    await app.dragAndHold(item, { x: 1, y: 0 }, { hold: 0 });
+    expect(probeCount(app, "late")).toBe(0);
+    expect(probeCount(app, result)).toBe(0);
+    await app.wait(3100);
+    expect(probeCount(app, "late")).toBe(1);
+    await app.drop();
+    await app.wait(300);
+    expect(probeCount(app, result)).toBe(1);
+  });
+}

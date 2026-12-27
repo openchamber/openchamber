@@ -60,7 +60,7 @@ export function createSessionActions(props: SessionActionsMenuItemsProps) {
   const sessionTitle = () => props.session.title || t("sessions.sidebar.session.untitled");
   const isSubtaskSession = () => Boolean(props.session.parentID);
   const leadAvatar = computed(() => getLeadAvatar(props.session));
-  const canLead = () => !props.archived && !isSubtaskSession() && !isOperatorChildSession(props.session);
+  const canLead = computed(() => !props.archived && !isSubtaskSession() && !isOperatorChildSession(props.session));
   const liveRunMembers = useHook(() => useMultiRunMemberIds(props.session.id).length > 0);
   const inLiveRun = () => props.inLiveRun ?? liveRunMembers();
   const multiRunKey = computed(() => (inLiveRun() ? getMultiRunIdentity(props.session)?.key ?? null : null));
@@ -74,10 +74,10 @@ export function createSessionActions(props: SessionActionsMenuItemsProps) {
     },
   };
   const directoryTraits = () => props.directoryTraits ?? traitsOf(props.directory);
-  const canKeepWarm = () => warming().enabled && !props.archived && !isSubtaskSession()
-    && Boolean(props.directory) && directoryTraits().warming;
+  const canKeepWarm = computed(() => warming().enabled && !props.archived && !isSubtaskSession()
+    && Boolean(props.directory) && directoryTraits().warming);
   const isolated = () => directoryTraits().isolated;
-  const canMoveToProject = () => !isSubtaskSession() && !props.archived && Boolean(props.directory) && !isolated();
+  const canMoveToProject = computed(() => !isSubtaskSession() && !props.archived && Boolean(props.directory) && !isolated());
   const machineSource = () => (canMoveToProject() && props.canMoveToMachine !== false
     ? props.machineMove === undefined ? wiring.machineMove() : props.machineMove
     : null);
@@ -140,7 +140,7 @@ export function createSessionActions(props: SessionActionsMenuItemsProps) {
     if (wiring.canOpenInNewTab()) {
       targets.push({
         key: "new-tab",
-        icon: <MenuIcon name="add" />,
+        icon: () => <MenuIcon name="add" />,
         label: t("sessions.sidebar.session.menu.openInNewTabTarget"),
         targetLabel: t("sessions.sidebar.session.menu.openInNewTabTarget"),
         hint: t("sessions.sidebar.session.menuHint.openInNewTab"),
@@ -150,7 +150,7 @@ export function createSessionActions(props: SessionActionsMenuItemsProps) {
     }
     targets.push({
       key: "side-panel",
-      icon: <MenuIcon name="chat-4" />,
+      icon: () => <MenuIcon name="chat-4" />,
       label: t("sessions.sidebar.session.menu.openInSidePanel"),
       targetLabel: t("sessions.sidebar.session.menu.openInSidePanelTarget"),
       hint: t("sessions.sidebar.session.menuHint.openInSidePanel"),
@@ -165,7 +165,7 @@ export function createSessionActions(props: SessionActionsMenuItemsProps) {
     if (openMiniChat) {
       targets.push({
         key: "mini-chat",
-        icon: <MenuIcon name="picture-in-picture-2" />,
+        icon: () => <MenuIcon name="picture-in-picture-2" />,
         label: t("sessions.sidebar.session.menu.openMiniChatWindow"),
         targetLabel: t("sessions.sidebar.session.menu.openInMiniChatTarget"),
         hint: t("sessions.sidebar.session.menuHint.openMiniChatWindow"),
@@ -179,7 +179,7 @@ export function createSessionActions(props: SessionActionsMenuItemsProps) {
     if (runKey) {
       targets.push({
         key: "run-overview",
-        icon: <ArrowsMerge class={`${MENU_ICON_CLASS} text-muted-foreground`} />,
+        icon: () => <ArrowsMerge class={`${MENU_ICON_CLASS} text-muted-foreground`} />,
         label: t("sessions.sidebar.session.menu.openRunOverview"),
         targetLabel: t("sessions.sidebar.session.menu.openInRunOverviewTarget"),
         hint: t("sessions.sidebar.session.menuHint.openRunOverview"),
@@ -190,13 +190,13 @@ export function createSessionActions(props: SessionActionsMenuItemsProps) {
     return targets;
   };
 
-  const renderOpenTarget = (target: OpenTarget, inSubmenu: boolean) => {
+  const renderOpenTarget = (target: () => OpenTarget, inSubmenu: boolean) => {
     const { Item } = props.slots;
     return (
-      <SessionMenuItemHint hint={target.hint}>
-        <Item testID={testID(`open-${target.key}`)} disabled={target.disabled} onSelect={target.run}>
-          {target.icon}
-          <ItemLabel text={inSubmenu ? target.targetLabel : target.label} />
+      <SessionMenuItemHint hint={target().hint}>
+        <Item testID={testID(`open-${target().key}`)} disabled={target().disabled} onSelect={() => target().run()}>
+          {target().icon()}
+          <ItemLabel text={inSubmenu ? target().targetLabel : target().label} />
         </Item>
       </SessionMenuItemHint>
     );

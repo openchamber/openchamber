@@ -1,4 +1,4 @@
-import { Text } from "nsh";
+import { computed, Text } from "nsh";
 import type { Component, JSX } from "nsh";
 
 import { DEFAULT_PIN_LIST, type SidebarPinList } from "@/lib/sidebarSections";
@@ -38,6 +38,8 @@ export function PinToMenu(props: PinToMenuProps) {
   const pin = (list: string) => {
     if (props.current !== list) props.onPin(list === DEFAULT_PIN_LIST ? null : list);
   };
+  const isPinned = computed(() => Boolean(props.current));
+  const canCreateList = computed(() => props.canCreateList ?? true);
   const label = () => t("sessions.sidebar.pinTo.label");
   const pinned = () => t("sessions.sidebar.activity.pinnedTitle");
   const create = () => t("sessions.sidebar.pinTo.newList");
@@ -54,20 +56,20 @@ export function PinToMenu(props: PinToMenuProps) {
           <Text class="min-w-0 shrink truncate">{pinned()}</Text>
           {props.current === DEFAULT_PIN_LIST ? check() : null}
         </Item>
-        {(props.pinLists ?? []).map((list) => (
-          <Item testID={id(`list-${list.id}`)} className={props.itemClassName} accessibilityLabel={list.name} onClick={() => pin(list.id)}>
-            <Text class="min-w-0 shrink truncate" style={{ direction: dominantTextDirection(list.name.match(/\p{L}/u)?.[0]) }}>{list.name}</Text>
-            {props.current === list.id ? check() : null}
+        <Each of={props.pinLists ?? []} key={(list) => list.id}>{(list) => (
+          <Item testID={id(`list-${list().id}`)} className={props.itemClassName} accessibilityLabel={list().name} onClick={() => pin(list().id)}>
+            <Text class="min-w-0 shrink truncate" style={{ direction: dominantTextDirection(list().name.match(/\p{L}/u)?.[0]) }}>{list().name}</Text>
+            {props.current === list().id ? check() : null}
           </Item>
-        ))}
-        {(props.canCreateList ?? true) ? <>
+        )}</Each>
+        {canCreateList() ? <>
           <Separator testID={id("separator")} />
           <Item testID={id("new")} className={props.itemClassName} accessibilityLabel={create()} onClick={() => props.requestNewPinList?.((list) => props.onPin(list))}>
             <Icon name="add" class={`text-muted-foreground ${iconClass(props.itemClassName)}`} />
             <Text>{create()}</Text>
           </Item>
         </> : null}
-        {props.current ? (
+        {isPinned() ? (
           <Item testID={id("unpin")} className={props.itemClassName} accessibilityLabel={unpin()} onClick={() => props.onUnpin()}>
             <Icon name="unpin" class={`text-muted-foreground ${iconClass(props.itemClassName)}`} />
             <Text>{unpin()}</Text>

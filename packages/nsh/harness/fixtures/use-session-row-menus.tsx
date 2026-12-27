@@ -18,9 +18,16 @@ export function UseSessionRowMenusFixture() {
   const editing = signal<string | null>(null);
   const editTitle = signal("");
   const { node } = state;
+  const shown = signal(node);
+  const checking = signal(true);
+  if (state.late) setTimeout(() => {
+    if (state.late === "record") shown.set({ ...node, session: { ...node.session, title: "Renamed session", time: { ...node.session.time, updated: 3 } } });
+    else checking.set(false);
+    probe("late")();
+  }, 3000);
   useGlobalSessionsStore.getState().upsertSession(node.session);
   const menus = useSessionRowMenus({
-    node, sessionRowKey: "row:target", sessionTitle: node.session.title, sessionDirectory: node.session.directory,
+    get node() { return shown(); }, sessionRowKey: "row:target", sessionTitle: node.session.title, sessionDirectory: node.session.directory,
     menuInstanceKey: "overflow-target", contextMenuInstanceKey: contextKey,
     archivedBucket: state.archived ?? false, isPinnedSession: state.pinned ?? false,
     canTrackWork: state.track ?? false, pinBlocksWork: state.pinned ?? false, isInWork: state.inWork ?? false,
@@ -34,7 +41,11 @@ export function UseSessionRowMenusFixture() {
     handleDeleteSession: (session, source) => probe(`${source?.hardDelete ? "delete" : "archive"}:${session.id}:${String(source?.archivedBucket)}`)(),
     handleRestoreSession: (session) => probe(`restore:${session.id}`)(),
     sessionExport: { requestExport: (session, directory, tree) => probe(`export:${session.id}:${directory}:${tree.session.id}`)(), dialog: null },
-    menuSupport: { aiRenameAction: { pending: false, disabled: true, hint: t("sessions.aiRename.checking"), run: () => undefined } },
+    menuSupport: {
+      get aiRenameAction() {
+        return { pending: false, disabled: checking(), hint: t(checking() ? "sessions.aiRename.checking" : "sessions.aiRename.action"), run: probe("ai-rename") };
+      },
+    },
     testID: "row-menu",
   });
   if (state.legacy) menus.handleContextMenuOpenChange(true);

@@ -45,6 +45,17 @@ describe("HeaderSessionActionsMenuItems", () => {
     });
   }
 
+  test("a press on Archive counts when the chat's record changes before the button is let go", async () => {
+    const app = await openUnit(unit, { clock: {} }, { state: "late-record" });
+    await app.dragAndHold(item("archive"), { x: 1, y: 0 }, { hold: 0 });
+    expect(probeCount(app, "late")).toBe(0);
+    await app.wait(3100);
+    expect(probeCount(app, "late")).toBe(1);
+    await app.drop();
+    await app.wait(300);
+    expect(probeCount(app, "archive:target")).toBe(1);
+  });
+
   test("restores the menu target without changing the selected session", async () => {
     const app = await open("archived");
     expect(app.count(item("archive"))).toBe(0);
