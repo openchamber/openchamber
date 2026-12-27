@@ -94,6 +94,18 @@ describe("UserMessageBody", () => {
     await app.waitUntil(() => probeCount(app, `${id}:copy`) === 1);
   });
 
+  test("touch: a finger held on copy shows its hint until it lifts and copies nothing", async () => {
+    const app = await openUnit(unit, { platform: "ios", width: 700, clock: {} }, { state: sid("actions-full") });
+    const id = sid("actions-full");
+    const hint = `text:${t("chat.messageBody.actions.copyMessage")}`;
+    await app.dragAndHold(`id:${id}-copy`, { x: 0 }, { hold: 650 });
+    expect(app.count(hint)).toBe(1);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.count(hint)).toBe(0);
+    expect(probeCount(app, `${id}:copy`)).toBe(0);
+  });
+
   test("keyboard: Tab reveals the hidden actions and Enter runs the focused one", async () => {
     const app = await openState("actions-full");
     const id = sid("actions-full");

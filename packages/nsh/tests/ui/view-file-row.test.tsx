@@ -78,6 +78,18 @@ describe("FileRow", () => {
     expect(app.count("id:view-file-row-file-more")).toBe(0);
   });
 
+  test("a finger held on the menu button shows its hint until it lifts", async () => {
+    const app = await openUnit("view-file-row", { platform: "ios", clock: {} });
+    const hint = `text:${t("diffView.actions.moreActions")}`;
+    expect(app.count(hint)).toBe(0);
+    await app.dragAndHold("id:view-file-row-file-more", { x: 0 }, { hold: 1300 });
+    expect(app.count(hint)).toBe(1);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.count(hint)).toBe(0);
+    expect(app.count("id:view-file-row-file-menu-copy-path")).toBe(0);
+  });
+
   test("a row without actions has no context menu entries to show", async () => {
     const app = await openUnit("view-file-row");
     expect(app.count("id:view-file-row-read-only-context-rename")).toBe(0);

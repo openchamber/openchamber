@@ -25,6 +25,7 @@ export function FileReviewedButton(props: FileReviewedButtonProps) {
       <Tooltip
         testID={props.testID ? `${props.testID}-tooltip` : undefined}
         open={hint.open()}
+        closeOnLift={props.rowTooltip}
         side="top"
         sideOffset={6}
         content={

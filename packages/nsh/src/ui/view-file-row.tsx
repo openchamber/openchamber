@@ -17,8 +17,10 @@ import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeInde
 import { FileTypeIcon } from "./file-type-icon";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
 import { TooltipContent } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 type DialogType = "createFile" | "createFolder" | "rename" | "delete";
 
@@ -261,7 +263,10 @@ export function FileRow(props: FileRowProps) {
             >
               <DropdownMenu
                 open={props.contextMenuPath === props.node.path}
-                onOpenChange={(open) => props.setContextMenuPath(open ? props.node.path : null)}
+                onOpenChange={(open) => {
+                  if (!open) props.setContextMenuPath(null);
+                  else if (!takesTooltipPress()) handleMenuButtonClick();
+                }}
                 align="end"
                 side="bottom"
                 trigger={
@@ -270,8 +275,9 @@ export function FileRow(props: FileRowProps) {
                     variant="ghost"
                     size="icon"
                     class="size-6"
-                    onPress={handleMenuButtonClick}
                     accessibilityLabel={t("diffView.actions.moreActions")}
+                    closeOnLift
+                    tooltip={rowTooltip(t("diffView.actions.moreActions"))}
                   >
                     <Icon name="more-2-fill" class="size-4" />
                   </Button>

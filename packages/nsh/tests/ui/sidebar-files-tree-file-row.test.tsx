@@ -147,4 +147,16 @@ describe("FileRow (sidebar files tree)", () => {
     await app.waitFor(`id:${state}-context-rename`, { state: "gone" });
     expect(probeCount(app, `${state}:onOpenDialog:rename:${FILE_ROW_ROOT}/packages/ui/package.json`)).toBe(0);
   });
+
+  test("a finger held on the menu button shows its hint over the row menu until it lifts, and opens no menu of its own", async () => {
+    const app = await openUnit("sidebar-files-tree-file-row", { platform: "ios", clock: {} });
+    const row = id("file"), hint = `text:${t("diffView.actions.moreActions")}`;
+    await app.dragAndHold(`id:${row}-menu-trigger`, { x: 0 }, { hold: 1300 });
+    expect(app.count(hint)).toBe(1);
+    expect(app.count(`id:${row}-context-copy-path`)).toBe(1);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.count(hint)).toBe(0);
+    expect(app.count(`id:${row}-menu-copy-path`)).toBe(0);
+  });
 });

@@ -46,4 +46,15 @@ describe("useFileTreeRendering", () => {
     await app.press("id:tree-/repo/docs-retry");
     expect(probeCount(app, "refresh:/repo/docs")).toBe(1);
   });
+
+  test("a finger held on a row's menu button shows its hint over the row menu until it lifts", async () => {
+    const app = await openUnit("use-file-tree-rendering", { ...frame, platform: "ios", clock: {} });
+    const more = `id:tree-/repo/README.md >> label:${t("diffView.actions.moreActions")}`;
+    const hint = `text:${t("diffView.actions.moreActions")}`;
+    await app.dragAndHold(more, { x: 0 }, { hold: 1300 });
+    expect([app.count(hint), app.count(`text:${t("sidebarFilesTree.menu.rename")}`)]).toEqual([1, 1]);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.count(hint)).toBe(0);
+  });
 });

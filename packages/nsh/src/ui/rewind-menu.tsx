@@ -7,12 +7,14 @@ import { Button } from "./button";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 export function RewindMenu(props: {
   triggerClass: string;
   iconClass: string;
   onOpenChange: (open: boolean) => void;
   onRevert: (files: boolean) => void;
+  rowHint?: boolean;
   testID?: string;
 }) {
   const open = signal(false);
@@ -21,9 +23,13 @@ export function RewindMenu(props: {
       align="end"
       testID={props.testID && `${props.testID}-menu`}
       open={open()}
-      onOpenChange={(next) => { open.set(next); props.onOpenChange(next); }}
+      onOpenChange={(next) => {
+        if (next && props.rowHint && takesTooltipPress()) return;
+        open.set(next);
+        props.onOpenChange(next);
+      }}
       trigger={(
-        <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.revert")}</Text>}>
+        <Tooltip closeOnLift={props.rowHint} sideOffset={6} content={<Text>{t("chat.messageBody.actions.revert")}</Text>}>
           <Button testID={props.testID} variant="ghost" size="icon" class={props.triggerClass}
             accessibilityLabel={t("chat.messageBody.actions.revertAria")}>
             <Icon name="arrow-go-back" class={props.iconClass} />

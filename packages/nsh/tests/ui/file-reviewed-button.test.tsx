@@ -60,6 +60,20 @@ describe("FileReviewedButton", () => {
     }
   });
 
+  test("a finger's hint goes on lifting in a file row and stays elsewhere, and neither toggles", async () => {
+    const app = await openUnit(unit, { platform: "ios", clock: {} });
+    for (const [state, left] of [["row", false], ["compact", true]] as const) {
+      const button = `${unit}-${state}`;
+      await app.dragAndHold(`id:${button}`, { x: 0 }, { hold: 650 });
+      expect(app.shows(`id:${button}-tooltip`)).toBe(true);
+      await app.drop();
+      await app.clock?.runFor(300);
+      expect({ state, shown: app.shows(`id:${button}-tooltip`) }).toEqual({ state, shown: left });
+      expect(probeCount(app, `${button}:onToggle`)).toBe(0);
+      await app.clock?.runFor(1700);
+    }
+  });
+
   test("mirrors the button to the right edge of the RTL frame", async () => {
     const app = await openUnit(unit);
     const frame = app.layout("id:file-reviewed-button-rtl-frame");

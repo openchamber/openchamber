@@ -45,7 +45,7 @@ function ChangedFileOverflow(props: { expanded: boolean; hiddenCount: number; on
     ? t("chat.changedFiles.actions.showFewer")
     : t("chat.changedFiles.actions.otherFiles", { count: props.hiddenCount }));
   return (
-    <Tooltip content={<Text>{label()}</Text>}>
+    <Tooltip closeOnLift content={<Text>{label()}</Text>}>
       <TooltipPressable
         ref={(node: ViewRef) => { toggle = node; }}
         testID={props.testID}

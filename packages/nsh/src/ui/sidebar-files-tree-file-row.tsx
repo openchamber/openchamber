@@ -1,4 +1,4 @@
-import { Clipboard, platform, Text, View } from "nsh";
+import { Clipboard, platform, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { FileDropZone } from "openchamber-native";
 
@@ -22,7 +22,9 @@ import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { toast } from "./toast";
-import { Tooltip, TooltipContent } from "./tooltip";
+import { rowTooltip } from "./row-tooltip";
+import { TooltipContent } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 export type RevealLabelKey = "common.revealPath.finder" | "common.revealPath.fileExplorer" | "common.revealPath.fileManager";
 
@@ -90,6 +92,7 @@ const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-$
 const DROP_TARGET_CLASS = "bg-interactive-selection text-interactive-selection-foreground ring-2 ring-inset ring-primary";
 
 function FileRow(props: FileRowProps) {
+  const menuOpen = signal(false);
   const isDir = () => props.node.type === "directory";
   const canDownload = () => !isDir() && Boolean(props.downloadFile);
   const canRevealPath = () => props.permissions.canReveal && !props.isBrowserClient;
@@ -243,20 +246,24 @@ function FileRow(props: FileRowProps) {
             <View testID={sub(props.testID, "menu-lane")} class="-ms-7 w-7 pe-1 opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100">
               <DropdownMenu
                 testID={sub(props.testID, "menu")}
+                open={menuOpen()}
+                onOpenChange={(open) => {
+                  if (!open || !takesTooltipPress()) menuOpen.set(open);
+                }}
                 align="end"
                 side="bottom"
                 trigger={
-                  <Tooltip content={<Text>{t("diffView.actions.moreActions")}</Text>} side="bottom" sideOffset={6}>
-                    <Button
-                      testID={sub(props.testID, "menu-trigger")}
-                      variant="ghost"
-                      size="icon"
-                      class="h-6 w-6"
-                      accessibilityLabel={t("diffView.actions.moreActions")}
-                    >
-                      <Icon name="more-2-fill" class="h-4 w-4" />
-                    </Button>
-                  </Tooltip>
+                  <Button
+                    testID={sub(props.testID, "menu-trigger")}
+                    variant="ghost"
+                    size="icon"
+                    class="h-6 w-6"
+                    accessibilityLabel={t("diffView.actions.moreActions")}
+                    closeOnLift
+                    tooltip={rowTooltip(t("diffView.actions.moreActions"), { side: "bottom" })}
+                  >
+                    <Icon name="more-2-fill" class="h-4 w-4" />
+                  </Button>
                 }
               >
                 {menuItems({ Item: DropdownMenuItem, Separator: DropdownMenuSeparator, prefix: sub(props.testID, "menu") })}

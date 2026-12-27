@@ -56,11 +56,11 @@ function Arrow(props: { side: TooltipSide }) {
 
 export function TooltipContent(props: TooltipContentProps & { readOpen?: () => boolean | undefined }) {
   const scope = MenuTooltipScope();
-  const blocked = () => tooltipBlockedByMenu(scope);
   const surface = () => props.surface ?? "label";
   const dismissed = signal(false);
   const hold = AttachedHold();
-  if (hold) cleanup(hold.attach(() => !blocked() && !props.disabled));
+  const blocked = () => tooltipBlockedByMenu(scope) && !(hold?.closesOnLift() && hold.open());
+  if (hold) cleanup(hold.attach(() => (hold.closesOnLift() || !tooltipBlockedByMenu(scope)) && !props.disabled));
   const controlled = () => (hold?.open() ? true : props.readOpen?.() ?? props.open);
   const closeDialog = InputEscapeAction();
   const redrawnWhileOpen = props.reach ? untracked(props.reach.open) : false;
@@ -141,6 +141,7 @@ export type TooltipProps = Omit<TooltipContentProps, "apart"> & {
   triggerTestID?: string;
   hold?: boolean;
   renderTrigger?: (bindings: TooltipTriggerBindings) => JSX.Element;
+  closeOnLift?: boolean;
 };
 
 type TooltipTriggerBindings = Pick<ViewProps, "ref" | "onMouseEnter" | "onMouseLeave" | "delayLongPress" | "onTouchStartCapture" | "onTouchMoveCapture" | "onTouchEndCapture" | "onTouchCancelCapture" | "tooltip">;
@@ -236,7 +237,7 @@ export function Tooltip(props: TooltipProps) {
     apart?.leave();
     finger.events.onTouchStartCapture(event);
   };
-  const finger = touchHold(() => props.open !== undefined || props.hold === false);
+  const finger = touchHold(() => props.open !== undefined || props.hold === false, () => props.closeOnLift === true);
   const open = () => {
     if (props.reach && !touch) return finger.open() || props.reach.open();
     return props.open !== undefined ? props.open : finger.open() ? true : undefined;

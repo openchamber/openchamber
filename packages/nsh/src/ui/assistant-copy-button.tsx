@@ -4,6 +4,7 @@ import { t } from "../lib/i18n";
 import { givenProps } from "./given-props";
 import { Icon } from "./icon";
 import { TooltipContent } from "./tooltip";
+import { AttachedHold, takesTooltipPress, useAttachedHold } from "./tooltip-hold";
 
 type AssistantCopyButtonProps = {
   hasCopyableText: boolean;
@@ -13,6 +14,7 @@ type AssistantCopyButtonProps = {
   buttonClass?: string;
   iconClass?: string;
   tooltipLabel?: string;
+  closeOnLift?: boolean;
   ids?: { button: string; icon: string; tooltip: string };
 };
 
@@ -20,17 +22,14 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
   const hint = signal(false);
   const copied = signal(false);
   const tooltipOpen = signal(false);
-  const longPress = signal<"held" | "released" | null>(null);
   let hintTimer: ReturnType<typeof setTimeout> | undefined;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  let tooltipTimer: ReturnType<typeof setTimeout> | undefined;
   let lifetime = 0;
 
   const cancel = () => {
     lifetime++;
     clearTimeout(hintTimer);
     clearTimeout(copiedTimer);
-    clearTimeout(tooltipTimer);
   };
   cleanup(cancel);
 
@@ -41,24 +40,15 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
       copied.set(false);
       hint.set(false);
       tooltipOpen.set(false);
-      longPress.set(null);
     });
   });
 
   const visible = computed(() => props.hasCopyableText && (hint() || copied()));
   effect(() => props.onVisibilityChange?.(visible()));
 
-  const closeTooltip = () => {
-    clearTimeout(tooltipTimer);
-    batch(() => {
-      longPress.set(null);
-      tooltipOpen.set(false);
-    });
-  };
-
   const copy = async () => {
     if (!props.hasCopyableText) return;
-    closeTooltip();
+    tooltipOpen.set(false);
     const started = lifetime;
     const result = await props.onCopyMessage();
     if (result === false || started !== lifetime || !props.hasCopyableText) return;
@@ -75,32 +65,28 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
     });
   };
 
-  const hold = () => {
-    clearTimeout(tooltipTimer);
-    longPress.set("held");
-  };
-  const lift = () => {
-    if (longPress() !== "held") return;
-    longPress.set("released");
-    tooltipTimer = setTimeout(closeTooltip, 1600);
-  };
+  const hold = useAttachedHold(() => props.closeOnLift === true);
   const given = givenProps({
     get testID() { return props.ids?.button; },
     get accessibilityLabel() { return t("chat.messageBody.actions.copyMessageAria"); },
     get accessibilityElementsHidden() { return !props.hasCopyableText; },
     get disabled() { return !props.hasCopyableText; },
     get focusable() { return props.hasCopyableText; },
-    get class() { return `shrink-0 items-center justify-center rounded-[7px] text-muted-foreground disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring ${props.buttonClass ?? "size-6 focus-visible:bg-interactive-hover"} ${props.hasCopyableText && longPress() !== "held" ? "hover:text-foreground" : ""}`; },
-    get delayLongPress() { return props.isTouchContext ? 600 : undefined; },
-    get onLongPress() { return props.isTouchContext ? hold : undefined; },
-    get onPressUp() { return props.isTouchContext ? lift : undefined; },
+    get class() { return `shrink-0 items-center justify-center rounded-[7px] text-muted-foreground disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring ${props.buttonClass ?? "size-6 focus-visible:bg-interactive-hover"} ${props.hasCopyableText ? "hover:text-foreground" : ""}`; },
+    get delayLongPress() { return hold.delay(); },
+    get onTouchStartCapture() { return hold.events.onTouchStartCapture; },
+    get onTouchMoveCapture() { return hold.events.onTouchMoveCapture; },
+    get onTouchEndCapture() { return hold.events.onTouchEndCapture; },
+    get onTouchCancelCapture() { return hold.events.onTouchCancelCapture; },
   });
 
-  return (
+  const button = () => (
     <View
       role="button"
       {...given}
-      onPress={() => void copy()}
+      onPress={() => {
+        if (!takesTooltipPress()) void copy();
+      }}
       onFocus={() => {
         if (!props.hasCopyableText) return;
         hint.set(true);
@@ -108,17 +94,15 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
       }}
       onBlur={() => {
         if (!copied()) hint.set(false);
-        if (longPress() === null) tooltipOpen.set(false);
+        tooltipOpen.set(false);
       }}
       tooltip={
         <TooltipContent
           testID={props.ids?.tooltip}
           sideOffset={6}
           disabled={!props.hasCopyableText}
-          open={longPress() !== null || tooltipOpen()}
-          onOpenChange={(open) => {
-            if (longPress() === null) tooltipOpen.set(open);
-          }}
+          open={tooltipOpen()}
+          onOpenChange={tooltipOpen.set}
         >
           <Text>{props.tooltipLabel ?? t("chat.messageBody.actions.copyAnswer")}</Text>
         </TooltipContent>
@@ -131,4 +115,5 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
       />
     </View>
   );
+  return <AttachedHold.Provider value={hold.slot}>{button}</AttachedHold.Provider>;
 }

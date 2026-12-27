@@ -5,6 +5,7 @@ import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { TOOLTIP_DELAY } from "./tooltip";
+import { takesTooltipPress, touchHold } from "./tooltip-hold";
 
 export type OpenSubtaskButtonProps = {
   sessionId: string;
@@ -26,6 +27,8 @@ export function OpenSubtaskButton(props: OpenSubtaskButtonProps) {
   const tooltipOpen = signal(false);
   let hoverTimer: number | undefined;
   let pointerDown = false;
+  const finger = touchHold(() => false, () => true);
+  const shown = () => tooltipOpen() || finger.open();
 
   const cancelHover = () => {
     if (hoverTimer !== undefined) clearTimeout(hoverTimer);
@@ -70,11 +73,13 @@ export function OpenSubtaskButton(props: OpenSubtaskButtonProps) {
       onPressUp={() => {
         pointerDown = false;
       }}
+      {...finger.events}
       onPress={(event) => {
+        if (takesTooltipPress()) return;
         if (event.clickCount !== 0) closeTooltip();
         props.openSubtask?.(props.sessionId, agentLabel(), props.isMobile);
       }}
-      tooltip={tooltipOpen() ? rowTooltip(label(), {
+      tooltip={shown() ? rowTooltip(label(), {
         open: true,
         testID: props.testID ? `${props.testID}-tooltip` : undefined,
       }) : undefined}

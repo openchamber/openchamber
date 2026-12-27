@@ -73,6 +73,18 @@ describe("TurnChangedFilePills", () => {
     expect(app.count("id:pills-overflow-file-5")).toBe(0);
   });
 
+  test("a finger held on the +N toggle shows its hint until it lifts and expands nothing", async () => {
+    const app = await openUnit("turn-changed-file-pills", { platform: "ios", clock: {} });
+    const hint = `text:${t("chat.changedFiles.actions.otherFiles", { count: 2 })}`;
+    const rest = app.count(hint);
+    await app.dragAndHold("id:pills-overflow-overflow", { x: 0 }, { hold: 650 });
+    expect(app.count(hint)).toBe(rest + 1);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.count(hint)).toBe(rest);
+    expect(app.count("id:pills-overflow-file-5")).toBe(0);
+  });
+
   test("no files draw nothing", async () => {
     const app = await openUnit("turn-changed-file-pills");
     expect(app.count("id:pills-empty-file-0")).toBe(0);

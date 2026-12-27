@@ -31,6 +31,7 @@ export type ButtonProps = {
   autoFocus?: boolean;
   /** A hint on the button's own view (React's tooltip on the trigger), so a menu trigger keeps its button as the element the pointer and the keyboard focus land on. */
   tooltip?: JSX.Element;
+  closeOnLift?: boolean;
   ref?: (node: ViewRef) => void;
   testID?: string;
   class?: string;
@@ -139,7 +140,7 @@ export function Button(props: ButtonProps) {
   const keepsFieldFocus = KeepsFieldFocus();
   const preferFocus = dialogPreferredFocus();
   const icon = createButtonIconSlot();
-  const hold = "tooltip" in props ? useAttachedHold() : null;
+  const hold = "tooltip" in props ? useAttachedHold(() => props.closeOnLift === true) : null;
   const fitsFinger = SettingsButtons();
   const { press, pressDown, focus, blur } = buttonActs(() => view, props);
   let state: ViewProps["accessibilityState"];

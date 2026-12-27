@@ -24,7 +24,9 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import type { IconName } from "./icon";
 import { RewindMenu } from "./rewind-menu";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 import { useFooterSheetActions } from "./use-footer-sheet-actions";
 import type { FooterSheetAction } from "./use-footer-sheet-actions";
 
@@ -287,8 +289,11 @@ export function TranscriptRowActions(props: {
     try { await props.onPin(); }
     finally { pinPending.set(false); }
   };
+  const openFrom = (state: { set: (open: boolean) => void }) => (open: boolean) => {
+    if (!open || !takesTooltipPress()) state.set(open);
+  };
   const trigger = (icon: IconName, label: string) => (
-    <Button variant="ghost" size="icon" class={ROW_ACTION} accessibilityLabel={label}>
+    <Button variant="ghost" size="icon" class={ROW_ACTION} accessibilityLabel={label} closeOnLift tooltip={rowTooltip(label)}>
       <Icon name={icon} class="size-[0.8125rem]" />
     </Button>
   );
@@ -342,12 +347,13 @@ export function TranscriptRowActions(props: {
               <Text class={`${ITEM_TEXT} tabular-nums`}>{props.timestamp}</Text>
             </View>
           ) : <Text class={ITEM_TEXT}>{props.timestamp}</Text> : null}
-          {props.onRevert ? <RewindMenu triggerClass={ROW_ACTION} iconClass="size-[0.8125rem]" onOpenChange={rewind.set} onRevert={props.onRevert} /> : null}
+          {props.onRevert ? <RewindMenu rowHint triggerClass={ROW_ACTION} iconClass="size-[0.8125rem]" onOpenChange={rewind.set} onRevert={props.onRevert} /> : null}
           {props.onCopy ? (
             <Each of={copyRows()} key={(identity: string) => identity}>
               {() => (
                 <AssistantCopyButton
                   hasCopyableText
+                  closeOnLift
                   isTouchContext={false}
                   buttonClass={ROW_ACTION}
                   iconClass="size-[0.8125rem]"
@@ -366,7 +372,7 @@ export function TranscriptRowActions(props: {
             </Tooltip>
           ) : null}
           {!props.prompt && (props.onFork || props.onStartFromAnswer || props.onAskOtherModels || props.onMultiRun) ? (
-            <DropdownMenu align="end" open={branch()} onOpenChange={branch.set}
+            <DropdownMenu align="end" open={branch()} onOpenChange={openFrom(branch)}
               trigger={trigger("chat-forward", t("chat.messageBody.actions.branchMenu"))}>
               <AnswerBranchItems onFork={props.onFork} onStart={props.onStartFromAnswer} onAsk={props.onAskOtherModels} onMultiRun={props.onMultiRun} />
             </DropdownMenu>
@@ -379,7 +385,7 @@ export function TranscriptRowActions(props: {
               </Button>
             </Tooltip>
           ) : null}
-          <DropdownMenu align="end" open={menu()} onOpenChange={menu.set} trigger={trigger("more", t("chat.messageBody.actions.moreActions"))}
+          <DropdownMenu align="end" open={menu()} onOpenChange={openFrom(menu)} trigger={trigger("more", t("chat.messageBody.actions.moreActions"))}
             contentClass={props.prompt ? undefined : "min-w-[136px]"}>
             {props.prompt ? (
               <>

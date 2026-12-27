@@ -1,6 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
+import { t } from "../../src/lib/i18n";
 import { todosSectionStates } from "../../src/ui/todos-section.states";
 import reactDark from "../../units/todos-section/react.dark.layout.json";
 import reactLight from "../../units/todos-section/react.light.layout.json";
@@ -63,6 +64,25 @@ describe("TodosSection", () => {
     await app.press(checkbox);
     expect(probeCount(app, `${unit}-base:complete:release:false`)).toBe(1);
     expect(app.count(id("base-todo-tests-waiting"))).toBe(1);
+  });
+
+  test("a finger held on the checkbox, the handle or the lock shows its hint until it lifts and completes nothing", async () => {
+    const app = await openUnit(unit, { platform: "ios", clock: {} });
+    const holds = [
+      ["base-todo-release-check", t("contextTooltips.workspace.todo.complete")],
+      ["base-todo-release-drag", t("contextTooltips.workspace.todo.reorder")],
+      ["base-todo-tests-waiting", app.accessibility(id("base-todo-tests-waiting"))?.label ?? ""],
+    ];
+    for (const [target, label] of holds) {
+      const hint = `text:${label}`;
+      const rest = app.count(hint);
+      await app.dragAndHold(id(target), { x: 0 }, { hold: 650 });
+      expect({ target, hints: app.count(hint) - rest }).toEqual({ target, hints: 1 });
+      await app.drop();
+      await app.clock?.runFor(300);
+      expect({ target, hints: app.count(hint) - rest }).toEqual({ target, hints: 0 });
+    }
+    expect(probeCount(app, `${unit}-base:complete:release:true`)).toBe(0);
   });
 
   test("editing commits with Enter, cancels with Escape, and commits on blur once", async () => {

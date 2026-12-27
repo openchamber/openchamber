@@ -3,6 +3,7 @@ import { Checkbox as BaseCheckbox } from "nsh/base";
 
 import { FOCUS_FILL } from "./focus";
 import { icons } from "./icons";
+import { takesTooltipPress } from "./tooltip-hold";
 
 export type CheckboxProps = {
   checked: boolean;
@@ -54,7 +55,9 @@ export function Checkbox(props: CheckboxProps) {
       indeterminate={props.indeterminate}
       disabled={props.disabled}
       accessibilityLabel={props.ariaLabel}
-      onChange={({ checked }) => props.onChange(checked)}
+      onChange={({ checked }) => {
+        if (!takesTooltipPress()) props.onChange(checked);
+      }}
       class={native
         ? `relative ${NATIVE_CHECKBOX} min-h-[13px] min-w-[13px] shrink-0 checked:active:bg-[#3793ff] dark:checked:active:bg-[#61a9ff] ${props.class ?? ""}`
         : `${BOX} ${FOCUS_FILL} ${props.class ?? ""}`}

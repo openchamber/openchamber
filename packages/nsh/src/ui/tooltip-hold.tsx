@@ -88,7 +88,7 @@ export function touchHold(controlled: () => boolean, closeOnLift?: () => boolean
   };
 }
 
-type HoldSlot = { open: () => boolean; attach: (ready: () => boolean) => () => void };
+type HoldSlot = { open: () => boolean; closesOnLift: () => boolean; attach: (ready: () => boolean) => () => void };
 
 export const AttachedHold = context<HoldSlot | null>(null);
 
@@ -97,6 +97,7 @@ export function useAttachedHold(closeOnLift?: () => boolean) {
   const finger = touchHold(() => !ready?.(), closeOnLift);
   const slot: HoldSlot = {
     open: finger.open,
+    closesOnLift: () => closeOnLift?.() === true,
     attach: (next) => {
       ready = next;
       return () => {

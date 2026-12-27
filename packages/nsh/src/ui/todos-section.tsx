@@ -224,7 +224,8 @@ export function TodosSection(props: TodosSectionProps) {
             </View>
           )}
         >
-          <View
+          <TooltipView
+            closeOnLift
             testID={rowID("drag")}
             role="button"
             onPress={() => undefined}
@@ -234,15 +235,15 @@ export function TodosSection(props: TodosSectionProps) {
             class={cx("h-6 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground", reveal())}
           >
             <Icon name="draggable" class="size-3.5" />
-          </View>
-          <View class="h-6 justify-center" tooltip={rowTooltip(t(todo().completed ? "contextTooltips.workspace.todo.reopen" : "contextTooltips.workspace.todo.complete"), INSTANT_TOOLTIP)}>
+          </TooltipView>
+          <TooltipView closeOnLift class="h-6 justify-center" tooltip={rowTooltip(t(todo().completed ? "contextTooltips.workspace.todo.reopen" : "contextTooltips.workspace.todo.complete"), INSTANT_TOOLTIP)}>
             <Checkbox
               testID={rowID("check")}
               checked={todo().completed}
               onChange={(checked) => complete(todoId, checked)}
               ariaLabel={t(todo().completed ? "contextTooltips.workspace.todo.reopenAria" : "rightSidebar.contextNotesTodo.todo.actions.markComplete", { text: todo().text })}
             />
-          </View>
+          </TooltipView>
           {isEditing() ? (
             <View class="min-w-0 flex-1">
               <TodoTextEditor testID={rowID("editor")} initial={todo().text} label={label()} maxLength={maxLength()} onCommit={(text) => edit(todoId, text)} onCancel={() => editing.set(null)} />
@@ -253,9 +254,9 @@ export function TodosSection(props: TodosSectionProps) {
                 <Text class={cx("truncate text-start", LABEL, todo().completed ? "text-muted-foreground line-through" : "text-foreground")} style={{ writingDirection: "auto" }}>{todo().text}</Text>
               </View>
               {waiting().length > 0 && !todo().completed ? (
-                <View testID={rowID("waiting")} accessibilityLabel={waitingLabel()} class="shrink-0 text-muted-foreground" tooltip={rowTooltip(waitingLabel(), INSTANT_TOOLTIP)}>
+                <TooltipView closeOnLift testID={rowID("waiting")} accessibilityLabel={waitingLabel()} class="shrink-0 text-muted-foreground" tooltip={rowTooltip(waitingLabel(), INSTANT_TOOLTIP)}>
                   <Icon name="lock" class="size-3" />
-                </View>
+                </TooltipView>
               ) : null}
               {plan() ? (
                 <TooltipView

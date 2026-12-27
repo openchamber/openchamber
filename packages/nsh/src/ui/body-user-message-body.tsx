@@ -28,6 +28,7 @@ import { RewindMenu } from "./rewind-menu";
 import { sessionMentionChipsOf, type SessionMentionSources } from "./session-mention-chips";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 export type UserMessageExtraAction = Omit<ReactExtraAction, "icon"> & { icon: JSX.Element };
 
@@ -280,9 +281,9 @@ export function UserMessageBody(props: UserMessageBodyProps) {
 
   const desktopActions = () => (
     <>
-      {props.onRevert ? <RewindMenu testID={id("revert")} triggerClass={ICON_BUTTON} iconClass={ACTION_ICON} onOpenChange={rewindOpen.set} onRevert={props.onRevert} /> : null}
+      {props.onRevert ? <RewindMenu rowHint testID={id("revert")} triggerClass={ICON_BUTTON} iconClass={ACTION_ICON} onOpenChange={rewindOpen.set} onRevert={props.onRevert} /> : null}
       {canCopyMessage() && hasCopyableText() ? (
-        <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.copyMessage")}</Text>}>
+        <Tooltip closeOnLift sideOffset={6} content={<Text>{t("chat.messageBody.actions.copyMessage")}</Text>}>
           <Button
             testID={id("copy")}
             variant="ghost"
@@ -303,9 +304,12 @@ export function UserMessageBody(props: UserMessageBodyProps) {
         <DropdownMenu
           align="end"
           testID={id("menu")}
-          onOpenChange={(open: boolean) => menuOpen.set(open)}
+          open={menuOpen()}
+          onOpenChange={(open: boolean) => {
+            if (!open || !takesTooltipPress()) menuOpen.set(open);
+          }}
           trigger={(
-            <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.moreActions")}</Text>}>
+            <Tooltip closeOnLift sideOffset={6} content={<Text>{t("chat.messageBody.actions.moreActions")}</Text>}>
               <Button
                 testID={id("more")}
                 size="icon"

@@ -91,6 +91,22 @@ describe("OpenSubtaskButton", () => {
     });
   }
 
+  test("a finger held on the icon shows its hint until it lifts and opens nothing, and a tap opens", async () => {
+    const app = await openUnit("open-subtask-button", { platform: "ios", width: 430, height: 800, clock: {} });
+    const mobile = "open-subtask-button-mobile";
+    await waitForFrench(app);
+    await app.dragAndHold(`id:${mobile}`, { x: 0 }, { hold: 500 });
+    expect(app.shows(`id:${mobile}-tooltip`)).toBe(false);
+    await app.clock?.runFor(150);
+    expect(app.shows(`id:${mobile}-tooltip`)).toBe(true);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.shows(`id:${mobile}-tooltip`)).toBe(false);
+    expect(probeCount(app, `open:${mobile}:Build:true`)).toBe(0);
+    await app.press(`id:${mobile}`);
+    expect(probeCount(app, `open:${mobile}:Build:true`)).toBe(1);
+  });
+
   test("on touch the icon stays in a 36-point lane without growing the row or showing a tooltip", async () => {
     const app = await openUnit("open-subtask-button", { platform: "ios", width: 430, height: 800, clock: {} });
     const mobile = "open-subtask-button-mobile";
