@@ -33,6 +33,7 @@ import { askDirectlyFromNow } from "../host/fetch";
 import { webContextWindowOwner } from "../host/web-context-window";
 import { status } from "../sources/desktop-data";
 import { select } from "../state/bind";
+import { loadReplyUiBlockRenderer } from "../ui/reply-ui-block-renderer";
 import type { AppSyncsKind } from "./app-syncs";
 import { subscribeCatalogEvents } from "./catalog-events";
 import { initializeWithRetries } from "./connection/startup-initialization";
@@ -124,6 +125,7 @@ export function bootLikeReact(kind: AppSyncsKind): () => void {
   effect(() => {
     if (!chatShown()) return;
     askDirectlyFromNow();
+    loadReplyUiBlockRenderer();
     stopAfterChat ??= untracked(startAfterChat);
   });
   if (!booted || !useConfigStore.getState().isInitialized) void initializeWithRetries();

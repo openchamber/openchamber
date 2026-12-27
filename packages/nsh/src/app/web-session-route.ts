@@ -9,6 +9,7 @@ import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
 import { parseRoute } from "@/lib/router/parseRoute";
 
 import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { loadBlocksOfFirstHistory } from "./chat/page-load-blocks";
 import { createRoutedSessionCheck } from "./routed-session-check";
 import { status, transcript as live } from "../sources/desktop-data";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -32,6 +33,7 @@ export function readRoutedSessionAhead(): void {
   const id = routedSession();
   if (!id) return;
   readAhead.set(id);
+  loadBlocksOfFirstHistory(id);
   Data.openSession(id);
 }
 
