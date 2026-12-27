@@ -1,22 +1,24 @@
-import { minutesBetween, type BoardItem } from '../work-board/contracts.js';
+import { minutesBetween, type Board, type ItemState } from '../work-board/contracts.js';
 import type { SquadNote } from '../watch/contracts.js';
-import type { LandingRecord, LandingState } from './contracts.js';
+import { isSquadItem, OPEN_STATES, squadItem, type LandingRecord, type LandingState } from './contracts.js';
 import { newWorkFor, type Desk } from './desk.js';
-import type { Scan } from './scan.js';
+import type { Scan, ScanSources } from './scan.js';
 import type { LandingSettingsStore } from './settings.js';
 import type { LandingStore } from './store.js';
 
 const HOUR_MS = 60 * 60_000;
 const JUDGE_MS = 4 * HOUR_MS;
+const MOVING: readonly ItemState[] = ['ready', 'working', 'proving', 'landing', 'returned', 'unsubmitted', 'needs decision'];
+const ALL_LANDED = 'all landed';
 const WATCHED: LandingState[] = ['judge', 'queued', 'proving', 'landing', 'unsubmitted'];
 
-interface Options {
+export interface LimitsOptions extends Pick<ScanSources, 'sessions' | 'busy'> {
   store: LandingStore;
   settings: LandingSettingsStore;
   desk: Desk;
   stillHolds: Scan['stillHolds'];
   leads: () => Iterable<string>;
-  boardItems: (owner: string) => Promise<BoardItem[]>;
+  boardItems: (owner: string) => Promise<Pick<Board, 'items' | 'unread' | 'complete'>>;
   note: (owner: string, note: SquadNote) => Promise<boolean>;
   now: () => number;
 }
@@ -26,7 +28,7 @@ const hours = (from: number, to: number) => {
   return minutes < 120 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
 };
 
-export const createLimits = ({ store, settings, desk, stillHolds, leads, boardItems, note, now }: Options) => {
+export const createLimits = ({ store, settings, desk, stillHolds, leads, boardItems, note, sessions, busy, now }: LimitsOptions) => {
   const allowed = async ({ state, project }: LandingRecord) => {
     if (state === 'unsubmitted') return HOUR_MS;
     if (state === 'judge' || state === 'queued') return JUDGE_MS;
@@ -59,9 +61,33 @@ export const createLimits = ({ store, settings, desk, stillHolds, leads, boardIt
     store.change(record.id, () => ({ told: mark }));
   };
 
+  const someoneRuns = async (owner: string) => {
+    const running = await busy();
+    return running.has(owner) || [...sessions()].some(({ id, parentID }) => parentID === owner && running.has(id));
+  };
+
+  const tellAllLanded = async (owner: string, from: number, items: Board['items']) => {
+    const records = store.ofOwner(owner);
+    const last = [...records].sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
+    if (last?.state !== 'landed' || last.told === ALL_LANDED) return;
+    const { id, item, title, commit, endedAt = 0 } = last;
+    if (endedAt < from || records.some(({ state }) => OPEN_STATES.includes(state)) || items.some(({ state }) => MOVING.includes(state))) return;
+    const ownSquad = isSquadItem(item) ? `${squadItem(item).squad}/` : null;
+    const squad = items.filter((one) => ownSquad && one.id.startsWith(ownSquad));
+    const toldBySquad = squad.some(({ state }) => state === 'submitted') && !squad.some(({ state }) => state === 'stopped' || state === 'planned');
+    if (toldBySquad || items.some(({ resultAt }) => (resultAt ?? 0) > endedAt) || await someoneRuns(owner)) return;
+    const text = `the last of your work landed: "${title}"${commit ? `, as ${commit.slice(0, 12)}` : ''}. Nothing of yours is working or on its way to the branch now. Start what is left of the goal, or finish and tell the user the result. lead.board shows what still waits for you.`;
+    if (!await note(owner, { id: `all_landed_${id}`, squad: item, kind: 'landed', text })) desk.tell(last, `${item}: ${text}`);
+    store.change(id, () => ({ told: ALL_LANDED }));
+  };
+
   const checkBoard = async (owner: string, from: number) => {
     const open = new Set(store.ofOwner(owner).filter(({ state }) => WATCHED.includes(state)).map(({ item }) => item));
-    for (const { id, title, state, since, free, attempts, resultAt } of await boardItems(owner)) {
+    const { items, unread, complete } = await boardItems(owner);
+    if (complete && !unread.length) {
+      await tellAllLanded(owner, from, items).catch((error: Error) => console.warn(`[landing] could not tell ${owner} that all its work landed:`, error.message));
+    }
+    for (const { id, title, state, since, free, attempts, resultAt } of items) {
       if (since === null || since < from || open.has(id)) continue;
       const waits = state === 'submitted' && now() - since > JUDGE_MS;
       const idle = state === 'ready' && free && now() - since > HOUR_MS;

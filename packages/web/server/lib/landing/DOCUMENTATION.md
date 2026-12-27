@@ -80,6 +80,11 @@ Records live in the `landing_` tables of `<dataDir>/openchamber.sqlite`
 - Limits: `proving` and `landing` the allowed minutes, `judge`, `queued` and
   any finished item 4 hours, `unsubmitted` 1 hour, `ready` 1 hour with a free
   slot. Each item and state is told once, in the lead's batch (`../watch/`).
+- Landed work wakes nobody, so a lead whose last item landed would never go on
+  or tell the user. The same check, every 10 minutes, tells it once when nothing
+  of its work is ready, running or on the way. It waits while
+  part of the board cannot be read or the lead or its subagent is running, and
+  stays silent when a later result or its squad already woke the lead.
 
 ## Decisions
 

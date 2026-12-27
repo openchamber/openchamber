@@ -27,6 +27,8 @@ let archived;
 let squads;
 let store;
 let cardsOff;
+let boardOf;
+let collects;
 
 const git = (directory, ...args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const write = (directory, name, text) => fs.writeFileSync(path.join(directory, name), text);
@@ -52,8 +54,8 @@ const server = () => {
     },
     squads: () => squads,
     leads: () => [LEAD],
-    boardItems: async () => [],
-    note: async (owner, note) => { notes.push({ owner, ...note }); return true; },
+    boardItems: async () => boardOf,
+    note: async (owner, note) => { if (!collects) return false; notes.push({ owner, ...note }); return true; },
     post: async (to, message) => { posts.push({ to, ...message }); },
     archiveState: async (id) => (archived.has(id) ? 'archived' : 'active'),
     directoryOf: async () => repo,
@@ -90,6 +92,8 @@ const script = (name, text) => {
 const last = (item) => store.ofItem(item).at(-1);
 
 beforeEach(() => {
+  boardOf = { items: [], unread: [], complete: true };
+  collects = true;
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'landing-')));
   repo = path.join(root, 'project');
   dataDir = path.join(root, 'data');
@@ -457,6 +461,52 @@ describe('what a submit refuses', () => {
     expect((await submit(runtime, 'ses_one', land)).repeated).toBe(true);
     expect(store.ofItem('ses_one')).toHaveLength(1);
   });
+});
+
+it('tells the lead once when the last of its work landed, and only when it can see all of it', async () => {
+  const runtime = server();
+  await turnOn(runtime, { proof: 'true' });
+  const later = async () => { clock += HOUR; await runtime.tick(); await runtime.settledNow(); };
+  const land = async (name) => {
+    const directory = copyOf(name);
+    write(directory, `${name}.txt`, 'two\n');
+    await submit(runtime, `ses_${name}`, { directory, message: name });
+    await runtime.settledNow();
+    expect(last(`ses_${name}`).state).toBe('landed');
+  };
+  await later();
+  expect(notes).toHaveLength(0);
+  await land('one');
+  boardOf = { items: [{ id: 'ses_two', state: 'working', since: null }], unread: [], complete: true };
+  await later();
+  boardOf = { items: [], unread: ['squads'], complete: true };
+  await later();
+  boardOf = { items: [], unread: [], complete: false };
+  await later();
+  boardOf = { items: [{ id: 'ses_plain', state: 'submitted', since: null, resultAt: clock }], unread: [], complete: true };
+  await later();
+  boardOf = { items: [], unread: [], complete: true };
+  sessions = [{ id: 'ses_helper', parentID: LEAD, directory: repo, title: 'Helper', updated: 0 }];
+  busy = new Set(['ses_helper']);
+  await later();
+  expect(notes).toHaveLength(0);
+  busy = new Set();
+  boardOf = { items: [{ id: 'ses_old', state: 'submitted', since: null }], unread: [], complete: true };
+  await later();
+  await later();
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatchObject({ owner: LEAD, squad: 'ses_one', kind: 'landed', text: expect.stringContaining('last of your work landed') });
+  collects = false;
+  posts = [];
+  await land('two');
+  await later();
+  await later();
+  expect(posts.filter(({ to, text }) => to === LEAD && text.includes('last of your work landed'))).toHaveLength(1);
+  collects = true;
+  await land('three');
+  store.write({ ...last('ses_three'), id: 'dropped', item: 'ses_four', state: 'dropped', endedAt: clock + 1 });
+  await later();
+  expect(notes).toHaveLength(1);
 });
 
 it('waits for the lead when there is no proof, and lands once it judged the item', async () => {

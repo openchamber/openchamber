@@ -1,12 +1,11 @@
 import path from 'node:path';
-import type { BoardItem } from '../work-board/contracts.js';
 import { readWorkflowProcessStart } from '../workflows/process-owner.js';
 import { createLandingActions } from './actions.js';
 import { pruneLogs } from './command.js';
 import { isSquadItem, type LandingRecord, type LandingState } from './contracts.js';
 import { createDesk, type DeskOptions } from './desk.js';
 import { discardSnapshot } from './git.js';
-import { createLimits } from './limits.js';
+import { createLimits, type LimitsOptions } from './limits.js';
 import { createLandingQueue } from './queue.js';
 import { createScan, type FinishedTask, type ScanSources } from './scan.js';
 import { createLandingSettings, type Approval } from './settings.js';
@@ -27,13 +26,11 @@ export interface SquadLandings {
   finishedTasks: (since: number) => FinishedTask[];
 }
 
-export interface LandingOptions extends Omit<ScanSources, 'finishedTasks'>, Pick<DeskOptions, 'post' | 'archiveState'> {
+export interface LandingOptions extends Omit<ScanSources, 'finishedTasks'>, Pick<DeskOptions, 'post' | 'archiveState'>, Pick<LimitsOptions, 'boardItems' | 'note'> {
   dataDir: string;
   approval: Approval;
   squads: () => SquadLandings;
   leads: () => Iterable<string>;
-  boardItems: (owner: string) => Promise<BoardItem[]>;
-  note: Parameters<typeof createLimits>[0]['note'];
   directoryOf: (sessionId: string) => Promise<string | null>;
   environment: () => NodeJS.ProcessEnv;
   now?: () => number;
@@ -49,7 +46,7 @@ export const createLandingRuntime = ({ dataDir, approval, squads, leads, boardIt
   const queue = createLandingQueue({ store, settings, desk, gate, settled: release, environment, directory, now });
   const submit = createSubmit({ store, settings, now });
   const { scan, stillHolds } = createScan({ store, settings, desk, sessions, busy, readReport, finishedTasks: (since) => squads().finishedTasks(since), now });
-  const limits = createLimits({ store, settings, desk, stillHolds, leads, boardItems, note, now });
+  const limits = createLimits({ store, settings, desk, stillHolds, leads, boardItems, note, sessions, busy, now });
   const actions = createLandingActions({ store, settings, queue, directoryOf, now });
 
   let timer: ReturnType<typeof setTimeout> | undefined;

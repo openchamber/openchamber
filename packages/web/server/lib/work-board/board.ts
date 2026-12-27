@@ -146,6 +146,6 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, 
     return { board: boardText(project(owner, sources), notes) };
   };
 
-  return { execute, items: async (owner: string) => project(owner, await gather(owner)).items, summary: async (owner: string) => summaryText(project(owner, await gather(owner))) };
+  return { execute, items: async (owner: string) => project(owner, await gather(owner)), summary: async (owner: string) => summaryText(project(owner, await gather(owner))) };
 };
 export type WorkBoard = ReturnType<typeof createWorkBoard>;

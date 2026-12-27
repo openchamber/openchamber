@@ -23,7 +23,7 @@ const readable = <T>(schema: z.ZodType<T>, value: SQLOutputValue | undefined): T
     return [];
   }
 };
-const NOTE_STATES = { result: 'done', stall: 'silent', limit: 'overdue' };
+const NOTE_STATES = { result: 'done', stall: 'silent', limit: 'overdue', landed: 'landed' };
 const LEAD_CONFIG: Config = { mode: 'batch', minutes: DEFAULT_MINUTES };
 export const NO_RESULT = 'stopped without a result';
 const BATCHED_CAUSES: ReadonlySet<ReportCause | undefined> = new Set(['reply', 'stopped', 'hung']);
@@ -84,7 +84,7 @@ export const openWatchStore = (directory: string, now: () => number) => {
     if (db.get('SELECT 1 FROM watch_events WHERE owner=? AND id=?', [owner, id])) return true;
     const sub = list(owner).find(({ config }) => config.mode !== 'quota' && !config.childIds) ?? create(owner, LEAD_WATCH, LEAD_CONFIG);
     if (sub.config.mode !== 'batch') return false;
-    insert(owner, { id, at: now(), source: kind === 'limit' ? 'landing' : 'squad', watchId: sub.watchId, title: squad, state: NOTE_STATES[kind], text }, true, !quiet);
+    insert(owner, { id, at: now(), source: kind === 'limit' || kind === 'landed' ? 'landing' : 'squad', watchId: sub.watchId, title: squad, state: NOTE_STATES[kind], text }, true, !quiet);
     if (!quiet) schedule(sub);
     return true;
   });
