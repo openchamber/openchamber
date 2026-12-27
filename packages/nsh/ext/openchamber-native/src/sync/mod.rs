@@ -306,6 +306,8 @@ struct HistoryPaging {
     tail_applied: u64,
     missing_part_read_at: Option<Instant>,
     streamed: StreamedText,
+    /// The folder the last read of the tail named.
+    asked_folder: Option<String>,
 }
 
 /// A session the engine follows beside the open one (a /btw fork the
@@ -330,6 +332,10 @@ struct Side {
     /// Moves when a fresh tail replaces the loaded window: an older page asked
     /// for before it would prepend a disconnected one.
     window_revision: u64,
+    /// The last read did not find the session.
+    missing: bool,
+    /// The folder that read named.
+    asked_folder: Option<String>,
 }
 
 thread_local! {
@@ -693,12 +699,14 @@ impl Data {
         variant: Option<String>,
         synthetic: Option<Vec<String>>,
     ) -> Result<(), String> {
-        let (server, project, directory) = with_store(|store| {
-            (store.server.clone(), store.chat.project.clone(), store.directories.get(&session).cloned())
-        })
-        .ok_or("not connected")?;
-        let directory = directory.unwrap_or(project);
+        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let model = choices::model_ref(model, variant)?;
+        let directory = match session_folder(&session) {
+            Some(directory) => directory,
+            None if attachments::need_folder(&attachments) => read_session_folder(&server, &session).await?,
+            None => String::new(),
+        };
+        let server = naming_folder(server, &directory);
         let files = attachments::files(&server, &directory, attachments).await?;
         let prompt = opencode_kit::prompt::Prompt { text, files, agent: agent.filter(|a| !a.is_empty()), model, ..Default::default() };
         let synthetic = synthetic.unwrap_or_default().into_iter().filter(|text| !text.trim().is_empty()).collect();
@@ -711,7 +719,7 @@ impl Data {
         if session.is_empty() {
             return Err("no session to stop".into());
         }
-        hub_write(server, "POST", format!("/api/session/{}/interrupt", encode(&session)), None).await.map(|_| ())
+        hub_write(in_session_folder(server, &session), "POST", format!("/api/session/{}/interrupt", encode(&session)), None).await.map(|_| ())
     }
 
     /// Starts a session in `directory` (the connected project when absent)
@@ -743,7 +751,7 @@ impl Data {
         let files = attachments::files(&server, &directory, attachments).await?;
         here()?;
         let prompt = opencode_kit::prompt::Prompt { text, files, agent: agent.filter(|a| !a.is_empty()), model, ..Default::default() };
-        let made = start_session(server, directory.clone(), metadata, prompt).await?;
+        let made = start_session(naming_folder(server, &directory), directory.clone(), metadata, prompt).await?;
         let id = made.id.to_string();
         // The session is on the server left behind; its id means nothing on this one.
         here()?;
@@ -994,6 +1002,7 @@ fn register(id: String, directory: String) {
         permissions::refresh(permissions::Slot::Open, false);
         inbox::refresh(false);
     }
+    session_folders_listed();
     list_sessions();
 }
 
@@ -1028,10 +1037,80 @@ fn publish_open_transcript() {
 
 /// The workspace sidebar also knows sessions outside the selected data project's list.
 fn remember_history_directory(id: &str) {
-    let missing = with_store(|store| store.directories.get(id).is_none_or(String::is_empty));
-    if missing == Some(true) && let Some(directory) = workspace::loaded_session_directory(id) {
+    if let Some(directory) = workspace::loaded_session_directory(id).filter(|directory| !directory.is_empty()) {
         with_store(|store| store.directories.insert(id.to_owned(), directory));
     }
+}
+
+/// The folder `session` runs in, if anything says so: its row in the lists, which follows a move, or what
+/// it was registered with. Never the window's project, which may belong to another machine.
+fn session_folder(session: &str) -> Option<String> {
+    workspace::loaded_session_directory(session)
+        .or_else(|| with_store(|store| store.directories.get(session).cloned()).flatten())
+        .filter(|directory| !directory.is_empty())
+}
+
+/// `server` with `directory` named on each request, as React's client does (`directoryHeaders`).
+/// OpenChamber finds an isolated space only by the folder; without it the host answers.
+fn naming_folder(server: Server, directory: &str) -> Server {
+    if directory.is_empty() { return server; }
+    let mut headers: Vec<_> = server.request_headers().iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case(FOLDER_HEADER)).cloned().collect();
+    headers.push((FOLDER_HEADER.to_owned(), encode(&opencode_directory(directory))));
+    server.with_request_headers(headers)
+}
+
+const FOLDER_HEADER: &str = "x-opencode-directory";
+
+/// `server` for requests about `session`. An unknown folder stays unnamed: a wrong one would keep the
+/// server from finding the session's machine by its id.
+fn in_session_folder(server: Server, session: &str) -> Server {
+    let directory = session_folder(session).unwrap_or_default();
+    naming_folder(server, &directory)
+}
+
+/// The folder the server says `session` runs in, for one that nothing here knows.
+async fn read_session_folder(server: &Server, session: &str) -> Result<String, String> {
+    let answer = hub_get(server, &format!("/api/session/{}", encode(session))).await?;
+    answer.pointer("/data/location/directory").and_then(Value::as_str).map(str::to_owned)
+        .ok_or_else(|| "the server names no folder for this session".into())
+}
+
+/// Reads the open and the side session again when it was not found and its folder became known, or changed, since.
+fn read_where_it_runs() {
+    read_open_where_it_runs();
+    read_side_where_it_runs();
+}
+
+fn read_side_where_it_runs() {
+    let Some((session, asked)) = with_store(|store| {
+        let side = store.chat.side.as_ref().filter(|side| side.missing)?;
+        Some((side.transcript.session.clone(), side.asked_folder.clone()))
+    }).flatten() else { return };
+    let folder = session_folder(&session);
+    if folder.is_none() || folder == asked { return; }
+    reread_side();
+    permissions::refresh(permissions::Slot::Side, false);
+    bump_side_forms();
+}
+
+fn read_open_where_it_runs() {
+    let Some((session, asked)) = with_store(|store| {
+        let missing = store.chat.paging.failure.as_ref().is_some_and(|error| error.missing);
+        let session = store.chat.transcript.as_ref()?.session.clone();
+        missing.then(|| (session, store.chat.paging.asked_folder.clone()))
+    }).flatten() else { return };
+    let folder = session_folder(&session);
+    if folder.is_none() || folder == asked { return; }
+    reread_open_session();
+    refresh_open_revert(false);
+    permissions::refresh(permissions::Slot::Open, false);
+    inbox::refresh(false);
+}
+
+/// The session lists of this server changed, for every window on it.
+fn session_folders_listed() {
+    each_window(read_where_it_runs);
 }
 
 /// Publishes retained history in the same turn as the session selection.
@@ -1154,6 +1233,7 @@ fn refresh_side_revert() {
         side.revert_revision += 1;
         Some((store.server.clone(), side.transcript.session.clone(), store.chat.side_revision, side.revert_revision))
     }).flatten() else { return };
+    let server = in_session_folder(server, &session);
     connection::spawn(async move {
         let path = format!("/api/session/{}", encode(&session));
         let Ok(value) = hub_get(&server, &path).await else { return };
@@ -1182,6 +1262,12 @@ fn reread_side() {
         store.chat.side_requested += 1;
         Some((store.server.clone(), id, store.chat.side_revision, store.chat.side_requested, plan))
     }).flatten() else { return };
+    let folder = session_folder(&id);
+    let server = naming_folder(server, folder.as_deref().unwrap_or_default());
+    with_store(|store| if let Some(side) = store.chat.side.as_mut() {
+        side.missing = false;
+        side.asked_folder = folder;
+    });
     connection::spawn(async move {
         let result = history_tail::read_window(server, &id, &plan, || {
             with_store(|store| store.chat.side_revision == revision && store.chat.side_requested == ticket) == Some(true)
@@ -1189,7 +1275,11 @@ fn reread_side() {
         let applied = with_store(|store| store.apply_side_window(&id, revision, ticket, plan, result));
         match applied {
             Some(Ok(true)) => live::mirror_side(0, false),
-            Some(Err(error)) => fail(error),
+            Some(Err(error)) => {
+                with_store(|store| if let Some(side) = store.chat.side.as_mut() { side.missing = error.missing; });
+                fail(error);
+                read_side_where_it_runs();
+            }
             _ => {}
         }
         unread_history::publish();
@@ -1272,6 +1362,7 @@ async fn load_older_history(session: String) -> Result<(), String> {
     }).flatten() else { return Ok(()) };
 
     publish_open_transcript();
+    let server = in_session_folder(server, &session);
     let result = read_aligned_older_history(server, &session, &cursor, || {
         with_store(|store| store.is_open_history(&session, revision)).unwrap_or(false)
     }).await;
@@ -1304,6 +1395,7 @@ async fn load_older_side_history(session: String) -> Result<(), String> {
     }).flatten() else { return Ok(()) };
 
     publish_side_history();
+    let server = in_session_folder(server, &session);
     let result = read_aligned_older_history(server, &session, &cursor, || {
         with_store(|store| store.is_side_window(visit, window)).unwrap_or(false)
     }).await;
@@ -2315,6 +2407,7 @@ fn refresh_open_revert(reconnected: bool) {
         store.chat.paging.revert_pending = true;
         Some((store.server.clone(), session, store.chat.revert_revision, store.chat.revert.clone()))
     }).flatten() else { return };
+    let server = in_session_folder(server, &session);
     connection::spawn(async move {
         let path = format!("/api/session/{}", encode(&session));
         let expected_session = session.clone();
@@ -2378,6 +2471,9 @@ fn refresh_open_revert(reconnected: bool) {
         }
     });
 }
+
+#[cfg(test)]
+mod session_folder_tests;
 
 #[cfg(test)]
 mod tests {

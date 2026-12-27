@@ -4,7 +4,7 @@
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::{encode, folder_route, hub_get, with_store};
+use super::{encode, hub_get, in_session_folder, with_store};
 use crate::app_window::{self, window_global};
 
 /// A permission request as the cards read it.
@@ -111,21 +111,21 @@ fn advance(slot: Slot) -> u64 {
     }).unwrap_or_default()
 }
 
-/// The session `slot` follows, with the server and its directory.
-fn followed(slot: Slot) -> Option<(String, opencode_kit::client::Server, String)> {
+/// The session `slot` follows, with the server.
+fn followed(slot: Slot) -> Option<(String, opencode_kit::client::Server)> {
     with_store(|s| {
         let session = match slot {
             Slot::Open => &s.chat.transcript.as_ref()?.session,
             Slot::Side => &s.chat.side.as_ref()?.transcript.session,
         };
-        Some((session.clone(), s.server.clone(), s.directories.get(session).unwrap_or(&s.chat.project).clone()))
+        Some((session.clone(), s.server.clone()))
     })
     .flatten()
 }
 
 /// Which slot follows `session`: the open session first.
 fn slot_of(session: &str) -> Option<Slot> {
-    [Slot::Open, Slot::Side].into_iter().find(|&slot| followed(slot).is_some_and(|(followed, _, _)| followed == session))
+    [Slot::Open, Slot::Side].into_iter().find(|&slot| followed(slot).is_some_and(|(followed, _)| followed == session))
 }
 
 /// Reads `slot`'s requests again; `reset` empties them first (a new session).
@@ -135,10 +135,11 @@ pub(super) fn refresh(slot: Slot, reset: bool) {
     if reset {
         signal.set(PermissionAsks::default());
     }
-    let Some((session, server, directory)) = followed(slot) else { return };
+    let Some((session, server)) = followed(slot) else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
+    let server = in_session_folder(server, &session);
     super::connection::spawn(async move {
-        let route = folder_route(&format!("/api/session/{}/permission", encode(&session)), &directory);
+        let route = format!("/api/session/{}/permission", encode(&session));
         let result = hub_get(&server, &route).await.and_then(|answer| {
             let data = answer.get("data").unwrap_or(&answer);
             serde_json::from_value::<Vec<WireAsk>>(data.clone()).map_err(|e| e.to_string())
@@ -166,7 +167,7 @@ pub(super) fn event(kind: &str, data: &Value) {
     let Some(session) = data["sessionID"].as_str() else { return };
     let answered = (kind == "permission.replied").then(|| data["requestID"].as_str()).flatten();
     for slot in [Slot::Open, Slot::Side] {
-        if followed(slot).is_some_and(|(followed, _, _)| followed == session) {
+        if followed(slot).is_some_and(|(followed, _)| followed == session) {
             if let Some(id) = answered {
                 asks(slot).update(|s| s.items.retain(|a| a.id != id));
             }
@@ -193,7 +194,7 @@ pub(super) async fn respond(session: String, id: String, reply: String, note: Op
         return Err("The server is offline".into());
     }
     let slot = slot_of(&session).ok_or("Session is not open")?;
-    let (_, server, _) = followed(slot).ok_or("Session is not open")?;
+    let (_, server) = followed(slot).ok_or("Session is not open")?;
     let signal = asks(slot);
     let available = signal.with_untracked(|state| state.items.iter().any(|ask|
         ask.id == id && ask.session == session && !ask.responding && match reply.as_str() {
@@ -210,8 +211,8 @@ pub(super) async fn respond(session: String, id: String, reply: String, note: Op
     let request = encode(&id);
     let owner = encode(&session);
     let route = format!("/api/session/{owner}/permission/{request}/reply");
-    let result = super::hub_write(server, "POST", route, Some(reply_body(&reply, note.as_deref()))).await.map(|_| ());
-    if followed(slot).is_some_and(|(followed, _, _)| followed == session) {
+    let result = super::hub_write(in_session_folder(server, &session), "POST", route, Some(reply_body(&reply, note.as_deref()))).await.map(|_| ());
+    if followed(slot).is_some_and(|(followed, _)| followed == session) {
         if result.is_ok() || gone(&result) {
             advance(slot);
             signal.update(|s| s.items.retain(|a| a.id != id));

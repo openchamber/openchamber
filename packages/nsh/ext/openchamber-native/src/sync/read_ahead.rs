@@ -8,7 +8,7 @@ use std::task::Poll;
 use super::history_page::PageError;
 use super::history_tail::{Coverage, CursorUpdate, ReadPlan, Window, read_window};
 use super::streamed_text::seal_followed;
-use super::{Drain, KitTranscript, Store, encode, history_cache, hub_get, model, remember_history_directory, reread_open_session, with_store};
+use super::{Drain, KitTranscript, Store, encode, history_cache, hub_get, in_session_folder, model, remember_history_directory, reread_open_session, with_store};
 
 pub(super) async fn read(id: String) {
     remember_history_directory(&id);
@@ -19,6 +19,7 @@ pub(super) async fn read(id: String) {
         store.reading_ahead.insert(id.clone(), false);
         Some(store.server.clone())
     }).flatten() else { return };
+    let server = in_session_folder(server, &id);
     let plan = plan(&id);
     let path = format!("/api/session/{}", encode(&id));
     let wanted = || with_store(|store| store.reading_ahead.contains_key(&id)) == Some(true);

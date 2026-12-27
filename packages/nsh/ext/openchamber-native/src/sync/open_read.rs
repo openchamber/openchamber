@@ -2,7 +2,7 @@ use std::future::Future;
 
 use nsh_core::prelude::*;
 
-use super::{Drain, Store, connection, fail, history_tail, publish_open_transcript, unread_history, with_store};
+use super::{Drain, Store, connection, fail, history_tail, naming_folder, publish_open_transcript, read_open_where_it_runs, session_folder, unread_history, with_store};
 
 pub(super) fn reread_open_session() {
     if let Some(read) = open_read() {
@@ -36,6 +36,9 @@ fn open_read() -> Option<impl Future<Output = ()>> {
         store.chat.paging.failure = None;
         Some((store.server.clone(), session, store.chat.history_revision, store.chat.paging.tail_requested, plan))
     }).flatten() else { return None };
+    let folder = session_folder(&session);
+    let server = naming_folder(server, folder.as_deref().unwrap_or_default());
+    with_store(|store| store.chat.paging.asked_folder = folder);
     publish_open_transcript();
     Some(async move {
         let current = || with_store(|store| store.is_open_history(&session, revision)
@@ -62,6 +65,7 @@ fn open_read() -> Option<impl Future<Output = ()>> {
             Some(Err(error)) => {
                 publish_open_transcript();
                 fail(error);
+                read_open_where_it_runs();
             }
             _ => {}
         }

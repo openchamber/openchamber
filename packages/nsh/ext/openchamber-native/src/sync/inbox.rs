@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 use opencode_kit::model::{Delivery, parse_inbox_item, sent_by_schedule};
 use serde_json::Value;
 
-use super::{encode, folder_route, hub_get, with_store};
+use super::{encode, hub_get, in_session_folder, with_store};
 use crate::app_window::window_global;
 use crate::transcript::model::FileData;
 
@@ -146,19 +146,18 @@ pub(super) fn refresh(reset: bool) {
         store.chat.inbox_reads
     });
     let followed = with_store(|s| {
-        let session = s.chat.transcript.as_ref()?.session.clone();
-        let directory = s.directories.get(&session).unwrap_or(&s.chat.project).clone();
-        Some((session, s.server.clone(), directory))
+        Some((s.chat.transcript.as_ref()?.session.clone(), s.server.clone()))
     })
     .flatten();
     if reset {
-        let session = followed.as_ref().map(|(session, _, _)| session.clone()).unwrap_or_default();
+        let session = followed.as_ref().map(|(session, _)| session.clone()).unwrap_or_default();
         publish(InboxPrompts { session, items: Vec::new() });
     }
-    let Some((session, server, directory)) = followed else { return };
+    let Some((session, server)) = followed else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
+    let server = in_session_folder(server, &session);
     super::connection::spawn(async move {
-        let route = folder_route(&format!("/api/session/{}/inbox", encode(&session)), &directory);
+        let route = format!("/api/session/{}/inbox", encode(&session));
         let answer = hub_get(&server, &route).await;
         let (latest, changed) = with_store(|store| (store.chat.inbox_reads, store.chat.inbox_changed)).unzip();
         if latest != read {

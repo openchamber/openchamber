@@ -633,12 +633,13 @@ impl Workspace {
             read_child_index(&server).await.map(|index| index.links).unwrap_or_default()
         };
         for parent in parent_ids {
+            let home = super::in_session_folder(server.clone(), &parent);
             let base = format!("/api/session?parentID={}&order=desc&limit=100", super::encode(&parent));
             let mut path = base.clone();
             let mut cursors = HashSet::new();
             let mut loaded = HashSet::new();
             loop {
-                let page = session_page("", hub_get(&server, &path).await?)?;
+                let page = session_page("", hub_get(&home, &path).await?)?;
                 children.extend(page.items.into_iter().filter(|child| loaded.insert(child.id.clone())));
                 let Some(cursor) = page.cursor else { break };
                 if !cursors.insert(cursor.clone()) {
@@ -649,7 +650,8 @@ impl Workspace {
             for (id, owner) in &links {
                 if owner == &parent && !loaded.contains(id) {
                     let path = format!("/api/session/{}", super::encode(id));
-                    if let Ok(response) = hub_get(&server, &path).await {
+                    let home = super::in_session_folder(server.clone(), id);
+                    if let Ok(response) = hub_get(&home, &path).await {
                         let row = listed_row(response.get("data").unwrap_or(&response));
                         if row.id == *id {
                             children.push(row);
@@ -678,6 +680,7 @@ impl Workspace {
             }
         }
         publish(state);
+        super::session_folders_listed();
         Ok(())
         }).await?
     }
@@ -848,6 +851,7 @@ async fn read_sidebar_preview(directory: String) -> Result<(), String> {
     let mut state = shared::<SessionsByDirectory>().get_untracked();
     upsert(&mut state.entries, |entry| entry.directory == directory, active);
     publish(state);
+    super::session_folders_listed();
     Ok(())
 }
 
@@ -966,6 +970,7 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
             publish(archive);
         }
     });
+    super::session_folders_listed();
     Ok(failed)
 }
 
@@ -1207,6 +1212,7 @@ impl SessionEvents {
                 publish(archived);
                 update_session_lists(|rows| events.iter().for_each(|event| apply_to_selected(rows, event)));
             });
+            super::session_folders_listed();
         }
         post(&FILE_LISTENERS, &self.files);
         post(&BACKGROUND_LISTENERS, &self.background);

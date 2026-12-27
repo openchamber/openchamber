@@ -60,7 +60,7 @@ pub(crate) async fn send(
     let set = |target: &Object, key: &str, value: &JsValue| Reflect::set(target, &key.into(), value).map(|_| ()).map_err(|_| failed(key));
     let abort = Reflect::construct(&get(&global, "AbortController")?.unchecked_into::<Function>(), &Array::new()).map_err(|_| failed("AbortController"))?;
     let sent = Object::new();
-    for (name, value) in headers.iter().filter(|(name, _)| !name.eq_ignore_ascii_case("authorization")) {
+    for (name, value) in server.request_headers().iter().chain(headers).filter(|(name, _)| !name.eq_ignore_ascii_case("authorization")) {
         set(&sent, name, &value.as_str().into())?;
     }
     if let Some(auth) = server.auth_header() {

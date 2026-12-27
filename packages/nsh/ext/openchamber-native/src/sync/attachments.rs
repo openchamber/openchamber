@@ -57,6 +57,11 @@ fn deliverable(mime: &str) -> bool {
     )
 }
 
+/// Whether any of `attachments` is stored beside the session, which takes its folder.
+pub(super) fn need_folder(attachments: &[PromptAttachment]) -> bool {
+    attachments.iter().any(|attachment| attachment.restored_url.is_none() && needs_path(&attachment.mime))
+}
+
 /// Whether a file has to reach the model as a path note, as React's
 /// `filesForModel` decides when the model's own input types are unknown.
 fn needs_path(mime: &str) -> bool {
