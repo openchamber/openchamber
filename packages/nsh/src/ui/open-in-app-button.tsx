@@ -14,6 +14,7 @@ import { TooltipContent, TooltipView } from "./tooltip";
 export type OpenInAppButtonProps = {
   directory: string;
   buttonClassName: string;
+  triggerClass?: string;
   isDesktopLocal?: boolean;
   isDesktopSsh?: boolean;
   foreignDisk?: boolean;
@@ -151,7 +152,7 @@ export function OpenInAppButton(props: OpenInAppButtonProps) {
     <ContextMenu
       open={menuOpen()}
       onOpenChange={setMenuOpen}
-      triggerClass="self-start"
+      triggerClass={props.triggerClass ?? "self-start"}
       popupClass={`w-56 max-h-[${windowSize().height * 0.7}px]`}
       trigger={
         <TooltipView

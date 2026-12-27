@@ -198,6 +198,7 @@ function HeaderOpenInApp(props: { directory: string; buttonClassName: string; te
       testID={props.testID}
       directory={props.directory}
       buttonClassName={props.buttonClassName}
+      triggerClass="self-center"
       isDesktopLocal={local()}
       isDesktopSsh={isDesktopSshRuntimeActive()}
       foreignDisk={traitsOf(props.directory).foreignDisk}

@@ -26,3 +26,14 @@ test("a folder on an SSH machine is offered to the editors that open it over SSH
   await app.waitUntil(() => app.texts().some((text) => text.startsWith("over ssh")));
   expect(app.texts()).toContain("over ssh zed /srv/app host:box");
 });
+
+test("the button sits in the middle of the header's row, as its neighbours do", async () => {
+  const app = await open("./header-open-in-app.tsx", { platform: "macos" });
+  await app.waitFor("id:header-open-in");
+  const middle = (id: string) => {
+    const box = app.layout(id);
+    return box && box.y + box.height / 2;
+  };
+  expect(middle("id:header-open-in")).toBeGreaterThan(0);
+  expect(middle("id:header-open-in")).toBe(middle("id:header-row"));
+});

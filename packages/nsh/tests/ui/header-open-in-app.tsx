@@ -34,7 +34,9 @@ useOpenInAppsStore.setState({
 
 mount(() => (
   <View class="p-4">
-    <HeaderProjectControls testID="header" buttonClassName="size-6" projectActionsContext={{ projectRef: { id: "p", path: "/srv/app" }, directory: "/srv/app" }} />
+    <View testID="header-row" class="h-12 flex-row items-center">
+      <HeaderProjectControls testID="header" buttonClassName="size-6" projectActionsContext={{ projectRef: { id: "p", path: "/srv/app" }, directory: "/srv/app" }} />
+    </View>
     <View testID="elsewhere" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: "http://other.test", runtimeKey: "url:http://other.test" })}><Text>Elsewhere</Text></View>
     <View testID="ssh" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: BOX, runtimeKey: "host:box", sshForwarded: true })}><Text>Over SSH</Text></View>
     <Text testID="calls">{calls().join("\n")}</Text>
