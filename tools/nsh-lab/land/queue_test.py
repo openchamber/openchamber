@@ -119,9 +119,7 @@ if sys.argv[1] == "_replay":
     import json, time
     if sys.argv[2] == "close":
         sys.exit()
-    tree, tip, name, machine = sys.argv[2:]
-    if machine == "second":
-        sys.exit(14)
+    tree, tip, name = sys.argv[2:]
     proof = json.load(sys.stdin)
     rule = proof["rule"]
     with open(os.environ["NSH_LAND_HOME"] + "/played", "a+") as log:
@@ -146,7 +144,6 @@ class Queue(unittest.TestCase):
         self.home = self.top / "land"
         (self.home / "copies").mkdir(parents=True)
         self.env = {**os.environ, "NSH_LAND_HOME": str(self.home), "HOME": str(self.top), "TMPDIR": str(self.top), "NSH_LAND_PAUSE": "0", "NSH_LAND_REST": "0.4",
-                    "NSH_LOOP_SECOND": shutil.which("true"),
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         self.env.pop("NSH_LAND_SOURCE", None)
         self.hub, seed = self.top / "hub", self.top / "seed"
@@ -426,15 +423,15 @@ class Queue(unittest.TestCase):
         player.client = "print('# one\\n  DIFF  old\\nIT STARTS AGAIN BY ITSELF once there is room\\n# two\\n  DIFF  new'); raise SystemExit(10)"
         (self.home / "replays/c").mkdir(parents=True)
         with mock.patch.multiple(land, REPLAYS=self.home / "replays", REPO=self.home):
-            self.assertEqual(player.play(dict(proof={}, commit="c"), "tree", "tip", "name", "server"), (False, ["two: new"], 10))
+            self.assertEqual(player.play(dict(proof={}, commit="c"), "tree", "tip", "name"), (False, ["two: new"], 10))
             # An accepted difference that changed has a name too, so the search plays only its scenario.
             player.client = f"print('# one\\n  DIFF  row\\nKNOWN, LOOKS DIFFERENT NOW  one: row'); raise SystemExit(10)"
             job = dict(proof=dict(scenarios=["one", "two"], arguments=["a.mjs"], differences=[["one", "row", ["1", "2"]]]), commit="c")
-            same, keys, _ = player.play(job, "tree", "tip", "name", "server")
+            same, keys, _ = player.play(job, "tree", "tip", "name")
             # The finding says which step failed.
             for said, fault in (("sent\\nFAILED zod\\nno such file", "FAILED zod"), ("sent\\nssh: gone", "ssh: gone"), ("", "it ended with 1")):
                 player.client = f"print('{said}'); raise SystemExit(1)"
-                self.assertEqual(player.play(job, "tree", "tip", "name", "server"), (None, [], 1))
+                self.assertEqual(player.play(job, "tree", "tip", "name"), (None, [], 1))
                 self.assertEqual(player.faults, {"c": fault})
             with mock.patch.object(player, "settle", create=True) as settle:
                 player.postpone({**job, "failed": 3, "seen": ["one: row"]})
@@ -924,7 +921,6 @@ class Queue(unittest.TestCase):
 
     def test_late_pairs_play_when_there_is_room_and_take_nothing_back(self):
         self.pairs(b="clash")
-        self.env["NSH_LOOP_SECOND"] = str(self.top / "none")  # Without a second machine they play on the server.
         answers = {**self.queue({name: "new" for name in "ab"}), **self.queue({"e": ("newer", "a"), "c": "BREAKS A"})}
         self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)
         jobs = {}
@@ -984,12 +980,11 @@ class Queue(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps({"commit": name, "at": time.time(), "message": name, "session": name, "proof": {"arguments": [name]}, **more}))
 
-            def taken(machine="second"):
-                found = branch.next(machine)[0]
+            def taken():
+                found = branch.next()[0]
                 return found and found["commit"]
             job("old", late=1, at=time.time() - 9000)
             job("older", late=1, at=time.time() - 9999)
-            self.assertIsNone(taken("server"))
             job("new")
             self.assertEqual([taken(), taken(), taken()], ["new", "old", None])
             # The cause of the first is looked for apart, so the next one plays.
@@ -998,7 +993,7 @@ class Queue(unittest.TestCase):
             # A new one with the same scenario does not wait for the end of that search.
             space["same_pair"] = lambda one, other: {one["commit"], other["commit"]} == {"twin", "old"}
             job("twin")
-            self.assertEqual(taken("server"), "twin")
+            self.assertEqual(taken(), "twin")
             (self.home / "replays/twin/job.json").unlink()
             branch.taken = {"new": {"commit": "new", "proof": {}}}
             branch.refused = time.time()
@@ -1025,7 +1020,7 @@ class Queue(unittest.TestCase):
         for path in (self.home / "replays").glob("*/job.json"):
             job = json.loads(path.read_text())
             if job["message"].endswith("a"):
-                self.put(path, {**job, "session": "another", "at": time.time() - 4000})
+                self.put(path, {**job, "session": "another", "at": time.time() - 4000, "after": time.time() + 3600})
         self.prepare_the_tip()
         path = self.home / "replays/history.jsonl"
         for _ in range(600):
@@ -1034,7 +1029,7 @@ class Queue(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertEqual((found["a"]["result"], found["b"]["result"]), ("dropped", "same"))
-        # It stays for the second machine, which has no room here.
+        # It stays for later. `after` keeps it from playing within this test.
         self.assertEqual([job["message"] for job in self.owed()], ["fix: a"])
         said = {verb: subprocess.run([str(self.home / "land"), verb], env=self.env, stdout=subprocess.PIPE, text=True).stdout for verb in ("news", "status")}
         self.assertIn("NOT REPLAYED, it waited for over an hour", said["news"])

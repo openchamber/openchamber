@@ -830,9 +830,16 @@ compile_ahead() {
 # A round that changes how bases are prepared prepares its own, with its own kit, before it is pushed. Broken, such a change once
 # left everybody without a new base for 50 minutes.
 BASE_MAKERS='^(tools/nsh-lab/loop/[^/]+\.(py|ts|mjs|js|conf)|tools/nsh-lab/land/build|packages/nsh/patches/nsh-compiler/.*|packages/nsh/scripts/nsh[^/]*|packages/nsh/nsh\.json)$'
+# These only play, compare or measure pages and no base is made with them. An edit of play.mjs once held a round for 3 minutes.
+# A new or a deleted one still counts, because the kit is installed whole.
+ONLY_PLAY='^tools/nsh-lab/loop/((play|side|driver|motion|probe|profile|wasm-names|native-compare|native-diff|texts)\.mjs|(held-clock|page-kit)\.js|(findings|sweep|load)\.py)$'
+base_makers() {
+  git -C "$L/repo" diff --name-only --no-renames "$1" "$commit" | grep -E "$BASE_MAKERS" |
+    grep -vxF -f <(git -C "$L/repo" diff --name-only --no-renames --diff-filter=M "$1" "$commit" | grep -E "$ONLY_PLAY"; echo ' ') || true
+}
 rehearse() {
   local loop=${L%/*}/nsh-loop paths
-  paths=$(git -C "$L/repo" diff --name-only --no-renames "$1" "$commit" | grep -E "$BASE_MAKERS" | grep -v '\.md$' || true)
+  paths=$(base_makers "$1" | grep -v '\.md$' || true)
   [[ -n $paths && -f $loop/kit/worker.py ]] || return 0
   rm -rf "$loop/rehearsal-kit"
   mkdir "$loop/rehearsal-kit"

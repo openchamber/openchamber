@@ -649,7 +649,7 @@ def between_react_and_nsh(differences, sides):
     return [item for item in two if item[2][0] != item[2][1]]
 
 
-def replay(tree, tip, name, machine, proof):
+def replay(tree, tip, name, proof):
     """Plays the saved pair of a landed change on this tree, for `land replays`. Ends with 0 when it is what the author saw, 10
     when it differs or breaks off, and anything else when the machine failed. The place
     stays for the next pair."""

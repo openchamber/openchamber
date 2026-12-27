@@ -954,7 +954,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "19247f2fe9acda85e4ed9463d9f1d0731464a55e71f2e7328f5c366293dd2cfb"
+      "sha256": "3c4e9bcf95c802a10df3edcf7fd25b51acd658cf0342d57c6991cb5f1da78b54"
     },
     "land/build": {
       "executable": true,
@@ -962,7 +962,7 @@
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "6182e6e84341834e9c275957b9ca3001e274febbce09b85bf6830ebf2b84ab90"
+      "sha256": "a8074443d371b3da834840c976fc82e4e6a948e03aca71980a31c732e790a16c"
     },
     "land/compress.mjs": {
       "executable": false,
@@ -982,11 +982,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "12ab66b388d4b1121da87bfde63bd414a1c7e346303f5a1b80fad3244d964e96"
+      "sha256": "03ea788b2fa9b1520b5acd83fc57b4dcffcebdcdfb964f16ae25c645a7670d91"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "01fee87259cea579148648d41e7aaa3d959be9ac937a05409d90282e528c44e7"
+      "sha256": "ffcb3aa7bc057fa5b23d6e912b48e81aaac4d5b2706f7b0eb2334d5e6b4f0ede"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1006,7 +1006,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "d6a4bae4c550a3815cb55ae1c1ecf3b9393088fffd8ed73d0af3410b617981e0"
+      "sha256": "6838134b97fe91d0a9ce8afd80c607117c77023685bb13d24e8bb6903ca7b505"
     },
     "live/README.md": {
       "executable": false,
@@ -1286,7 +1286,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "19085007bbca1d519899adc17f6d9deab1ba036c1e7e18f7364cc10f632a326a"
+      "sha256": "24d1fa4cd89336e7cdb1a14bda903f6fdd25f31dd2a1f4fdcd779081f032b024"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -2058,7 +2058,7 @@
     },
     "loop/tests/test_replay.py": {
       "executable": false,
-      "sha256": "2efb66c7c558e9824f721def3cc4f6d3bd703a16111a9c6013e9e82792564cf4"
+      "sha256": "8268a884977530c8fbfb86aa630505f37ef4894c145e067bd49e0eead37c2c61"
     },
     "loop/tests/test_saved.py": {
       "executable": false,

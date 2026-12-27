@@ -553,6 +553,37 @@ class Compressed(unittest.TestCase):
             (root / "scripts/nsh").write_text("other settings")
             self.assertEqual(run("remember_cargo; cargo_ahead web", "third").strip(), "The settings of the compile are others now")
 
+    def test_only_what_makes_a_base_has_one_prepared_before_the_landing(self):
+        source = Path(__file__).with_name("worker.sh").read_text()
+        functions = source[source.index("BASE_MAKERS="):source.index("rehearse() {")]
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "repo"
+            loop = repo / "tools/nsh-lab/loop"
+            loop.mkdir(parents=True)
+
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", *args], cwd=repo, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+            def makers(*edited, gone=()):
+                for name in edited:
+                    (loop / name).write_text("new")
+                for name in gone:
+                    (loop / name).unlink()
+                git("add", "-A")
+                git("commit", "-qm", "x")
+                said = subprocess.run(["bash", "-c", f"set -euo pipefail\n{functions}\nL={folder} commit=HEAD\nbase_makers {first}"], check=True, stdout=subprocess.PIPE, text=True).stdout
+                git("reset", "-q", "--hard", first)
+                return [Path(line).name for line in said.splitlines()]
+            git("init", "-q")
+            for name in ("play.mjs", "pages.mjs", "worker.py", "sweep.py"):
+                (loop / name).write_text("old")
+            git("add", "-A")
+            git("commit", "-qm", "x")
+            first = git("rev-parse", "HEAD")
+            self.assertEqual(makers("play.mjs", "sweep.py"), [])
+            self.assertEqual(makers("play.mjs", "pages.mjs", "worker.py"), ["pages.mjs", "worker.py"])
+            self.assertEqual(makers("side.mjs", gone=["play.mjs"]), ["play.mjs", "side.mjs"], "the kit is installed whole")
+
     def test_what_fails_on_the_branch_too_refuses_nobody(self):
         source = Path(__file__).with_name("worker.sh").read_text()
         functions = source[source.index("lines_of() {"):source.index("# Keep the per-file landing rule when tests")]

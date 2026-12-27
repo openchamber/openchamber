@@ -81,17 +81,15 @@ TURN_PAUSE = min(2, REST / 4)
 PAUSE = int(os.environ.get("NSH_LAND_PAUSE", 120))
 # Seconds between two looks at whether a request for a compile is done.
 LOOK = min(5, PAUSE) or 0.2
-# Pairs that play at a time on each machine. Each also waits for memory there by itself.
-# The second machine counts while loop/loop would use it. It went to another project on 26 December, so now the server plays all of them.
-HAS_SECOND = os.access(os.environ.get("NSH_LOOP_SECOND", Path.home() / ".openchamber-nsh/second.sh"), os.X_OK)
-PLAYERS = {**({"second": 2} if HAS_SECOND else {}), "server": 2 if HAS_SECOND else 3}
+# Pairs that play at a time. Each also waits for memory on the server by itself.
+PLAYERS = 3
 # Seconds for one pair: to play it, and in all once it differed and the cause is looked for. Waiting in the line counts, because
 # its place holds disk meanwhile. One search once went on for five hours, and nothing else played.
 PLAYING, SEARCHING = float(os.environ.get("NSH_LAND_PLAYING", 1800)), 2 * float(os.environ.get("NSH_LAND_PLAYING", 1800))
 # A pair that has waited longer is listed and leaves the line. Agents must not wait for replays. It plays when hardly anything else
-# waits: one such pair at a time, the newest landing first, on the machine that builds nothing if there is one.
+# waits: one such pair at a time, the newest landing first.
 LATE = 3600
-LATE_ON, LATE_KEPT = os.environ.get("NSH_LAND_LATE_ON", "second" if HAS_SECOND else "server"), 3 * 86400
+LATE_KEPT = 3 * 86400
 # A new pair without room asks again within this time, unless it plays or is done by then.
 REFUSED_FOR = 60
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
@@ -102,7 +100,6 @@ LANDED = "nsh-landed"  # In the Git folder of a copy: when its last landed chang
 OWN_CODE = ("tools/nsh-lab/land/land.py",)
 MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
 LOOKS_DIFFERENT = "KNOWN, LOOKS DIFFERENT NOW  "  # `replay` in loop/loop starts such a line with this.
-NO_ROOM = 14  # The second machine takes no pair now.
 UNBUILT = 13  # The page of these files does not build.
 SILENCE = float(os.environ.get("NSH_LAND_SILENCE", 600))  # A connection that died. A pair speaks at every scenario and every 30 s of waiting.
 # More commits than this taken back in an hour come from the lab or from React, not from that many changes.
@@ -1067,13 +1064,13 @@ class Replays:
         if spent(job) > (SEARCHING * (3 if "late" in job else 1) if differed else PLAYING):
             raise Stopped(f"stopped after {spent(job) / 60:.0f} min" + (f" of looking for the cause. It differed: {'; '.join(differed)}" if differed else ""))
 
-    def play(self, job, tree, tip, name, machine):
+    def play(self, job, tree, tip, name):
         """(True: the same, False: not, None: the machine failed), what differed, and the exit code."""
         self.go_on(job)
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as proof:
             proof.write(json.dumps(job["proof"]).encode())
             proof.seek(0)
-            process = subprocess.Popen([sys.executable, "-c", self.client, "_replay", tree, tip, name, machine], cwd=REPO,
+            process = subprocess.Popen([sys.executable, "-c", self.client, "_replay", tree, tip, name], cwd=REPO,
                                        stdin=proof, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
             size, spoke, code, ended = 0, time.time(), None, None
             while code is None:
@@ -1098,7 +1095,7 @@ class Replays:
             output.seek(0)
             said = output.read().decode(errors="replace") + (f"\n{ended or f'Not a word for {SILENCE:.0f} s'}\n" if code == 124 else "")
         with (REPLAYS / job["commit"] / "log").open("a") as log:
-            log.write(f"\n== {time.strftime('%H:%M:%S')} tree {tree[:10]} on {machine}: {code}\n{said}")
+            log.write(f"\n== {time.strftime('%H:%M:%S')} tree {tree[:10]}: {code}\n{said}")
         if ended:
             raise ended
         scenario, known, keys = "", {(one[0], one[1]) for one in job["proof"].get("differences", [])}, []
@@ -1111,14 +1108,14 @@ class Replays:
                 keys.append(f"{scenario}: {line[8:].strip()}")
             elif line.startswith(LOOKS_DIFFERENT):
                 keys.append(f"{line[len(LOOKS_DIFFERENT):].strip()} (accepted, but it looks different now)")
-        if code not in (0, DIFFERS, NO_ROOM):  # A step that failed says so before its output, anything else last.
+        if code not in (0, DIFFERS):  # A step that failed says so before its output, anything else last.
             lines = [line.strip() for line in said.splitlines() if line.strip()] or [f"it ended with {code}"]
             self.faults[job["commit"]] = next((line for line in lines if line.startswith("FAILED ")), lines[-1])[:200]
         return {0: True, DIFFERS: False}.get(code), keys, code
 
-    def close(self, name, machine):
+    def close(self, name):
         with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run([sys.executable, "-c", self.client, "_replay", "close", name, machine], cwd=REPO, stdin=subprocess.DEVNULL,
+            subprocess.run([sys.executable, "-c", self.client, "_replay", "close", name], cwd=REPO, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
 
     def tree(self, commit, tip):
@@ -1135,9 +1132,9 @@ class Replays:
                     git("read-tree", f"--prefix={path}/", f"{tip}:{path}", env=index)
             return git("write-tree", env=index)
 
-    def judge(self, job, tip, name, machine):
+    def judge(self, job, tip, name):
         """What came out, as a line of the history. None to try again later, and "busy" when the machine has something better to do."""
-        found = self.holds(job, git("rev-parse", f"{tip}^{{tree}}"), tip, name, machine)
+        found = self.holds(job, git("rev-parse", f"{tip}^{{tree}}"), tip, name)
         if not isinstance(found, dict) or found["result"] != "differs":
             return found
         if "late" in job:
@@ -1155,7 +1152,7 @@ class Replays:
         try:
             with self.slow:
                 job.update(spent=0, began=time.time())
-                self.conclude(job, tip, "server", lambda: self.look(job, tip, found))
+                self.conclude(job, tip, lambda: self.look(job, tip, found))
         finally:
             with self.guard:
                 self.taken.pop(job["commit"], None)
@@ -1180,7 +1177,7 @@ class Replays:
                 write_json(REPLAYS / job["commit"] / "job.json", {**job, "spent": spent(job), "after": time.time() + REST * 6 * job["waits"]})
                 return "busy"
             finally:
-                self.close(apart, "server")
+                self.close(apart)
 
     def blame(self, job, tip, name):
         """Finds the commit that made the pair differ and takes it back, or says why it stays."""
@@ -1191,7 +1188,7 @@ class Replays:
         played = narrow(job, job["seen"])
 
         def same(tree, on=tip):
-            found = self.holds(played, tree, on, name, "server", patient=True)
+            found = self.holds(played, tree, on, name, patient=True)
             if found == "unbuilt":
                 raise Unclear("left on the branch: an older version does not build with today's tools, so the cause is unknown")
             if not found:
@@ -1203,7 +1200,7 @@ class Replays:
 
         try:
             if same(version(tip)):
-                # It differed on the other machine, or a minute ago. Or only the whole file shows it.
+                # It differed a minute ago. Or only the whole file shows it.
                 whole, played = played is job, job
                 if whole or same(version(tip)):
                     return {"result": "flaky"}
@@ -1243,7 +1240,7 @@ class Replays:
                 with self.guard:
                     newest = self.prepared()
                 if newest != tip:
-                    self.close(name, "server")  # A place stays on the tip it was opened on.
+                    self.close(name)  # A place stays on the tip it was opened on.
                 if newest != tip and same(git("rev-parse", f"{newest}^{{tree}}"), newest):
                     return {"culprit": culprit, "reverted": "repaired by a later landing"}
                 # Taking back edits that were wrongly declared leaves the old look, which the pair may never have matched.
@@ -1261,20 +1258,17 @@ class Replays:
         except Unclear as reason:
             return {"reverted": str(reason)}
 
-    def holds(self, job, tree, tip, name, machine, patient=False):
+    def holds(self, job, tree, tip, name, patient=False):
         """Whether the pair is the same on these files in one of its tries."""
         seen, tried, code = [], 0, 0
         for _ in range(TRIES + 1):
             while patient and "late" in job and in_round():
                 self.go_on(job)
                 time.sleep(REST / 4)
-            if machine == "server" and in_round() and not patient:
-                code = NO_ROOM
-            else:
-                same, keys, code = self.play(job, tree, tip, name, machine)
-            if code == NO_ROOM:
+            if in_round() and not patient:
                 # One difference is enough to look closer: `blame` starts with the same files again.
                 return {"result": "differs", "keys": sorted(set(seen))} if seen else "busy"
+            same, keys, code = self.play(job, tree, tip, name)
             if same:
                 return {"result": "flaky" if seen else "same", "keys": sorted(set(seen))}
             if same is False:
@@ -1284,10 +1278,10 @@ class Replays:
                     return {"result": "differs", "keys": sorted(set(seen))}
         return "unbuilt" if code == UNBUILT and patient else None
 
-    def next(self, machine):
+    def next(self):
         with self.guard:
             self.give_up()
-            if machine == "server" and in_round():
+            if in_round():
                 return None, self.tip  # The build of a round comes first there.
             tip = self.prepared()
             if self.replaced:
@@ -1297,8 +1291,8 @@ class Replays:
                 return tip and job.get("after", 0) <= time.time() and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0
             # The server takes up to 20 minutes to prepare the tip after new Rust. Until then what has just landed needs no machine.
             jobs = [job for job in owed() if job["commit"] not in self.taken and playable(job)]
-            # One that a machine has refused looks for room again every few seconds. A late pair must not get it instead.
-            if machine == LATE_ON and len(jobs) < 2 and time.time() - self.refused > REFUSED_FOR \
+            # One that a round has sent away looks for room again every few seconds. A late pair must not get it instead.
+            if len(jobs) < 2 and time.time() - self.refused > REFUSED_FOR \
                     and not any("late" in job and "searched" not in job for job in self.taken.values()):
                 jobs += [job for job in late() if job["commit"] not in self.taken]
             for job in jobs:
@@ -1371,7 +1365,7 @@ class Replays:
                 if other["commit"] not in self.taken and same_pair(job, other) and git("merge-base", "--is-ancestor", other["commit"], tip, check=False).returncode == 0:
                     self.settle(other, {"result": "covered", "keys": [], "by": job["commit"]})
 
-    def conclude(self, job, tip, machine, judge):
+    def conclude(self, job, tip, judge):
         """Writes down what came out, or keeps the pair for later."""
         try:
             found = judge()
@@ -1394,19 +1388,19 @@ class Replays:
             self.settle(job, {"result": "not played", "keys": [str(reason)], **known_culprit(job)})
             return "stopped"
         except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-            print(f"{time.strftime('%H:%M:%S')} {job['commit'][:10]} on {machine}: {error!r}", flush=True)
+            print(f"{time.strftime('%H:%M:%S')} {job['commit'][:10]}: {error!r}", flush=True)
             self.faults[job["commit"]] = repr(error)[:200]
             self.postpone(job)
 
-    def work(self, machine):
+    def work(self):
         name = base = None
         try:
             while (owed() or late()) and not self.replaced:
                 try:
-                    job, tip = self.next(machine)
+                    job, tip = self.next()
                 except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
                     # The Mac slept or GitHub is out of reach.
-                    print(f"{time.strftime('%H:%M:%S')} {machine}: {error!r}", flush=True)
+                    print(f"{time.strftime('%H:%M:%S')} {error!r}", flush=True)
                     self.looked = time.time()
                     job = None
                 if not job:
@@ -1416,12 +1410,12 @@ class Replays:
                 try:
                     if tip != base:
                         if name:
-                            self.close(name, machine)
+                            self.close(name)
                         name, base = f"replay_{uuid.uuid4().hex}", tip
-                    ended = self.conclude(job, tip, machine, lambda: self.judge(job, tip, name, machine))
+                    ended = self.conclude(job, tip, lambda: self.judge(job, tip, name))
                     if ended == "stopped":
                         # What was killed there may still run, and the place keeps its disk.
-                        self.close(name, machine)
+                        self.close(name)
                         name = base = None
                 finally:
                     if ended != "search":
@@ -1429,7 +1423,7 @@ class Replays:
                             self.taken.pop(job["commit"], None)
         finally:
             if name:
-                self.close(name, machine)
+                self.close(name)
 
     def postpone(self, job):
         failed = job.get("failed", 0) + 1
@@ -1586,7 +1580,7 @@ def replays(_):
             branch = Replays()
             over = threading.Event()
             threading.Thread(target=branch.watch, args=(over,), daemon=True).start()
-            players = [threading.Thread(target=branch.work, args=(machine,)) for machine, count in PLAYERS.items() for _ in range(count)]
+            players = [threading.Thread(target=branch.work) for _ in range(PLAYERS)]
             for player in players:
                 player.start()
             for player in players:
