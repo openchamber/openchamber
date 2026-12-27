@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
 import { createDesktopIdleUpdate } from './idle-update-window.mjs';
+import { DesktopUpdateBusyError } from './idle-update.mjs';
 import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
@@ -4076,7 +4077,17 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       log.info(`[electron] desktop_restart applyUpdate=${applyUpdate} packaged=${app.isPackaged}`);
       if (state.updateInstallPending || state.installingUpdate) return null;
       if (!(await confirmUnsavedPages())) return null;
-      if (applyUpdate) return await idleUpdateController.beginInstall();
+      if (applyUpdate) {
+        try {
+          return await idleUpdateController.beginInstall();
+        } catch (error) {
+          if (!(error instanceof DesktopUpdateBusyError)) throw error;
+          const version = typeof state.pendingUpdate.version === 'string' ? state.pendingUpdate.version : '';
+          const channel = state.updaterChannel || readUpdateChannel();
+          log.info(`[electron] desktop_restart deferring update install (${error.state})`);
+          return idleUpdateController.queue({ version, channel });
+        }
+      }
       setImmediate(() => {
         void performConfirmedQuit({ relaunch: true });
       });

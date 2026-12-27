@@ -1,3 +1,11 @@
+export class DesktopUpdateBusyError extends Error {
+  constructor(state) {
+    super(`OpenChamber is not idle (${state})`);
+    this.name = 'DesktopUpdateBusyError';
+    this.state = state;
+  }
+}
+
 export const createIdleUpdateQueue = ({
   readIdle,
   onChange,
@@ -86,12 +94,15 @@ export const createIdleUpdateQueue = ({
   const beginInstall = () => {
     if (installPromise) return installPromise;
     if (stopped) return Promise.reject(new Error('OpenChamber is quitting'));
-    transition('installing');
-    installPromise = Promise.resolve().then(() => {
+    installPromise = Promise.resolve().then(async () => {
       if (stopped) throw new Error('OpenChamber is quitting');
+      let idle;
+      try { idle = await readIdle(); } catch { idle = { state: 'unknown' }; }
+      if (idle?.state !== 'idle') throw new DesktopUpdateBusyError(idle?.state ?? 'unknown');
+      transition('installing');
       return install();
     }).catch((error) => {
-      reason = 'install-failed';
+      reason = error instanceof DesktopUpdateBusyError ? 'busy' : 'install-failed';
       throw error;
     }).finally(() => {
       phase = 'idle';
@@ -104,7 +115,16 @@ export const createIdleUpdateQueue = ({
   const installNow = async () => {
     const request = queued;
     const isCurrent = () => request !== null && queued === request;
-    if (isCurrent() && await confirmInstall(isCurrent) && isCurrent()) await beginInstall();
+    if (!isCurrent() || !(await confirmInstall(isCurrent)) || !isCurrent()) return;
+    try {
+      await beginInstall();
+    } catch (error) {
+      if (error instanceof DesktopUpdateBusyError) {
+        transition('waiting', request);
+        void checkCurrent();
+      }
+      throw error;
+    }
   };
 
   const cancel = () => {
