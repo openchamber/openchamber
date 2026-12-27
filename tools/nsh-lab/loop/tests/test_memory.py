@@ -117,7 +117,8 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(looks(20, a.ORDINARY), (2, 3, 17))
         looks(20)
         self.assertEqual(looks(20, a.REPLAY, waited=61)[0], 2, "it stands with the others by now")
-        self.assertEqual(looks(6.9)[0], 3 if 6.9 - 3 >= a.BUNDLE + a.LANE else 2)
+        self.assertEqual(looks(3.9)[0], 2)
+        self.assertEqual(looks(4.1)[0], 3)
         looks(20)
         self.assertEqual(looks(2)[0], 2, "less is free than was promised")
         self.line.leave(place)
@@ -198,22 +199,18 @@ class MemoryTests(unittest.TestCase):
         (self.line.history / "test.json").write_text(json.dumps(rows))
         self.assertEqual([self.line.row("test", "a", size=size)["quick"] for size in (1, 2, 3)], [True, None, False])
 
-    def test_all_that_run_for_a_while_keep_no_more_than_five_together(self):
-        rows = [dict(kind="types", need=4, units=[], since=time.time() - 60) for _ in range(8)]
-        self.assertEqual(self.line.still_to_come(rows), 5)
-        self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], past=True)]), 5)
-        self.assertEqual(self.line.still_to_come(rows[:3]), 4, "the one that may take most")
-        self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], since=time.time())]), 9, "one that has just started counts in full")
+    def test_of_all_that_run_for_a_while_only_the_largest_keeps_room(self):
+        rows = [dict(kind="types", need=need, units=[], since=time.time() - 60) for need in (4, 3, 3, 3)]
+        self.assertEqual(self.line.still_to_come(rows), 4)
+        self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], since=time.time())]), 8)
+        self.assertEqual(self.line.still_to_come([*rows, *[dict(rows[0], since=time.time())] * 2]), 12, "those that have just started count in full")
+        self.assertEqual(self.line.still_to_come([dict(row, grew=time.time() - 5) for row in rows]), 13, "so do those that were just given more")
 
-    def test_long_ones_leave_room_for_the_next_short_one(self):
-        long, quick = dict(self.row(5), quick=False, yields=240), dict(self.row(3), quick=True)
-        self.assertFalse(self.turn(7.9, 32, long))
-        self.assertTrue(self.turn(8, 32, long))
-        self.assertTrue(self.turn(3, 32, quick))
-        self.assertTrue(self.turn(8, 32, long, quick), "both start")
-        self.assertTrue(self.turn(5, 32, dict(long, since=time.time() - 241)), "not for ever")
-        self.assertTrue(self.turn(5, 32, dict(long, rank=self.worker.admission.TIP)))
-        self.assertTrue(self.turn(1, 32, long, running=0))
+    def test_nobody_takes_the_room_at_which_a_paused_command_goes_on(self):
+        a, self.left = self.worker.admission, 20
+        for rows, spare in (([{"need": 0, "units": []}], a.TIGHT), ([{"need": 0, "units": [], "paused": 1}], a.EASY)):
+            with mock.patch.object(self.line, "running", lambda: [dict(row, using=0) for row in rows]):
+                self.assertEqual(self.line.room()[0], 20 + a.TIGHT - spare)
 
     def test_short_ones_go_first_but_not_the_work_nobody_waits_for(self):
         self.line.history.mkdir(parents=True, exist_ok=True)
@@ -245,16 +242,12 @@ class MemoryTests(unittest.TestCase):
         long, short = dict(self.row(7, waited=250), quick=False, yields=240), rows[-1]
         self.assertFalse(self.turn(7, 32, long, short))
         self.assertTrue(self.turn(4, 32, long, short))
-        # A ticket of an older kit is judged as that kit does, or both would wait for each other.
-        old = {key: value for key, value in long.items() if key != "yields"}
-        self.assertFalse(self.turn(7, 32, old))
-        self.assertTrue(self.turn(7, 32, old, short))
 
     def test_commands_of_authors_and_replays_yield_for_less(self):
         admission = self.worker.admission
         for name, yields in (("chat", admission.YIELD), ("replay_ab", admission.YIELD), ("record_ab", admission.PATIENT)):
             row = dict(self.line.row("test", name, since=time.time() - 300, size=3), quick=False, need=8)
-            self.assertEqual((row["yields"], self.turn(8, 32, row)), (yields, yields == admission.YIELD), name)
+            self.assertEqual(row["yields"], yields, name)
 
     def test_who_goes_first_and_who_does_not(self):
         rows = [dict(place=f"p{n}", peak=1, cores=1, at=1, size=None, seconds=20) for n in range(5)]
@@ -460,18 +453,17 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual([self.line.usual("types", name)[0] for name in ("chat", "other1")], [self.worker.admission.MOST, 3], "only its own copy reserves more")
 
     def test_what_is_still_to_come(self):
-        """All that is left of the reservation in the first seconds, a part of it later, and always the most that one may take."""
+        """All that is left of the reservation in the first seconds, later only the most that one may take."""
         held = {}
         row = {**self.row(4), "units": ["a", "b"]}
         old = {**row, "since": row["since"] - 21}
         with mock.patch.object(self.worker, "unit_memory", lambda name: held.get(name, 0)):
             self.assertEqual([self.line.still_to_come([row] * several) for several in (0, 1, 3)], [0, 4, 12])
             held.update(a=1, b=1)
-            self.assertEqual([self.line.still_to_come([old] * several) for several in (1, 4, 8)], [2, 2, 4])
-            self.assertEqual(self.line.still_to_come([row, *[old] * 4]), 4)
-            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 4) for kind in ("rust", "seal", "record", "pair")], [4, 4, 4, 2])
-            self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 4])
-            self.assertEqual([self.line.still_to_come([{**old, "kind": "seal", "past": True}] * several) for several in (1, 8)], [0.5, 4])
+            self.assertEqual([self.line.still_to_come([old] * several) for several in (1, 4, 8)], [2, 2, 2])
+            self.assertEqual(self.line.still_to_come([row, row, *[old] * 4]), 6)
+            self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 2])
+            self.assertEqual([self.line.still_to_come([{**old, "kind": "seal", "past": True}] * several) for several in (1, 8)], [0.5, 0.5])
             held["a"] = 9
             self.assertEqual(self.line.still_to_come([row]), 0)
 

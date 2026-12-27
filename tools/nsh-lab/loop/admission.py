@@ -37,23 +37,17 @@ SEAL_PATIENCE = 60
 # A command that usually takes at most QUICK seconds may still pass until PATIENT. On 25 December a test run of 7 GiB stood first for 17
 # minutes, because it never fitted, and 25 others stood behind it for 14 at the median, most of them pairs, types and single tests.
 QUICK, PATIENT = 90, 900
-# GiB that the long ones leave free, so that the next short one starts at once: a pair takes 3.
-LANE = 3
-# An author's command and a replay do so, and stand behind the short ones, for this long; records, clean-base runs in the background and
+# Long ones stand behind the short ones: an author's command and a replay for this long, records, clean-base runs in the background and
 # tickets of older kits for PATIENT. The time counts from the command's first request. With PATIENT for all, on 25 December, compiles of
 # the engine's Rust, which take 100 s, waited for 11 minutes at the median and made up 45% of all waiting, short commands 10 seconds each.
 # Replays had PATIENT until that evening: each stood for all of its 15 minutes, 904 s at the median, and the oldest was 52 minutes behind.
 YIELD = 240
 # Ends of the parts of a command's curve, in seconds since its start.
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
-# What a running command may still take counts in full for its first seconds and then by a part. On 24 December pairs, tests and type
-# checks took next to nothing more after 20 s. Compilers do, but seldom several together. A new base that compiles, the queue's compile and
-# a record take 3 to 11 GiB, and nothing tells beforehand which. Until 25 December all that was left of their reservations was kept free:
-# 14 GiB, while the running commands together took 1.5 more (7 at most) and 14 stood in line. Half is kept now, and pauses are for the rest.
-YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=0.5, record=0.5, release=0.5)
-# GiB kept for all of them together after their first seconds. In 3 hours of samples they took more than that in 0.5% of the looks,
-# and never by more than what stays free besides.
-TOGETHER = 5
+# What a running command may still take counts in full for its first seconds. After that room is kept only for the one that may take
+# most, and pauses are for the rest. On 26 December a part was kept for all of them, up to 5 GiB, and 3 more for the next short one: with
+# nine or more in line for memory, the machine had 19 GiB available at the median of ten looks.
+YOUNG = 20
 # GiB that a command reserves at most. One that once took all the memory must still start again.
 MOST = 8.5
 # A run of more than 10 test files starts with this many GiB and pages bundled at once, and gets more of both while nobody waits. Most of
@@ -208,7 +202,7 @@ class Line:
     def tell(self, name, row):
         with contextlib.suppress(OSError):  # A full disk must not end the measuring.
             self.build.write(self.live / name, json.dumps({"peak": round(row["peak"], 2), "using": round(row["using"], 2),
-                                                           **{key: row[key] for key in ("pauses", "paused", "resumed", "past") if key in row},
+                                                           **{key: row[key] for key in ("pauses", "paused", "resumed", "grew", "past") if key in row},
                                                            **({"need": row["need"], "bundles": row["bundles"]} if row.get("grows") else {})}))
 
     def measured(self, name):
@@ -217,19 +211,18 @@ class Line:
         return {}
 
     def still_to_come(self, rows):
-        """GiB. Those that started in one moment also peak in one, so they count in full, and so does the one that may take most."""
-        more, now, later = [0], [0], [0]
+        """GiB. Those that started in one moment also peak in one, so they count in full. Of the others only the one that may take most."""
+        now, later = 0, [0]
         for row in rows:
-            more.append(max(0, row["need"] - sum(map(self.held, row["units"]))))
+            left = max(0, row["need"] - sum(map(self.held, row["units"])))
             if "past" in row:
-                more[-1] *= LATER[None]
-            # One that stood still has all of its growth before it.
-            young = "paused" in row or time.time() - max(row.get("since", time.time()), row.get("resumed", 0)) < YOUNG
-            if young:
-                now.append(more[-1])
+                left /= 4
+            # One that stood still, or was just given more, has all of its growth before it.
+            if "paused" in row or time.time() - max(row.get("since", time.time()), row.get("resumed", 0), row.get("grew", 0)) < YOUNG:
+                now += left
             else:
-                later.append(more[-1] * (1 if "past" in row else LATER[row.get("kind")]))
-        return max(*more, sum(now) + min(sum(later), TOGETHER))
+                later.append(left)
+        return now + max(later)
 
     def busy(self):
         """Processors in use over the last seconds, whoever uses them."""
@@ -255,7 +248,9 @@ class Line:
         rows = self.running()
         fresh = sum(max(0, row["cores"] - row["using"]) for row in rows if "cores" in row and time.time() - row["since"] < FRESH)
         background = sum(row["using"] for row in rows if row.get("kind") == "record")
-        return [self.left() - self.still_to_come(rows) - TIGHT, os.cpu_count() - self.busy() - fresh + background, len(rows), self.for_pairs(rows)]
+        # One that stands still goes on at EASY, so nobody takes that from it.
+        spare = EASY if any("paused" in row for row in rows) else TIGHT
+        return [self.left() - self.still_to_come(rows) - spare, os.cpu_count() - self.busy() - fresh + background, len(rows), self.for_pairs(rows)]
 
     def for_pairs(self, rows):
         """GiB that pairs may still reserve."""
@@ -314,9 +309,7 @@ class Line:
             memory, processors = gib - sum(other["need"] for other in first), cores - sum(other["cores"] for other in first)
             # Alone it needs nothing left over for others: open pages can hold the rest for hours. A few always run, whoever keeps the
             # machine busy.
-            # Older kits say nothing about being quick, and of a new kind or size nobody knows.
-            lane = LANE if row.get("quick") is False and row["rank"] != TIP and now - row["since"] <= row.get("yields", PATIENT) else 0
-            starts = not running and memory + TIGHT >= row["need"] or memory >= row["need"] + lane and (
+            starts = not running and memory + TIGHT >= row["need"] or memory >= row["need"] and (
                 processors >= row["cores"] or running < max(2, os.cpu_count() // 8))
             if starts:
                 gib, cores, running = gib - row["need"], cores - row["cores"], running + 1
@@ -336,7 +329,7 @@ class Line:
         elif kind in ("tip", "seal"):
             rank = TIP
         quick = rank == ORDINARY and self.quick(kind, size)
-        need, cores, settles = self.usual(kind, name, size)  # Only kits from before LATER read `settles`.
+        need, cores, settles = self.usual(kind, name, size)  # Only older kits read `settles`.
         return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size, quick=quick,
                     yields=YIELD if rank in (ORDINARY, REPLAY) else PATIENT)
 
@@ -469,12 +462,13 @@ class Line:
         line, so no two commands take the same room. Once somebody waits it ends the extra ones and starts no more."""
         with self.locked():
             waits = any(other["rank"] <= ORDINARY or time.time() - other["since"] > OVERDUE.get(other["rank"], float("inf")) for _, other in self.in_need())
-            free = self.left() - self.still_to_come(self.running()) - TIGHT
+            free = self.room()[0]
             more = row["bundles"] - BUNDLES
             if waits or free < 0:
                 more = 0
-            elif more < MOST_BUNDLES - BUNDLES and free >= BUNDLE + LANE:
+            elif more < MOST_BUNDLES - BUNDLES and free >= BUNDLE:
                 more += 1
+                row["grew"] = time.time()
             row.update(bundles=BUNDLES + more, need=row["steady"] + more * BUNDLE)
             self.tell(name, row)
 
