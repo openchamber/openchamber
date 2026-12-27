@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { claim, create, mutate, settle } from './queue.js';
+import { claim, create, dependenciesFor, dependencyMet, mutate, settle } from './queue.js';
 import { taskInputs } from './results.js';
 
 const partial = { outcome: 'partial', summary: 'Offset differs in React too', findings: [{ id: 'offset', title: 'Offset', detail: '2 px' }] };
@@ -55,4 +55,44 @@ it('closes a failed task and refuses what has another way out', () => {
   expect(() => close(pool, 'good')).toThrow('squad.accept');
   expect(() => close(pool, 'later')).toThrow('decision "cancel"');
   expect(pool.state).toBe('running');
+});
+
+it('cancels waiting work of a blocked task also when it would take any result', () => {
+  const pool = squad([{ key: 'audit', brief: 'Audit' }, { key: 'sum', brief: 'Sum', dependsOn: ['audit'], dependencyConditions: { audit: 'result' } }]);
+  run(pool, 'audit', { state: 'needs-decision', summary: 'Which one?', question: 'Which one?' });
+  expect(() => close(pool, 'audit')).toThrow('Work waits for audit: sum');
+  close(pool, 'audit', { dependents: 'cancel' });
+  expect(task(pool, 'sum').state).toBe('cancelled');
+  expect(task(pool, 'audit')).toMatchObject({ state: 'done', outcome: 'blocked', accepted: true });
+  expect(pool.outbox.at(-1).text).toContain('audit (blocked, closed by the owner)');
+});
+
+it('starts work that asked for a pass only when the owner chose so', () => {
+  const needs = (key) => ({ key, brief: key, role: 'execute', dependsOn: ['audit'], dependencyConditions: { audit: 'pass' } });
+  const pool = squad([{ key: 'audit', brief: 'Audit' }, needs('ship')]);
+  run(pool, 'audit', { outcome: 'fail', summary: 'Broken', evidence: ['log'] });
+  close(pool, 'audit', { dependents: 'start' });
+  mutate(pool, 'squad.enqueue', { tasks: [needs('later')] });
+  expect(dependencyMet(pool, task(pool, 'ship'), 'audit')).toBe(true);
+  expect(dependencyMet(pool, task(pool, 'later'), 'audit')).toBe(false);
+});
+
+it('leaves closed work closed whatever its check says, and holds nobody for that check', () => {
+  for (const outcome of ['fail', 'partial', 'pass']) {
+    const pool = squad([{ key: 'fix', brief: 'Fix' }, { key: 'check', brief: 'Check', verifies: 'fix' }, { key: 'next', brief: 'Next', dependsOn: ['fix'] }]);
+    run(pool, 'fix', partial);
+    close(pool, 'fix', { dependents: 'start' });
+    expect(dependenciesFor(pool, task(pool, 'next')).every((key) => dependencyMet(pool, task(pool, 'next'), key))).toBe(true);
+    run(pool, 'check', { ...pass, outcome });
+    expect(task(pool, 'fix')).toMatchObject({ state: 'done', accepted: true, closed: 'Passed to the engine owner' });
+  }
+});
+
+it('asks for the acceptance of work whose check was cancelled with the rest', () => {
+  const pool = squad([{ key: 'fix', brief: 'Fix' }, { key: 'env', brief: 'Env' }, { key: 'check', brief: 'Check', verifies: 'fix', dependsOn: ['env'] }, { key: 'next', brief: 'Next', dependsOn: ['fix'] }]);
+  run(pool, 'fix', pass);
+  run(pool, 'env', partial);
+  close(pool, 'env', { dependents: 'cancel' });
+  expect(pool.tasks.map(({ state }) => state)).toEqual(['done', 'done', 'cancelled', 'queued']);
+  expect(pool.outbox).toMatchObject([{ kind: 'question', key: 'fix' }]);
 });

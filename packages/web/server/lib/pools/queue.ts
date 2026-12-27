@@ -32,7 +32,8 @@ export function dependenciesFor(pool: Pool, item: Item) {
   for (const verifier of pool.tasks) {
     if (verifier.state === 'cancelled') continue;
     if (verifier.verifies && keys.has(verifier.key)) keys.add(verifier.verifies);
-    if (verifier.verifies && verifier.verifies !== item.verifies && keys.has(verifier.verifies)) keys.add(verifier.key);
+    if (verifier.verifies && verifier.verifies !== item.verifies && keys.has(verifier.verifies)
+      && !pool.tasks.find(t => t.key === verifier.verifies)?.closed) keys.add(verifier.key);
   }
   return [...keys];
 }
@@ -45,8 +46,8 @@ function canAnalyze(pool: Pool, task: Item) {
 export function dependencyMet(pool: Pool, item: Item, key: string) {
   const task = pool.tasks.find(t => t.key === key);
   if (task?.state !== 'done') return false;
-  if (task.closed) return true;
   const condition = item.dependencyConditions?.[key] ?? 'accepted';
+  if (task.closed) return condition !== 'pass';
   if (item.verifies === key) return !task.outcome || task.outcome === 'pass';
   if (condition === 'result' && canAnalyze(pool, task)) {
     return task.outcome !== 'blocked' && task.outcome !== 'ready';
@@ -364,14 +365,18 @@ function closeResult(pool: Pool, item: Item, { attempt, reason, dependents }: z.
   if (held.length && !dependents) {
     throw new Error(`Work waits for ${key}: ${held.map(t => t.key).join(', ')}. Add dependents:"start" to let it start with this result, or dependents:"cancel" to cancel it with everything after it.`);
   }
+  if (dependents === 'cancel') cancelAfter(pool, item, reason);
+  if (dependents === 'start') {
+    for (const { dependencyConditions } of held) if (dependencyConditions?.[key]) dependencyConditions[key] = 'accepted';
+  }
   if (state === 'blocked') {
+    const report = item.history?.at(-1)?.report;
     item.state = 'done';
-    item.outcome = outcome ?? 'fail';
+    item.outcome = outcome ?? (report?.outcome === 'partial' ? 'partial' : report?.state === 'failed' || report?.outcome === 'fail' ? 'fail' : 'blocked');
     item.finishedAt ??= Date.now();
     delete item.continueAfterQuestion;
     readdressPending(pool, item);
   }
-  if (held.length && dependents === 'cancel') cancelBranch(pool, item, reason);
   item.closed = reason;
   item.accepted = true;
   delete item.question;
@@ -386,7 +391,7 @@ function closeResult(pool: Pool, item: Item, { attempt, reason, dependents }: z.
   if (pool.state !== 'done') finish(pool);
 }
 
-function cancelBranch(pool: Pool, item: Item, reason: string) {
+function cancelAfter(pool: Pool, item: Item, reason: string) {
   const cancelled = new Set<string>();
   let changed;
   do {
@@ -402,10 +407,19 @@ function cancelBranch(pool: Pool, item: Item, reason: string) {
       changed = true;
     }
   } while (changed);
+  pool.outbox = pool.outbox.filter(({ key }) => !key || !cancelled.has(key));
+  for (const { key, verifies } of pool.tasks) {
+    const author = verifies && cancelled.has(key) && pool.tasks.find(t => t.key === verifies);
+    if (author && author.state === 'done' && author.outcome === 'pass') requestAcceptance(pool, author);
+  }
+}
+
+function cancelBranch(pool: Pool, item: Item, reason: string) {
+  cancelAfter(pool, item, reason);
   delete item.escalated;
   delete item.question;
   (item.decisions ??= []).push({ action: 'cancel', by: pool.owner, at: Date.now(), attempt: item.attempts, reason });
-  pool.outbox = pool.outbox.filter(n => !n.key || (n.key !== item.key && !cancelled.has(n.key)));
+  pool.outbox = pool.outbox.filter(({ key }) => key !== item.key);
   if (pool.state !== 'done') finish(pool);
 }
 
@@ -657,7 +671,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   }
   item.state = 'done';
   item.accepted = item.outcome === 'pass' && !item.requireAcceptance && !verifierOf(pool, item.key);
-  const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
+  const author = item.verifies && pool.tasks.find(t => t.key === item.verifies && !t.closed);
   if (author) {
     author.accepted = item.accepted && !author.requireAcceptance;
     if (item.outcome === 'fail') {

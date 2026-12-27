@@ -85,7 +85,11 @@ it never lets a second writer in. An unreachable machine therefore delays it.
 the outcome stays, the reason is kept in `closed`, and the task counts as
 accepted. Closing a check also accepts the work it checked, unless that work has
 `requireAcceptance`. When other work waits for the result the call is refused
-with its keys until `dependents` says `start` or `cancel`.
+with its keys until `dependents` says `start` or `cancel`. `start` covers the
+work that waits at that moment, also a task that asked for a `pass`. A task
+added later with that condition still waits. A blocked task closes with the
+verdict of its last report, or `blocked` when it gave none. A check of closed
+work changes nothing in it and holds nobody else.
 
 Cancelling a check drops that requirement and asks the owner to accept the
 checked work, and a new check may take its place.

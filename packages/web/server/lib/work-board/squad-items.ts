@@ -73,7 +73,7 @@ const finished = (pool: Pool, item: Item): Placed => {
     return { state: 'submitted', since: finishedAt, why: `passed, waits for your acceptance: ${why ?? ''}`, settledBy: 'squad.accept or squad.rework' };
   }
   if (question) {
-    return { state: 'needs decision', since: finishedAt, why: `${escalated ? 'correction limit reached; ' : 'work after it is held; '}${why ?? ''}`, settledBy: `squad.rework or ${CLOSE}` };
+    return { state: 'needs decision', since: finishedAt, why: `${escalated ? 'correction limit reached; ' : 'work after it is held; '}${why ?? ''}`, settledBy: escalated ? 'squad.resolve' : `squad.rework or ${CLOSE}` };
   }
   return { state: 'submitted', since: finishedAt, why };
 };
