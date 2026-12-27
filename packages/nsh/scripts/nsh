@@ -110,7 +110,12 @@ fi
 # builds two programs one by one. Alone, the describing one asks for other
 # features of rand, sha1 and nsh-engine, so the app's crate and the Linux
 # platform compiled twice. Resolved together with the test program, though
-# still built alone, it shares them. This file is in the key of compiled
+# still built alone, it shares them. The engine's crates are not optimized
+# in the test program: that was three quarters of its compile and the tests
+# take about as long. nsh-testing stays optimized, or a script in a test
+# goes over its 2 seconds. No other build gets this: a package names a
+# profile of its own, a window for development names no test program.
+# This file is in the key of compiled
 # Rust, so the wrapper is written from here. It gives cargo the old PATH
 # back, because build scripts run again when that changes.
 if [ "${CARGO_PROFILE_DEV_DEBUG:-}" = 0 ] && [ -z "${NSH_PLAIN_CARGO:-}" ] && NSH_PLAIN_CARGO="$(command -v cargo)"; then
@@ -122,8 +127,14 @@ if [ "${CARGO_PROFILE_DEV_DEBUG:-}" = 0 ] && [ -z "${NSH_PLAIN_CARGO:-}" ] && NS
 # Written by scripts/nsh.
 app=nsh-app-openchamber-native
 case " $* " in
-  *" --profile "*|*" --release "*) ;;
-  *" -p $app-describe "*) set -- "$@" -p "$app-test" --bin "$app-describe" ;;
+  *" --profile "*|*" --profile="*|*" --release "*) ;;
+  *)
+    case " $* " in *" -p $app-describe "*) set -- "$@" -p "$app-test" --bin "$app-describe" ;; esac
+    case " $* " in *" -p $app-test "*)
+      for crate in nsh-core nsh-base nsh-gpu nsh-js nsh-engine nsh-platform-linux ghostty-term; do
+        set -- --config "profile.dev.package.$crate.opt-level=0" "$@"
+      done ;;
+    esac ;;
 esac
 PATH="$NSH_PLAIN_PATH"
 exec "$NSH_PLAIN_CARGO" --config 'profile.dev.package."*".debug=false' --config 'profile.dev.package.openchamber-native.debug=false' "$@"

@@ -1790,7 +1790,7 @@
     },
     "loop/scenarios/side-chat-permission.mjs": {
       "executable": false,
-      "sha256": "8597758fba4dff303e63a8b2b6e0efb03053024370788a2d5b31820925e1e2db"
+      "sha256": "7e50a380b06bc25a2915480dd4f5b404cc066cca53cfa0bb104d0135b9e67dbe"
     },
     "loop/scenarios/side-two-chats.mjs": {
       "executable": false,
@@ -2038,7 +2038,7 @@
     },
     "loop/tests/test_lean_cargo.py": {
       "executable": false,
-      "sha256": "1e9ef75847bcc658613b78ad63e08e86b95eb1db19559a4784c70ec85dc58d47"
+      "sha256": "6e028c7166d39c8cfffe638c47b597b72cc58d8eec806248d774d7b40efada5f"
     },
     "loop/tests/test_memory.py": {
       "executable": false,

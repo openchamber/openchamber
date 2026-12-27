@@ -10,6 +10,7 @@ from pathlib import Path
 
 NSH = Path(__file__).resolve().parents[4] / "packages/nsh/scripts/nsh"
 APP = "nsh-app-openchamber-native"
+PLAIN = {"nsh-core", "nsh-base", "nsh-gpu", "nsh-js", "nsh-engine", "nsh-platform-linux", "ghostty-term"}
 
 
 class LeanCargo(unittest.TestCase):
@@ -26,7 +27,11 @@ class LeanCargo(unittest.TestCase):
             path, *words = subprocess.run([str(lean), *arguments], env=env, stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()
         self.assertEqual(path, "/usr/bin:/bin")
         self.assertEqual(words[:4], ["--config", 'profile.dev.package."*".debug=false', "--config", "profile.dev.package.openchamber-native.debug=false"])
-        return words[4:]
+        words, self.plain = words[4:], set()
+        while words[1:2] and (level := re.fullmatch(r"profile\.dev\.package\.([\w-]+)\.opt-level=0", words[1])):
+            self.plain.add(level[1])
+            words = words[2:]
+        return words
 
     def test_the_describing_program_shares_the_crates_of_the_test_program(self):
         build = ["build", "--manifest-path", "a b/Cargo.toml", "-p", f"{APP}-describe"]
@@ -36,6 +41,30 @@ class LeanCargo(unittest.TestCase):
         for call in (["build", "-p", f"{APP}-test"], ["build", "-p", f"{APP}-describe", "--profile", "describe"], ["check", "--all-targets"],
                      ["build", "-p", f"{APP}-web", "--config", 'a=["--cfg", "b=\\"c\\""]', "--profile", "web"], ["test", "--", "-p", "x y"]):
             self.assertEqual(self.call(*call), call)
+
+    def test_only_the_test_program_goes_without_an_optimized_engine(self):
+        for call in (["build", "-p", f"{APP}-test"], ["build", "-p", f"{APP}-describe"], ["test", "--no-run", "-p", f"{APP}-test", "-p", "ghostty-term", "--lib"]):
+            self.call(*call)
+            self.assertEqual(self.plain, PLAIN, call)
+        for other in ([], ["--profile", "web"], ["--profile", "runner"], ["--profile=runner"], ["--profile", "describe"], ["--release"]):
+            self.call("build", "-p", f"{APP}-linux-host", *other)
+            self.assertEqual(self.plain, set(), other)
+        for profile in (["--profile", "runner"], ["--profile=runner"], ["--release"]):
+            self.call("build", "-p", f"{APP}-test", *profile)
+            self.assertEqual(self.plain, set(), profile)
+
+    def test_only_a_build_without_debug_information_gets_it(self):
+        block = re.search(r'^if \[ "\$\{CARGO_PROFILE_DEV_DEBUG:-\}" = 0 \].*?^fi$', NSH.read_text(), re.S | re.M)[0]
+        for debug, put in (("0", True), ("1", False), (None, False)):
+            with tempfile.TemporaryDirectory() as package:
+                env = {name: value for name, value in os.environ.items() if name not in ("CARGO_PROFILE_DEV_DEBUG", "NSH_PLAIN_CARGO")}
+                cargo = Path(package, "bin/cargo")
+                cargo.parent.mkdir()
+                cargo.write_text("#!/bin/sh\n")
+                cargo.chmod(0o755)
+                env.update({"package": package, "PATH": f"{cargo.parent}:{env['PATH']}"}, **({"CARGO_PROFILE_DEV_DEBUG": debug} if debug else {}))
+                found = subprocess.run(["sh", "-c", f"{block}\ncommand -v cargo"], env=env, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+                self.assertEqual(found, f"{package}/.nsh/lean-cargo/cargo" if put else str(cargo), debug)
 
 
 class ShellCargo(unittest.TestCase):
