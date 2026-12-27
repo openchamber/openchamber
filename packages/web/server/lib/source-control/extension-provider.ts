@@ -16,6 +16,7 @@ import { isSourceControlString as isString, isSourceControlInteger } from './inp
 import { isSourceControlProviderGuest } from './extension-providers.js';
 import { createPatAccountAuth } from './pat-account-auth.js';
 import { isProviderUsername } from './provider-id.js';
+import { normalizeSshUrl, parseSshUrl } from './ssh-url.js';
 import { createStandardMutations, isThreadId } from './standard-mutations.js';
 import type { z } from 'zod';
 import type { SourceControlJson, SourceControlProviderInputs, SourceControlProviderMethod, SourceControlResourceMethod, ServiceContribution } from '@openchamber/sdk';
@@ -280,7 +281,9 @@ export function createExtensionProvider({
     })).data.user,
     listInstances: async () => [...descriptor.instance.defaultInstances],
   } : null;
-  const accounts = createPatAccountAuth({ descriptor, store, events, verify, probe, classifyFailure, cli });
+  const accounts = createPatAccountAuth({
+    descriptor, store, events, verify, probe, classifyFailure, cli, normalizeSshUrl, parseSshUrl,
+  });
 
   const userOf = async (session: ProviderSession) => {
     const account: SessionAccount | null = session.persisted

@@ -88,6 +88,25 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('an extension provider', () => {
+  it('stores the instance SSH address and recognises remotes on that host and port', async () => {
+    await expect(provider.auth.setSshUrl({ instance: INSTANCE, sshUrl: 'ssh://git@forge-ssh.example:2222' }))
+      .resolves.toEqual({ sshUrl: 'ssh://forge-ssh.example:2222' });
+    expect(await store.readInstance(INSTANCE)).toMatchObject({ sshUrl: 'ssh://forge-ssh.example:2222' });
+    await expect(provider.auth.readSshUrl({ instance: INSTANCE })).resolves.toBe('ssh://forge-ssh.example:2222');
+    await expect(provider.auth.listSshHosts()).resolves.toEqual([{ instance: INSTANCE, sshUrl: 'ssh://forge-ssh.example:2222' }]);
+    expect(provider.auth.ownsHost({
+      host: 'forge-ssh.example', sshPort: 2222, knownInstances: [INSTANCE],
+      knownSshHosts: [{ instance: INSTANCE, sshUrl: 'ssh://forge-ssh.example:2222' }],
+    })).toBe(INSTANCE);
+    expect(provider.auth.ownsHost({
+      host: 'forge-ssh.example', sshPort: 2200, knownInstances: [INSTANCE],
+      knownSshHosts: [{ instance: INSTANCE, sshUrl: 'ssh://forge-ssh.example:2222' }],
+    })).toBeNull();
+    await expect(provider.auth.setSshUrl({ instance: INSTANCE, sshUrl: 'https://forge-ssh.example' }))
+      .rejects.toMatchObject({ sourceControlResponse: { status: 400 } });
+    await expect(provider.auth.setSshUrl({ instance: INSTANCE, sshUrl: null })).resolves.toEqual({ sshUrl: null });
+  });
+
   describe('service-owned login', () => {
     const serviceDescriptor = () => buildExtensionDescriptor({ guestId: 'forge', guest, contribution: {
       ...contribution, token: undefined, login: { kind: 'service', hint: 'Run forge auth login on the server' },

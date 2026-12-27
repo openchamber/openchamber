@@ -62,12 +62,12 @@ describe('extension source-control descriptors', () => {
     const login = { kind: 'service', hint: 'Run forge auth login on the server' };
     const descriptor = build({ login, token: undefined });
     expect(descriptor.authMethods).toEqual({ device: false, pat: false, cli: login });
-    expect(descriptor.settings.map((field) => field.key)).toEqual(['instance']);
+    expect(descriptor.settings.map((field) => field.key)).toEqual(['instance', 'sshUrl']);
     expect(descriptor.extension).not.toHaveProperty('token');
     const published = publicProviderDescriptor(descriptor, 5);
     expect(published.auth).toEqual({ methods: ['cli'], cliTransport: false, login });
     expect(sourceControlProviderListSchema.parse([published])[0].auth.login).toEqual(login);
-    expect(build({ login }).settings.map((field) => field.key)).toEqual(['instance', 'token']);
+    expect(build({ login }).settings.map((field) => field.key)).toEqual(['instance', 'sshUrl', 'token']);
   });
 
   it('derives the id from the guest and freezes the whole descriptor', () => {
@@ -90,7 +90,7 @@ describe('extension source-control descriptors', () => {
     expect(descriptor.capabilities).not.toHaveProperty('reviewDismiss');
     expect(descriptor.capabilities).not.toHaveProperty('reviewUndismiss');
     expect(descriptor.transport).toEqual({ httpsUsername: { kind: 'login' }, managedHttpsInstances: 'any', appendDotGitToHttpsClone: false });
-    expect(descriptor.settings.map((field) => [field.type, field.scope])).toEqual([['instance-url', 'instance'], ['personal-access-token', 'instance']]);
+    expect(descriptor.settings.map((field) => [field.type, field.scope])).toEqual([['instance-url', 'instance'], ['instance-url', 'instance'], ['personal-access-token', 'instance']]);
     expect(descriptor.identity.noReplyEmail).toBeNull();
     expect(descriptor.instances.legacyFlow).toBeNull();
     expect(descriptor).not.toHaveProperty('routeAliases');
@@ -193,7 +193,7 @@ describe('extension source-control descriptors', () => {
     // Branch heads keep the UI's default: an extension cannot turn them off.
     expect(descriptor.presentation.features).not.toHaveProperty('branchHeads');
     expect(descriptor.presentation.features).not.toHaveProperty('submitRequirements');
-    expect(descriptor.settings.map((field) => field.key)).toEqual(['instance', 'token']);
+    expect(descriptor.settings.map((field) => field.key)).toEqual(['instance', 'sshUrl', 'token']);
   });
 
   it('passes the change-based fields through, and still creates through the API', () => {
@@ -213,7 +213,7 @@ describe('extension source-control descriptors', () => {
     expect(descriptor.presentation.features).not.toHaveProperty('branchHeads');
     expect(descriptor.extension.token).toEqual({ header: 'authorization', scheme: 'basic' });
     expect(descriptor.settings.map((field) => [field.key, field.type, field.secret])).toEqual([
-      ['instance', 'instance-url', false], ['username', 'username', false], ['token', 'personal-access-token', true],
+      ['instance', 'instance-url', false], ['sshUrl', 'instance-url', false], ['username', 'username', false], ['token', 'personal-access-token', true],
     ]);
   });
 
@@ -339,7 +339,7 @@ describe('extension source-control descriptors', () => {
     for (const key of ['reviewModel', 'revisions', 'createByPush', 'branchHeads', 'submitRequirements']) {
       expect(plain.features).not.toHaveProperty(key);
     }
-    expect(plain.settings.fields.map((field) => field.kind)).toEqual(['instance-url', 'personal-access-token']);
+    expect(plain.settings.fields.map((field) => field.kind)).toEqual(['instance-url', 'instance-url', 'personal-access-token']);
 
     const change = build({
       terminology: { changeRequest: 'change', ci: 'checks' },

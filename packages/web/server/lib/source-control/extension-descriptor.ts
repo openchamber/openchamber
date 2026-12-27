@@ -95,7 +95,10 @@ export function buildExtensionDescriptor({ guestId, contribution, guest }: {
   if (contribution.token) extension.token = Object.freeze({ header: contribution.token.header, scheme: contribution.token.scheme });
   const login = contribution.login ? Object.freeze({ ...contribution.login }) : null;
 
-  const settings: ProviderDescriptor['settings'][number][] = [Object.freeze({ key: 'instance', type: 'instance-url', secret: false, scope: 'instance' })];
+  const settings: ProviderDescriptor['settings'][number][] = [
+    Object.freeze({ key: 'instance', type: 'instance-url', secret: false, scope: 'instance' }),
+    Object.freeze({ key: 'sshUrl', type: 'instance-url', secret: false, scope: 'instance' }),
+  ];
   if (contribution.token?.scheme === 'basic') {
     settings.push(Object.freeze({ key: 'username', type: 'username', secret: false, scope: 'instance' }));
   }
