@@ -42,19 +42,33 @@ describe("ToolOutputDialog", () => {
     expect(app.texts()).toContain("No output was produced");
   });
 
-  test("a gallery steps through its images with the arrows and the keys, and downloads the shown one", async () => {
+  test("a gallery stops at its ends, steps with the arrows, the keys and the strip, and downloads the shown picture", async () => {
     const app = await openUnit("tool-output-dialog-image", frame);
+    expect(app.texts()).toContain("home.png");
+    await app.keyboard.press("left");
     expect(app.texts()).toContain("home.png");
     await app.press("id:tool-output-image-next");
     expect(app.texts()).toContain("settings.png");
     await app.keyboard.press("right");
+    expect(app.texts()).toContain("settings.png");
+    await app.keyboard.press("left");
     expect(app.texts()).toContain("home.png");
-    await app.press("id:tool-output-image-previous");
+    await app.press("id:tool-output-image-strip-1");
     expect(app.texts()).toContain("settings.png");
     await app.press("id:tool-output-image-download");
     await app.waitUntil(() => probeCount(app, "tool-output-image:download:settings.png") === 1);
     await app.press("id:tool-output-image-close");
     await app.waitUntil(() => probeCount(app, "tool-output-image:open:false") === 1);
+  });
+
+  test("a picture that fails to load says so and offers to try again", async () => {
+    const app = await openUnit("tool-output-dialog-image", frame);
+    await app.failImages("data:image/png*");
+    await app.waitFor("id:tool-output-image-failed");
+    expect(app.texts()).toContain("Image couldn't load");
+    expect(app.count("id:tool-output-image-loading")).toBe(0);
+    await app.press("id:tool-output-image-retry");
+    await app.waitFor("id:tool-output-image-failed");
   });
 
   test("Escape closes a gallery while the pointer shows a button's hint", async () => {

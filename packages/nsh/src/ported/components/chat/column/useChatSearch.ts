@@ -30,7 +30,7 @@ const isApplePlatform = () => platform.os === "macos" || platform.os === "ios";
  * The keymap keystroke of a single-chord shortcut, or null when React's eventMatchesShortcut
  * would never match it: unassigned, empty, several chords, Super on Apple platforms.
  */
-const shortcutKeystroke = (combo: ShortcutCombo): string | null => {
+export const shortcutKeystroke = (combo: ShortcutCombo): string | null => {
   const parsed = parseShortcut(combo);
   if (!parsed || parsed.chords.length !== 1) return null;
   const chord = parsed.chords[0];

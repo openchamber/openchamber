@@ -1,0 +1,173 @@
+import { effect, Image, reduceMotion, Scroll, signal, untracked, View } from "nsh";
+import type { ScrollRef, ViewRef } from "nsh";
+
+import { STRIP_PADDING, thumbnailSide } from "@/components/chat/message/imagePreviewLayout";
+import type { GalleryItem } from "@/components/chat/message/imagePreviewSource";
+
+import { t } from "../lib/i18n";
+import { Checkerboard } from "./checkerboard";
+import { FLOATING_SHADOW } from "./elevation";
+import { Icon } from "./icon";
+import { TooltipContent } from "./tooltip";
+
+const GAP = 6;
+const LOAD_MARGIN = 160;
+const CHECKER_SQUARE = 8;
+const SIDE = thumbnailSide("card");
+const STEP = SIDE + GAP;
+
+type Size = { width: number; height: number };
+
+export type StripFocus = { move: (to: "next" | "previous" | "first" | "last") => void };
+
+function Thumbnail(props: {
+  item: GalleryItem;
+  label: string;
+  current: boolean;
+  focusable: boolean;
+  near: boolean;
+  onPress: () => void;
+  onFocus: () => void;
+  onBlur: () => void;
+  attach: (node: ViewRef | null) => void;
+  testID?: string;
+}) {
+  const wanted = signal(false);
+  const shown = signal<Size | null>(null);
+  const failed = signal(false);
+  effect(() => {
+    if (props.near) wanted.set(true);
+  });
+  const box = (): Size => {
+    const size = shown();
+    if (!size) return { width: SIDE, height: SIDE };
+    const scale = Math.min(1, SIDE / size.width, SIDE / size.height);
+    return { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) };
+  };
+  return (
+    <View
+      ref={(node) => props.attach(node)}
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ current: props.current }}
+      focusable={props.focusable}
+      onPress={() => props.onPress()}
+      tooltip={<TooltipContent sideOffset={8}>{props.label}</TooltipContent>}
+      onFocus={() => props.onFocus()}
+      onBlur={() => props.onBlur()}
+      class="relative shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-muted focus-visible:ring-2 focus-visible:ring-ring"
+      style={{ width: SIDE, height: SIDE }}
+    >
+      {wanted() && !failed() ? (
+        <View class={shown() ? "relative" : "relative opacity-0"} style={box()}>
+          {shown() ? <Checkerboard width={box().width} height={box().height} square={CHECKER_SQUARE} /> : null}
+          <Image
+            src={props.item.url}
+            class="h-full w-full"
+            style={{ objectFit: "fill" }}
+            accessibilityElementsHidden
+            onLoad={({ size }) => {
+              if (size.width > 0 && size.height > 0) shown.set({ width: size.width, height: size.height });
+              else failed.set(true);
+            }}
+            onError={() => failed.set(true)}
+          />
+        </View>
+      ) : null}
+      {failed() ? <Icon name="image" class="absolute size-5 text-muted-foreground" /> : null}
+      {props.current ? <View class="pointer-events-none absolute inset-0 rounded-md border-2 border-primary" /> : null}
+    </View>
+  );
+}
+export function ImagePreviewStrip(props: {
+  items: readonly GalleryItem[];
+  index: number;
+  room: number;
+  labelOf: (index: number) => string;
+  onSelect: (index: number) => void;
+  onFocusChange: (focused: boolean) => void;
+  controls: (strip: StripFocus) => void;
+  testID?: string;
+}) {
+  const nodes = new Map<number, ViewRef>();
+  const focusIndex = signal(untracked(() => props.index));
+  const offset = signal(0);
+  let scroller: ScrollRef | undefined;
+  let placed = false;
+
+  const contentWidth = () => props.items.length * STEP - GAP + STRIP_PADDING * 2;
+  const width = () => Math.min(contentWidth(), props.room);
+  const startOf = (index: number) => STRIP_PADDING + index * STEP;
+  const near = (index: number) => {
+    const start = startOf(index);
+    return start + SIDE >= offset() - LOAD_MARGIN && start <= offset() + width() + LOAD_MARGIN;
+  };
+
+  const bringIntoView = (index: number) => {
+    const from = untracked(offset);
+    const room = untracked(width);
+    const start = startOf(index);
+    const target = start < from ? start : start + SIDE > from + room ? start + SIDE - room : from;
+    if (target === from) return;
+    const animated = placed && !untracked(reduceMotion);
+    setTimeout(() => scroller?.scrollTo({ x: target, animated }), 0);
+  };
+
+  effect(() => {
+    const index = props.index;
+    width();
+    focusIndex.set(index);
+    bringIntoView(index);
+    placed = true;
+  });
+
+  props.controls({
+    move: (to) => {
+      const last = props.items.length - 1;
+      const from = untracked(focusIndex);
+      const target = to === "first" ? 0 : to === "last" ? last : Math.max(0, Math.min(last, from + (to === "next" ? 1 : -1)));
+      focusIndex.set(target);
+      bringIntoView(target);
+      nodes.get(target)?.focus();
+    },
+  });
+
+  return (
+    <View
+      testID={props.testID}
+      role="toolbar"
+      accessibilityLabel={t("chat.imageViewer.strip.label")}
+      class={`pointer-events-auto max-w-full overflow-hidden rounded-xl bg-oc-glass-popover backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`}
+      style={{ width: width() }}
+    >
+      <Scroll horizontal scrollbar={false} class="w-full" ref={(node) => { scroller = node ?? undefined; }} onScroll={(event) => offset.set(event.offset.x)}>
+        <View class="flex-row items-center" style={{ gap: GAP, padding: STRIP_PADDING, width: contentWidth() }}>
+          <Each of={props.items.map((item, index) => ({ item, index }))} key={(entry) => entry.index}>
+            {(entry) => (
+              <Thumbnail
+                testID={props.testID ? `${props.testID}-${entry().index}` : undefined}
+                item={entry().item}
+                label={props.labelOf(entry().index)}
+                current={entry().index === props.index}
+                focusable={entry().index === focusIndex()}
+                near={near(entry().index)}
+                onPress={() => props.onSelect(entry().index)}
+                onFocus={() => {
+                  focusIndex.set(entry().index);
+                  props.onFocusChange(true);
+                }}
+                onBlur={() => props.onFocusChange(false)}
+                attach={(node) => {
+                  const { index } = untracked(entry);
+                  if (node) nodes.set(index, node);
+                  else nodes.delete(index);
+                }}
+              />
+            )}
+          </Each>
+        </View>
+      </Scroll>
+    </View>
+  );
+}

@@ -1,8 +1,7 @@
-import { computed, effect, keymap, platform, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, platform, signal, Text, untracked, View, windowSize } from "nsh";
 import { z } from "zod";
 import type { JSX } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
-import { getImagePreviewLayout } from "@/components/chat/message/imagePreviewLayout";
 import {
   getMermaidDataUrlSourcePromise,
   isCurrentMermaidLoadRequest,
@@ -19,31 +18,27 @@ import { registerBackLayer } from "@/lib/mobileBackLayers";
 import { getLanguageFromExtension } from "@/lib/toolHelpers";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { registerCloseTab } from "../host/close-tab-place";
 import { holdDialogOpen } from "./dialog/open-dialogs";
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
-import { Dialog, DialogContent, DIALOG_BACKDROP, DialogTitle } from "./dialog/dialog";
+import { Dialog, DialogContent, DialogTitle } from "./dialog/dialog";
 import { DiffViewToggle } from "./diff-view-toggle";
 import { FileTypeIcon } from "./file-type-icon";
 import { HighlightedCode } from "./highlighted-code";
 import { Icon } from "./icon";
+import { ImagePreviewCard } from "./image-preview-card";
 import { JsonTreeView } from "./json-tree/json-tree-view";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { PdfArtifact } from "./pdf-artifact";
 import { ScrollableOverlay } from "./scrollable-overlay";
-import { StatusImage } from "./status-image";
 import { toast } from "./toast";
 import { formatInputForDisplay, parseReadToolOutput, renderGlobOutput, renderGrepOutput, renderWebSearchOutput, tryParseJsonOutput } from "./tool-renderers";
 import { getToolIcon } from "./tool-presentation";
-import { Tooltip } from "./tooltip";
-import { TooltipPressable } from "./tooltip-hold";
 import { VirtualizedCodeBlock } from "./virtualized-code-block";
 import type { CodeLine } from "./virtualized-code-block";
-import { direction, t, translate } from "../lib/i18n";
+import { t, translate } from "../lib/i18n";
 
 const toolNameSchema = z.string();
-const indexSchema = z.number().int();
 const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]));
 const inputRecordSchema = z.record(z.string(), jsonValueSchema);
@@ -125,147 +120,6 @@ const getPreviewViewportBounds = (viewport: { width: number; height: number }, i
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
 const mermaidLoadFailure = (key: I18nKey, params?: I18nParams): MermaidLoadFailure => new MermaidLoadFailure(key, params);
-
-function ImagePreviewDialog(props: PreviewProps & { downloadImage?: ToolOutputDialogProps["downloadImage"] }) {
-  effect(() => props.popup.open ? holdDialogOpen() : undefined);
-  const gallery = (): GalleryItem[] => {
-    const base = props.popup.image;
-    if (!base) return [];
-    const fromPopup = Array.isArray(base.gallery) ? base.gallery.filter((item) => Boolean(item?.url)) : [];
-    if (fromPopup.length > 0) return fromPopup;
-    return [{ url: base.url, blob: base.blob, mimeType: base.mimeType, filename: base.filename, size: base.size, load: base.load }];
-  };
-  const currentIndex = signal(0);
-  const naturalSize = signal<{ url: string; width: number; height: number } | null>(null);
-  const viewport = signal({ width: 0, height: 0 });
-
-  effect(() => {
-    if (!props.popup.open) return;
-    const items = gallery();
-    if (items.length === 0) return;
-    const index = indexSchema.safeParse(props.popup.image?.index);
-    const requested = index.success ? index.data : -1;
-    if (requested >= 0 && requested < items.length) {
-      currentIndex.set(requested);
-      return;
-    }
-    const url = props.popup.image?.url;
-    const matching = url ? items.findIndex((item) => item.url === url) : -1;
-    currentIndex.set(matching >= 0 ? matching : 0);
-  });
-
-  const current = () => gallery()[currentIndex()] ?? gallery()[0];
-  const title = () => current()?.filename || props.popup.title || "Image preview";
-  const multiple = () => gallery().length > 1;
-  const step = (delta: number) => {
-    const count = untracked(gallery).length;
-    if (count <= 1) return;
-    currentIndex.set((untracked(currentIndex) + delta + count) % count);
-  };
-
-  effect(() => {
-    if (!props.popup.open || !multiple()) return;
-    const rtl = direction() === "rtl";
-    const unbind = [
-      keymap.bind(rtl ? "right" : "left", () => step(-1), { when: "always" }),
-      keymap.bind(rtl ? "left" : "right", () => step(1), { when: "always" }),
-    ];
-    return () => unbind.forEach((remove) => remove());
-  });
-
-  const download = () => {
-    const item = current();
-    return item ? props.downloadImage?.(item) ?? null : null;
-  };
-  const save = async () => {
-    const run = download();
-    if (!run) return;
-    try {
-      await run();
-    } catch {
-      toast.error(t("chat.image.downloadFailed"));
-    }
-  };
-
-  const size = () => {
-    const url = current()?.url;
-    const known = naturalSize();
-    return getImagePreviewLayout(known && known.url === url ? known : null, viewport(), props.isMobile);
-  };
-
-  const navButton = (kind: "previous" | "next") => (
-    <View class={cx("absolute top-0 bottom-0 z-10 justify-center", kind === "previous" ? "start-3" : "end-3")}>
-      <Tooltip side="top" sideOffset={6} content={<Text>{t(kind === "previous" ? "chat.toolOutputDialog.image.previousAria" : "chat.toolOutputDialog.image.nextAria")}</Text>}>
-        <TooltipPressable
-          testID={part(props.testID, kind)}
-          role="button"
-          accessibilityLabel={t(kind === "previous" ? "chat.toolOutputDialog.image.previousAria" : "chat.toolOutputDialog.image.nextAria")}
-          onPress={() => step(kind === "previous" ? -1 : 1)}
-          class="pointer-events-auto h-10 w-10 items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:ring-2 focus:ring-ring"
-        >
-          <Icon name={kind === "previous" ? "arrow-left-s" : "arrow-right-s"} class="h-6 w-6" />
-        </TooltipPressable>
-      </Tooltip>
-    </View>
-  );
-
-  const open = computed(() => props.popup.open);
-  effect(() => {
-    if (open()) return registerCloseTab(() => props.onOpenChange(false), 2);
-  });
-
-  return (
-    <BaseDialog
-      open={open()}
-      animation="fade"
-      accessibilityLabel={title()}
-      onOpenChange={({ open }) => props.onOpenChange(open)}
-      onClose={() => props.onOpenChangeComplete?.(false)}
-      onOpen={() => props.onOpenChangeComplete?.(true)}
-      backdropClass={DIALOG_BACKDROP}
-      class={cx("flex-1 items-center justify-center pointer-events-none", props.isMobile ? "p-2.5" : "p-4")}
-    >
-      <View class="absolute inset-0" onLayout={(event) => viewport.set({ width: event.bounds.size.width, height: event.bounds.size.height })} />
-      {multiple() ? navButton("previous") : null}
-      {multiple() ? navButton("next") : null}
-      <View testID={props.testID} class="pointer-events-none flex-col" style={{ width: size().columnWidth }}>
-        <View class="pointer-events-auto flex-row items-center justify-between gap-2 pb-2">
-          <Text testID={part(props.testID, "title")} class="min-w-0 flex-1 truncate text-[14px] leading-[20px] font-semibold text-foreground">
-            {title()}
-          </Text>
-          <View class="shrink-0 flex-row items-center gap-0.5">
-            {download() ? (
-              <ToolbarTooltipButton id={part(props.testID, "download") ?? "download"} label={t("chat.image.download")} icon="download" onSelect={() => void save()} />
-            ) : null}
-            <ToolbarTooltipButton
-              id={part(props.testID, "close") ?? "close"}
-              label={t("chat.toolOutputDialog.image.closeAria")}
-              icon="close"
-              onSelect={() => props.onOpenChange(false)}
-            />
-          </View>
-        </View>
-        <View class="pointer-events-auto self-center" style={{ width: size().width, height: size().height }}>
-          <StatusImage
-            testID={part(props.testID, "image")}
-            src={current()?.url ?? ""}
-            alt={title()}
-            variant="large"
-            class="h-full w-full"
-            imgClass="h-full w-full object-contain"
-            onLoad={(natural) => {
-              const url = current()?.url ?? "";
-              const known = naturalSize();
-              if (natural.width > 0 && natural.height > 0 && !(known && known.url === url && known.width === natural.width && known.height === natural.height)) {
-                naturalSize.set({ url, width: natural.width, height: natural.height });
-              }
-            }}
-          />
-        </View>
-      </View>
-    </BaseDialog>
-  );
-}
 
 const normalizeFilePath = (rawPath: string): string | null => {
   const input = rawPath.trim();
@@ -563,11 +417,22 @@ export function ToolOutputDialog(props: ToolOutputDialogProps) {
     diffViewMode.set(defaultDiffViewMode());
   });
   const shown = computed(() => props.popup.open);
+  const picture = computed(() => Boolean(props.popup.image));
   effect(() => {
-    if (shown()) return registerBackLayer(() => props.onOpenChange(false));
+    if (shown() && !picture()) return registerBackLayer(() => props.onOpenChange(false));
   });
 
   return () => {
+    if (picture()) return untracked(() => (
+      <ImagePreviewCard
+        popup={props.popup}
+        onOpenChange={props.onOpenChange}
+        onOpenChangeComplete={props.onOpenChangeComplete}
+        downloadImage={props.downloadImage}
+        isMobile={props.isMobile}
+        testID={props.testID}
+      />
+    ));
     const popup = props.popup;
     const preview: PreviewProps = {
       popup,
@@ -576,7 +441,6 @@ export function ToolOutputDialog(props: ToolOutputDialogProps) {
       onOpenChangeComplete: props.onOpenChangeComplete,
       testID: props.testID,
     };
-    if (popup.image) return <ImagePreviewDialog {...preview} downloadImage={props.downloadImage} />;
     if (popup.mermaid) return <MermaidPreviewDialog {...preview} runtimeFetch={props.runtimeFetch} />;
     if (popup.document) return <DocumentPreviewDialog {...preview} />;
 
