@@ -36,7 +36,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_POLL: Duration = Duration::from_millis(100);
 const SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_DEADLINE: Duration = Duration::from_secs(25);
-const START_TIMEOUT: Duration = Duration::from_secs(60);
+const START_TIMEOUT: Duration = Duration::from_secs(if cfg!(windows) { 120 } else { 60 });
 const MAX_REPLACEMENTS: u32 = 2;
 const SERVER_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// The release app's id: its server reads the settings the Electron app and

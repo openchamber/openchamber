@@ -268,3 +268,4 @@ macos-input-line-direction.patch
 editor-gutter-marker-presses.patch
 windows-tight-line-letters.patch
 macos-empty-last-line.patch
+windows-spelling-keeps-text.patch

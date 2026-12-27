@@ -1,0 +1,203 @@
+diff --git a/crates/nsh-platform-windows/src/richedit.rs b/crates/nsh-platform-windows/src/richedit.rs
+--- a/crates/nsh-platform-windows/src/richedit.rs
++++ b/crates/nsh-platform-windows/src/richedit.rs
+@@ -45,9 +45,10 @@
+         System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+         UI::{
+             Controls::RichEdit::{
+-                CHARFORMAT2W, CHARFORMATW, CHARRANGE, EM_EXGETSEL, EM_EXSETSEL, EM_GETSCROLLPOS,
+-                EM_SETSCROLLPOS, ITextServices2, PARAFORMAT, PARAFORMAT2, TXTBACK_TRANSPARENT,
+-                TXTBACKSTYLE, TXTBIT_CLIENTRECTCHANGE, TXTBIT_RICHTEXT, TXTVIEW_ACTIVE,
++                CHARFORMAT2W, CHARFORMATW, CHARRANGE, EM_EXGETSEL, EM_EXSETSEL, EM_GETLANGOPTIONS,
++                EM_GETSCROLLPOS, EM_REDO, EM_SETSCROLLPOS, IMF_SPELLCHECKING, ITextServices2,
++                PARAFORMAT, PARAFORMAT2, TXTBACK_TRANSPARENT, TXTBACKSTYLE,
++                TXTBIT_CLIENTRECTCHANGE, TXTBIT_RICHTEXT, TXTVIEW_ACTIVE,
+             },
+             Input::Ime::{HIMC, ImmGetContext, ImmReleaseContext},
+             WindowsAndMessaging::{
+@@ -61,6 +62,8 @@
+ 
+ use crate::geom::Mat4;
+ 
++/// `EM_UNDO`.
++const EM_UNDO: u32 = 0x00C7;
+ /// `EN_CHANGE`: the text changed.
+ const EN_CHANGE: u32 = 0x0300;
+ /// `EN_SELCHANGE`.
+@@ -822,6 +825,30 @@
+         }
+     }
+ 
++    /// Takes back what RichEdit's spelling replaced in `text` before
++    /// `start`, where an insertion was made. With `IMF_SPELLCHECKING` it also
++    /// corrects words as they end (`word` to `Word`, `...` to one
++    /// character), has no option against it, and makes each correction an undo
++    /// step of its own. The marks under the words stay. A typed character
++    /// comes before its correction, a line break after it: true when the
++    /// insertion went too and is to be made again, which corrects nothing.
++    fn keep_written(&self, text: &[u16], start: u32) -> bool {
++        let written = &text[..text.len().min(start as usize)];
++        let kept = || self.try_text_units().map(|now| (now.starts_with(written), now == text));
++        if kept().is_none_or(|(kept, _)| kept) {
++            return false;
++        }
++        for _ in 0..2 {
++            self.send(EM_UNDO, 0, 0);
++            if let Some((true, insertion_undone)) = kept() {
++                return insertion_undone;
++            }
++        }
++        self.send(EM_REDO, 0, 0);
++        self.send(EM_REDO, 0, 0);
++        false
++    }
++
+     /// Sends the services a message: its result, and whether they handled
+     /// it (else the window's default handling applies).
+     pub(crate) fn send(&self, msg: u32, wparam: usize, lparam: isize) -> (LRESULT, bool) {
+@@ -834,21 +861,43 @@
+             WM_CHAR | WM_UNICHAR | WM_IME_CHAR | WM_PASTE | EM_REPLACESEL
+         ) && !self.is_composing();
+         let before = track_insert.then(|| self.raw_selection());
++        // A letter or a digit ends no word, so RichEdit corrects nothing.
++        let ends_word = match msg {
++            WM_CHAR => char::from_u32(wparam as u32)
++                .is_none_or(|c| !c.is_alphanumeric() && !c.is_control()),
++            EM_REPLACESEL => wparam != 0,
++            _ => false,
++        };
++        let written = before
++            .filter(|_| ends_word)
++            .filter(|_| {
++                let (options, _) = self.send(EM_GETLANGOPTIONS, 0, 0);
++                options.0 as u32 & IMF_SPELLCHECKING != 0
++            })
++            .and_then(|selection| Some((selection, self.try_text_units()?)));
+         let mut result = LRESULT(0);
+         // SAFETY: the vtable's call with an out value; S_FALSE (not
+         // handled) is a success the binding would hide.
+-        let hr = unsafe {
++        let deliver = |result: &mut LRESULT| unsafe {
+             (Interface::vtable(&*self.services).base__.TxSendMessage)(
+                 self.services.as_raw(),
+                 msg,
+                 WPARAM(wparam),
+                 LPARAM(lparam),
+-                &mut result,
++                result,
+             )
+         };
++        let mut hr = deliver(&mut result);
+         if msg == WM_IME_ENDCOMPOSITION {
+             self.host().ime_composing.set(false);
+         }
++        if let Some((selection, text)) = written
++            && !self.is_composing()
++            && self.keep_written(&text, selection.0)
++        {
++            self.try_set_selection(selection.0, selection.1);
++            hr = deliver(&mut result);
++        }
+         if let Some((start, _)) = before
+             && !self.is_composing()
+         {
+diff --git a/crates/nsh-platform-windows/src/text_input.rs b/crates/nsh-platform-windows/src/text_input.rs
+--- a/crates/nsh-platform-windows/src/text_input.rs
++++ b/crates/nsh-platform-windows/src/text_input.rs
+@@ -3792,7 +3792,96 @@
+         ])
+     }
+ 
++    /// Spelling marks words and never rewrites them. RichEdit corrects names
++    /// such as `word` only with a Ukrainian keyboard among those tried, and
++    /// starts spelling once a key edits text.
+     #[test]
++    fn spelling_leaves_typed_words_as_they_are() {
++        use windows::{
++            Win32::UI::{
++                Input::KeyboardAndMouse::{
++                    ACTIVATE_KEYBOARD_LAYOUT_FLAGS, ActivateKeyboardLayout, GetKeyboardLayoutList,
++                    HKL, SetFocus,
++                },
++                WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW},
++            },
++        };
++        let mut layouts = [HKL::default(); 16];
++        // SAFETY: fills a slice of this test.
++        let count = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) } as usize;
++        let ukrainian = |l: &&HKL| l.0 as usize & 0xFFFF == 0x0422;
++        let Some(layout) = layouts[..count].iter().find(ukrainian) else {
++            return;
++        };
++        let pump = |ms| {
++            let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
++            while std::time::Instant::now() < end {
++                let mut msg = MSG::default();
++                // SAFETY: dispatches this thread's own messages.
++                unsafe {
++                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
++                        DispatchMessageW(&msg);
++                    }
++                }
++                std::thread::sleep(std::time::Duration::from_millis(5));
++            }
++        };
++        // SAFETY: COM on this test's thread, as the app's UI thread has it.
++        let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
++        let app = crate::app::AppView::new(None, Default::default()).unwrap();
++        let surface = app.surface();
++        let view = NshView::new(8, nsh_core::ViewKind::Input);
++        create(surface, &view);
++        let input = input_of(&view).expect("input");
++        config(
++            surface,
++            &view,
++            &InputConfig {
++                auto_correct: true,
++                multiline: true,
++                ..Default::default()
++            },
++        );
++        // SAFETY: the test's own window.
++        let _ = unsafe { SetFocus(Some(surface.hwnd())) };
++        focus_editor(&input);
++        // SAFETY: a layout the system listed.
++        let _ = unsafe { ActivateKeyboardLayout(*layout, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0)) };
++        pump(900);
++        input.send(WM_CHAR, usize::from(b'x'), 1);
++        input.send(WM_KEYDOWN, VK_DELETE.0 as usize, 0x0153_0001);
++        input.send(WM_KEYDOWN, VK_BACK.0 as usize, 0x000E_0001);
++        input.send(WM_CHAR, 8, 1);
++        pump(1500);
++        for unit in "windows word ... xbox, ".encode_utf16() {
++            input.send(WM_CHAR, unit as usize, 1);
++            pump(8);
++        }
++        replace_selection(&input, "office");
++        replace_selection(&input, "\r");
++        pump(300);
++        assert_eq!(input.text(), "windows word ... xbox, office\n");
++        input.send(EM_UNDO, 0, 0);
++        assert_eq!(input.text(), "windows word ... xbox, office");
++        for unit in "😀 excel".encode_utf16() {
++            input.send(WM_CHAR, unit as usize, 1);
++            pump(8);
++        }
++        replace_selection(&input, " and word, pasted ");
++        assert_eq!(input.text(), "windows word ... xbox, office😀 excel and word, pasted ");
++        input.send(EM_SETSEL, 12, 12);
++        for unit in " skype ".encode_utf16() {
++            input.send(WM_CHAR, unit as usize, 1);
++            pump(8);
++        }
++        assert_eq!(
++            input.text(),
++            "windows word skype  ... xbox, office😀 excel and word, pasted "
++        );
++        assert_eq!(input.with_editor(|e| e.selection()), Some((19, 19)));
++    }
++
++    #[test]
+     fn an_input_asks_richedit_for_notes_while_composing() {
+         let surface = Surface::new(Default::default());
+         let view = NshView::new(6, nsh_core::ViewKind::Input);

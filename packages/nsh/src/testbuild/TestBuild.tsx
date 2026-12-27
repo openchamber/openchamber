@@ -12,13 +12,14 @@ import { askPageServerDirectly } from "../host/fetch";
 import { phoneSurface } from "../host/phone-surface";
 import { currentTitleBar, windowDragEnabled } from "../host/title-bar";
 import { connectAppWindow, openDefaultHost } from "../app/connection/host-actions";
-import { serverConnection } from "../app/connection/server-connection";
+import { onAnotherServer, serverConnection } from "../app/connection/server-connection";
 import type { WindowRequest } from "../desktop/window-request";
 import { status } from "../sources/desktop-data";
 import { switchRuntimeEndpoint } from "../state/runtime-switch";
 import { Button } from "../ui/button";
 import { OpenChamberLogo } from "../ui/openchamber-logo/openchamber-logo";
 import { connectOwnServer, runsOnOwnServer } from "./own-server";
+import { OPENCODE_START_MS, ownServerFailed } from "./startup-failure";
 import { TEST_BUILD_LABEL, WIRED } from "./wired";
 
 const CONNECTION_KEY = "openchamber.nsh.testbuild.connection";
@@ -37,6 +38,12 @@ function readConnection(raw: string | null): Connection | null {
 
 export const discoveryError = signal("");
 export const discovering = signal(true);
+const opencodeMayStart = signal(false);
+
+function waitForOpencode(): void {
+  opencodeMayStart.set(true);
+  setTimeout(() => opencodeMayStart.set(false), OPENCODE_START_MS);
+}
 
 const PHONE = platform.os === "ios" || platform.os === "android";
 const PHONE_TOKEN_PREFIX = "openchamber.mobile.token.";
@@ -118,6 +125,7 @@ export async function connectTestBuild(): Promise<void> {
       console.info("[startup] Starting the test app's own server");
       if (!(await connectOwnServer())) throw new Error("The bundled server is unavailable.");
       console.info("[startup] Local server ready; opening event stream");
+      waitForOpencode();
       await openDefaultHost();
     } else if (!(await connectOwnServer())) {
       await connectFirst();
@@ -133,6 +141,7 @@ export async function connectTestBuild(): Promise<void> {
 
 export async function connectWindow(request: WindowRequest): Promise<void> {
   const left = request.kind === "mini-chat" && request.server?.connection && !untracked(serverConnection).key ? request.server.host || "local" : undefined;
+  if (runsOnOwnServer()) waitForOpencode();
   if (request.kind === "mini-chat" && left === undefined) return;
   if (!(await connectAppWindow(request.kind === "app" ? request.host : left).catch(() => false))) discoveryError.set("The server did not answer.");
 }
@@ -213,9 +222,8 @@ export const everConnected = platform.os === "web"
 export function connectionFailed(): boolean {
   if (everConnected()) return false;
   const current = status();
-  return current.state === "down" || (runsOnOwnServer() && (
-    Boolean(discoveryError()) || current.state === "error" || (current.state === "connecting" && Boolean(current.error))
-  ));
+  if (!runsOnOwnServer()) return current.state === "down";
+  return Boolean(discoveryError()) || ownServerFailed(current, opencodeMayStart() && !onAnotherServer());
 }
 
 export function needsConnection(): boolean {
