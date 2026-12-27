@@ -25,9 +25,8 @@ import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import { answeredQuestionKey, type LeadQuestion, type LeadReply } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
-import { useSessionSelector, useSessionsByIds } from '@/sync/live-session-hooks';
+import { useSessionsByIds } from '@/sync/live-session-hooks';
 import { useSessionRecordDemand } from '@/sync/use-sync';
-import type { Session } from '@/lib/opencode/model';
 import { dismissLeadSuggestions, sendLeadReply } from '@/sync/session-lead';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { boardAgo } from './boardText';
@@ -106,12 +105,9 @@ const DRAWER_TABS = [
   LEAD_TABS[1],
 ] as const;
 
-const selectTitle = (session: Session | undefined) => session?.title;
-
 function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => void }) {
   const { t } = useI18n();
   const leaveWorkspace = useLeaveWorkStatus();
-  const title = useSessionSelector(props.sessionId, props.directory, selectTitle);
   const agents = useAgentsKey((key) => key === props.owner);
   const visible = useLeadVisible();
   const state = useNeedsYou(props.sessionId, props.directory, props.owner, visible && !agents);
@@ -121,7 +117,6 @@ function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => vo
   });
   const tabs = (
     <PanelViewHeader tabs={leaveWorkspace ? DRAWER_TABS : LEAD_TABS} selected={agents ? 'agents' : 'overview'} label={t('sessions.sidebar.session.leadMark')}
-      leading={!leaveWorkspace && title ? <span dir="auto" title={title} className="workflows-header__run-name hidden min-w-24 max-w-[40%] truncate typography-meta font-medium @min-[34rem]:block">{title}</span> : null}
       onSelect={(id) => useAgentsKey.setState(id === 'agents' ? props.owner : null)}>
       {isVSCodeRuntime() ? null : <LeadSettings overview={overview} />}
     </PanelViewHeader>
