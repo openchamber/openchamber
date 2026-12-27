@@ -83,6 +83,9 @@ CROWDED = 70
 # hold the layers. The client asks a little earlier whether its place is still there (AWAY in loop).
 # It was 45 minutes until 26 December: Rust then landed every ten minutes with a layer of up to 6.5 GiB each, and 93 GiB of layers waited for copies at rest.
 REST_OVER = 15 * 60
+# Between two sweeps of the timer lie five minutes and the sweep itself. On 27 December four versions of Rust landed in 18 minutes, and the
+# disk went to 53 GiB meanwhile. Under CROWDED any command asks for a sweep, so many seconds after the last one or the last request.
+ASKED_SWEEP = 120
 LEAVING = ROOT / "leaving.json"
 # A place that belongs to one command. Without its client nobody comes back for it.
 ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
@@ -970,6 +973,15 @@ def leave(place):
     place.close()
 
 
+def sweep_soon(every=0):
+    """The sweep of the timer, now. While one runs this does nothing: then the timer brings the next."""
+    asked = ROOT / "sweep-asked"
+    if OWN or asked.exists() and time.time() - asked.stat().st_mtime < every:
+        return
+    asked.touch()
+    subprocess.run(["systemctl", "--user", "start", "--no-block", "nsh-disk-sweep.service"], env=user_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def layers_under(tip):
     with contextlib.suppress(FileNotFoundError, ValueError):
         return set(json.loads((TIPS / tip / "layers.json").read_text()))
@@ -1057,7 +1069,7 @@ def bases_to_leave(crowded):
     return leaving
 
 
-def let_layers_go(say):
+def let_layers_go(say, counted=True):
     """Keeps few older layers: archives and the places that rested longest leave them. An archive keeps its own files and shows
     the newest base under them. A place is closed as after a long rest, and its copy comes back on a base that is ready.
 
@@ -1065,7 +1077,7 @@ def let_layers_go(say):
     tips were there for one to four archives each. `prune_tips` deletes them after this."""
     if not (TIPS / "current").exists():
         return
-    size = layers_size()
+    size = layers_size() if counted else 0
     forget_keys(say, size > CEILING)
     ready = ready_layers()
     crowded = size > CEILING or shutil.disk_usage(ROOT).free < CROWDED * 2**30
@@ -3193,6 +3205,13 @@ def sweep():
             except (Exception, SystemExit) as error:
                 say(f"Could not delete the archive {folder}: {error!r}")
     try:
+        if shutil.disk_usage(ROOT).free < CROWDED * 2**30:
+            # Counting the layers takes three minutes. What goes with so little disk whatever they take goes before that.
+            let_layers_go(say, counted=False)
+            with build.locked(ROOT / "publish.lock"):
+                if (TIPS / "current").exists():
+                    prune_tips(current_tip())
+            build.clean_up()
         let_layers_go(say)
     except (OSError, ValueError, KeyError) as error:
         say(f"Could not count the layers: {error!r}")
@@ -3206,6 +3225,8 @@ def sweep():
     except (Exception, SystemExit) as error:
         say(f"Could not share what tips have alike: {error!r}")
     build.clean_up()
+    if not OWN:
+        (ROOT / "sweep-asked").touch()
     desired = ROOT / "desired"
     if desired.exists():
         commit = desired.read_text().strip()
@@ -3381,7 +3402,10 @@ def publish_tip(commit, stage):
             build.write(task, json.dumps({"previous": previous, "queued": time.time_ns(), "attempts": 0}))
         build.write(TIPS / "current", commit)
         schedule_record()
+        other_rust = layers_under(commit) != layers_under(previous)
         prune_tips(commit)
+    if other_rust:
+        sweep_soon()  # Bases on older Rust can leave now.
 
 
 def own_kit(place, verb, rest):
@@ -3602,6 +3626,8 @@ def main():
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     if verb == "stop":
         return end_commands(name)
+    if shutil.disk_usage(ROOT).free < CROWDED * 2**30:
+        sweep_soon(ASKED_SWEEP)
     if verb == "tips":
         sealed = sorted((tip for tip in TIPS.glob("*/tip.json") if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name)), key=lambda tip: tip.stat().st_mtime, reverse=True)
         coming = ROOT / "desired"

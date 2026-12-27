@@ -167,7 +167,7 @@ A change to the loop itself first runs `loop sh` in a copy the server has never 
 
 `disk_sweep.py` keeps room for everybody on the worker. It deletes only build output that the next build makes again: Cargo's profile folders, while it holds Cargo's own lock on them and no program runs from them, and idle `.nsh/test/build` bundles. Sources, patches, sites, logs and evidence are never candidates. Each work folder may hold 15 GiB of caches. Under 60 GiB free, caches idle for 20 minutes go from the longest unused on. Under 35 GiB, every cache that no build holds goes.
 
-A systemd user timer, `nsh-disk-sweep.timer`, runs it every five minutes with the arguments in `NSH_LAND_ROOT/disk_sweep.args`, one a line: the folder with everybody's work folders, and `--keep` for the folders it must leave alone (the landing's own, the lab, the preview's). Its log is `NSH_LAND_ROOT/disk_sweep.log`. Every landing updates the script from the branch, and runs it first when under 30 GiB is free.
+The loop also starts it as soon as a base with new Rust is ready, and on any command while less than 70 GiB is free, at most every two minutes. A systemd user timer, `nsh-disk-sweep.timer`, runs it five minutes after the last run with the arguments in `NSH_LAND_ROOT/disk_sweep.args`, one a line: the folder with everybody's work folders, and `--keep` for the folders it must leave alone (the landing's own, the lab, the preview's). Its log is `NSH_LAND_ROOT/disk_sweep.log`. Every landing updates the script from the branch, and runs it first when under 30 GiB is free.
 
 `python3 -B tools/nsh-lab/land/disk_sweep_test.py` tests it.
 

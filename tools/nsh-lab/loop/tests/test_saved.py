@@ -278,6 +278,38 @@ class SavedTests(unittest.TestCase):
             self.go()
             self.assertEqual((leaving(), rested.exists()), (["a", "b"], False))
 
+    def test_a_sweep_starts_when_new_rust_is_published_or_the_disk_is_short_and_lets_go_before_it_counts(self):
+        self.layers({"a": ["1"], "b": ["1"], "c": ["1"], "d": ["7"]}, "a")
+        started = []
+        def prune(commit):
+            if commit[0] == "b":
+                (self.w.TIPS / ("a" * 40) / "layers.json").unlink()
+        with patch.object(self.w, "schedule_record"), patch.object(self.w, "prune_tips", prune), patch.object(self.w, "has_runner", lambda _: False), \
+                patch.object(self.w.subprocess, "run", lambda command, **_: started.append(command[-1])):
+            self.w.publish_tip("b" * 40, self.w.TIPS / "stage")
+            self.assertEqual(started, [], "the same Rust frees nothing")
+            self.w.publish_tip("d" * 40, self.w.TIPS / "stage")
+            self.assertEqual(started, ["nsh-disk-sweep.service"])
+            os.utime(self.w.ROOT / "sweep-asked", (time.time() - 600,) * 2)
+            with contextlib.redirect_stdout(io.StringIO()), patch.object(sys, "argv", ["worker.py", "chat", "tips"]):
+                self.free = 70
+                self.w.main()
+                self.assertEqual(len(started), 1)
+                self.free = 69
+                self.w.main()
+                self.w.main()
+            self.assertEqual(len(started), 2, "not again with every command")
+        rested, order = self.on(self.filled("rested", 0.8), "c"), []
+        for name in ("next", "third", "fourth"):
+            (self.w.build.KEYS / name).write_text(json.dumps({"layers": [name]}))
+        def count(*_):
+            order.append(rested.exists())
+            return 90
+        with patch.object(self.w, "layers_size", count), patch.object(self.w, "gib_of", count), patch.object(self.w.build, "clean_up"), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.w.sweep()
+        self.assertEqual(set(order), {False}, "a count takes minutes, so the place has gone before it")
+
     def test_only_the_two_newest_versions_of_compiled_rust_stay_unless_somebody_works_on_an_older_one(self):
         self.layers({"a": ["1"], "b": ["2"], "c": ["3"], "e": ["3"], "d": ["7"]}, "d")
         self.w.KEPT_SETS = 2
