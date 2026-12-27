@@ -33,6 +33,7 @@ import {
 } from "./work-status-primitives";
 import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusWarmingToggle } from "./work-status-warming-toggle";
+import type { WorkStatusWarmingToggleProps } from "./work-status-warming-toggle";
 
 type DraftSpaceTarget = Parameters<typeof panelContentDirectory>[0];
 
@@ -66,6 +67,7 @@ export type WorkStatusPrimaryGroupProps = {
   costRollup?: WorkStatusCostRollup;
   costSettings?: SessionCostSettings;
   usageTone?: (percent: number) => UsageTone;
+  warming?: Pick<WorkStatusWarmingToggleProps, "enabled" | "warmUntil" | "warmingSupported" | "parentID" | "setSessionWarm">;
   isVSCode?: boolean;
   mobile?: WorkStatusMobileActions | null;
   openTrackerItem?: (url: string, directory: string) => void;
@@ -245,7 +247,16 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
               label={t("chat.workStatus.context.label")}
               value={(
                 <>
-                  <WorkStatusWarmingToggle sessionId={props.sessionId} directory={props.directory} />
+                  <WorkStatusWarmingToggle
+                    testID={part("warming")}
+                    sessionId={props.sessionId}
+                    directory={props.directory}
+                    enabled={props.warming?.enabled}
+                    warmUntil={props.warming?.warmUntil}
+                    warmingSupported={props.warming?.warmingSupported}
+                    parentID={props.warming?.parentID}
+                    setSessionWarm={props.warming?.setSessionWarm}
+                  />
                   <WorkStatusValue direction="ltr">
                     <Text>
                       {usagePercent() !== null ? formatPercent(usagePercent() ?? 0) : UNKNOWN_PERCENT}

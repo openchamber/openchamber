@@ -147,6 +147,7 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
       costRollup={inputs()?.costRollup}
       costSettings={inputs()?.costSettings}
       usageTone={inputs()?.usageTone}
+      warming={inputs()?.warming}
       isVSCode={inputs()?.isVSCode}
       mobile={inputs()?.mobile}
       openTrackerItem={inputs()?.openTrackerItem}

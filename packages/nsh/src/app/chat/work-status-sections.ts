@@ -12,6 +12,7 @@ import { useSessionProjectLabel } from "@/components/session/useSessionProjectLa
 import { usageRows, useUsageProviderGroups } from "@/components/usage/usageGroups";
 import { useLimitResets } from "@/hooks/useLimitResets";
 import { nodeIdOfLocation } from "@/lib/locations/location";
+import { traitsOf } from "@/lib/locations/traits";
 import type { GitAPI } from "@/lib/api/types";
 import type { Message, Part, Session } from "@/lib/opencode/model";
 import { opencodeClient } from "@/lib/opencode/client";
@@ -34,10 +35,11 @@ import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, us
 import type { QuotaMachine } from "@/stores/useQuotaStore";
 import { selectSessionCostSettings, useSessionCostSettingsStore } from "@/stores/useSessionCostSettingsStore";
 import { useSessionTodos } from "@/stores/useSessionTodosStore";
+import { useSessionWarmingStore } from "@/stores/useSessionWarmingStore";
 import { selectAvailableSkillsForDirectory, useSkillsStore } from "@/stores/useSkillsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { memo, select, track } from "../../state/bind";
+import { memo, select, snapshot, track } from "../../state/bind";
 import { sameJson } from "../../state/same-json";
 import { useHook } from "../../state/hooks/use-hook";
 import { getRuntimeKey } from "../../state/runtime-switch";
@@ -409,6 +411,15 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     clearSessionGoal,
   };
   const costSettings = select(useSessionCostSettingsStore, selectSessionCostSettings);
+  const warmingEnabled = select(useSessionWarmingStore, (state) => state.enabled);
+  const warmUntil = select(useSessionWarmingStore, (state) => state.sessions[scope.sessionId() ?? ""]);
+  const warming = {
+    get enabled() { return warmingEnabled(); },
+    get warmUntil() { return warmUntil(); },
+    get warmingSupported() { return traitsOf(scope.directory()).warming; },
+    get parentID() { return linkedSession()?.parentID; },
+    setSessionWarm: (sessionId: string, directory: string, warm: boolean) => snapshot(useSessionWarmingStore).setSessionWarm(sessionId, directory, warm),
+  };
   const skillCount = memo(() => {
     track(useProjectsStore);
     return selectAvailableSkillsForDirectory(track(useSkillsStore)).length;
@@ -485,6 +496,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
       get contextLimit() { return shownLimit(); },
       get costRollup() { return shownTotal(); },
       get costSettings() { return costSettings(); },
+      warming,
     },
     get usage() { return { usage: usageSection() }; },
     goal: goalSection,
