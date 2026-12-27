@@ -95,9 +95,13 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$package/.nsh/target}"
 # and as fast. Not opt-level s or z: without that optimization `nsh` then
 # splits the runtime wrongly, and the page stops with "null function".
 # The edit loop has its own settings (NSH_LOOP_PROFILE, land/build).
+# A desktop package for clicks (package-macos.mjs --quick) goes the same way:
+# its runner keeps opt-level 3, but without link-time optimization and in 64
+# parts it is slower than the released one, so no time is measured on it.
 if [ "${OPENCHAMBER_NSH_IN_PARTS:-}" = 1 ] && [ -z "${NSH_LOOP_PROFILE:-}" ]; then
   export CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DESCRIBE_INCREMENTAL=true
   export CARGO_PROFILE_WEB_INCREMENTAL=true CARGO_PROFILE_WEB_LTO=off CARGO_PROFILE_WEB_CODEGEN_UNITS=64 CARGO_PROFILE_WEB_OPT_LEVEL=1
+  export CARGO_PROFILE_RUNNER_INCREMENTAL=true CARGO_PROFILE_RUNNER_LTO=off CARGO_PROFILE_RUNNER_CODEGEN_UNITS=64
 fi
 
 # Whoever turns debug information off there means all of it, but the

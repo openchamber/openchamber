@@ -15,7 +15,7 @@ const option = (name, fallback) => {
   return at < 0 ? fallback : args[at + 1];
 };
 if (args.includes("--help")) {
-  console.log("Usage: node batch.mjs [--min-landings <n>] [--commit <ref>] [--build-only | --click-only] [--attended] [--microphone]\n--build-only packages and stops; --click-only clicks through the package a build left on the Mac.\n--commit tries another commit of the landing repository and leaves the history alone.\n--attended runs while somebody may be at the Mac.\n--microphone, with --click-only, dictates through the real microphone after somebody at the Mac allows it.");
+  console.log("Usage: node batch.mjs [--min-landings <n>] [--commit <ref>] [--build-only | --click-only] [--quick] [--attended] [--microphone]\n--build-only packages and stops; --click-only clicks through the package a build left on the Mac.\n--commit tries another commit of the landing repository and leaves the history alone.\n--quick, with --commit, compiles only what changed in the engine and skips its link-time optimization: for clicks, never for times.\n--attended runs while somebody may be at the Mac.\n--microphone, with --click-only, dictates through the real microphone after somebody at the Mac allows it.");
   process.exit(0);
 }
 const host = process.env.OPENCHAMBER_NSH_MAC || "iivashko@192.168.1.116";
@@ -29,6 +29,9 @@ const record = join(evidence, "batch.json");
 const git = (...words) => must(spawnSync("git", words, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 26 }), `git ${words[0]}`).trim();
 const commit = git("rev-parse", `${option("--commit", "refs/remotes/origin/port/nsh")}^{commit}`);
 const short = commit.slice(0, 10);
+const quick = args.includes("--quick");
+const name = quick ? `${short}-quick` : short;
+if (quick && !args.includes("--commit")) throw new Error("--quick needs --commit: the history keeps full packages only");
 const trial = args.includes("--commit") || args.includes("--microphone");
 const past = existsSync(record) ? JSON.parse(await readFile(record, "utf8")) : { lastGood: null, passes: [] };
 const tried = past.passes.at(-1)?.commit;
@@ -44,24 +47,24 @@ must(spawnSync("git", ["push", "-q", "--force", `ssh://${host}/~/${root}/repo`, 
   cwd: repo, encoding: "utf8", env: { ...process.env, GIT_SSH_COMMAND: `ssh ${SSH.join(" ")}` },
 }), "git push to the Mac");
 
-const pass = `${root}/passes/${short}`;
+const pass = `${root}/passes/${name}`;
 const environment = [
   `R="$HOME/${root}"`,
   `export OPENCHAMBER_NSH_HOME="$R/nsh-home" CARGO_HOME="$R/cargo" RUSTUP_HOME="$HOME/oc-workers/nsh-proof/rustup" BUN_INSTALL_CACHE_DIR="$R/bun-cache" TMPDIR="$R/tmp/"`,
   `export PATH="$(ls -d "$RUSTUP_HOME"/toolchains/1.100*/bin | head -1):$HOME/oc-workers/bin/node24/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"`,
   `unset NSH_RUNTIME`,
 ].join("; ");
-const built = args.includes("--click-only") ? { failed: false, busy: null, output: "Built before" } : admitted("build", [6, 8, 60], `cd "$R/repo" && git checkout -q -f --detach ${commit} && rm -rf "$HOME/${pass}" && node packages/nsh/tools/desktop/package-macos.mjs --out "$HOME/${pass}"`);
+const built = args.includes("--click-only") ? { failed: false, busy: null, output: "Built before" } : admitted("build", [6, 8, 60], `cd "$R/repo" && git checkout -q -f --detach ${commit} && rm -rf "$HOME/${pass}" && node packages/nsh/tools/desktop/package-macos.mjs --out "$HOME/${pass}"${quick ? " --quick" : ""}`);
 if (built.busy) done(`The Mac is not free: ${built.busy}`);
 const buildSeconds = Math.round((Date.now() - from) / 1000);
 
 let verdict = { passed: false, paths: [{ name: "build", error: built.failed ? lastLines(built.output) : null }] };
-const folder = join(evidence, "passes", short);
+const folder = join(evidence, "passes", name);
 await rm(folder, { recursive: true, force: true });
 await mkdir(folder, { recursive: true });
 await writeFile(join(folder, "build.log"), built.output);
-if (built.failed && INTERRUPTED.test(built.output)) done(`The build of ${short} was interrupted: ${INTERRUPTED.exec(built.output)[0]}. Log: ${folder}`);
-if (!built.failed && args.includes("--build-only")) done(`Packaged ${short} in ${Math.round(buildSeconds / 60)} min on the Mac: ${pass}. Not clicked through yet`);
+if (built.failed && INTERRUPTED.test(built.output)) done(`The build of ${name} was interrupted: ${INTERRUPTED.exec(built.output)[0]}. Log: ${folder}`);
+if (!built.failed && args.includes("--build-only")) done(`Packaged ${name} in ${Math.round(buildSeconds / 60)} min on the Mac: ${pass}. Not clicked through yet`);
 if (!built.failed) {
   const app = `"$HOME/${pass}/OpenChamber NSH Test.app"`;
   const smoke = admitted("screen", [4, 6, 20], [
@@ -69,7 +72,7 @@ if (!built.failed) {
     `cd "$R/repo/packages/nsh/tools/desktop"`,
     `node seed-profile.mjs --app ${app} --profile "$T/profile" --keys-stdin && caffeinate -dis node smoke.mjs --app ${app} --profile "$T/profile" --out "$T" --speech-models "$R/speech-models"${args.includes("--microphone") ? " --microphone" : ""}`,
   ].join("; "), JSON.stringify(modelKeys()));
-  if (smoke.busy) done(`Built ${short}, but the Mac is no longer free: ${smoke.busy}`);
+  if (smoke.busy) done(`Built ${name}, but the Mac is no longer free: ${smoke.busy}`);
   await writeFile(join(folder, "smoke.log"), smoke.output);
   must(spawnSync("scp", ["-q", "-r", ...SSH, `${host}:${pass}/smoke/.`, `${host}:${pass}/build.json`, folder], { encoding: "utf8" }), "scp of the results");
   verdict = existsSync(join(folder, "verdict.json"))
@@ -77,7 +80,7 @@ if (!built.failed) {
     : { passed: false, paths: [{ name: "seed", error: lastLines(smoke.output) }] };
   if (smoke.failed && verdict.passed) verdict = { passed: false, paths: [...verdict.paths, { name: "end", error: lastLines(smoke.output) }] };
   const interrupted = INTERRUPTED.exec(`${smoke.output}${verdict.paths.map((path) => path.error ?? "").join("\n")}`);
-  if (!verdict.passed && interrupted) done(`The click-through of ${short} was interrupted: ${interrupted[0]}. Results: ${folder}`);
+  if (!verdict.passed && interrupted) done(`The click-through of ${name} was interrupted: ${interrupted[0]}. Results: ${folder}`);
 }
 
 const entry = {
@@ -100,7 +103,7 @@ if (!trial) {
   await rename(`${record}.new`, record);
 }
 
-console.log(`${entry.passed ? "PASSED" : "FAILED"} ${short} in ${Math.round(entry.seconds / 60)} min (build ${Math.round(buildSeconds / 60)} min). Pictures: ${folder}`);
+console.log(`${entry.passed ? "PASSED" : "FAILED"} ${name} in ${Math.round(entry.seconds / 60)} min (build ${Math.round(buildSeconds / 60)} min). Pictures: ${folder}`);
 for (const failure of entry.failures) console.log(`FAIL ${failure.name}: ${failure.error}`);
 if (entry.range) console.log(`Landed since the last good pass ${since.slice(0, 10)}:\n${entry.range.join("\n")}`);
 process.exitCode = entry.passed ? 0 : 1;

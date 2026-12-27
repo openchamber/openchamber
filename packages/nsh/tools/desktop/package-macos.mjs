@@ -36,12 +36,17 @@ const option = (name) => {
   return at < 0 ? undefined : args[at + 1];
 };
 if (process.platform !== "darwin" || args.includes("--help") || !option("--out")) {
-  console.error("Usage, on a Mac: node packages/nsh/tools/desktop/package-macos.mjs --out <new folder> [--allow-changes]");
+  console.error("Usage, on a Mac: node packages/nsh/tools/desktop/package-macos.mjs --out <new folder> [--quick] [--allow-changes]\n--quick compiles only the parts of the engine that changed since the last quick package, without link-time optimization. For clicks, never for times or a package somebody keeps.");
   process.exit(args.includes("--help") ? 0 : 2);
 }
 const out = resolve(option("--out"));
 const timings = {};
+const quick = args.includes("--quick");
 const packaging = { ...process.env, OPENCHAMBER_NSH_HOME: home, OPENCHAMBER_NSH_TEST_BUILD: "1", NSH_COMPILER_REQUIRED: "1" };
+for (const name of ["OPENCHAMBER_NSH_ONE_TREE", "OPENCHAMBER_NSH_IN_PARTS"]) {
+  if (quick) packaging[name] = "1";
+  else delete packaging[name];
+}
 
 const git = (...words) => run("git", words, { cwd: repo, capture: true }).trim();
 const commit = git("rev-parse", "HEAD");
@@ -76,6 +81,7 @@ try {
   await writeFile(join(work, "build.json"), `${JSON.stringify({
     commit,
     changed: Boolean(changed),
+    quick,
     compiler,
     app: basename(app),
     executableSha256: await sha256(join(app, "Contents/MacOS", executable)),

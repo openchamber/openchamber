@@ -96,9 +96,44 @@ else
   fi
   if [ "${OPENCHAMBER_NSH_ONE_TREE:-}" = 1 ]; then
     # Compared by content. A file that is the same keeps its time, and one that is written gets a new one, which Cargo goes by.
+    # Node and not rsync, which Git Bash on Windows does not have. Written under another name first: a stopped run leaves no half file.
     current="$home/nsh-patched-$version/current"
     mkdir -p "$current"
-    rsync -rlpc --delete "$tree/" "$current/"
+    node -e '
+      const fs = require("node:fs");
+      const { join } = require("node:path");
+      const [, source, target] = process.argv;
+      const mirror = (from, to) => {
+        const names = fs.readdirSync(from);
+        for (const name of fs.readdirSync(to)) if (!names.includes(name)) fs.rmSync(join(to, name), { recursive: true, force: true });
+        for (const name of names) {
+          const [ours, theirs] = [join(from, name), join(to, name)];
+          const wanted = fs.lstatSync(ours);
+          const found = fs.lstatSync(theirs, { throwIfNoEntry: false });
+          if (wanted.isDirectory()) {
+            if (!found?.isDirectory()) {
+              fs.rmSync(theirs, { force: true });
+              fs.mkdirSync(theirs);
+            }
+            mirror(ours, theirs);
+          } else if (wanted.isSymbolicLink()) {
+            const link = fs.readlinkSync(ours);
+            if (found?.isSymbolicLink() && fs.readlinkSync(theirs) === link) continue;
+            fs.rmSync(theirs, { recursive: true, force: true });
+            fs.symlinkSync(link, theirs);
+          } else {
+            const bytes = fs.readFileSync(ours);
+            if (!found?.isFile() || !bytes.equals(fs.readFileSync(theirs))) {
+              if (found?.isDirectory()) fs.rmSync(theirs, { recursive: true, force: true });
+              fs.writeFileSync(`${theirs}.next`, bytes);
+              fs.renameSync(`${theirs}.next`, theirs);
+            }
+            if ((fs.statSync(theirs).mode & 0o777) !== (wanted.mode & 0o777)) fs.chmodSync(theirs, wanted.mode & 0o777);
+          }
+        }
+      };
+      mirror(source, target);
+    ' "$tree" "$current"
     tree="$current"
   fi
 fi
