@@ -22,4 +22,4 @@ export const appWindowId = windowRequest ? windowIdOf(instanceId, windowRequest)
 
 export const stopThisWindow = (): void => desktop.Instances?.stop();
 
-export const opensWindows = platform.os === "macos" && desktop.Instances !== undefined;
+export const opensWindows = (platform.os === "macos" || platform.os === "windows") && desktop.Instances !== undefined;

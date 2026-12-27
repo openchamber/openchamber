@@ -15,6 +15,8 @@ export type HotkeyHost = {
   mainWindow(): WindowRef | null;
   openMiniChat: ((target: MiniChatTarget) => void) | null;
   toggleMiniChat(): boolean;
+  hasAppWindow(): boolean;
+  revealMainWindow(): boolean;
 };
 
 const storedCombo = (value: string | null) => {
@@ -113,13 +115,18 @@ export class DesktopHotkeys {
     this.leaveQuake();
   }
 
-  private toggleMiniChat(): void {
-    if (!this.host.toggleMiniChat()) this.host.openMiniChat?.({ directory: "" });
+  toggleMiniChat(): void {
+    if (this.host.toggleMiniChat()) return;
+    if (this.host.hasAppWindow()) this.host.openMiniChat?.({ directory: "" });
+    else this.host.revealMainWindow();
   }
 
   private async toggleQuake(): Promise<void> {
     const main = this.host.mainWindow();
-    if (!main) return;
+    if (!main) {
+      this.host.revealMainWindow();
+      return;
+    }
     const state = main.state();
     if (this.quakeShown && state?.visible && !state.minimized && state.focused) {
       main.hide();

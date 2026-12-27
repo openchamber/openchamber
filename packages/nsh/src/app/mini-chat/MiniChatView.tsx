@@ -11,6 +11,7 @@ import type { NewSessionDraftState } from "@/sync/session-ui-store";
 import { useSessionWorktreeStore } from "@/sync/session-worktree-store";
 
 import type { MiniChatRequest } from "../../desktop/window-request";
+import { titleBarChrome, windowControlsSide } from "../../host/title-bar";
 import { memo, select, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { subscribeRuntimeEndpointChanged } from "../../state/runtime-switch";
@@ -194,6 +195,7 @@ export function MiniChatView(props: MiniChatViewProps) {
         testID={part(props.testID, "layout")}
         mode={request.sessionId ? "session" : "draft"}
         macosMajor={props.macosMajor}
+        windowControlsLayout={{ usesFramelessChrome: titleBarChrome() === "frameless", side: windowControlsSide() }}
         unavailable={timedOut() && !renderable()}
         unavailableTestID={part(props.testID, "unavailable")}
         session={session()}

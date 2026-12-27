@@ -2,8 +2,8 @@ import { describe, expect, open, test } from "nsh/test";
 
 import { probeCount } from "../helpers/open-unit";
 
-const openMiniChat = (scenario: string) =>
-  open("./mini-chat-app.tsx", { platform: "macos", width: 480, height: 640, host: { params: { case: scenario } } });
+const openMiniChat = (scenario: string, platform: "macos" | "windows" = "macos") =>
+  open("./mini-chat-app.tsx", { platform, width: 480, height: 640, host: { params: { case: scenario } } });
 
 describe("the mini chat screen", () => {
   test("the header shows the session, its project and branch over the session's transcript", async () => {
@@ -58,6 +58,15 @@ describe("the mini chat screen", () => {
     await app.press("id:mini-layout-main");
     await app.waitUntil(() => probeCount(app, "window.focusMain:child:/work/app") === 1);
     await app.waitUntil(() => probeCount(app, "window.close") === 1);
+  });
+
+  test("a window without a system frame draws its own window buttons", async () => {
+    const windows = await openMiniChat("session", "windows");
+    await windows.waitFor("id:mini-layout-main");
+    for (const label of ["Minimize window", "Maximize window", "Close window"]) expect(windows.count(`label:${label}`)).toBe(1);
+    const mac = await openMiniChat("session");
+    await mac.waitFor("id:mini-layout-main");
+    expect(mac.count("label:Close window")).toBe(0);
   });
 
   test("the chat sits in the layout's body under the header", async () => {

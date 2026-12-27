@@ -80,6 +80,7 @@ const editorPlanSchema = z.union([
 ]);
 const parseJson = (text: string): DesktopValue => jsonValue.parse(JSON.parse(text));
 const headersArg = z.record(z.string(), z.string()).catch({});
+const OWN_MENU_COMMANDS: ReadonlySet<string> = new Set(["desktop_set_close_tab_target", "desktop_set_menu_shortcuts"]);
 const FAST_PROBE_MS = 2_000;
 const RETRY_PROBE_MS = 10_000;
 
@@ -412,7 +413,10 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
   if (!DesktopNative.unproven()) handlers.delete("desktop_browser_fetch_favicon");
   const link = shell.link;
   for (const [name, run] of shellCommands(shell, window.id)) {
-    handlers.set(name, link ? (args) => link.call(name, args) : run);
+    handlers.set(name, link ? (args) => {
+      if (OWN_MENU_COMMANDS.has(name)) void run(args);
+      return link.call(name, args);
+    } : run);
   }
   const openContextWindow = shell.openContextWindow;
   if (openContextWindow) {

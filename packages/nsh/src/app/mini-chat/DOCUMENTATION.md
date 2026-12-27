@@ -25,5 +25,4 @@ A Mini Chat is a window of its own with one chat, as `ElectronMiniChatApp` is: i
 
 ## Not filled yet
 
-- `windowControlsLayout`: Mini Chat opens on macOS only, which draws its own controls.
 - Double Escape to stop (`onComposerEscape`): the composer's own Escape applies.

@@ -90,6 +90,8 @@ export class DesktopShell {
       mainWindow: () => this.mainWindow(),
       openMiniChat: this.openMiniChatFrom(() => this.primaryId()),
       toggleMiniChat: () => this.others?.toggleMiniChat() ?? false,
+      hasAppWindow: () => this.primaryId() !== null,
+      revealMainWindow: () => this.revealMainWindow(),
     });
     this.appMenu = new ShellMenu({
       platform: options.platform,
@@ -593,9 +595,11 @@ export class DesktopShell {
       case "quit":
         void this.requestQuit();
         return;
-      case "hide-main-window":
-        this.mainWindow()?.hide();
+      case "hide-main-window": {
+        const primary = this.primaryId();
+        if (primary) this.act(primary, "hide");
         return;
+      }
       case "toggle-main-window": {
         const main = this.mainWindow();
         const state = main?.state();

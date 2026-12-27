@@ -1,8 +1,12 @@
 import "../../src/host/install";
 
 import { Text, View, mount, signal, untracked } from "nsh";
+import { Window, windows } from "nsh/desktop";
 
 import { startDesktopShell } from "../../src/desktop";
+import { createDesktopBridge } from "../../src/desktop/bridge";
+import { DesktopHotkeys } from "../../src/desktop/hotkeys";
+import { DesktopShell } from "../../src/desktop/shell";
 import { WindowLink } from "../../src/desktop/window-link";
 import { takeMessage, type TakeMessage, type WindowMessage } from "../../src/desktop/window-messages";
 import { storageReady } from "../../src/state/storage";
@@ -51,12 +55,35 @@ async function run(): Promise<void> {
   hear(1004, { type: "answer", call: 2, error: "Unknown desktop command: desktop_unknown" });
   hear(1005, { type: "answer", call: 1, value: "stable" });
   say(`answers:${String(await version)}:${String(await refused)}`);
+
+  const own = windows().find((window) => window.id === "window-3");
+  if (!own) throw new Error("No window");
+  const linked = new DesktopShell({ platform: "windows", link, dispatch: (windowId, event) => say(`linked:${windowId}:${event}`) });
+  const bridge = createDesktopBridge(linked, own);
+  void bridge.invoke("desktop_set_close_tab_target", { active: true });
+  void bridge.invoke("desktop_set_menu_shortcuts", { shortcuts: { open_git_panel: "mod+shift+y" } });
+  const items = JSON.stringify(linked.menu("en"));
+  say(`shortcut:${items.includes("mod+shift+y")}`);
+  const entries = linked.menu("en").flatMap((item) => ("submenu" in item && item.submenu ? item.submenu : []));
+  const close = entries.find((item) => item && "label" in item && item.label === "Close");
+  if (!close || !("onSelect" in close)) throw new Error("No Close item");
+  close.onSelect?.();
+
+  for (const appWindow of [false, true]) {
+    new DesktopHotkeys({
+      mainWindow: () => null,
+      openMiniChat: () => say(`hotkey:${appWindow}:mini chat`),
+      toggleMiniChat: () => false,
+      hasAppWindow: () => appWindow,
+      revealMainWindow: () => { say(`hotkey:${appWindow}:main window`); return true; },
+    }).toggleMiniChat();
+  }
   say("done");
 }
 
 mount(() => (
-  <View testID="link">
-    <Text>{() => lines().join("\n")}</Text>
-  </View>
+  <Window id="window-3" title="OpenChamber">
+    {() => <View testID="link"><Text>{lines().join("\n")}</Text></View>}
+  </Window>
 ));
 void run().catch((error: Error) => say(`failed:${error.message}`));
