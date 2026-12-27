@@ -1,0 +1,94 @@
+diff --git a/crates/nsh-platform-macos/src/text_decorations.rs b/crates/nsh-platform-macos/src/text_decorations.rs
+index aa983be..de1be20 100644
+--- a/crates/nsh-platform-macos/src/text_decorations.rs
++++ b/crates/nsh-platform-macos/src/text_decorations.rs
+@@ -439,6 +439,7 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
+     }
+     drop(touched);
+     storage.endEditing();
++    crate::text_input::space_last_line(view, &storage);
+     keep_typing_font(view, base, decor);
+ }
+ 
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 84d1a26..99f4ac7 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -812,6 +812,9 @@ impl Ctx {
+             let editor = input.style_editor();
+             // The input's letter spacing went over the room of the chips.
+             input.decorate_again();
++            if let Editor::Area { view, storage, .. } = &*input.editor.borrow() {
++                space_last_line(view, storage);
++            }
+             pending = input.pending_selection.take();
+             if let Some((start, end)) = pending {
+                 input.editor.borrow().select(start, end);
+@@ -3670,6 +3673,11 @@ impl InputState {
+         let Editor::Area { view, storage, .. } = &editor else {
+             return;
+         };
++        self.direct_lines_of(&editor, view, storage);
++        space_last_line(view, storage);
++    }
++
++    fn direct_lines_of(&self, editor: &Editor, view: &NSTextView, storage: &NSTextStorage) {
+         let config = self.config.borrow();
+         // Never rewrite marked text; the composition's end comes here again.
+         if config.direction_set || view.hasMarkedText() {
+@@ -4830,6 +4838,43 @@ fn type_in_paragraph(text: &NSTextView, style: &NSParagraphStyle) {
+     }
+ }
+ 
++/// Keeps an empty last line its line spacing below the line before it.
++/// TextKit 2 leaves the spacing out when it lays the end of the text out
++/// again after an edit, such as a deletion or new attributes, and the caret
++/// then stands too high. Giving the last line break its own style again
++/// lays out the last paragraph alone, with the spacing.
++pub(crate) fn space_last_line(view: &NSTextView, storage: &NSTextStorage) {
++    let length = storage.length();
++    // Never rewrite marked text; the composition's end comes here again.
++    if length == 0
++        || view.hasMarkedText()
++        || storage.string().characterAtIndex(length - 1) != u16::from(b'\n')
++    {
++        return;
++    }
++    // SAFETY: an offset inside the storage; no effective range is asked for.
++    let style = unsafe {
++        storage.attribute_atIndex_effectiveRange(
++            NSParagraphStyleAttributeName,
++            length - 1,
++            std::ptr::null_mut(),
++        )
++    }
++    .and_then(|style| style.downcast::<NSParagraphStyle>().ok());
++    if let Some(style) = style
++        && style.lineSpacing() > 0.0
++    {
++        // SAFETY: a range inside the storage; a paragraph style value.
++        unsafe {
++            storage.addAttribute_value_range(
++                NSParagraphStyleAttributeName,
++                &style,
++                NSRange::new(length - 1, 1),
++            );
++        }
++    }
++}
++
+ fn apply_storage_paragraph(storage: &NSTextStorage, range: NSRange, style: &NSParagraphStyle) {
+     if range.length == 0 {
+         return;
+@@ -5823,7 +5868,10 @@ pub(crate) fn animated(view: &NshView) {
+                 }
+             }
+         }
+-        Editor::Area { view, .. } => view.setTextColor(Some(&color)),
++        Editor::Area { view, storage, .. } => {
++            view.setTextColor(Some(&color));
++            space_last_line(view, storage);
++        }
+     }
+ }
+ 
