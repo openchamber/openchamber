@@ -50,7 +50,10 @@ describe("renderFileMarkdownPreview", () => {
     const sizes = (phone: boolean, filePreview: boolean) => {
       const classes = markdownClasses("assistant", phone, undefined, filePreview);
       return [classes.heading1, classes.heading2, classes.heading3, classes.heading4, classes.heading5, classes.heading6]
-        .map((name) => Number(/text-\[([\d.]+)px\]/.exec(name ?? "")?.[1]));
+        .map((name) => {
+          const [, size, unit] = /text-\[([\d.]+)(px|rem)\]/.exec(name ?? "") ?? [];
+          return Number(size) * (unit === "rem" ? 16 : 1);
+        });
     };
     expect(sizes(true, true)).toEqual([22.8576, 20.5712, 18.2864, 16, 16, 16]);
     for (const [phone, filePreview] of [[true, false], [false, true], [false, false]] as const) {
