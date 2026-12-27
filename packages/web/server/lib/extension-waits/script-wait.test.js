@@ -16,36 +16,39 @@ describe('wrapScript', () => {
     expect(await run('return "   "', { s: 7 })).toEqual({ state: { s: 7 } });
   });
 
-  it('keeps waiting for nothing, a blank string and any object with state, even beside other keys', async () => {
-    expect(await run('return null', { s: 1 })).toEqual({ state: { s: 1 } });
-    expect(await run('return undefined', { s: 1 })).toEqual({ state: { s: 1 } });
-    expect(await run('return ""', { s: 1 })).toEqual({ state: { s: 1 } });
+  it('keeps waiting for every way a script says "not yet"', async () => {
+    const waiting = [
+      'const merged = false; return merged && "merged"',
+      'const failed = []; return failed.length && { wake: "failed" }',
+      'const ready = false; return { wake: ready && "ready" }',
+      'const ready = false; return { wake: ready ? "ready" : "" }',
+      'return { wake: undefined }',
+      'return { wake: null }',
+      'return null',
+      'return ""',
+    ];
+    for (const code of waiting) expect(await run(code, { s: 'kept' }), code).toEqual({ state: { s: 'kept' } });
     expect(await run('return { state: 2, done: true }')).toEqual({ state: { s: 2 } });
-    expect(await run('return { state: 2, wake: 123 }')).toEqual({ state: { s: 2 } });
-    expect(await run('return { state: 2, wake: "   " }')).toEqual({ state: { s: 2 } });
-    expect(await run('return { state: null }', { s: 1 })).toEqual({ state: { s: null } });
+    expect(await run('return { state: 2, wake: false }')).toEqual({ state: { s: 2 } });
   });
 
   it('ends on a return shape it does not accept, naming the accepted shapes and the value it got', async () => {
-    const error = (shown) => `A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got ${shown}.`;
     const cases = [
       ['return { done: true }', '{"done":true}'],
       ['return true', 'true'],
-      ['return false', 'false'],
-      ['return 0', '0'],
       ['return 42', '42'],
-      ['return []', '[]'],
       ['return [1, 2]', '[1,2]'],
       ['return {}', '{}'],
       ['return { wake: 123 }', '{"wake":123}'],
-      ['return { wake: "" }', '{"wake":""}'],
-      ['return { wake: "   " }', '{"wake":"   "}'],
       ['return { wakeup: "ready" }', '{"wakeup":"ready"}'],
-      ['return 10n', '10'],
-      ['const loop = {}; loop.self = loop; return loop', '[object Object]'],
+      ['return 10n', 'bigint'],
+      ['return "x".repeat(200).split("")', JSON.stringify(Array(200).fill('x')).slice(0, 120)],
     ];
     for (const [code, shown] of cases) {
-      expect(await run(code, { s: 'kept' })).toEqual({ done: true, state: { s: 'kept', error: error(shown) } });
+      expect(await run(code, { s: 'kept' }), code).toEqual({
+        done: true,
+        state: { s: 'kept', error: `A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got ${shown}` },
+      });
     }
   });
 
@@ -67,14 +70,6 @@ describe('checkScriptAutomation', () => {
     expect(await checkScriptAutomation(answering({ status: 'done', state: { error: '' } }), 'aut_1')).toEqual({ kind: 'ended', reason: 'the script failed: it gave no error text' });
     expect(await checkScriptAutomation(async () => { throw Object.assign(new Error('gone'), { status: 404 }); }, 'aut_1'))
       .toMatchObject({ kind: 'ended', reason: expect.stringContaining('deleted') });
-  });
-
-  it('ends the wait with the wrapper\'s error when the script returns a shape it does not accept', async () => {
-    const result = await run('return { done: true }', { s: 'kept' });
-    expect(await checkScriptAutomation(answering({ status: 'done', lastOutcome: 'fired', state: result.state }), 'aut_1')).toEqual({
-      kind: 'ended',
-      reason: 'the script failed: A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got {"done":true}.',
-    });
   });
 
   it('carries the run history on a waiting answer, and drops what it cannot read', async () => {

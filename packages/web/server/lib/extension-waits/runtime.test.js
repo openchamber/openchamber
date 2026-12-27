@@ -1254,7 +1254,7 @@ return args.trigger`;
       await advance(MINUTE);
       await openCode.admitted();
       expect(openCode.state.admitted[0]).toMatchObject({
-        metadata: { outcome: 'ended', summary: 'the script failed: A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got {"done":true}.' },
+        metadata: { outcome: 'ended', summary: 'the script failed: A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got {"done":true}' },
       });
       await removed();
       await until(() => openCode.state.automations.size === 0);
