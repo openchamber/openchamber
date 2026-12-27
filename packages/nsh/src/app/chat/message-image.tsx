@@ -9,6 +9,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { downloadBrowserFile } from "../../host/download";
 import { canCopyPng, canDrawViewImage, copyPng, viewImage } from "../../host/view-image";
 import { select, snapshot } from "../../state/bind";
+import { withRegisteredFamilies } from "../../state/loaded-fonts";
 import { appFontSources } from "../../state/theme-fonts";
 import { loadMarkdownRenderer } from "../../ui/markdown-renderer";
 import type { MessageSelectionImageToast } from "../../ui/message-selection-bar";
@@ -34,7 +35,7 @@ export function createMessageImage() {
       drawing.set({ width, content });
       const policy = snapshot(useEnterprisePolicyStore);
       const fontPolicy = { known: policy.status === "known", enterpriseMode: policy.enterpriseMode || snapshot(useRoutingStore).enterpriseMode };
-      const image = pngBlob(await viewImage(VIEW_ID, appFontSources(snapshot(useUIStore), fontPolicy)));
+      const image = pngBlob(await viewImage(VIEW_ID, withRegisteredFamilies(appFontSources(snapshot(useUIStore), fontPolicy))));
       const copied = goal !== "file" && await copyPng(image);
       const saved = goal !== "clipboard";
       if (saved) downloadBrowserFile(fileName, image);

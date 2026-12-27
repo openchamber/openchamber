@@ -21,8 +21,8 @@ import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "./runtime-switch
 import { bindThemeBackdrop } from "./theme-backdrop";
 import { mergeThemeLibrary } from "./theme-library";
 import { select } from "./bind";
-import { appFontSources, resolveAppFontTokens, type AppFontPreferences, type RegisteredFamilies } from "./theme-fonts";
-import { fontLoaded } from "./loaded-fonts";
+import { appFontSources, resolveAppFontTokens, type AppFontPreferences } from "./theme-fonts";
+import { fontLoaded, registeredFamilies } from "./loaded-fonts";
 import { resolveThemeTokens } from "./theme-tokens";
 
 type Preferences = { themeMode: ThemeMode; lightThemeId: string; darkThemeId: string };
@@ -64,7 +64,6 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
   const policyEnterprise = select(useEnterprisePolicyStore, (state) => state.enterpriseMode);
   const routingEnterprise = select(useRoutingStore, (state) => state.enterpriseMode);
   const registeredFonts = new Set<string>();
-  const registeredFamilies = signal<RegisteredFamilies>(new Map());
   const custom = signal<Theme[]>(readCachedCustomThemes(getRuntimeKey()));
   const loading = signal(false);
   const available = computed(() => mergeThemeLibrary(custom(), themes));
@@ -307,10 +306,7 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
     for (const source of appFontSources(fontPreferences, { known: policyKnown(), enterpriseMode })) {
       if (registeredFonts.has(source.url)) continue;
       registeredFonts.add(source.url);
-      void registerFont(source.url).then(({ family }) => {
-        if (untracked(registeredFamilies).get(source.family) !== family) registeredFamilies.update((names) => new Map(names).set(source.family, family));
-        fontLoaded();
-      }).catch((cause: unknown) => {
+      void registerFont(source.url).then(({ family }) => fontLoaded(source, family)).catch((cause: unknown) => {
         registeredFonts.delete(source.url);
         console.warn(`[fonts] could not load ${source.family}:`, cause);
       });
