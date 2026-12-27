@@ -107,6 +107,7 @@ type RailItemProps = {
   contextUsage: RailContextUsage | undefined;
   onSelect: (surface: ContextSurfaceDescriptor) => void;
   drag: RailItemDrag;
+  inContextWindow?: boolean;
   testID?: string;
 };
 
@@ -196,7 +197,7 @@ function ContextPanelRailItem(props: RailItemProps) {
           </View>
         }
       >
-        <ZoneMoveMenuItems mode={props.surface.mode} />
+        <ZoneMoveMenuItems testID={part("move")} mode={props.surface.mode} isContextWindow={props.inContextWindow} />
       </ContextMenu>
     </View>
   );
@@ -373,6 +374,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
         shortcut={surface.id === "terminal" ? props.terminalShortcut : orderNumber <= 10 ? props.surfaceShortcut?.(orderNumber) : undefined}
         contextUsage={surface.id === "context" ? props.contextUsage : undefined}
         onSelect={selectSurface}
+        inContextWindow={props.inContextWindow}
         drag={{
           offset: () => offsetOf(surface.id),
           dragging: () => drag()?.id === surface.id,

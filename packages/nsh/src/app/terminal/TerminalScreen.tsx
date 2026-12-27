@@ -18,6 +18,7 @@ export function TerminalScreen(props: TerminalScreenProps) {
       directory={props.directory}
       visible={props.visible}
       mobile={props.mobile}
+      inContextWindow={props.inContextWindow}
       onLastTabClosed={props.onLastTabClosed}
       testID={props.testID}
       terminalPreview={props.terminalPreview}

@@ -56,6 +56,12 @@ test("window button placement stays physical in left-to-right and right-to-left 
   expect(rtl.layout(title)?.x ?? 0).toBeGreaterThan(right.layout(title)?.x ?? 0);
 });
 
+test("in the detached window a rail button's menu calls the bottom zone the center, as React's does", async () => {
+  const app = await open("base");
+  await app.rightClick("id:context-window-rail-surface-terminal");
+  expect(app.accessibility("id:context-window-rail-surface-terminal-move-bottom")?.name).toBe("Move panel to the center");
+});
+
 test("the rail's named Return button calls the detached-window owner", async () => {
   const app = await open("base");
   const selector = "id:context-window-rail-window";

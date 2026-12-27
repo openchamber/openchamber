@@ -173,4 +173,12 @@ describe("TerminalView", () => {
     await app.press(part("tab-menu-move-bottom"));
     expect(probeCount(app, "move:terminal:bottom")).toBe(1);
   });
+
+  for (const [contextWindow, name] of [["false", "Move panel to the bottom"], ["true", "Move panel to the center"]] as const) {
+    test(`a tab's menu says "${name}" ${contextWindow === "true" ? "in the detached panel window" : "in the main window"}`, async () => {
+      const app = await openUnit("terminal-view", {}, { state: "terminal-view-tabs", zone: "true", contextWindow });
+      await app.rightClick(part("tabs-strip-t1"));
+      expect(app.accessibility(part("tab-menu-move-bottom"))?.name).toBe(name);
+    });
+  }
 });

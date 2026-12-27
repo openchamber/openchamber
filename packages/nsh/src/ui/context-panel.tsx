@@ -510,7 +510,7 @@ export function ContextPanel(props: ContextPanelProps) {
                 <MenuRow icon="expand-right" label={t("contextPanel.tab.menu.closeToRight")} disabled={!idsAround("right").length} onSelect={() => props.onCloseTabs?.(idsAround("right"))} />
                 <ContextMenuSeparator />
                 <MenuRow icon="close-circle" label={t("contextPanel.tab.menu.closeAll")} disabled={menuTabs().length < 2} onSelect={() => props.onCloseTabs?.(menuTabs())} />
-                {props.activeTab ? <><ContextMenuSeparator /><ZoneMoveMenuItems mode={props.activeTab.mode} /></> : null}
+                {props.activeTab ? <><ContextMenuSeparator /><ZoneMoveMenuItems testID={id("tab-menu-move")} mode={props.activeTab.mode} isContextWindow={Boolean(props.variant)} /></> : null}
               </ContextMenu>
             </View>
           ) : null}

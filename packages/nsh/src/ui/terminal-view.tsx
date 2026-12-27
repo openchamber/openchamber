@@ -90,6 +90,7 @@ export type TerminalViewProps = {
   actions?: TerminalViewActions;
   device?: TerminalViewDevice;
   inPanelHeader?: boolean;
+  inContextWindow?: boolean;
   viewportBackground?: string;
   viewport?: (tabId: string) => TerminalViewportSetup;
   formatModifier?: (modifier: Modifier) => string;
@@ -279,7 +280,7 @@ export function TerminalView(props: TerminalViewProps) {
           {inZone ? (
             <>
               <ContextMenuSeparator />
-              <ZoneMoveMenuItems mode="terminal" testID={partID("tab-menu-move")} />
+              <ZoneMoveMenuItems mode="terminal" isContextWindow={props.inContextWindow} testID={partID("tab-menu-move")} />
             </>
           ) : null}
         </ContextMenu>

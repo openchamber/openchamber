@@ -58,6 +58,12 @@ describe("ContextPanelRail", () => {
     expect(app.texts()).toContain("Cost: $0.42");
   });
 
+  test("in the main window a button's menu moves its panel to the bottom", async () => {
+    const app = await openUnit("context-panel-rail", frame);
+    await app.rightClick("id:rail-surface-terminal");
+    expect(app.accessibility("id:rail-surface-terminal-move-bottom")?.name).toBe("Move panel to the bottom");
+  });
+
   test("no window button without a detachable panel", async () => {
     const app = await openUnit("context-panel-rail", frame);
     expect(app.count("id:rail-window")).toBe(0);

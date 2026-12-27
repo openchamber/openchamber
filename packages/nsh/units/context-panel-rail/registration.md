@@ -78,5 +78,5 @@ import icon_picture_in_picture_2 from "./picture-in-picture-2.svg";
 
 - `guest-rail-icon`: `GuestIcon` with `icon`, `iconSrc`, `class`.
 - `context-rail-usage`: `ContextRailTooltipDetails` without props.
-- `zone-move-menu-items`: `ZoneMoveMenuItems` with `mode`.
+- `zone-move-menu-items`: `ZoneMoveMenuItems` with `mode`, and `isContextWindow` from `inContextWindow`.
 - `context-rail-surfaces-dialog`: `ContextRailSurfacesDialog` with `open`, `onOpenChange`.

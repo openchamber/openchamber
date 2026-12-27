@@ -44,6 +44,15 @@ describe("ContextPanel", () => {
     expect(app.shows("id:context-panel-files-card")).toBe(true);
   });
 
+  for (const [contextWindow, name] of [["false", "Move panel to the bottom"], ["true", "Move panel to the center"]] as const) {
+    test(`a tab's menu says "${name}" ${contextWindow === "true" ? "in the detached panel window" : "in the main window"}`, async () => {
+      const app = await openUnit("context-panel", { width: 620, height: 4200 }, { contextWindow });
+      await app.rightClick("id:context-panel-browser-tabs-browser-two");
+      await app.waitFor("id:context-panel-browser-tab-menu-move-bottom");
+      expect(app.accessibility("id:context-panel-browser-tab-menu-move-bottom")?.name).toBe(name);
+    });
+  }
+
   test("has a named resize separator outside the centered window only", async () => {
     const app = await openUnit("context-panel", { width: 620, height: 4200 });
     expect(app.accessibility("id:context-panel-browser-resize")?.role).toBe("adjustable");

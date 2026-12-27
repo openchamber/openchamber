@@ -378,7 +378,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
         detached={panel.detached}
         onDetach={panel.onDetach}
         git={(pane) => <GitScreen directory={() => (panelPage ? panelDirectory() : directory()) || null} tab={pane.tab} isActive={pane.visible} onDiffScopeChange={pane.onDiffScopeChange} />}
-        terminal={(pane) => <TerminalScreen {...terminalScreenWiring} onLastTabClosed={pane.onLastTabClosed} visible={pane.visible()} directory={terminalTarget() ?? panelContentDirectory(draftSpace(), (panelPage ? panelDirectory() : directory()) || null)} />}
+        terminal={(pane) => <TerminalScreen {...terminalScreenWiring} onLastTabClosed={pane.onLastTabClosed} visible={pane.visible()} inContextWindow={Boolean(panel.variant)} directory={terminalTarget() ?? panelContentDirectory(draftSpace(), (panelPage ? panelDirectory() : directory()) || null)} />}
         files={<FilesScreen directory={panelDirectory() || null} inContextWindow={Boolean(panel.variant)} />}
         diff={(pane) => <DiffScreen testID="context-diff" tab={pane.tab} visible={pane.visible} />}
         walkthrough={(pane) => <WalkthroughScreen testID="context-walkthrough" directory={pane.directory} visible={pane.visible} />}

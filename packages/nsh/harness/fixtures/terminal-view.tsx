@@ -27,6 +27,7 @@ export function TerminalViewFixture() {
         <TerminalView
           testID={TERMINAL_VIEW_ID}
           visible
+          inContextWindow={host.params.contextWindow === "true"}
           directory={model.directory}
           model={model}
           device={state.touch ? { isTouchTerminal: true, hasTouchOnlyPointer: false, touchInput: true } : undefined}

@@ -41,6 +41,7 @@ export type TerminalScreenProps = TerminalScreenWiring & {
   directory?: string | null;
   visible?: boolean;
   mobile?: boolean;
+  inContextWindow?: boolean;
   onLastTabClosed?: () => void;
   testID?: string;
 };
@@ -190,6 +191,7 @@ export function TerminalScreenHost(props: TerminalScreenHostProps) {
       actions={actions}
       device={device()}
       inPanelHeader={inPanelHeader()}
+      inContextWindow={props.inContextWindow}
       viewportBackground={viewportBackground()}
       viewport={viewport}
       formatModifier={(modifier) => formatShortcutOnPlatform(modifier, modifier.toUpperCase(), platformLabels)}

@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { host, signal, View } from "nsh";
 
 import { tabTexts } from "../../src/app/context-panel/panel-state";
 import { ContextPanel } from "../../src/ui/context-panel";
@@ -28,7 +28,7 @@ function PanelCase(props: { state: (typeof contextPanelStates)[number] }) {
       <ContextPanel
         testID={state.id}
         zone={state.zone}
-        variant={state.variant}
+        variant={state.variant ?? (host.params.contextWindow === "true" ? "side" : undefined)}
         open={open()}
         expanded={expanded()}
         size={size()}
