@@ -6,6 +6,7 @@ import { createPlaces, saveInChat, saveInDraft, textOf } from "../../src/app/com
 import { setComposerKeyRedirect } from "../../src/app/composer/composer-key-redirect";
 import { readChatDraft, writeChatDraft } from "@/lib/chatDraftPersistence";
 import { useSessionDraftsStore } from "@/stores/useSessionDraftsStore";
+import { useInputStore } from "@/sync/input-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { getRuntimeKey, switchRuntimeEndpoint } from "../../src/state/runtime-switch";
 import { strokeOf, type Stroke } from "../../src/web/page/start/strokes";
@@ -94,8 +95,11 @@ describe("where typed text belongs", () => {
     const show = (text: string) => useSessionDraftsStore.setState({ runtimeKey: getRuntimeKey(), drafts: [rowOf(id, text)] });
     show("newer ");
     ownDraft("p1");
+    useInputStore.setState({ pendingComposerRestore: { target: place.saves.identity, text: "newer ", files: [] } });
     saveInDraft(place.saves, "a");
     saveInDraft(place.saves, "b");
+    expect(useInputStore.getState().pendingComposerRestore?.text).toBe("newer ab");
+    useInputStore.setState({ pendingComposerRestore: null });
     show("newer ab, edited ");
     saveInDraft(place.saves, "c");
     expect(rows).toEqual(["newer a", "newer ab", "newer ab, edited c"]);
@@ -117,13 +121,14 @@ describe("where typed text belongs", () => {
     if (row !== undefined) show(row);
     const place = places.now();
     if (place.kind !== "draft" || !place.saves) throw new Error("no draft");
+    useInputStore.setState({ pendingComposerRestore: row === undefined ? null : { target: place.saves.identity, text: row, files: [] } });
     store().prepareForRuntimeSwitch();
     switchRuntimeEndpoint(away);
     ownDraft("p2");
     useSessionDraftsStore.setState({ runtimeKey: "b", drafts: [] });
     const saved = [saveInDraft(place.saves, "hel"), saveInDraft(place.saves, "lo")];
     places.stop();
-    return { rows, saved, show, text: () => readChatDraft(place.saves?.identity ?? null).text };
+    return { rows, saved, show, identity: place.saves.identity, text: () => readChatDraft(place.saves?.identity ?? null).text };
   };
 
   test("a new draft of another server gets its row once, when that server is back", async () => {
@@ -162,6 +167,20 @@ describe("where typed text belongs", () => {
     show("there, edited ");
     show("there, edited ");
     expect(rows).toEqual(["a there, edited hello"]);
+  });
+
+  test("text typed over a draft whose own text was not shown yet goes behind that text", () => {
+    typedAtHome("there ");
+    expect(useInputStore.getState().pendingComposerRestore?.text).toBe("there hello");
+    useInputStore.setState({ pendingComposerRestore: null });
+  });
+
+  test("text the reader went on with is not added a second time once another chat is open", () => {
+    const { rows, show, identity, text } = typedAtHome("there ");
+    switchRuntimeEndpoint(home);
+    writeChatDraft(identity, "there hello!", []);
+    show("there hello!");
+    expect([rows, text()]).toEqual([[], "there hello!"]);
   });
 
   test("text for a chat without a known folder is not taken for saved", () => {

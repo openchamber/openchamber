@@ -8,6 +8,7 @@ import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { hasUnsyncedSessionDraft, useSessionDraftsStore } from "@/stores/useSessionDraftsStore";
 import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
+import { useInputStore } from "@/sync/input-store";
 import { readLastActiveSession } from "@/sync/last-session-cache";
 import { getAdmissionNavigationRevision, useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -132,7 +133,10 @@ export function saveInDraft(draft: DraftPlace | null | undefined, text: string):
   const id = workDraftIdOfComposerKey(identity.sessionId);
   if (!id) return saveAt(identity, text);
   if (!identity.directory) return false;
-  if (identity.runtimeKey === getRuntimeKey()) return saveInRow(draft, id, identity.directory, text);
+  if (identity.runtimeKey === getRuntimeKey()) {
+    addToPendingRestore(getChatDraftIdentityKey(identity), text);
+    return saveInRow(draft, id, identity.directory, text);
+  }
   if (isTransientRuntimeKey(identity.runtimeKey)) return false;
   saveAt(identity, text);
   saveOnReturn(draft, id, identity.directory, text);
@@ -146,6 +150,7 @@ function saveOnReturn(draft: DraftPlace, id: string, directory: string, text: st
   const key = getChatDraftIdentityKey(identity);
   const waiting = waitingTexts.get(key);
   waitingTexts.set(key, { typed: (waiting?.typed ?? "") + text, kept: readChatDraft(identity).text });
+  addToPendingRestore(key, text);
   if (waiting) return;
   const isBack = () => identity.runtimeKey === getRuntimeKey();
   const finish = () => {
@@ -154,7 +159,7 @@ function saveOnReturn(draft: DraftPlace, id: string, directory: string, text: st
     const mine = waitingTexts.get(key);
     waitingTexts.delete(key);
     const isOpen = isComposerDraft(identity);
-    if (!mine || (isOpen && readChatDraft(identity).text !== mine.kept)) return;
+    if (!mine || readChatDraft(identity).text !== mine.kept) return;
     saveInRow(draft, id, directory, mine.typed, true);
     const { text } = readChatDraft(identity);
     if (isOpen && text !== mine.kept) composerOnScreen()?.replaces(mine.kept, text);
@@ -166,6 +171,12 @@ function saveOnReturn(draft: DraftPlace, id: string, directory: string, text: st
     : subscribeRuntimeEndpointChanged(() => {
       if (isBack()) void useSessionDraftsStore.getState().load().then(finish);
     });
+}
+
+function addToPendingRestore(key: string, text: string): void {
+  const { pendingComposerRestore: restore } = useInputStore.getState();
+  if (!restore || getChatDraftIdentityKey(restore.target) !== key) return;
+  useInputStore.setState({ pendingComposerRestore: { ...restore, text: restore.text + text } });
 }
 
 const lastSaves = new Map<string, { readonly over: string | undefined; readonly text: string }>();
