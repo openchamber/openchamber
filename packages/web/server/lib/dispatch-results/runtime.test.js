@@ -1294,6 +1294,7 @@ describe('dispatch results runtime', () => {
     ['whose OpenCode version wrote no idle record', 300_000, { records: [user(3), assistant('Done', 4, { finish: 'stop' })] }],
     ['stopped there', 300_000, { records: [user(3), assistant('Half w', 4, { error: { type: 'aborted', message: 'aborted' } })] }],
     ['cut off before a reply', 300_000, { records: [user(3)] }],
+    ['cut off in a reply after the hand-over', 300_000, { records: [user(3), assistant('Half way', 9)] }],
     ['whose turn began after the hand-over', 300_000, { records: [user(9)], state: 'working' }],
   ])('looks again at a stored session %s', async (_, wait, { dispatchedAt = 7, inbox = [], records = [], state = 'stopped' }) => {
     vi.useFakeTimers({ now: 1_000_000 });
