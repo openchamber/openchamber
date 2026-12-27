@@ -1671,7 +1671,7 @@ if "sh" in sys.argv:
 
     def test_only_a_small_change_takes_the_short_round(self):
         self.pairs()
-        for number, (path, short) in enumerate((("src/ui/row.tsx", True), ("src/app/sidebar/row.tsx", True), ("src/app/boot.ts", False), ("src/ui/auth-form.tsx", False), ("src/state/rows.ts", False), ("ext/a/src/lib.rs", False))):
+        for number, (path, short) in enumerate((("src/ui/row.tsx", True), ("src/app/sidebar/row.tsx", True), ("harness/fixtures/row.tsx", True), ("src/web/page/pieces/menu.ts", True), ("src/web/page/utilities.generated.json", True), ("src/web/page/events.ts", False), ("src/web/page/components/controls.ts", False), ("src/web/page/markdown/inline.ts", False), ("src/app/boot.ts", False), ("src/ui/auth-form.tsx", False), ("src/state/rows.ts", False), ("ext/a/src/lib.rs", False))):
             name = f"size-{number}"
             subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
             file = self.home / "copies" / name / "packages/nsh" / path

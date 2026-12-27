@@ -113,9 +113,11 @@ SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|re
 
 
 # What a change to the looks, the wording or one component consists of. Everything else, such as state, sync, sign-in, the start of the
-# app, `packages/ui`, Rust, the engine and the lab, takes the whole way.
+# app, `packages/ui`, Rust, the engine and the lab, takes the whole way. So do the page's files that decide which links open and which file
+# names are safe.
 SMALL = re.compile(r"\.md$|^packages/nsh/(units|snapshots)/|^packages/nsh/tests/(?!helpers/|fixtures/)|^packages/nsh/tools/test-layouts/react\.jsonl\.xz$|^tools/nsh-lab/loop/scenarios/|^tools/nsh-lab/sources\.json$"
-                   r"|^packages/nsh/src/(ui|chat|mobile|screens|layout)/|^packages/nsh/src/(app/[^/]+|ported)/.*\.(tsx|css)$|^packages/nsh/src/.*\.test\.tsx?$")
+                   r"|^packages/nsh/src/(ui|chat|mobile|screens|layout)/|^packages/nsh/src/(app/[^/]+|ported)/.*\.(tsx|css)$|^packages/nsh/(App|src/.*)\.test\.tsx?$"
+                   r"|^packages/nsh/harness/fixtures/|^packages/nsh/src/web/page/(components/(?!controls\.|drop-zone\.)|pieces/)|^packages/nsh/src/web/page/utilities\.generated\.json$")
 SHARED = re.compile(r"(?i)sync|store|auth|sign-?in|login|token|trust|secur|permission|credential|pairing|password|secret|relay|transport|(^|[/-])(state|session-events|bridge)[-./]")
 FEW = 12  # Source files.
 # No pair opens any of this, so none is asked for.
