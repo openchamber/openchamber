@@ -160,7 +160,7 @@ export type SettingsShellContext = ViewProps & {
   isMobile: Accessor<boolean>;
   openPluginAdd: () => void;
   renderConfirmDialog: () => JSX.Element;
-  withAvailability: (content: JSX.Element | undefined) => JSX.Element | undefined;
+  withAvailability: (render: (() => JSX.Element) | undefined) => JSX.Element | undefined;
 };
 
 export function settingsShellContext(open: Accessor<boolean>): SettingsShellContext {
@@ -263,13 +263,13 @@ export function settingsShellContext(open: Accessor<boolean>): SettingsShellCont
     setTimeout(attempt, 0);
   };
 
-  const withAvailability = (content: JSX.Element | undefined) => content === undefined ? undefined : (
+  const withAvailability = (render: (() => JSX.Element) | undefined) => render === undefined ? undefined : (
     <SettingsAvailabilityProvider
       value={untracked(searchContext)}
       isSettingsAnchorAvailable={(anchorId) => supportsSettingsItem(anchorId) && isSettingsAnchorAvailable(anchorId, searchContext())}
       isNewSetting={isNewSetting}
     >
-      {content}
+      {() => untracked(render)}
     </SettingsAvailabilityProvider>
   );
 

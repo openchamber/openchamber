@@ -10,16 +10,16 @@ export type SettingsPageEntry = { page: SettingsPageComponent; sidebar?: Setting
 
 export type SettingsPageRegistry = Partial<Readonly<Record<SettingsPageSlug, SettingsPageEntry>>>;
 
-export function renderRegisteredPage(registry: SettingsPageRegistry | undefined, slug: SettingsPageSlug): JSX.Element | undefined {
+export function renderRegisteredPage(registry: SettingsPageRegistry | undefined, slug: SettingsPageSlug): (() => JSX.Element) | undefined {
   const Page = registry?.[slug]?.page;
-  return Page ? <Page /> : undefined;
+  return Page ? () => <Page /> : undefined;
 }
 
 export function renderRegisteredSidebar(
   registry: SettingsPageRegistry | undefined,
   slug: SettingsPageSlug,
   onItemSelect?: () => void,
-): JSX.Element | undefined {
+): (() => JSX.Element) | undefined {
   const Sidebar = registry?.[slug]?.sidebar;
-  return Sidebar ? <Sidebar onItemSelect={onItemSelect} /> : undefined;
+  return Sidebar ? () => <Sidebar onItemSelect={onItemSelect} /> : undefined;
 }
