@@ -122,7 +122,7 @@ test('team messages share the open queue and stay in place through both stages o
   while (!host.querySelector('[data-lead-pool]')) await act(() => new Promise<void>((resolve) => { runNextTask(resolve); }));
   await click(host.querySelector('[data-lead-pool] button') ?? undefined);
   await answer(1, queue('Check'));
-  await click(host.querySelector('[data-squad-view="messages"]') ?? undefined);
+  await click(buttonNamed('Team messages'));
   await answer(1, messages('Started'));
   const first = host.querySelector('article');
   expect(first?.textContent).toContain('Started');
@@ -142,7 +142,7 @@ test('team messages share the open queue and stay in place through both stages o
   await answer(4, { ...queue('Publish'), messageCount: 2 });
   await answer(4, { messages: [...messages('Updated').messages, { ...messages('Ready').messages[0], id: 2 }] });
   expect(host.querySelectorAll('article')).toHaveLength(2);
-  await click(host.querySelector('[data-squad-back]') ?? undefined);
+  await click(host.querySelector('[role="tab"]') ?? undefined);
   expect(host.querySelector('[data-pool-task]')?.textContent).toContain('Publish');
   expect(reads).toHaveLength(0);
 });

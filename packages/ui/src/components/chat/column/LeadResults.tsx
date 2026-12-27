@@ -6,6 +6,7 @@ import { Button, ButtonFeedback } from '@/components/ui/button';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
+import type { SquadQueue } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { openSessionLink, openSessionOnMachine } from '@/lib/router/openSessionFromRoute';
@@ -54,7 +55,7 @@ export function LeadSettings({ overview }: { overview: OverviewState }) {
   );
 }
 
-export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode; squads?: SquadPage; showSquads: (page: SquadPage, from?: string) => void }) {
+export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode; squads?: SquadPage; queue: SquadQueue; replaceSquads: (page: SquadPage) => void; showSquads: (page: SquadPage, from?: string) => void }) {
   const { t } = useI18n();
   const date = useLeadDate();
   const { data, busy, failed, reload, run } = props.overview;
@@ -94,7 +95,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
         {failed || data?.stale ? <Button variant="outline" size="xs" onClick={reload}>{t('contextPanel.preview.actions.retry')}</Button> : null}
       </div> : null}
       {!data && busy ? <Spinner className="size-3.5" /> : null}
-      {data && props.squads ? <LeadPool pools={data.pools} page={props.squads} navigate={props.showSquads} sessionId={props.sessionId} directory={props.directory}
+      {data && props.squads ? <LeadPool pools={data.pools} page={props.squads} queue={props.queue} replace={props.replaceSquads} navigate={props.showSquads} sessionId={props.sessionId} directory={props.directory}
         status={status} open={open} /> : null}
       {!props.squads ? <div>
         {props.children}

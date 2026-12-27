@@ -3,25 +3,32 @@ import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
+import { ResizableSidebarColumn } from '@/components/ui/ResizableSidebarColumn';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Spinner } from '@/components/ui/spinner';
 import { useElementSize } from '@/hooks/useElementSize';
 import { useLeadBoard } from '@/hooks/useLeadBoard';
+import { useSquadQueue } from '@/hooks/usePoolDetails';
+import { useWidthAtLeast } from '@/hooks/useWidthAtLeast';
 import { waitingSessionIds } from '@/hooks/useNeedsYou';
 import { LeadPageValues, useLeadPages, usePageValue } from '@/hooks/useLeadPages';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 import { LeadBoard, LeadTotal, type BoardNeeds } from './LeadBoard';
 import { LeadBrief } from './LeadBrief';
 import type { SquadPage } from './LeadPool';
 import { LeadResults } from './LeadResults';
+import { LeadSidebar } from './LeadSidebar';
 import { useLeadDate } from './useLeadDate';
 import { leadPresentation } from './leadPresentation';
 import type { OverviewState } from './useOverview';
 
 type Selection = 'overview' | 'brief' | SquadPage;
 const CLAMP_PX = 104;
+const SIDEBAR_PX = 244;
+const clampSidebar = (value: number) => Math.max(200, Math.min(360, value));
 const NO_SQUADS: NonNullable<OverviewState['data']>['pools'] = [];
 
 function PageLink({ icon, title, onClick, ...rest }: { icon: IconName; title: string; onClick: () => void; 'data-lead-brief'?: string }) {
@@ -63,13 +70,20 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   const { t } = useI18n();
   const date = useLeadDate();
   const overviewTitle = t(summaryTab ? 'chat.questionCard.summaryTab' : 'overview.title');
-  const { current, visit, select, back, scroll } = useLeadPages<Selection>('overview', overviewTitle);
+  const [measure, roomy] = useWidthAtLeast<HTMLDivElement>(680, 640);
+  const mobile = useUIStore((state) => state.isMobile);
+  const wide = roomy && !mobile;
+  const [width, setWidth] = React.useState(SIDEBAR_PX);
+  const { current, visit, replace, select, back, scroll } = useLeadPages<Selection>('overview', overviewTitle);
   const { selection } = current;
   const { data } = overview;
   const pools = data?.pools ?? NO_SQUADS;
   const brief = selection === 'brief';
   const overall = selection === 'overview';
   const squads = brief || overall ? undefined : selection;
+  const entry = squads?.entry;
+  const queue = useSquadQueue({ sessionId, directory, poolId: entry?.poolId, selectedKey: entry?.key,
+    revision: pools.find(({ poolId }) => poolId === entry?.poolId)?.revision });
   const available = !isVSCodeRuntime();
   const waiting = React.useMemo(() => waitingSessionIds(sessionId, needs), [sessionId, needs]);
   const board = useLeadBoard({ sessionId, directory, digestAt, sent, waiting, active: available && overall });
@@ -89,30 +103,37 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   </section> : null;
   const shown = overall && board.failed ? { ...overview, failed: false, data: data && { ...data, stale: false } } : overview;
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {!overall ? <div className="shrink-0 px-2 pt-1">
+    <div ref={measure} className="flex min-h-0 min-w-0 flex-1">
+      {wide ? <ResizableSidebarColumn width={width} onWidthChange={setWidth} clamp={clampSidebar} defaultWidth={SIDEBAR_PX}
+        minWidth={200} minContentWidth={400} label={t('walkthrough.toc.resize')}
+        className="shadow-[inset_-0.5px_0_0_0_var(--oc-edge-strong)] rtl:shadow-[inset_0.5px_0_0_0_var(--oc-edge-strong)]">
+        <LeadSidebar title={overviewTitle} page={selection} pools={pools} queue={queue} brief={available} select={select} />
+      </ResizableSidebarColumn> : null}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {!overall && !wide ? <div className="shrink-0 px-2 pt-1">
         <Button size="sm" variant="ghost" data-squad-back={squads ? '' : undefined} className="max-w-full pointer-coarse:min-h-9" onClick={back}>
           <Icon name="arrow-left" className="size-4 shrink-0" /><bdi className="truncate">{current.back}</bdi>
         </Button>
       </div> : null}
       <ScrollableOverlay ref={scroll} key={squads ? `pool:${squads.entry.poolId}` : `${scopeKey}:${current.key}`} outerClassName="min-h-0 flex-1" className="px-3 py-3 [overflow-wrap:anywhere]" disableHorizontal>
         <LeadPageValues.Provider value={current.values}>
-          <div data-lead-page="" className={cn('@container space-y-4', !squads && 'mx-auto max-w-3xl')}>
+          <div data-lead-page="" className="@container mx-auto max-w-3xl space-y-4">
             {overall ? <LeadBoard state={board} needs={needs} needsYou={needsYou} summary={summary} squads={pools} sessionId={sessionId} directory={directory} onNavigate={onNavigate}
               openSquad={(poolId) => visit({ squads: true, entry: { poolId, view: 'tasks' } }, overviewTitle)}
               openTask={({ poolId, key }) => visit({ squads: true, entry: { poolId, view: 'tasks', key } }, overviewTitle)} /> : null}
             {overall ? suggestions : null}
             {brief ? <LeadBrief key={sessionId} sessionId={sessionId} directory={directory} /> : null}
             {!brief ? <LeadResults sessionId={sessionId} directory={directory} overview={shown}
-              presentation={presentation} onNavigate={onNavigate} squads={squads}
+              presentation={presentation} onNavigate={onNavigate} squads={squads} queue={queue} replaceSquads={replace}
               showSquads={(page, from) => visit(page, from || overviewTitle)}>
-              {overall && available ? <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} /> : null}
+              {overall && available && !wide ? <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} /> : null}
             </LeadResults> : null}
             {overall && board.data ? <LeadTotal spend={board.data.spend} /> : null}
           </div>
         </LeadPageValues.Provider>
       </ScrollableOverlay>
       {overall ? send : null}
+      </div>
     </div>
   );
 }

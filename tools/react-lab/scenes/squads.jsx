@@ -30,21 +30,20 @@ function Scene() {
   </div>;
 }
 
-const back = { click: '[data-squad-back]' };
+export const squadView = (number) => ({ click: `[role="tablist"] > :nth-child(${number}) [role="tab"]` });
+export const openSquad = (id) => ({ click: `[data-lead-pool="${id}"] button` });
+export const back = { click: '[data-squad-back]' };
+export const done = { click: '[data-squad-group="done"] h4 button' };
 export default {
   Component: Scene, Provider: I18nProvider, theme: 'dark', viewport: [390, 844],
   steps: [
-    { click: '[data-lead-board="finished"] h3 button' }, { click: '[data-lead-pool="pool_pages_release_01"] button' },
-    { click: '[data-pool-task="pages-audit"]' }, { text: 'Findings' },
-    { click: '[data-squad-followup="acceptance-run"]' }, { text: '126 tests passed' },
-    { text: 'Audit finished Pages work' }, back, { text: 'Findings' }, back, back, { click: '[data-lead-pool="pool_t3_optimizations_01"] button' },
-    { click: '[data-lead-disclosure="goal"] button' }, { click: '[data-pool-task="verify-bundle"]' },
-    { text: 'Full instructions' }, back, { expect: '[data-pool-task="verify-bundle"]' }, { text: 'Cut T3 transfer size' },
-    { click: '[data-pool-task="measure-chat-switch"]' }, { text: 'Attempt 2' },
+    { click: '[data-lead-pool="pool_pages_release_01"] button' }, { text: 'Needs the lead' }, done,
+    { click: '[data-pool-task="pages-audit"] button' }, { text: 'Findings' },
+    { click: '[data-squad-followup="acceptance-run"]' }, { text: '126 tests passed' }, back, { text: 'Findings' }, back, back,
+    { click: '[data-lead-pool="pool_t3_optimizations_01"] button' }, { click: '[data-lead-disclosure="goal"] button' }, done,
+    { click: '[data-pool-task="verify-bundle"] button' }, { text: 'Full instructions' }, back,
+    { expect: '[data-pool-task="verify-bundle"]' }, { text: 'Cut T3 transfer size' },
+    { click: '[data-pool-task="measure-chat-switch"] button' }, { click: '[data-lead-disclosure="attempt:1"] > button' },
     { click: '[data-lead-disclosure="progress:1"] > button' }, { text: 'Collected the first browser sample.' },
-    { click: '[data-lead-disclosure="progress:1"] div button' }, { click: '[data-lead-disclosure="progress:1"] pre' }, { text: 'browser.txt' },
-    { click: '[data-lead-disclosure="progress:2"] > button' }, { text: 'Measured the clean session.' },
-    { click: '[data-lead-disclosure="progress:2"] div button' }, { click: '[data-lead-disclosure="progress:2"] pre' }, { text: 'clean.txt' }, { text: 'Browser baseline: 94 ms' },
-    { text: 'Second sample: 93 ms' }, { expect: '[data-lead-disclosure="progress:2"] pre' },
   ],
 };

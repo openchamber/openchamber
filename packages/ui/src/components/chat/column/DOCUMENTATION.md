@@ -21,11 +21,22 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 ## Invariants
 
-- Overview has one row for squads. A direction previews its first two, with
-  active and blocked work first. The Squads list uses the compact direction links and
-  stored task titles. A missing title falls back to the task's original
+- A squad page has its progress, four tabs that switch in place (tasks,
+  dependencies, timeline, team messages) and a task list: blocked, working,
+  queued, then finished work folded. A check that passed or has not started is a
+  note on the task it checks; any other check keeps its own row (`squadList.ts`).
+  A missing title falls back to the words of the task's key, then to its original
   position, so a status change cannot rename it. The done count measures
   execution. Only a reported outcome indicates success or findings.
+- A task page reads status, open question, result, then finding titles. Finding
+  text, evidence, progress, decisions, instructions and technical details open
+  on demand. Instructions start open while there is no result yet. A question
+  shows only while the task is blocked or once it has an answer. The rows of
+  the list, the tasks page, the graph and the sidebar share one status mark
+  (`squadStatus.ts`).
+- From 680px `LeadSidebar` lists Overview, Brief and every squad, and the tasks
+  of the open squad while one of them is shown. It replaces Back. The sidebar and
+  the page read one queue, which `LeadScope` holds.
 - Only an open squad reads its queue. A selected task reads instructions,
   attempts and evidence metadata. Messages and file contents are separate
   user reads. Closing a view cancels its request. Session links preserve the

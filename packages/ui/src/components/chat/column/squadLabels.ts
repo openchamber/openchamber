@@ -5,13 +5,22 @@ import type { OverviewState } from './useOverview';
 type Translate = ReturnType<typeof useI18n>['t'];
 export type Squad = NonNullable<OverviewState['data']>['pools'][number];
 
+const WORDY_KEY = /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+$/i;
+
+export const isFinished = ({ state, closedAt }: Squad) => closedAt !== undefined || state === 'done' || state === 'stopped';
+
 export function squadOutcome(outcome: SquadRow['outcome'], t: Translate) {
   return outcome ? t(`lead.squad.${outcome}`) : '';
 }
 
 export function squadTaskTitle(task: SquadRow, tasks: SquadRow[], t: Translate) {
   const title = task.title?.trim();
-  return title && title !== task.key ? title : t('lead.squad.task', { number: tasks.indexOf(task) + 1 });
+  if (title && title !== task.key) return title;
+  if (WORDY_KEY.test(task.key)) {
+    const words = task.key.replace(/[-_]+/g, ' ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  return t('lead.squad.task', { number: tasks.indexOf(task) + 1 });
 }
 
 export function squadTitle(pool: Squad, pools: Squad[], t: Translate) {

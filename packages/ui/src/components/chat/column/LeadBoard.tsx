@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { boardAge, boardAgo, boardCause, boardCount, boardMoney, boardUnread } from './boardText';
 import { openLeadSession } from './openLeadSession';
-import { squadTitle, type Squad } from './squadLabels';
+import { isFinished, squadTitle, type Squad } from './squadLabels';
 import { useLeadDate } from './useLeadDate';
 
 const SQUADS_SHOWN = 8;
@@ -36,9 +36,9 @@ function openerOf({ kind, id, task, sessionId, nodeId }: BoardRow, place: Place)
   return sessionId ? () => openLeadSession(sessionId, nodeId, place.onNavigate) : undefined;
 }
 
-function Line({ icon, color, title, quiet, time, note, warning, open, ...rest }: {
+export function Line({ icon, color, title, quiet, time, note, warning, open, ...rest }: {
   icon: IconName; color: string; title: string; quiet?: boolean; time?: string; note?: React.ReactNode; warning?: string; open?: () => void;
-  'data-board-row'?: string; 'data-lead-pool'?: string;
+  'data-board-row'?: string; 'data-lead-pool'?: string; 'data-pool-task'?: string;
 }) {
   const layout = 'flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 text-start pointer-coarse:min-h-11';
   const content = <>
@@ -104,8 +104,6 @@ function Rows({ name, board, state, names, now, place }: { name: BoardSection; b
     <More name={name} more={more ? () => state.more(name) : undefined} less={state.expanded(name) ? () => state.less(name) : undefined} />
   </>;
 }
-
-const isFinished = ({ state, closedAt }: Squad) => closedAt !== undefined || state === 'done' || state === 'stopped';
 
 function Squads({ name, squads, names, stuckTasks, first, now, open }: {
   name: string; squads: Squad[]; names: SquadNames; stuckTasks: Board['stuckTasks']; first: number; now: number; open: (poolId: string) => void;
