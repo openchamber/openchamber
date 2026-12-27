@@ -54,4 +54,6 @@ if __name__ == "__main__":
     finally:
         if LAB.parents[2].name == "lab-room":  # Here, because the one who started it may be gone by now.
             shutil.rmtree(LAB.parents[1], ignore_errors=True)
+    if not code and LAB.parents[2].name == "lab-room":
+        LAB.parents[1].with_name(f"{LAB.parents[1].name}.passed").touch()
     sys.exit(code)

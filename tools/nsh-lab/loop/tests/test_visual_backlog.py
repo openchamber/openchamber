@@ -56,3 +56,7 @@ class VisualBacklog(unittest.TestCase):
     def test_incomplete_report_is_not_a_backlog(self):
         with self.assertRaises(ValueError):
             build({"tests/ui/foo.test.tsx": {"results": [result("[file]", "timeout")]}})
+
+
+if __name__ == "__main__":
+    unittest.main()

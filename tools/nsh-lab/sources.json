@@ -982,7 +982,7 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "8b59d3bf842c7d3aa043fb9d98c3cfcb4bfdf4c699d0c3a36c4682bc81f4ed09"
+      "sha256": "f0eede2b509de4234c339285680d74714bb915e4601c16e534580b9603bd6b3a"
     },
     "land/queue_test.py": {
       "executable": false,
@@ -2062,7 +2062,7 @@
     },
     "loop/tests/test_visual_backlog.py": {
       "executable": false,
-      "sha256": "170c34cf13430eb8e1c79368951c0f831021434c4bf23bdce4ad3c3a8e0b619a"
+      "sha256": "70893bbf4f5e94d815873d52f32591c9ac5452ffa80365eabbbe41aef0fb6c1e"
     },
     "loop/tests/visual_backlog.py": {
       "executable": false,
@@ -2550,11 +2550,11 @@
     },
     "self-test": {
       "executable": true,
-      "sha256": "277455c65575d511348b8d78fba88694bbe1720dced57bad56bce450e94c29f3"
+      "sha256": "b608c0b442f3e22c44034133d79381f56bf88bbb77eac2a9da9477b289e70161"
     },
     "self_test.py": {
       "executable": false,
-      "sha256": "ce1274404b419e3f297e78ee0ead3c15c38d16426f2d5cf3f599db800296b1a8"
+      "sha256": "c077e5956079d31cd125b61721cf45040e0335e29e61bbef30724bc833dd517f"
     },
     "servers/README.md": {
       "executable": false,

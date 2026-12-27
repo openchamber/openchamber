@@ -4,8 +4,19 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 # Of its own for every run: one that was broken off here can still run there.
-name=lab-tests-$(basename "$PWD")-$$ bb=$HOME/.openchamber-nsh/bb.sh
-there=oc-workers/lab-room/$name
-{ git ls-files tools packages/nsh scripts packages/web/server packages/ui/src/lib | grep -v '\.png$'; git ls-files -o --exclude-standard tools; echo package.json; echo packages/web/package.json; } |
-  sort -u | while read -r file; do [ ! -f "$file" ] || echo "$file"; done | COPYFILE_DISABLE=1 tar cf - --no-xattrs -T - 2>/dev/null | "$bb" "rm -rf ~/$there; mkdir -p ~/$there/tmp && tar xf - -C ~/$there"
-exec "$bb" "systemd-run --user --quiet --wait --pipe --collect --unit=$name -p MemoryMax=6G -p RuntimeMaxSec=10min python3 -B \$HOME/$there/tools/nsh-lab/self_test.py $*; code=\$?; rm -rf ~/$there; exit \$code"
+name=lab-tests-$(basename "$PWD")-$$ bb=$HOME/.openchamber-nsh/bb.sh child=
+there=oc-workers/lab-room/$name here=$(mktemp -d)
+trap 'rm -rf "$here"' EXIT
+trap 'trap "" TERM INT HUP; [ -z "$child" ] || kill "$child" 2>/dev/null || :; "$bb" -o ServerAliveInterval=10 "systemctl --user stop $name 2>/dev/null; sudo -n rm -rf --one-file-system ~/$there ~/$there.passed" </dev/null || :; exit 143' TERM INT HUP
+# In the background, so that a signal is answered at once. A connection that died ends after 30 s.
+remote() { "$bb" -o ServerAliveInterval=10 "$1" <"$2" & child=$!; wait "$child"; }
+
+# With sudo: build_test.py mounts overlays, and what they leave when they are broken off belongs to root.
+# New files too: the landing takes them.
+for how in -c "-o --exclude-standard"; do git ls-files $how tools packages/nsh scripts packages/web/server packages/ui/src/lib package.json packages/web/package.json; done |
+  grep -v '\.png$' | sort -u | while read -r file; do [ ! -f "$file" ] || echo "$file"; done > "$here/files"
+COPYFILE_DISABLE=1 tar czf "$here/files.tar" --no-xattrs -T "$here/files"
+remote "find ~/oc-workers/lab-room -mindepth 1 -maxdepth 1 -name 'lab-tests-*' -mmin +120 -exec sudo -n rm -rf --one-file-system {} +; mkdir -p ~/$there/tmp && tar xzf - -C ~/$there" "$here/files.tar"
+# A unit that somebody stopped ends with 0 as well, so a pass also needs the file that self_test.py leaves at its end.
+remote "systemd-run --user --quiet --wait --pipe --collect --unit=$name -p MemoryMax=6G -p RuntimeMaxSec=10min python3 -B \$HOME/$there/tools/nsh-lab/self_test.py $*; code=\$?
+  [ \$code != 0 ] || [ -e ~/$there.passed ] || { echo 'The lab tests were stopped before their end'; code=1; }; sudo -n rm -rf --one-file-system ~/$there ~/$there.passed; exit \$code" /dev/null

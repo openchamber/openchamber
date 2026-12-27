@@ -2670,6 +2670,8 @@ def finish(args):
             write_json(passed, sorted(known | names))
     if OWN_TESTS not in known and any(path.startswith("tools/nsh-lab/") and not path.endswith((".md", ".json")) and "/scenarios/" not in path for path in changed):
         # The queue does not run them. On the build server: nothing is tested on the Mac, and its `cp` fails some of them.
+        if not (copy / "tools/nsh-lab/self-test").exists():
+            raise Refused("This copy is older than the lab's own test run, which a change of the lab needs. Run `loop update` and then the same command again.")
         if step("tests of the lab", ["tools/nsh-lab/self-test"], range(1, 256), copy):
             raise Refused(STOPPED.format("tests of the lab"))
         known.add(OWN_TESTS)
