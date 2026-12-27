@@ -26,7 +26,7 @@ import { cx } from "./class-names";
 import { FadeInOnReveal } from "./fade-in-on-reveal";
 import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
-import { cardTableClasses, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
+import { cardTableClasses, filePreviewClasses, filePreviewStyles, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
 import { drawnAlertTitle, mayHaveAlerts, withAlertTitles } from "./markdown-alerts";
 import { documentMediaReaders } from "./markdown-document-readers";
@@ -74,6 +74,7 @@ export type MarkdownContentProps = {
   /** Replaces the variant's markdown link classes, as React's release notes force links to the primary accent. */
   linkClassName?: string;
   filePreview?: boolean;
+  filePreviewTextSize?: number;
   mode?: "streaming" | "static";
   mediaMode?: "assistant" | "local";
   isStreaming?: boolean;
@@ -153,10 +154,18 @@ export function MarkdownContent(props: MarkdownContentProps) {
     ...fenceExtensions({ content: props.content, uiBlocks: uiBlocks(), svg: svgFences(), proposals: !purpose() }),
     ...tableCellExtensions(props.tableCell),
   ];
+  const fileTextSize = () => (touchType() ? undefined : props.filePreviewTextSize);
   const textClasses = () => {
-    const classes = markdownClasses(variant(), touchType(), props.linkClassName, props.filePreview);
+    const base = markdownClasses(variant(), touchType(), props.linkClassName, props.filePreview);
+    const size = fileTextSize();
+    const classes = size === undefined ? base : filePreviewClasses(base, size);
     return props.cardTables ? cardTableClasses(classes) : classes;
   };
+
+  const textStyles = computed(() => {
+    const size = fileTextSize();
+    return size === undefined ? undefined : filePreviewStyles(size);
+  });
 
   const renderCustom = (node: TextViewCustomNode, media: MediaDocument): JSX.Element => {
     const drawn = drawnTableCell(node, props.tableCell) ?? drawnAlertTitle(node);
@@ -341,6 +350,8 @@ export function MarkdownContent(props: MarkdownContentProps) {
                   extensions={[...extensions()]}
                   renderCustom={(node: TextViewCustomNode) => renderCustom(node, media)}
                   classes={{ ...textClasses(), ...purposeClasses(purpose()), ...findClasses() }}
+                  style={textStyles()?.root}
+                  styles={textStyles()}
                   tableCellWrap={tableCellWrap()}
                   tableFill={props.cardTables}
                   tableHeadingScale={tableHeadingScale(variant(), touchType())}
@@ -468,6 +479,7 @@ export function SimpleMarkdownRenderer(props: SimpleMarkdownRendererProps) {
         className={props.className}
         linkClassName={props.linkClassName}
         filePreview={props.filePreview}
+        filePreviewTextSize={props.filePreviewTextSize}
         allowRawHtml={props.allowRawHtml}
         singleTilde={props.singleTilde}
         directory={props.directory ?? ""}

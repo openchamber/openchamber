@@ -42,7 +42,7 @@ export function dressCode(view: MarkdownView, element: PageElement, code: string
 }
 
 function drawCode(view: MarkdownView, inline: InlineOf<"code">, inLink: boolean): Piece {
-  const element = view.make("code", "");
+  const element = view.make("code", "", "code");
   const text = element.ownerDocument.createTextNode(inline.code);
   element.appendChild(text);
   attribute(element, "data-code", inline.code);

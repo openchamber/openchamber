@@ -1,5 +1,5 @@
 import React from "react";
-import type { TextStyle, ViewRef } from "nsh";
+import type { ViewRef } from "nsh";
 import type { EditorProps, EditorRef } from "nsh/base";
 
 import type { useFileTabs } from "@/components/views/files/view/useFileTabs";
@@ -74,7 +74,7 @@ export function useFileEditorExtensions({ editor, fileLanguage, tabs, isMobile }
   const { selectedFile } = tabs;
 
   const editorFontSize = useUIStore((state) => state.editorFontSize);
-  const previewFontStyle = React.useMemo((): TextStyle => ({ fontSize: editorFontSize + 2 }), [editorFontSize]);
+  const previewFontStyle = React.useMemo(() => ({ fontSize: editorFontSize + 2 }), [editorFontSize]);
 
   const { isTablet } = useDeviceInfo();
   const touchLayout = isMobile || isTablet;

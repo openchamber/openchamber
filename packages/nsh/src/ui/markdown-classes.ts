@@ -1,7 +1,8 @@
-import type { TextViewClasses } from "nsh/base";
+import type { TextViewClasses, TextViewStyles } from "nsh/base";
 
 import { inPage } from "../web/page/seam";
 import { cx } from "./class-names";
+import { rem } from "./root-size";
 
 export type MarkdownVariant = "assistant" | "tool" | "reasoning";
 
@@ -91,6 +92,40 @@ function listClasses(variant: MarkdownVariant, phone: boolean): TextViewClasses 
     unorderedListItem: "ps-[20px]",
     listMarker: `${own.listMarker} text-current tabular-nums`,
     taskMarker: `absolute start-0 pe-0 ${own.taskMarker} ${TASK_BOX}`,
+  };
+}
+
+const FILE_HEADING_SCALE = [1.4286, 1.2857, 1.1429, 1, 1, 1];
+
+export function filePreviewStyles(text: number): TextViewStyles {
+  const lineHeight = Math.round(text * 1.625);
+  const body = { fontSize: text, lineHeight };
+  const [heading1, heading2, heading3, heading4, heading5, heading6] = FILE_HEADING_SCALE.map((scale) => ({ fontSize: text * scale, lineHeight: text * scale * 1.3 }));
+  const code = text - 2;
+  const inlineCode = { fontSize: code, lineHeight: code * 1.25 };
+  return {
+    root: body,
+    heading1, heading2, heading3, heading4, heading5, heading6,
+    orderedList: inPage() ? { paddingStart: text * 2 - 20 } : undefined,
+    code: inlineCode,
+    codeLink: inlineCode,
+    codeBlockCode: { fontSize: code, lineHeight },
+    tableCell: body,
+    tableHeaderCell: body,
+  };
+}
+
+export function filePreviewClasses(classes: TextViewClasses, text: number): TextViewClasses {
+  if (inPage()) return classes;
+  const lineHeight = Math.round(text * 1.625);
+  const fixed = (points: number) => `[${(points / rem(1)).toFixed(4)}rem]`;
+  return {
+    ...classes,
+    codeBlockLineNumber: cx(classes.codeBlockLineNumber, `text-${fixed(text - 2)} leading-${fixed(lineHeight)}`),
+    orderedListItem: cx(classes.orderedListItem, `ps-${fixed(text * 2)}`),
+    orderedTaskText: cx(classes.orderedTaskText, `-ms-${fixed(text * 1.39)}`),
+    listMarker: cx(classes.listMarker, `pe-${fixed(text * 0.26)}`),
+    taskMarker: cx(classes.taskMarker, `mt-${fixed((lineHeight - 13) / 2)}`),
   };
 }
 

@@ -1,5 +1,5 @@
 import { computed, Text, untracked, View } from "nsh";
-import type { ScrollRef, ViewRef, ViewStyle } from "nsh";
+import type { ScrollRef, ViewRef } from "nsh";
 
 import { t as translateText } from "../lib/i18n";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
@@ -29,7 +29,7 @@ function rememberPosition(key: string, top: number) {
 export type RenderFileMarkdownPreviewArgs = {
   fileComments: Pick<ReturnType<typeof useFileComments>, "markdownPreviewRef">;
   fileDocument: { fileContent: string; filePositionKey?: string };
-  fileEditorExtensions: { previewFontStyle: ViewStyle };
+  fileEditorExtensions: { previewFontStyle: { fontSize?: number } };
   filePreviewRendering: Pick<ReturnType<typeof useFilePreviewRendering>, "markdownDocumentAssets" | "setMainMarkdownScroller">;
   markdownPreview: {
     focusMdPreviewContainer: () => void;
@@ -140,7 +140,7 @@ export function FileMarkdownPreview(props: { args: () => RenderFileMarkdownPrevi
               </View>
             )}
           >
-            <View testID={id("content")} style={a().fileEditorExtensions.previewFontStyle}>
+            <View testID={id("content")}>
               <SimpleMarkdownRenderer
                 content={content()}
                 documentAssets={a().filePreviewRendering.markdownDocumentAssets()}
@@ -151,6 +151,7 @@ export function FileMarkdownPreview(props: { args: () => RenderFileMarkdownPrevi
                 svgFences
                 windowed
                 filePreview
+                filePreviewTextSize={a().fileEditorExtensions.previewFontStyle.fontSize}
                 tableWidthScope={path()}
                 hostsDiagramPreview
                 find={find}
