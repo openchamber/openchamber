@@ -20,11 +20,11 @@ import time
 
 # Until a kind has a history: GiB at its peak, processors on average, seconds until the peak. Measured on BB on 23 December.
 USUAL = dict(pair=(2.8, 2, 60), probe=(3, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
-             test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300), release=(6, 8, 300))
+             test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300), release=(6, 8, 300), spec=(5, 4, 120))
 KNOWN, ENOUGH = 60, 5
 # GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
 # hours, and one that failed early took little.
-LEAST = {"warm-engine": 7}
+LEAST = {"warm-engine": 7, "spec": 4}
 # The same for a size of a kind. The engine for the page and for the tests at once took 6.9 in the queue, and runs from before it went side by
 # side say less.
 ENGINE_AT_ONCE = 5
@@ -54,6 +54,8 @@ PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 120
 YOUNG = 20
 # GiB that a command reserves at most. One that once took all the memory must still start again.
 MOST = 8.5
+# The speculative compile only learns from its own runs. One that took much would ask for so much that no later one starts and corrects it.
+MOST_SPECULATIVE = 6.5
 # A run of more than 10 test files starts with this many GiB and pages bundled at once, and gets more of both while nobody waits. Most of
 # its peak is bundlers, and it is over sooner with a few of them than after a wait: on 25 December such runs reserved 4.3 to 7.9 GiB, took 3.9
 # at the median and waited up to 15 minutes.
@@ -138,7 +140,7 @@ class Line:
             return max(peak, least), *rest
         peak = max(least, *own, share(peaks, 0.5 if own else 0.9))
         # Never more than half of the processors, or a kind that once had the machine for itself waits until it is empty.
-        return min(peak, MOST), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
+        return min(peak, MOST_SPECULATIVE if kind == "spec" else MOST), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
 
     def quick(self, kind, size=None):
         """None if too few of them are known."""

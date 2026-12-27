@@ -784,7 +784,7 @@ speculate() {
 import sys
 sys.path.insert(0, sys.argv[1])
 import worker
-sys.exit(0 if hasattr(worker.line, "enter_if_free") and not worker.build.separate_builds() and worker.line.has_room("seal", "warm") else 75)' "$loop/kit" ||
+sys.exit(0 if hasattr(worker.line, "enter_if_free") and not worker.build.separate_builds() and worker.line.has_room("spec", "spec") else 75)' "$loop/kit" ||
     { echo "The memory is not free, or a package for another platform is built"; exit 75; }
   drop_spec
   claim_layer
@@ -829,11 +829,11 @@ else:
     warm = Path(sys.argv[2])
     # The cache below goes when the disk is full. Then this compiles everything.
     whole = not (warm.parent / "cache/build").is_dir() or not hasattr(worker, "layer_room")
-    place = worker.Place(warm, sys.argv[3])
+    place = worker.Place(warm, "spec" if sys.argv[4] == "spec" else sys.argv[3])
     place.early = sys.argv[4] == "early"
     disk = worker.LAYER if whole else worker.layer_room(warm / "repo")
     if sys.argv[4] == "spec":
-        if not worker.line.enter_if_free("seal", place, ["nsh-land-spec"], disk=disk):
+        if not worker.line.enter_if_free("spec", place, ["nsh-land-spec"], disk=disk):
             sys.exit(print("The memory is not free") or 75)
         # Whoever builds a package for another platform goes first. The end of this process ends all that runs in its unit.
         compiling = subprocess.Popen(sys.argv[5:])
@@ -915,19 +915,25 @@ compile() {
   # Every command first patches the engine and writes what is generated. Once that is done, the two long compiles go side by side.
   step prepare ./scripts/nsh --version || exit 65
   remember_cargo
-  step ahead-web cargo_ahead web > /dev/null &
-  early+=($!)
-  step ahead-test cargo_ahead test > /dev/null &
-  early+=($!)
-  (
-    # Without its type check here and below: the author's gate made it, and the round makes it in the step `types`.
-    step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
-    step test-host env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true  # The round builds what is missing.
-  ) &
-  checks=$!
-  step package env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh package --target web --out "$TMPDIR/out" || unpacked=1
-  wait "$checks" || unchecked=1
-  wait "${early[@]}" || true  # The steps had the last word.
+  if [[ $layer == spec ]]; then
+    # One by one and with fewer jobs. Side by side these took 12 GiB, and in its first days the speculative compile never found that much free.
+    export CARGO_BUILD_JOBS=8
+    unchecked=1 unpacked=1
+  else
+    step ahead-web cargo_ahead web > /dev/null &
+    early+=($!)
+    step ahead-test cargo_ahead test > /dev/null &
+    early+=($!)
+    (
+      # Without its type check here and below: the author's gate made it, and the round makes it in the step `types`.
+      step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
+      step test-host env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true  # The round builds what is missing.
+    ) &
+    checks=$!
+    step package env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh package --target web --out "$TMPDIR/out" || unpacked=1
+    wait "$checks" || unchecked=1
+    wait "${early[@]}" || true  # The steps had the last word.
+  fi
   # They share generated files. Only what fails alone too is the change's fault.
   if ((unchecked)); then
     step native-check-alone env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 65

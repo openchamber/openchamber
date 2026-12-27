@@ -934,9 +934,9 @@ def room(place):
     def kept():
         # FLOOR is there for the layers of landings, so what one of them was promised only has to leave LEAST. On 25 December it was
         # subtracted from the rest once more, and compiles waited at 66 GiB free.
-        return max(FLOOR, LEAST + sum(row.get("disk", 0) for row in line.running() if row.get("kind") in ("seal", "release")))
+        return max(FLOOR, LEAST + sum(row.get("disk", 0) for row in line.running() if row.get("kind") in ("seal", "release", "spec")))
     def left():
-        return shutil.disk_usage(ROOT).free / 2**30 - kept() - sum(row.get("disk", 0) for row in line.running() if row.get("kind") not in ("seal", "release"))
+        return shutil.disk_usage(ROOT).free / 2**30 - kept() - sum(row.get("disk", 0) for row in line.running() if row.get("kind") not in ("seal", "release", "spec"))
     def enough():
         return left() >= need
     trimmed = 0

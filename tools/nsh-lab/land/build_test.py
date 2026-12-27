@@ -554,6 +554,39 @@ class Compressed(unittest.TestCase):
             (root / "scripts/nsh").write_text("other settings")
             self.assertEqual(run("remember_cargo; cargo_ahead web", "third").strip(), "The settings of the compile are others now")
 
+    def test_a_speculative_compile_does_one_thing_at_a_time(self):
+        source = Path(__file__).with_name("worker.sh").read_text()
+        function = source[source.index("compile() {"):source.index("# New Rust takes the seal")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "repo/packages/nsh").mkdir(parents=True)
+
+            def ran(layer, fails="-"):
+                (root / "ran").write_text("")
+                script = f"""set -euo pipefail
+L=$1 layer=$2 commit=one
+begin_rust() {{ :; }}
+end_rust() {{ echo done >> "$L/ran"; }}
+remember_cargo() {{ :; }}
+step() {{ echo "+$1 ${{CARGO_BUILD_JOBS:-}}" >> "$L/ran"; sleep 0.2; echo "-$1" >> "$L/ran"; [[ $1 != {fails} ]]; }}
+{function}
+compile rust"""
+                code = subprocess.run(["bash", "-c", script, "_", str(root), layer], check=False).returncode
+                return code, (root / "ran").read_text().splitlines()
+
+            code, lines = ran("spec")
+            self.assertEqual((code, lines.pop()), (0, "done"))
+            names = [line[1:].split()[0] for line in lines[::2]]
+            self.assertEqual(names, ["install", "packages", "prepare", "native-check-alone", "test-host-alone", "package-alone"])
+            self.assertEqual([line[1:] for line in lines[1::2]], names, "each ended before the next one began")
+            self.assertTrue(all(line.endswith(" 8") for line in lines[6::2]))
+            for step in ("native-check-alone", "package-alone"):
+                code, lines = ran("spec", step)
+                self.assertEqual((code, "done" in lines), (65, False), step)
+            code, lines = ran("warm")
+            self.assertEqual((code, lines[-1]), (0, "done"))
+            self.assertLess(lines.index("+package "), lines.index("-native-check"), "for the queue they go side by side")
+
     def test_of_two_layers_one_goes_into_the_cache_whole(self):
         """The real locks, mounts and merges. A commit is called like its Rust, and compiling it leaves a file of that name."""
         source = Path(__file__).with_name("worker.sh").read_text()

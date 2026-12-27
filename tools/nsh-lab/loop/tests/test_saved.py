@@ -669,7 +669,7 @@ class SavedTests(unittest.TestCase):
     def test_the_layer_of_a_landing_is_in_the_reserve_already(self):
         mine = self.w.Place(self.make_place("mine"), "mine")
         for free, running, starts in ((59, [dict(kind="seal", disk=14)], True), (58, [dict(kind="seal", disk=14)], False), (55, [dict(kind="seal", disk=0)], True), (67, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], True),
-                                      (66, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], False), (72, [dict(kind="seal", disk=14)] * 2, False)):
+                                      (66, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], False), (59, [dict(kind="spec", disk=14)], True), (72, [dict(kind="seal", disk=14)] * 2, False)):
             self.free = free
             with patch.object(self.w, "wait_for_memory", return_value=True), patch.object(self.w.line, "running", lambda: running), \
                     patch.object(self.w, "drop_rested") as dropped, patch.object(self.w.time, "sleep", side_effect=InterruptedError), contextlib.redirect_stderr(io.StringIO()):
