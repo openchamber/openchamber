@@ -53,7 +53,7 @@ const board = ({ pools = [], runs = [], ...extra } = {}) => createWorkBoard({
   }),
   readRuns: async () => runs, ...extra,
 });
-const sections = (text) => Object.fromEntries(text.split('\n\n').map((part) => [part.split(/[:(]/)[0].trim(), part]));
+const sections = (text) => Object.fromEntries(text.split('\n\n').map((part) => [part.split(/[:(,]/)[0].trim(), part]));
 
 it('sorts squad tasks and runs by what the owner has to do with them', async () => {
   const pool = squad([
@@ -65,12 +65,13 @@ it('sorts squad tasks and runs by what the owner has to do with them', async () 
   finish(pool, 'partial', { summary: 'Half of it works', outcome: 'partial' });
   finish(pool, 'accepted', { summary: 'All green', outcome: 'pass' });
   const text = (await board({ pools: [pool], runs: [run(), run({ id: 'wf_87654321', state: 'waiting', questions: [{ question: 'Ship it?', askedAt: NOW }] })] }).execute(owner, {})).board;
-  const { 'Need a decision': decisions, 'To judge': judge, Working: working, Counts: counts } = sections(text);
+  const { 'Need a decision': decisions, 'To judge': judge, Finished: finished, Working: working, Counts: counts } = sections(text);
   expect(decisions).toContain(`${idOf(pool, 'asks')}`);
   expect(decisions).toContain('Red or blue?');
   expect(decisions).toContain('asks the user: Ship it?');
   expect(judge).toContain('ended as partial: Half of it works');
-  expect(judge).toContain('wf_12345678');
+  expect(finished).toContain('wf_12345678');
+  expect(judge).not.toContain('wf_12345678');
   expect(judge).not.toContain(idOf(pool, 'accepted'));
   expect(working).toContain(idOf(pool, 'works'));
   expect(counts).toContain('1 planned');
@@ -138,6 +139,62 @@ it('lets a follow-up take over only the attempt it names, also after its squad c
   expect((await work.execute(owner, {})).board).toContain('To judge');
 });
 
+it('keeps unfinished work in front of a long list, shows the rest of it and clears finished work in one call', async () => {
+  const keys = ['owes', ...Array.from({ length: 60 }, (_, index) => `verdict-${index}`), 'mine'];
+  const pool = squad(keys.map((key) => ({ key, ...(key === 'mine' && { requireAcceptance: true }) })));
+  pool.limit = keys.length;
+  for (const key of keys) {
+    claim(pool, new Map());
+    finish(pool, key, key === 'owes' ? { summary: 'Not landed, needs a review', outcome: 'partial' } : key === 'mine' ? { summary: 'Ready', outcome: 'pass' } : { summary: 'A gap. '.repeat(30), outcome: 'fail' });
+  }
+  task(pool, 'owes').finishedAt = NOW - 300 * MINUTE;
+  const old = Array.from({ length: 9 }, (_, index) => run({ id: `wf_old${index}`, endedAt: NOW - 60 * MINUTE }));
+  const work = board({ pools: [pool], runs: [...old, run({ id: 'wf_new' })] });
+  const parts = sections((await work.execute(owner, {})).board);
+  expect(parts['To judge']).toContain(idOf(pool, 'owes'));
+  expect(parts['To judge']).toMatch(/and \d+ more, all of them: item:"unfinished"$/);
+  expect(parts.Finished.match(/^- /gm)).toHaveLength(5);
+  expect(parts.Finished).toContain('and 5 more, all of them: item:"finished"');
+  expect(await work.summary(owner)).toMatch(/^62 to judge, 10 finished,.*[\s\S]*Ended unfinished: .*owes \(ended as partial/);
+  const { board: list } = await work.execute(owner, { item: 'unfinished' });
+  for (const key of keys) expect(list).toContain(idOf(pool, key));
+  expect(list.length).toBeLessThanOrEqual(24_000);
+  const { board: marked } = await work.execute(owner, { judged: ['finished'] });
+  expect(marked).toMatch(/^Marked as judged: 9\./);
+  expect(sections(marked).Finished).toContain('wf_new');
+  expect(sections(marked)['To judge']).toContain(': 62');
+  expect((await work.execute(owner, { judged: ['finished'] })).board).toContain('Not marked: nothing finished more than 5 minutes ago');
+});
+
+it('sends a worker to its check, its acceptance or a question, never to two of them', () => {
+  const pool = squad([{ key: 'code' }, { key: 'mine', requireAcceptance: true }, { key: 'free' }, { key: 'check', verifies: 'code' }]);
+  for (let i = 0; i < 3; i += 1) claim(pool, new Map());
+  const promptOf = (key) => task(pool, key).attempt.prompt;
+  expect(promptOf('code')).toContain('checked by task check');
+  expect(promptOf('mine')).toContain('The owner judges your result');
+  expect(promptOf('free')).toContain('ask for it with state needs-decision');
+  for (const key of ['code', 'mine']) expect(promptOf(key)).not.toContain('ask for it with state needs-decision');
+});
+
+it('does not clear finished work while it cannot tell what is still open', async () => {
+  const judged = vi.fn();
+  const work = board({ runs: [run({ endedAt: NOW - 60 * MINUTE })], judged, readLandings: async () => { throw new Error('disk'); } });
+  expect((await work.execute(owner, { judged: ['finished'] })).board).toContain('Not marked: finished, because landings could not be read');
+  expect(judged).not.toHaveBeenCalled();
+});
+
+it('keeps a run with failed agents among the unfinished, and names unfinished work beside many other lines', async () => {
+  const pool = squad([...Array.from({ length: 12 }, (_, index) => ({ key: `asks-something-with-a-long-name-${index}` })), ...Array.from({ length: 12 }, (_, index) => ({ key: `crashed-somewhere-with-a-long-name-${index}` }))]);
+  pool.limit = 24;
+  for (const { key } of pool.tasks) {
+    claim(pool, new Map());
+    finish(pool, key, key.startsWith('asks') ? { summary: 'What now?', state: 'needs-decision', question: 'What now? '.repeat(20) } : { summary: 'It broke. '.repeat(20), state: 'failed' });
+  }
+  const summary = await board({ pools: [pool], runs: [run({ agents: [{ key: 'a', state: 'failed' }, { key: 'b', state: 'completed' }] })] }).summary(owner);
+  expect(summary).toContain('Ended unfinished: wf_12345678');
+  expect(summary).toMatch(/Details: lead\.board\.$/);
+});
+
 it('says in a wake summary what it could not read', async () => {
   const work = board({ readTeam: async () => { throw new Error('offline'); } });
   expect(await work.summary(owner)).toContain('Could not read sessions');
@@ -166,7 +223,7 @@ it('stays within 6,000 characters and still shows the end of every section', asy
   const work = board({ pools });
   const { board: text } = await work.execute(owner, {});
   expect(text.length).toBeLessThanOrEqual(6000);
-  expect(text.match(/^and \d+ more$/gm)).toHaveLength(3);
+  expect(text.match(/^and \d+ more(, all of them: item:"unfinished")?$/gm)).toHaveLength(3);
   expect(text).toContain('Counts:');
   const summary = await work.summary(owner);
   expect(summary.split('\n')[0]).toBe('40 to judge, 0 stopped or stuck, 40 need a decision, 40 working.');
@@ -213,13 +270,13 @@ it('answers a session that is not a lead from the reports and states of its own 
     { id: 'ses_done', status: { type: 'idle' }, report: { state: 'done', summary: 'Shipped it', at: NOW - MINUTE } },
     { id: 'ses_busy', status: { type: 'busy' } }, { id: 'ses_quiet', status: { type: 'idle' } },
   ]);
-  const { 'To judge': judge, 'Stopped or stuck': stopped, Working: working } = sections((await read()).board);
+  const { Finished: judge, 'Stopped or stuck': stopped, Working: working } = sections((await read()).board);
   expect(judge).toContain('ses_done');
   expect(judge).toContain('Shipped it');
   expect(stopped).toContain('ses_quiet');
   expect(working).toContain('ses_busy');
   expect(judge).not.toContain('ses_busy');
-  expect((await read({ judged: ['ses_done'] })).board).not.toContain('To judge');
+  expect((await read({ judged: ['ses_done'] })).board).not.toContain('Finished');
   expect((await read({ item: 'ses_done' })).item).toContain('Shipped it');
   await expect(server.actions.execute('lead.board', {}, null)).rejects.toMatchObject({ status: 400 });
 });
@@ -243,11 +300,11 @@ it('takes a session off the list to judge when the lead sends it new work', asyn
     metadata: { source: 'openchamber-session', sessionID: 'ses_done', state: 'completed', status: 'done' },
   });
   await vi.waitFor(async () => expect((await read()).board).not.toContain('still reading'));
-  expect(sections((await read()).board)['To judge']).toContain('Shipped it');
+  expect(sections((await read()).board).Finished).toContain('Shipped it');
   vi.setSystemTime(NOW + MINUTE);
   server.actions.assign(owner, 'msg_next', 'ses_done', null, Date.now());
   server.processPayload(status('ses_done', 'busy'), dataDir);
-  const { 'To judge': judge, Working: working } = sections((await read()).board);
+  const { Finished: judge, Working: working } = sections((await read()).board);
   expect(judge).toBeUndefined();
   expect(working).toContain('ses_done');
 });
@@ -290,8 +347,8 @@ it('shows where each submitted item is, and only a decision asks for the owner',
   expect(parts['Need a decision']).toContain(idOf(pool, 'stuck'));
   expect(parts['Need a decision']).toContain('did not land: the proof ended with exit code 1');
   expect(parts['Need a decision']).toContain('ses_lost');
-  expect(parts['On the way to the branch, nothing to do']).toContain(idOf(pool, 'proves'));
-  expect(parts['On the way to the branch, nothing to do']).toContain('waits in the landing queue');
+  expect(parts['On the way to the branch']).toContain(idOf(pool, 'proves'));
+  expect(parts['On the way to the branch']).toContain('waits in the landing queue');
   expect(parts['Ended with changes nobody submitted']).toContain(idOf(pool, 'unsent'));
   expect(parts['To judge']).toBeUndefined();
   expect(text).toContain('Copies nobody claims in /project: 2 of 9 hold changes');

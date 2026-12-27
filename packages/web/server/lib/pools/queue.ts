@@ -447,6 +447,14 @@ export function finish(pool: Pool) {
     text: completionNote(pool) });
 }
 
+function reviewLine(pool: Pool, item: Item) {
+  if (item.verifies || item.replyTo) return '';
+  const check = pool.tasks.find((task) => task.verifies === item.key && task.state !== 'cancelled');
+  if (check) return `Your result is checked by task ${check.key}, which starts only after you report done. That check is the review of your work: do not ask for another.`;
+  if (item.requireAcceptance) return 'The owner judges your result before it counts. Report done with your verdict and wait for nothing.';
+  return 'Finished changes you hand over with land are done. If you cannot hand them over and they count only after the owner acts, such as arranging a review, ask for it with state needs-decision and question. Do not report them as partial.';
+}
+
 function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string, areaText: string) {
   const phase = item.phases?.[item.phaseIndex ?? 0];
   const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
@@ -457,6 +465,7 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     `To request another worker, finish your jobs and send openchamber_report with state:"needs-decision". If the tool lists help, include summary and help:{task:"specific subtask and expected result",reason:"why another worker is needed"}. Otherwise use question:"${helpPrefix} specific subtask and expected result" and summary:"why another worker is needed". End the turn. Only the owner assigns help. Continue from Owner answer and Inputs when resumed.`,
     item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
       : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request. When finished changes in your copy have to reach the branch, add land:{directory:"/absolute/path/of/your/copy",message:"commit message"} instead of landing them yourself or waiting: OpenChamber proves and lands them. If it refuses because landing is off, send the report without land.',
+    reviewLine(pool, item),
     item.verifies ? `Independently verify ${item.verifies}. Require direct evidence for pass. Give reproducible findings for fail.` : '',
     phase ? `Only perform phase ${phase.name}: ${phase.brief}. ${more ? 'Report outcome ready with evidence when this phase ends. The scheduler starts the next phase.' : 'This is the final phase.'}` : '',
     `Resources reserved only during this turn: ${resourcesFor(item).join(', ') || 'none'}.`,

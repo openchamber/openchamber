@@ -1,4 +1,4 @@
-import { minutesBetween, oneLine, type Board, type BoardItem, type ItemState } from './contracts.js';
+import { minutesBetween, oneLine, type Board, type BoardItem, type ItemState, type List } from './contracts.js';
 
 export const BOARD_LIMIT = 6000;
 const SUMMARY_LIMIT = 1500;
@@ -6,14 +6,24 @@ const SECTION_ROOM = 600;
 const MORE_ROOM = 40;
 const WHY_SHOWN = 170;
 const NAMED = 4;
+const NAMED_LIMIT = 260;
+const FINISHED_SHOWN = 5;
+const LIST_LIMIT = 24_000;
 
 const inState = ({ items }: Board, state: ItemState) => items.filter((item) => item.state === state);
 const newestFirst = (items: BoardItem[]) => items.sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
 const oldestFirst = (items: BoardItem[]) => items.sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
 
+export const listOf = (items: readonly BoardItem[], list: List) => {
+  const submitted = newestFirst(items.filter(({ state }) => state === 'submitted'));
+  if (list === 'finished') return submitted.filter(({ owed }) => !owed);
+  return (['work', 'verdict'] as const).flatMap((kind) => submitted.filter(({ owed }) => owed === kind));
+};
+
 const groups = (board: Board) => ({
   decisions: oldestFirst(inState(board, 'needs decision')),
-  judge: newestFirst(inState(board, 'submitted')),
+  judge: listOf(board.items, 'unfinished'),
+  finished: listOf(board.items, 'finished'),
   stopped: oldestFirst([...inState(board, 'stopped'), ...['working', 'returned'].flatMap((state) => board.items.filter((item) => item.state === state && item.stuck))]),
   unsubmitted: oldestFirst(inState(board, 'unsubmitted')),
   moving: oldestFirst([...inState(board, 'proving'), ...inState(board, 'landing'), ...inState(board, 'returned').filter(({ stuck }) => !stuck)]),
@@ -41,20 +51,20 @@ const facts = (item: BoardItem, now: number) => [
   ...spent(item),
 ];
 
-const row = (item: BoardItem, now: number) => {
+const row = (item: BoardItem, now: number, short = false) => {
   const title = item.id.endsWith(`/${item.title}`) ? '' : ` "${item.title}"`;
-  const why = item.why ? `: ${oneLine(item.why, WHY_SHOWN)}` : '';
+  const why = item.why && !short ? `: ${oneLine(item.why, WHY_SHOWN)}` : '';
   return `- ${item.id}${title} (${facts(item, now).join(', ')})${why}`;
 };
 
-const section = (title: string, items: BoardItem[], now: number, room: number) => {
+const section = (title: string, items: BoardItem[], now: number, room: number, { most = items.length, rest = '', short = false } = {}) => {
   const lines = [`${title}: ${items.length}`];
-  let left = room - title.length - 8;
+  let left = room - title.length - 8 - rest.length;
   for (const [index, item] of items.entries()) {
-    const line = row(item, now);
+    const line = row(item, now, short);
     const last = index === items.length - 1;
-    if (line.length + 1 > left - (last ? 0 : MORE_ROOM)) {
-      lines.push(`and ${items.length - index} more`);
+    if (index >= most || line.length + 1 > left - (last ? 0 : MORE_ROOM)) {
+      lines.push(`and ${items.length - index} more${rest}`);
       break;
     }
     lines.push(line);
@@ -64,9 +74,9 @@ const section = (title: string, items: BoardItem[], now: number, room: number) =
 };
 
 const counted = (board: Board) => {
-  const { decisions, judge, stopped, working, moving, unsubmitted } = groups(board);
+  const { decisions, judge, finished, stopped, working, moving, unsubmitted } = groups(board);
   const landing = [...(moving.length ? [`${moving.length} on the way to the branch`] : []), ...(unsubmitted.length ? [`${unsubmitted.length} not submitted`] : [])];
-  return `${[`${judge.length} to judge`, `${stopped.length} stopped or stuck`, `${decisions.length} need a decision`, `${working.length} working`, ...landing].join(', ')}.`;
+  return `${[`${judge.length} to judge`, ...(finished.length ? [`${finished.length} finished`] : []), `${stopped.length} stopped or stuck`, `${decisions.length} need a decision`, `${working.length} working`, ...landing].join(', ')}.`;
 };
 
 const gaps = ({ complete, unread }: Board) => [
@@ -89,35 +99,50 @@ const closing = (board: Board) => {
 };
 
 export const boardText = (board: Board, notes: readonly string[] = []) => {
-  const { decisions, judge, stopped, working, moving, unsubmitted } = groups(board);
-  const sections: [string, BoardItem[]][] = [
+  const { decisions, judge, finished, stopped, working, moving, unsubmitted } = groups(board);
+  const sections: [string, BoardItem[], { most?: number; rest?: string }?][] = [
     ['Need a decision', decisions],
-    ['To judge (mark what you judged with judged:["id"]; a squad id marks its tasks that need no other call)', judge],
+    ['To judge, something is still open (mark what you judged with judged:["id"]; a squad id marks its tasks that need no other call)', judge, { rest: ', all of them: item:"unfinished"' }],
     ['Stopped or stuck', stopped], ['Ended with changes nobody submitted', unsubmitted], ['On the way to the branch, nothing to do', moving], ['Working', working],
+    ['Finished, nothing reported open (mark them all with judged:["finished"])', finished, { most: FINISHED_SHOWN, rest: ', all of them: item:"finished"' }],
   ];
   const filled = sections.filter(([, items]) => items.length > 0);
   const top = [...notes.map((note) => oneLine(note, 600)), ...(filled.length ? [] : [board.items.length ? 'Nothing needs you and nothing runs.' : 'The board is empty: this session runs no ownWork sessions, squads or workflows.'])];
   const end = closing(board);
   let room = BOARD_LIMIT - [...top, end].join('\n\n').length - 2;
-  const shown = filled.map(([title, items], index) => {
-    const text = section(title, items, board.at, room - (filled.length - index - 1) * SECTION_ROOM - 2);
+  const shown = filled.map(([title, items, options], index) => {
+    const text = section(title, items, board.at, room - (filled.length - index - 1) * SECTION_ROOM - 2, options);
     room -= text.length + 2;
     return text;
   });
   return [...top, ...shown, end].join('\n\n');
 };
 
+export const listText = (board: Board, list: List) => {
+  const items = listOf(board.items, list);
+  if (!items.length) return [`Nothing on the ${list} list.`, ...gaps(board)].join('\n');
+  const title = list === 'finished' ? 'Finished, nothing reported open (mark them all with judged:["finished"])' : 'To judge, something is still open: unfinished work first, then negative verdicts';
+  const text = section(title, items, board.at, Infinity);
+  const rest = '. Mark or settle some and read the list again';
+  const notes = gaps(board);
+  const room = LIST_LIMIT - notes.join('\n\n').length - 2;
+  return [text.length > room ? section(title, items, board.at, room, { short: true, rest }) : text, ...notes].join('\n\n');
+};
+
 export const summaryText = (board: Board) => {
-  const { decisions, stopped, judge, unsubmitted } = groups(board);
+  const { decisions, stopped, judge, finished, unsubmitted } = groups(board);
   const named = (label: string, items: BoardItem[]) => {
     if (!items.length) return [];
-    const more = items.length > NAMED ? `; and ${items.length - NAMED} more` : '';
-    return [`${label}: ${items.slice(0, NAMED).map(({ id, why }) => `${id}${why ? ` (${oneLine(why, 80)})` : ''}`).join('; ')}${more}.`];
+    const texts = items.slice(0, NAMED).map(({ id, why }) => `${id}${why ? ` (${oneLine(why, 80)})` : ''}`);
+    while (texts.length > 1 && texts.join('; ').length > NAMED_LIMIT) texts.pop();
+    const more = items.length > texts.length ? `; and ${items.length - texts.length} more` : '';
+    return [`${label}: ${texts.join('; ')}${more}.`];
   };
   return [
     counted(board), ...gaps(board), ...named('Need a decision', decisions), ...named('Stopped or stuck', stopped),
+    ...named('Ended unfinished', judge.filter(({ owed }) => owed === 'work')),
     ...named('Ended with changes nobody submitted', unsubmitted), ...board.copies,
-    ...(judge.length || decisions.length || stopped.length || unsubmitted.length ? ['Details: lead.board.'] : []),
+    ...(judge.length || finished.length || decisions.length || stopped.length || unsubmitted.length ? ['Details: lead.board.'] : []),
   ].join('\n').slice(0, SUMMARY_LIMIT);
 };
 

@@ -70,12 +70,12 @@ const finished = (pool: Pool, item: Item): Placed => {
   if (outcome === 'pass') {
     const [check] = checks;
     if (check) return { state: 'planned', since: finishedAt, why: `passed, its check ${check.key} ended as ${check.outcome ?? 'no verdict'} and is yours to settle` };
-    return { state: 'submitted', since: finishedAt, why: `passed, waits for your acceptance: ${why ?? ''}`, settledBy: 'squad.accept or squad.rework' };
+    return { state: 'submitted', since: finishedAt, why: `passed, waits for your acceptance: ${why ?? ''}`, owed: 'work', settledBy: 'squad.accept or squad.rework' };
   }
   if (question) {
     return { state: 'needs decision', since: finishedAt, why: `${escalated ? 'correction limit reached; ' : 'work after it is held; '}${why ?? ''}`, settledBy: escalated ? 'squad.resolve' : `squad.rework or ${CLOSE}` };
   }
-  return { state: 'submitted', since: finishedAt, why };
+  return { state: 'submitted', since: finishedAt, why, owed: outcome === 'fail' ? 'verdict' : outcome ? 'work' : undefined };
 };
 
 const place = (pool: Pool, item: Item, status: TaskStatus, now: number): Placed => {

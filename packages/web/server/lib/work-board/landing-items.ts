@@ -25,7 +25,7 @@ const overlay = (item: BoardItem, record: LandingRecord, view: LandingView): Boa
     case 'proving': return item.state === 'needs decision' ? item : { ...quiet, state, why: why ?? 'the server runs its proof' };
     case 'landing': return item.state === 'needs decision' ? item : { ...quiet, state, why: why ?? 'the server puts it on the branch' };
     case 'decision': return item.state === 'needs decision' ? item : { ...quiet, state: 'needs decision', why: `did not land: ${why ?? 'no reason given'}`, settledBy: 'lead.landing' };
-    case 'judge': return item.state === 'submitted' ? { ...item, why: `lands after you accept it: ${item.why ?? ''}` } : item;
+    case 'judge': return item.state === 'submitted' ? { ...item, owed: 'work', why: `lands after you accept it: ${item.why ?? ''}` } : item;
     case 'queued': return item.state === 'submitted' || item.state === 'landed' ? { ...quiet, state: 'proving', why: queueText(record, view) } : item;
     case 'returned': return ['working', 'ready', 'submitted'].includes(item.state) ? { ...item, state, since, why: `return ${record.returns}, ${why ?? 'no reason given'}${item.state === 'working' && item.why ? `; ${item.why}` : ''}` } : item;
     case 'unsubmitted': return item.state === 'submitted' || (item.state === 'landed' && item.why === null) ? { ...item, state, since, why } : item;

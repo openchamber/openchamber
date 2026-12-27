@@ -30,6 +30,14 @@ projection over what other modules store. The only thing it owns is the
   a mark. `judged` marks the rest. A blocked task and a pass that waits for
   acceptance cannot be marked (`settledBy`): only the squad call releases the
   work behind them.
+- `submitted` splits by `owed`. Work that is not finished (`partial`, a pass or
+  a landing that waits for acceptance) and then negative verdicts are listed
+  first. The rest is finished: a few rows and a count. `item: "unfinished"` and
+  `item: "finished"` give a whole list, up to 24,000 characters. `judged:
+  ["finished"]` marks that list except results of the last 5 minutes, which the
+  owner may not have received yet. It is refused while a source cannot be read:
+  without the landings, work that lands after acceptance would look finished and
+  the mark would start its landing.
 - The landing record decides over the source of an item, except where the
   source needs the owner: a question stays a question. Judging an item that lands
   only after acceptance starts its landing.

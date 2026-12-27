@@ -2,11 +2,11 @@ import type { SqliteConnection } from '../message-search/sqlite.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { LandingView } from '../landing/runtime.js';
 import { shownId, storedId } from '../pools/names.js';
-import { boardInput, inputError, type Board, type BoardItem } from './contracts.js';
+import { boardInput, inputError, LISTS, type Board, type BoardItem } from './contracts.js';
 import { copiesLines, landingDetails, landingItems } from './landing-items.js';
 import { runDetails, sessionDetails, taskDetails } from './details.js';
 import { applyMark, canJudge, createMarks } from './marks.js';
-import { boardText, itemText, summaryText, type ItemDetails } from './render.js';
+import { boardText, itemText, listOf, listText, summaryText, type ItemDetails } from './render.js';
 import { runItem, type Run } from './run-items.js';
 import { sessionItems, type Team } from './session-items.js';
 import { squadItems, type Squad } from './squad-items.js';
@@ -28,6 +28,7 @@ type Input = Pick<ControlInput, 'item' | 'judged'>;
 const NO_SQUADS: ReturnType<BoardSources['readSquads']> = { squads: [], closedTasks: 0, followUps: new Set() };
 const NO_LANDINGS: LandingView = { records: [], copies: [], branches: new Map() };
 const REFUSED_SHOWN = 5;
+const UNSEEN_MS = 5 * 60_000;
 
 const waysToName = (given: string) => [given, given.replace(/^pool_/, 'squad_'), given.replace(/^[0-9a-f]{12}:/, '')];
 
@@ -72,10 +73,20 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, 
     };
   };
 
-  const judge = (owner: string, items: readonly BoardItem[], ids: readonly string[]) => {
+  const judge = (owner: string, { items, unread }: Board, ids: readonly string[]) => {
     const accepted = new Map<string, BoardItem>();
     const refused: string[] = [];
     for (const given of ids) {
+      if (given === 'finished' && unread.length) {
+        refused.push(`finished, because ${unread.join(' and ')} could not be read and something may still be open. Try again`);
+        continue;
+      }
+      if (given === 'finished') {
+        const seen = listOf(items, given).filter((item) => canJudge(item) && now() - (item.resultAt ?? 0) > UNSEEN_MS);
+        for (const item of seen) accepted.set(item.id, item);
+        if (!seen.length) refused.push('nothing finished more than 5 minutes ago is left to mark');
+        continue;
+      }
       const found = find(items, given);
       const open = found.filter(canJudge);
       for (const item of open) accepted.set(item.id, item);
@@ -123,11 +134,13 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLandings, 
     const parsed = boardInput.safeParse({ item: input.item, judged: input.judged });
     if (!parsed.success) throw createError(inputError(parsed.error), 400);
     const { item, judged } = parsed.data;
-    if (item) return { item: await detail(owner, item) };
+    const list = LISTS.find((name) => name === item);
+    if (item && !list) return { item: await detail(owner, item) };
     const sources = await gather(owner);
     const board = project(owner, sources);
+    if (list) return { board: listText(board, list) };
     if (!judged) return { board: boardText(board) };
-    const notes = judge(owner, board.items, judged);
+    const notes = judge(owner, board, judged);
     if (readLandings) sources.landings = await readLandings(owner).catch(() => sources.landings);
     return { board: boardText(project(owner, sources), notes) };
   };
