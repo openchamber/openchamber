@@ -3,11 +3,14 @@ import type { ScrollRef } from "nsh";
 import { Scrollbar } from "nsh/base";
 import type { PartShell } from "openchamber-native";
 
+import type { FilePart } from "@/lib/opencode/model";
+
 import { alwaysShowScrollbars } from "../ui/overlay-scrollbar/overlay-scrollbar";
+import { LinkCard, type OpenPromptLink } from "./LinkCard";
 import type { OpenPromptFile } from "./prompt-file-preview";
 import { UserFile } from "./UserFile";
 
-export function PromptFiles(props: { messageId: string; files: readonly PartShell[]; onOpen?: OpenPromptFile; alone: boolean; testID?: string; ref?: (ref: ScrollRef) => void }) {
+export function PromptFiles(props: { messageId: string; files: readonly PartShell[]; onOpen?: OpenPromptFile; links?: readonly FilePart[]; onOpenLink?: OpenPromptLink; alone: boolean; testID?: string; ref?: (ref: ScrollRef) => void }) {
   const scroller = signal<ScrollRef | undefined>(undefined);
   const messageId = computed(() => props.messageId);
   effect(() => {
@@ -19,6 +22,9 @@ export function PromptFiles(props: { messageId: string; files: readonly PartShel
         scroller.set(ref);
         props.ref?.(ref);
       }} contentClass="flex-row gap-1.5 px-1 py-0.5">
+        <Each of={props.links ?? []} key={(link) => link.id}>
+          {(link) => <LinkCard link={link()} onOpen={props.onOpenLink} />}
+        </Each>
         <Each of={props.files} key={(file) => file.id}>
           {(file) => <UserFile file={file} onOpen={() => props.onOpen?.(file(), props.files)} />}
         </Each>

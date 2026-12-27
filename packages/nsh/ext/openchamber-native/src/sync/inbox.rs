@@ -1,18 +1,42 @@
 //! The open session's prompts and notices the server holds and has not delivered: its
 //! inbox, read when the session opens and kept current by `session.inbox.*`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use nsh_core::prelude::*;
 use opencode_kit::model::{Delivery, parse_inbox_item, sent_by_schedule};
 use serde_json::Value;
 
 use super::{encode, folder_route, hub_get, with_store};
 use crate::app_window::window_global;
+use crate::transcript::model::FileData;
 
 /// A file sent with a waiting prompt.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct InboxFile {
     pub name: String,
     pub mime: String,
+    /// Its size in bytes; 0 when the server sent no content.
+    pub size: f64,
+}
+
+thread_local! {
+    /// The files of the listed prompts, by prompt id: their bytes stay out of the signal TSX reads.
+    static FILES: RefCell<HashMap<String, Vec<FileData>>> = RefCell::default();
+}
+
+/// The file behind a waiting prompt's part `<prompt>:file:<index>`.
+pub(crate) fn file(part_id: &str) -> Option<FileData> {
+    let (prompt, index) = part_id.rsplit_once(":file:")?;
+    let index: usize = index.parse().ok()?;
+    FILES.with_borrow(|files| files.get(prompt)?.get(index).cloned())
+}
+
+/// Puts `next` in front of the readers and lets go of the files no listed prompt has.
+fn publish(next: InboxPrompts) {
+    FILES.with_borrow_mut(|files| files.retain(|id, _| next.items.iter().any(|item| item.id == *id)));
+    window_global::<InboxPrompts>().set(next);
 }
 
 /// A prompt of the inbox.
@@ -66,13 +90,16 @@ fn prompt(item: &Value, created: f64) -> Option<InboxPrompt> {
         return Some(notice);
     }
     let parsed = parse_inbox_item(item)?;
+    let files: Vec<_> = parsed.files.into_iter().map(|file| FileData { name: file.name, mime: file.mime, bytes: file.bytes, url: None }).collect();
+    let shown = files.iter().map(|file| InboxFile { name: file.name.clone(), mime: file.mime.clone(), size: file.bytes.len() as f64 }).collect();
+    FILES.with_borrow_mut(|kept| kept.insert(parsed.id.clone(), files));
     Some(InboxPrompt {
         id: parsed.id,
         text: parsed.text,
         created,
         steer: parsed.delivery == Delivery::Steer,
         delivered: false,
-        files: parsed.files.into_iter().map(|file| InboxFile { name: file.name, mime: file.mime }).collect(),
+        files: shown,
         notice: None,
         scheduled: sent_by_schedule(&id_and_item(item).1["payload"]),
     })
@@ -126,7 +153,7 @@ pub(super) fn refresh(reset: bool) {
     .flatten();
     if reset {
         let session = followed.as_ref().map(|(session, _, _)| session.clone()).unwrap_or_default();
-        window_global::<InboxPrompts>().set(InboxPrompts { session, items: Vec::new() });
+        publish(InboxPrompts { session, items: Vec::new() });
     }
     let Some((session, server, directory)) = followed else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
@@ -146,7 +173,7 @@ pub(super) fn refresh(reset: bool) {
             state.with_untracked(|old| keep_gone(&mut items, &old.items));
             let next = InboxPrompts { session, items };
             if state.with_untracked(|old| *old != next) {
-                state.set(next);
+                publish(next);
             }
         }
     });
@@ -163,7 +190,7 @@ pub(super) fn event(ty: &str, data: &Value) {
     }
     with_store(|store| store.chat.inbox_changed = true);
     if apply(&mut next.items, ty, data) {
-        state.set(next);
+        publish(next);
     }
 }
 
@@ -189,6 +216,17 @@ mod tests {
         assert!(apply(&mut items, "session.inbox.cancelled", &json!({ "inboxID": "m2" })));
         assert_eq!(items.len(), 1);
         assert!(!apply(&mut items, "session.inbox.cancelled", &json!({ "inboxID": "gone" })));
+    }
+
+    #[test]
+    fn a_waiting_prompt_gives_its_files_by_part() {
+        let mut event = enqueued("m1", "queue");
+        event["item"]["payload"]["files"] = json!([{ "data": "aGVsbG8=", "mime": "text/plain", "name": "notes.txt" }]);
+        let mut items = Vec::new();
+        assert!(apply(&mut items, "session.inbox.enqueued", &event));
+        assert_eq!((items[0].files[0].name.as_str(), items[0].files[0].size), ("notes.txt", 5.0));
+        assert_eq!(file("m1:file:0").map(|file| file.bytes.to_vec()), Some(b"hello".to_vec()));
+        assert_eq!((file("m1:file:1"), file("m2:file:0")), (None, None));
     }
 
     #[test]

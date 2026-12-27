@@ -7,6 +7,7 @@ import { openUrl } from "../host/open-url";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { icons } from "./icons";
+import { trackerItemEvent } from "./tracker-item-event";
 
 export type ReferenceLinkChipButtonProps = {
   chip: ReferenceLinkChip;
@@ -40,14 +41,9 @@ export function ReferenceLinkChipButton(props: ReferenceLinkChipButtonProps) {
       style={{ direction: "ltr", verticalAlign: "middle" }}
       class={`mx-px -my-[2.45px] h-[15.925px] min-h-0 min-w-0 max-w-full shrink flex-row items-center gap-1 whitespace-nowrap rounded-[7px] border border-oc-edge bg-background/50 px-1.5 text-[12.25px] leading-none ${props.linkColor ? "text-primary" : "text-foreground"} cursor-pointer transition-colors hover:border-foreground/40 ${FOCUS_FILL}`}
       tooltip={tooltip()}
-      onPress={({ modifiers }) => {
+      onPress={(event) => {
         if (props.openTrackerItem) {
-          props.openTrackerItem(props.url, props.effectiveDirectory, {
-            metaKey: modifiers.platform,
-            ctrlKey: modifiers.control,
-            shiftKey: modifiers.shift,
-            altKey: modifiers.alt,
-          });
+          props.openTrackerItem(props.url, props.effectiveDirectory, trackerItemEvent(event));
         } else {
           const target = URL.parse(props.url.trim());
           if (target?.protocol === "https:" || target?.protocol === "http:") void openUrl(target.href);

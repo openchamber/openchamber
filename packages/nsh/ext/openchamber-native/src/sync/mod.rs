@@ -26,7 +26,7 @@ mod read_page;
 mod history_page;
 mod machines;
 mod open_read;
-mod inbox;
+pub(crate) mod inbox;
 mod permissions;
 pub(crate) mod live;
 mod rows;

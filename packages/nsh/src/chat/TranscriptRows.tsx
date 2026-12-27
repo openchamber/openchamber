@@ -197,7 +197,8 @@ export function UserRow(props: {
     rowWidth(), userLineHeight(), uiFont(), customUiFont(), monoFont(), customMonoFont(), loadedFonts(), skillsKey(),
     ...props.row().partIds, ...(linkChips()?.sessionLinks ?? []), ...(linkChips()?.referenceLinks ?? []),
   ].join("\n"));
-  const showsText = () => !props.row().blank || (cards().length === 0 && props.row().files.length === 0 && !props.row().origin);
+  const links = () => linkChips()?.cards ?? [];
+  const showsText = () => !props.row().blank || (cards().length === 0 && links().length === 0 && props.row().files.length === 0 && !props.row().origin);
   const truncated = () => showsText() && collapsible() && naturalHeight() > userLineHeight() * 2 + 0.5;
   const collapsed = () => collapsible() && !expanded();
   const clamped = () => collapsed() && truncated() && sizes()?.folded?.place === place();
@@ -296,8 +297,9 @@ export function UserRow(props: {
           <View class="absolute size-px select-none overflow-hidden opacity-0" accessibilityLiveRegion="polite"><Text>{t("chat.messageBody.status.waitingForAgent")}</Text></View>
           <SteerWaitOutline testID={id("waiting")} roundedBox={bubble()} />
         </If>
-        <If when={tiles().length > 0}>
-          <PromptFiles messageId={props.row().messageId} testID={id("files")} files={tiles()} onOpen={(file) => props.onOpenFile?.(file, props.row().files)} alone={!showsText() && cards().length === 0} />
+        <If when={tiles().length + links().length > 0}>
+          <PromptFiles messageId={props.row().messageId} testID={id("files")} files={tiles()} onOpen={(file) => props.onOpenFile?.(file, props.row().files)}
+            links={links()} onOpenLink={linkChips()?.openCard} alone={!showsText() && cards().length === 0} />
         </If>
         <Each of={shownContexts()} key={(context) => context.part.id}>
           {(context, index) => (

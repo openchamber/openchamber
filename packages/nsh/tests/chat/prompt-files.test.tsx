@@ -79,3 +79,40 @@ test("a chat without contexts draws file chips, and hiding it closes the open fi
   await app.setViewport(900, 900);
   await app.waitUntil(() => app.count("id:prompt-file-preview") === 0);
 });
+
+test("an opened file stays open while a streaming reply scrolls its message away", async () => {
+  const app = await open("./prompt-files-app.tsx", { platform: "macos", width: 1200, height: 420, host: { params: { chat: "1" } } });
+  await app.waitFor("id:prompt-file-chip");
+  await app.press("id:reply");
+  await app.press("id:prompt-file-chip");
+  await app.waitFor("id:prompt-file-preview");
+  const above = () => {
+    const chip = app.layout("id:prompt-file-chip");
+    return !chip || chip.y + chip.height < 0;
+  };
+  await app.waitUntil(above, { timeout: 15_000 });
+  expect(app.count("id:prompt-file-preview")).toBe(1);
+  expect(app.texts().join("\n")).toContain("hello");
+});
+
+test("linked issues stand as cards before the files and open their page, one named in the text has no card", async () => {
+  const app = await open("./prompt-files-app.tsx", { platform: "macos", width: 1200, height: 900, host: { params: { linked: "1" } } });
+  await app.waitFor("id:message-link-c1-tile-0");
+  expect(app.count("id:user-message-msg_2-text")).toBe(0);
+  expect(app.texts().filter((text) => text === "Issue #11: Align the header")).toHaveLength(1);
+  expect(app.texts().filter((text) => text === "DEMO-12: Guest report")).toHaveLength(2);
+  const card = app.layout("id:message-link-c2-tile-0 >> nth=0");
+  const picture = app.layout("label:lost.png");
+  expect((card?.x ?? 0) < (picture?.x ?? 0)).toBe(true);
+  await app.press("id:message-link-c1-tile-0 >> nth=0");
+  await app.waitUntil(() => app.openedUrls().length > 0);
+  expect(app.openedUrls()).toEqual(["https://linear.app/acme/issue/APP-42"]);
+});
+
+test("on a phone a linked issue opens on the Source Board", async () => {
+  const app = await open("./prompt-files-app.tsx", { platform: "ios", host: { params: { phone: "1" } } });
+  await app.waitFor("id:board-opened-0");
+  await app.press("id:message-link-c0-tile-0");
+  await app.waitFor("id:board-opened-1");
+  expect(app.openedUrls()).toEqual([]);
+});

@@ -5,7 +5,7 @@ import type { PartShell } from "openchamber-native";
 import { getIssueLinkKind, resolveAttachmentOpenTarget } from "@/lib/messages/attachmentPreview";
 
 import { MessageFilesDisplay } from "../ui/file-attachment";
-import { pendingPicture } from "./pending-prompts";
+import { pendingFile } from "./pending-prompts";
 import { canOpenPromptFile, userFilePart } from "./prompt-file-preview";
 
 const LARGEST_PICTURE = 4 * 1024 * 1024;
@@ -14,7 +14,7 @@ export function UserFile(props: { file: () => PartShell; onOpen: () => void }) {
   const name = () => props.file().target ?? "File";
   const pictured = () => {
     const { id, mime, url, size } = props.file();
-    return (mime ?? "").startsWith("image/") && !url && pendingPicture(id) === undefined && size > 0 && size <= LARGEST_PICTURE;
+    return (mime ?? "").startsWith("image/") && !url && pendingFile(id) === undefined && size > 0 && size <= LARGEST_PICTURE;
   };
   return (
     <View testID={`message-file-${name()}`}>

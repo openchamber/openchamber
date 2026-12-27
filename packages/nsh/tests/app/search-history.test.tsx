@@ -17,6 +17,16 @@ describe("a search match in history that is not loaded", () => {
     });
   });
 
+  test("a chat still showing its saved copy asks the server for its history first", async () => {
+    const app = await openApp("saved copy");
+    await app.wait(200);
+    expect(probeCount(app, "fresh")).toBe(0);
+    await app.press("id:find-old");
+    await app.waitFor("text:shown", { timeout: 5000 });
+    expect(probeCount(app, "fresh")).toBe(1);
+    expect(probeCount(app, "older")).toBe(5);
+  });
+
   test("stops loading when the reader takes the view", async () => {
     const app = await openApp("by hand");
     await app.press("id:find-old");

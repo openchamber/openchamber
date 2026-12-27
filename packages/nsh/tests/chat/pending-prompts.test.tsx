@@ -1,3 +1,5 @@
+import "../../src/host/install";
+
 import { effect, signal } from "nsh";
 import { expect, test } from "nsh/test";
 import type { MessageShell, SessionShell, TranscriptChange } from "openchamber-native";
@@ -8,6 +10,7 @@ import { useGlobalBlockingRequestsStore } from "@/sync/global-blocking-requests"
 
 import { createMessageContexts } from "../../src/chat/message-contexts";
 import { addPendingPrompt, admitPendingPrompt, dropPendingPrompt, pendingContexts, pendingPrompts, pendingPromptText, sendingSessions, syncInboxPrompts } from "../../src/chat/pending-prompts";
+import { canOpenPromptFile, userFilePart } from "../../src/chat/prompt-file-preview";
 import type { TranscriptSource } from "../../src/sources/transcript-source";
 import { createTranscriptStore } from "../../src/stores/transcript";
 
@@ -288,6 +291,17 @@ test("a mentioned file on its way keeps the address its card opens, an uploaded 
   });
   const row = store.rows().find((item) => item.kind === "user");
   expect(row?.kind === "user" ? row.files.map((item) => [item.target, item.url]) : []).toEqual([["retry.ts", "file:///p/src/api/retry.ts"], ["notes.txt", undefined]]);
+  expect(row?.kind === "user" ? row.files.map(canOpenPromptFile) : []).toEqual([true, true]);
   dropPendingPrompt("m9");
+  store.dispose();
+});
+
+test("a waiting prompt's file opens when the server gave its content, and shows no size yet", () => {
+  const { store } = open([]);
+  syncInboxPrompts("s", [held("m8", { files: [{ name: "tree.json", mime: "application/json", size: 51 }, { name: "gone.json", mime: "application/json", size: 0 }] })]);
+  const row = store.rows().find((item) => item.kind === "user");
+  expect(row?.kind === "user" ? row.files.map((item) => [item.id, userFilePart(item).size, canOpenPromptFile(item)]) : [])
+    .toEqual([["m8:file:0", undefined, true], ["m8:file:1", undefined, false]]);
+  dropPendingPrompt("m8");
   store.dispose();
 });

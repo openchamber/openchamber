@@ -12,7 +12,7 @@ export type ContextRecord = { id: string; text: string; metadata?: Metadata };
 export type PromptContext = { part: TextPart; payload: ContextPartPayload };
 
 const LINK_KINDS: ReadonlySet<ContextPartPayload["kind"]> = new Set([
-  "session", "session-message", "repository-issue", "repository-discussion", "change-request", "tracker-item",
+  "session", "session-message", "repository-issue", "repository-discussion", "change-request", "tracker-item", "guest-issue", "guest-pr",
 ]);
 const hasCard = (payload: ContextPartPayload) => draftFromContextPayload(payload) !== null;
 export const withCards = (contexts: readonly PromptContext[]) => contexts.filter(({ payload }) => hasCard(payload));

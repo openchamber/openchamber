@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, PressEvent } from "nsh";
 import type { ToolPopupContent, ShowToolPopup } from "@/components/chat/message/types";
 import { formatFileSize } from "@/lib/fileSize";
 import type { AttachmentOpenTarget, IssueLinkKind } from "@/lib/messages/attachmentPreview";
@@ -150,7 +150,7 @@ export type MessageFilesDisplayProps = {
   compactTilesOnly?: boolean;
   className?: string;
   describeAttachment?: (file: FilePart, files: readonly FilePart[]) => FileAttachmentDetails;
-  openAttachment?: (target: AttachmentOpenTarget) => void;
+  openAttachment?: (target: AttachmentOpenTarget, event: PressEvent) => void;
   openContextFile?: (path: string) => void;
   testID?: string;
 };
@@ -184,9 +184,9 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
   const describe = (file: FilePart) => props.describeAttachment?.(file, fileItems()) ?? fallbackDetails(file);
   const openTargetOf = (details: FileAttachmentDetails) =>
     details.openTarget?.kind === "popup" && !props.onShowPopup ? null : details.openTarget;
-  const open = (target: AttachmentOpenTarget) => {
+  const open = (target: AttachmentOpenTarget, event: PressEvent) => {
     if (props.openAttachment) {
-      props.openAttachment(target);
+      props.openAttachment(target, event);
       return;
     }
     if (target.kind === "popup") props.onShowPopup?.(target.popup);
@@ -211,7 +211,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
         disabled={!target}
         focusable={target !== null}
         onPressDown={target ? pressFocus.onPressDown : undefined}
-        onPress={target ? () => open(target) : undefined}
+        onPress={target ? (event) => open(target, event) : undefined}
         onFocus={pressFocus.onFocus}
         onBlur={pressFocus.onBlur}
         tooltip={
@@ -287,7 +287,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           testID={id(`file-${index}`)}
           role="button"
           accessibilityLabel={fileName}
-          onPress={() => open({ kind: "external", url })}
+          onPress={(event) => open({ kind: "external", url }, event)}
           tooltip={tooltip(withSize)}
           class={cx("flex-row items-center gap-2 rounded-lg p-2", TILE_HOVER, textSize)}
         >

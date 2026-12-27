@@ -2,27 +2,27 @@ import { effect, signal, Text, untracked } from "nsh";
 import type { Accessor, JSX, ViewRef } from "nsh";
 import type { PartShell } from "openchamber-native";
 
-import type { InlineLinkedItem } from "@/components/chat/message/normalizeUserDisplayParts";
-import { isSameRepositoryItemLink, useOpenTrackerItem } from "@/components/sourceBoard/openTrackerItem";
+import { normalizeUserDisplayParts, type InlineLinkedItem } from "@/components/chat/message/normalizeUserDisplayParts";
+import { isSameRepositoryItemLink } from "@/components/sourceBoard/openTrackerItem";
 import { getIssueLinkKind } from "@/lib/messages/attachmentPreview";
 import { readContextPart, type ContextPartPayload } from "@/lib/messages/contextParts";
 import { buildAgentMentionUrl, parseAgentHref, parseAttachmentHref, parseSkillHref } from "@/lib/messages/inlineMessageLinks";
-import type { Part } from "@/lib/opencode/model";
+import type { FilePart, Part } from "@/lib/opencode/model";
 import { appOwnOrigins } from "@/lib/router/appOrigins";
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { findSessionLinks, parseSessionLink, sessionLinkKey } from "@/lib/sessionLinks";
-import { useRepositoryUrlMatcher } from "@/lib/source-control/repositoryUrlMatcher";
-import { useTrackerUrlMatcher } from "@/lib/trackers/matchTrackerUrl";
 
 import { openUrl } from "../host/open-url";
 import { phoneSurface } from "../host/phone-surface";
-import { useHook } from "../state/hooks/use-hook";
 import { AttachmentCitationChip } from "../ui/attachment-citation-chips";
 import { rem } from "../ui/root-size";
 import { ReferenceLinkChipButton } from "../ui/reference-link-chip-button";
 import { referenceLinkChipsOf } from "../ui/reference-link-chips";
 import { SessionMentionChipButton } from "../ui/session-mention-chip-button";
 import { sessionMentionChipsOf } from "../ui/session-mention-chips";
+import { trackerItemEvent } from "../ui/tracker-item-event";
+import type { OpenPromptLink } from "./LinkCard";
+import { createLinkedItems } from "./linked-item";
 import type { PromptContext } from "./message-contexts";
 import { openPromptSkill } from "./prompt-skills";
 import { canOpenPromptFile, promptFileNamed, userFilePart, type OpenPromptFile } from "./prompt-file-preview";
@@ -33,6 +33,8 @@ export type PromptLinkChips = {
   sessionLinks: string[];
   referenceLinks: string[];
   chip: (href: string, fileChips?: FileChips) => JSX.Element;
+  cards: readonly FilePart[];
+  openCard: OpenPromptLink;
 };
 
 const linkedItemOfPayload = (payload: ContextPartPayload | null): InlineLinkedItem | null => {
@@ -50,12 +52,13 @@ const linkedItemOfPayload = (payload: ContextPartPayload | null): InlineLinkedIt
 const SOURCES = { linkedItemOf: (part: Part) => linkedItemOfPayload(part.type === "text" ? readContextPart(part) : null), isSameRepositoryItemLink };
 
 const NONE: string[] = [];
+const NO_CARDS: readonly FilePart[] = [];
 
 const namesLink = ({ payload }: PromptContext) =>
   payload.kind === "session" || payload.kind === "session-message" || linkedItemOfPayload(payload) !== null;
 
 export function createPromptLinkChips(directory: Accessor<string | null>, openFile?: OpenPromptFile) {
-  const hooked = useHook(() => ({ urls: useRepositoryUrlMatcher(), trackerUrls: useTrackerUrlMatcher(), openTrackerItem: useOpenTrackerItem() }));
+  const linkedItems = createLinkedItems(directory);
   const skillChip = (skill: string) => (
     <ReferenceLinkChipButton testID="prompt-skill-chip" chip={{ label: skill, title: `$${skill}`, icon: "book-open" }} url="" linkColor
       openTrackerItem={() => openPromptSkill(skill, directory() ?? "")} />
@@ -95,11 +98,21 @@ export function createPromptLinkChips(directory: Accessor<string | null>, openFi
     const file = parseAttachmentHref(href);
     return file ? fileChip(file.filename, files, shown) : null;
   };
+  const openCard: OpenPromptLink = (url, event) => linkedItems.open(url, trackerItemEvent(event));
+  const cardsOf = (contexts: readonly PromptContext[], inText: ReadonlySet<Part>) => {
+    const parts = contexts.flatMap(({ part }) => (inText.has(part) ? [] : [part]));
+    const { descriptorOf } = linkedItems.urls();
+    return normalizeUserDisplayParts(parts, (provider) => descriptorOf(provider ?? "")).filter((part): part is FilePart => part.type === "file");
+  };
   return (contexts: readonly PromptContext[], text: () => string, files: () => readonly PartShell[]): PromptLinkChips => {
     const parts = contexts.filter(namesLink).map(({ part }) => part);
-    if (parts.length === 0) return { sessionLinks: NONE, referenceLinks: NONE, chip: (href, shown) => named(href, files, shown) };
+    if (parts.length === 0) {
+      const cards = contexts.length > 0 ? cardsOf(contexts, new Set()) : NO_CARDS;
+      return { sessionLinks: NONE, referenceLinks: NONE, chip: (href, shown) => named(href, files, shown), cards, openCard };
+    }
     const whole = text();
-    const { urls, trackerUrls } = hooked();
+    const urls = linkedItems.urls();
+    const trackerUrls = linkedItems.trackerUrls();
     const origins = appOwnOrigins();
     const sessions = sessionMentionChipsOf(parts, { readContextPart, sessionLinkKey });
     const references = referenceLinkChipsOf([whole], parts, urls, trackerUrls, SOURCES);
@@ -115,9 +128,10 @@ export function createPromptLinkChips(directory: Accessor<string | null>, openFi
       const reference = references.get(href);
       return reference ? (
         <ReferenceLinkChipButton testID="prompt-reference-chip" chip={reference.chip} url={reference.url} effectiveDirectory={directory() ?? undefined}
-          openTrackerItem={(url, at, event) => void hooked().openTrackerItem(url, at, event)} />
+          openTrackerItem={(url, _directory, event) => linkedItems.open(url, event)} />
       ) : named(href, files, shown);
     };
-    return { sessionLinks, referenceLinks: [...references.keys()], chip };
+    const cards = cardsOf(contexts, new Set([...references.values()].map(({ part }) => part)));
+    return { sessionLinks, referenceLinks: [...references.keys()], chip, cards, openCard };
   };
 }

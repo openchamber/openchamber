@@ -15,6 +15,7 @@ use super::image_rows::{self, ImageKeys};
 use super::link_chips::{self, LinkChips, PartLinkChip};
 use super::part_links::{self, PartLink, PartLinkPress};
 use super::prompt_text::{self, PendingText, PromptNames};
+use super::model::FileData;
 use super::store::{PartSignals, part, part_signals, prompt_names, with_part};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
@@ -43,13 +44,18 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// A shown message's file, or one of a prompt that still waits in the inbox.
+fn file_of(part_id: &str) -> Option<FileData> {
+    with_part(part_id, |part| part.file.clone()).unwrap_or_else(|| crate::sync::inbox::file(part_id))
+}
+
 pub(super) fn attached_url(part_id: &str) -> Option<String> {
-    let file = part(part_id)?.file.filter(|file| !file.bytes.is_empty())?;
+    let file = file_of(part_id).filter(|file| !file.bytes.is_empty())?;
     Some(format!("data:{};base64,{}", file.mime, base64(&file.bytes)))
 }
 
 pub(crate) fn file_url(part_id: &str) -> String {
-    let Some(file) = part(part_id).and_then(|part| part.file) else { return String::new() };
+    let Some(file) = file_of(part_id) else { return String::new() };
     if !file.mime.starts_with("image/") || file.bytes.is_empty() || file.bytes.len() > MAX_PREVIEW_BYTES {
         return String::new();
     }

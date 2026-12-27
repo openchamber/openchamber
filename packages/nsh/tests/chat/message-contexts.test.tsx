@@ -33,9 +33,10 @@ describe("which prompt a comment belongs to", () => {
       named("msg_01", { kind: "session", sessionId: "ses_9", title: "Other" }),
       named("msg_02", { kind: "tracker-item", provider: "linear", identifier: "OPE-282", title: "Some title", url: "https://linear.app/o/issue/OPE-282" }),
       comment("msg_03", "typed"),
+      named("msg_04", { kind: "guest-issue", providerId: "demo", id: "DEMO-12", title: "Guest", url: "https://tasks.example.com/DEMO-12" }),
     ];
     const contexts = contextsByPrompt("ses_1", records, ["msg_05"]).get("msg_05") ?? [];
-    expect(contexts.map(({ payload }) => payload.kind)).toEqual(["session", "tracker-item", "code-comment"]);
+    expect(contexts.map(({ payload }) => payload.kind)).toEqual(["session", "tracker-item", "code-comment", "guest-issue"]);
     expect(withCards(contexts).map(({ payload }) => payload.kind)).toEqual(["code-comment"]);
   });
 

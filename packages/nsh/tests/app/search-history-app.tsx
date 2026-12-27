@@ -6,6 +6,7 @@ import type { MessageShell, PartShell, TranscriptChange } from "openchamber-nati
 import { probe } from "../../harness/probe";
 import { createEntryPosition } from "../../src/app/chat/entry-position";
 import type { ChatData } from "../../src/app/chat/chat-data";
+import { keepSavedHistory } from "../../src/app/chat/saved-history";
 import { createSearchScrollNode } from "../../src/app/chat/search-scroll-node";
 import { Transcript, type TranscriptView } from "../../src/chat/Transcript";
 import { createTranscriptStore } from "../../src/stores/transcript";
@@ -14,6 +15,7 @@ import { Button } from "../../src/ui/button";
 const PAGES = 6;
 const TURNS = 8;
 const byHand = host.params.pages === "by hand";
+const saved = host.params.pages === "saved copy";
 let release: (() => void) | null = null;
 const text = (messageId: string): PartShell => ({
   id: `${messageId}:text`, messageId, kind: "text", tool: null, status: null, target: null, additions: 0, deletions: 0,
@@ -30,7 +32,7 @@ const pageOf = (page: number): MessageShell[] => Array.from({ length: TURNS }, (
 let messages = pageOf(0);
 let page = 0;
 let deliver: ((changes: TranscriptChange[]) => void) | null = null;
-const opened = signal({ session: "ses", loaded: true, hasOlder: true });
+const opened = signal({ session: "ses", loaded: true, hasOlder: true, cacheOnly: saved });
 const outcome = signal("idle");
 
 const source: ChatData["source"] = {
@@ -49,6 +51,14 @@ const data: ChatData = {
   openSession: () => undefined,
   abort: () => Promise.resolve(),
   source,
+  persisted: saved ? {
+    seed: () => Promise.resolve(true),
+    save: () => Promise.resolve(),
+    shown: () => {
+      probe("fresh")();
+      opened.set({ ...opened(), cacheOnly: false });
+    },
+  } : undefined,
   loadOlder: async () => {
     await new Promise<void>((resolve) => {
       if (byHand) release = resolve;
@@ -72,6 +82,10 @@ function SearchHistoryApp() {
   const entry = createEntryPosition({
     data, transcript, sessionId: () => "ses", directory: () => "/work/app", view: () => view,
     hasLayout: () => true, hasOlder: () => opened().hasOlder, loaded: () => true,
+  });
+  keepSavedHistory({
+    data, transcript, opened: () => opened().session, loaded: () => opened().loaded, sessionId: () => "ses", directory: () => "/work/app",
+    findingPlace: entry.findingPlace, needsHistory: entry.needsHistory, onSavedCopy: () => undefined,
   });
   const node = createSearchScrollNode({ transcript: placed, sessionId: () => "ses", view: () => view, loadUntilMessage: entry.loadUntilMessage });
   transcript.load();
