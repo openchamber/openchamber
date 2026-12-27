@@ -63,7 +63,7 @@ export type ScheduledTasksViewProps = {
   formatSchedule?: (schedule: ScheduledTask["schedule"]) => string;
   formatClockTime?: (value: number) => string;
   formatDirectoryName?: (path: string) => string;
-  renderProjectIcon?: (project: ProjectEntry) => JSX.Element;
+  renderProjectIcon?: (project: ProjectEntry, glyphClass: string) => JSX.Element;
   agentColor?: (name: string) => string | undefined;
   confirmDelete?: (message: string, taskName: string) => Promise<boolean>;
   sessionTitle?: (sessionId: string) => string | undefined;
@@ -73,6 +73,9 @@ export type ScheduledTasksViewProps = {
 
 type StatusTone = "success" | "error" | "warning" | "muted";
 type TaskStatusMeta = { tone: StatusTone; icon: IconName; spin?: boolean };
+
+const SELECT_GLYPH = "size-4 shrink-0";
+const RAIL_GLYPH = "size-3.5 shrink-0";
 
 const STATUS_META = {
   success: { tone: "success", icon: "checkbox-circle" },
@@ -365,16 +368,16 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
 
   const projectLabelText = (project: ProjectEntry) => project.label?.trim() || (props.formatDirectoryName ?? ((path: string) => path))(project.path);
 
-  const projectLabel = (project: ProjectEntry) => (
+  const projectLabel = (project: ProjectEntry, glyphClass: string) => (
     <View class="min-w-0 flex-row items-center gap-1.5">
-      {props.renderProjectIcon ? props.renderProjectIcon(project) : <Icon name="folder" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+      {props.renderProjectIcon ? props.renderProjectIcon(project, glyphClass) : <Icon name="folder" class={cx(glyphClass, "text-muted-foreground")} />}
       <Text class="min-w-0 shrink truncate">{projectLabelText(project)}</Text>
     </View>
   );
 
-  const chatsLabel = () => (
+  const chatsLabel = (glyphClass: string) => (
     <View class="min-w-0 flex-row items-center gap-1.5">
-      <Icon name="chat-4" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <Icon name="chat-4" class={cx(glyphClass, "text-muted-foreground")} />
       <Text class="min-w-0 shrink truncate">{t("sessions.scheduledTasks.dialog.project.chats")}</Text>
     </View>
   );
@@ -397,8 +400,8 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
   };
 
   const editorScopes = (): ScheduledTaskScopeOption[] => [
-    ...(chatsAvailable() ? [{ id: chatsId(), label: chatsLabel(), title: t("sessions.scheduledTasks.dialog.project.chats") }] : []),
-    ...projects().map((project) => ({ id: project.id, label: projectLabel(project), title: projectLabelText(project) })),
+    ...(chatsAvailable() ? [{ id: chatsId(), label: chatsLabel(SELECT_GLYPH), title: t("sessions.scheduledTasks.dialog.project.chats") }] : []),
+    ...projects().map((project) => ({ id: project.id, label: projectLabel(project, SELECT_GLYPH), title: projectLabelText(project) })),
   ];
 
   const projectSelector = () => (
@@ -416,14 +419,14 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
           ...projects().map((project) => ({ value: project.id, title: projectLabelText(project) })),
         ]}
         renderOption={(option) => {
-          if (option.value === chatsId()) return chatsLabel();
+          if (option.value === chatsId()) return chatsLabel(SELECT_GLYPH);
           const project = projects().find((entry) => entry.id === option.value);
-          return project ? projectLabel(project) : <Text>{option.title}</Text>;
+          return project ? projectLabel(project, SELECT_GLYPH) : <Text>{option.title}</Text>;
         }}
         renderValue={(option) => {
-          if (option?.value === chatsId()) return chatsLabel();
+          if (option?.value === chatsId()) return chatsLabel(SELECT_GLYPH);
           const project = projects().find((entry) => entry.id === option?.value);
-          return project ? projectLabel(project) : <Text>{hasScopes() ? t("sessions.scheduledTasks.dialog.project.placeholder") : t("sessions.scheduledTasks.dialog.project.empty")}</Text>;
+          return project ? projectLabel(project, SELECT_GLYPH) : <Text>{hasScopes() ? t("sessions.scheduledTasks.dialog.project.placeholder") : t("sessions.scheduledTasks.dialog.project.empty")}</Text>;
         }}
         onValueChange={(value) => selectProject(value === "__none" ? "" : value)}
       />
@@ -655,8 +658,8 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
             <ScrollableOverlay outerClass="flex-1 min-h-0" class="gap-0.5 p-2" disableHorizontal>
               {() => [
                 !hasScopes() ? <Text class="px-2 py-2 text-[12.5px] leading-[18px] text-muted-foreground">{t("sessions.scheduledTasks.dialog.project.empty")}</Text> : null,
-                chatsAvailable() ? scopeButton(chatsId(), chatsLabel(), t("sessions.scheduledTasks.dialog.project.chats")) : null,
-                ...projects().map((project) => scopeButton(project.id, projectLabel(project), projectLabelText(project))),
+                chatsAvailable() ? scopeButton(chatsId(), chatsLabel(RAIL_GLYPH), t("sessions.scheduledTasks.dialog.project.chats")) : null,
+                ...projects().map((project) => scopeButton(project.id, projectLabel(project, RAIL_GLYPH), projectLabelText(project))),
               ]}
             </ScrollableOverlay>
           </View>

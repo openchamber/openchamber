@@ -68,7 +68,7 @@ function Cases({ translated = false }: { translated?: boolean }) {
               return true;
             }}
             sessionTitle={(session) => session === scheduledTaskSession ? "Digest session" : undefined}
-            renderProjectIcon={(entry) => <Icon name={entry.icon === "code" ? "code-box" : "folder"} class={entry.icon ? "h-3.5 w-3.5" : "h-3.5 w-3.5 text-muted-foreground"} />}
+            renderProjectIcon={(entry, glyphClass) => <Icon name={entry.icon === "code" ? "code-box" : "folder"} class={entry.icon ? glyphClass : `${glyphClass} text-muted-foreground`} />}
             formatSchedule={(schedule) => schedule.kind === "weekly"
               ? t("sessions.scheduledTasks.dialog.schedule.weeklyWithTimezone", {
                 days: `${t("sessions.scheduledTasks.dialog.schedule.weekdayShort.mon")}, ${t("sessions.scheduledTasks.dialog.schedule.weekdayShort.fri")}`,

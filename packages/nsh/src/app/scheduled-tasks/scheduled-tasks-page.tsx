@@ -48,7 +48,7 @@ export function LiveScheduledTasksView(props: Pick<ScheduledTasksViewProps, "lay
       formatSchedule={(schedule) => formatSchedule(schedule, translate)}
       formatClockTime={(value) => formatTimeForPreference(value, timeFormat())}
       formatDirectoryName={(path) => formatDirectoryName(path, home() || undefined)}
-      renderProjectIcon={(project) => <ProjectIcon project={project} />}
+      renderProjectIcon={(project, glyphClass) => <ProjectIcon project={project} glyphClass={glyphClass} />}
       agentColor={(name) => colors()(name)}
       editor={taskEditorSources}
     />

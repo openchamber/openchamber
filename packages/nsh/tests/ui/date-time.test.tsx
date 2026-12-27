@@ -3,6 +3,7 @@ import { describe, expect, test } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
+import { calendarPreferences } from "../../src/ui/calendar-preferences";
 import { openUnit } from "../helpers/open-unit";
 import closedDark from "../../units/date-time/react.dark.layout.json";
 import closedLight from "../../units/date-time/react.light.layout.json";
@@ -123,6 +124,15 @@ describe("DatePicker", () => {
     await app.keyboard.press("mod+shift+d");
     await app.waitFor("id:date-clock-popup", { state: "gone" });
     expect(app.accessibility("id:date-clock")?.disabled).toBe(true);
+  });
+
+  test("without a week start of its own the calendar begins like the Weekly day names", async () => {
+    const app = await open("date-time-clock");
+    await app.press("id:date-clock");
+    const first = calendarPreferences("en-US").weekStartsOn;
+    const left = (day: number) => app.layout(`id:date-clock-weekday-${day}`)?.x ?? NaN;
+    for (const day of [0, 1, 2, 3, 4, 5, 6].filter((value) => value !== first)) expect(left(first)).toBeLessThan(left(day));
+    expect(first).toBe(1);
   });
 });
 

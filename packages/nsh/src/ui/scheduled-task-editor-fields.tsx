@@ -26,7 +26,7 @@ export function FieldLabel(props: FieldLabelProps) {
     <View testID={props.testID} class="flex-row items-center gap-1.5">
       <Text class="shrink text-start text-[12.5px] leading-[18px] font-medium text-foreground">
         {props.children}
-        {props.required && <Text class="ms-0.5 text-destructive">*</Text>}
+        {props.required && <Text class="ps-0.5 text-destructive">*</Text>}
       </Text>
     </View>
   );

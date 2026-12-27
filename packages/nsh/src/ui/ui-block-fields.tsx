@@ -2,11 +2,13 @@ import { computed, signal, Text, View } from "nsh";
 import { Slider as NativeSlider } from "nsh/base";
 
 import { blockProps, DEFAULT_TIME, sliderStart } from "@/components/chat/uiBlocks/catalog";
+import { useUIStore } from "@/stores/useUIStore";
 
-import { t } from "../lib/i18n";
+import { currentIntlLocale, t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { Choice } from "./choice-field";
+import { calendarPreferences } from "./calendar-preferences";
 import { cx } from "./class-names";
-import { calendarPreferences } from "./date-time/calendar-preferences";
 import { DatePicker, TimePill } from "./date-time/date-time";
 import { Input as FieldInput } from "./input/input";
 import { ShortTextarea } from "./note-field";
@@ -54,7 +56,8 @@ export function DateInput(props: NodeProps) {
   const form = FormContext();
   const parsed = computed(() => parseProps(blockProps.DateInput, props.props));
   const pendingTime = signal(DEFAULT_TIME);
-  const { use24Hour } = calendarPreferences();
+  const timeFormat = select(useUIStore, (state) => state.timeFormatPreference);
+  const use24Hour = computed(() => calendarPreferences(currentIntlLocale(), timeFormat()).use24Hour);
   return () => {
     const value = parsed();
     if (!value) return null;
@@ -81,7 +84,7 @@ export function DateInput(props: NodeProps) {
           {value.time ? (
             <TimePill
               value={time()}
-              use24Hour={use24Hour}
+              use24Hour={use24Hour()}
               hourAriaLabel={t("sessions.scheduledTasks.editor.time.hourAria")}
               minuteAriaLabel={t("sessions.scheduledTasks.editor.time.minuteAria")}
               periodAriaLabel={t("sessions.scheduledTasks.editor.time.periodAria")}

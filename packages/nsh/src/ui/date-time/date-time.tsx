@@ -2,6 +2,10 @@ import { cleanup, computed, effect, keymap, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh";
 import { Input, Popover, Select } from "nsh/base";
 
+import { useUIStore } from "@/stores/useUIStore";
+
+import { currentIntlLocale } from "../../lib/i18n";
+import { select } from "../../state/bind";
 import { Button } from "../button";
 import { DialogCollisionBoundary } from "../dialog/collision-boundary";
 import { DropdownTrigger } from "../dropdown-trigger/dropdown-trigger";
@@ -11,8 +15,8 @@ import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
 import { FieldEdges } from "../input/input";
 import { closeKeyboardFor, COLLISION_PADDING } from "../select";
-import { calendarPreferences } from "./calendar-preferences";
-import type { TimeFormatPreference, WeekStartPreference } from "./calendar-preferences";
+import { calendarPreferences } from "../calendar-preferences";
+import type { TimeFormatPreference, WeekStartPreference } from "../calendar-preferences";
 
 function parseISODateToLocal(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -415,8 +419,9 @@ const DEFAULT_LABELS: DatePickerLabels = {
 const NAV_BUTTON = "h-8 w-8 items-center justify-center rounded-[7px] hover:bg-interactive-hover disabled:opacity-40";
 
 export function DatePicker(props: DatePickerProps) {
+  const storedWeekStart = select(useUIStore, (state) => state.weekStartPreference);
   const preferences = computed(() =>
-    calendarPreferences({ locale: props.locale, weekStart: props.weekStart, timeFormat: props.timeFormat }),
+    calendarPreferences(props.locale ?? currentIntlLocale(), props.timeFormat, props.weekStart ?? storedWeekStart()),
   );
   const label = (key: keyof DatePickerLabels) => props.labels?.[key] ?? DEFAULT_LABELS[key];
   const todayDate = (props.today ? parseISODateToLocal(props.today) : null) ?? startOfDay(new Date());
@@ -516,7 +521,7 @@ export function DatePicker(props: DatePickerProps) {
         <View class="mb-1 grid grid-cols-7 gap-1 px-1">
           {preferences().weekdays.map((weekday) => (
             <View testID={partID(`weekday-${weekday.value}`)} class="items-center py-1">
-              <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{weekday.label}</Text>
+              <Text class="whitespace-nowrap text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{weekday.label}</Text>
             </View>
           ))}
         </View>
