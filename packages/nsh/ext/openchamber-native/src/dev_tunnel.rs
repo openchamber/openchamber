@@ -37,7 +37,7 @@ const RELAY_QUEUE_LIMIT: usize = 8 * 1024 * 1024;
 /// How much of an answer may wait for a browser that reads slowly. The relay cannot be told to
 /// slow down, so past it the connection ends.
 const RELAY_ANSWER_LIMIT: usize = 256 * 1024 * 1024;
-const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC11B65";
+const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 type Sockets = Arc<Mutex<HashMap<u64, TcpStream>>>;
 
@@ -609,8 +609,12 @@ fn random16() -> [u8; 16] {
 /// One local connection piped through one WebSocket until either end ends.
 #[cfg(not(target_arch = "wasm32"))]
 fn pipe(local: TcpStream, target: &Target, headers: &[(String, String)], server_id: &str) -> Result<(), String> {
-    let mut stream = identified(target, headers, server_id)?;
-    let mut pending = handshake(&mut stream, target, headers)?;
+    let opened = identified(target, headers, server_id).and_then(|mut stream| {
+        let pending = handshake(&mut stream, target, headers)?;
+        Ok((stream, pending))
+    });
+    // The page only sees its connection close, so this line is all that tells why.
+    let (stream, mut pending) = opened.inspect_err(|error| eprintln!("[dev-tunnel] could not open {}: {error}", target.path))?;
     let (wire, input, come) = Wire::of(stream)?;
     pending.extend(come);
     let wire = Arc::new(wire);
@@ -803,6 +807,13 @@ fn unchunked(raw: &[u8]) -> Result<Option<(Vec<u8>, usize)>, String> {
     Ok(None)
 }
 
+/// The `Sec-WebSocket-Accept` a server answers `key` with (RFC 6455 §4.2.2).
+#[cfg(not(target_arch = "wasm32"))]
+fn accept_of(key: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}{GUID}").as_bytes());
+    crate::open_in::base64(digest.as_ref())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn handshake(stream: &mut Stream, target: &Target, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
     let key = crate::open_in::base64(&random16());
@@ -828,8 +839,7 @@ fn handshake(stream: &mut Stream, target: &Target, headers: &[(String, String)])
         .find(|(name, _)| name.trim().eq_ignore_ascii_case("sec-websocket-accept"))
         .map(|(_, value)| value.trim().to_owned())
         .unwrap_or_default();
-    let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}{GUID}").as_bytes());
-    if accept != crate::open_in::base64(digest.as_ref()) {
+    if accept != accept_of(&key) {
         return Err("The runtime answered the tunnel wrongly".into());
     }
     Ok(response[end..].to_vec())
@@ -975,6 +985,13 @@ mod tests {
         assert_eq!(requests_of_a_tunnel("", other), [tunnel], "a server that never named itself is not asked");
     }
 
+    /// The stub runtimes here answer with [`super::accept_of`] too, so only the RFC's own example
+    /// (§1.3) shows that a real server's answer is taken.
+    #[test]
+    fn a_real_servers_handshake_answer_is_the_expected_one() {
+        assert_eq!(super::accept_of("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    }
+
     /// A runtime whose tunnel answers every message with the same bytes, and closes on `bye`.
     fn echoing_runtime() -> std::net::SocketAddr {
         use std::{io::{Read, Write}, net::TcpListener};
@@ -990,8 +1007,7 @@ mod tests {
                     }
                     let text = String::from_utf8(request).unwrap();
                     let key = text.lines().find_map(|line| line.strip_prefix("Sec-WebSocket-Key: ")).unwrap();
-                    let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}{}", super::GUID).as_bytes());
-                    let accept = crate::open_in::base64(digest.as_ref());
+                    let accept = super::accept_of(key);
                     write!(socket, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").unwrap();
                     let (mut pending, mut buffer) = (Vec::new(), vec![0u8; 64 * 1024]);
                     loop {
