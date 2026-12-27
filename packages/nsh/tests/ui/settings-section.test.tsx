@@ -318,6 +318,28 @@ describe("presses", () => {
 });
 
 describe("keyboard", () => {
+  for (const part of ["", "-checkbox"]) {
+    test(`the pressed ${part ? "checkbox" : "row"} that locks keeps its place for Tab and takes no keys`, async () => {
+      const app = await openUnit(unit, { clock: {} }, { interactive: "locking" });
+      await app.press(`id:lock${part}`);
+      expect(app.accessibility("id:lock")).toMatchObject({ role: "button", pressed: "false", disabled: true });
+      await app.keyboard.press("space");
+      await app.keyboard.press("return");
+      expect(probeCount(app, "lock:true")).toBe(0);
+      await app.keyboard.press("tab");
+      await app.keyboard.press("return");
+      expect(probeCount(app, "lock-after:select")).toBe(1);
+    });
+
+    test(`the pressed ${part ? "checkbox" : "row"} has the focus again once it unlocks, so Space turns it back`, async () => {
+      const app = await openUnit(unit, { clock: {} }, { interactive: "locking" });
+      await app.press(`id:lock${part}`);
+      await app.clock?.runFor(1_500);
+      await app.keyboard.press("space");
+      expect(probeCount(app, "lock:true")).toBe(1);
+    });
+  }
+
   test("Tab reaches the row, Return toggles it; the box takes Space on its own; disabled rows are skipped", async () => {
     const app = await openUnit(unit, {}, { interactive: "keyboard" });
     await app.keyboard.press("tab");

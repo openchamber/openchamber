@@ -174,9 +174,40 @@ function KeyboardFixture() {
   );
 }
 
+function LockingFixture() {
+  const [checkbox] = settingsCheckboxRowStates;
+  const checked = signal(true);
+  const locked = signal(false);
+  return (
+    <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
+      <View style={{ width: 320 }}>
+        <CheckboxRowState state={{ ...checkbox, id: "lock-before" }} />
+        <SettingsCheckboxRow
+          testID="lock"
+          label="Locks while it saves"
+          checked={checked()}
+          disabled={locked()}
+          onChange={(next: boolean) => {
+            probe(`lock:${next}`)();
+            checked.set(next);
+            locked.set(true);
+            setTimeout(() => {
+              locked.set(false);
+              void Promise.resolve().then(() => locked.set(true));
+            }, 500);
+            setTimeout(() => locked.set(false), 1_000);
+          }}
+        />
+        <RadioOptionState state={{ ...settingsRadioOptionStates[1], id: "lock-after" }} />
+      </View>
+    </View>
+  );
+}
+
 export function SettingsSectionFixture() {
   if (host.params.reportPlatform) probe(`platform:${platform.os}`)();
   if (host.params.interactive === "keyboard") return <KeyboardFixture />;
+  if (host.params.interactive === "locking") return <LockingFixture />;
 
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">

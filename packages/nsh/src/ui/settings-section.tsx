@@ -497,7 +497,9 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
     const { onChange, label, description, ariaLabel, settingsItem, info, footer, testID } = props;
     const toggle = () => focus.press("row", () => onChange(!props.checked));
     const hasDescription = description != null;
-    const keepsInfoInTabOrder = disabled && info != null;
+    const keepsFocus = focus.keepsFocus();
+    const covered = disabled && (info != null || keepsFocus);
+    const name = covered ? [label, description].filter(isText).join(" ") : undefined;
     const rowID = footer == null ? testID : part(testID, "row");
     const hint = info == null ? null : (
       <Info testID={testID} infoTestID={props.infoTestID} infoPopupTestID={props.infoPopupTestID}>
@@ -505,25 +507,30 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
       </Info>
     );
     const details = hasDescription ? <Content node={description} class={SETTINGS_HELPER_CLASS} testID={part(testID, "description")} /> : null;
+    let view: ViewRef | null = null;
     const row = (
       <View
         ref={(next) => {
+          view = next;
           focus.ref("row")(next);
           if (footer == null) anchor.ref(next);
         }}
-        onFocusOut={focus.onFocusOut}
-        testID={keepsInfoInTabOrder ? undefined : rowID}
-        role={keepsInfoInTabOrder ? undefined : "button"}
-        accessibilityState={keepsInfoInTabOrder ? undefined : { pressed: props.checked, disabled }}
-        disabled={disabled && !keepsInfoInTabOrder}
-        onPress={keepsInfoInTabOrder ? undefined : toggle}
+        onFocusOut={() => focus.onFocusOut(view)}
+        testID={covered ? undefined : rowID}
+        role={keepsFocus ? "group" : covered ? undefined : "button"}
+        accessibilityLabel={keepsFocus ? name : undefined}
+        accessibilityState={covered ? undefined : { pressed: props.checked, disabled }}
+        focusable={keepsFocus && focus.stop() ? true : undefined}
+        onBlur={keepsFocus ? () => focus.leave(view) : undefined}
+        disabled={disabled && !covered}
+        onPress={covered ? undefined : toggle}
         class={cx("group flex flex-row gap-2 py-0.5 focus-visible:bg-interactive-hover max-[1025px]:pointer-coarse:min-h-9", hasDescription ? "items-start" : "items-center", props.class, footer == null && anchor.highlightClass())}
       >
-        {keepsInfoInTabOrder ? (
+        {covered ? (
           <View
             testID={rowID}
             role="button"
-            accessibilityLabel={[label, description].filter(isText).join(" ")}
+            accessibilityLabel={name}
             accessibilityState={{ pressed: props.checked, disabled }}
             disabled
             onPress={toggle}

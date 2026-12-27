@@ -27,7 +27,7 @@ export function SettingsRadioOption(props: SettingsRadioOptionProps) {
     return (
       <View
         ref={focus.ref("row")}
-        onFocusOut={focus.onFocusOut}
+        onFocusOut={() => focus.onFocusOut()}
         testID={keepsDescriptionPressable ? undefined : testID}
         role={keepsDescriptionPressable ? undefined : "button"}
         accessibilityState={keepsDescriptionPressable ? undefined : { pressed: props.selected, disabled }}

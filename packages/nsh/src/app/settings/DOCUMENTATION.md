@@ -146,3 +146,7 @@ With `mobile` (`initialMobileStage`, `registerBackHandler`, `visiblePageSlugs`, 
 ## Fields that save when the focus leaves
 
 The engine reports a blur after the view is gone, so closing the window under a focused field would lose its text. `SettingsWindow` calls `leaveField()` (`src/host/focus.ts`) before it closes. `Input` and `Textarea` answer with their `onBlur`. A field built on the engine's own input, or an editor, uses `onFieldLeave(save)` and passes on its `onFocus` and `onBlur`. `onFocusOut` on a view around a field comes a frame later and must not save.
+
+## Checkbox rows that lock while they are pressed
+
+A row that becomes unavailable by its own press keeps the focus, as React's `tabIndex={-1}` row does. NSH takes the focus from a disabled view, and `accessibilityState.disabled` counts as disabled too. So the row around stays an enabled `group` while it has the focus, and a disabled button inside it takes the state and the presses (`rowFocus` in `src/ui/row-focus.ts`). A pressed checkbox hands its focus to the row for that time. Each change builds the row again, and the focus events of the old row arrive after the new one has the focus, so `rowFocus` ignores events of a view that was replaced.
