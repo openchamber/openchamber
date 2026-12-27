@@ -39,31 +39,26 @@ const pickEffectiveDirectory = ({
     fallbackDirectory,
     chatsRoot,
 }: EffectiveDirectoryInputs): string | undefined => {
+    const normalized = (directory: string | null | undefined): string | undefined => normalizePath(directory) ?? undefined;
     if (currentSessionId) {
-        if (currentSessionDirectory) {
-            return currentSessionDirectory;
-        }
-        if (globalSessionDirectory) {
-            return globalSessionDirectory;
-        }
-        const attachmentDirectory = getAttachedSessionDirectory(worktreeAttachment);
-        if (attachmentDirectory) {
-            return attachmentDirectory;
-        }
-        if (worktreePath) {
-            return worktreePath;
+        const selected = currentSessionDirectory
+            ?? globalSessionDirectory
+            ?? getAttachedSessionDirectory(worktreeAttachment)
+            ?? worktreePath;
+        if (selected) {
+            return normalized(selected);
         }
     }
 
     if (newSessionDraft?.open && (newSessionDraft.bootstrapPendingDirectory || newSessionDraft.directoryOverride)) {
-        return (newSessionDraft.bootstrapPendingDirectory || newSessionDraft.directoryOverride) ?? undefined;
+        return normalized(newSessionDraft.bootstrapPendingDirectory || newSessionDraft.directoryOverride);
     }
 
     if (newSessionDraft?.open && newSessionDraft.target === 'chat') {
-        return newSessionDraft.preparedChatDirectory ?? chatsRoot ?? undefined;
+        return normalized(newSessionDraft.preparedChatDirectory ?? chatsRoot);
     }
 
-    return fallbackDirectory ?? undefined;
+    return normalized(fallbackDirectory);
 };
 
 const useDirectoryOfSelection = (
