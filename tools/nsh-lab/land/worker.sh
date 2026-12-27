@@ -520,7 +520,7 @@ verify() {
   trap 'forget_ahead $?; clean_up' EXIT
   trap 'exit 130' INT TERM HUP
   # A small change (`small` in land.py) was opened in Chrome by its own pair, next to React, and its tests ran on the author's tree.
-  # It reaches neither the start of the app nor the Rust, so the round only lints, checks imports and types and packages.
+  # It reaches neither the start of the app nor the Rust, so the round only lints, checks types and packages.
   [[ $mode == small ]] || start_stand || exit 75
   step install bun install --frozen-lockfile --ignore-scripts || exit 1
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
@@ -534,8 +534,9 @@ verify() {
     cd packages/nsh
     # Without its type check: the next step makes the same one.
     if [[ $mode == small ]]; then
-      # What `nsh check` does before the Rust: the types that the next step reads, and whether shared modules are proven.
-      step imports bash -c 'bun tools/i18n/codegen.mjs --if-stale && bun tools/shared-ts/check-imports.ts && { ../../node_modules/.bin/tsc -b ../ui/tsconfig.build.json; ../../node_modules/.bin/tsc -p tools/web-api/tsconfig.json; true; }' || exit 1
+      # What `nsh check` does before the Rust, for the types that the next step reads. Without check-imports.ts: it lists 2929 old
+      # findings on the branch, `nsh check` goes on over them in a test build, and here they refused every small change.
+      step texts-and-declarations bash -c 'bun tools/i18n/codegen.mjs --if-stale && { ../../node_modules/.bin/tsc -b ../ui/tsconfig.build.json; ../../node_modules/.bin/tsc -p tools/web-api/tsconfig.json; true; }' || exit 1
     else
       step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
     fi

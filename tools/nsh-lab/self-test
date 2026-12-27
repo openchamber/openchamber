@@ -18,5 +18,8 @@ for how in -c "-o --exclude-standard"; do git ls-files $how tools packages/nsh s
 COPYFILE_DISABLE=1 tar czf "$here/files.tar" --no-xattrs -T "$here/files"
 remote "find ~/oc-workers/lab-room -mindepth 1 -maxdepth 1 -name 'lab-tests-*' -mmin +120 -exec sudo -n rm -rf --one-file-system {} +; mkdir -p ~/$there/tmp && tar xzf - -C ~/$there" "$here/files.tar"
 # A unit that somebody stopped ends with 0 as well, so a pass also needs the file that self_test.py leaves at its end.
-remote "systemd-run --user --quiet --wait --pipe --collect --unit=$name -p MemoryMax=6G -p RuntimeMaxSec=10min python3 -B \$HOME/$there/tools/nsh-lab/self_test.py $*; code=\$?
+# One run at a time for all copies: four at once put the load of 32 processors at 126, and tests of the port timed out beside them.
+# Every such unit also belongs to labown.slice on the server, 10 processors for all of them (~/.config/systemd/user there).
+remote "exec 9>oc-workers/lab-room/turn; flock -n 9 || { echo 'Waiting for the lab tests of another copy'; flock 9; }; [ -d ~/$there ] || exit 1
+  systemd-run --user --quiet --wait --pipe --collect --unit=$name -p MemoryMax=6G -p RuntimeMaxSec=10min python3 -B \$HOME/$there/tools/nsh-lab/self_test.py $*; code=\$?
   [ \$code != 0 ] || [ -e ~/$there.passed ] || { echo 'The lab tests were stopped before their end'; code=1; }; sudo -n rm -rf --one-file-system ~/$there ~/$there.passed; exit \$code" /dev/null

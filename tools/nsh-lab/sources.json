@@ -1006,7 +1006,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "3e587ffd41327fc14207c7edd8a3b8049f8e6838ef9ef41ada730a50fdeb947c"
+      "sha256": "028edc35ce7157f1ba5c396c60ba21ed015ca96d752dbc2db99dfc2cb6c9ef7c"
     },
     "live/README.md": {
       "executable": false,
@@ -2558,7 +2558,7 @@
     },
     "self-test": {
       "executable": true,
-      "sha256": "b608c0b442f3e22c44034133d79381f56bf88bbb77eac2a9da9477b289e70161"
+      "sha256": "4280a51f842039f83353a766ae87fa4722f3818c23be4a6d78c96200ed776471"
     },
     "self_test.py": {
       "executable": false,
