@@ -50,6 +50,7 @@ const fakeOpenCode = ({ failures = {}, archived = {} } = {}) => {
       return 'removed';
     }),
     stopShells: vi.fn(),
+    interrupt: vi.fn(),
   };
 };
 
@@ -67,14 +68,28 @@ describe('session archive', () => {
     expect(openCode.setArchived.mock.calls).toEqual([['ses_a', true], [undefined, true], ['ses_c', true]]);
   });
 
-  it('stops the background commands of each session it archived, and of none it restores', async () => {
+  it('stops the background commands and active turn of each session it archived, and of none it restores', async () => {
     const openCode = fakeOpenCode({ failures: { ses_down: 'Unavailable' } });
     const archive = createSessionArchive({ store: makeStore(), openCode });
 
     await archive.archive(['ses_a', 'ses_down', 'ses_b'], 1700);
     await archive.unarchive(['ses_a']);
 
+    expect(openCode.interrupt.mock.calls).toEqual([['ses_a'], ['ses_b']]);
     expect(openCode.stopShells.mock.calls).toEqual([['ses_a'], ['ses_b']]);
+  });
+
+  it('warns instead of throwing when interrupting an archived session fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const interrupt = vi.fn().mockRejectedValueOnce(new Error('not running'));
+    const openCode = createOpenCodeSessionArchive({
+      clientFor: () => ({ session: { interrupt } }),
+    });
+
+    openCode.interrupt('ses_idle');
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+
+    expect(interrupt.mock.calls).toEqual([['ses_idle']]);
   });
 
   it.each([NaN, Infinity, 900, '900', {}, null])('keeps the number-only archive predicate for %j', async (value) => {

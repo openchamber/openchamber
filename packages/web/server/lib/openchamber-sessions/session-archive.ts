@@ -39,6 +39,7 @@ export interface OpenCodeSessionArchive {
   readArchivedAt: (sessionID: string, options?: ArchiveReadOptions) => Promise<number | null | undefined>;
   remove: (sessionID: string, directory: string | undefined) => Promise<'removed' | 'missing'>;
   stopShells: (sessionID: string) => void;
+  interrupt?: (sessionID: string) => void;
 }
 
 export const createOpenCodeSessionArchive = ({ clientFor }: { clientFor: (directory?: string) => SessionClient }): OpenCodeSessionArchive => {
@@ -46,6 +47,11 @@ export const createOpenCodeSessionArchive = ({ clientFor }: { clientFor: (direct
   return {
     setArchived: (sessionID, archived) => clientFor().session.update({ sessionID, archived }),
     stopShells: (sessionID) => { void archivedShells.stop(sessionID); },
+    interrupt: (sessionID) => {
+      void clientFor().session.interrupt({ sessionID }).catch((error) => {
+        console.warn(`[openchamber-sessions] could not interrupt archived ${sessionID}:`, (hasMessage(error) ? error.message : undefined) ?? error);
+      });
+    },
     remove: async (sessionID, directory) => {
       try {
         await clientFor(directory).session.remove({ sessionID });
@@ -89,7 +95,10 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
 
   const apply = async (id: string, archivedAt: number | null) => {
     if (await pushToOpenCode(id, archivedAt !== null) !== 'opencode') return false;
-    if (archivedAt !== null) openCode.stopShells(id);
+    if (archivedAt !== null) {
+      openCode.interrupt?.(id);
+      openCode.stopShells(id);
+    }
     const hadEntry = (await store.entry(id)) !== undefined;
     const { failedIds } = await store.forget([id]);
     if (failedIds.length > 0) return false;
