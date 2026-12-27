@@ -126,6 +126,15 @@ describe("DraftsHerePicker", () => {
     expect(app.layout(control(id))?.x).toBe(app.layout(control(`${id}-frame`))?.x);
   });
 
+  test("the mobile trigger gives a finger 36 px and stays 28 px tall for a mouse", async () => {
+    const heightOn = async (platform: "ios" | "macos") => {
+      const app = await openUnit("drafts-here-picker", { platform, width: 390, height: 844 }, { state: mobile });
+      return app.layout(control(mobile))?.height;
+    };
+    expect(await heightOn("ios")).toBe(36);
+    expect(await heightOn("macos")).toBe(28);
+  });
+
   test("the open mobile sheet has the translated heading and no discard control", async () => {
     const id = "drafts-here-picker-mobile-open";
     const app = await openState(id);

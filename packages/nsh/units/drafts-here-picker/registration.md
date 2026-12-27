@@ -15,7 +15,7 @@
 ## Needs from other units
 
 - `DropdownMenu` positions and scrolls the popup in the native window. It has no `constrainToMain` boundary or way to supply a popup height-morph ref.
-- `MobileSheetRow` takes strings for `label` and `meta`. The React row uses an italic, normal-weight label and 12 px timestamp; the native row uses the shared row typography.
+- `MobileSheetRow` takes a string for `meta`, so the timestamp uses the shared row typography.
 - `Button` does not expose a tooltip or both sets of trigger bindings on one view. The desktop picker puts `TooltipContent` on the native menu trigger. It inherits the native tooltip's hover behavior; React's touch/pen long-press suppression is not available on that trigger.
 - `MobileOverlayPanel` uses the shared `panel-close` and `panel-overlay` IDs. The fixture opens at most one sheet per capture.
 

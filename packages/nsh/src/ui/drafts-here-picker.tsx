@@ -197,7 +197,8 @@ function DraftSheetRow(props: { picker: MobileDraftsHerePickerProps; draft: Sess
   return (
     <MobileSheetRow
       testID={rowID(props.picker.testID, props.draft.id)}
-      label={labelFor(props.picker, props.draft, row?.().label)}
+      label={<Text class="font-normal italic">{labelFor(props.picker, props.draft, row?.().label)}</Text>}
+      labelDirection="auto"
       meta={timeFor(props.picker, props.draft)}
       onPress={() => {
         if (row) {
@@ -221,7 +222,7 @@ export function MobileDraftsHerePicker(props: MobileDraftsHerePickerProps) {
         testID={props.testID}
         role="button"
         accessibilityLabel={picker.countLabel()}
-        class="ms-auto h-7 shrink-0 flex-row cursor-pointer items-center gap-1 rounded-lg px-1.5 text-[12px] leading-[17px] font-medium text-foreground/80 hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+        class="ms-auto h-7 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 shrink-0 flex-row cursor-pointer items-center gap-1 rounded-lg px-1.5 text-[12px] leading-[17px] font-medium text-foreground/80 hover:bg-interactive-hover focus-visible:bg-interactive-hover"
         onPress={() => popup.setOpen(true)}
       >
         <Icon name="edit" class="size-3.5 shrink-0 text-muted-foreground" />
