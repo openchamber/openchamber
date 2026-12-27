@@ -1,0 +1,182 @@
+--- a/crates/nsh-base/tests/base/menu.rs
++++ b/crates/nsh-base/tests/base/menu.rs
+@@ -1326,6 +1326,7 @@ fn RowWithTwoButtons() -> impl IntoElement {
+                 .child(menu_item().child(text("Rename"))),
+         )
+         .child(text(move || format!("pressed:{}", pressed.get())))
++        .child(view().test_id("outside").focusable(false).w(px(40.0)).h(px(20.0)).on_press(|| ()))
+ }
+ 
+ #[test]
+@@ -1354,6 +1355,27 @@ fn escape_gives_the_focus_back_to_the_button_inside_a_context_menus_trigger() {
+     }
+ }
+ 
++#[test]
++fn a_press_outside_gives_the_focus_back_to_the_button_inside_a_context_menus_trigger() {
++    let mut app = start_on(nsh_testing::windowed_root::<RowWithTwoButtons>(), Os::Web);
++    app.app.press_key("tab").unwrap();
++    app.app.right_click("id:first").unwrap();
++    app.app.wait_for("Rename").unwrap();
++    app.app.clear_commands();
++    app.app.press("id:outside").unwrap();
++    app.app
++        .wait_for_gone("Rename", std::time::Duration::from_secs(5))
++        .unwrap();
++    let focused = app
++        .app
++        .screen()
++        .commands()
++        .iter()
++        .filter(|(_, c)| *c == Command::Focus)
++        .count();
++    assert_eq!(focused, 1, "the button keeps the focus the press would take");
++}
++
+ #[test]
+ fn a_secondary_click_opens_a_context_menu_with_no_item_focused() {
+     let mut app = start_on(nsh_testing::windowed_root::<DocumentMenu>(), Os::Web);
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -4951,7 +4951,12 @@ impl<M: TextEngine> Core<M> {
+                 .map(|i| self.focus_origins.swap_remove(i).1);
+             let from = from.and_then(|from| self.key(from).ok());
+             // Taken elsewhere while the popup was open: it stays there.
++            // Not on the view inside the trigger that had it as the popup
++            // opened: the press that closes the popup may still take it from
++            // there, so that view is told to keep it.
++            let kept = self.focus_inside(id, self.focus) && origin == Some(self.focus);
+             let elsewhere = free
++                && !kept
+                 && self.focus.is_some_and(|(key, focused)| {
+                     focused != id && from.is_none_or(|from| !self.is_ancestor(from, key))
+                 });
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4599,7 +4599,7 @@ class Player {
+       getBoundingClientRect: () => view._field.getBoundingClientRect(),
+     };
+     const shared = (name) => ({ get: () => this[name], set: (value) => { this[name] = value; } });
+-    const own = Object.create(this, { fieldKey: shared("fieldKey"), fieldPress: shared("fieldPress"), pressFocus: shared("pressFocus") });
++    const own = Object.create(this, { fieldKey: shared("fieldKey"), fieldPress: shared("fieldPress"), pressFocus: shared("pressFocus"), pressBack: shared("pressBack") });
+     Object.assign(own, {
+       staleValues: null,
+       autoFocusing: null,
+@@ -11101,7 +11101,10 @@ class Player {
+           if (this.keysOff(el)) break;
+           el._field.focus();
+           this.pressFocus = el._field;
+-        } else if (el) this.focusPressable(el);
++        } else if (el) {
++          this.focusPressable(el);
++          this.pressBack = el;
++        }
+         // No view: a link of a text (`TextLink`).
+         else this.focusLink(id);
+         break;
+@@ -14703,7 +14706,10 @@ class Player {
+       e.preventDefault();
+       return;
+     }
+-    if (this.editable(e.target)) return;
++    if (this.editable(e.target)) {
++      this.keepPressBack();
++      return;
++    }
+     // A press on an input around its field (its padding) is the field's,
+     // as on Linux and Windows: it takes the focus there, from a click as it
+     // goes down and from a tap as the finger lifts, as on the field itself.
+@@ -14729,7 +14735,9 @@ class Player {
+    * and a modal it opens gives the focus back to it. Outside every stop, the
+    * field or the stop that had the focus loses it, unless the press is
+    * inside it. A field that the press itself focused as it went down (an
+-   * editor's or a terminal's text, `pressFocus`) keeps it. A press in a
++   * editor's or a terminal's text, `pressFocus`) keeps it, and so does a stop
++   * the press gave it to outside every other (`pressBack`: the row of a
++   * context menu that the press closed). A press in a
+    * `focusable={false}` view (a completion list, a format toolbar) leaves
+    * the focus where it is. The view of a context menu is no such view:
+    * `focusable={false}` only keeps Tab off it. A `right` press on such a view
+@@ -14747,11 +14755,22 @@ class Player {
+       this.focusPressable(stop, false);
+       return;
+     }
+-    if (!focus || chain.includes(focus)) return;
++    if (!focus || focus === this.pressBack || chain.includes(focus)) return;
+     const field = focus.classList?.contains("nsh-field") && this.viewOf(focus);
+     if (field || ((focus._id !== undefined || focus.$page) && focus.tabIndex === 0 && this.root.contains(focus))) focus.blur();
+   }
+ 
++  /** The press goes on in the browser, which starts a selection and takes the
++   * focus from the stop that the press gave it to (`pressBack`): the stop has
++   * it again after that, unless another element took it. */
++  keepPressBack() {
++    const back = this.pressBack;
++    if (!back || back !== document.activeElement) return;
++    setTimeout(() => {
++      if (!document.activeElement || document.activeElement === document.body) this.focusPressable(back, false);
++    });
++  }
++
+   /** A triple click in selectable text selects the paragraph under it, as
+    * on a page: the text's characters from its last hard break before the
+    * press to the next. A browser selects the line instead (each line is
+@@ -14834,6 +14853,8 @@ class Player {
+     this.lastPointer = e.pointerType;
+     // The field this press makes the app focus, if any (`mouseDown`).
+     this.pressFocus = null;
++    // The stop it makes the app focus, as a menu it closes does.
++    this.pressBack = null;
+     // A field's press that waited for a focus that never came (`pressOut`).
+     this.dropFieldPress();
+     // A press without a move still holds a button: a modifier key then
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -2487,6 +2487,47 @@ test("a click focuses the Tab stop it presses, and takes the focus from a stop w
+   }
+ });
+ 
++test("a press outside that closes a menu leaves the focus on the stop the menu gave it back to", async () => {
++  const { player } = fakePlayer();
++  globalThis.window = { focus() {} };
++  const calls = [];
++  const view = (id, tabIndex) => ({ _id: id, _props: {}, _keyFocus: true, tabIndex, isConnected: true, focus() { calls.push([id, "focus"]); document.activeElement = this; }, blur: () => calls.push([id, "blur"]) });
++  const row = view(1, 0), page = view(2, -1), other = view(3, 0), body = {};
++  player.root = { contains: () => true };
++  player.view = () => row;
++  player.settleLayout = () => {};
++  player.lastPointer = "mouse";
++  const press = (chain, given, text = false) => {
++    calls.length = 0;
++    globalThis.document = { activeElement: row, body, hasFocus: () => true };
++    player.pressFocus = player.pressBack = null;
++    player.editable = () => text;
++    player.viewOf = () => chain[0];
++    player.ancestors = () => chain;
++    if (given) player.op_cmd(["cmd", 1, "focus"]);
++    player.mouseDown({ target: {}, button: 0, preventDefault() {} });
++    return [...calls];
++  };
++  const turn = () => new Promise((done) => setTimeout(done));
++  try {
++    assert.deepEqual(press([page], false), [[1, "blur"]], "no menu closed");
++    assert.deepEqual(press([page], true), [], "outside every stop");
++    assert.deepEqual(press([other], true), [[3, "focus"]], "another stop takes it");
++    // The browser's own press on selectable text takes the focus after `mousedown`.
++    press([page], true, true);
++    document.activeElement = body;
++    await turn();
++    assert.deepEqual(calls, [[1, "focus"]], "selectable text");
++    press([page], true, true);
++    document.activeElement = other;
++    await turn();
++    assert.deepEqual(calls, [], "another element took it");
++  } finally {
++    delete globalThis.document;
++    delete globalThis.window;
++  }
++});
++
+ test("a stop hears the focus the browser gives it for a click on its text, and not for a tap", () => {
+   const { player } = fakePlayer();
+   const heard = [];

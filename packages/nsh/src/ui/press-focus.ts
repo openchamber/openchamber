@@ -6,6 +6,7 @@ const touch = platform.idiom === "phone" || platform.idiom === "pad";
 let focused: ViewRef | null = null;
 let returning: ViewRef | null = null;
 let releasing: ViewRef | null = null;
+let keeping = false;
 const removed = new WeakSet<ViewRef>();
 
 export const focusedButton = (): ViewRef | null => focused;
@@ -46,13 +47,19 @@ export function returnButtonFocus(node: ViewRef): void {
 
 export function releaseButtonFocus(): void {
   returning = null;
-  if (!focused) return;
+  if (!focused || keeping) return;
   releasing = focused;
   requestAnimationFrame(() => {
     const node = releasing;
     releasing = null;
     if (node && node === focused) node.blur();
   });
+}
+
+export function keepButtonFocusThroughPress(): void {
+  releasing = null;
+  keeping = true;
+  requestAnimationFrame(() => { keeping = false; });
 }
 
 export function createPressFocus() {

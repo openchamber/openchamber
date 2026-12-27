@@ -13,6 +13,7 @@ import {
 } from "./dropdown-menu/dropdown-menu";
 import type { DropdownOpenChangeReason } from "./dropdown-menu/dropdown-menu";
 import { holdAreaWhileOpen } from "./dropdown-menu/menu-held-area";
+import { keepButtonFocusThroughPress } from "./press-focus";
 import { MenuTooltipScope, useMenuWindowDismiss } from "./dropdown-menu/menu-window-dismiss";
 
 export type ContextMenuOpenChangeReason = DropdownOpenChangeReason;
@@ -121,6 +122,7 @@ export function ContextMenu(props: ContextMenuProps) {
           besidePointer.set(byPointer);
           if (byPointer) props.onPointerOpen?.();
         }
+        if (!next && reason === "pressOutside") keepButtonFocusThroughPress();
         setOpen(next, reason);
       }}
       onClose={() => {
