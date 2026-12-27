@@ -10,6 +10,9 @@ import { FindBar } from "./find-bar";
 import { GitHunkBlock, gitHunkBlockHeight } from "./git-hunk-block";
 import { createMarkdownColors } from "./markdown-colors";
 import type { MarkdownLook } from "./markdown-colors";
+import { spelled } from "./vim/vim-keys";
+import { createVimMode } from "./vim/vim-mode";
+import { VimPanel } from "./vim/vim-panel";
 
 const DEFAULT_EDITOR_LINE_HEIGHT = 24;
 const DEFAULT_EDITOR_FONT_SIZE = 13;
@@ -25,6 +28,7 @@ const EDITOR_CLASSES = {
   stickyScopeNumber: "bg-syntax-background text-muted-foreground",
 } satisfies NonNullable<EditorProps["classes"]>;
 
+const VIM_BLOCK_CARET = { backgroundColor: "#ff9696" };
 const NO_SCOPES: NonNullable<EditorProps["stickyScopes"]> = [];
 
 type CommentFieldFocus = (field: ViewRef | null) => void;
@@ -84,6 +88,9 @@ type Props = {
   bracketColors?: { matching: string; unmatched: string };
   gitHunks?: GitHunks;
   onDefinitionRequest?: EditorProps["onDefinitionRequest"];
+  vimMode?: boolean;
+  vimMappings?: string;
+  path?: string;
   classes?: EditorProps["classes"];
   styles?: EditorProps["styles"];
   class?: string;
@@ -103,8 +110,24 @@ export function CodeMirrorEditor(props: Props) {
     () => props.detached ? null : focusedComment(),
     lineHeight,
   );
+  const fontSize = () => props.fontSize ?? DEFAULT_EDITOR_FONT_SIZE;
+  const textHeight = () => Math.round(fontSize() * MARK_HEIGHT_PER_FONT_SIZE);
+  const vim = createVimMode({
+    enabled: () => props.vimMode === true,
+    editor: () => editor,
+    path: () => props.path ?? "",
+    readOnly: () => props.readOnly === true,
+    mappings: () => props.vimMappings ?? "",
+    caretHeight: textHeight,
+    onUnusedKey: (keystroke) => {
+      const keys = find.openKeys();
+      if (keystroke === "escape" && openHunk()) props.gitHunks?.close();
+      else if (keystroke === "escape" && find.visible()) find.close();
+      else if (keys && spelled(keys) === keystroke) find.open();
+    },
+  });
   const openHunk = computed(() => props.gitHunks?.open() ?? null);
-  const hunkTakesEscape = computed(() => editorFocused() && !props.detached && openHunk() !== null);
+  const hunkTakesEscape = computed(() => editorFocused() && !props.detached && openHunk() !== null && !vim.takes("escape"));
   effect(() => {
     if (!hunkTakesEscape()) return;
     return keymap.bind("escape", () => props.gitHunks?.close(), { forFocus: true, overFocused: true, when: "always" });
@@ -125,9 +148,14 @@ export function CodeMirrorEditor(props: Props) {
     compact: () => props.compactSearch === true,
     controlled: () => props.searchOpen,
     active: () => focusWithin() && !props.detached,
-    escapeTaken: hunkTakesEscape,
+    taken: (keystroke) => editorFocused() && (vim.takes(keystroke) || (keystroke === "escape" && hunkTakesEscape())),
     onOpenChange: (open) => props.onSearchOpenChange?.(open),
   });
+  const vimShown = computed(() => vim.status() !== null);
+  const vimPanel = () => {
+    const status = vim.status();
+    return status ? <VimPanel status={status} onLeaveMode={() => { vim.leaveMode(); editor?.focus(); }} /> : null;
+  };
   cleanup(() => props.onViewDestroy?.());
   const parseMarkdown = createMarkdownColors();
   const markdown = computed(() => props.language === "markdown" ? parseMarkdown(props.value, props.markdownLook ?? "source") : undefined);
@@ -164,15 +192,14 @@ export function CodeMirrorEditor(props: Props) {
         onRevert={revertHunk} onClose={leaveHunk} />
     ) : null;
   };
-  const fontSize = () => props.fontSize ?? DEFAULT_EDITOR_FONT_SIZE;
   const styles = (): EditorProps["styles"] => {
-    const height = Math.round(fontSize() * MARK_HEIGHT_PER_FONT_SIZE);
+    const height = textHeight();
     const mark = { height, marginTop: (lineHeight() - height) / 2 };
     const brackets = props.bracketColors && {
       matchingBracket: { ...mark, borderWidth: 0, backgroundColor: props.bracketColors.matching },
       unmatchedBracket: { ...mark, backgroundColor: props.bracketColors.unmatched },
     };
-    const marked = { ...props.styles, searchMatch: mark, occurrence: mark, ...brackets };
+    const marked = { ...props.styles, searchMatch: mark, occurrence: mark, blockCaret: VIM_BLOCK_CARET, ...brackets };
     const space = find.space();
     if (!space) return marked;
     return { ...marked, content: { ...props.styles?.content, paddingVertical: undefined, paddingTop: space, paddingBottom: CONTENT_PADDING } };
@@ -200,21 +227,23 @@ export function CodeMirrorEditor(props: Props) {
         decorations={marks()}
         diagnostics={props.diagnostics} onDefinitionRequest={props.onDefinitionRequest}
         onLineNumberPress={props.onLineNumberPress}
-        onFocus={() => editorFocused.set(true)} onBlur={() => { editorFocused.set(false); props.onBlur?.(); }}
+        onFocus={() => editorFocused.set(true)} onBlur={() => { editorFocused.set(false); vim.blurred(); props.onBlur?.(); }}
+        captureKeys={vim.captureKeys()} onKeyCapture={vim.onKeyCapture}
         onSelectionChange={(event) => {
           props.onSelectionChange?.(event);
           find.selected(event.selections);
           keyboardReveal.request();
         }}
-        search={find.engineSearch()}
+        search={find.engineSearch() ?? vim.highlight()}
         blocks={blocks()}
         renderBlock={(block) => {
           if (block.id === GIT_HUNK_BLOCK) return () => hunkBlock();
           const widget = props.blockWidgets?.find((item) => item.id === block.id);
           return widget ? <EditorBlockContent widget={widget} focusedComment={focusedComment} setFocusedComment={focusedComment.set} /> : null;
         }}
-        onChange={e => { if (e.value !== props.value && !props.readOnly) props.onChange(e.value); }}
+        onChange={e => { vim.changed(e.value); if (e.value !== props.value && !props.readOnly) props.onChange(e.value); }}
       />
+      {vimShown() ? vimPanel() : null}
     </View>
   );
 }

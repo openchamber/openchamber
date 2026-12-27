@@ -1408,6 +1408,17 @@ because the engine's highlighter keeps no syntax tree. A parser loads with the f
 file of its language, runs in 5 ms slices and reads only the changed part again. A
 text over a million characters is not parsed. The engine draws them and marks the
 other places of a selected word ([`editor-code-aids.patch`](patches/nsh/editor-code-aids.md)).
+Vim mode (`code-mirror-editor/vim/`) runs React's own `@replit/codemirror-vim` over a
+CodeMirror state without a DOM view (`vim-view.ts`), so motions, text objects,
+registers, macros and ex commands are the same code as in React, `:w` included: it
+saves nothing in either app. The package loads when the mode is first on. The native
+editor hands over one key at a time and waits for the answer
+([`editor-captured-keys.patch`](patches/nsh/editor-captured-keys.md)). Letters of
+insert mode are typed natively and reach the Vim state with the next key, or with the
+first letter after a pause of half a second, so that undo takes the same steps as in
+React (`VimRun.changed`). An insert mapping sees each letter. Mappings are global to the package, as in React.
+Where there is no `document` its prompts are built from stand-ins
+(`vim-document.ts`), and `vim-panel.tsx` draws them.
 Moving a file inside the tree is a pointer gesture on the pressed row
 (`file-tree-move-gesture.ts`): past React's 8-point click slop the row takes the
 pointer, the tree's rows are measured once, and the release lands through the

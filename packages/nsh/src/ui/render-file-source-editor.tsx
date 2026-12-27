@@ -8,10 +8,12 @@ import type { useFileKinds } from "@/components/views/files/view/useFileKinds";
 import type { useFileNavigationMask } from "@/components/views/files/view/useFileNavigation";
 import type { useFileDraft, useFileSaving } from "@/components/views/files/view/useFileSaving";
 import { editorCodeLineHeight } from "@/lib/editorCodeMetrics";
+import { useUIStore } from "@/stores/useUIStore";
 
 import type { t as translate } from "../lib/i18n";
 import type { useFileEditor, useFileEditorExtensions } from "../ported/components/views/files/view/useFileEditorExtensions";
 import type { useFileMobileKeyboard } from "../ported/components/views/files/view/useFileMobileKeyboard";
+import { select } from "../state/bind";
 import { cx } from "./class-names";
 import type { BlockWidgetDef } from "./code-mirror-editor/code-mirror-editor";
 import { createStickyScopes } from "./code-mirror-editor/sticky-scopes";
@@ -74,6 +76,7 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
   const options = () => a().fileEditorExtensions.editorExtensions;
   const fontSize = () => options().fontSize ?? 12;
   const filePositionKey = untracked(() => a().fileDocument.filePositionKey);
+  const vimMappings = select(useUIStore, (state) => state.fileEditorVimMappings);
   let own: EditorRef | null = null;
   const stickyScopes = createStickyScopes({
     path: () => a().isMobile ? null : a().fileDocument.loadedFilePath,
@@ -159,6 +162,9 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
           highlightOccurrences
           stickyScopes={stickyScopes()}
           altBlockSelection={!a().isMobile}
+          vimMode={a().editor.fileEditorKeymap === "vim"}
+          vimMappings={vimMappings()}
+          path={a().fileDocument.loadedFilePath ?? undefined}
           bracketColors={CODE_MIRROR_BRACKET_COLORS}
           decorations={options().decorations}
           diagnostics={options().diagnostics}

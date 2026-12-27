@@ -25,6 +25,7 @@
       "mdast-util-math": ["../ui/node_modules/mdast-util-math/index.d.ts"],
       "remark-parse": ["../ui/node_modules/remark-parse/index.d.ts"],
       "unified": ["../ui/node_modules/unified/index.d.ts"],
+      "@replit/codemirror-vim": ["./src/ui/code-mirror-editor/vim/codemirror-vim.d.ts"],
       "decode-named-character-reference": ["../../node_modules/.bun/decode-named-character-reference@1.3.0/node_modules/decode-named-character-reference/index.d.ts"],
       "zustand/react/shallow": ["./src/state/zustand-shallow.ts"],
       "zustand/shallow": ["./src/state/zustand-shallow.ts"],

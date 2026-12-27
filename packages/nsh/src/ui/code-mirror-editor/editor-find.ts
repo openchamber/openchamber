@@ -23,7 +23,7 @@ type Options = {
   compact: () => boolean;
   controlled: () => boolean | undefined;
   active: () => boolean;
-  escapeTaken: () => boolean;
+  taken?: (keystroke: string) => boolean;
   onOpenChange: (open: boolean) => void;
 };
 
@@ -134,7 +134,7 @@ export function createEditorFind(options: Options) {
     const bound: (() => void)[] = [];
     const bind = (keys: string, run: () => void, repeat = false) => bound.push(keymap.bind(keys, run, { forFocus: true, overFocused: true, when: "always", repeat }));
     const openKeys = findKeys();
-    if (openKeys) {
+    if (openKeys && !options.taken?.(openKeys)) {
       try {
         bind(openKeys, open);
       } catch {
@@ -145,7 +145,7 @@ export function createEditorFind(options: Options) {
       bind(keys, () => step("next"), true);
       bind(`shift+${keys}`, () => step("previous"), true);
     }
-    if (visible() && !options.escapeTaken()) bind("escape", close);
+    if (visible() && !options.taken?.("escape")) bind("escape", close);
     return () => bound.forEach((remove) => remove());
   });
 
@@ -162,7 +162,7 @@ export function createEditorFind(options: Options) {
   });
 
   return {
-    visible, search, replacement, count, engineSearch, space, findFocused, barHeight, step, close,
+    openKeys: findKeys, visible, search, replacement, count, engineSearch, space, findFocused, barHeight, step, open, close,
     setField: (next: InputRef) => { field = next; },
     selected: (selections: readonly EditorSelection[]) => selection.set(selections.at(-1) ?? null),
     selectAll: () => {

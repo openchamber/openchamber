@@ -1,0 +1,1111 @@
+diff --git a/crates/nsh-base/src/editor/buffer.rs b/crates/nsh-base/src/editor/buffer.rs
+index d451f33..c8031a4 100644
+--- a/crates/nsh-base/src/editor/buffer.rs
++++ b/crates/nsh-base/src/editor/buffer.rs
+@@ -15,8 +15,8 @@ use std::{borrow::Cow, collections::VecDeque, fmt, ops::Range, sync::OnceLock};
+ use ropey::Rope;
+ 
+ use super::{
+-    data::EditorPosition,
+-    types::{Point, Selections},
++    data::{EditorEdit, EditorPosition, EditorRange},
++    types::{Point, Selection, Selections},
+ };
+ 
+ /// The undo steps kept; older ones are dropped.
+@@ -489,6 +489,92 @@ impl Buffer {
+         Some((changes, selections))
+     }
+ 
++    /// What undo and redo would do, each step's edits one after another,
++    /// the next step first.
++    pub(crate) fn history(&self) -> (Vec<Vec<EditorEdit>>, Vec<Vec<EditorEdit>>) {
++        let text = self.text();
++        let mut at = Buffer::new(&text);
++        let undo = self
++            .undo
++            .iter()
++            .rev()
++            .map(|step| {
++                let edits = step.edits.iter().rev();
++                edits
++                    .map(|e| at.replayed(e.offset, &e.new, &e.old))
++                    .collect()
++            })
++            .collect();
++        let mut at = Buffer::new(&text);
++        let redo = self
++            .redo
++            .iter()
++            .rev()
++            .map(|step| {
++                let edits = step.edits.iter();
++                edits
++                    .map(|e| at.replayed(e.offset, &e.old, &e.new))
++                    .collect()
++            })
++            .collect();
++        (undo, redo)
++    }
++
++    /// Makes one edit of `history` and returns it.
++    fn replayed(&mut self, offset: usize, old: &str, new: &str) -> EditorEdit {
++        let range = EditorRange::new(self.position(offset), self.position(offset + old.len()));
++        self.replace(offset, old, new, &mut None);
++        EditorEdit {
++            range,
++            text: new.to_owned().into(),
++        }
++    }
++
++    /// Takes a history as `history` gives it, in place of this one.
++    pub(crate) fn set_history(
++        &mut self,
++        undo: Vec<Vec<EditorEdit>>,
++        redo: Vec<Vec<EditorEdit>>,
++    ) {
++        let text = self.text();
++        let steps = |all: Vec<Vec<EditorEdit>>, undoes: bool| -> Vec<Step> {
++            let mut at = Buffer::new(&text);
++            let mut steps: Vec<Step> = all
++                .into_iter()
++                .map(|edits| {
++                    let mut edits: Vec<Edit> = edits
++                        .into_iter()
++                        .map(|e| {
++                            let offset = at.offset_of(e.range.start);
++                            let end = at.offset_of(e.range.end).max(offset);
++                            let was = at.slice(offset..end);
++                            let is = normalize(&e.text).into_owned();
++                            at.replace(offset, &was, &is, &mut None);
++                            let (old, new) = if undoes { (is, was) } else { (was, is) };
++                            Edit { offset, old, new }
++                        })
++                        .collect();
++                    if undoes {
++                        edits.reverse();
++                    }
++                    let caret = |end: Option<usize>| {
++                        Selections::single(Selection::caret(end.unwrap_or_default()))
++                    };
++                    Step {
++                        before: caret(edits.first().map(|e| e.offset + e.old.len())),
++                        after: caret(edits.last().map(|e| e.offset + e.new.len())),
++                        edits,
++                    }
++                })
++                .collect();
++            steps.reverse();
++            steps
++        };
++        self.undo = steps(undo, true).into();
++        self.redo = steps(redo, false);
++        self.last_edit = None;
++    }
++
+     /// Whether there is a step to undo.
+     pub(crate) fn can_undo(&self) -> bool {
+         !self.undo.is_empty()
+@@ -754,6 +840,31 @@ fn saturate(value: usize) -> u32 {
+ 
+     use super::{super::types::Selection, *};
+ 
++    #[test]
++    fn a_history_handed_over_and_back_undoes_and_redoes_the_same() {
++        let mut b = Buffer::new("one\ntwo");
++        let none = caret(0);
++        for (range, text) in [(3..3, " ü"), (0..1, ""), (4..7, "a\nb")] {
++            b.edit(vec![(range, text.into())], &none, &none, EditKind::Other);
++        }
++        let _ = b.undo();
++        let (undo, redo) = b.history();
++        assert_eq!((undo.len(), redo.len()), (2, 1));
++        let texts = |b: &mut Buffer| {
++            let mut all = vec![b.text()];
++            while b.undo().is_some() {
++                all.push(b.text());
++            }
++            while b.redo().is_some() {
++                all.push(b.text());
++            }
++            all
++        };
++        let mut other = Buffer::new(&b.text());
++        other.set_history(undo, redo);
++        assert_eq!(texts(&mut other), texts(&mut b));
++    }
++
+     fn caret(at: usize) -> Selections {
+         Selections::single(Selection::caret(at))
+     }
+diff --git a/crates/nsh-base/src/editor/capture.rs b/crates/nsh-base/src/editor/capture.rs
+new file mode 100644
+index 0000000..cffe9c8
+--- /dev/null
++++ b/crates/nsh-base/src/editor/capture.rs
+@@ -0,0 +1,606 @@
++//! Keys handed to the app before the editor acts on them (`captureKeys`),
++//! for a modal keymap the app runs. One key is out at a time: what is
++//! typed until the app answers it (`answerKey`) waits here in order, so a
++//! fast typist's keys meet the text and the mode the keys before them left.
++
++use std::{collections::VecDeque, ops::Range};
++
++use nsh_core::{
++    element::Os,
++    keymap::Keystroke,
++    prelude::*,
++};
++
++use super::{
++    EditorEdit, EditorEvent, EditorSelection,
++    buffer::Buffer,
++    commands::{Command, Outcome},
++    controller::Ed,
++    hooks::{rows_in_view, utf16_offset},
++    keymap::default_bindings,
++    movement,
++    state::State,
++};
++
++/// The screens of rows a key's layout tells of above and below the view.
++const PAGES_AROUND: usize = 2;
++
++/// The rows around an [`super::Editor`]'s view, for a key's motions by
++/// rows and pages.
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct EditorCaptureLayout {
++    /// Where each row starts in the text (UTF-16 code units).
++    pub row_starts: Vec<u32>,
++    /// Where each row's top is in the scrolled content.
++    pub row_tops: Vec<f64>,
++    /// The height of a row.
++    pub line_height: Points,
++    /// The width of a space.
++    pub char_width: Points,
++    /// The viewport's size.
++    pub size: Size<Points>,
++    /// How far the text is scrolled.
++    pub scroll_top: Points,
++    /// The content's height.
++    pub content_height: Points,
++}
++
++/// A key an [`super::Editor`] hands to the app (`onKeyCapture`), or, without
++/// a `key`, a change of the text or the selections no key of the app's made.
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct EditorKeyCapture {
++    /// What `answerKey` answers.
++    pub id: u32,
++    /// The keystroke as `captureKeys` has it, the character typed
++    /// (`typed`), or what is pasted (`pasted`).
++    #[prop(skip_none)]
++    pub key: Option<SharedString>,
++    /// `key` is a typed character.
++    pub typed: bool,
++    /// `key` is pasted text.
++    pub pasted: bool,
++    /// The text, when it changed since the app last knew it.
++    #[prop(skip_none)]
++    pub value: Option<SharedString>,
++    /// The selections, the primary last.
++    pub selections: Vec<EditorSelection>,
++    /// The rows around the view, with a key.
++    #[prop(skip_none)]
++    pub layout: Option<EditorCaptureLayout>,
++    /// The edits undo and redo would make, as the capture starts.
++    #[prop(skip_none)]
++    pub history: Option<EditorHistory>,
++}
++
++/// What the app did with a key (`answerKey`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct EditorKeyAnswer {
++    /// The last capture the app had. An answer to an older one only lets
++    /// its key go: the text or the selections changed since.
++    pub id: u32,
++    /// The app took the key. Otherwise the editor does with it what it does
++    /// without `captureKeys`, after `edits` and `selections`.
++    pub handled: bool,
++    /// The edits, ranges of the text as it was with the key.
++    pub edits: Vec<EditorEdit>,
++    /// The selections after them, the primary last.
++    pub selections: Vec<EditorSelection>,
++    /// The text's length after them (UTF-16 code units): another length
++    /// sends the app the text again.
++    pub length: u32,
++    /// Typed characters are handed over too from here on.
++    pub text: bool,
++    /// The carets are blocks over their characters, this part of the row
++    /// high.
++    #[prop(skip_none)]
++    pub block_caret: Option<f64>,
++    /// The height of a whole block caret, in the middle of its row. The
++    /// row's height by default.
++    #[prop(skip_none)]
++    pub block_caret_height: Option<Points>,
++    /// Only the primary selection's caret shows.
++    pub primary_caret_only: bool,
++    /// Where to scroll the text.
++    #[prop(skip_none)]
++    pub scroll_top: Option<Points>,
++    /// Scroll the primary caret into view.
++    pub reveal: bool,
++}
++
++/// One step of an [`super::Editor`]'s history: edits to apply one after
++/// another, each to the text the one before it left.
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct EditorHistoryStep {
++    /// The edits.
++    pub edits: Vec<EditorEdit>,
++}
++
++/// An [`super::Editor`]'s history (`setHistory`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct EditorHistory {
++    /// What undo does, the next one first.
++    pub undo: Vec<EditorHistoryStep>,
++    /// What redo does, the next one first.
++    pub redo: Vec<EditorHistoryStep>,
++}
++
++/// What was typed, in order.
++#[derive(Debug, Clone, PartialEq)]
++enum Input {
++    Key(SharedString),
++    Text(String),
++    Paste(String),
++    Run(Command),
++}
++
++/// The keys out and waiting.
++#[derive(Debug, Default)]
++pub(crate) struct Capture {
++    pub(super) on: bool,
++    text: bool,
++    block: Option<f32>,
++    block_height: Option<Points>,
++    primary_only: bool,
++    last_id: u32,
++    waiting: Option<(u32, Input)>,
++    queue: VecDeque<Input>,
++    answering: bool,
++    /// The app has not been told the history yet.
++    history_due: bool,
++    /// The buffer's version and the selections the app knows.
++    known: Option<(u64, Vec<EditorSelection>)>,
++}
++
++fn primary_last(st: &State) -> Vec<EditorSelection> {
++    let mut all = st.editor_selections();
++    let primary = st.selections.primary_index();
++    if primary < all.len() {
++        let last = all.remove(primary);
++        all.push(last);
++    }
++    all
++}
++
++/// The command `key` runs by default.
++fn default_command(key: &str) -> Option<Command> {
++    let apple = apple_keys();
++    let stroke = Keystroke::parse_with(key, apple).ok()?;
++    default_bindings(matches!(os(), Os::Ios | Os::MacOs))
++        .into_iter()
++        .find(|b| Keystroke::parse_with(b.keys, apple).is_ok_and(|k| k == stroke))
++        .map(|b| b.command)
++}
++
++/// Whether the app can have `key`: a keystroke the platform keeps for
++/// itself cannot be bound.
++pub(crate) fn bindable(key: &str) -> bool {
++    Keystroke::parse_with(key, apple_keys()).is_ok_and(|k| k.reserved(os()).is_none())
++}
++
++/// Whether one of `keys` is `binding`'s keystroke.
++pub(crate) fn captures(keys: &[SharedString], binding: &str) -> bool {
++    let apple = apple_keys();
++    let Ok(stroke) = Keystroke::parse_with(binding, apple) else {
++        return false;
++    };
++    keys.iter()
++        .any(|k| Keystroke::parse_with(k, apple).is_ok_and(|k| k == stroke))
++}
++
++fn length(buffer: &Buffer) -> u32 {
++    utf16_offset(buffer, buffer.len())
++}
++
++impl Ed {
++    /// Follows `captureKeys` being set and taken away.
++    pub(crate) fn follow_capture(&self) {
++        let ed = self.clone();
++        effect(move || {
++            let on = ed.props.capture_keys.with(Option::is_some);
++            untracked(|| ed.set_capturing(on));
++        });
++    }
++
++    fn set_capturing(&self, on: bool) {
++        if self.capture.borrow().on == on {
++            return;
++        }
++        let left = std::mem::take(&mut *self.capture.borrow_mut());
++        if on {
++            *self.capture.borrow_mut() = Capture {
++                on,
++                text: true,
++                block: Some(1.0),
++                history_due: true,
++                ..Default::default()
++            };
++            self.empty_sink();
++            self.sync_capture();
++        } else {
++            for input in left.waiting.into_iter().map(|(_, i)| i).chain(left.queue) {
++                self.input_default(input);
++            }
++        }
++        self.bump_selection();
++    }
++
++    /// The editor has the key `key`, one of `captureKeys`.
++    pub(crate) fn capture_key(&self, key: SharedString) {
++        self.take_input(Input::Key(key));
++    }
++
++    /// Takes the Backspace or Delete a soft keyboard or an input method
++    /// makes for the app, or leaves it to the editor.
++    pub(crate) fn run_typed(&self, command: Command) {
++        if self.capture.borrow().on {
++            let key = if matches!(command, Command::Delete) {
++                "delete"
++            } else {
++                "backspace"
++            };
++            self.take_input(Input::Key(key.into()));
++        } else {
++            self.run(command);
++        }
++    }
++
++    /// A key the app does not capture: `command`, after the keys out.
++    pub(crate) fn run_in_turn(&self, command: Command) {
++        if self.capture.borrow().waiting.is_some() {
++            self.take_input(Input::Run(command));
++        } else {
++            self.run(command);
++        }
++    }
++
++    /// Takes typed `text` for the app, or leaves it to the editor.
++    pub(crate) fn capture_text(&self, text: &str) -> bool {
++        {
++            let capture = self.capture.borrow();
++            if !capture.on || (!capture.text && capture.waiting.is_none()) {
++                return false;
++            }
++        }
++        for c in text.chars() {
++            self.take_input(Input::Text(c.to_string()));
++        }
++        true
++    }
++
++    /// Takes pasted `text` for the app, or leaves it to the editor.
++    pub(crate) fn capture_paste(&self, text: &str) -> bool {
++        if !self.capture.borrow().on {
++            return false;
++        }
++        self.take_input(Input::Paste(text.to_owned()));
++        true
++    }
++
++    fn take_input(&self, input: Input) {
++        self.capture.borrow_mut().queue.push_back(input);
++        self.hand_over();
++    }
++
++    /// Hands the next input over, unless one is out.
++    fn hand_over(&self) {
++        loop {
++            let input = {
++                let mut capture = self.capture.borrow_mut();
++                if capture.waiting.is_some() || capture.answering {
++                    return;
++                }
++                let Some(input) = capture.queue.pop_front() else {
++                    return;
++                };
++                input
++            };
++            let native = match &input {
++                Input::Run(_) => true,
++                Input::Text(_) => !self.capture.borrow().text,
++                Input::Key(_) | Input::Paste(_) => false,
++            };
++            if native {
++                self.input_default(input);
++                continue;
++            }
++            self.sync_capture();
++            let id = {
++                let mut capture = self.capture.borrow_mut();
++                let id = capture.next_id();
++                capture.waiting = Some((id, input.clone()));
++                id
++            };
++            let (typed, pasted) = (
++                matches!(input, Input::Text(_)),
++                matches!(input, Input::Paste(_)),
++            );
++            let key = match input {
++                Input::Key(key) => key,
++                Input::Text(text) | Input::Paste(text) => text.into(),
++                Input::Run(_) => return,
++            };
++            let selections = primary_last(&self.st.borrow());
++            let layout = Some(self.capture_layout());
++            self.cx.emit(EditorEvent::KeyCapture(EditorKeyCapture {
++                id,
++                key: Some(key),
++                typed,
++                pasted,
++                selections,
++                layout,
++                ..Default::default()
++            }));
++            return;
++        }
++    }
++
++    /// What the editor does with `input` by itself.
++    fn input_default(&self, input: Input) {
++        match input {
++            Input::Run(command) => self.run(command),
++            Input::Text(text) => self.type_text(&text),
++            Input::Paste(text) => self.paste_now(&text),
++            Input::Key(key) => {
++                let is = |binding| captures(std::slice::from_ref(&key), binding);
++                if let Some(command) = default_command(&key) {
++                    self.run(command);
++                } else if is("mod+c") {
++                    self.copy();
++                } else if is("mod+x") {
++                    self.cut();
++                } else if is("mod+v") {
++                    self.paste_clipboard_now();
++                }
++            }
++        }
++    }
++
++    /// Tells the app the text and the selections when they are not those it
++    /// knows. While a key is out its answer comes first.
++    pub(crate) fn sync_capture(&self) {
++        let (id, value, selections, history) = {
++            let mut capture = self.capture.borrow_mut();
++            if !capture.on || capture.answering || capture.waiting.is_some() {
++                return;
++            }
++            let st = self.st.borrow();
++            let version = st.buffer.version();
++            let selections = primary_last(&st);
++            let value = match &capture.known {
++                Some((v, s)) if *v == version && *s == selections => return,
++                Some((v, _)) if *v == version => None,
++                _ => Some(SharedString::from(st.buffer.text())),
++            };
++            capture.known = Some((version, selections.clone()));
++            let history = std::mem::take(&mut capture.history_due).then(|| {
++                let (undo, redo) = st.buffer.history();
++                let steps = |all: Vec<Vec<EditorEdit>>| {
++                    all.into_iter()
++                        .map(|edits| EditorHistoryStep { edits })
++                        .collect()
++                };
++                EditorHistory {
++                    undo: steps(undo),
++                    redo: steps(redo),
++                }
++            });
++            (capture.next_id(), value, selections, history)
++        };
++        self.cx.emit(EditorEvent::KeyCapture(EditorKeyCapture {
++            id,
++            value,
++            selections,
++            history,
++            ..Default::default()
++        }));
++    }
++
++    /// Tells the app of a caret or selection the user moved. Typed text
++    /// the app does not know yet waits for the next key.
++    pub(crate) fn sync_capture_moved(&self) {
++        let typed = {
++            let capture = self.capture.borrow();
++            let version = self.st.borrow().buffer.version();
++            capture.known.as_ref().is_some_and(|(v, _)| *v != version)
++        };
++        if !typed {
++            self.sync_capture();
++        }
++    }
++
++    /// The app's answer to the key out, or to a change it was told of.
++    pub(crate) fn answer_key(&self, answer: &EditorKeyAnswer) {
++        let (input, fresh) = {
++            let mut capture = self.capture.borrow_mut();
++            if !capture.on {
++                return;
++            }
++            let own = capture
++                .waiting
++                .as_ref()
++                .is_some_and(|(id, _)| *id == answer.id);
++            let input = own
++                .then(|| capture.waiting.take())
++                .flatten()
++                .map(|(_, input)| input);
++            let version = self.st.borrow().buffer.version();
++            let fresh = capture.last_id == answer.id
++                && capture.known.as_ref().is_some_and(|(v, _)| *v == version);
++            if input.is_none() && !fresh {
++                // Edits the text did not take: the app learns the text again.
++                if !answer.edits.is_empty() {
++                    capture.known = None;
++                }
++                return;
++            }
++            capture.answering = true;
++            capture.text = answer.text;
++            #[expect(clippy::cast_possible_truncation)]
++            let block = answer.block_caret.map(|b| b as f32);
++            capture.block = block;
++            capture.block_height = answer.block_caret_height;
++            capture.primary_only = answer.primary_caret_only;
++            (input, fresh)
++        };
++        if fresh {
++            self.apply_answer(answer);
++        } else {
++            self.bump_selection();
++        }
++        {
++            let mut capture = self.capture.borrow_mut();
++            let st = self.st.borrow();
++            capture.answering = false;
++            capture.known = (fresh && length(&st.buffer) == answer.length)
++                .then(|| (st.buffer.version(), primary_last(&st)));
++        }
++        self.sync_capture();
++        if let Some(input) = input
++            && !answer.handled
++        {
++            self.input_default(input);
++        }
++        self.hand_over();
++    }
++
++    fn apply_answer(&self, answer: &EditorKeyAnswer) {
++        let outcome = {
++            let mut st = self.st.borrow_mut();
++            let ranges: Vec<(Range<usize>, String)> = answer
++                .edits
++                .iter()
++                .map(|e| {
++                    let start = st.offset_of(e.range.start);
++                    (
++                        start..st.offset_of(e.range.end).max(start),
++                        e.text.to_string(),
++                    )
++                })
++                .collect();
++            let outcome = if ranges.is_empty() {
++                Outcome::Nothing
++            } else {
++                st.editing(1, |e| e.replace(ranges))
++            };
++            let edited = matches!(outcome, Outcome::Edited(_));
++            let before = st.selections.clone();
++            if !answer.selections.is_empty() {
++                st.set_editor_selections(&answer.selections);
++            }
++            if edited {
++                outcome
++            } else if st.selections == before {
++                Outcome::Nothing
++            } else {
++                Outcome::Moved
++            }
++        };
++        if matches!(outcome, Outcome::Nothing) {
++            self.bump_selection();
++        }
++        self.after(outcome);
++        if let Some(top) = answer.scroll_top {
++            self.set_scroll_offset(Point::new(self.scroll_x.get_untracked(), top));
++        } else if answer.reveal {
++            self.show_caret();
++        }
++    }
++
++    fn capture_layout(&self) -> EditorCaptureLayout {
++        let st = self.st.borrow();
++        let size = self.viewport.get_untracked();
++        let scroll_top = self.scroll_y.get_untracked();
++        let rows_top = self.rows_top.get_untracked();
++        let view = rows_in_view(&st, scroll_top, rows_top, size.height);
++        let around = view.len().max(1) * PAGES_AROUND;
++        let rows =
++            view.start.saturating_sub(around)..(view.end + around).min(st.display.row_count());
++        EditorCaptureLayout {
++            row_starts: rows
++                .clone()
++                .map(|r| utf16_offset(&st.buffer, st.display.row(r).range.start))
++                .collect(),
++            row_tops: rows
++                .map(|r| f64::from((st.display.row_top(r) + rows_top).0))
++                .collect(),
++            line_height: st.line_height(),
++            char_width: st.display.space_width(),
++            size,
++            scroll_top,
++            content_height: self.content_height.get_untracked(),
++        }
++    }
++
++    /// The carets are blocks (`blockCaret`).
++    pub(crate) fn has_block_carets(&self) -> bool {
++        self.capture.borrow().block.is_some()
++    }
++
++    /// The block carets on `rows`.
++    pub(crate) fn block_carets(&self, rows: Range<usize>) -> Vec<Bounds<Points>> {
++        let capture = self.capture.borrow();
++        let Some(part) = capture.block else {
++            return Vec::new();
++        };
++        let st = self.st.borrow();
++        let primary = st.selections.primary_index();
++        st.selections
++            .all()
++            .iter()
++            .enumerate()
++            .filter(|(i, _)| !capture.primary_only || *i == primary)
++            .filter_map(|(_, s)| {
++                let char_at = |at: usize| {
++                    let end = movement::next_grapheme(&st.buffer, at);
++                    st.buffer.slice(at..end)
++                };
++                let mut head = s.head;
++                if s.anchor < head && (head >= st.buffer.len() || !char_at(head).starts_with('\n'))
++                {
++                    head = movement::prev_grapheme(&st.buffer, head);
++                }
++                let (row, x) = st.display.locate(&st.buffer, head);
++                if !rows.contains(&row) {
++                    return None;
++                }
++                let text = if head < st.buffer.len() {
++                    char_at(head)
++                } else {
++                    String::new()
++                };
++                let width = if text.is_empty() || text.starts_with(['\n', '\t']) {
++                    st.display.space_width()
++                } else {
++                    st.display.width_at(head, &text)
++                };
++                let row_height = st.display.row_height(row);
++                let height = capture.block_height.unwrap_or(row_height);
++                let top = st.display.row_top(row) + (row_height - height) * 0.5;
++                Some(Bounds::new(
++                    Point::new(x, top + height * (1.0 - part)),
++                    Size::new(width, height * part),
++                ))
++            })
++            .collect()
++    }
++
++    pub(crate) fn set_history(&self, history: EditorHistory) {
++        let steps = |all: Vec<EditorHistoryStep>| all.into_iter().map(|s| s.edits).collect();
++        self.st
++            .borrow_mut()
++            .buffer
++            .set_history(steps(history.undo), steps(history.redo));
++    }
++}
++
++impl Capture {
++    fn next_id(&mut self) -> u32 {
++        self.last_id = self.last_id.wrapping_add(1).max(1);
++        self.last_id
++    }
++}
+diff --git a/crates/nsh-base/src/editor/controller.rs b/crates/nsh-base/src/editor/controller.rs
+index f79680a..43e025f 100644
+--- a/crates/nsh-base/src/editor/controller.rs
++++ b/crates/nsh-base/src/editor/controller.rs
+@@ -191,6 +191,8 @@ pub(crate) struct Ed {
+     pub(crate) completion: super::completion::Completion,
+     /// The definition link: the hover request out, the range underlined.
+     pub(crate) definition: super::definition::Definition,
++    /// The keys handed to the app (`captureKeys`).
++    pub(crate) capture: Rc<RefCell<super::capture::Capture>>,
+ }
+ 
+ impl Ed {
+@@ -264,6 +266,7 @@ impl Ed {
+             rows_window: Default::default(),
+             completion: super::completion::Completion::new(),
+             definition: super::definition::Definition::new(),
++            capture: Rc::default(),
+         };
+         ed.follow_props();
+         ed.follow_composition();
+@@ -271,6 +274,7 @@ impl Ed {
+         ed.follow_completion();
+         ed.follow_definition();
+         ed.report_scroll();
++        ed.follow_capture();
+         ed.bind_keys();
+         ed.load_syntaxes();
+         ed
+@@ -567,11 +571,17 @@ impl Ed {
+                 return;
+             }
+             let apple = matches!(os(), Os::Ios | Os::MacOs);
++            let captured = ed.props.capture_keys.get().unwrap_or_default();
++            let free = |keys: &str| !super::capture::captures(&captured, keys);
++            for key in captured.iter().filter(|k| super::capture::bindable(k)) {
++                let (e, input) = (ed.clone(), key.clone());
++                on_key_with(key, always(true), move |_| e.capture_key(input.clone()));
++            }
+             // Escape is bound below, only while it has carets or a
+             // selection to collapse.
+             for binding in keymap::default_bindings(apple)
+                 .into_iter()
+-                .filter(|b| b.command != Command::SingleSelection)
++                .filter(|b| b.command != Command::SingleSelection && free(b.keys))
+             {
+                 let e = ed.clone();
+                 let command = binding.command;
+@@ -583,20 +593,27 @@ impl Ed {
+                         for_focus: true,
+                         ..Default::default()
+                     },
+-                    move |_| e.run(command),
++                    move |_| e.run_in_turn(command),
+                 );
+             }
+-            for binding in keymap::editor_bindings(apple) {
++            for binding in keymap::editor_bindings(apple)
++                .into_iter()
++                .filter(|b| free(b.keys))
++            {
+                 let e = ed.clone();
+                 let command = binding.command;
+                 on_key_with(binding.keys, always(binding.repeat), move |_| {
+                     e.run_public(command)
+                 });
+             }
+-            let e = ed.clone();
+-            on_key_with("mod+c", always(false), move |_| e.copy());
+-            let e = ed.clone();
+-            on_key_with("mod+x", always(false), move |_| e.cut());
++            if free("mod+c") {
++                let e = ed.clone();
++                on_key_with("mod+c", always(false), move |_| e.copy());
++            }
++            if free("mod+x") {
++                let e = ed.clone();
++                on_key_with("mod+x", always(false), move |_| e.cut());
++            }
+         });
+         // Escape collapses several carets or a selection to one caret;
+         // with nothing to collapse it is left to the page (a dialog closes,
+@@ -612,7 +629,11 @@ impl Ed {
+         };
+         let ed = self.clone();
+         effect(move || {
+-            if !ed.focused.get() || !collapsible.get() {
++            let captured = ed.props.capture_keys.with(|keys| {
++                keys.as_ref()
++                    .is_some_and(|keys| super::capture::captures(keys, "escape"))
++            });
++            if !ed.focused.get() || captured || !collapsible.get() {
+                 return;
+             }
+             let e = ed.clone();
+@@ -673,7 +694,7 @@ impl Ed {
+                 self.bump_selection();
+                 self.marks_rev.update(|r| *r += 1);
+                 self.report_text();
+-                self.report_selections();
++                self.emit_selections();
+                 self.report_search();
+                 self.report_folds();
+                 self.schedule_highlight();
+@@ -904,7 +925,7 @@ impl Ed {
+             self.bump_selection();
+             self.marks_rev.update(|r| *r += 1);
+             self.report_text();
+-            self.report_selections();
++            self.emit_selections();
+             self.report_search();
+             self.schedule_highlight();
+             self.show_caret();
+@@ -913,6 +934,15 @@ impl Ed {
+         }
+     }
+ 
++    /// A line break typed as text (a soft keyboard's).
++    fn type_newline(&self) {
++        if self.capture.borrow().on {
++            self.capture_key("enter".into());
++        } else {
++            self.run(Command::Newline);
++        }
++    }
++
+     /// The sink's text changed to `text`: what was typed (or replaced by an
+     /// input method, or autocorrected) at the caret.
+     pub(crate) fn sink_changed(&self, text: &str) {
+@@ -959,21 +989,23 @@ impl Ed {
+         };
+         self.sink_value.set(text.to_owned());
+         for _ in 0..edit.backspaces {
+-            self.run(Command::Backspace);
++            self.run_typed(Command::Backspace);
+         }
+         for _ in 0..edit.deletes {
+-            self.run(Command::Delete);
++            self.run_typed(Command::Delete);
+         }
+         let inserted = edit.inserted;
+         if inserted == "\n" {
+-            self.run(Command::Newline);
++            self.type_newline();
+         } else if !inserted.is_empty() {
+             // A line break typed on a soft keyboard comes as text.
+             let mut parts = inserted.split('\n').peekable();
+             while let Some(part) = parts.next() {
+-                self.type_text(part);
++                if !self.capture_text(part) {
++                    self.type_text(part);
++                }
+                 if parts.peek().is_some() {
+-                    self.run(Command::Newline);
++                    self.type_newline();
+                 }
+             }
+         }
+@@ -1130,7 +1162,7 @@ impl Ed {
+         let empty = sink.text.is_empty() && !sink.composing;
+         drop(sink);
+         if key == "Backspace" && empty {
+-            self.run(Command::Backspace);
++            self.run_typed(Command::Backspace);
+         }
+     }
+ 
+@@ -1172,6 +1204,12 @@ impl Ed {
+ 
+     /// Pastes `text` (what the sink reports a paste of).
+     pub(crate) fn paste(&self, text: &str) {
++        if !self.capture_paste(text) {
++            self.paste_now(text);
++        }
++    }
++
++    pub(crate) fn paste_now(&self, text: &str) {
+         let line_wise = self.line_copy.borrow().as_deref() == Some(text);
+         let outcome = {
+             let mut st = self.st.borrow_mut();
+@@ -1189,6 +1227,15 @@ impl Ed {
+         });
+     }
+ 
++    /// The same, past the app that captures the keys.
++    pub(crate) fn paste_clipboard_now(&self) {
++        let ed = self.clone();
++        spawn(async move {
++            let text = clipboard_text().await;
++            ed.paste_now(&text);
++        });
++    }
++
+     // Presses.
+ 
+     /// A press at `at` in the rows' box.
+@@ -1799,6 +1846,11 @@ impl Ed {
+     }
+ 
+     pub(crate) fn report_selections(&self) {
++        self.emit_selections();
++        self.sync_capture_moved();
++    }
++
++    fn emit_selections(&self) {
+         let selections = {
+             let mut st = self.st.borrow_mut();
+             let selections = st.editor_selections();
+diff --git a/crates/nsh-base/src/editor/mod.rs b/crates/nsh-base/src/editor/mod.rs
+index d25b476..5cd3420 100644
+--- a/crates/nsh-base/src/editor/mod.rs
++++ b/crates/nsh-base/src/editor/mod.rs
+@@ -14,6 +14,7 @@ mod app_highlight;
+ #[cfg(all(test, feature = "highlight"))]
+ mod bench;
+ mod buffer;
++mod capture;
+ mod commands;
+ mod completion;
+ pub(crate) mod controller;
+@@ -44,6 +45,9 @@ mod touch;
+ mod types;
+ mod view;
+ 
++pub use capture::{
++    EditorCaptureLayout, EditorHistory, EditorHistoryStep, EditorKeyAnswer, EditorKeyCapture,
++};
+ pub use completion::{
+     EditorCompletionAcceptEvent, EditorCompletionItem, EditorCompletionKind,
+     EditorCompletionRequest, EditorCompletionTrigger, EditorInlineCompletionRequest,
+@@ -242,6 +246,12 @@ pub struct EditorProps {
+     /// Alt-click adds a caret.
+     #[prop(default)]
+     pub alt_block_selection: Prop<bool>,
++    /// Keys the app gets before the editor acts on them, for a modal
++    /// keymap of its own: each of these, and what is typed while the app
++    /// asks for it, comes as `onKeyCapture`, one at a time, and waits for
++    /// `answerKey`. While set, the app is also told of every change of the
++    /// text and the selections that is not its own.
++    pub capture_keys: Prop<Option<Vec<SharedString>>>,
+     /// The change lane (`fileChangeGutter`) takes presses
+     /// (`changeGutterPress`), and its marks show the hand. Off, they only
+     /// mark.
+@@ -348,6 +358,10 @@ pub enum EditorEvent {
+     /// (`showCodeActions`, Mod+.): the app shows its menu at `bounds`.
+     #[args(event)]
+     CodeActionRequest(EditorCodeActionRequest),
++    /// A key of `captureKeys`, typed or pasted text, or (without a `key`)
++    /// a change of the text or the selections: answer with `answerKey`.
++    #[args(event)]
++    KeyCapture(EditorKeyCapture),
+     /// The text scrolled, or the viewport or the content changed size (a
+     /// resize, an edit, a fold, soft wrap): the offset, the content's size
+     /// and the viewport's, as a `Scroll`'s `onScroll` gives them, when one
+@@ -859,6 +873,19 @@ impl EditorApi {
+         self.ed.present_definition_link(id, range);
+     }
+ 
++    /// Answers a capture (`onKeyCapture`): what the app did with the key,
++    /// the edits, selections and carets after it. The next key waits for
++    /// it.
++    pub fn answer_key(&self, answer: EditorKeyAnswer) {
++        self.ed.answer_key(&answer);
++    }
++
++    /// Replaces what undo and redo do (an app that kept the history while
++    /// it captured the keys gives it back).
++    pub fn set_history(&self, history: EditorHistory) {
++        self.ed.set_history(history);
++    }
++
+     /// Hides the definition link.
+     pub fn hide_definition_link(&self) {
+         self.ed.hide_definition_link();
+diff --git a/crates/nsh-base/src/editor/parts.rs b/crates/nsh-base/src/editor/parts.rs
+index 41e5a16..25b1ee3 100644
+--- a/crates/nsh-base/src/editor/parts.rs
++++ b/crates/nsh-base/src/editor/parts.rs
+@@ -82,6 +82,10 @@ parts! {
+     selection => Selection,
+     /// The carets (2 points wide, in the text's color).
+     caret => Caret,
++    /// The block carets of a modal keymap (`captureKeys`), behind their
++    /// characters (the text's color, translucent), an outline of that
++    /// color without the focus.
++    block_caret => BlockCaret,
+     /// The text an input method is composing at the caret (underlined).
+     composition => Composition,
+     /// The matches of `search` (a translucent amber).
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index b00aeb3..f7d439d 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -1255,6 +1255,7 @@ fn rows_box(ed: Ed, layer: Layer) -> impl IntoElement {
+         .child(occurrence_rects(ed.clone()))
+         .child(match_rects(ed.clone()))
+         .child(selection_rects(ed.clone()))
++        .child(block_carets(ed.clone()))
+         .child(bracket_rects(ed.clone()))
+         .child(rows(ed.clone()))
+         .child(whitespace_marks(ed.clone()))
+@@ -1902,6 +1903,9 @@ fn carets(ed: Ed) -> impl IntoElement {
+         if crate::terminal::is_terminal() {
+             return Vec::new();
+         }
++        if ed.has_block_carets() {
++            return Vec::new();
++        }
+         let rows = ed.visible_rows();
+         let (points, composing) = {
+             let st = ed.st.borrow();
+@@ -1934,6 +1938,47 @@ fn carets(ed: Ed) -> impl IntoElement {
+     })
+ }
+ 
++/// The four 1 point sides of `b`.
++fn outline(b: Bounds<Points>) -> Vec<Bounds<Points>> {
++    let line = px(1.0);
++    let (at, size) = (b.origin, b.size);
++    let across = Size::new(size.width, line);
++    let down = Size::new(line, size.height);
++    vec![
++        Bounds::new(at, across),
++        Bounds::new(Point::new(at.x, at.y + size.height - line), across),
++        Bounds::new(at, down),
++        Bounds::new(Point::new(at.x + size.width - line, at.y), down),
++    ]
++}
++
++/// The block carets of a modal keymap (`captureKeys`), behind the text.
++fn block_carets(ed: Ed) -> impl IntoElement {
++    let props = ed.props;
++    let blink = ed.blink;
++    let focused = ed.focused;
++    dynamic(move || {
++        ed.text_rev.get();
++        ed.sel_rev.get();
++        if crate::terminal::is_terminal() || ed.composing.with(Option::is_some) {
++            return Vec::new();
++        }
++        let filled = focused.get();
++        ed.block_carets(ed.visible_rows())
++            .into_iter()
++            .flat_map(|b| if filled { vec![b] } else { outline(b) })
++            .map(|b| {
++                part(
++                    rect(b).bg(move || theme().foreground.opacity(0.4)),
++                    props,
++                    EditorPart::BlockCaret,
++                )
++                .opacity(move || if !filled || blink.get() { 1.0_f32 } else { 0.0 })
++            })
++            .collect::<Vec<_>>()
++    })
++}
++
+ /// The native input that takes typed text and input methods, kept at the
+ /// primary caret (where the input method's candidates open), invisible.
+ /// It lies over the scroll views, not in them, and inside the editor's box:
