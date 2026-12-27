@@ -84,6 +84,7 @@ export function createComposerEditing(props: ComposerProps) {
   let caretPending: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(caretPending));
   let pastedText: string | null = null;
+  let written: { text: string; selection: { start: number; end: number } } | null = null;
   let selection = { start: draft().length, end: draft().length };
   const caretEdge = signal({ start: true, end: true });
   const moveSelection = (next: { start: number; end: number }) => {
@@ -384,6 +385,10 @@ export function createComposerEditing(props: ComposerProps) {
     if (focus) input.focus();
     programmatic = true;
     if (pasted !== undefined) pastedText = pasted;
+    const { from, to } = over ?? { from: selection.start, to: selection.end };
+    const before = untracked(draft);
+    const end = from + text.length;
+    written = { text: before.slice(0, from) + text + before.slice(to), selection: selected ?? { start: end, end } };
     if (over) input.setSelection(over.from, over.to);
     input.insertText(text);
     if (selected) input.setSelection(selected.start, selected.end);
@@ -471,6 +476,10 @@ export function createComposerEditing(props: ComposerProps) {
     set programmatic(value: typeof programmatic) { programmatic = value; },
     get pastedText() { return pastedText; },
     set pastedText(value: typeof pastedText) { pastedText = value; },
+    settleWritten(value: string) {
+      if (written?.text === value) moveSelection(written.selection);
+      written = null;
+    },
     get pendingMention() { return pendingMention; },
     set pendingMention(value: typeof pendingMention) { pendingMention = value; },
     get waiting() { return waiting; },

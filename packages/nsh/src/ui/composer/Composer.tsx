@@ -468,6 +468,7 @@ export function Composer(props: ComposerProps) {
               }
               decorate(value, editing.programmatic && !(confirmed?.asTyped && confirmed.text === value) ? null : changeEnd);
               editing.programmatic = false;
+              editing.settleWritten(value);
               props.onDraftChange?.(value, mentionEntries());
               hearChange();
               dismissed.set(false);
