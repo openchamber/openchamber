@@ -99,7 +99,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
         {areaHeldByMenu(heldArea) ? <View class="pointer-events-auto absolute inset-0" accessible={false} /> : null}
         <View
           ref={area.set}
-          focusable={holdsFocus()}
+          focusable={holdsFocus() || undefined}
           onBlur={() => holdsFocus.set(false)}
           testID={props.testID}
           class={`relative ${areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto"} ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()} ${waits() ? "opacity-0" : ""}`}

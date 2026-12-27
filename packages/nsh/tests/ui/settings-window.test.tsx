@@ -87,6 +87,18 @@ test("page navigation keeps focus on the clicked row when its selected state cha
   expect(probeCount(app, "page:general")).toBe(1);
 });
 
+test("opening the font list with the mouse takes the keyboard from the search field", async () => {
+  const app = await openUnit(unit, {}, { appearance: "true" });
+  await app.press("id:settings-nav-appearance >> text:Appearance");
+  await app.waitFor("text:Interface font size");
+  await app.type("id:settings-search", "a");
+  await app.keyboard.press("p");
+  expect(app.value("id:settings-search")).toBe("ap");
+  await app.press("label:Select interface font");
+  await app.keyboard.press("p");
+  expect(app.value("id:settings-search")).toBe("ap");
+});
+
 test("the close button and a backdrop press each close the modal once", async () => {
   const button = await openUnit(unit);
   expect(button.accessibility("id:settings-close")).toMatchObject({ role: "button", name: "Close settings", disabled: false });
