@@ -1,5 +1,5 @@
-import { effect, Image, keymap, signal, Text, untracked, View } from "nsh";
-import type { JSX, MouseEvent, PinchEvent, PressEvent, ScrollRef, WheelEvent } from "nsh";
+import { effect, Image, keymap, PanResponder, signal, Text, untracked, View } from "nsh";
+import type { JSX, PinchEvent, PressEvent, ScrollRef, WheelEvent } from "nsh";
 
 import { formatArtifactDimensions, formatArtifactSize } from "@/components/views/files/previews/artifactMeta";
 import {
@@ -26,8 +26,6 @@ import { TooltipPressable } from "./tooltip-hold";
 type Size = { width: number; height: number };
 
 type Point = { x: number; y: number };
-
-type DragState = { page: Point; offset: Point };
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -83,7 +81,7 @@ function ImageArtifactView(props: ImageArtifactProps) {
   const dragging = signal(false);
   let scroller: ScrollRef | undefined;
   let offset: Point = { x: 0, y: 0 };
-  let drag: DragState | null = null;
+  let dragStart: Point | null = null;
   effect(() => {
     attempt();
     const decoded = props.decodedImage?.(props.src);
@@ -166,31 +164,24 @@ function ImageArtifactView(props: ImageArtifactProps) {
     zoomTo(shownScale() * (1 + event.delta), inViewport(event.position));
   };
 
-  const onPressDown = (event: PressEvent) => {
-    if (!canPan()) return;
-    drag = { page: event.pagePosition, offset };
-    dragging.set(true);
-  };
-
-  const onMouseMove = (event: MouseEvent) => {
-    if (!drag) return;
-    if (event.pressedButton !== "left") {
-      drag = null;
-      dragging.set(false);
-      return;
-    }
-    scroller?.scrollTo({
-      x: drag.offset.x - (event.pagePosition.x - drag.page.x),
-      y: drag.offset.y - (event.pagePosition.y - drag.page.y),
-      animated: false,
-    });
-  };
-
   const endDrag = () => {
-    if (!drag) return;
-    drag = null;
+    dragStart = null;
     dragging.set(false);
   };
+
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponder: (event) => event.pointerType === "mouse" && canPan(),
+    onPanResponderGrant: () => {
+      dragStart = offset;
+      dragging.set(true);
+    },
+    onPanResponderMove: (_event, gesture) => {
+      if (!dragStart) return;
+      scroller?.scrollTo({ x: dragStart.x - gesture.dx, y: dragStart.y - gesture.dy, animated: false });
+    },
+    onPanResponderRelease: endDrag,
+    onPanResponderTerminate: endDrag,
+  });
 
   const onPress = (event: PressEvent) => {
     if (event.clickCount !== 2) return;
@@ -397,10 +388,7 @@ function ImageArtifactView(props: ImageArtifactProps) {
             onWheel={onWheel}
             onPinch={onPinch}
             onPress={onPress}
-            onPressDown={onPressDown}
-            onPressUp={endDrag}
-            onMouseUp={endDrag}
-            onMouseMove={onMouseMove}
+            {...pan.panHandlers}
           >
             {image()}
           </View>

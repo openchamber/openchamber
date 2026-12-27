@@ -63,6 +63,26 @@ describe("ImageArtifact", () => {
     await app.waitUntil(() => app.texts().includes("100%"));
   });
 
+  test("a drag moves a zoomed image all the way with the mouse, and a fitted one not at all", async () => {
+    const app = await openUnit("image-artifact");
+    const image = "id:image-artifact-base-image";
+    const content = "id:image-artifact-base-content";
+    await app.waitFor(image);
+    const top = () => app.layout(image)?.y ?? Number.NaN;
+    const fitted = top();
+    await app.drag(content, { y: -60 });
+    expect(top()).toBe(fitted);
+    for (const percent of ["150%", "200%", "300%"]) {
+      await app.press("id:image-artifact-base-zoom-in");
+      await app.waitUntil(() => app.texts().includes(percent));
+    }
+    const before = top();
+    await app.drag(content, { y: -60 });
+    expect(Math.round(top() - before)).toBe(-60);
+    await app.drag(content, { y: 25 });
+    expect(Math.round(top() - before)).toBe(-35);
+  });
+
   test("a failed image offers a retry that calls back once", async () => {
     const app = await openUnit("image-artifact");
     await app.waitFor("id:image-artifact-failed-failed");
