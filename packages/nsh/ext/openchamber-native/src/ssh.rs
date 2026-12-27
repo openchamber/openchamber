@@ -127,14 +127,11 @@ impl DesktopSsh {
         write_store(&store)
     }
 
-    /// `Host` entries of `~/.ssh/config` and the files it includes (JSON
+    /// `Host` entries of `~/.ssh/config`, the system's config and the files they include (JSON
     /// list of `{ host, pattern, source, sshCommand }`).
     pub fn import_hosts() -> Result<String, String> {
         let home = home_dir().ok_or("No home folder")?;
-        let mut candidates = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        read_ssh_config(&home.join(".ssh").join("config"), &home, 0, &mut candidates, &mut seen);
-        Ok(Value::Array(candidates).to_string())
+        Ok(Value::Array(config_hosts(&home, std::path::Path::new("/etc/ssh/ssh_config"))).to_string())
     }
 
     /// Opens the tunnel of instance `id`; resolves once it is started, its
@@ -957,8 +954,23 @@ fn home_dir() -> Option<std::path::PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from)
 }
 
+/// Every host once, by name, as the Electron app lists them; the user's own file comes before the system's.
+fn config_hosts(home: &std::path::Path, system: &std::path::Path) -> Vec<Value> {
+    let mut hosts = Vec::new();
+    let own = home.join(".ssh");
+    read_ssh_config(&own.join("config"), &own, home, 0, &mut hosts, &mut Default::default());
+    // A set of its own: relative includes of a file that the user's config names too are found only from here.
+    read_ssh_config(system, system.parent().unwrap_or(&own), home, 0, &mut hosts, &mut Default::default());
+    let name = |host: &Value| host["host"].as_str().unwrap_or_default().to_owned();
+    let mut listed = std::collections::HashSet::new();
+    hosts.retain(|host| listed.insert(name(host)));
+    hosts.sort_by_cached_key(|host| (name(host).to_lowercase(), name(host)));
+    hosts
+}
+
 fn read_ssh_config(
     path: &std::path::Path,
+    base: &std::path::Path,
     home: &std::path::Path,
     depth: u32,
     out: &mut Vec<Value>,
@@ -967,26 +979,28 @@ fn read_ssh_config(
     if depth > 8 || !seen.insert(path.to_path_buf()) {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(path) else { return };
-    let base = home.join(".ssh");
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
             continue;
         }
         let (key, rest) = line.split_once(|c: char| c.is_whitespace() || c == '=').unwrap_or((line, ""));
         let values = rest.trim().trim_start_matches('=').trim();
         match key.to_ascii_lowercase().as_str() {
             "include" => {
-                for token in values.split_whitespace() {
-                    for included in expand_include(token, &base, home) {
-                        read_ssh_config(&included, home, depth + 1, out, seen);
+                // A backslash in a Windows path is no escape.
+                let values = &if cfg!(windows) { values.replace('\\', "/") } else { values.to_owned() };
+                let tokens = split_shell_words(values).unwrap_or_else(|_| values.split_whitespace().map(str::to_owned).collect());
+                for token in &tokens {
+                    for included in expand_include(token, base, home) {
+                        read_ssh_config(&included, base, home, depth + 1, out, seen);
                     }
                 }
             }
             "host" => {
                 for host in values.split_whitespace() {
-                    if host.starts_with('!') {
+                    if host.starts_with('!') || host == "*" {
                         continue;
                     }
                     let pattern = host.contains(['*', '?']);
@@ -1774,6 +1788,23 @@ time.sleep(60)
         }
         assert!(read_list(br#"{"instances":[]}"#).is_some());
         assert!(DesktopSsh::set_instances(r#"{"machines":[]}"#.into()).is_err());
+    }
+
+    #[test]
+    fn the_hosts_of_the_ssh_configs_are_listed_once_and_by_name() {
+        let home = std::env::temp_dir().join(format!("ssh-hosts-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".ssh/with space")).unwrap();
+        std::fs::create_dir_all(home.join("etc/extra.d")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(home.join(file), text).unwrap();
+        write(".ssh/config", "Include \"~/.ssh/with space/quoted\" # work\nHost zeta Beta !gone # Host note\nInclude ~/etc/ssh_config\nHost zeta\nHost *\n  Port 22\nHost box-*\n");
+        write(".ssh/with space/quoted", "Host quoted\n");
+        write("etc/ssh_config", "Include extra.d/*\nHost *\nHost beta zeta\n");
+        std::fs::write(home.join("etc/extra.d/one"), b"# caf\xe9\nHost system\n").unwrap();
+        let hosts = super::config_hosts(&home, &home.join("etc/ssh_config"));
+        std::fs::remove_dir_all(&home).unwrap();
+        let seen: Vec<_> = hosts.iter().map(|host| (host["host"].as_str().unwrap(), host["pattern"].as_bool().unwrap())).collect();
+        assert_eq!(seen, [("Beta", false), ("beta", false), ("box-*", true), ("quoted", false), ("system", false), ("zeta", false)]);
+        assert!(std::path::Path::new(hosts[5]["source"].as_str().unwrap()).ends_with(".ssh/config"), "the user's own file comes first");
     }
 
     #[test]
