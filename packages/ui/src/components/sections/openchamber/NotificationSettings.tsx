@@ -19,6 +19,7 @@ import {
   SettingsSection,
   SettingsTwoColumn,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsNewBadge,
   SettingsGroupTitle,
   SETTINGS_OPTION_STACK_CLASS,
@@ -144,11 +145,6 @@ export const NotificationSettings: React.FC = () => {
   }, [isBrowser]);
 
   const handleToggleChange = async (checked: boolean) => {
-    if (isDesktop) {
-      setNativeNotificationsEnabled(checked);
-      return;
-    }
-
     if (!isBrowser) {
       setNativeNotificationsEnabled(checked);
       return;
@@ -324,26 +320,13 @@ export const NotificationSettings: React.FC = () => {
   };
 
   const formatUnknownError = (error: unknown) => {
-    const anyError = error as { name?: unknown; message?: unknown; stack?: unknown } | null;
-    const parts = [
+    const anyError = error as { name?: unknown; message?: unknown } | null;
+    return [
       `type=${typeof error}`,
       `toString=${String(error)}`,
       `name=${String(anyError?.name ?? '')}`,
       `message=${String(anyError?.message ?? '')}`,
-    ];
-
-    let json = '';
-    try {
-      json = JSON.stringify(error);
-    } catch {
-      // ignore
-    }
-
-    return {
-      summary: parts.filter(Boolean).join(' | '),
-      json,
-      stack: typeof anyError?.stack === 'string' ? anyError.stack : '',
-    };
+    ].join(' | ');
   };
 
   const handleTestNotification = async () => {
@@ -414,10 +397,6 @@ export const NotificationSettings: React.FC = () => {
 
       const existing = await registration.pushManager.getSubscription();
 
-      if (!('pushManager' in registration) || !registration.pushManager) {
-        throw new Error('PushManager unavailable (requires installed PWA + iOS 16.4+)');
-      }
-
       const subscription = existing ?? await withTimeout(
         registration.pushManager.subscribe({
           userVisibleOnly: true,
@@ -456,9 +435,8 @@ export const NotificationSettings: React.FC = () => {
       toast.success(t('settings.notifications.page.toast.backgroundEnabled'));
     } catch (error) {
       console.error('[Push] Enable failed:', error);
-      const formatted = formatUnknownError(error);
       toast.error(t('settings.notifications.page.toast.enableBackgroundFailed'), {
-        description: formatted.summary,
+        description: formatUnknownError(error),
       });
     } finally {
       setPushBusy(false);
@@ -650,7 +628,7 @@ export const NotificationSettings: React.FC = () => {
 
               <SettingsCheckboxRow
                 settingsItem="notifications.subagentErrors"
-                className="ps-6"
+                className={SETTINGS_SWITCH_INSET_CLASS}
                 checked={notifyOnSubagentErrors}
                 disabled={!notifyOnError}
                 onChange={setNotifyOnSubagentErrors}
@@ -682,6 +660,7 @@ export const NotificationSettings: React.FC = () => {
                   key={guest.id}
                   checked={guest.notifyEnabled === true}
                   disabled={busyGuestId === guest.id}
+                  loading={busyGuestId === guest.id}
                   onChange={(checked) => {
                     void toggleGuestNotify(guest.id, checked);
                   }}
@@ -701,6 +680,7 @@ export const NotificationSettings: React.FC = () => {
             <SettingsCheckboxRow
               checked={pushSupported ? pushSubscribed : false}
               disabled={!pushSupported || pushBusy}
+              loading={pushBusy}
               onChange={(checked) => {
                 if (checked) {
                   void handleEnableBackgroundNotifications();
@@ -754,7 +734,6 @@ export const NotificationSettings: React.FC = () => {
                     <ProseInput
                       value={notificationTemplates[event]?.title ?? ''}
                       onChange={(e) => updateTemplate(event, 'title', e.target.value)}
-                      className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].titleKey)}
                     />
                   </div>
@@ -763,7 +742,6 @@ export const NotificationSettings: React.FC = () => {
                     <ProseInput
                       value={notificationTemplates[event]?.message ?? ''}
                       onChange={(e) => updateTemplate(event, 'message', e.target.value)}
-                      className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].messageKey)}
                     />
                   </div>

@@ -2,7 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Radio } from '@/components/ui/radio';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -55,8 +55,8 @@ const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> =
                   selected && 'bg-interactive-selection/20',
                 )}
               >
-                <Radio checked={selected} onChange={toggle} disabled={sending} deselectable />
-                <span dir="auto" className={cn('min-w-0 break-words typography-meta', selected ? 'font-medium text-foreground' : 'text-foreground/80')}>{option}</span>
+                <span inert className="contents"><Radio checked={selected} onChange={toggle} disabled={sending} deselectable /></span>
+                <span dir="auto" className={cn('min-w-0 break-words typography-meta', selected ? 'text-foreground' : 'text-foreground/80')}>{option}</span>
               </button>
             );
           })}
@@ -77,9 +77,11 @@ const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> =
         }}
       />
       <div>
-        <Button type="button" size="sm" disabled={!ready} onClick={send}>
-          <Icon name="send-plane" className="size-3.5" />
-          {t('chat.workflow.question.send')}
+        <Button type="button" size="sm" disabled={!ready} aria-busy={sending} onClick={send}>
+          <ButtonFeedback state={sending ? 'pending' : null}>
+            <Icon name="send-plane" className="size-3.5" />
+            {t('chat.workflow.question.send')}
+          </ButtonFeedback>
         </Button>
       </div>
     </div>

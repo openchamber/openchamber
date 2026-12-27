@@ -10,7 +10,6 @@ export type GiteaReview = {
   user?: GiteaPerson;
   submitted_at?: string;
   state: string;
-  stale?: boolean;
   dismissed?: boolean;
 };
 

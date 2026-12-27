@@ -56,7 +56,6 @@ async function createFixture({ timeoutMs = 1000, directory = worktree } = {}) {
     getRuntime: () => ({ openCodePort: new URL(upstreamUrl).port, isOpenCodeReady: true }),
     getOpenCodeAuthHeaders: () => ({}),
     buildOpenCodeUrl: (requestPath) => `${upstreamUrl}${requestPath}`,
-    ensureOpenCodeApiPrefix: () => {},
     readWorktreeBootstrapStatus: async (candidate) => {
       probed.push(candidate);
       return candidate === directory ? bootstrap : { status: 'ready', phase: 'setup-ready' };
@@ -187,7 +186,6 @@ describe('worktree checkout gate for session moves', () => {
       getRuntime: () => ({ openCodePort: new URL(upstreamUrl).port, isOpenCodeReady: true }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${upstreamUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       readWorktreeBootstrapStatus: async (directory) => (directory.startsWith(failedWorktree)
         ? { status: 'failed', phase: 'git-ready', error: 'checkout failed' }
         : { status: 'ready', phase: 'setup-ready' }),

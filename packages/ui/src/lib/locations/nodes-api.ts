@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { machineIcon, type MachineIconId } from './machine-icons';
 
-const nodesPath = '/api/openchamber/nodes';
+export const nodesPath = '/api/openchamber/nodes';
 const routeKind = z.enum(['direct', 'ssh', 'relay']);
 const slots = z.object({
   total: z.number().int().positive(),
@@ -63,7 +63,7 @@ export class MachineRequestError extends Error {
   }
 }
 
-async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
   const response = await runtimeFetch(path, {
     ...init,
     headers: init?.body == null
@@ -79,7 +79,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit
   return schema.parse(payload);
 }
 
-const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
+export const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
 
 export async function listMachines(signal: AbortSignal): Promise<Machine[]> {
   const result = await request(nodesPath, z.object({ nodes: z.array(machine) }), { signal });

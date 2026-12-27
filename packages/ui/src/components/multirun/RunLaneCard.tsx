@@ -2,6 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -36,7 +37,7 @@ function LaneDuration({ session, busy }: { session: Session; busy: boolean }): R
   }, [busy]);
   const end = busy ? now : session.time.idle;
   if (!end) return null;
-  return <span className="inline-flex items-center gap-1"><Icon name="time" className="size-3" />{formatDuration(end - session.time.created)}</span>;
+  return <span className="inline-flex items-center gap-1 tabular-nums"><Icon name="time" className="size-3" />{formatDuration(end - session.time.created)}</span>;
 }
 
 function LaneGoalMark({ status }: { status: SessionGoalStatus }): React.ReactNode {
@@ -71,6 +72,7 @@ export type RunLaneCardProps = {
   onDetach: () => void;
   onArchive: () => void;
   actionsDisabled: boolean;
+  pendingAction: 'detach' | 'archive' | null;
   onOpenChat: () => void;
   onOpenDiff: () => void;
 };
@@ -92,6 +94,7 @@ export function RunLaneCard({
   onDetach,
   onArchive,
   actionsDisabled,
+  pendingAction,
   onOpenChat,
   onOpenDiff,
 }: RunLaneCardProps): React.ReactNode {
@@ -109,7 +112,7 @@ export function RunLaneCard({
   else if (busy) body = <span className="text-muted-foreground italic">{t('multirun.overview.card.working')}</span>;
   else if (status === 'failed') {
     const error = reply?.state === 'ready' ? reply.error : null;
-    body = <span className="text-[var(--status-error)]">{error ?? t('multirun.overview.card.body.failed')}</span>;
+    body = <span className="text-[var(--status-error-text)]">{error ?? t('multirun.overview.card.body.failed')}</span>;
   } else if (status === 'notStarted') body = <span className="text-muted-foreground">{t('multirun.overview.card.body.notStarted')}</span>;
   else if (!reply || reply.state === 'loading') body = <span className="text-muted-foreground">…</span>;
   else if (reply.state === 'error') body = <span className="text-muted-foreground">{t('multirun.overview.card.replyUnavailable')}</span>;
@@ -148,20 +151,19 @@ export function RunLaneCard({
         }
       } : undefined}
       className={cn(
-        'relative flex min-h-[184px] flex-col gap-2 rounded-xl border p-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        'bg-[var(--surface-elevated)] border-border hover:border-[var(--interactive-border-hover)]',
-        isFusion && 'col-span-full min-h-0 border-[color-mix(in_srgb,var(--primary-base)_35%,transparent)]',
-        fuseSource && 'cursor-pointer',
-        fuseSource?.checked && 'border-[var(--primary-base)]',
+        'oc-tile oc-control-focus relative flex min-h-[184px] flex-col gap-2 rounded-[var(--oc-radius-tile)] p-3 text-start outline-none transition-colors',
+        isFusion && 'col-span-full min-h-0',
+        fuseSource?.selectable && 'oc-tile-hover cursor-pointer',
+        fuseSource?.checked && 'shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_45%,transparent)]',
         excluded && 'opacity-50',
         fuseSource && !fuseSource.selectable && 'cursor-not-allowed',
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
         <ProviderLogo providerId={providerID} className="h-4 w-4 shrink-0" />
-        <span className="min-w-0 truncate typography-ui-label font-semibold text-foreground">{modelLabel}</span>
+        <span className="min-w-0 truncate typography-ui-label font-medium text-foreground">{modelLabel}</span>
         {variantLabel ? (
-          <span className="shrink-0 rounded border border-border px-1 typography-micro text-muted-foreground">{variantLabel}</span>
+          <span className="oc-tile-inset shrink-0 rounded-[calc(5px*var(--oc-corners,1))] px-1.5 typography-micro text-muted-foreground">{variantLabel}</span>
         ) : null}
         {goal ? <LaneGoalMark status={goal.status} /> : null}
         <span className="ms-auto inline-flex shrink-0 items-center">
@@ -169,11 +171,11 @@ export function RunLaneCard({
             <span
               aria-hidden="true"
               className={cn(
-                'inline-flex size-4 items-center justify-center rounded border',
-                fuseSource.checked ? 'border-[var(--primary-base)] bg-[var(--primary-base)] text-[var(--primary-foreground)]' : 'border-[var(--interactive-border-hover)]',
+                'oc-control-ink inline-flex size-3.5 items-center justify-center rounded-[calc(4px*var(--oc-corners,1))] border',
+                fuseSource.checked ? 'border-transparent bg-[var(--oc-control-solid)] text-[var(--oc-control-ink)]' : 'border-[color-mix(in_srgb,var(--foreground)_40%,var(--interactive-border))]',
               )}
             >
-              {fuseSource.checked ? <Icon name="check" className="size-3" /> : null}
+              {fuseSource.checked ? <Icon name="check" className="size-2.5" /> : null}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5">
@@ -231,12 +233,13 @@ export function RunLaneCard({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-6 text-muted-foreground hover:text-foreground"
+                  className="size-6"
                   disabled={actionsDisabled}
                   aria-label={t('multirun.overview.card.detach')}
+                  aria-busy={pendingAction === 'detach'}
                   onClick={onDetach}
                 >
-                  <Icon name="external-link" className="size-3.5" />
+                  {pendingAction === 'detach' ? <Spinner className="size-3.5" aria-hidden /> : <Icon name="external-link" className="size-3.5" />}
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">{t('multirun.overview.card.detachHint')}</TooltipContent>
@@ -246,12 +249,13 @@ export function RunLaneCard({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-6 text-muted-foreground hover:text-foreground"
+                  className="size-6"
                   disabled={actionsDisabled}
                   aria-label={t('multirun.overview.card.archive')}
+                  aria-busy={pendingAction === 'archive'}
                   onClick={onArchive}
                 >
-                  <Icon name="inbox-archive" className="size-3.5" />
+                  {pendingAction === 'archive' ? <Spinner className="size-3.5" aria-hidden /> : <Icon name="inbox-archive" className="size-3.5" />}
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">{t('multirun.overview.card.archive')}</TooltipContent>

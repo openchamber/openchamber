@@ -148,10 +148,10 @@ export const importCursorCredential = async () => {
   return writeManagedCredential(providerId, { ...credential, accessToken });
 };
 
-const refreshAccessToken = async (auth: CursorAuthState, fetchImpl: typeof fetch) => {
+const refreshAccessToken = async (auth: CursorAuthState) => {
   if (!auth.refreshToken) return auth.accessToken;
 
-  const response = await fetchImpl(REFRESH_URL, {
+  const response = await fetchWithOutboundProxy(REFRESH_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -177,22 +177,22 @@ const refreshAccessToken = async (auth: CursorAuthState, fetchImpl: typeof fetch
   return accessToken;
 };
 
-const resolveCredentialAccessToken = async (auth: CursorAuthState, fetchImpl = fetch) => {
+const resolveCredentialAccessToken = async (auth: CursorAuthState) => {
   if (!auth.accessToken && !auth.refreshToken) return null;
   if (!tokenNeedsRefresh(auth.accessToken)) return auth.accessToken;
-  return refreshAccessToken(auth, fetchImpl);
+  return refreshAccessToken(auth);
 };
 
-const resolveAccessToken = async () => resolveCredentialAccessToken(loadAuthState(), fetchWithOutboundProxy);
+const resolveAccessToken = async () => resolveCredentialAccessToken(loadAuthState());
 
 export const validateCursorCredential = async (credential: CursorCredential) => {
   const accessToken = await resolveCredentialAccessToken({ ...credential, source: 'validation' });
   if (!accessToken) throw new Error('Cursor credentials are invalid');
-  await connectPost(USAGE_URL, accessToken, {}, fetch);
+  await connectPost(USAGE_URL, accessToken);
 };
 
-const connectPost = async (url: string, accessToken: string, body: { teamId?: string } = {}, fetchImpl = fetchWithOutboundProxy) => {
-  const response = await fetchImpl(url, {
+const connectPost = async (url: string, accessToken: string, body: { teamId?: string } = {}) => {
+  const response = await fetchWithOutboundProxy(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -293,14 +293,14 @@ const buildWindows = (usage: CursorJson, plan: CursorJson) => {
 const AUTH_USAGE_METADATA_KEYS = new Set(['startOfMonth']);
 
 const pickRequestUsage = (authUsage: CursorJson) => {
-  let best: { used: number; limit: number; bucket: string } | null = null;
+  let best: { used: number; limit: number } | null = null;
   for (const key of Object.keys(authUsage ?? {})) {
     if (AUTH_USAGE_METADATA_KEYS.has(key)) continue;
     const entry = field(authUsage, key);
     const used = toNumber(field(entry, 'numRequests'));
     const limit = toNumber(field(entry, 'maxRequestUsage'));
     if (used === null || !limit) continue;
-    if (!best || limit > best.limit) best = { used, limit, bucket: key };
+    if (!best || limit > best.limit) best = { used, limit };
   }
   return best;
 };

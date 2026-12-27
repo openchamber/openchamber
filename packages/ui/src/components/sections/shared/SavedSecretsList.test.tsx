@@ -3,6 +3,8 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
+import type { SideRelay } from '@/lib/relay/side-relay';
+
 const FAKE_VALUE = 'fake-secret-value-for-tests';
 
 let SavedSecretsList: typeof import('./SavedSecretsList')['SavedSecretsList'];
@@ -53,7 +55,7 @@ afterEach(async () => {
 
 type Calls = { set: [string, string, 'add' | 'replace'][]; removed: string[] };
 
-const render = async (names: string[], canSave: boolean, secretRoute: (() => boolean) | null = () => true): Promise<Calls> => {
+const render = async (names: string[], canSave: boolean, secretRoute: (() => boolean) | null = () => true, sideRelay: SideRelay | null = null): Promise<Calls> => {
   const calls: Calls = { set: [], removed: [] };
   await act(async () => root.render(
     <I18nProvider>
@@ -62,6 +64,7 @@ const render = async (names: string[], canSave: boolean, secretRoute: (() => boo
         disabled={false}
         canSave={canSave}
         secretRoute={secretRoute}
+        sideRelay={sideRelay}
         onSet={async (name, value, entry) => { calls.set.push([name, value, entry]); return true; }}
         onRemove={async (name) => { calls.removed.push(name); return true; }}
       />
@@ -183,4 +186,15 @@ test('offers no Replace for a name saved before the card\'s rules, and still rem
 
   await click(byLabel(`Remove ${legacy}`)!);
   expect(calls.removed).toEqual([legacy]);
+});
+
+test('over plain HTTP the value fields stay when the phone has a relay to save over, and without one the note names another window', async () => {
+  await render(['API_TOKEN'], false, () => true, { kind: 'relay', send: async () => Response.json({}) });
+  expect(byLabel('Secret value')).not.toBeNull();
+  expect(host.textContent).not.toContain('plain HTTP');
+
+  await render(['API_TOKEN'], false, () => true, { kind: 'none' });
+  expect(byLabel('Secret value')).toBeNull();
+  expect(host.textContent).toContain('has no relay');
+  expect(byLabel('Remove API_TOKEN')).not.toBeNull();
 });

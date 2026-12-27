@@ -13,6 +13,8 @@ import { PullRequestWatchStrip } from '../PullRequestWatchStrip';
 import { QueuedMessagesStrip } from '../QueuedMessagesStrip';
 import { SessionGoalRow } from '../SessionGoalRow';
 import { SessionTrustPausedRow } from '../SessionTrustPausedRow';
+import { ShownSessionProvider } from './ShownSessionProvider';
+import { useShownSession } from './useShownSession';
 import { ReadOnlySessionMetaRow } from './ReadOnlySessionMetaRow';
 
 export const ReadOnlySessionRows: React.FC<{
@@ -21,8 +23,12 @@ export const ReadOnlySessionRows: React.FC<{
     folderInBanner: boolean;
     archivedSpace?: boolean;
     hideReturnToParent?: boolean;
-}> = ({ sessionId, directory: transcriptDirectory, folderInBanner, archivedSpace = false, hideReturnToParent = false }) => {
+}> = ({ sessionId: columnSessionId, directory: columnDirectory, folderInBanner: columnFolderInBanner, archivedSpace = false, hideReturnToParent = false }) => {
     const { t } = useI18n();
+    const { session, early } = useShownSession();
+    const sessionId = early ? session.sessionId : columnSessionId;
+    const transcriptDirectory = early ? session.directory ?? undefined : columnDirectory;
+    const folderInBanner = !early && columnFolderInBanner;
     const sessionDirectory = useSessionUIStore(
         React.useCallback((state) => (sessionId ? state.getDirectoryForSession(sessionId) : null), [sessionId]),
     );
@@ -45,7 +51,7 @@ export const ReadOnlySessionRows: React.FC<{
             {trustPaused && directory ? <SessionTrustPausedRow directory={directory} /> : null}
             {worktreeSetupPending ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.worktreeSetup.running')} /> : null}
             <SessionGoalRow sessionId={sessionId} directory={directory} />
-            <AutoReviewStrip />
+            <ShownSessionProvider><AutoReviewStrip /></ShownSessionProvider>
             <PullRequestWatchStrip key={`pr-watch:${sessionId ?? ''}`} sessionId={sessionId} />
             <ExtensionWaitStrip sessionId={sessionId} />
             <BackgroundShellsStrip key={sessionId ?? ''} sessionId={sessionId} directory={directory} />

@@ -564,6 +564,29 @@ describe('a pool worker turn that ends while its background command runs', () =>
   const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60_000);
   const poll = () => vi.advanceTimersByTimeAsync(5_000);
 
+  it.each([['another port', 5123], ['the same port with a new password', 4096]])('takes the turn from an OpenCode that came back on %s', async (_name, port) => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [];
+    opencode.state.active = true;
+    const place = { port: 4096, secret: 'old' };
+    const { fetchImpl } = opencode.options;
+    Object.assign(opencode.options, {
+      buildOpenCodeUrl: (route) => `http://localhost:${place.port}${route}`,
+      getOpenCodeAuthHeaders: () => ({ Authorization: place.secret }),
+      fetchImpl: async (url, init) => {
+        if (new URL(String(url)).port !== String(place.port)) throw new TypeError('fetch failed');
+        if (new Headers(init?.headers).get('Authorization') !== place.secret) return new Response('{}', { status: 401 });
+        return fetchImpl(url, init);
+      },
+    });
+    const { seen } = follow(opencode);
+    await poll();
+    Object.assign(place, { port, secret: 'new' });
+    opencode.reportTurn(POOL_REPORT);
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });
+  });
+
   it('waits for the turn its command wakes, across the gap before that turn starts', async () => {
     const opencode = createFakeOpenCode();
     opencode.state.jobs = [opencode.job()];

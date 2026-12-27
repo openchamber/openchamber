@@ -1,7 +1,6 @@
 import type { AgentMemoryEntry, AgentMemoryScope } from '@/lib/agentMemoryApi';
 import { captureDefaultSendSelection } from '@/lib/defaultSendSelection';
 import { loadMagicPrompts, type MagicPromptId } from '@/lib/magicPrompts';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const formatDate = (timestamp: number): string => new Date(timestamp).toISOString().slice(0, 10);
@@ -30,7 +29,7 @@ export const formatMemoryForTidy = (memory: { global: AgentMemoryEntry[]; projec
 ].join('\n\n');
 
 type MemoryTidyOutcome =
-  | { ok: true; sessionId: string }
+  | { ok: true }
   | { ok: false; reason: 'no-model' | 'create-failed' | 'send-failed' };
 
 export const startMemoryTidy = (input: {
@@ -76,7 +75,6 @@ const startMemorySession = async (input: {
   if (!session?.id) return { ok: false, reason: 'create-failed' };
 
   const directory = session.directory ?? input.projectPath;
-  store.initializeNewOpenChamberSession(session.id, useConfigStore.getState().agents ?? []);
   store.setCurrentSession(session.id, directory);
   try {
     await store.sendMessage(
@@ -94,5 +92,5 @@ const startMemorySession = async (input: {
   } catch {
     return { ok: false, reason: 'send-failed' };
   }
-  return { ok: true, sessionId: session.id };
+  return { ok: true };
 };

@@ -185,7 +185,7 @@ export const FileRow: React.FC<FileRowProps> = ({
                 <Icon name="more-2-fill" className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" side="bottom" onCloseAutoFocus={() => setContextMenuPath(null)}>
+            <DropdownMenuContent align="end" side="bottom">
               {renderMenuItems({
                 Item: DropdownMenuItem,
                 Separator: DropdownMenuSeparator,

@@ -24,10 +24,6 @@ export function createTunnelService({
   getActivePort,
   onQuickTunnelWarning,
 }: TunnelServiceDependencies) {
-  if (!registry) {
-    throw new Error('Tunnel service requires a provider registry');
-  }
-
   const resolveActiveMode = () => {
     const controller = getController();
     if (!controller || controller.mode === undefined) {
@@ -103,8 +99,8 @@ export function createTunnelService({
 
       if (!publicUrl) {
         const availability = await provider.checkAvailability();
-        if (!availability?.available) {
-          const missingDependencyMessage = availability?.message && availability.message.trim().length > 0
+        if (!availability.available) {
+          const missingDependencyMessage = availability.message && availability.message.trim().length > 0
             ? availability.message
             : (request.provider === TUNNEL_PROVIDER_CLOUDFLARE
               ? getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_CLOUDFLARE).message
@@ -112,7 +108,7 @@ export function createTunnelService({
           throw new TunnelServiceError('missing_dependency', missingDependencyMessage);
         }
 
-        const activePort = Number.isFinite(getActivePort?.()) ? getActivePort() : null;
+        const activePort = getActivePort();
         const originUrl = activePort !== null ? `http://127.0.0.1:${activePort}` : undefined;
 
         let controller;

@@ -48,12 +48,8 @@ describe('quota utils', () => {
     expect(formatWindowLabel('premium_interactions')).toBe('AI Credits');
   });
 
-  test('labels the OpenRouter key cap apart from credit balances', () => {
+  test('labels the OpenRouter key cap and dollar usage apart from credit balances', () => {
     expect(formatWindowLabel('key_limit')).toBe('Key Limit');
-    expect(formatWindowLabel('credits')).toBe('Credits');
-  });
-
-  test('labels dollar usage separately from credits', () => {
     expect(formatWindowLabel('usage')).toBe('Usage');
     expect(formatWindowLabel('credits')).toBe('Credits');
   });
@@ -125,18 +121,16 @@ describe('short reset times and compact counts for a narrow row', () => {
   });
 
   test('the time left before a reset reads in minutes, hours and minutes, days and hours, or whole days', () => {
-    const at = (hour: number, minute = 0) => new Date(2026, 10, 12, hour, minute).getTime();
-    const later = (days: number, hour: number) => new Date(2026, 10, 12 + days, hour).getTime();
-    expect(formatQuotaResetRelative(at(10, 45), { now })).toBe('in 45m');
-    expect(formatQuotaResetRelative(at(12, 35), { now })).toBe('in 2h 35m');
-    expect(formatQuotaResetRelative(at(17), { now })).toBe('in 7h');
-    expect(formatQuotaResetRelative(later(1, 12), { now })).toBe('in 1d 2h');
-    expect(formatQuotaResetRelative(later(1, 10), { now })).toBe('in 1d');
-    expect(formatQuotaResetRelative(later(2, 9), { now })).toBe('in 1d 23h');
-    expect(formatQuotaResetRelative(later(7, 9), { now })).toBe('in 6d 23h');
-    expect(formatQuotaResetRelative(later(7, 10), { now })).toBe('in 7d');
-    expect(formatQuotaResetRelative(later(8, 9), { now })).toBe('in 7d');
-    expect(formatQuotaResetRelative(later(12, 10), { now })).toBe('in 12d');
+    expect(formatQuotaResetRelative(at(0, 10, 45), { now })).toBe('in 45m');
+    expect(formatQuotaResetRelative(at(0, 12, 35), { now })).toBe('in 2h 35m');
+    expect(formatQuotaResetRelative(at(0, 17), { now })).toBe('in 7h');
+    expect(formatQuotaResetRelative(at(1, 12), { now })).toBe('in 1d 2h');
+    expect(formatQuotaResetRelative(at(1, 10), { now })).toBe('in 1d');
+    expect(formatQuotaResetRelative(at(2, 9), { now })).toBe('in 1d 23h');
+    expect(formatQuotaResetRelative(at(7, 9), { now })).toBe('in 6d 23h');
+    expect(formatQuotaResetRelative(at(7, 10), { now })).toBe('in 7d');
+    expect(formatQuotaResetRelative(at(8, 9), { now })).toBe('in 7d');
+    expect(formatQuotaResetRelative(at(12, 10), { now })).toBe('in 12d');
     expect(formatQuotaResetRelative(new Date(now.getTime() + 30_000).getTime(), { now })).toBe('in less than a minute');
   });
 

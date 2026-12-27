@@ -1049,13 +1049,11 @@ Known limits: the proof that Chromium reads the proxy rules as written is the li
 
 The project's code travels into a space as git objects over the place's exec channel: `git push` over `ext::`, with `docker exec` as the transport. No network, no ports, no archives, no shared folders. The host drives every step. The command sequences are below. Nothing calls this yet, and getting code out, quarantine and apply are stage 3b.
 
-`createCodeIn({ git, place, temporaryDirectory, removeDirectory })` in `code-in.js` returns six functions. `removeDirectory` is how the temporary folder goes, injectable so a test can make it fail.
+`createCodeIn({ git, place, temporaryDirectory, removeDirectory })` in `code-in.js` returns four functions. `removeDirectory` is how the temporary folder goes, injectable so a test can make it fail.
 
 | Function | What it does |
 |---|---|
 | `takeSnapshot({ repository, spaceId, mode })` | Two snapshot commits on the host and the host ref that keeps them alive. `mode` is `uncommitted`, or `clean` for a start at HEAD with nothing uncommitted. |
-| `listTravellingFiles(repository)` | `{ files, notTravelling, totalBytes }`: the untracked files that travel with uncommitted changes, with sizes, for the create dialog, and the untracked repositories that stay behind. |
-| `readTransferLimits(repository)` | Submodule paths and whether Git LFS is in use, for the warnings at creation. |
 | `bringCodeIn({ repository, spaceId, mode, timeoutMs, innerMarginSeconds })` | The snapshot, the transfer, and the unfold inside. Resolves `{ spacePath, projectPath, base, staged, start, branch, objectFormat, identityCopied }`. |
 | `sendHistory({ repository, spaceId, spacePath, base, timeoutMs, innerMarginSeconds })` | The history behind the base, for the caller to run later, in the background, into the `spacePath` that `bringCodeIn` returned. |
 | `removeSpaceRefs({ repository, spaceId })` | Deletes every ref under `refs/openchamber/spaces/<id>/`, in one transaction. The refs live in the user's repository and go with it: on a repository that was moved or deleted it rejects, and there is nothing left to remove there. |
@@ -1078,7 +1076,6 @@ What each function rejects with, read from the code:
 | `bringCodeIn` | A missing request gives `invalid_space_id`, as it does for `takeSnapshot` and `removeSpaceRefs`. The refusals `invalid_inner_margin`, `invalid_timeout`, `invalid_space_id`, `invalid_snapshot_mode`, `git_version_unreadable`, `git_too_old`, `project_folder_missing`, `not_a_git_work_tree`, `repository_has_no_commit`, `repository_has_unmerged_changes`, `space_ref_exists`, `invalid_branch_name`, `project_folder_does_not_travel`; `git_command_failed` for a host git step; `space_path_in_use`; `code_unfold_failed`; and `code_transfer_failed` for everything else, with `details.step` and `details.cause`, the cause being the place's or the runner's code: `space_not_found`, `space_not_ours`, `space_not_running`, `space_move_unfinished`, `docker_command_failed`, `docker_output_unreadable`, `command_timeout`, `command_output_too_large`, `command_killed`, `command_spawn_failed`, `invalid_ext_argument`, `inside_command_failed`, or an errno for a failure on the host. |
 | `sendHistory` | Only `history_transfer_failed`, with `details.step` and `details.cause`, the cause being any code above that applies, or `invalid_space_path`, `invalid_inner_margin`, `invalid_timeout`, `not_a_commit`, `inside_command_failed` or `history_in_progress`. A missing request gives the cause `invalid_space_id`. |
 | `takeSnapshot` | The refusals above, `git_command_failed`, a runner code (`command_*`) as it is, and `code_in_failed` for a temporary folder or any failure that is not a `SpaceError`. |
-| `listTravellingFiles`, `readTransferLimits` | `project_folder_missing`, `not_a_git_work_tree`, `git_command_failed`, a runner code, `code_in_failed`. |
 | `removeSpaceRefs` | `invalid_space_id`, `project_folder_missing`, `not_a_git_work_tree`, `git_command_failed`, a runner code, `code_in_failed`. |
 
 ### Host git
@@ -1115,9 +1112,9 @@ git update-ref refs/openchamber/spaces/<id>/start <start> <zero id>
 - `--no-gpg-sign` guards less than it looks. Measured with git 2.50.1, `commit-tree` ignores `commit.gpgSign`, and only `git commit` signs: a user with `commit.gpgSign=true` and a broken `gpg.program` gets a working snapshot with or without the flag. It stays for a git that reads the setting. Removing it does not turn the test red, and that is why.
 - The ref is created against the zero id, so it never moves a ref that appeared in between. 3b needs it as the base of the result patch, and it survives garbage collection.
 - Untracked folders that are git repositories of their own stay out of the snapshot, excluded by pathspec with literal magic, so a name with `*` or `[` in it is not read as a pattern, and read from stdin, so their number meets no command line limit. `add` would record each as a gitlink; it would arrive as an empty folder the space's git cannot see, and `git diff refs/openchamber/start` inside would then show it deleted before the agent did anything, which is a trap for the 3b patch. A test checks that the start and the working tree inside agree for a repository with two of them. This also means an untracked repository with no commit no longer stops the snapshot.
-- Paths in `listTravellingFiles` are relative to the repository's top level. For a project in a subfolder the whole repository travels, so the list holds files outside the subfolder too.
-- `add` reads the same ignore rules as `ls-files --others --exclude-standard`, with the same config. That is why `listTravellingFiles` lists exactly what travels, and a test compares the two. Untracked repositories are listed under `notTravelling` as `{ path, kind: 'repository' }`.
-- With `core.autocrlf` or other clean filters, the size `listTravellingFiles` gives is the size on disk, and the file arrives in the form `add` stores, line endings normalised.
+- For a project in a subfolder the whole repository travels, files outside the subfolder included.
+- `add` reads the same ignore rules as `ls-files --others --exclude-standard`, with the same config.
+- With `core.autocrlf` or other clean filters, a file arrives in the form `add` stores, line endings normalised.
 
 ### The transfer
 
@@ -1183,7 +1180,7 @@ The live test plants the hanging hook above and checks that no host process name
 
 ### Known limits
 
-- Submodules arrive empty, as gitlinks. `readTransferLimits` names their paths. An untracked nested repository does not travel at all, see "The snapshot".
+- Submodules arrive empty, as gitlinks. An untracked nested repository does not travel at all, see "The snapshot".
 - A user without `user.name` or `user.email` gets a space where the agent cannot commit: git there answers "Author identity unknown". Having one of the two is not enough; the agent needs both. `identityCopied` says which went in, so the create dialog can warn.
 - Git LFS files arrive as pointers.
 - A repository with no commit is refused.

@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { admitOperatorChildNote, OPERATOR_CHILD_RULES, operatorChildMetadata, withoutOperatorChildRules } from '../openchamber-sessions/create-session.js';
 import { readLead } from './metadata.js';
 import { childOwnerOf } from '../session-lineage.js';
-import { createOneAtATime } from './one-at-a-time.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 export const HANDOVER_NOTE_SOURCE = 'openchamber-lead-handover';
 
@@ -43,7 +43,7 @@ export const createLeadHandover = ({
   warn = (...args) => console.warn(...args),
   now = Date.now,
 }: LeadHandoverOptions) => {
-  const oneHandoverAtATime = createOneAtATime();
+  const oneHandoverAtATime = createKeyedSerializer();
 
   const readSession = async (sessionId: string) => {
     const directory = await resolveSessionDirectory(sessionId);

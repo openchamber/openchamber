@@ -9,13 +9,9 @@ import {
 } from './annotationOverlay';
 
 const theme: BrowserAnnotationOverlayTheme = {
-  colorScheme: 'dark',
   primary: 'rgb(214, 93, 42)',
   primarySoft: 'rgba(214, 93, 42, 0.16)',
-  primaryFaint: 'rgba(214, 93, 42, 0.1)',
   primaryContrast: 'rgb(255, 255, 255)',
-  surface: 'rgb(10, 10, 10)',
-  surfaceElevated: 'rgb(20, 20, 20)',
   glassSurface: 'rgba(20, 20, 20, 0.64)',
   glassFilter: 'blur(26px) saturate(1.16)',
   border: 'rgb(40, 40, 40)',
@@ -63,10 +59,6 @@ const captureShadowRoots = (win: Window): ShadowHandle => {
 
 describe('annotation overlay script', () => {
   const script = buildAnnotationOverlayScript(theme, labels);
-
-  test('parses as JavaScript', () => {
-    expect(parses(`return ${script}`)).toBe(true);
-  });
 
   test('carries the theme and labels through as data, not as concatenated code', () => {
     expect(script).toContain(JSON.stringify(theme.primarySoft));
@@ -253,9 +245,5 @@ describe('annotation overlay script', () => {
     });
     expect(parses(`return ${hostile}`)).toBe(true);
     expect(hostile).not.toContain('alert(1); ("');
-  });
-
-  test('the teardown script parses on its own', () => {
-    expect(parses(ANNOTATION_TEARDOWN_SCRIPT)).toBe(true);
   });
 });

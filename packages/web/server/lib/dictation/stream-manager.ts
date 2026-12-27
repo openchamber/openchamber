@@ -66,11 +66,9 @@ export interface DictationStreamManagerOptions {
 }
 
 export interface DictationStreamState {
-  dictationId: string;
   inputFormat: string;
   resumeOptions: ReturnType<typeof resumeOptionsOf>;
   stt: StreamingTranscriptionSession;
-  inputRate: number;
   outputRate: number;
   resampler: Pcm16MonoResampler | null;
   receivedChunks: Map<number, Buffer>;
@@ -265,11 +263,6 @@ export class DictationStreamManager {
     this.cleanupStream(dictationId);
 
     const inputRate = parsePcmRateFromFormat(format, 16000) ?? 16000;
-    if (!Number.isFinite(inputRate) || inputRate <= 0) {
-      this.failStream(dictationId, `Invalid dictation input rate in format: ${format}`, false);
-      return;
-    }
-
     const attempt = { format, resumeOptions };
     this.starting.set(dictationId, attempt);
     let resolved;
@@ -363,11 +356,9 @@ export class DictationStreamManager {
     });
 
     this.streams.set(dictationId, {
-      dictationId,
       inputFormat: format,
       resumeOptions,
       stt,
-      inputRate,
       outputRate: stt.requiredSampleRate,
       resampler:
         inputRate === stt.requiredSampleRate

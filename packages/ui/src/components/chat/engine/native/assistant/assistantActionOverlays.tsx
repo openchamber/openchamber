@@ -88,5 +88,5 @@ export function assistantActionOverlay(kind: MenuKind, anchor: HTMLElement, clos
 export function assistantActionDialog(kind: 'fork' | 'plan' | { session: Session; turnId: string }, args: DialogArgs) {
     if (kind === 'fork') return <ForkDialog {...args} />;
     if (kind === 'plan') return <PlanDialog {...args} />;
-    return <AskOtherModelsDialog open session={kind.session} turnUserMessageId={kind.turnId} onOpenChange={(open) => { if (!open) args.close(); }} />;
+    return <AskOtherModelsDialog session={kind.session} turnUserMessageId={kind.turnId} onOpenChange={(open) => { if (!open) args.close(); }} />;
 }

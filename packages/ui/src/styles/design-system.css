@@ -19,15 +19,23 @@
     --oc-scrollbar-thumb: oklch(0.32 0.03 50 / 0.18);
     --oc-scrollbar-thumb-hover: oklch(0.32 0.03 50 / 0.36);
     --padding-scale: 1;
-    /* Shared glass surfaces. Semantic surface tokens provide each tint. */
+    /* Shared glass. Transient surfaces (menus, pickers, tooltips, toasts) tint
+       the page behind them heavily and pull its brightness toward the theme, so
+       text stays readable over an opposite background. --oc-glass-surface is
+       the opaque tint; cssGenerator.ts computes it per theme. */
+    --oc-glass-surface: var(--surface-background);
     --oc-glass-blur: 22px;
-    --oc-glass-opacity: 52%;
-    /* Menus and popovers are glass like the panels: what is behind them
-       shows through, softened. The maintainer set this by eye; a fill high
-       enough to hide text behind them reads as an opaque box and was reverted. */
-    --oc-glass-popover-opacity: 50%;
-    --oc-glass-tooltip-opacity: 62%;
-    --oc-glass-saturation: 1.24;
+    --oc-glass-brightness: 1.15;
+    --oc-glass-saturation: 1.2;
+    --oc-glass-popover-opacity: 86%;
+    --oc-glass-tooltip-opacity: 87%;
+    /* The composer and modal windows: opaque, a small step above the canvas in
+       dark themes and the canvas itself in light ones. */
+    --oc-chrome-fill: var(--surface-background);
+    /* Fixed silhouettes, scaled by the theme's corners. */
+    --oc-radius-tile: calc(0.5625rem * var(--oc-corners, 1)); /* 9px */
+    --oc-radius-panel: calc(0.75rem * var(--oc-corners, 1)); /* 12px */
+    --oc-radius-window: calc(0.875rem * var(--oc-corners, 1)); /* 14px */
     /* Tone steps of flat tiles (.oc-tile and its inset and hover). Dark themes
        take smaller steps: the same mix of text colour reads about 1.6 times
        stronger near black (ΔL* 4 against 2.5 in light), so cards stood out
@@ -60,35 +68,41 @@
     --oc-edge: color-mix(in srgb, var(--interactive-border) 70%, transparent);
     --oc-edge-strong: var(--interactive-border);
 
-    /* Elevation. Every lifted surface takes one of three levels: raised sits
-       in the layout (the composer, panels beside the chat), floating opens
-       over it (menus, popovers, autocompletes), the button level is a
-       pressable control. Each is the app's glass edge at half a pixel (a
-       hairline ring and a lit top line) over soft shadows. Dark themes give
-       the edge two hairlines, dark outside and light inside, since a single
-       ring either vanishes or glows on a dark page. The ring is drawn in the
-       shadow so it never shifts layout. */
-    --oc-elevation-ring: rgb(0 0 0 / 0.14);
+    /* Text one step below the title and above muted: tool groups, section
+       headers. */
+    --oc-text-intermediate: color-mix(in oklab, var(--surface-foreground) 60%, var(--surface-muted-foreground));
+
+    /* Keyboard focus: a neutral line in every theme. Recomputed on the focused
+       element (:focus-visible below) from the text colour around it. */
+    --oc-focus-ring: color-mix(in srgb, var(--foreground) 60%, transparent);
+
+    /* Elevation. Raised sits in the layout (the composer, panels beside the
+       chat), floating opens over it (menus, popovers, autocompletes), tooltip
+       is floating's small sibling, button is a pressable control. Each is a
+       half-pixel hairline over a soft, diffused shadow. The ring is drawn in
+       the shadow so it never shifts layout; dark themes draw it inside and
+       light, with no dark outline around it. */
+    --oc-elevation-ring: rgb(0 0 0 / 0.12);
     --oc-elevation-button:
-      0 1px 1.5px 0 rgb(0 0 0 / 0.08),
-      0 0 0 0.5px rgb(0 0 0 / 0.14);
+      0 1px 1.5px 0 rgb(0 0 0 / 0.05),
+      0 0 0 0.5px var(--oc-elevation-ring);
     /* The raised level's cast shadow alone, for a surface that draws its own
        edge (oc-panel-edge's inset ring). */
     --oc-elevation-raised-shadow:
-      0 1px 2px -0.5px rgb(0 0 0 / 0.06),
-      0 4px 10px -2px rgb(0 0 0 / 0.07);
+      0 1px 2px -1px rgb(0 0 0 / 0.05),
+      0 6px 18px -6px rgb(0 0 0 / 0.08);
     --oc-elevation-raised:
-      inset 0 1px 0 0 rgb(255 255 255 / 0.7),
       0 0 0 0.5px var(--oc-elevation-ring),
       var(--oc-elevation-raised-shadow);
-    /* Over the light chat a menu read as a pale stain: the floating level
-       casts a deeper shadow than the raised one, so it lifts off the page. */
     --oc-elevation-floating:
-      inset 0 1px 0 0 rgb(255 255 255 / 0.7),
+      inset 0 0.5px 0 0 rgb(255 255 255 / 0.7),
       0 0 0 0.5px var(--oc-elevation-ring),
-      0 1px 2px -0.5px rgb(0 0 0 / 0.08),
-      0 4px 10px -2px rgb(0 0 0 / 0.11),
-      0 14px 28px -6px rgb(0 0 0 / 0.12);
+      0 2px 6px -2px rgb(0 0 0 / 0.07),
+      0 16px 36px -10px rgb(0 0 0 / 0.16);
+    --oc-elevation-tooltip:
+      0 0 0 0.5px var(--oc-elevation-ring),
+      0 1px 2px 0 rgb(0 0 0 / 0.04),
+      0 4px 12px -4px rgb(0 0 0 / 0.12);
 
     /* Motion: springs traced as linear() easings (lib/motion/springs.ts,
        whose test keeps these in step). Popups open on the popup spring and
@@ -148,29 +162,30 @@
     --oc-tile-hover-tone: 5.5%;
     --oc-elevation-ring: rgb(255 255 255 / 0.08);
     --oc-elevation-button:
-      inset 0 1px 0 0 rgb(255 255 255 / 0.04),
       inset 0 0 0 0.5px var(--oc-elevation-ring),
-      0 0 0 0.5px rgb(0 0 0 / 0.55),
-      0 1px 2px 0 rgb(0 0 0 / 0.4);
+      0 1px 2px 0 rgb(0 0 0 / 0.16);
     --oc-elevation-raised-shadow:
-      0 2px 4px 0 rgb(0 0 0 / 0.25),
-      0 1px 2px 0 rgb(0 0 0 / 0.25);
+      0 1px 2px 0 rgb(0 0 0 / 0.14),
+      0 8px 24px -8px rgb(0 0 0 / 0.32);
     --oc-elevation-raised:
-      inset 0 1px 0 0 rgb(255 255 255 / 0.04),
       inset 0 0 0 0.5px var(--oc-elevation-ring),
-      0 0 0 0.5px rgb(0 0 0 / 0.55),
       var(--oc-elevation-raised-shadow);
     --oc-elevation-floating:
-      inset 0 1px 0 0 rgb(255 255 255 / 0.04),
+      inset 0 0.5px 0 0 rgb(255 255 255 / 0.05),
       inset 0 0 0 0.5px var(--oc-elevation-ring),
-      0 0 0 0.5px rgb(0 0 0 / 0.55),
-      0 8px 16px 0 rgb(0 0 0 / 0.25),
-      0 4px 8px 0 rgb(0 0 0 / 0.25);
+      0 2px 6px 0 rgb(0 0 0 / 0.18),
+      0 18px 44px -10px rgb(0 0 0 / 0.5);
+    --oc-elevation-tooltip:
+      inset 0 0 0 0.5px var(--oc-elevation-ring),
+      0 1px 2px 0 rgb(0 0 0 / 0.16),
+      0 4px 12px -4px rgb(0 0 0 / 0.32);
+    --oc-glass-surface: var(--surface-elevated);
     --oc-glass-blur: 26px;
-    --oc-glass-opacity: 50%;
-    --oc-glass-popover-opacity: 52%;
-    --oc-glass-tooltip-opacity: 64%;
-    --oc-glass-saturation: 1.16;
+    --oc-glass-brightness: 0.56;
+    --oc-glass-saturation: 1.65;
+    --oc-glass-popover-opacity: 78%;
+    --oc-glass-tooltip-opacity: 78%;
+    --oc-chrome-fill: color-mix(in oklab, var(--surface-elevated) 62%, var(--surface-background));
     /* Default Dark Theme - using OKLCH color space */
     --background: oklch(0.16 0.01 30); /* #151313 */
     --foreground: oklch(0.85 0.02 90); /* #cdccc3 */
@@ -306,7 +321,7 @@
   }
 
   .markdown-content details > summary:focus-visible {
-    outline: 2px solid var(--interactive-focus-ring);
+    outline: 1.5px solid var(--oc-focus-ring);
     outline-offset: 2px;
   }
 
@@ -387,7 +402,7 @@
 
   .focus-ring-accent:focus-visible,
   [data-focus-ring="accent"]:focus-visible {
-    outline: 2px solid var(--interactive-focus-ring) !important;
+    outline: 1.5px solid var(--oc-focus-ring) !important;
     outline-offset: 2px !important;
     box-shadow: none !important;
   }
@@ -439,22 +454,32 @@
 .oc-glass-tooltip,
 .oc-glass-panel {
   background-color: color-mix(in srgb, var(--oc-glass-color) var(--oc-glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--oc-glass-blur)) saturate(var(--oc-glass-saturation));
-  backdrop-filter: blur(var(--oc-glass-blur)) saturate(var(--oc-glass-saturation)) var(--oc-glass-after-blur,);
+  -webkit-backdrop-filter: blur(var(--oc-glass-blur)) brightness(var(--oc-glass-brightness)) saturate(var(--oc-glass-saturation));
+  backdrop-filter: blur(var(--oc-glass-blur)) brightness(var(--oc-glass-brightness)) saturate(var(--oc-glass-saturation)) var(--oc-glass-after-blur,);
 }
 
-.oc-glass-popover {
-  --oc-glass-color: var(--surface-elevated);
+.oc-glass-popover,
+.oc-glass-panel {
+  --oc-glass-color: var(--oc-glass-surface);
   --oc-glass-opacity: var(--oc-glass-popover-opacity);
 }
 
 .oc-glass-tooltip {
-  --oc-glass-color: var(--surface-elevated);
+  --oc-glass-color: var(--oc-glass-surface);
   --oc-glass-opacity: var(--oc-glass-tooltip-opacity);
+  box-shadow: var(--oc-elevation-tooltip);
+}
+
+/* What shows through glass lowers contrast, so secondary text there steps
+   toward the full text colour. */
+.oc-glass-popover,
+.oc-glass-tooltip {
+  --muted-foreground: color-mix(in oklab, var(--surface-elevated-foreground) 25%, var(--surface-muted-foreground));
 }
 
 .oc-glass-panel {
   --oc-glass-color: var(--surface-muted);
+  --muted-foreground: color-mix(in oklab, var(--surface-foreground) 25%, var(--surface-muted-foreground));
 }
 
 /* Surfaces that are always on screen over the moving transcript: the
@@ -466,12 +491,10 @@
   background-color: var(--surface-elevated);
 }
 
-/* In dark themes the elevated fill stood out against the chat as a bright
-   block under everything the user reads. These surfaces sit 40% of the way
-   from the chat's background to it; their ring, lit top line and shadow
-   still lift them. Menus and cards keep the full elevated fill. */
+/* In dark themes the full elevated fill stood out against the chat as a bright
+   block under everything the user reads, so these take the chrome fill, a small
+   step above the canvas. */
 .dark .oc-surface-floating {
-  --oc-chrome-fill: color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background));
   background-color: var(--oc-chrome-fill);
 }
 
@@ -487,6 +510,7 @@
 .oc-composer-surface {
   --oc-composer-foreground: var(--surface-elevated-foreground);
   --oc-composer-background: var(--surface-elevated);
+  caret-color: var(--primary-base, var(--primary));
 }
 
 /* The fill and its text go together: on the canvas fill the composer and its
@@ -532,18 +556,9 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   background-color: color-mix(in srgb, var(--oc-action-disc-fg) 9%, var(--oc-action-disc-bg));
 }
 
-/* The desktop composer box in dark themes: the text fields' faint sheen,
-   fading down from the lit top edge. Light themes keep the plain fill. */
-.dark .oc-composer-sheen {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--foreground) 1%, transparent),
-    transparent 50%
-  );
-}
-
 /* The composer is a place to type and part of the layout, so it sits one
-   level lower than the menus that open over it. */
+   level lower than the menus that open over it. Its edge is the same with and
+   without focus: the caret marks where typing goes. */
 .oc-glass-floating.oc-composer-sheen {
   box-shadow: var(--oc-elevation-raised);
 }
@@ -612,15 +627,15 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
   .oc-glass-workspace.dark .oc-acrylic {
     /* Acrylic passes more desktop colour through than sidebar vibrancy. */
-    --oc-dark-tint-opacity: 68%;
+    --oc-dark-tint-opacity: 64%;
   }
 
   .oc-glass-workspace.dark .oc-workspace {
-    --oc-glass-tint: color-mix(in srgb, var(--oc-shell-base) var(--oc-dark-tint-opacity, 50%), transparent);
+    --oc-glass-tint: color-mix(in srgb, var(--oc-shell-base) var(--oc-dark-tint-opacity, 46%), transparent);
   }
 
   .oc-glass-workspace .oc-workspace {
-    background: var(--oc-window-tint, var(--oc-glass-tint, color-mix(in srgb, var(--oc-shell-base) 90%, transparent)));
+    background: var(--oc-window-tint, var(--oc-glass-tint, color-mix(in srgb, var(--oc-shell-base) 86%, transparent)));
   }
 
   .oc-glass-workspace [data-left-sidebar] {
@@ -633,12 +648,23 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 }
 
 .oc-workspace-panel {
-  border-radius: calc(12px * var(--oc-corners, 1));
+  border-radius: var(--oc-radius-panel);
+}
+
+/* The chat's width pin reads it as the width the gap is moving to. */
+@property --oc-chat-gap {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
 .oc-chat-frame {
   background-color: var(--background);
-  margin-inline-start: 0.5rem;
+}
+
+.oc-chat-gap {
+  --oc-chat-gap: 0.5rem;
+  width: var(--oc-chat-gap);
 }
 
 /* An opaque scrolling layer lets Chromium skip blending the transcript
@@ -653,28 +679,28 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   margin-block: var(--oc-header-height) 0.5rem;
 }
 
-.oc-sidebar-resize + div .oc-chat-frame {
-  margin-inline-start: 0;
+.oc-sidebar-resize:not([hidden]) + div .oc-chat-gap {
+  --oc-chat-gap: 0px;
 }
 
-.oc-sidebar-resize + div [data-context-zone="left"] > [data-zone-card],
-.oc-sidebar-resize + div [data-context-zone="bottom"] > [data-zone-card] {
+.oc-sidebar-resize:not([hidden]) + div [data-context-zone="left"] > [data-zone-card],
+.oc-sidebar-resize:not([hidden]) + div [data-context-zone="bottom"] > [data-zone-card] {
   --oc-sidebar-gap: 0px;
 }
 
 /* A zone closed at rest drops this inline (`ContextPanel`): a clip path also
    clips the fixed stage on which a browser page is captured. */
-.oc-sidebar-resize + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
+.oc-sidebar-resize:not([hidden]) + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
   overflow-clip-margin: 16px;
   clip-path: inset(0 0 0 -16px);
 }
 
-[dir="rtl"] .oc-sidebar-resize + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
+[dir="rtl"] .oc-sidebar-resize:not([hidden]) + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
   clip-path: inset(0 -16px 0 0);
 }
 
-.oc-workspace [data-context-zone="left"][data-context-panel-open="true"] + [data-chat-area] .oc-chat-frame {
-  margin-inline-start: 0;
+.oc-workspace [data-context-zone="left"][data-context-panel-open="true"] + [data-chat-area] .oc-chat-gap {
+  --oc-chat-gap: 0px;
 }
 
 /* Dark themes add a faint lit top line to the hairline. */
@@ -716,51 +742,39 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 }
 }
 
-/* Lit controls: the active tab pill (oc-raised) and every text field
+/* Controls with an edge: the active tab pill (oc-raised) and every text field
    (oc-raised oc-field). The hairline colour lives in --oc-raised-edge so
    states change only it. Edges are inset, so a field inside a clipping
    container keeps them. Layered as components, so a call site's shadow-none
    or ring-0 still drops the edge for a chromeless field.
 
-   Light themes paint the elevated surface darker than the canvas, so lighting
-   it from above made fields look like buttons. There a field is pressed into
-   the page (crisp hairline, faint inner shadow) and a raised pill lifts on a
-   short shadow. Dark themes paint elevated lighter, and both field and pill
-   take the dropdown's lighting: a lit top edge, a soft sheen fading down and
-   a shadow below. */
+   A pill lifts gently on a short shadow. A field is matte: its fill and a
+   half-pixel edge, no shadow or gradient of light. */
 @layer components {
 .oc-raised {
-  /* The button level, with its ring inset. The ring is half a pixel at rest
-     and a full one on a focused field, so focus still reads. */
-  --oc-raised-edge: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --oc-raised-edge: color-mix(in srgb, var(--foreground) 11%, transparent);
   --oc-raised-edge-width: 0.5px;
   box-shadow:
     inset 0 0 0 var(--oc-raised-edge-width) var(--oc-raised-edge),
-    0 1px 1.5px 0 rgb(0 0 0 / 0.08);
-}
-
-.oc-field {
-  box-shadow:
-    inset 0 0 0 var(--oc-raised-edge-width, 0.5px) var(--oc-raised-edge),
-    inset 0 1px 2px 0 rgb(0 0 0 / 0.04);
+    0 1px 2px 0 rgb(0 0 0 / 0.07);
 }
 
 .dark .oc-raised {
-  --oc-raised-edge: color-mix(in srgb, var(--foreground) 14%, transparent);
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--foreground) 1%, transparent),
-    transparent 50%
-  );
   box-shadow:
-    inset 0 0.5px 0 0 color-mix(in srgb, var(--foreground) 8%, transparent),
+    inset 0 0.5px 0 0 color-mix(in srgb, var(--foreground) 6%, transparent),
     inset 0 0 0 var(--oc-raised-edge-width) var(--oc-raised-edge),
-    0 1px 2px 0 rgb(0 0 0 / 0.4);
+    0 1px 2px 0 rgb(0 0 0 / 0.2);
 }
 
-/* A text field shares the controls' light but sits a tone lower: its fill is
-   washed halfway toward the canvas, so a field reads as a place to type and
-   the buttons and pickers beside it as things to press. */
+.oc-field,
+.dark .oc-raised.oc-field {
+  --oc-raised-edge: color-mix(in srgb, var(--foreground) 16%, transparent);
+  caret-color: var(--primary-base, var(--primary));
+  box-shadow: inset 0 0 0 var(--oc-raised-edge-width, 0.5px) var(--oc-raised-edge);
+}
+
+/* In dark themes a field's fill is washed halfway toward the canvas, so it
+   reads as a place to type and the pickers beside it as things to press. */
 .dark .oc-raised.oc-field {
   background-image: linear-gradient(
     color-mix(in srgb, var(--surface-background) 50%, transparent),
@@ -773,52 +787,33 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   background-image: none;
 }
 
-/* A text field shows focus by brightening its own hairline, with no ring
-   around it: the caret already marks where typing goes. An invalid field
-   keeps the error colour, focused or not. */
-.oc-field:focus,
-.oc-field:focus-within {
-  --oc-raised-edge: color-mix(in srgb, var(--foreground) 26%, transparent);
+/* A text field shows focus by brightening its own hairline to a full pixel,
+   with no ring around it. An invalid field keeps the error colour, focused or
+   not. The .dark selectors match the resting rule's weight. */
+.oc-field:is(:focus, :focus-within),
+.dark .oc-raised.oc-field:is(:focus, :focus-within) {
+  --oc-raised-edge: color-mix(in srgb, var(--foreground) 45%, transparent);
   --oc-raised-edge-width: 1px;
 }
 
 .oc-field:is([aria-invalid="true"], [data-invalid]),
-.oc-field:is([aria-invalid="true"], [data-invalid]):is(:focus, :focus-within) {
+.oc-field:is([aria-invalid="true"], [data-invalid]):is(:focus, :focus-within),
+.dark .oc-raised.oc-field:is([aria-invalid="true"], [data-invalid]),
+.dark .oc-raised.oc-field:is([aria-invalid="true"], [data-invalid]):is(:focus, :focus-within) {
   --oc-raised-edge: var(--status-error);
   --oc-raised-edge-width: 1px;
 }
 
-/* The track a raised pill moves in reads as pressed in. */
+/* The track a raised pill moves in: its tone does the work, the shadow only
+   hints at depth. */
 .oc-recessed {
-  box-shadow: inset 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  box-shadow: inset 0 0.5px 1px 0 rgb(0 0 0 / 0.03);
 }
 
 .dark .oc-recessed {
-  box-shadow: inset 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  box-shadow: inset 0 0.5px 1px 0 rgb(0 0 0 / 0.16);
 }
 
-/* Filled buttons (primary, destructive, info) keep their tinted border as the
-   edge and take the controls' light on top of it: a lit top line and a short
-   shadow, the dark themes' faint sheen. Pressed, the button sinks flat. */
-.oc-raised-button {
-  box-shadow:
-    inset 0 1px 0 0 rgb(255 255 255 / 0.2),
-    0 1px 1.5px 0 rgb(0 0 0 / 0.1);
-}
-
-.dark .oc-raised-button {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--foreground) 1%, transparent),
-    transparent 50%
-  );
-  box-shadow:
-    inset 0 1px 0 0 color-mix(in srgb, var(--foreground) 1.5%, transparent),
-    0 1px 1px 0 rgb(0 0 0 / 0.28),
-    0 2px 3px -2px rgb(0 0 0 / 0.2);
-}
-
-.oc-raised-button:active,
 .oc-raised:is(button, [role="button"]):active {
   background-image: none;
   box-shadow: inset 0 0 0 var(--oc-raised-edge-width, 1px) var(--oc-raised-edge, transparent);
@@ -831,6 +826,12 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
    neutral pill) is the next, and hover adds a step to what it sits on. */
 .oc-tile {
   background-color: color-mix(in srgb, var(--foreground) var(--oc-tile-tone), transparent);
+}
+
+/* A card-sized tile takes the inner-tile radius, one step inside the 12px
+   panel it sits in. Tiles with any other radius chose it on purpose. */
+.oc-tile.rounded-xl {
+  --radius-xl: var(--oc-radius-tile);
 }
 
 /* A row in the composer's top slot (goal, background commands, queue, hints).
@@ -944,26 +945,13 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   }
 }
 
-/* Keyboard focus draws no ring anywhere in the app. Chromium matches
-   :focus-visible not only on Tab but whenever focus moves after a key press
-   (a menu closed with Escape hands focus back to its trigger), so rings
-   surfaced at random. A focused control takes the hover fill instead, which
-   still shows where Tab is. Unlayered, so it outranks the ring utilities on
-   every component; text fields mark focus with their own edge (oc-field). */
-:focus-visible {
-  --tw-ring-color: transparent;
-  --tw-ring-offset-width: 0px;
-  outline: none;
-}
-
-:where(button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="switch"], [role="radio"]):focus-visible {
-  background-image: linear-gradient(var(--interactive-hover), var(--interactive-hover));
-}
-
 /* A modal window (dialogs, the command palette, Settings) lifts off the
    dimmed page: the half-pixel ring of every lifted surface as its edge, a
-   wide soft shadow plus a tighter one under it. */
+   wide soft shadow plus tighter ones under it. */
 .oc-modal-shadow {
+  /* An opaque window a small step above the canvas; bg-background inside it,
+     sticky headers included, follows. */
+  --background: var(--oc-chrome-fill);
   box-shadow:
     0 0 0 0.5px var(--oc-elevation-ring),
     0 2px 6px -1px rgb(0 0 0 / 0.053),
@@ -974,21 +962,21 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 .dark .oc-modal-shadow {
   box-shadow:
     0 0 0 0.5px var(--oc-elevation-ring),
-    0 2px 6px -1px rgb(0 0 0 / 0.3),
-    0 12px 28px -6px rgb(0 0 0 / 0.45),
-    0 32px 72px -12px rgb(0 0 0 / 0.6);
+    0 2px 6px -1px rgb(0 0 0 / 0.2),
+    0 12px 28px -6px rgb(0 0 0 / 0.32),
+    0 32px 72px -12px rgb(0 0 0 / 0.5);
 }
 
 /* Window corners for modal windows. A squircle needs a larger radius than a
    circular arc to look the same size; it reads as a continuous curve. */
 .oc-window-corners {
-  border-radius: calc(0.75rem * var(--oc-corners, 1));
+  border-radius: var(--oc-radius-window);
 }
 
 @supports (corner-shape: squircle) {
   .oc-window-corners {
     corner-shape: squircle;
-    border-radius: calc(1.25rem * var(--oc-corners, 1));
+    border-radius: calc(1.4375rem * var(--oc-corners, 1));
   }
 }
 
@@ -1009,8 +997,8 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 }
 
 .oc-glass-backdrop {
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px) var(--oc-glass-after-blur,);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px) var(--oc-glass-after-blur,);
 }
 
 /* Chromium partial-redraw workaround for glass over glass. When a layer
@@ -1024,9 +1012,9 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
    redraw to the whole frame. Other frames keep redrawing in parts. It blurs
    only the page background, so it is invisible. It exists only while a glass
    popup is open (GlassRedrawGuard), so streaming with nothing open pays
-   nothing for it. */
-html[data-glass-redraw-guard] body::before {
-  content: '';
+   nothing for it. It is an element: as body::before it made Chromium
+   describe the whole page again to accessibility clients on every popup. */
+body > .oc-glass-redraw-guard {
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -1034,22 +1022,6 @@ html[data-glass-redraw-guard] body::before {
   background-color: rgb(0 0 0 / 0.004);
   -webkit-backdrop-filter: blur(1px);
   backdrop-filter: blur(1px);
-}
-
-/* The recap hint lies under the latest answer's footer, over the band the
-   transcript keeps above the composer (MessageBody). A panel docked there
-   (queue, suggestion, BTW) takes that band, so the hint hides while any panel
-   is mounted. See ComposerFloatingPanel. ChatViewport keys the hint by
-   session, so a switch never plays the previous session's fade. */
-[data-composer-bound][data-floating-panel] .oc-recap-hint {
-  opacity: 0;
-}
-
-/* The same goes for a composer taller than at rest (a top row, more lines of
-   text): it grows into the band, under the hint. See the composer slot
-   observer in ChatContainer. */
-[data-composer-bound][data-composer-grown] .oc-recap-hint {
-  opacity: 0;
 }
 
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
@@ -1070,8 +1042,8 @@ html[data-glass-redraw-guard] body::before {
   }
 
   /* Without glass there is nothing to repaint stale. */
-  html[data-glass-redraw-guard] body::before {
-    content: none;
+  body > .oc-glass-redraw-guard {
+    display: none;
   }
 
   .oc-glass-popover,
@@ -1080,6 +1052,78 @@ html[data-glass-redraw-guard] body::before {
     background-color: var(--oc-glass-color);
   }
 }
+}
+
+/* Forced colours drop shadows, which draw every edge here, and keep a fill's
+   alpha, which would leave glass see-through. Outside the layer, so an
+   outline-none utility on an input does not take its edge away. */
+@media (forced-colors: active) {
+  .oc-glass-popover,
+  .oc-glass-tooltip,
+  .oc-glass-panel {
+    background-color: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .oc-glass-popover,
+  .oc-glass-tooltip,
+  .oc-modal-shadow,
+  .oc-composer-surface,
+  .oc-raised {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .oc-field:is(:focus, :focus-within) {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* Keyboard focus: one neutral line in every theme, drawn as an outline so it
+   never moves layout. It sits inside the control, where a scrolling list or a
+   clipped toolbar cannot cut it; a control filled with the text colour sets
+   --oc-focus-offset to a positive length to keep it visible. Text fields mark
+   focus with their own edge (oc-field), and menu rows with their highlight.
+   Outside every layer, so it outranks the outline-none and ring utilities on
+   the components. */
+@layer base {
+  :focus-visible {
+    outline: 1.5px solid var(--oc-focus-ring);
+    outline-offset: var(--oc-focus-offset, -1.5px);
+  }
+
+  /* A large area the reader clicked, not reached with Tab (lib/pointerFocus.ts). */
+  [data-pointer-focus]:focus-visible {
+    outline: none;
+  }
+}
+
+:focus-visible {
+  --oc-focus-ring: color-mix(in srgb, var(--foreground) 60%, transparent);
+}
+
+:focus-visible:where(:not([aria-invalid="true"])) {
+  --tw-ring-color: var(--oc-focus-ring);
+}
+
+:where(button, a[href], summary, [role="button"], [role="tab"], [role="checkbox"], [role="switch"], [role="radio"], [role="treeitem"]):where(:not([role^="menuitem"], [role="option"])):focus-visible {
+  --tw-ring-color: transparent;
+  --tw-ring-offset-width: 0px;
+  outline: 1.5px solid var(--oc-focus-ring);
+  outline-offset: var(--oc-focus-offset, -1.5px);
+}
+
+/* A file tree row also keeps the hover fill: its sticky end lane paints the
+   same one over the row (oc-file-tree-row in index.css). */
+.oc-file-tree-row:focus-visible {
+  background-image: linear-gradient(var(--interactive-hover), var(--interactive-hover));
+}
+
+@media (forced-colors: active) {
+  :where(button, a[href], summary, [role="button"], [role="tab"], [role="checkbox"], [role="switch"], [role="radio"], [role="treeitem"]):where(:not([role^="menuitem"], [role="option"])):focus-visible {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* Radii stay variables in the utilities (not inlined) and scale with

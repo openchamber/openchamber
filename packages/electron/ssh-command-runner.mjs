@@ -46,8 +46,6 @@ export const runBoundedSshOutput = ({
   maxCaptureChars,
   timeoutMs,
   onTimeout,
-  setTimeoutFn = setTimeout,
-  clearTimeoutFn = clearTimeout,
 }) => new Promise((resolve, reject) => {
   const child = spawnChild();
   let stdout = '';
@@ -57,7 +55,7 @@ export const runBoundedSshOutput = ({
 
   const cleanup = () => {
     if (timer !== null) {
-      clearTimeoutFn(timer);
+      clearTimeout(timer);
       timer = null;
     }
     child.stdout?.removeListener?.('data', onStdout);
@@ -98,7 +96,7 @@ export const runBoundedSshOutput = ({
   child.on('close', onClose);
 
   if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-    timer = setTimeoutFn(() => {
+    timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       cleanup();

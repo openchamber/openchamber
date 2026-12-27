@@ -18,8 +18,9 @@ const summary = z.object({
   total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
   questions: z.array(z.object({ key: z.string(), question: z.string() })),
 });
-function decode(body: string) {
-  const pool = poolSchema.parse(JSON.parse(body));
+const parseBody = (body: string): Pool => poolSchema.parse(JSON.parse(body));
+const isLive = (pool: Pool) => pool.outbox.length > 0 || pool.state !== 'done' && pool.state !== 'stopped';
+function withLegacyVerify(pool: Pool) {
   if (!pool.explicitVerification) {
     for (const task of pool.tasks) if (task.role === 'verify') task.legacyVerify = true;
   }
@@ -114,13 +115,24 @@ function taskDetails(task: Item) {
 export function createPoolStore(dataDir: string) {
   let connection: SqliteConnection | undefined;
   const open = () => connection ??= openOrchestrator(dataDir);
+  const checkedBodies = new Map<string, { body: string; checked: string }>();
+  const decode = (body: string, id?: string) => {
+    const known = id === undefined ? undefined : checkedBodies.get(id);
+    if (known?.body === body) {
+      const pool: Pool = JSON.parse(known.checked);
+      return withLegacyVerify(pool);
+    }
+    const pool = parseBody(body);
+    if (id !== undefined && isLive(pool)) checkedBodies.set(id, { body, checked: JSON.stringify(pool) });
+    return withLegacyVerify(pool);
+  };
   const exists = () => Boolean(connection) || hasOrchestrator(dataDir, 'pools');
   const active = () => !exists() ? [] : open().all('SELECT body FROM pools WHERE active=1 ORDER BY rowid').map(value => decode(row.parse(value).body));
   const owned = (owner: string) => !exists() ? [] : open().all('SELECT summary AS body FROM pools WHERE owner=? ORDER BY rowid DESC', [owner])
     .map(value => summary.parse(JSON.parse(row.parse(value).body)));
   const get = (id: string) => {
     const value = open().all('SELECT body FROM pools WHERE id=?', [id])[0];
-    return value ? decode(row.parse(value).body) : null;
+    return value ? decode(row.parse(value).body, id) : null;
   };
   function plans(poolId?: string) {
     if (!exists()) return [];
@@ -175,7 +187,9 @@ export function createPoolStore(dataDir: string) {
       const validated = poolSchema.parse(pool);
       const body = JSON.stringify(validated);
       indexPool(db, validated);
-      const live = pool.outbox.length > 0 || pool.state !== 'done' && pool.state !== 'stopped';
+      const live = isLive(pool);
+      if (live) checkedBodies.set(pool.poolId, { body, checked: body });
+      else checkedBodies.delete(pool.poolId);
       db.run('INSERT INTO pools VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,body=excluded.body,summary=excluded.summary',
         [pool.poolId, pool.owner, Number(live), body, JSON.stringify(projection(pool))]);
     }));
@@ -185,5 +199,5 @@ export function createPoolStore(dataDir: string) {
       saveArtifacts(open(), poolId, key, inputs, captured),
     latest: (id: string) => latest(open(), id),
     page: (id: string, input: Parameters<typeof page>[2]) => page(open(), id, input),
-    exists, close() { connection?.close(); connection = undefined; } };
+    exists, close() { connection?.close(); connection = undefined; checkedBodies.clear(); } };
 }

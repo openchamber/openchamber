@@ -3,6 +3,7 @@ import './plugin-runtime.mjs';
 
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { schedulePacking } from './history-schedule.mjs';
 import { NodeRuntime, NodeServices } from '@effect/platform-node';
 import { Effect, Schema } from 'effect';
 import { HttpServer } from 'effect/http';
@@ -17,6 +18,8 @@ const OPENCODE_CHANNEL = 'latest';
 const OPENCODE_ARTIFACT = 'openchamber';
 
 const truthy = (value) => value === '1' || value?.toLowerCase() === 'true';
+
+export const watchesFiles = () => !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER);
 
 export const databasePath = (data = Global.Path.data) => {
   const filename = process.env.OPENCODE_DB ?? 'opencode.db';
@@ -46,6 +49,7 @@ const readHandoff = Effect.fnUntraced(function* () {
 });
 
 const serve = Effect.fnUntraced(function* (options) {
+  yield* Effect.addFinalizer(() => Effect.promise(options.releaseWatcher));
   const handoff = yield* readHandoff();
   const global = yield* Global.Service;
   const environmentPassword = process.env.OPENCODE_PASSWORD || process.env.OPENCODE_SERVER_PASSWORD || undefined;
@@ -84,13 +88,17 @@ const serve = Effect.fnUntraced(function* (options) {
     },
     windows: { gitbash: process.env.OPENCODE_GIT_BASH_PATH },
     fs: {
-      filewatcher: !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER),
+      filewatcher: watchesFiles(),
       fff: process.env.OPENCODE_DISABLE_FFF === undefined ? process.platform !== 'win32' : !truthy(process.env.OPENCODE_DISABLE_FFF),
     },
   });
   const url = HttpServer.formatAddress(server.address);
   console.log(options.mode === 'stdio' ? JSON.stringify({ url }) : `server listening on ${url}`);
   if (!environmentPassword) console.log(`server password ${password}`);
+  const database = databasePath(global.data);
+  if (truthy(process.env.OPENCHAMBER_HISTORY_PACK) && database !== ':memory:') {
+    yield* Effect.acquireRelease(Effect.sync(() => schedulePacking(database)), (stop) => Effect.sync(stop));
+  }
   return yield* options.mode === 'stdio' ? waitForStdinClose() : Effect.never;
 });
 

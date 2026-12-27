@@ -67,10 +67,11 @@ export function MarkdownMermaid({ code, isIncomplete }: CustomRendererProps) {
   const copyTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const source = code.trimEnd();
   const [renderers, setRenderers] = React.useState(loadedMermaidRenderers);
+  const [loadFailed, setLoadFailed] = React.useState(false);
   React.useEffect(() => {
     if (renderers || isIncomplete) return;
     let cancelled = false;
-    loadMermaidRenderers().then((loaded) => { if (!cancelled) setRenderers(() => loaded); }, () => {});
+    loadMermaidRenderers().then((loaded) => { if (!cancelled) setRenderers(() => loaded); }, () => { if (!cancelled) setLoadFailed(true); });
     return () => { cancelled = true; };
   }, [renderers, isIncomplete]);
   const result = React.useMemo(
@@ -78,6 +79,7 @@ export function MarkdownMermaid({ code, isIncomplete }: CustomRendererProps) {
     [renderers, source, isIncomplete, mode],
   );
   const svg = result?.svg;
+  const drawing = mode === 'svg' && !isIncomplete && !renderers && !loadFailed;
   const text = result?.ascii || source;
 
   React.useEffect(() => {
@@ -197,6 +199,10 @@ export function MarkdownMermaid({ code, isIncomplete }: CustomRendererProps) {
           {svg ? (
             <div data-streamdown="mermaid-viewport">
               <MermaidSvg svg={purpose ? exportSvg() : svg} viewer={!purpose} />
+            </div>
+          ) : drawing ? (
+            <div data-streamdown="mermaid-viewport">
+              <pre data-streamdown="mermaid-ascii">{text}</pre>
             </div>
           ) : (
             <pre data-streamdown="mermaid-ascii">{text}</pre>

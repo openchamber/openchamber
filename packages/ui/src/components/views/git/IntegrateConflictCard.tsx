@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { Icon } from '@/components/icon/Icon';
@@ -27,7 +27,7 @@ export const IntegrateConflictCard: React.FC<{
   const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
   const setPendingInputText = useInputStore((s) => s.setPendingInputText);
   const setPendingSyntheticParts = useInputStore((s) => s.setPendingSyntheticParts);
-  const [acting, setActing] = React.useState(false);
+  const [acting, setActing] = React.useState<'abort' | 'continue' | 'currentSession' | 'newSession' | null>(null);
 
   const projects = useProjectsStore((s) => s.projects);
   const worktreesByProject = useSessionUIStore((s) => s.availableWorktreesByProject);
@@ -123,9 +123,18 @@ export const IntegrateConflictCard: React.FC<{
     ]);
   }, [currentSessionId, buildConflictContext, onActed, projectOfRepository, openNewSessionDraft, setPendingInputText, setPendingSyntheticParts, t]);
 
+  const resolveWithAi = async (useNewSession: boolean) => {
+    setActing(useNewSession ? 'newSession' : 'currentSession');
+    try {
+      await handleResolveWithAi(conflict, useNewSession);
+    } finally {
+      setActing(null);
+    }
+  };
+
   const act = async (action: 'abort' | 'continue') => {
     const isCurrent = captureRuntimeInstance();
-    setActing(true);
+    setActing(action);
     try {
       const result = await (action === 'abort' ? abortIntegrate : continueIntegrate)(conflict.state);
       if (!isCurrent()) return;
@@ -152,13 +161,13 @@ export const IntegrateConflictCard: React.FC<{
       if (!isCurrent()) return;
       toast.error(t('gitView.integrate.cherryPickContinueFailedToast'), { description: error instanceof Error ? error.message : String(error) });
     } finally {
-      setActing(false);
+      setActing(null);
       if (isCurrent()) await onActed();
     }
   };
 
   return (
-    <div className="rounded-md oc-tile p-3 space-y-2">
+    <div className="rounded-xl oc-tile p-3 space-y-2">
       <div className="typography-micro text-muted-foreground truncate">
         {conflict.state.sourceBranch} → {conflict.state.targetBranch}
       </div>
@@ -190,8 +199,8 @@ export const IntegrateConflictCard: React.FC<{
       ) : null}
       <div className="flex flex-wrap items-center gap-2 pt-1">
         {conflict.state.finish ? null : <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.abortOperation')}>
-          <Button size="sm" variant="ghost" className="typography-meta" disabled={acting} onClick={() => void act('abort')}>
-            {t('gitView.operation.abort')}
+          <Button size="sm" variant="ghost" disabled={acting !== null} aria-busy={acting === 'abort'} onClick={() => void act('abort')}>
+            <ButtonFeedback state={acting === 'abort' ? 'pending' : null}>{t('gitView.operation.abort')}</ButtonFeedback>
           </Button>
         </ButtonTooltip>}
         {!conflict.state.finish && conflict.details.unmergedFiles.length > 0 ? (
@@ -200,30 +209,35 @@ export const IntegrateConflictCard: React.FC<{
               <Button
                 size="sm"
                 variant="secondary"
-                className="typography-meta gap-1"
-                disabled={!currentSessionId}
-                onClick={() => void handleResolveWithAi(conflict, false)}
+                disabled={!currentSessionId || acting !== null}
+                aria-busy={acting === 'currentSession'}
+                onClick={() => void resolveWithAi(false)}
               >
-                <Icon name="sparkling" className="size-3.5" />
-                {t('gitView.integrate.currentSession')}
+                <ButtonFeedback state={acting === 'currentSession' ? 'pending' : null}>
+                  <Icon name="sparkling" className="size-3.5" />
+                  {t('gitView.integrate.currentSession')}
+                </ButtonFeedback>
               </Button>
             </ButtonTooltip>
             <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.resolveInNewSession')}>
               <Button
                 size="sm"
                 variant="secondary"
-                className="typography-meta gap-1"
-                onClick={() => void handleResolveWithAi(conflict, true)}
+                disabled={acting !== null}
+                aria-busy={acting === 'newSession'}
+                onClick={() => void resolveWithAi(true)}
               >
-                <Icon name="sparkling" className="size-3.5" />
-                {t('gitView.integrate.newSession')}
+                <ButtonFeedback state={acting === 'newSession' ? 'pending' : null}>
+                  <Icon name="sparkling" className="size-3.5" />
+                  {t('gitView.integrate.newSession')}
+                </ButtonFeedback>
               </Button>
             </ButtonTooltip>
           </>
         ) : null}
         <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.continueOperation')}>
-          <Button size="sm" className="typography-meta" disabled={acting} onClick={() => void act('continue')}>
-            {t('gitView.operation.continue')}
+          <Button size="sm" disabled={acting !== null} aria-busy={acting === 'continue'} onClick={() => void act('continue')}>
+            <ButtonFeedback state={acting === 'continue' ? 'pending' : null}>{t('gitView.operation.continue')}</ButtonFeedback>
           </Button>
         </ButtonTooltip>
       </div>

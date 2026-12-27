@@ -59,7 +59,7 @@ export function findPairedDeclarations(files) {
 
 export function checkServerTypes(root = webRoot, lint = process.argv.includes('--lint')) {
   const repo = path.resolve(webRoot, '../..');
-  const cache = root === webRoot && process.env.OPENCHAMBER_FAST_GATE === '1' && gateCache(repo);
+  const cache = root === webRoot && gateCache(repo);
   const files = findServerTypeScript(root);
   const paired = findPairedDeclarations(files);
   if (paired.length) {

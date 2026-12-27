@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { getDefaultTheme } from '@/lib/theme/themes';
+import { contrastRatio } from '@/lib/theme/color';
+import { getDefaultTheme, themes } from '@/lib/theme/themes';
 
 import {
     buildHtmlRenderDocument,
@@ -99,7 +100,7 @@ describe('answer state', () => {
 
     test('gives every page the ready kit classes the tool description names, kept across a theme switch', () => {
         const document = buildHtmlRenderDocument('<p>a</p>', theme);
-        for (const rule of ['.oc-box{', '.oc-muted{', '.oc-table{', '.oc-num{', '.oc-badge{', '.oc-badge[data-tone=error]{', '.oc-dot{', '.oc-bar{', '.oc-field{', '.oc-input{', '.oc-switch{', '.oc-segmented{', '.oc-button[data-variant=outline]{', '.oc-button[data-variant=destructive]{']) {
+        for (const rule of ['.oc-box{', '.oc-muted{', '.oc-table{', '.oc-num{', '.oc-badge{', '.oc-badge[data-tone=error]{', '.oc-dot{', '.oc-bar{', '.oc-field{', '.oc-input{', '.oc-switch{', '.oc-segmented{', '.oc-button[data-variant=outline]{', '.oc-button[data-variant=destructive]{', '.oc-button[data-variant=destructive-confirm]{']) {
             // A rule of its own, not the tail of a longer selector.
             expect(document.split(`}${rule}`).length - 1).toBe(2);
         }
@@ -273,11 +274,27 @@ describe('htmlRenderTheme', () => {
         const document = buildHtmlRenderDocument('<p>a</p>', theme);
         const read = new Set(Array.from(document.matchAll(/var\((--oc-[a-z0-9-]+)/g), (match) => match[1]));
         // Set by the class itself or by the page.
-        for (const local of ['--oc-tone', '--oc-tone-text']) read.delete(local);
+        for (const local of ['--oc-tone', '--oc-tone-text', '--oc-knob']) read.delete(local);
         for (const dark of [true, false]) {
             const { variables } = htmlRenderTheme(getDefaultTheme(dark), fonts);
             expect([...read].filter((name) => !(name in variables))).toEqual([]);
         }
+    });
+
+    test('puts readable ink on the solid red button in every bundled theme', () => {
+        const fonts = { rem: 16, text: 14, sans: 'sans-serif', mono: 'monospace' };
+        for (const bundled of themes) {
+            const { variables } = htmlRenderTheme(bundled, fonts);
+            const ratio = contrastRatio(variables['--oc-destructive-ink'], variables['--destructive'], variables['--background']);
+            expect({ id: bundled.metadata.id, readable: ratio !== null && ratio >= 4.5 }).toEqual({ id: bundled.metadata.id, readable: true });
+        }
+    });
+
+    test('scales the kit\'s corners with the theme, down to square ones', () => {
+        const fonts = { rem: 16, text: 14, sans: 'sans-serif', mono: 'monospace' };
+        const base = getDefaultTheme(false);
+        expect(htmlRenderTheme(base, fonts).variables).toMatchObject({ '--oc-corners': '1', '--radius': '9px' });
+        expect(htmlRenderTheme({ ...base, corners: 0 }, fonts).variables).toMatchObject({ '--oc-corners': '0', '--radius': '0px' });
     });
 
     test('gives the page the chat\'s text size as its root font size', () => {

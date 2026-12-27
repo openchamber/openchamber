@@ -67,7 +67,6 @@ interface ToolExpandedContentProps {
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
     delegateHeaderTooltips?: boolean;
-    onInspect?: () => void;
 }
 
 const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
@@ -75,7 +74,6 @@ const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
 export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.memo(({
     part: source,
     state: sourceState,
-    onInspect,
     currentDirectory,
     isExpanded,
     onShowPopup,
@@ -373,7 +371,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            className="h-6 w-6 shrink-0"
                             onClick={onClick}
                             aria-label={label}
                             data-row-tooltip={delegateTooltips ? label : undefined}
@@ -531,7 +529,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
 
     if (isExecute) {
         return <>
-            <ScriptBody part={source} directory={currentDirectory} onInspect={onInspect}
+            <ScriptBody part={source} directory={currentDirectory}
                 changes={diffEntries.length ? renderResultContent(true) : null}
                 result={toolContentShellChars(source) === null && (shouldRenderResult || hasVisibleOutput) ? renderResultContent() : null} />
             {executeTruncation ? <div className="typography-meta mt-1 break-words text-muted-foreground">
@@ -550,7 +548,6 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         {...inputCode}
                         style={TOOL_COLLAPSED_CUSTOM_STYLE}
                         codeStyle={CODE_TAG_PROPS.style}
-                        wrap
                         preserveLineEndings
                     />
                 </div>,

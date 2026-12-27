@@ -488,7 +488,6 @@ describe('settings file state with the real sanitizer', () => {
       normalizeManagedRemoteTunnelHostname: (value) => value,
       normalizeManagedRemoteTunnelPresets: () => undefined,
       normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-      sanitizeTypographySizesPartial: () => undefined,
       normalizeStringArray: (input) => input,
       sanitizeModelRefs: () => undefined,
       sanitizeSkillCatalogs: () => undefined,

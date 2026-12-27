@@ -95,6 +95,31 @@ describe('PdfArtifact', () => {
     expect(destroyed).toBe(1);
   });
 
+  for (const [device, userAgent, maxTouchPoints] of [
+    ['an iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', 5],
+    ['an iPad', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)', 5],
+    ['a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)', 0],
+  ] as const) {
+    test(`${device} ${maxTouchPoints ? 'gets every page, though it reports a viewer that shows only the first' : 'keeps its own viewer'}`, async () => {
+      setPdfViewer(true);
+      const replaced = Object.entries({ userAgent, maxTouchPoints }).map(([name, value]) => {
+        const original = Object.getOwnPropertyDescriptor(browser.navigator, name);
+        Object.defineProperty(browser.navigator, name, { configurable: true, get: () => value });
+        return { name, original };
+      });
+      try {
+        await render(async () => ({ promise: Promise.resolve(fakeDocument(3)), destroy: async () => {} }));
+        expect(container?.querySelectorAll('[data-pdf-page]')).toHaveLength(maxTouchPoints ? 3 : 0);
+        expect(container?.querySelectorAll('iframe')).toHaveLength(maxTouchPoints ? 0 : 1);
+      } finally {
+        for (const { name, original } of replaced) {
+          if (original) Object.defineProperty(browser.navigator, name, original);
+          else Reflect.deleteProperty(browser.navigator, name);
+        }
+      }
+    });
+  }
+
   test('a PDF pdf.js cannot read says so and offers the download', async () => {
     setPdfViewer(false);
     const invalid = new Error('Invalid PDF structure.');

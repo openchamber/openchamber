@@ -3,7 +3,7 @@ import type { OpenCodeClient } from "@opencode/client"
 import type { Config } from "@/lib/opencode/model"
 import { normalizePath } from "@/lib/pathNormalization"
 import type { ChildStoreManager } from "./child-store"
-import { getSessionUpdatedAt } from "./live-aggregate"
+import { findLiveSession, getSessionUpdatedAt } from "./live-aggregate"
 import { getSessionMaterializationStatus } from "./materialization"
 import type { State } from "./types"
 
@@ -163,6 +163,11 @@ export function getAllSyncSessionMap(): ReadonlyMap<string, State["session"][num
   cachedSessionsById = nextSessionsById
   cachedSessionDirectoryById = nextDirectoriesById
   return cachedSessionsById
+}
+
+export function getSyncSession(sessionId: string): State["session"][number] | undefined {
+  const stores = _childStores
+  return stores ? findLiveSession(Array.from(stores.children.values(), (store) => store.getState()), sessionId) : undefined
 }
 
 export function getSyncSessionDirectory(sessionId: string): string | null {

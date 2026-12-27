@@ -22,6 +22,7 @@ export function useNativeToolRowsEnvironment(sessionId: string, directory: strin
     const openSubtask = useOpenSubtask();
     const skills = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
     const rules = rulesForCatalog(useGuestsHere()).tools;
+    const resolvePresentation = React.useCallback((name: string) => matchGuestToolRule(rules, name), [rules]);
     const resolveAccent = useGuestToolAccents(directory);
     const themeVariant = useOptionalThemeSystem()?.currentTheme.metadata.variant === 'light' ? 'light' : 'dark';
     return React.useMemo<NonNullable<NativeContext['toolRows']>>(() => ({
@@ -31,9 +32,9 @@ export function useNativeToolRowsEnvironment(sessionId: string, directory: strin
         openSubtask,
         skills,
         themeVariant,
-        resolvePresentation: (name) => matchGuestToolRule(rules, name),
+        resolvePresentation,
         resolveAccent,
         clockPaused,
         callsAwaitingPermission,
-    }), [runtime, mobileActions, openChatLink, openSubtask, skills, themeVariant, rules, resolveAccent, clockPaused, callsAwaitingPermission]);
+    }), [runtime, mobileActions, openChatLink, openSubtask, skills, themeVariant, resolvePresentation, resolveAccent, clockPaused, callsAwaitingPermission]);
 }

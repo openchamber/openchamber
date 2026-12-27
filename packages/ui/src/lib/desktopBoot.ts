@@ -21,7 +21,6 @@ export type DesktopBootView =
   | ({ screen: 'main' } & DesktopBootAvailability)
   | ({ screen: 'main'; hostId: string; url: string } & DesktopBootAvailability)
   | ({ screen: 'chooser' } & DesktopBootAvailability)
-  | ({ screen: 'recovery'; variant: 'local-unavailable' } & DesktopBootAvailability)
   | ({ screen: 'recovery'; variant: 'remote-unreachable'; hostId: string; url: string } & DesktopBootAvailability)
   | ({ screen: 'recovery'; variant: 'remote-incompatible'; hostId: string; url: string } & DesktopBootAvailability)
   | ({ screen: 'recovery'; variant: 'remote-wrong-service'; hostId: string; url: string } & DesktopBootAvailability)
@@ -29,7 +28,6 @@ export type DesktopBootView =
 
 
 export type DesktopBootViewInput = {
-  isDesktopShell: boolean;
   bootOutcome: DesktopBootOutcome | null;
 };
 
@@ -109,10 +107,6 @@ function validateBootOutcome(raw: unknown): ValidationResult {
     if (status === 'not-configured') {
       return { valid: true, outcome: { target: null, status: 'not-configured', ...availability } };
     }
-
-    if (status === 'missing') {
-      return { valid: false };
-    }
   }
 
   return { valid: false };
@@ -121,9 +115,6 @@ function validateBootOutcome(raw: unknown): ValidationResult {
 export function resolveDesktopBootView(
   input: DesktopBootViewInput,
 ): DesktopBootView | null {
-  if (!input.isDesktopShell) {
-    return null;
-  }
 
   const outcome = input.bootOutcome;
   if (!outcome) {

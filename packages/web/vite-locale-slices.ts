@@ -1,11 +1,11 @@
-import { parseAst, type Plugin, type Rollup } from 'vite';
-
+import fs from 'node:fs/promises';
+import { parseAst, type Plugin } from 'vite';
 
 const LOCALE_DICTIONARY = /[\\/]i18n[\\/]messages[\\/]([A-Za-z]{2}(?:-[A-Za-z]{2})?)(?:\.settings)?\.ts$/;
 const FEATURE_FILE = /[\\/]i18n[\\/]messages[\\/][^\\/]+\.i18n\.ts$/;
 const QUERY = '?i18n-locale=';
 
-type Program = Rollup.ProgramNode;
+type Program = ReturnType<typeof parseAst>;
 type Span = { start: number; end: number };
 
 const exportedObject = (program: Program) => {
@@ -13,7 +13,8 @@ const exportedObject = (program: Program) => {
   if (exported.length !== 1 || exported[0].type !== 'ExportNamedDeclaration') return null;
   const declaration = exported[0].declaration;
   if (declaration?.type !== 'VariableDeclaration' || declaration.declarations.length !== 1) return null;
-  const init = declaration.declarations[0].init;
+  let init = declaration.declarations[0].init;
+  while (init?.type === 'TSAsExpression' || init?.type === 'TSSatisfiesExpression') init = init.expression;
   return init?.type === 'ObjectExpression' ? init : null;
 };
 
@@ -36,11 +37,7 @@ export const localeSliceId = (featureId: string, locale: string): string | null 
   FEATURE_FILE.test(featureId) ? `${featureId}${QUERY}${locale}` : null
 );
 
-export const sliceLocale = (code: string, id: string): string | null => {
-  const queryAt = id.indexOf(QUERY);
-  if (queryAt < 0) return null;
-  const locale = id.slice(queryAt + QUERY.length);
-  const object = exportedObject(parseAst(code));
+const sliceObject = (code: string, object: ObjectExpression | null, locale: string): string | null => {
   if (!object) return null;
   const kept: string[] = [];
   for (const member of object.properties) {
@@ -55,7 +52,21 @@ export const sliceLocale = (code: string, id: string): string | null => {
   return `${code.slice(0, start)}{${kept.join(',')}}${code.slice(end)}`;
 };
 
-export const localeSlicesPlugins = (): Plugin[] => [
+const parseFeature = (code: string) => exportedObject(parseAst(code, { lang: 'ts' }));
+
+const sliceTarget = (id: string) => {
+  const queryAt = id.indexOf(QUERY);
+  return queryAt < 0 ? null : { file: id.slice(0, queryAt), locale: id.slice(queryAt + QUERY.length) };
+};
+
+export const sliceLocale = (code: string, id: string): string | null => {
+  const target = sliceTarget(id);
+  return target && sliceObject(code, parseFeature(code), target.locale);
+};
+
+export const localeSlicesPlugins = (): Plugin[] => {
+  const parsed = new Map<string, { code: string; object: ObjectExpression | null }>();
+  return [
   {
     name: 'openchamber-i18n-locale-slices:resolve',
     enforce: 'pre',
@@ -70,10 +81,23 @@ export const localeSlicesPlugins = (): Plugin[] => [
   },
   {
     name: 'openchamber-i18n-locale-slices:slice',
-    enforce: 'post',
-    transform(code, id) {
-      const sliced = sliceLocale(code, id);
+    enforce: 'pre',
+    async load(id) {
+      const target = sliceTarget(id);
+      if (!target) return null;
+      const code = await fs.readFile(target.file, 'utf8');
+      let feature = parsed.get(target.file);
+      if (feature?.code !== code) {
+        feature = { code, object: parseFeature(code) };
+        parsed.set(target.file, feature);
+      }
+      this.addWatchFile(target.file);
+      const sliced = sliceObject(code, feature.object, target.locale);
       return sliced === null ? null : { code: sliced, map: null };
     },
+    buildEnd() {
+      parsed.clear();
+    },
   },
-];
+  ];
+};

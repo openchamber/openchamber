@@ -56,6 +56,21 @@ export const resolveSessionFolderOwnerKey = (
     : getAuthoritativeSessionFolderOwnerKey(session, owner)
 );
 
+export const createFolderOwnerKeys = (
+  ownerById: ReadonlyMap<string, DirectoryOwner>,
+  runKeyBySessionId: ReadonlyMap<string, string>,
+): ((session: Session) => string | null) => {
+  const known = new Map<Session, string | null>();
+  return (session) => {
+    let ownerKey = known.get(session);
+    if (ownerKey === undefined) {
+      ownerKey = resolveSessionFolderOwnerKey(session, ownerById.get(session.id), runKeyBySessionId.has(session.id));
+      known.set(session, ownerKey);
+    }
+    return ownerKey;
+  };
+};
+
 export const getWorkFolderScope = (ownerKey: string | null | undefined): string | null => (
   ownerKey?.startsWith(WORK_FOLDER_OWNER_PREFIX) ? ownerKey.slice(WORK_FOLDER_OWNER_PREFIX.length) : null
 );

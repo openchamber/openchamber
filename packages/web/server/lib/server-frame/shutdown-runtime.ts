@@ -4,6 +4,15 @@ import { isBoolean } from '../shared/object-guards.js';
 import { stopActiveCommands } from '../fs/exec-command.js';
 import { finalWritesSettled } from '../nodes/final-writes.js';
 
+const STEP_TIMEOUT_MS = 5_000;
+const GUEST_SERVICES_TIMEOUT_MS = 15_000;
+const BEFORE_OPENCODE_TIMEOUT_MS = 22_000;
+const TERMINAL_KILL_MS = 1_500;
+const TERMINALS_MIN_MS = 3_000;
+const OPENCODE_STOP_TIMEOUT_MS = 9_000;
+const WHOLE_TIMEOUT_MS = 30_000;
+const SERVER_CLOSE_MIN_MS = 1_000;
+
 type Cleanup = () => void | Promise<void | object>;
 type Stop = { stop: Cleanup };
 type OptionalStop = Partial<Stop> | null;
@@ -45,7 +54,7 @@ interface ShutdownDependencies {
   scheduledTasksRuntime?: OptionalStop;
   getHealthCheckInterval: () => Timer | null;
   clearHealthCheckInterval: (value: Timer) => void;
-  getTerminalRuntime: () => { shutdown: Cleanup } | null;
+  getTerminalRuntime: () => { shutdown: (limitMs?: number) => void | Promise<void> } | null;
   setTerminalRuntime: (value: null) => void;
   getMessageStreamRuntime: () => Close | null;
   setMessageStreamRuntime: (value: null) => void;
@@ -71,9 +80,28 @@ interface ShutdownDependencies {
   getServerAccount: () => { dispose: Cleanup } | null;
   getRelayReconcileTimer: () => Timer | null;
   getSpacesHost?: () => Close | null;
+  stopAccountSync?: Cleanup;
   stopFolderWatches?: Cleanup;
   stopExecCommands?: Cleanup;
 }
+
+const finishWithin = async (name: string, cleanup: Cleanup, timeoutMs: number): Promise<boolean> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = Math.max(0, timeoutMs);
+  const expired = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn(`[shutdown] ${name} did not stop within ${(limit / 1000).toFixed(1)} s, going on without it`);
+      resolve(false);
+    }, limit);
+  });
+  try {
+    return await Promise.race([Promise.resolve(cleanup()).then(() => true), expired]);
+  } catch {
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies) => {
   const {
@@ -133,6 +161,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     getServerAccount,
     getRelayReconcileTimer,
     getSpacesHost = () => null,
+    stopAccountSync = () => {},
     stopFolderWatches = () => {},
     stopExecCommands = stopActiveCommands,
   } = dependencies;
@@ -154,6 +183,32 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     server.once('close', () => server.off('connection', onConnection));
   };
 
+  const stopManagedOpenCode = async () => {
+    if (shouldSkipOpenCodeStop()) {
+      console.log('Skipping OpenCode shutdown (external server)');
+      return;
+    }
+    const portToRelease = getOpenCodePort();
+    const openCodeProcess = getOpenCodeProcess();
+    if (openCodeProcess) {
+      console.log('Stopping OpenCode process...');
+      await finishWithin('OpenCode', async () => {
+        try {
+          await openCodeProcess.close();
+        } catch (error) {
+          console.warn('Error closing OpenCode process:', error);
+        }
+      }, OPENCODE_STOP_TIMEOUT_MS);
+      setOpenCodeProcess(null);
+    }
+    if (!(await waitForPortRelease(portToRelease, 5000))) {
+      console.warn(`Timed out waiting for OpenCode port ${portToRelease} to be released during shutdown`);
+    }
+  };
+
+  let openCodeStop: Promise<void> | null = null;
+  const stopOpenCode = () => (openCodeStop ??= stopManagedOpenCode());
+
   const runShutdown = async (options: ShutdownOptions = {}) => {
     if (getIsShuttingDown()) return;
 
@@ -166,46 +221,46 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     sessionLead?.stop?.();
     syncToHmrState();
     console.log('Starting graceful shutdown...');
+    const startedAt = Date.now();
+    const beforeOpenCode = startedAt + BEFORE_OPENCODE_TIMEOUT_MS;
     const exitProcess = isBoolean(options.exitProcess) ? options.exitProcess : getExitOnShutdown();
 
-    const cleanupOperations = [
-      stopExecCommands,
-      () => clearInterval(getRelayReconcileTimer() ?? undefined),
-      () => getGuestSurfaceRuntime()?.stop(),
-      () => getRealtimeProxyRuntime()?.stop(),
-      () => getSpacesHost()?.close(),
-      () => getServerAccount()?.dispose(),
-      finalWritesSettled,
-      () => getRelayService()?.stop(),
-      () => getDictationRuntime()?.stop(),
-      stopFolderWatches,
-      () => chatDirectoryCleanupRuntime?.stop(),
-      () => openCodeWatcherRuntime.stop(),
-      () => sessionRuntime.dispose(),
-      () => sessionAssistRuntime?.stop?.(),
-      () => sessionWorkRuntime?.stop?.(),
-      () => sessionGoalRuntime?.stop?.(),
-      () => contextObligatoryRuntime?.stop?.(),
-      () => sessionWarmingRuntime?.stop?.(),
-      () => sessionTodosRuntime?.stop?.(),
-      () => usageHistoryRuntime?.stop?.(),
-      () => openChamberAccountRuntime?.stop?.(),
-      () => autoReviewRuntime?.stop?.(),
-      () => prWatchRuntime?.stop?.(),
-      () => mergeFollowRuntime?.stop?.(),
-      () => messageQueueRuntime?.stop?.(),
-      () => dispatchResultsRuntime?.stop?.(),
-      () => workflowRuntime?.shutdown(),
-      () => messageSearchRuntime?.stop?.(),
-      () => scheduledTasksRuntime?.stop?.(),
-      stopAllGuestServices,
+    const cleanupOperations: [name: string, cleanup: Cleanup, timeoutMs?: number][] = [
+      ['running commands', stopExecCommands],
+      ['relay timer', () => clearInterval(getRelayReconcileTimer() ?? undefined)],
+      ['extension pages', () => getGuestSurfaceRuntime()?.stop()],
+      ['realtime proxy', () => getRealtimeProxyRuntime()?.stop()],
+      ['isolated spaces', () => getSpacesHost()?.close()],
+      ['server account', () => getServerAccount()?.dispose()],
+      ['final writes', finalWritesSettled],
+      ['relay', () => getRelayService()?.stop()],
+      ['dictation', () => getDictationRuntime()?.stop()],
+      ['account sync', stopAccountSync],
+      ['folder watches', stopFolderWatches],
+      ['chat folders', () => chatDirectoryCleanupRuntime?.stop()],
+      ['OpenCode events', () => openCodeWatcherRuntime.stop()],
+      ['sessions', () => sessionRuntime.dispose()],
+      ['session assist', () => sessionAssistRuntime?.stop?.()],
+      ['session work', () => sessionWorkRuntime?.stop?.()],
+      ['session goals', () => sessionGoalRuntime?.stop?.()],
+      ['required context', () => contextObligatoryRuntime?.stop?.()],
+      ['session warming', () => sessionWarmingRuntime?.stop?.()],
+      ['session todos', () => sessionTodosRuntime?.stop?.()],
+      ['usage history', () => usageHistoryRuntime?.stop?.()],
+      ['OpenChamber account', () => openChamberAccountRuntime?.stop?.()],
+      ['auto review', () => autoReviewRuntime?.stop?.()],
+      ['pull request watch', () => prWatchRuntime?.stop?.()],
+      ['merge follow', () => mergeFollowRuntime?.stop?.()],
+      ['message queue', () => messageQueueRuntime?.stop?.()],
+      ['dispatch results', () => dispatchResultsRuntime?.stop?.()],
+      ['workflows', () => workflowRuntime?.shutdown()],
+      ['message search', () => messageSearchRuntime?.stop?.()],
+      ['scheduled tasks', () => scheduledTasksRuntime?.stop?.()],
+      ['extension services', stopAllGuestServices, GUEST_SERVICES_TIMEOUT_MS],
     ];
-    for (const cleanup of cleanupOperations) {
-      try {
-        await cleanup();
-      } catch {
-        continue;
-      }
+    for (const [name, cleanup, timeoutMs = STEP_TIMEOUT_MS] of cleanupOperations) {
+      const finished = await finishWithin(name, cleanup, Math.min(timeoutMs, beforeOpenCode - Date.now()));
+      if (!finished) stopOpenCode().catch(() => undefined);
     }
 
     const healthCheckInterval = getHealthCheckInterval();
@@ -215,46 +270,18 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
 
     const terminalRuntime = getTerminalRuntime();
     if (terminalRuntime) {
-      try {
-        await terminalRuntime.shutdown();
-      } catch {
-        void 0;
-      } finally {
-        setTerminalRuntime(null);
-      }
+      const timeLeft = Math.max(TERMINALS_MIN_MS, beforeOpenCode - Date.now());
+      await finishWithin('terminals', () => terminalRuntime.shutdown(timeLeft - TERMINAL_KILL_MS), timeLeft);
+      setTerminalRuntime(null);
     }
 
     const messageStreamRuntime = getMessageStreamRuntime();
     if (messageStreamRuntime) {
-      try {
-        await messageStreamRuntime.close();
-      } catch {
-        void 0;
-      } finally {
-        setMessageStreamRuntime(null);
-      }
+      await finishWithin('message stream', () => messageStreamRuntime.close(), Math.min(STEP_TIMEOUT_MS, beforeOpenCode - Date.now()));
+      setMessageStreamRuntime(null);
     }
 
-    if (!shouldSkipOpenCodeStop()) {
-      const portToRelease = getOpenCodePort();
-      const openCodeProcess = getOpenCodeProcess();
-
-      if (openCodeProcess) {
-        console.log('Stopping OpenCode process...');
-        try {
-          await openCodeProcess.close();
-        } catch (error) {
-          console.warn('Error closing OpenCode process:', error);
-        }
-        setOpenCodeProcess(null);
-      }
-
-      if (!(await waitForPortRelease(portToRelease, 5000))) {
-        console.warn(`Timed out waiting for OpenCode port ${portToRelease} to be released during shutdown`);
-      }
-    } else {
-      console.log('Skipping OpenCode shutdown (external server)');
-    }
+    await stopOpenCode();
 
     const server = getServer();
     if (server) {
@@ -274,7 +301,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
             closeTimeout = setTimeout(() => {
               console.warn('Server close timeout reached, forcing shutdown');
               resolve();
-            }, shutdownTimeoutMs);
+            }, Math.max(SERVER_CLOSE_MIN_MS, Math.min(shutdownTimeoutMs, startedAt + WHOLE_TIMEOUT_MS - Date.now())));
           }),
         ]);
       } finally {

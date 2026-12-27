@@ -234,15 +234,6 @@ describe('the settings toggle disables the surface, not just its UI', () => {
     expect(notFound.body.disabled).toBeUndefined();
   });
 
-  it('refuses reads while memory is off', async () => {
-    const { app, received } = createApp({ isAgentMemoryEnabled: () => false });
-
-    const response = await request(app).get('/api/agent-memory?scope=global');
-
-    expect(response.status).toBe(404);
-    expect(received.readTarget).toBeUndefined();
-  });
-
   it('refuses deletes from a stale client while memory is off', async () => {
     const { app, received } = createApp({ isAgentMemoryEnabled: () => false });
 

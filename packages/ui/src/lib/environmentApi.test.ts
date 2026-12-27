@@ -20,17 +20,17 @@ test('sends a secret\'s value only over the connection the server allowed it on,
     // Same server, new address: the phone left HTTPS for the LAN.
     switchRuntimeEndpoint({ apiBaseUrl: 'http://192.168.1.50:3000', runtimeKey: original.runtimeKey });
 
-    const user = await updateUserEnvironment({ secrets: { API_TOKEN: FAKE_VALUE } }, allowed.secretRoute).catch((error: unknown) => error);
-    const project = await updateProjectEnvironment('path_a', { secrets: { API_TOKEN: FAKE_VALUE } }, allowed.secretRoute).catch((error: unknown) => error);
+    const user = await updateUserEnvironment({ secrets: { API_TOKEN: FAKE_VALUE } }, allowed).catch((error: unknown) => error);
+    const project = await updateProjectEnvironment('path_a', { secrets: { API_TOKEN: FAKE_VALUE } }, allowed).catch((error: unknown) => error);
     expect([isSecretRouteChange(user), isSecretRouteChange(project)]).toEqual([true, true]);
     expect(bodies.some((body) => body.includes(FAKE_VALUE))).toBe(false);
 
-    await updateUserEnvironment({ secrets: { API_TOKEN: null }, variables: { DEBUG: '1' } }, allowed.secretRoute);
+    await updateUserEnvironment({ secrets: { API_TOKEN: null }, variables: { DEBUG: '1' } }, allowed);
     const askedAgain = await fetchUserEnvironment();
-    await updateUserEnvironment({ secrets: { API_TOKEN: FAKE_VALUE } }, askedAgain.secretRoute);
+    await updateUserEnvironment({ secrets: { API_TOKEN: FAKE_VALUE } }, askedAgain);
     expect(bodies.filter((body) => body.includes(FAKE_VALUE))).toHaveLength(1);
 
-    await updateProjectEnvironment('path_a', { secrets: { API_TOKEN: FAKE_VALUE } }, askedAgain.secretRoute);
+    await updateProjectEnvironment('path_a', { secrets: { API_TOKEN: FAKE_VALUE } }, askedAgain);
     const redirectsOfValues = redirects.filter((_redirect, index) => bodies[index].includes(FAKE_VALUE));
     expect(redirectsOfValues).toEqual(['error', 'error']);
     expect(redirects[bodies.findIndex((body) => body.includes('"API_TOKEN":null'))]).toBeUndefined();

@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import type { ModelPickerEntry, ModelPickerProvider } from './ModelPickerList';
@@ -77,10 +77,12 @@ beforeEach(async () => {
   document.body.appendChild(host);
   const { createRoot } = await import('react-dom/client');
   root = createRoot(host);
+  jest.useFakeTimers();
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  jest.useRealTimers();
   host.remove();
   restoreFetch();
   for (const [name, descriptor] of globals) {
@@ -122,7 +124,7 @@ const hover = async (row: HTMLElement, x: number) => {
   await act(async () => {
     row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: 10 }));
   });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
+  await act(async () => { jest.advanceTimersByTime(500); });
 };
 
 const cardText = () => document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? null;
@@ -152,6 +154,6 @@ test('on open the card describes the current model, not the first row', async ()
   // The list highlights the current model before the card subscribes to the
   // highlight; the card must start from it.
   await renderPicker(null, favorites[1]);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
+  await act(async () => { jest.advanceTimersByTime(500); });
   expect(cardText()).toBe('ProviderLab Router');
 });

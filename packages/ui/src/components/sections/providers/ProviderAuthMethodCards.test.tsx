@@ -40,6 +40,7 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
 });
 
+const chatgptSignIn: SignInMethod = { id: 'chatgpt-browser', type: 'oauth', label: 'ChatGPT' };
 /** OpenCode Go signs in through the Console's `opencode` integration. */
 const consoleSignIn: SignInMethod = { id: 'console', type: 'oauth', label: 'OpenCode Console account' };
 const goKey: CredentialConnection = { type: 'credential', id: 'cred_key', label: 'OpenCode Go', method: 'key' };
@@ -74,7 +75,7 @@ const render = async (input: {
   canAdd?: boolean;
   inUseWithoutCredential?: CredentialConnection['method'] | null;
   renewingId?: string | null;
-  renewStates?: Readonly<Record<string, { status: 'renewed'; expires?: number } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
+  renewStates?: Readonly<Record<string, { status: 'renewed' } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
   onRenew?: (account: CredentialConnection) => void;
 }) => {
   const host = await mountProviderAuth(
@@ -309,58 +310,65 @@ test('while sign-in methods load, the section holds the place of an open API key
 
 test('an OAuth account offers Check / renew, shows renewal results, and swaps to in-place Sign in again when renewal fails or is unsupported', async () => {
   const renewedIds: string[] = [];
+  const chatgpt = { integrationId: 'openai', signInMethods: [chatgptSignIn] };
   const view = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
     onRenew: (account) => { renewedIds.push(account.id); },
   });
 
-  await view.click(view.card('OpenCode Console account'));
+  await view.click(view.card('ChatGPT'));
   await view.click(view.button('Check / renew'));
   expect(renewedIds).toEqual(['cred_console']);
 
   const renewedView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
     renewStates: { cred_console: { status: 'renewed' } },
     onRenew: () => {},
   });
-  await renewedView.click(renewedView.card('OpenCode Console account'));
+  await renewedView.click(renewedView.card('ChatGPT'));
   expect(renewedView.host.textContent).toContain('Sign-in renewed.');
   expect(renewedView.button('Check / renew')).not.toBe(undefined);
 
   const expiredView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
-    renewStates: { cred_console: { status: 'needs_signin', methodID: 'console' } },
+    renewStates: { cred_console: { status: 'needs_signin', methodID: 'chatgpt-browser' } },
     onRenew: () => {},
   });
-  await expiredView.click(expiredView.card('OpenCode Console account'));
+  await expiredView.click(expiredView.card('ChatGPT'));
   expect(expiredView.host.textContent).toContain('Sign-in expired. Sign in again.');
   expect(expiredView.button('Check / renew')).toBe(undefined);
   expect(expiredView.button('Sign in again')).not.toBe(undefined);
 
   const unsupportedView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
-    renewStates: { cred_console: { status: 'unsupported', methodID: 'console' } },
+    renewStates: { cred_console: { status: 'unsupported', methodID: 'chatgpt-browser' } },
     onRenew: () => {},
   });
-  await unsupportedView.click(unsupportedView.card('OpenCode Console account'));
+  await unsupportedView.click(unsupportedView.card('ChatGPT'));
   expect(unsupportedView.host.textContent).toContain('This sign-in can\'t be renewed here.');
   expect(unsupportedView.button('Sign in again')).not.toBe(undefined);
 
   const failedView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
     renewStates: { cred_console: { status: 'failed' } },
     onRenew: () => {},
   });
-  await failedView.click(failedView.card('OpenCode Console account'));
+  await failedView.click(failedView.card('ChatGPT'));
   expect(failedView.host.textContent).toContain('Couldn\'t check sign-in. Try again.');
   expect(failedView.button('Check / renew')).not.toBe(undefined);
 
   const enterpriseView = await render({
+    ...chatgpt,
     credentials: [consoleAccount],
     activeId: 'cred_console',
     canAdd: false,
@@ -370,14 +378,31 @@ test('an OAuth account offers Check / renew, shows renewal results, and swaps to
 
   // Live needs_auth status overrides a stale local "renewed" state.
   const staleRenewedView = await render({
+    ...chatgpt,
     credentials: [{ ...consoleAccount, status: { status: 'needs_auth', message: 'Session expired' } }],
     activeId: 'cred_console',
     renewStates: { cred_console: { status: 'renewed' } },
     onRenew: () => {},
   });
-  await staleRenewedView.click(staleRenewedView.card('OpenCode Console account'));
+  await staleRenewedView.click(staleRenewedView.card('ChatGPT'));
   expect(staleRenewedView.host.textContent).toContain('Session expired');
   expect(staleRenewedView.host.textContent).not.toContain('Sign-in renewed.');
+});
+
+test('a sign-in OpenCode renews itself offers no Check / renew, and Sign in again only once it was refused', async () => {
+  const healthy = await render({ credentials: [goKey, consoleAccount], activeId: 'cred_console', onRenew: () => {} });
+  await healthy.click(healthy.card('OpenCode Console account'));
+  expect(healthy.button('Check / renew')).toBe(undefined);
+  expect(healthy.button('Sign in again')).toBe(undefined);
+
+  const refused = await render({
+    credentials: [goKey, { ...consoleAccount, status: { status: 'needs_auth', message: 'Session expired' } }],
+    activeId: 'cred_console',
+    onRenew: () => {},
+  });
+  await refused.click(refused.card('OpenCode Console account'));
+  expect(refused.button('Check / renew')).toBe(undefined);
+  expect(refused.button('Sign in again')).not.toBe(undefined);
 });
 
 test('only a refused Claude Code login in the home Claude Agent uses marks its row signed out', async () => {

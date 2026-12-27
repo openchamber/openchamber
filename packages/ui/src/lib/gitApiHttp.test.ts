@@ -197,6 +197,7 @@ import { sessionEvents } from './sessionEvents';
 import { gitPushScopeKey, subscribeGitPush } from './gitPushEvents';
 import { getRuntimeKey } from './runtime-switch';
 import { GitPathUnavailableError } from './api/git-path-diff';
+import { onIdleClock } from '@/test/idle-clock';
 
 type FetchCall = {
   input: RequestInfo | URL;
@@ -1970,7 +1971,7 @@ describe('gitApiHttp network operations', () => {
       restoreMocks();
     }
   });
-  test('a mutation answered after a server switch leaves the status read of the new server for the same path current', async () => {
+  test('a mutation answered after a server switch leaves the status read of the new server for the same path current', onIdleClock(async () => {
     const { useGitStore } = await import('@/stores/useGitStore');
     const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
     const { createWebAPIs } = await import('../../../web/src/api/index');
@@ -2039,7 +2040,7 @@ describe('gitApiHttp network operations', () => {
       registerRuntimeAPIs(null);
       useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
     }
-  });
+  }));
 });
 
 test('a lost commit reply fences the next status read on its own server only', async () => {

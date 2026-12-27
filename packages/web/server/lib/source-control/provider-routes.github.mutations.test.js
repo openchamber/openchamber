@@ -3,8 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { shortenTimer } from '../../../test/short-deadlines.js';
 import { createMutationExecutor, digestMutationInput } from './mutation-executor.js';
 
 let auth;
@@ -608,6 +609,8 @@ describe('canonical GitHub mutations', () => {
   });
 
   it('follows a background merge until it lands, and says so when it joins a merge queue', async () => {
+    const poll = shortenTimer(1_000, 1);
+    onTestFinished(() => poll.mockRestore());
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
     let final = 'merged';
     vi.stubGlobal('fetch', vi.fn(async (url, options) => {
@@ -669,6 +672,8 @@ describe('canonical GitHub mutations', () => {
   });
 
   it('reports an accepted merge as running when following it fails, and passes on a refusal GitHub explains', async () => {
+    const poll = shortenTimer(1_000, 1);
+    onTestFinished(() => poll.mockRestore());
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
     let refuse = false;
     vi.stubGlobal('fetch', vi.fn(async (url, options) => {

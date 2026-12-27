@@ -14,7 +14,6 @@ import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
 import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaLimitReset, isQuotaRoute, machineReadPath, machineUpdatePath, squadArtifactRefusal } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
-import { NODE_ID } from './registry.js';
 import { NODE_QUOTA_CAPABILITY, NODE_QUOTA_LIMIT_RESETS_CAPABILITY, NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
 import { isSettingsSdkRoute } from '../opencode/settings-sdk-scope.js';
 import { areRemoteMachinesBlocked } from '../enterprise-mode.js';
@@ -237,10 +236,6 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       return;
     }
     const { nodeId: routedNodeId } = route;
-    if (!NODE_ID.test(routedNodeId)) {
-      answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
-      return;
-    }
     const method = (req.method ?? 'GET').toUpperCase();
     const refusal = classifyNodeRoute(method, url.pathname);
     if (refusal) {

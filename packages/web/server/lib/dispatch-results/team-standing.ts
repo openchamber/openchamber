@@ -46,13 +46,17 @@ const standingOf = (entry: DispatchEntry, running: boolean, unsettled: boolean):
 };
 
 export const createTeamStanding = ({ watchReports, readRemoteTeam, entries, load, readRunning, readInbox, isUnsettled, isStopped }: TeamStandingOptions) => {
-  const readTeam: ReadTeam = async (parentSessionId) => {
+  const readStandings = async (parentSessionId: string) => {
     await load();
     const [statuses, remote] = await Promise.all([readRunning(), readRemoteTeam(parentSessionId)]);
     if (!statuses || !remote) return null;
     const local = Array.from(entries.values())
       .filter((entry) => !entry.remoteOwner && entry.parentSessionId === parentSessionId)
       .map((entry) => standingOf(entry, Boolean(statuses[entry.sessionId]), isUnsettled(entry.sessionId)));
+    return { local, remote };
+  };
+
+  const withInboxes = async ({ local, remote }: NonNullable<Awaited<ReturnType<typeof readStandings>>>) => {
     const inboxes = await Promise.all(local.map(async (agent) => (isWorking(agent) ? [] : readInbox(agent.sessionId))));
     if (inboxes.includes(null)) return null;
     const prompted = local.map((agent, index): AgentStanding => (inboxes[index]?.some((item) => promptSchema.safeParse(item).success)
@@ -61,10 +65,17 @@ export const createTeamStanding = ({ watchReports, readRemoteTeam, entries, load
     return [...prompted, ...remote];
   };
 
+  const readTeam: ReadTeam = async (parentSessionId) => {
+    const standings = await readStandings(parentSessionId);
+    return standings && withInboxes(standings);
+  };
+
   const flushWhenNobodyWorks = async (parentSessionId: string) => {
     try {
       if (isStopped() || !watchReports?.pendingChildren(parentSessionId).length) return;
-      const team = await readTeam(parentSessionId);
+      const standings = await readStandings(parentSessionId);
+      if (!standings || [...standings.local, ...standings.remote].some(isWorking)) return;
+      const team = await withInboxes(standings);
       if (isStopped() || !team || team.some(isWorking)) return;
       watchReports.flush(parentSessionId, { everyoneStopped: team.every(({ state, wait }) => state === 'stopped' || wait?.escalated) });
     } catch (error) {

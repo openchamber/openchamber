@@ -1,4 +1,4 @@
-import { bytesEqual, fromBase64Url, randomBytes, toBase64Url } from '../bytes.ts';
+import { bytesEqual, fromBase64Url, randomBytes, readCrockford, toBase64Url } from '../bytes.ts';
 import { ecdhSharedSecret, ecdsaSign, exportEcPrivateJwk, exportRawPublicKey, generateEcdhPair, generateEcdsaPair, importEcdhPrivateJwk, importEcdsaPrivateJwk, publicKeyFromPrivateJwk, type DeviceKeys, type SharedSecretSource, type Signer } from '../device-keys.ts';
 import {
   enrolmentCheckCode, enrolmentCodeKey, enrolmentCommit, enrolmentMatchCode, enrolmentTag, enrolmentTagMatches, ENROLMENT_NONCE_BYTES, ENROLMENT_SECRET_BYTES, formatEnrolmentCode,
@@ -44,14 +44,11 @@ type CeremonyErrorCode =
   | 'incarnation-changed'
   | 'fork-detected'
   | 'bad-code'
-  | 'wrong-code'
-  | 'enrolment-ended'
   | 'bad-kit'
   | 'wrong-kit'
   | 'old-kit'
   | 'head-changed'
-  | 'rotation-required'
-  | 'busy';
+  | 'rotation-required';
 
 export class CeremonyError extends Error {
   readonly code: CeremonyErrorCode;
@@ -258,7 +255,7 @@ const sealBox = async (material: RecoveryMaterial, keyspace: string, incarnation
 const kitCheckCharacters = (kit: string): string => kit.replace(/-/g, '').slice(-4);
 
 export const kitCheckMatches = (kit: string, typed: string): boolean =>
-  typed.replace(/[\s-]/g, '').toUpperCase().replace(/[IL]/g, '1').replace(/O/g, '0') === kitCheckCharacters(kit);
+  readCrockford(typed) === kitCheckCharacters(kit);
 
 
 type PreparedSetup = { kit: string; publish: () => Promise<Unlocked> };

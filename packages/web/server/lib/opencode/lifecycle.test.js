@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { shortenTimer } from '../../../test/short-deadlines.js';
 import { injectedEnvKeys } from '../injected-env.js';
 
 const spawnMock = vi.fn();
@@ -35,7 +36,9 @@ const originalOpencodeBinary = process.env.OPENCODE_BINARY;
 const originalPath = process.env.PATH;
 const originalFetch = globalThis.fetch;
 
+beforeEach(() => { vi.stubEnv('OPENCODE_DISABLE_FILEWATCHER', '1'); });
 afterEach(() => {
+  vi.unstubAllEnvs();
   spawnMock.mockReset();
   spawnSyncMock.mockReset();
   execFileMock.mockReset();
@@ -77,9 +80,6 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     openCodeBaseUrl: null,
     currentRestartPromise: null,
     isRestartingOpenCode: false,
-    openCodeApiPrefix: '',
-    openCodeApiPrefixDetected: false,
-    openCodeApiDetectionTimer: null,
     lastOpenCodeError: null,
     lastOpenCodeHealthFailure: null,
     lastManagedOpenCodeProcess: null,
@@ -90,10 +90,6 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     isShuttingDown: false,
     healthCheckInterval: null,
     expressApp: null,
-    useWslForOpencode: false,
-    resolvedWslBinary: null,
-    resolvedWslOpencodePath: null,
-    resolvedWslDistro: null,
     ...stateOverrides,
   };
 
@@ -112,7 +108,6 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     getOpenCodeAuthHeaders: () => ({}),
     buildOpenCodeUrl: (route) => `http://127.0.0.1:45678${route}`,
     waitForReady: vi.fn(async () => true),
-    normalizeApiPrefix: vi.fn(() => ''),
     applyOpencodeBinaryFromSettings: vi.fn(async () => null),
     checkOpenCodeBinary: async () => '2.0.19',
   ensureOpencodeCliEnv: vi.fn(),
@@ -121,9 +116,7 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     setOpenCodePort: vi.fn((port) => {
       state.openCodePort = port;
     }),
-    setDetectedOpenCodeApiPrefix: vi.fn(),
     setupProxy: vi.fn(),
-    ensureOpenCodeApiPrefix: vi.fn(),
     clearResolvedOpenCodeBinary: vi.fn(),
     buildAugmentedPath: vi.fn(() => '/home/user/.bun/bin:/usr/local/bin:/usr/bin'),
     buildManagedOpenCodePath: vi.fn(() => '/home/user/.bun/bin:/usr/local/bin:/usr/bin'),
@@ -880,6 +873,8 @@ describe('OpenCode lifecycle', () => {
     });
 
     it('keeps the last error readable while a retry runs', async () => {
+      const backoff = shortenTimer(750, 1);
+      onTestFinished(() => backoff.mockRestore());
       const startFailure = new Error('spawn opencode ENOENT');
       const applyOpencodeBinaryFromSettings = vi.fn(async () => {
         expect(runtime.testState.lastOpenCodeError).toBe('earlier failure');
@@ -1354,6 +1349,8 @@ describe('OpenCode lifecycle', () => {
   });
 
   it('does not call onOpenCodeRestarted when a managed restart fails', async () => {
+    const backoff = shortenTimer(750, 1);
+    onTestFinished(() => backoff.mockRestore());
     const close = vi.fn(async () => {});
     const onOpenCodeRestarted = vi.fn();
     globalThis.fetch = vi.fn(async () => ({
@@ -1732,6 +1729,8 @@ describe('OpenCode lifecycle', () => {
   });
 
   it('reports the binary when managed OpenCode exits before becoming ready', async () => {
+    const backoff = shortenTimer(750, 1);
+    onTestFinished(() => backoff.mockRestore());
     delete process.env.OPENCODE_BINARY;
     const firstChild = createMockChild();
     const secondChild = createMockChild();
@@ -1771,6 +1770,8 @@ describe('OpenCode lifecycle', () => {
   });
 
   it('retries managed OpenCode startup once after a pre-ready exit', async () => {
+    const backoff = shortenTimer(750, 1);
+    onTestFinished(() => backoff.mockRestore());
     delete process.env.OPENCODE_BINARY;
     const firstChild = createMockChild();
     const secondChild = createMockChild();

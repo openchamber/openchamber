@@ -2,7 +2,7 @@
   "name": "openchamber",
   "displayName": "OpenChamber",
   "description": "%extension.description%",
-  "version": "2.12.0",
+  "version": "2.12.1",
   "publisher": "fedaykindev",
   "private": true,
   "repository": {
@@ -357,7 +357,7 @@
     "watch:webview": "vite build --watch",
     "type-check": "bun check -p tsconfig.json && bun check -b -p tsconfig.webview.json",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src webview",
-    "test": "node ../../scripts/run-isolated-tests.mjs src webview",
+    "test": "node ../../scripts/run-isolated-tests.mjs src webview --",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

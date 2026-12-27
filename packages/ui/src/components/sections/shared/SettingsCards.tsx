@@ -16,8 +16,7 @@ import { cn } from '@/lib/utils';
 export const SETTINGS_CARD_GRID_CLASS = 'grid grid-cols-1 gap-3 @xl:grid-cols-2 @3xl:grid-cols-3';
 
 const CARD_CLASS = cn(
-  'group flex min-h-[132px] flex-col rounded-xl p-4 text-start',
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]',
+  'oc-control-focus group flex min-h-[132px] flex-col rounded-[var(--oc-radius-tile)] p-4 text-start outline-none',
 );
 
 export type SettingsCardTone = 'success' | 'warning' | 'error' | 'info' | 'neutral';
@@ -76,13 +75,13 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ icon, title, subtitl
   const body = (
     <>
       <div className="flex items-start justify-between gap-2">
-        <span className={cn('oc-tile-inset flex size-10 shrink-0 items-center justify-center rounded-[10px]', muted && 'opacity-60')}>
+        <span className={cn('oc-tile-inset flex size-10 shrink-0 items-center justify-center rounded-md', muted && 'opacity-60')}>
           {icon}
         </span>
         {badges ? <span className="flex min-w-0 flex-wrap justify-end gap-1">{badges}</span> : null}
       </div>
       <div className={cn('mt-3 min-w-0', muted && 'opacity-60')}>
-        <div className="truncate text-sm font-semibold text-foreground" title={title}>{title}</div>
+        <div className="truncate text-sm font-medium text-foreground" title={title}>{title}</div>
         {subtitle ? (
           <div className="mt-0.5 truncate font-mono typography-micro text-muted-foreground" title={subtitle}>{subtitle}</div>
         ) : null}
@@ -135,7 +134,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ icon, title, subtitl
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-7 w-7 text-muted-foreground opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-fine:hidden"
+                  className="size-7 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-fine:hidden"
                   aria-label={actionsLabel}
                   title={actionsLabel}
                 >
@@ -186,7 +185,7 @@ export const SettingsAddCard: React.FC<{
       'oc-tile-hover items-center justify-center gap-2 text-center border border-dashed border-[color-mix(in_srgb,var(--foreground)_14%,transparent)] text-muted-foreground hover:text-foreground',
     )}
   >
-    <span className="oc-tile-inset flex size-10 items-center justify-center rounded-[10px]">
+    <span className="oc-tile-inset flex size-10 items-center justify-center rounded-md">
       <Icon name="add" className="size-5" />
     </span>
     <span className="typography-ui-label font-medium">{label}</span>
@@ -232,7 +231,7 @@ export const SettingsBackButton: React.FC<{ label: string; onClick: () => void }
   <Button
     variant="ghost"
     size="icon"
-    className="-ms-2 h-7 w-7 shrink-0"
+    className="-ms-2 size-7 shrink-0"
     onClick={onClick}
     aria-label={label}
     title={label}

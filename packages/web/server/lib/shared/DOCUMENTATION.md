@@ -112,8 +112,8 @@ case-insensitive volume.
 
 ## Bounded mapping
 
-`map-limited.ts` owns the identical worker loop used by Gitea and Gerrit resource
-reads. `mapLimited(items, limit, task)` runs at most `limit` tasks at once and
+`map-limited.ts` owns the worker loop used by Gitea, Gerrit and GitLab resource
+reads and by the archive migration. `mapLimited(items, limit, task)` runs at most `limit` tasks at once and
 returns results in input order. Callers supply a positive integer limit. A task
 receives only its item. A rejection stops that worker and rejects the returned
 promise; other workers continue taking items. It adds no retries or cancellation.

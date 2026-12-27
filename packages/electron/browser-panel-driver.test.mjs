@@ -12,6 +12,16 @@ test('keyEventsFor types the text of a named key that has one', () => {
   assert.equal(up.type, 'keyUp');
 });
 
+test('keyEventsFor presses the plus key alone and with a modifier', () => {
+  const [typed] = keyEventsFor('+', 'linux');
+  assert.equal(typed.key, '+');
+  assert.equal(typed.text, '+');
+  const [zoom] = keyEventsFor('Control++', 'linux');
+  assert.equal(zoom.key, '+');
+  assert.equal(zoom.modifiers, 2);
+  assert.throws(() => keyEventsFor('Shift+', 'linux'), /Unknown key \(empty\)/);
+});
+
 test('keyEventsFor sends a raw key down for keys that type nothing', () => {
   const [down] = keyEventsFor('Shift+Tab', 'linux');
   assert.equal(down.type, 'rawKeyDown');

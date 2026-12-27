@@ -132,7 +132,7 @@ function LeadPages({ overview, sessionId, directory, onNavigate, count, question
           <div className="space-y-4">
           {overall && intro ? <section data-lead-intro="" className="oc-tile space-y-2 rounded-[0.65rem] px-4 py-[0.9rem]">
             <h3 className="flex items-center gap-2 typography-meta">
-              <span className={summaryTab && presentation.summary ? 'sr-only' : 'font-semibold'}>{t(presentation.summary ? 'chat.questionCard.summaryTab' : presentation.at ? 'gitView.stashes.latestLabel' : 'lead.results')}</span>
+              <span className={summaryTab && presentation.summary ? 'sr-only' : 'font-medium'}>{t(presentation.summary ? 'chat.questionCard.summaryTab' : presentation.at ? 'gitView.stashes.latestLabel' : 'lead.results')}</span>
               {refreshing ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
               {presentation.at ? <time className="ms-auto shrink-0 typography-micro tabular-nums text-muted-foreground" dateTime={new Date(presentation.at).toISOString()}>
                 {date(presentation.at)}

@@ -31,7 +31,7 @@ import { withAttachmentChips } from './message/parts/attachmentCitationChips';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { countShownAttachments } from '@/sync/attachment-files';
 
-const ROW_ACTION_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
+const ROW_ACTION_CLASS = 'typography-meta shrink-0';
 
 const QueuedMessageAgentBadge: React.FC<{ agentName: string }> = ({ agentName }) => {
     const { t } = useI18n();
@@ -176,7 +176,7 @@ const SortableQueuedMessageRow = memo((props: Omit<QueuedMessageRowProps, 'lead'
                                 type="button"
                                 {...attributes}
                                 {...listeners}
-                                className="flex size-3.5 flex-shrink-0 cursor-grab touch-none select-none items-center justify-center text-muted-foreground hover:text-foreground active:cursor-grabbing"
+                                className="oc-control-focus flex size-3.5 flex-shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground active:cursor-grabbing"
                                 aria-label={t('chat.queuedMessage.reorderAria')}
                             >
                                 <Icon name="draggable" className="size-3.5" aria-hidden="true" />
@@ -285,7 +285,7 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                             onMouseDown={(event) => event.preventDefault()}
                             aria-expanded={expanded}
                             aria-controls={expanded ? listId : undefined}
-                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case has-[>svg]:px-0"
                         >
                             <Icon name="time" className="size-3.5 shrink-0" aria-hidden="true" />
                             <span className="min-w-0 flex-1 truncate text-start">

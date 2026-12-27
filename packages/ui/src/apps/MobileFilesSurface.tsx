@@ -375,7 +375,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
   );
 };
 
-const FILES_ACTION_CLASS = '-my-1 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation focus:outline-none active:bg-interactive-hover disabled:opacity-50';
+const FILES_ACTION_CLASS = '-my-1 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation transition-colors hover:text-foreground active:text-foreground focus:outline-none disabled:opacity-50';
 
 type MobileFileActions = { root: string; entries: GuestActionEntry[] };
 
@@ -396,7 +396,7 @@ const MobileFileRow: React.FC<{
       style={{ touchAction: 'manipulation' }}
     >
       {directory ? (
-        <RiFolder3Fill className="size-4 shrink-0 text-primary/80" />
+        <RiFolder3Fill className="size-4 shrink-0 text-muted-foreground" />
       ) : (
         <FileTypeIcon filePath={path} className="size-4 shrink-0" />
       )}
@@ -470,7 +470,7 @@ const MobileFilesState: React.FC<{ message: string; loading?: boolean }> = ({ me
   <div className="flex h-full items-center justify-center px-6 text-center">
     <div className="flex max-w-sm flex-col items-center gap-2">
       {loading ? <RiLoader4Line className="size-5 animate-spin text-muted-foreground" /> : <RiFolderOpenFill className="size-6 text-muted-foreground" />}
-      <p className="typography-ui-label font-semibold text-foreground">{message}</p>
+      <p className="typography-ui-label font-medium text-foreground">{message}</p>
     </div>
   </div>
 );

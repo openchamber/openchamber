@@ -14,7 +14,7 @@ host.onBlock(({ args, answered }) => {
   root.replaceChildren();
   const title = document.createElement('div');
   title.textContent = args.title ?? '';
-  title.style.font = '600 13px var(--oc-font, system-ui)';
+  title.style.font = '500 0.93rem var(--oc-font, system-ui)';
   const bars = document.createElement('div');
   bars.style.cssText = 'display:flex;align-items:flex-end;gap:6px;height:96px;margin-top:8px';
   for (const value of values) {
@@ -27,12 +27,15 @@ host.onBlock(({ args, answered }) => {
   const actions = document.createElement('div');
   actions.style.marginTop = '10px';
   root.append(actions);
-  mountButton(actions, {
+  const ask = mountButton(actions, {
     label: answered ?? 'Explain this',
     variant: 'outline',
     size: 'sm',
     disabled: answered !== null,
-    onClick: () => { void host.answerBlock('Explain this chart'); },
+    onClick: () => {
+      ask.update({ loading: true });
+      void host.answerBlock('Explain this chart').finally(() => ask.update({ loading: false }));
+    },
   });
 });
 

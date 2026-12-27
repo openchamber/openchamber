@@ -42,7 +42,6 @@ export const ProjectsSidebar: React.FC<{ onItemSelect?: () => void }> = ({ onIte
 
   return (
     <SettingsSidebarLayout
-      variant="background"
       header={
         <div className={cn('border-b px-3', 'pt-4 pb-3')}>
           <h2 className={`${SETTINGS_SECTION_TITLE_CLASS} mb-3`}>{t('settings.page.projects.title')}</h2>
@@ -53,7 +52,7 @@ export const ProjectsSidebar: React.FC<{ onItemSelect?: () => void }> = ({ onIte
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 -my-1 text-muted-foreground"
+                className="size-7 -my-1"
                 onClick={handleAddProject}
                 aria-label={t('settings.projects.sidebar.actions.addProject')}
               >

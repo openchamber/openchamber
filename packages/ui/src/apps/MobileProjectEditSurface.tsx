@@ -2,13 +2,14 @@ import React from 'react';
 import { RiCheckLine, RiDeleteBinLine, RiFolder6Line } from '@remixicon/react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { PROJECT_ICONS, PROJECT_ICON_MAP, ProjectIconImage, iconBackgroundForProjectColor, resolveProjectColor } from '@/lib/projectMeta';
-import { COLOR_PRESETS } from '@/lib/colorPresets';
+import { CustomColorPicker } from '@/components/sections/shared/SettingsColorField';
+import { COLOR_PRESETS, isHexColor } from '@/lib/colorPresets';
 import { cn } from '@/lib/utils';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -35,6 +36,9 @@ type MobileEditableProject = {
 };
 
 const NO_WORKTREES: readonly WorktreeMetadata[] = [];
+
+const ICON_OPTION_CLASS = 'flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground active:text-foreground forced-colors:border';
+const ICON_OPTION_SELECTED_CLASS = 'bg-interactive-selection text-interactive-selection-foreground hover:text-interactive-selection-foreground active:text-interactive-selection-foreground forced-colors:border-[Highlight]';
 
 type MobileProjectEditSurfaceProps = {
   open: boolean;
@@ -67,7 +71,7 @@ const WorktreeRow: React.FC<{
   return (
     <div
       className={cn(
-        'flex items-center gap-2 rounded-2xl border border-edge bg-[var(--surface-elevated)] py-1.5 ps-3 pe-1.5 transition-colors',
+        'oc-tile flex items-center gap-2 rounded-xl py-1.5 ps-3 pe-1.5 transition-opacity',
         removing && 'opacity-60',
       )}
       aria-busy={removing || undefined}
@@ -80,17 +84,16 @@ const WorktreeRow: React.FC<{
         <Icon name="git-branch" className="size-4 shrink-0 text-muted-foreground" />
       )}
       <span className="block min-w-0 flex-1 truncate typography-ui-label text-foreground">{label}</span>
-      {removing ? null : (
-        <button
-          type="button"
-          className="flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
-          aria-label={t('mobile.projectEdit.deleteWorktreeAria', { label })}
-          onClick={onDelete}
-          style={{ touchAction: 'manipulation' }}
-        >
-          <RiDeleteBinLine className="size-4" />
-        </button>
-      )}
+      <button
+        type="button"
+        disabled={removing}
+        className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-[var(--error-text)] active:text-[var(--error-text)] disabled:invisible"
+        aria-label={t('mobile.projectEdit.deleteWorktreeAria', { label })}
+        onClick={onDelete}
+        style={{ touchAction: 'manipulation' }}
+      >
+        <RiDeleteBinLine className="size-4" />
+      </button>
     </div>
   );
 };
@@ -113,6 +116,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
   const [name, setName] = React.useState('');
   const [icon, setIcon] = React.useState<string | null>(null);
   const [color, setColor] = React.useState<string | null>(null);
+  const nameFieldId = React.useId();
   const [isDiscovering, setIsDiscovering] = React.useState(false);
   const [worktreeToDelete, setWorktreeToDelete] = React.useState<WorktreeMetadata | null>(null);
 
@@ -169,6 +173,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
   };
 
   const currentColorVar = resolveProjectColor(color);
+  const isCustomColor = color !== null && isHexColor(color) && !COLOR_PRESETS.some((preset) => preset === color.toLowerCase());
   const previewIconName = icon ? PROJECT_ICON_MAP[icon] : null;
   const hasImageIcon = Boolean(currentIconImage);
 
@@ -199,7 +204,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
           <ScrollableOverlay outerClassName="h-full" className="space-y-6 px-4 pb-8 pt-2" disableHorizontal>
             <div className="flex justify-center pt-2">
               <span
-                className="flex size-16 items-center justify-center overflow-hidden rounded-2xl bg-[var(--surface-muted)] text-muted-foreground"
+                className="flex size-16 items-center justify-center overflow-hidden oc-tile rounded-xl text-muted-foreground"
                 style={hasImageIcon && project.iconBackground ? { backgroundColor: project.iconBackground } : undefined}
               >
                 {hasImageIcon ? (
@@ -221,10 +226,11 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <label className="typography-ui-label font-medium text-foreground">
+              <label htmlFor={nameFieldId} className="typography-ui-label font-medium text-foreground">
                 {t('projectEditDialog.field.name')}
               </label>
               <Input
+                id={nameFieldId}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder={t('projectEditDialog.field.namePlaceholder')}
@@ -244,9 +250,10 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                   type="button"
                   onClick={() => setColor(null)}
                   aria-label={t('projectEditDialog.option.none')}
+                  aria-pressed={color === null}
                   className={cn(
-                    'flex size-9 items-center justify-center rounded-xl border-2 transition-all',
-                    color === null ? 'border-foreground' : 'border-edge hover:border-edge',
+                    'flex size-9 items-center justify-center rounded-md border-2 transition-colors',
+                    color === null ? 'border-foreground' : 'border-edge hover:border-edge-strong',
                   )}
                   style={{ touchAction: 'manipulation' }}
                 >
@@ -259,13 +266,26 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                     onClick={() => setColor(preset)}
                     aria-label={t('settings.projects.appearance.colorSwatchAria', { color: preset })}
                     title={preset}
+                    aria-pressed={color === preset}
                     className={cn(
-                      'size-9 rounded-xl border-2 transition-all',
+                      'size-9 rounded-md border-2 transition-colors',
                       color === preset ? 'border-foreground' : 'border-transparent hover:border-edge',
                     )}
                     style={{ backgroundColor: preset, touchAction: 'manipulation' }}
                   />
                 ))}
+                <CustomColorPicker
+                  value={color?.toLowerCase() ?? ''}
+                  isCustom={isCustomColor}
+                  onChange={(next) => setColor(next || null)}
+                  labels={{ custom: t('settings.projects.appearance.colorCustomAria'), hex: t('settings.projects.appearance.colorHexAria') }}
+                  buttonClassName={cn(
+                    'flex size-9 touch-manipulation items-center justify-center rounded-md border-2 transition-colors',
+                    isCustomColor ? 'border-foreground' : 'border-dashed border-edge text-muted-foreground hover:border-edge-strong',
+                  )}
+                  inputClassName="h-9 w-28 text-[16px]"
+                  commitWhileTyping
+                />
               </div>
             </div>
 
@@ -278,10 +298,8 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                   type="button"
                   onClick={() => setIcon(null)}
                   aria-label={t('projectEditDialog.option.none')}
-                  className={cn(
-                    'flex size-9 items-center justify-center rounded-xl border-2 transition-all',
-                    icon === null ? 'border-foreground bg-[var(--surface-elevated)]' : 'border-edge hover:border-edge',
-                  )}
+                  aria-pressed={icon === null}
+                  className={cn(ICON_OPTION_CLASS, icon === null && ICON_OPTION_SELECTED_CLASS)}
                   style={{ touchAction: 'manipulation' }}
                 >
                   <span className="h-0.5 w-4 rotate-45 rounded-full bg-muted-foreground/40" />
@@ -292,10 +310,8 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                     type="button"
                     onClick={() => setIcon(i.key)}
                     aria-label={i.label}
-                    className={cn(
-                      'flex size-9 items-center justify-center rounded-xl border-2 transition-all',
-                      icon === i.key ? 'border-foreground bg-[var(--surface-elevated)]' : 'border-edge hover:border-edge',
-                    )}
+                    aria-pressed={icon === i.key}
+                    className={cn(ICON_OPTION_CLASS, icon === i.key && ICON_OPTION_SELECTED_CLASS)}
                     style={{ touchAction: 'manipulation' }}
                   >
                     <Icon name={i.Icon} className="size-4" style={currentColorVar ? { color: currentColorVar } : undefined} />
@@ -303,11 +319,10 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button size="sm" variant="outline" onClick={handleDiscoverIcon} disabled={isDiscovering}>
-                  {isDiscovering
-                    ? t('projectEditDialog.actions.discovering')
-                    : t('projectEditDialog.actions.discoverFavicon')}
+                <Button size="sm" variant="outline" onClick={handleDiscoverIcon} disabled={isDiscovering} aria-busy={isDiscovering}>
+                  <ButtonFeedback state={isDiscovering ? 'pending' : null}>{t('projectEditDialog.actions.discoverFavicon')}</ButtonFeedback>
                 </Button>
+                <span role="status" className="sr-only">{isDiscovering ? t('projectEditDialog.actions.discovering') : ''}</span>
                 {hasImageIcon ? (
                   <Button size="sm" variant="outline" onClick={handleRemoveDiscoveredIcon}>
                     {t('projectEditDialog.actions.removeProjectIcon')}

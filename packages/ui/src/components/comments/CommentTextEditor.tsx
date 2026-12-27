@@ -20,11 +20,8 @@ export interface CommentTextEditorProps {
     onChange: (value: string) => void;
     onSubmit: () => void;
     onCancel: () => void;
-    enterSubmits: boolean;
     imagePaste: CommentImagePaste;
     placeholder: string;
-    onBlur?: () => void;
-    maxLines?: number;
     className?: string;
     'aria-label'?: string;
 }
@@ -35,11 +32,8 @@ export function CommentTextEditor({
     onChange,
     onSubmit,
     onCancel,
-    enterSubmits,
     imagePaste,
     placeholder,
-    onBlur,
-    maxLines = 5,
     className,
     'aria-label': ariaLabel,
 }: CommentTextEditorProps) {
@@ -67,7 +61,7 @@ export function CommentTextEditor({
     }, []);
     const caretCoords = React.useCallback((position: number) => editorRef.current?.caretCoords(position) ?? null, []);
     const fieldPicker = useCommentFieldPicker({ text: value, getCaret, replaceRange, caretCoords });
-    const commentKeys = useCommentEnterSubmit(enterSubmits);
+    const commentKeys = useCommentEnterSubmit();
     const isMobile = useUIStore((state) => state.isMobile);
 
     React.useLayoutEffect(() => {
@@ -118,14 +112,13 @@ export function CommentTextEditor({
                 onSelectionChange={(selection) => fieldPicker.sync(editorRef.current?.getValue() ?? value, selection.start, false)}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
-                onBlur={onBlur}
                 returnKeySends={commentKeys.returnKeySends}
                 preserveDeferredEnterShift={commentKeys.preserveDeferredEnterShift}
                 placeholder={placeholder}
                 spellCheck
                 autoCorrect={isMobile ? 'on' : undefined}
                 autoCapitalize={isMobile ? 'sentences' : 'none'}
-                maxLines={maxLines}
+                maxLines={5}
                 aria-label={ariaLabel ?? placeholder}
             />
         </div>

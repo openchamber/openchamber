@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 
 import {
     canChooseBranchBase,
@@ -12,6 +12,7 @@ import {
     useBoundedDirectoryRetry,
     RANGE_CACHE_IDLE_ENTRIES,
 } from './branchDiffScope';
+import { REFRESH_RETRY_DELAYS_MS } from '@/lib/keepShown';
 
 describe('coerceDiffScope', () => {
     test('keeps the branch scope while it is offered', () => {
@@ -368,6 +369,46 @@ describe('useRangeKeyedCache', () => {
             await act(async () => root.unmount());
             dom.restore();
         }
+    });
+
+    test('keeps a shown entry whose refresh reads the same content or fails once', async () => {
+        type Entry = { status: 'ready' | 'error'; text: string };
+        const answers: Entry[] = [
+            { status: 'ready', text: 'one' }, { status: 'ready', text: 'one' },
+            { status: 'error', text: 'gone' }, { status: 'ready', text: 'two' },
+        ];
+        const rules = {
+            failed: (entry: Entry) => entry.status === 'error',
+            same: (shown: Entry, next: Entry) => shown.status === next.status && shown.text === next.text,
+        };
+        const placeholder: Entry = { status: 'ready', text: 'loading' };
+        const seen: Entry[] = [];
+        let revision = '1';
+        const Probe = () => {
+            const entries = useRangeKeyedCache<Entry>('range', 'a.ts', async () => answers.shift() ?? placeholder, placeholder, revision, undefined, rules);
+            const entry = entries.get('a.ts');
+            if (entry && seen.at(-1) !== entry) seen.push(entry);
+            return null;
+        };
+        const dom = installMinimalDom();
+        const root = createRoot(dom.container);
+        const render = () => act(async () => { root.render(React.createElement(Probe)); });
+        await render();
+        revision = '2';
+        await render();
+        expect(seen.map((entry) => entry.text)).toEqual(['loading', 'one']);
+        jest.useFakeTimers();
+        try {
+            revision = '3';
+            await render();
+            expect(seen.map((entry) => entry.text)).toEqual(['loading', 'one']);
+            await act(async () => { jest.advanceTimersByTime(REFRESH_RETRY_DELAYS_MS[0]); });
+            expect(seen.map((entry) => entry.text)).toEqual(['loading', 'one', 'two']);
+        } finally {
+            jest.useRealTimers();
+        }
+        await act(async () => { root.unmount(); });
+        dom.restore();
     });
 
     test('a stale completion from the previous range cannot write into the new range', async () => {

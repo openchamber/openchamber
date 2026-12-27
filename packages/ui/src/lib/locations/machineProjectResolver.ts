@@ -46,12 +46,10 @@ export const createMachineWorktreeIndex = (projects: Iterable<WorktreeClaimant>)
   };
 };
 
-const NO_WORKTREES = createMachineWorktreeIndex([]);
-
 export const createMachineProjectResolver = (
   rootsByNode: ReadonlyMap<string, readonly string[]>,
   sessions: Iterable<SessionPlace>,
-  worktrees: MachineWorktreeIndex = NO_WORKTREES,
+  worktrees: MachineWorktreeIndex,
 ): ((session: SessionPlace) => string | null) => {
   const rootsOf = (directory: string | null): readonly string[] => {
     const nodeId = nodeIdOfLocation(directory);

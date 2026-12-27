@@ -3,7 +3,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { SETTINGS_HELPER_CLASS, SETTINGS_ICON_BUTTON_CLASS, SettingsFieldRow, SettingsSection } from '@/components/sections/shared/SettingsSection';
+import { SETTINGS_HELPER_CLASS, SettingsFieldRow, SettingsSection } from '@/components/sections/shared/SettingsSection';
 import {
   SETTINGS_CARD_GRID_CLASS,
   SettingsAddCard,
@@ -15,6 +15,8 @@ import {
   type SettingsCardTone,
 } from '@/components/sections/shared/SettingsCards';
 import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ExtensionFoldersSection, ExtensionInstallFolders } from './ExtensionFoldersField';
@@ -24,8 +26,9 @@ import { ExtensionProviderPermissions } from './ExtensionProviderPermissions';
 import { useInstallFolders } from './useInstallFolders';
 import { GuestApprovalDialog } from './GuestApprovalDialog';
 import { OpenCodePluginBanner } from './OpenCodePluginBanner';
+import { SocketOverrideRow } from './SocketOverrideRow';
 import { toast } from '@/components/ui';
-import { loadGuestServiceFailure, setGuestServiceSocketPath } from '@/lib/guests/service';
+import { loadGuestServiceFailure } from '@/lib/guests/service';
 import { guestNeedsApproval } from '@/lib/guests/capabilities';
 import { SESSION_EVENT_LABEL_KEYS } from '@/lib/guests/session-event-labels';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
@@ -52,7 +55,6 @@ import { cn } from '@/lib/utils';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { openExternalUrl } from '@/lib/url';
 import { canRequestNativeDirectoryAccess, pathForDroppedFile, requestDirectoryAccess, requestFileAccess } from '@/lib/desktop';
-import type { PublicSocketBinding } from '@openchamber/sdk';
 
 
 type InstallSource =
@@ -94,116 +96,6 @@ const servicePermissionList = (guest: InstalledGuest): string => {
     ...(guest.service?.permissions?.exec ?? []),
   ];
   return parts.join(', ');
-};
-
-const SocketOverrideRow: React.FC<{
-  guest: InstalledGuest;
-  binding: PublicSocketBinding;
-  busy: boolean;
-  onSaved: () => Promise<void>;
-}> = ({ guest, binding, busy, onSaved }) => {
-  const { t } = useI18n();
-  const [value, setValue] = React.useState(binding.override ?? binding.resolved ?? '');
-  const [saving, setSaving] = React.useState(false);
-  const [editing, setEditing] = React.useState(!binding.resolved);
-
-  React.useEffect(() => {
-    setValue(binding.override ?? binding.resolved ?? '');
-    if (!binding.resolved) {
-      setEditing(true);
-    }
-  }, [binding.id, binding.override, binding.resolved]);
-
-  const save = async (next: string | null) => {
-    setSaving(true);
-    const ok = await setGuestServiceSocketPath(guest.id, binding.id, next);
-    setSaving(false);
-    if (!ok) {
-      toast.error(t('settings.extensions.toast.socketSaveFailed'));
-      return;
-    }
-    toast.success(t('settings.extensions.toast.socketSaved', { name: guest.name }));
-    setEditing(false);
-    await onSaved();
-  };
-
-  const cancel = () => {
-    setValue(binding.override ?? binding.resolved ?? '');
-    if (binding.resolved) {
-      setEditing(false);
-    }
-  };
-
-  return (
-    <div className="space-y-1">
-      {editing ? (
-        <div className="flex min-w-0 items-center gap-1">
-          <Input
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-            placeholder={t('settings.extensions.service.socket.path', { id: binding.id })}
-            aria-label={t('settings.extensions.service.socket.path.aria', { id: binding.id })}
-            className="h-8 min-w-0 flex-1 rounded-md px-3"
-            disabled={busy || saving}
-            autoFocus
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={busy || saving}
-            aria-label={t('settings.extensions.service.socket.save.aria', { id: binding.id })}
-            onClick={() => void save(value.trim() || null)}
-          >
-            {t('settings.extensions.service.socket.save')}
-          </Button>
-          {binding.override ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={busy || saving}
-              aria-label={t('settings.extensions.service.socket.clear.aria', { id: binding.id })}
-              onClick={() => void save(null)}
-            >
-              {t('settings.extensions.service.socket.clear')}
-            </Button>
-          ) : null}
-          {binding.resolved ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={busy || saving}
-              aria-label={t('settings.extensions.service.socket.cancel.aria', { id: binding.id })}
-              onClick={cancel}
-            >
-              {t('settings.extensions.service.socket.cancel')}
-            </Button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="flex min-w-0 items-center gap-1">
-          <div className="typography-meta min-w-0 flex-1 truncate text-muted-foreground">
-            {binding.resolved
-              ? t('settings.extensions.service.socket.resolved', { path: binding.resolved })
-              : t('settings.extensions.service.socket.unresolved')}
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={SETTINGS_ICON_BUTTON_CLASS}
-            disabled={busy || saving}
-            aria-label={t('settings.extensions.service.socket.edit.aria', { id: binding.id })}
-            onClick={() => setEditing(true)}
-          >
-            <Icon name="pencil" className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      )}
-    </div>
-  );
 };
 
 const extensionState = (guest: InstalledGuest) => {
@@ -337,7 +229,8 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
     return () => { current = false; };
   }, [guest.id, guest.revision, watchesService]);
   const location = guest.path || guest.id;
-  const hasPermissions = Boolean(permissions) || Boolean(guest.service);
+  const hasPermissions = Boolean(guest.service)
+    || (guest.capabilities.requested.includes('notify') && guest.capabilities.granted.includes('notify'));
   const opencodePlugins = useGuestsStore((store) => store.opencodePlugins);
   const [pluginAdded, setPluginAdded] = React.useState<string | null>(null);
   const pluginNotice = openCodePluginNotice({ guest, plugins: opencodePlugins, active: state.active, added: pluginAdded });
@@ -357,32 +250,31 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
       headerEnd={(
         <div className="flex items-center gap-2">
           {state.enterpriseBlocked ? null : (
-            <Button
+            <BusyButton
               type="button"
               size="sm"
-              variant={state.enabled ? 'outline' : 'default'}
-              disabled={busy}
+              variant="outline"
+              busy={busy}
               aria-label={state.enabled
                 ? t('settings.extensions.actions.disable.aria', { name: guest.name })
                 : t('settings.extensions.actions.enable.aria', { name: guest.name })}
               onClick={() => void onSetEnabled(guest.id, guest.name, !state.enabled)}
             >
               {state.enabled ? t('settings.extensions.actions.disable') : t('settings.extensions.actions.enable')}
-            </Button>
+            </BusyButton>
           )}
           {state.canRemove ? (
-            <Button
+            <BusyButton
               type="button"
               size="sm"
-              variant="ghost"
-              className="text-[var(--status-error)] hover:text-[var(--status-error)]"
-              disabled={busy}
+              variant="destructive"
+              busy={busy}
               aria-label={t('settings.extensions.remove.aria', { name: guest.name })}
               onClick={() => void onRemove(guest.id, guest.name).then(onBack)}
             >
               <Icon name="delete-bin" className="size-3.5" />
               {t('settings.extensions.remove')}
-            </Button>
+            </BusyButton>
           ) : null}
         </div>
       )}
@@ -390,13 +282,12 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
       {hasNotices ? (
         <SettingsSection contentClassName="space-y-2">
           {state.enterpriseBlocked ? (
-            <div className="rounded-lg bg-[var(--status-warning)]/10 p-3 typography-meta text-[var(--status-warning)]">
-              {t('settings.extensions.enterpriseBlocked')}
-            </div>
+            <Banner tone="warning">{t('settings.extensions.enterpriseBlocked')}</Banner>
           ) : null}
           {state.needsApproval ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--status-warning)]/10 p-3">
-              <span className="typography-meta text-[var(--status-warning)]">{t('settings.extensions.status.needsApproval')}</span>
+            <Banner
+              tone="warning"
+              action={(
               <Button
                 type="button"
                 size="sm"
@@ -406,23 +297,28 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
               >
                 {t('settings.extensions.review')}
               </Button>
-            </div>
+              )}
+            >
+              {t('settings.extensions.status.needsApproval')}
+            </Banner>
           ) : null}
           {state.update ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--status-info)]/10 p-3">
-              <span className="typography-meta text-[var(--status-info)]">
-                {t('settings.extensions.update.badge', { version: state.update.version })}
-              </span>
-              <Button
+            <Banner
+              tone="info"
+              action={(
+              <BusyButton
                 type="button"
                 size="sm"
-                disabled={busy}
+                busy={busy}
                 aria-label={t('settings.extensions.update.action.aria', { name: guest.name, version: state.update.version })}
                 onClick={() => void onUpdate(guest)}
               >
                 {t('settings.extensions.update.action')}
-              </Button>
-            </div>
+              </BusyButton>
+              )}
+            >
+              {t('settings.extensions.update.badge', { version: state.update.version })}
+            </Banner>
           ) : null}
           {pluginNotice ? (
             <OpenCodePluginBanner guest={guest} notice={pluginNotice} busy={busy} onAdded={setPluginAdded} />
@@ -516,7 +412,6 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
                 guest={guest}
                 binding={binding}
                 busy={busy}
-                onSaved={loadGuestCatalog}
               />
             ))
             : null}
@@ -543,17 +438,17 @@ const UnreadableExtensionCard: React.FC<{
         <>
           <span className="min-w-0 flex-1 truncate" title={t('settings.extensions.unreadable.hint')}>{t('settings.extensions.unreadable.hint')}</span>
           {removableId ? (
-            <Button
+            <BusyButton
               type="button"
               variant="ghost"
-              size="xs"
-              className="shrink-0 !font-normal"
-              disabled={busy}
+              size="sm"
+              className="shrink-0"
+              busy={busy}
               aria-label={t('settings.extensions.remove.aria', { name })}
               onClick={() => void onRemove(removableId, name)}
             >
               {t('settings.extensions.remove')}
-            </Button>
+            </BusyButton>
           ) : null}
         </>
       )}
@@ -709,13 +604,13 @@ export const ExtensionsPage: React.FC = () => {
     result: Awaited<ReturnType<typeof installGuest>>,
     source: InstallSource,
     options: { allowConflictDialog?: boolean } = {},
-  ): Promise<boolean> => {
+  ): Promise<void> => {
     if (!result.ok && result.code === 'unreadable') {
       setInstallValue('');
       setReinstall(null);
       toast.error(t(errorToastKey(result.code)));
       await loadGuestCatalog();
-      return false;
+      return;
     }
     if (!result.ok) {
       if (
@@ -730,7 +625,7 @@ export const ExtensionsPage: React.FC = () => {
           source,
           name: existing?.name ?? result.id ?? (source.kind === 'file' ? source.file.name : source.input),
         });
-        return false;
+        return;
       }
       if (result.code === 'host-too-old') {
         toast.error(
@@ -744,7 +639,7 @@ export const ExtensionsPage: React.FC = () => {
           description: result.reason ?? (result.diagnostic ? describeGuestRequestFailure(result.diagnostic, t) : undefined),
         });
       }
-      return false;
+      return;
     }
     setInstallValue('');
     setReinstall(null);
@@ -759,7 +654,6 @@ export const ExtensionsPage: React.FC = () => {
       setNewlyAddedId(result.guest.id);
       setApproval(result.guest);
     }
-    return true;
   };
 
   const runInstall = async (source: InstallSource, options: { replace?: boolean } = {}) => {
@@ -794,6 +688,7 @@ export const ExtensionsPage: React.FC = () => {
     setAddOpen(true);
   }, [busy, installRequest, status]);
 
+  const addRef = React.useRef<HTMLButtonElement>(null);
   const add = async () => {
     const trimmed = installValue.trim();
     if (!trimmed) {
@@ -804,7 +699,6 @@ export const ExtensionsPage: React.FC = () => {
   };
 
   const browseFolder = async () => {
-    if (!nativePaths) return;
     const res = await requestDirectoryAccess('');
     if (res.success && res.path) {
       await runInstall({ kind: 'input', input: res.path });
@@ -980,12 +874,12 @@ export const ExtensionsPage: React.FC = () => {
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {
                       event.preventDefault();
-                      void add();
+                      addRef.current?.click();
                     }
                   }}
                   placeholder={t('settings.extensions.add.placeholder')}
                   aria-label={t('settings.extensions.add.label')}
-                  className={cn('h-8 min-w-0 flex-1 rounded-md ps-3', nativePaths ? 'pe-14' : 'pe-8')}
+                  className={cn('min-w-0 flex-1', nativePaths ? 'pe-14' : 'pe-8')}
                   disabled={busy}
                 />
                 <input
@@ -1003,7 +897,7 @@ export const ExtensionsPage: React.FC = () => {
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                      className="size-6"
                       title={t('settings.extensions.add.browseFolder')}
                       aria-label={t('settings.extensions.add.browseFolder.aria')}
                       disabled={busy}
@@ -1016,7 +910,7 @@ export const ExtensionsPage: React.FC = () => {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                    className="size-6"
                     title={t('settings.extensions.add.browseZip')}
                     aria-label={t('settings.extensions.add.browseZip.aria')}
                     disabled={busy}
@@ -1045,13 +939,13 @@ export const ExtensionsPage: React.FC = () => {
           </div>
           <ExtensionInstallFolders {...installFolders.field} disabled={busy} />
           <DialogFooter>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAddOpen(false)}>
+            <Button variant="ghost" disabled={busy} onClick={() => setAddOpen(false)}>
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" disabled={busy} aria-label={t('settings.extensions.add.aria')} onClick={() => void add()}>
-              {busy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : <Icon name="add" className="h-4 w-4" />}
+            <BusyButton ref={addRef} busy={busy} aria-label={t('settings.extensions.add.aria')} onClick={() => void add()}>
+              <Icon name="add" className="h-4 w-4" />
               {t('settings.extensions.add.action')}
-            </Button>
+            </BusyButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1085,20 +979,18 @@ export const ExtensionsPage: React.FC = () => {
           </DialogHeader>
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               disabled={busy}
               onClick={() => { setReinstall(null); installFolders.dropStored(); }}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button
-              size="sm"
-              disabled={busy}
+            <BusyButton
+              busy={busy}
               onClick={() => void confirmReinstall()}
             >
               {t('settings.extensions.dialog.reinstall')}
-            </Button>
+            </BusyButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1129,7 +1021,7 @@ export const ExtensionsPage: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-9 shrink-0 gap-1.5"
+                className="shrink-0"
                 data-settings-item="extensions.browse"
                 title={t('settings.extensions.browse.hint')}
                 onClick={() => void openExternalUrl(communityExtensionsUrl(locale))}
@@ -1140,22 +1032,23 @@ export const ExtensionsPage: React.FC = () => {
               </Button>
             )}
             {updatable.length > 1 ? (
-              <Button
+              <BusyButton
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-9 shrink-0"
-                disabled={busy || checking}
+                className="shrink-0"
+                busy={busy}
+                disabled={checking}
                 onClick={() => void updateAll()}
               >
                 {t('settings.extensions.updates.all')}
-              </Button>
+              </BusyButton>
             ) : null}
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="h-9 w-9 shrink-0 text-muted-foreground"
+              className="size-7 shrink-0"
               data-settings-item="extensions.updates.check"
               disabled={busy || checking || status !== 'ready'}
               aria-label={t('settings.extensions.updates.check.aria')}
@@ -1203,7 +1096,7 @@ export const ExtensionsPage: React.FC = () => {
               ))}
             </div>
           )}
-          {status === 'ready' && !hasItems && !unsupported ? (
+          {status === 'ready' && !hasItems ? (
             <p className="pt-4 typography-meta text-muted-foreground">{t('settings.extensions.empty')}</p>
           ) : null}
         </div>

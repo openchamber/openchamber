@@ -380,6 +380,9 @@ describe('workflow agent results from a machine', () => {
     const { dataDir, first, runId, agentKey } = await startRemoteRun(fakeMachine(), { fsPromises: { ...fs, rename } });
     const entry = outboxEntry(runId, agentKey);
     const received = workflowAgentResults(first.runtime.receiveAgentTurn);
+    // Only the machine the run's record names may answer for the agent.
+    await expect(received(entry, { id: 'ffffffffffff', name: 'other' })).resolves.toBe('skipped');
+    await expect(received(outboxEntry('wfr_unknown', agentKey), NODE)).resolves.toBe('skipped');
     fail = true;
     await expect(received(entry, NODE)).rejects.toThrow('disk unavailable');
     expect((await readRunFile(dataDir, runId)).agents[0].delivered).toBeUndefined();

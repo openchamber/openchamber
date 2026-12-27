@@ -1,10 +1,11 @@
+import { isRelayModeActive } from './relay/runtime-tunnel';
 import { isMobileSurfaceRuntime } from './runtimeSurface';
 
 const CONTROL_STREAM_HEARTBEAT_INTERVAL_MS = 25_000;
-const MOBILE_CONTROL_STREAM_HEARTBEAT_INTERVAL_MS = 30_000;
+const RELAYED_CONTROL_STREAM_HEARTBEAT_INTERVAL_MS = 30_000;
 
 const controlStreamHeartbeatIntervalMs = () => (
-  isMobileSurfaceRuntime() ? MOBILE_CONTROL_STREAM_HEARTBEAT_INTERVAL_MS : CONTROL_STREAM_HEARTBEAT_INTERVAL_MS
+  isMobileSurfaceRuntime() || isRelayModeActive() ? RELAYED_CONTROL_STREAM_HEARTBEAT_INTERVAL_MS : CONTROL_STREAM_HEARTBEAT_INTERVAL_MS
 );
 
 export const controlStreamSilenceLimitMs = () => 2 * controlStreamHeartbeatIntervalMs();

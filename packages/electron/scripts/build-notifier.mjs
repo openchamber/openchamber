@@ -17,7 +17,7 @@ const RUST_TARGETS = {
 
 const macSources = path.join(root, 'native', 'notifier-macos', 'Sources', 'main.swift');
 const macStaged = path.join(root, 'resources', 'notifier-macos');
-export const MAC_NOTIFIER_APP = 'OpenChamber Notifications.app';
+const MAC_NOTIFIER_APP = 'OpenChamber Notifications.app';
 const MAC_SWIFT_TARGETS = { x64: 'x86_64-apple-macos12.0', arm64: 'arm64-apple-macos12.0' };
 
 fs.rmSync(staged, { recursive: true, force: true });

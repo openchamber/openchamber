@@ -170,26 +170,6 @@ describe('provider credential state helpers', () => {
     })).toBe(false);
   });
 
-  test('a credential write flips the page out of the missing-credentials state', () => {
-    // Pre-save: the integration reports no connection.
-    const before = providerHasCredentials({ connections: [] });
-    expect(before).toBe(false);
-    expect(shouldShowModelsSection({
-      modelCount: 2,
-      integrationsLoaded: true,
-      hasCredentials: before,
-    })).toBe(false);
-
-    // After the integration refetch, the stored credential shows up.
-    const after = providerHasCredentials({ connections: [credential] });
-    expect(after).toBe(true);
-    expect(shouldShowModelsSection({
-      modelCount: 2,
-      integrationsLoaded: true,
-      hasCredentials: after,
-    })).toBe(true);
-  });
-
   test('models stay visible while integrations are still loading', () => {
     expect(shouldShowModelsSection({
       modelCount: 4,

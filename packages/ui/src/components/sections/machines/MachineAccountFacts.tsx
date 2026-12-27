@@ -16,7 +16,7 @@ export function MachineAccountNotice({ account, pending = false, onSetUp }: { ac
     <div className={lineClassName}>
       <span>{t('settings.machines.account.notInAccount')}</span>
       {onSetUp ? (
-        <Button type="button" size="xs" variant="ghost" className="-me-1.5 !font-normal text-foreground" onClick={onSetUp}>
+        <Button type="button" size="sm" variant="ghost" className="-me-1.5" onClick={onSetUp}>
           {t('machineWork.account.menu')}
         </Button>
       ) : null}

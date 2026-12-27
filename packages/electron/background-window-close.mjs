@@ -134,7 +134,9 @@ export function bootRuntimeForWindow(window, context) {
   if (!resolved) return created;
   const { host, relayHostId, apiBaseUrl } = resolved;
   if (stayedOnCreationRuntime(created, resolved)) {
-    return window.__ocRuntimeSwitched ? { ...created, explicitRuntime: true, runtimeKey: window.__ocRuntimeKey || created?.runtimeKey || '' } : created;
+    const signedInAgain = !relayHostId && created.runtimeKey === `host:${host.id}` && host.clientToken && host.clientToken !== created.clientToken;
+    const current = signedInAgain ? { ...created, clientToken: host.clientToken } : created;
+    return window.__ocRuntimeSwitched ? { ...current, explicitRuntime: true, runtimeKey: window.__ocRuntimeKey || created?.runtimeKey || '' } : current;
   }
   return {
     apiBaseUrl,

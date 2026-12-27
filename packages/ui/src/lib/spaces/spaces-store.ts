@@ -74,7 +74,6 @@ type SpacesState = {
   noteStream: (spaceId: string, status: 'connected' | 'disconnected') => void;
   noteReachable: (spaceId: string) => void;
   resetForRuntimeSwitch: () => void;
-  forgetForSwitchOff: () => void;
 };
 
 const EMPTY: ReadonlyMap<string, SpaceMark> = new Map();
@@ -209,7 +208,6 @@ export const useSpacesStore = create<SpacesState>((set, get) => ({
     journeyGeneration += 1;
     set({ spaces: EMPTY, journey: null, progressRevision: 0, customProviders: new Map(), catalogProviders: new Map(), accessDialog: null, actions: new Map(), applyDialog: null, deleteDialog: null, deleteUnsaved: null, archivedNotice: null, setupOutputDialog: null, actionsSheet: null });
   },
-  forgetForSwitchOff: () => get().resetForRuntimeSwitch(),
 }));
 
 let journeyGeneration = 0;
@@ -266,8 +264,6 @@ export const loadSpaceCatalogProviders = (projectDirectory: string): Promise<voi
   catalogProviderReads.set(projectDirectory, read);
   return read;
 };
-
-export const hasIsolatedSpaces = (): boolean => useSpacesStore.getState().spaces.size > 0;
 
 export const getSpaceMark = (spaceId: string): SpaceMark | null => useSpacesStore.getState().spaces.get(spaceId) ?? null;
 

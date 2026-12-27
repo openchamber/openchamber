@@ -20,7 +20,6 @@ export interface ExtensionQuotaProvidersDependencies {
   warn?: (...args: unknown[]) => void;
 }
 
-const isEligibleGuest = (guest: GuestRecord): guest is QuotaGuest => isQuotaGuest(guest);
 const hasOptionalMessage = (value: unknown): value is { message?: unknown } =>
   value !== null && value !== undefined;
 
@@ -42,7 +41,7 @@ export function createExtensionQuotaProviders({
     }
     const eligible = new Map<string | null, QuotaGuest>();
     for (const guest of Array.isArray(guests) ? guests : []) {
-      if (isEligibleGuest(guest)) eligible.set(extensionProviderId(guest.id), guest);
+      if (isQuotaGuest(guest)) eligible.set(extensionProviderId(guest.id), guest);
     }
     if (eligible.size === 0 && registered.size === 0) return;
     const registry = await loadRegistry();

@@ -30,6 +30,22 @@ export const findSavedHostForUrl = (raw, hosts) => {
   return found;
 };
 
+const serverIdOf = (host) => host.serverId || host.relay?.serverId || '';
+
+export const onlyHostAt = (hostsAtAddress, clientToken) => {
+  const holders = hostsAtAddress.filter((host) => (host.clientToken || '') === clientToken);
+  return holders.length === 1 ? holders[0] : null;
+};
+
+export const savedServerId = (hosts, { runtimeKey = '', url = '', clientToken = '' }) => {
+  const own = hosts.find((host) => runtimeKey === `host:${host.id}`);
+  if (own) return serverIdOf(own);
+  if (!URL.canParse(url)) return '';
+  const { origin } = new URL(url);
+  const ids = new Set(hosts.filter((host) => (host.clientToken || '') === clientToken && savedUrls(host).some((saved) => saved.origin === origin)).map(serverIdOf));
+  return ids.size === 1 ? [...ids][0] : '';
+};
+
 export const opensHostWindow = (raw, host, { sessionRouteFromUrl }) => {
   if (sessionRouteFromUrl(raw)) return true;
   const link = new URL(raw);

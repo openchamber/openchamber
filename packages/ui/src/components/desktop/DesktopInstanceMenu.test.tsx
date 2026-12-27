@@ -62,6 +62,22 @@ test('a current remote machine reads as up to date', async () => {
   expect(document.body.textContent).toContain(upToDate);
 });
 
+test('the machine button names the local machine in the app language', async () => {
+  const { dict: german } = await import('@/lib/i18n/messages/de');
+  const { locale, dictionary } = useI18nStore.getState();
+  Object.assign(dom, { __OPENCHAMBER_LOCAL_ORIGIN__: dom.location.origin });
+  useI18nStore.setState({ locale: 'de', dictionary: german });
+  try {
+    await act(async () => { root.render(<I18nProvider><DesktopInstanceMenu /></I18nProvider>); });
+    const button = container.querySelector('button');
+    expect(button?.textContent).toContain('Lokal');
+    expect(button?.getAttribute('aria-label')).toBe(t('header.services.openWithCurrent', { current: 'Lokal' }));
+  } finally {
+    Reflect.deleteProperty(dom, '__OPENCHAMBER_LOCAL_ORIGIN__');
+    await act(async () => { useI18nStore.setState({ locale, dictionary }); });
+  }
+});
+
 for (const [name, response, message] of [
   ['an error in a 200 answer', () => Response.json({ available: false, error: 'Unable to read the latest version from the npm registry (HTTP 503)' }), t('updateDialog.error.checkRegistry', { detail: 'HTTP 503' })],
   ['malformed JSON', () => new Response('<html>Sign in</html>'), t('updateDialog.error.checkInvalidAnswer')],

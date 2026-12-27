@@ -83,7 +83,7 @@ export const fireworksShowFor = (
   const palette = particle === 'ghost'
     ? PALETTES.candy
     : newYear ? PALETTES.newYear : kind === 'deletion' ? PALETTES.deletion : PALETTES.default;
-  const requested = (volleys ?? (kind === 'merge' ? 2 : 1)) + (newYear ? 1 : 0);
+  const requested = (volleys ?? 1) + (newYear ? 1 : 0);
   const count = Math.max(1, Math.min(requested, MAX_VOLLEYS));
   const bursts = Array.from({ length: count }, (_, volley) => LAYOUT.map((burst, index) => ({
     ...burst,

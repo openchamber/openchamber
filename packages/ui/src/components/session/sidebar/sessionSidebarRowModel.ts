@@ -13,7 +13,7 @@ import { collectUnfiledRoots, compareNodes, orderRootNodes, splitSessionWorktree
 import { isPinnedWorktreePlacement, worktreeForSection, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
 import { buildGroupRenderDescriptors } from './projects/sessionProjectRender';
 import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNodes, type BlockingBadgeSessionScope } from './sessions/sessionNodeItemUtils';
-import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, resolveSessionFolderOwnerKey } from './sessions/sessionFolderIdentity';
+import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, createFolderOwnerKeys } from './sessions/sessionFolderIdentity';
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
 import { computeSessionTreeGuides, type SessionTreeGuide } from './sessions/sessionTreeGeometry';
 import { sessionTreeLevelOf } from './sessions/sessionTreeLevel';
@@ -266,11 +266,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const movedFolderMembers = new Set<string>();
   const runIndex = args.runIndex ?? EMPTY_MULTI_RUN_INDEX;
   const listBatchSize = args.sessionBatchSize ?? (args.hideDirectoryControls ? 10 : SESSIONS_INITIAL_LIMIT);
-  const folderOwnerKeyOf = (session: Session): string | null => resolveSessionFolderOwnerKey(
-    session,
-    args.sessionOwnerById.get(session.id),
-    runIndex.runKeyBySessionId.has(session.id),
-  );
+  const folderOwnerKeyOf = createFolderOwnerKeys(args.sessionOwnerById, runIndex.runKeyBySessionId);
 
   const authoritativeRoots = [
     ...args.authoritativeSections.flatMap((section) => section.groups.flatMap((group) => group.sessions)),
@@ -286,7 +282,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     sessionById.set(node.session.id, node.session);
     const folderOwnerKey = folderOwnerKeyOf(node.session);
     if (folderOwnerKey) folderOwnerKeyBySessionId.set(node.session.id, folderOwnerKey);
-    authorityStack.push(...node.children);
+    for (const child of node.children) authorityStack.push(child);
   }
 
   const keyFor = (base: string): string => {
@@ -407,7 +403,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   };
   const appendTrees = (nodes: readonly SessionNode[], baseDepth: number, options: AppendOptions): void => {
     type TreeItem = { node: SessionNode; depth: number; directory: string | null } | { control: Extract<SessionSidebarRow, { kind: 'show-control' }> };
-    const stack: TreeItem[] = [...nodes].reverse().map((node) => ({ node, depth: baseDepth, directory: options.groupDirectory }));
+    const stack: TreeItem[] = [];
+    for (let index = nodes.length - 1; index >= 0; index -= 1) stack.push({ node: nodes[index], depth: baseDepth, directory: options.groupDirectory });
     while (stack.length > 0) {
       const current = stack.pop();
       if (!current) continue;
@@ -728,6 +725,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   type ActivityEntry = SessionSidebarActivityItem | ActivityRunEntry;
   const isActivityRunEntry = (entry: ActivityEntry): entry is ActivityRunEntry => 'run' in entry;
   const collapseActivityItems = (items: readonly SessionSidebarActivityItem[]): ActivityEntry[] => {
+    if (runIndex.runKeyBySessionId.size === 0) return [...items];
     const entries = collapseRunEntries(items.map((item) => item.node), runIndex, false);
     const itemByNode = new Map(items.map((item) => [item.node, item]));
     return entries.flatMap((entry): ActivityEntry[] => {
@@ -766,17 +764,19 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     renderContext: SessionSidebarRenderContext,
     zoneScopeKey: string | undefined,
   ): void => {
-    for (const entry of collapseActivityItems(items)) {
+    const entries = collapseActivityItems(items);
+    const indexed = indexNodes(entries.flatMap((entry) => (isActivityRunEntry(entry) ? [] : [entry.node])));
+    const selectionPoolOffset = selectionDescendantIds.length;
+    for (const id of indexed.preorderIds) selectionDescendantIds.push(id);
+    for (const entry of entries) {
       if (isActivityRunEntry(entry)) {
         appendActivityRun(entry, containerKey, renderContext, zoneScopeKey);
         continue;
       }
       const item = entry;
-      const indexed = indexNodes([item.node]);
-      const selectionPoolOffset = selectionDescendantIds.length;
-      selectionDescendantIds.push(...indexed.preorderIds);
-      appendSessions({
-        nodes: [item.node], containerKey, projectId: item.projectId, groupDirectory: item.groupDirectory,
+      const nodes = [item.node];
+      appendTrees(nodes, 0, {
+        nodes, containerKey, projectId: item.projectId, groupDirectory: item.groupDirectory,
         selectionScopeKey: null, zoneScopeKey, archived: false, renderContext,
         blockingBadgeSessionScopes: item.blockingBadgeSessionScopes,
         secondaryMeta: item.secondaryMeta, getSecondaryMeta: item.getSecondaryMeta, indexedNodes: indexed, selectionPoolOffset,

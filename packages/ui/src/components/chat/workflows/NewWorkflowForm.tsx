@@ -6,7 +6,7 @@ import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeade
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { ProseInput, ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
@@ -153,9 +153,11 @@ export const NewWorkflowForm: React.FC<{
           </p>
           <div className="flex items-center justify-end gap-2">
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onDone(null)}>{t('dialog.common.actions.cancel')}</Button>
-            <Button type="submit" size="sm" disabled={!ready}>
-              <Icon name="sparkling" className="size-3.5" />
-              {t('workflows.panel.new.create')}
+            <Button type="submit" size="sm" disabled={!ready} aria-busy={busy}>
+              <ButtonFeedback state={busy ? 'pending' : null}>
+                <Icon name="sparkling" className="size-3.5" />
+                {t('workflows.panel.new.create')}
+              </ButtonFeedback>
             </Button>
           </div>
         </form>

@@ -51,7 +51,7 @@ export const BrowserAddressSuggestions: React.FC<{
                 type="button"
                 className={cn(
                   'shrink-0 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity',
-                  'hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100',
+                  'hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
                 )}
                 aria-label={t('contextPanel.browser.history.forget')}
                 onPointerDown={(event) => {

@@ -14,6 +14,13 @@ describe('parseSkillRepoSource', () => {
     expect(parseSkillRepoSource('git@gitlab.acme.dev:team/skills.git#beta')).toMatchObject({ ok: true, host: 'gitlab.acme.dev', ref: 'beta' });
   });
 
+  it('refuses a URL that names no repository inside an owner', () => {
+    for (const source of ['https://github.com/acme', 'https://github.com/acme/', 'git@github.com:acme.git']) {
+      expect(parseSkillRepoSource(source), source).toMatchObject({ ok: false, error: { kind: 'invalidSource' } });
+    }
+    expect(parseSkillRepoSource('https://gitlab.acme.dev/team/tools/skills')).toMatchObject({ ok: true, normalizedRepo: 'team/tools/skills' });
+  });
+
   it('has no ref without #, or with an empty one', () => {
     expect(parseSkillRepoSource('acme/skills').ref).toBeNull();
     expect(parseSkillRepoSource('acme/skills#').ref).toBeNull();

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { ToolPart } from '@/lib/opencode/model';
+import { subscribeGitStatusInvalidations, type GitStatusChange } from './gitStatusInvalidation';
 import { sessionEvents } from './sessionEvents';
 
 type Hint = { directory: string; paths?: string[] };
@@ -74,6 +75,36 @@ describe('sessionEvents Git refresh hints', () => {
 
     jest.advanceTimersByTime(250);
     expect(hints).toEqual([{ directory: '/repo', paths: ['src/a.ts'] }, { directory: '/repo' }]);
+  });
+
+  test('a refresh says whether only files changed or git itself may have moved', () => {
+    const changes: GitStatusChange[] = [];
+    const stop = subscribeGitStatusInvalidations((_directory, _runtimeKey, change) => changes.push(change));
+    const finishShell = (id: string, command: string) => {
+      const part = toolPart(id, 'shell', 'completed');
+      sessionEvents.requestGitRefreshForToolTransition('/repo', undefined, { ...part, state: { ...part.state, input: { command } } });
+    };
+    const afterWindow = () => {
+      jest.advanceTimersByTime(250);
+      return changes.splice(0);
+    };
+    finishTool('/repo', 'prt_write');
+    expect(afterWindow()).toEqual(['files']);
+    finishShell('prt_build', 'bun run build');
+    expect(afterWindow()).toEqual(['files']);
+    finishShell('prt_unknown', '');
+    expect(afterWindow()).toEqual(['git-action']);
+
+    // One git command decides for the whole burst.
+    finishTool('/repo', 'prt_first');
+    finishShell('prt_switch', 'git switch next');
+    finishTool('/repo', 'prt_last');
+    expect(afterWindow()).toEqual(['git-action']);
+
+    sessionEvents.requestGitRefresh({ directory: '/repo', paths: ['a.ts'] });
+    sessionEvents.requestGitRefresh({ directory: '/repo' });
+    expect(changes).toEqual(['files', 'git-action']);
+    stop();
   });
 
   test('a runtime switch drops refreshes still waiting out their window', () => {

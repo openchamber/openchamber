@@ -1,4 +1,5 @@
 import React, { act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { describe, expect, jest, test } from 'bun:test';
 import { Window } from 'happy-dom';
@@ -105,6 +106,7 @@ describe('loadHistoryUntilMessage', () => {
         initialLoading?: boolean;
         hasMessageRow?: (messageId: string, messages: ChatMessageEntry[]) => boolean;
         failFirst?: boolean;
+        drawnBeforeSettled?: boolean;
     }) => {
         const dom = installMinimalDom();
         Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, writable: true, value: false });
@@ -135,7 +137,8 @@ describe('loadHistoryUntilMessage', () => {
                     const page = options.pages[calls] ?? [];
                     calls += 1;
                     messages = [...page, ...messages];
-                    root.render(React.createElement(Harness));
+                    if (options.drawnBeforeSettled) flushSync(() => root.render(React.createElement(Harness)));
+                    else root.render(React.createElement(Harness));
                 },
                 goToBottom: () => undefined, releaseAutoFollow: () => undefined,
             });
@@ -201,6 +204,19 @@ describe('loadHistoryUntilMessage', () => {
             await harness.ready();
             expect(await harness.controller.loadHistoryUntilMessage('msg_1', { maxBatches: 3 })).toBe(true);
             expect(harness.calls).toBe(0);
+        } finally {
+            harness.dispose();
+        }
+    });
+
+    test('a page drawn before its load settles is not waited for again', async () => {
+        const harness = renderHarness({ pages: [[userMessage('msg_5', 5)], [userMessage('msg_1', 1)]], drawnBeforeSettled: true });
+        try {
+            await harness.ready();
+            const startedAt = performance.now();
+            expect(await harness.controller.loadHistoryUntilMessage('msg_1', { maxBatches: 3 })).toBe(true);
+            expect(harness.calls).toBe(2);
+            expect(performance.now() - startedAt).toBeLessThan(200);
         } finally {
             harness.dispose();
         }

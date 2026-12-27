@@ -24,7 +24,7 @@ type FooterSheetActionsParams = {
     isMiniChatSurface: boolean;
     isReviewSessionView: boolean;
     onCopyFooter: (() => void | boolean | Promise<void | boolean>) | undefined;
-    onCopyLink: (() => void) | undefined;
+    onCopyLink: (() => void | Promise<boolean>) | undefined;
     onSelectMessages: (() => void) | undefined;
     onToggleContextPin: (() => void) | undefined;
     playFooterTTS: (text: string) => Promise<void> | void;
@@ -86,7 +86,11 @@ export const buildFooterSheetActions = ({
             id: 'copy-link',
             label: t('chat.messageBody.actions.copyLink'),
             icon: <Icon name="link" className="h-4 w-4" />,
-            onSelect: onCopyLink,
+            onSelect: () => {
+                void (async () => {
+                    if (await onCopyLink() === true) toast.success(t('chat.messageBody.toast.linkCopied'));
+                })();
+            },
         });
     }
     if (reviewTransferAction && !isMiniChatSurface) {

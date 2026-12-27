@@ -636,7 +636,9 @@ test('phone search keeps its controls in the field and says a failed message sea
 
 test('phone search restores through its localized named action, and active sessions are never found', async () => {
   const advance = searchClock();
-  const restore = spyOn(useSessionUIStore.getState(), 'unarchiveSession').mockResolvedValue(true);
+  let finish!: (success: boolean) => void;
+  const restored = new Promise<boolean>((resolve) => { finish = resolve; });
+  const restore = spyOn(useSessionUIStore.getState(), 'unarchiveSession').mockImplementation(() => restored);
   testRestorers.push(() => restore.mockRestore());
   await renderSearch('mobile');
   await act(async () => useGlobalSessionsStore.setState({ activeSessions: [session('ses_active_result', 'Ordinary active', 0)] }));
@@ -645,6 +647,12 @@ test('phone search restores through its localized named action, and active sessi
   expect(resultIds()).toEqual(['ses_content']);
   await clickSearch('[data-conversation-result="ses_content"] button[aria-label="Restore Ordinary title"]');
   expect(restore.mock.calls).toEqual([['ses_content']]);
+  const action = () => document.querySelector<HTMLButtonElement>('button[aria-label="Restore Ordinary title"]');
+  expect(action()?.disabled).toBe(true);
+  expect(action()?.getAttribute('aria-busy')).toBe('true');
+  await act(async () => finish(true));
+  expect(action()?.disabled).toBe(false);
+  expect(action()?.getAttribute('aria-busy')).toBe('false');
 });
 
 test('search metadata retains a standalone child parent title and an unmatched query has an explicit empty state', async () => {

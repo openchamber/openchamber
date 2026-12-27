@@ -27,7 +27,6 @@ describe('comment fields and the return key', () => {
                 onChange={() => undefined}
                 onSubmit={onSave}
                 onCancel={() => undefined}
-                enterSubmits
                 imagePaste={imagePaste}
                 placeholder="Comment"
             />

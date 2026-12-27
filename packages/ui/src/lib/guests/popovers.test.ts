@@ -127,6 +127,21 @@ describe('guestPopoverOwnerBlocked', () => {
     expect(guestPopoverOwnerBlocked(frame)).toBe(true);
   }));
 
+  test('a closed context panel blocks its popovers without becoming inert', () => withDocument(async (doc) => {
+    const panel = doc.createElement('aside');
+    panel.setAttribute('data-context-panel-open', 'true');
+    const frame = doc.createElement('iframe');
+    panel.append(frame);
+    doc.body.append(panel);
+    let blocked = 0;
+    const stop = watchGuestPopoverOwner(frame, () => { blocked += 1; });
+    expect(guestPopoverOwnerBlocked(frame)).toBe(false);
+    panel.setAttribute('data-context-panel-open', 'false');
+    await tick();
+    expect(blocked).toBe(1);
+    stop();
+  }));
+
   test('a watched popover closes when its owner leaves the page, and not when the owner only moves', () => withDocument(async (doc) => {
     const message = doc.createElement('div');
     const owner = doc.createElement('a');

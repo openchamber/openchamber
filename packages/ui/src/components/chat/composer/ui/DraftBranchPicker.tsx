@@ -5,7 +5,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
-import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
+import { INLINE_DROPDOWN_TRIGGER_CLASS } from '@/components/ui/dropdown-trigger';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { commandSearchAtBottomClass, usePopupSideOnOpen } from '@/components/ui/popup-side';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
@@ -20,7 +20,7 @@ import { WorktreeCreateActions, type CreateMachineWorktree } from './MachineTarg
 import type { MachineTargetOption, MachineWorktreeOption } from '../state/machineTargetOptions';
 
 const ROW_HEIGHT = 32;
-const ACTION_CLASS = 'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label hover:bg-[var(--interactive-hover)] focus-visible:bg-[var(--interactive-hover)] focus-visible:outline-none';
+const ACTION_CLASS = 'flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-start typography-meta hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none pointer-coarse:py-1.5 forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-1 forced-colors:focus-visible:-outline-offset-1';
 
 export interface DraftBranchOption {
     value: string;
@@ -145,9 +145,9 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
                         aria-haspopup="dialog"
                         aria-label={selectedBranchLabel ?? t('chat.chatInput.branch')}
                         className={cn(
-                            dropdownTriggerVariants(),
-                            'h-7 w-fit shrink-0 overflow-hidden bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]',
-                            centered && 'max-w-full text-muted-foreground hover:text-foreground',
+                            INLINE_DROPDOWN_TRIGGER_CLASS,
+                            'flex h-7 w-fit shrink-0 gap-1.5 overflow-hidden px-1.5 typography-ui-label whitespace-nowrap text-[var(--oc-text-intermediate)] hover:text-foreground data-[popup-open]:text-foreground',
+                            centered && 'max-w-full text-muted-foreground',
                         )}
                         onPointerDownCapture={(event) => popup.sync(event.currentTarget)}
                         onFocusCapture={(event) => popup.sync(event.currentTarget)}
@@ -166,10 +166,10 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
                         {hasUncommittedChanges ? (
                             <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" role="img" aria-label={t('chat.draftDirtyNotice.label')} />
                         ) : null}
-                        <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
+                        <Icon name="arrow-down-s" className="size-4 shrink-0 text-muted-foreground" />
                     </Popover.Trigger>
                 </TooltipTrigger>
-                <TooltipContent showArrow side="top" sideOffset={8} className="max-w-72">
+                <TooltipContent side="top" sideOffset={8} className="max-w-72">
                     <TooltipLabelWithShortcut label={selectedBranchLabel ?? t('chat.chatInput.branch')} shortcut={shortcut} />
                     {hasUncommittedChanges ? <span className="block whitespace-pre-line">{t('chat.draftDirtyNotice.tooltip')}</span> : null}
                 </TooltipContent>
@@ -353,7 +353,7 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
             className={cn('oc-surface-elevated flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl', searchAtBottom && commandSearchAtBottomClass)}
         >
             <div data-slot="command-input-wrapper" className="flex h-8 items-center gap-2 border-b px-3">
-                <Icon name="search" className="size-4 shrink-0 opacity-50" />
+                <Icon name="search" className="size-4 shrink-0 text-muted-foreground" />
                 <input
                     ref={searchRef}
                     type="text"
@@ -489,8 +489,8 @@ function BranchRow({ id, row, remote, active, current, onHover, onPick }: {
             onMouseDown={(event) => event.preventDefault()}
             onClick={onPick}
             className={cn(
-                'relative flex max-w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 typography-meta outline-hidden select-none hover:bg-interactive-hover',
-                active && 'bg-interactive-selection text-interactive-selection-foreground',
+                'relative flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 typography-meta outline-hidden select-none hover:bg-interactive-hover pointer-coarse:py-1.5',
+                active && 'bg-interactive-hover forced-colors:outline-solid forced-colors:outline-1 forced-colors:-outline-offset-1',
             )}
         >
             {row.section === 'spaces' || (remote && row.section === 'worktrees') ? (

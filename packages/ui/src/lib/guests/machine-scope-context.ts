@@ -27,14 +27,9 @@ export const removeChatGuestScope = (key: symbol): void => {
   liveColumns.delete(key);
 };
 
-const liveChatGuestScope = (scope: ChatGuestScope | null | undefined): ChatGuestScope | null => {
-  if (!scope) return null;
-  return scope.columnKey ? liveColumns.get(scope.columnKey) ?? null : scope;
-};
-
 export const chatGuestScopeIsCurrent = (scope: ChatGuestScope): boolean => {
   if (!scope.columnKey) return true;
-  const live = liveChatGuestScope(scope);
+  const live = liveColumns.get(scope.columnKey);
   return Boolean(live && live.nodeId === scope.nodeId && live.sessionId === scope.sessionId
     && live.directory === scope.directory && (live.workDraftId ?? null) === (scope.workDraftId ?? null));
 };

@@ -38,7 +38,7 @@ export const usePermissionResponse = (
   onResponse?: (response: PermissionReply) => void,
 ) => {
   const column: ColumnKind = useChatColumnActions().pinned ? 'pinned' : 'main';
-  const [isResponding, setIsResponding] = React.useState(false);
+  const [responding, setResponding] = React.useState<PermissionReply | null>(null);
   const [hasResponded, setHasResponded] = React.useState(false);
   const [denyReason, setDenyReason] = React.useState('');
   const actionsRef = React.useRef<HTMLDivElement>(null);
@@ -47,7 +47,7 @@ export const usePermissionResponse = (
 
   const respond = React.useCallback(async (response: PermissionReply) => {
     if (isChatActionUnavailable()) return;
-    setIsResponding(true);
+    setResponding(response);
     try {
       await respondToPermission(permission.sessionID, permission.id, response, undefined, response === 'reject' ? denyReason : undefined);
       setDenyReason('');
@@ -56,7 +56,7 @@ export const usePermissionResponse = (
     } catch (error) {
       console.error('[PermissionCard] Failed to respond to permission:', error);
     } finally {
-      setIsResponding(false);
+      setResponding(null);
     }
   }, [denyReason, onResponse, permission.id, permission.sessionID, respondToPermission]);
 
@@ -95,5 +95,5 @@ export const usePermissionResponse = (
     };
   }, [canSave, column, hasResponded, permission.id, permission.sessionID]);
 
-  return { isResponding, hasResponded, respond, denyReason, setDenyReason, actionsRef };
+  return { isResponding: responding !== null, responding, hasResponded, respond, denyReason, setDenyReason, actionsRef };
 };

@@ -23,11 +23,11 @@ export function DesktopHostMenuHeader({ unlistedHost, probing, disabled, onRefre
         type="button"
         className={cn(
           'ms-auto inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors',
-          'hover:text-foreground hover:bg-interactive-hover',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+          'hover:text-foreground disabled:opacity-50'
         )}
         onClick={onRefresh}
         disabled={disabled || probing}
+        aria-busy={probing}
         aria-label={t('desktopHostSwitcher.actions.refreshInstancesAria')}
       >
         <Icon name="refresh" className={cn('h-4 w-4', probing && 'animate-spin')} />

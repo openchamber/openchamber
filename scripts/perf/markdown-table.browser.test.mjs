@@ -255,6 +255,6 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
       if (browser.exitCode === null) browser.kill('SIGKILL');
     }
     await within(server.close(), 3000);
-    rmSync(fixture, { recursive: true, force: true });
+    rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

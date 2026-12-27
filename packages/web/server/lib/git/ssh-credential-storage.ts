@@ -5,6 +5,7 @@ import path from 'node:path';
 import { constants as fsConstants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
+import { hasExactKeys } from '../shared/object-guards.js';
 import { publishFileChange } from '../shared/file-publication.js';
 
 export interface ManagedSshCredentialRecord {
@@ -19,10 +20,6 @@ interface ManagedSshCredentialState {
   keys: readonly ManagedSshCredentialRecord[];
 }
 
-const hasExactKeys = <Value extends object>(value: Value, keys: string[]) => {
-  const actual = Object.keys(value);
-  return actual.length === keys.length && actual.every((key) => keys.includes(key));
-};
 const invalidStore = () => Object.assign(new Error('Managed SSH credential store is invalid'), {
   code: 'INVALID_MANAGED_SSH_CREDENTIAL_STORE',
 });

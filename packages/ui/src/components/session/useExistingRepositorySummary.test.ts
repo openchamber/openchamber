@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import type { SourceControlRepositoryContext } from '@/lib/api/types';
 import { useExistingRepositorySummary, type ExistingRepositorySummary } from './useExistingRepositorySummary';
 
@@ -24,7 +24,6 @@ type Probe = {
   directory: string;
   repositoryContext: (directory: string) => Promise<SourceControlRepositoryContext>;
   getCurrentGitIdentity: (directory: string) => Promise<{ userName: string | null; userEmail: string | null } | null>;
-  hasLocalIdentity: (directory: string) => Promise<boolean>;
 };
 
 // The probe renders no DOM nodes. This implements only React root setup.
@@ -53,7 +52,6 @@ const mount = async (overrides: Partial<Probe> = {}) => {
     directory: '/repo',
     repositoryContext: async () => context,
     getCurrentGitIdentity: async () => ({ userName: 'Ada', userEmail: 'ada@example.com' }),
-    hasLocalIdentity: async () => true,
     ...overrides,
   };
   const Component = () => {
@@ -61,24 +59,24 @@ const mount = async (overrides: Partial<Probe> = {}) => {
       input.directory,
       {
         sourceControl: { repositoryContext: input.repositoryContext },
-        git: { getCurrentGitIdentity: input.getCurrentGitIdentity, hasLocalIdentity: input.hasLocalIdentity },
+        git: { getCurrentGitIdentity: input.getCurrentGitIdentity },
       },
       true,
     );
     return null;
   };
+  jest.useFakeTimers();
   const render = () => act(() => { root.render(React.createElement(Component)); });
   render();
   cleanups.push(() => {
     act(() => { root.unmount(); });
+    jest.useRealTimers();
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
   });
-  const settle = async () => {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
-  };
+  const settle = () => act(async () => { jest.advanceTimersByTime(400); });
   await settle();
   return {
     get summary() { return summary; },
@@ -94,7 +92,6 @@ describe('useExistingRepositorySummary', () => {
     // The provider association follows the host, so an scp-like remote resolves too.
     expect(probe.summary?.primaryRemote?.host).toBe('github.com');
     expect(probe.summary?.author).toEqual({ userName: 'Ada', userEmail: 'ada@example.com' });
-    expect(probe.summary?.authorIsLocal).toBe(true);
   });
 
   test('carries the authority a binding mutation needs, and which transports the URLs allow', async () => {
@@ -148,11 +145,9 @@ describe('useExistingRepositorySummary', () => {
     const probe = await mount({
       repositoryContext: async () => ({ ...context, remotes: [remote('mirror', 'https://gitlab.com/team/repo.git')] }),
       getCurrentGitIdentity: async () => { throw new Error('Failed to read identity'); },
-      hasLocalIdentity: async () => false,
     });
     expect(probe.summary?.primaryRemote?.name).toBe('mirror');
     expect(probe.summary?.author).toBeNull();
-    expect(probe.summary?.authorIsLocal).toBe(false);
   });
 
   test('never reports one directory as another', async () => {

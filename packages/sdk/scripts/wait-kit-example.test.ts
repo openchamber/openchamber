@@ -1,27 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
-import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 
 import type { JsonValue } from '../src/contract';
 import { WAITS_CHECK_PATH, WAITS_START_PATH, WAIT_LABEL_MAX, type GuestWaitArgs, type GuestWaitCheckRequest, type GuestWaitStartRequest } from '../src/waits';
+import { startExampleService } from './fixtures/example-service';
 import { waitCheckOutcomeSchema, waitCheckResultSchema, waitStartResultSchema } from '../src/waits-schemas';
 
 // Runs the checked-in service bundle the way OpenChamber does: a loopback
 // port and bearer, a start per wait, then checks with the state it handed back.
 
 const serviceEntry = fileURLToPath(new URL('../examples/wait-kit/service/main.js', import.meta.url));
-
-const freePort = () => new Promise<number>((resolve, reject) => {
-  const server = net.createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const { port } = Object(server.address());
-    server.close(() => resolve(Number(port)));
-  });
-});
 
 let service: ChildProcess;
 let servicePort: number;
@@ -35,20 +27,7 @@ beforeAll(async () => {
   site = http.createServer((_req, res) => { res.writeHead(siteStatus); res.end(); });
   await new Promise<void>((resolve) => { site.listen(0, '127.0.0.1', () => resolve()); });
   siteUrl = `http://127.0.0.1:${Object(site.address()).port}/health`;
-  servicePort = await freePort();
-  service = spawn('node', [serviceEntry], {
-    env: { PATH: process.env.PATH, OPENCHAMBER_SERVICE_PORT: String(servicePort), OPENCHAMBER_SERVICE_TOKEN: serviceToken },
-    stdio: 'ignore',
-  });
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    // The host's own ready check: `GET /health` answers 200.
-    const ready = await fetch(`http://127.0.0.1:${servicePort}/health`, { headers: { authorization: `Bearer ${serviceToken}` } })
-      .then((response) => response.ok)
-      .catch(() => false);
-    if (ready) return;
-    await new Promise((resolve) => { setTimeout(resolve, 50); });
-  }
-  throw new Error('the wait kit service did not become ready');
+  ({ service, port: servicePort } = await startExampleService({ entry: serviceEntry, token: serviceToken }));
 });
 
 afterAll(() => {
@@ -76,12 +55,16 @@ const check = async (type: string, args: GuestWaitArgs, state: JsonValue) => {
 
 describe('wait kit example', () => {
   test('a timer fires once its seconds have passed', async () => {
-    const started = await start('timer', { seconds: 1 });
+    const before = Date.now();
+    const started = await start('timer', { seconds: 60 });
+    const after = Date.now();
     if (!started.ok) throw new Error(started.error);
-    expect(started.label).toBe('1 s');
-    expect(await check('timer', { seconds: 1 }, started.state ?? null)).toEqual({ id: 'wait_timer', fired: false });
-    await new Promise((resolve) => { setTimeout(resolve, 1_100); });
-    expect(await check('timer', { seconds: 1 }, started.state ?? null)).toEqual({ id: 'wait_timer', fired: true, summary: '1 seconds passed.' });
+    expect(started.label).toBe('60 s');
+    const { due } = z.object({ due: z.number() }).parse(started.state);
+    expect(due).toBeGreaterThanOrEqual(before + 60_000);
+    expect(due).toBeLessThanOrEqual(after + 60_000);
+    expect(await check('timer', { seconds: 60 }, { due })).toEqual({ id: 'wait_timer', fired: false });
+    expect(await check('timer', { seconds: 60 }, { due: Date.now() - 1 })).toEqual({ id: 'wait_timer', fired: true, summary: '60 seconds passed.' });
   });
 
   test('a URL fires once it answers 2xx, and keeps waiting while it does not', async () => {

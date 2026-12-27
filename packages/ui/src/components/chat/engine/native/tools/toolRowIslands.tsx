@@ -47,12 +47,11 @@ export function ToolControllerIsland({ controller, Content, ...props }: ToolRowC
     }
 }
 
-export function ExpandedToolIsland({ part, scriptSource, directory, onToggle, onInspect, onShowPopup, presentation, headerActionsSlot }: {
+export function ExpandedToolIsland({ part, scriptSource, directory, onToggle, onShowPopup, presentation, headerActionsSlot }: {
     scriptSource?: ToolRowContentProps['part'];
     part: ToolRowContentProps['part'];
     directory: string;
     onToggle: () => void;
-    onInspect: () => void;
     onShowPopup?: ToolRowContentProps['onShowPopup'];
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
@@ -71,7 +70,6 @@ export function ExpandedToolIsland({ part, scriptSource, directory, onToggle, on
         headerActionsSlot={headerActionsSlot}
         delegateHeaderTooltips
         onToggle={onToggle}
-        onInspect={onInspect}
         completion={completion}
     />;
 }

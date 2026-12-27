@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -198,8 +198,11 @@ export function useCommitActions(options: {
                 type="submit"
                 size="sm"
                 disabled={!newBranchName.trim() || busyHash !== null}
+                aria-busy={busyHash !== null}
               >
-                {t('gitView.history.actions.createBranchConfirm')}
+                <ButtonFeedback state={busyHash !== null ? 'pending' : null}>
+                  {t('gitView.history.actions.createBranchConfirm')}
+                </ButtonFeedback>
               </Button>
             </DialogFooter>
           </form>

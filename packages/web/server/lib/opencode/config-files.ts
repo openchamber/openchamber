@@ -48,7 +48,6 @@ interface InvalidJsoncError extends Error {
 
 interface ConfigParseResult {
   config: OpenCodeConfigLayer;
-  value: OpenCodeConfigLayer;
   commentOnly: boolean;
 }
 
@@ -211,18 +210,14 @@ function parseConfigResult(content: string, filePath: string): ConfigParseResult
   const errors: ParseError[] = [];
   const parsed: JsonValue | undefined = parseJsonc(content, errors, { allowTrailingComma: true });
   if (isCommentOnlyParse(parsed, errors)) {
-    return { config: {}, value: {}, commentOnly: true };
+    return { config: {}, commentOnly: true };
   }
   if (errors.length > 0 || !isPlainObject(parsed)) {
     const error: Error & { code?: string } = new Error(formatJsoncParseError(filePath, errors));
     error.code = INVALID_JSONC;
     throw error;
   }
-  return { config: parsed, value: parsed, commentOnly: false };
-}
-
-function parseConfigObject(content: string, filePath: string) {
-  return parseConfigResult(content, filePath).config;
+  return { config: parsed, commentOnly: false };
 }
 
 function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
@@ -235,7 +230,7 @@ function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
     if (!normalized) {
       return {};
     }
-    return parseConfigObject(normalized, filePath);
+    return parseConfigResult(normalized, filePath).config;
   } catch (error) {
     if (isRecord(error) && error.code === 'ENOENT') return {};
     if (isInvalidJsoncError(error)) {
@@ -570,7 +565,7 @@ function buildConfigFileContent(desired: JsonValue, existingRaw: string, existin
   }
 
   const edits: ConfigEdit[] = [];
-  collectConfigEdits(existingParse.value, desired, [], edits);
+  collectConfigEdits(existingParse.config, desired, [], edits);
   if (edits.length === 0) {
     return existingRaw;
   }

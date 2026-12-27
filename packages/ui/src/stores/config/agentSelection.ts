@@ -62,12 +62,6 @@ export const createAgentSelection: ConfigSlice<'setAgent'> = (set, get) => ({
                 selState.saveSessionAgentSelection(currentSessionId, agentName);
             }
 
-            if (currentSessionId && useSessionUIStore.getState().isOpenChamberCreatedSession(currentSessionId)) {
-                const existingAgentModel = selState.getAgentModelForSession(currentSessionId, agentName);
-                if (!existingAgentModel) {
-                    useSessionUIStore.getState().initializeNewOpenChamberSession(currentSessionId, agents);
-                }
-            }
         }
 
         if (agentName && !options?.keepModel) {

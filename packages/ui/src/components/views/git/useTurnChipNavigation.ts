@@ -6,7 +6,7 @@ import { useGitStore, type NestedRepoDiscovery } from '@/stores/useGitStore';
 import type { FilesAPI, GitAPI } from '@/lib/api/types';
 import type { TurnSnapshotDiff } from '../turnSnapshotDiff';
 import {
-  beginChangedFileOpen, createLatestRequestGate, isProjectFileOutsideRepositories, openChangedFileWithoutRepository,
+  beginChangedFileOpen, createLatestRequestGate, isChangedFileOutsideRepositories, openChangedFileWithoutRepository,
 } from '../files/openChangedFileWithoutRepository';
 
 export function useTurnChipNavigation(options: {
@@ -33,7 +33,7 @@ export function useTurnChipNavigation(options: {
   const [gate] = React.useState(createLatestRequestGate);
   const file = pendingTurnDiffFile ? toAbsoluteFilePath(rootDirectory, pendingTurnDiffFile.file) : '';
   const repositories = repositoryOptions ?? [];
-  const outsideRepositories = isProjectFileOutsideRepositories(file, { rootDirectory, rootIsGitRepo, nestedRepos, repositories });
+  const outsideRepositories = isChangedFileOutsideRepositories(file, { rootDirectory, rootIsGitRepo, nestedRepos, repositories });
   const repository = file ? findFileRepository(file, [
     ...(rootIsGitRepo && rootDirectory ? [rootDirectory] : []),
     ...repositories,

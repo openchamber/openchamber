@@ -4,11 +4,9 @@ import type { TrackerReferenceFilter } from './referencePickerItems';
 
 type TrackerFilterScope = Pick<TrackerReferenceFilter, 'state' | 'people' | 'priority'>;
 
+/** Status, People and Priority are remembered per tracker only, shared across runtimes and accounts. */
 const rememberedScopes = new Map<string, TrackerFilterScope>();
 const rememberedSavedFilters = new Map<string, string>();
-
-/** Status, People and Priority are remembered per tracker only, shared across runtimes and accounts. */
-export const trackerFilterProviderKey = (provider: string): string => provider;
 
 export const trackerFilterAccountKey = (runtimeKey: string, provider: string, account: string): string => (
     JSON.stringify([runtimeKey, provider, account])

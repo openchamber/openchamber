@@ -1,6 +1,6 @@
 import { connectHost, type GuestModelRef } from '@openchamber/sdk';
 import { applyHostReady, mountBadge, mountBanner, mountButton, mountCheckbox, mountEmpty, mountList, mountMenu, mountProgress, mountSearchField, mountSelect, mountSeparator, mountSpinner, mountSwitch, mountTabs, mountTextField } from '@openchamber/sdk/ui';
-import { card, codeSample, createExample, element, feedback, metrics, paragraph, row } from '../../shared.ts';
+import { card, codeSample, confirmOn, createExample, element, feedback, metrics, paragraph, row } from '../../shared.ts';
 
 const host = connectHost();
 const root = document.querySelector('#root');
@@ -36,12 +36,12 @@ host.onReady((context) => {
   let done = 3; const progress = mountProgress(preview, { value: 38, label: 'Preparing your extension' });
   const paint = () => { counts([done, 8 - done, `${Math.floor(done / 8 * 100)}%`]); progress.update({ value: done / 8 * 100 }); };
   const progressActions = row(preview);
-  mountButton(progressActions, { label: 'Complete a step', onClick: () => { done = Math.min(8, done + 1); paint(); } });
+  mountButton(progressActions, { label: 'Complete a step', variant: 'outline', onClick: () => { done = Math.min(8, done + 1); paint(); } });
   mountButton(progressActions, { label: 'Reset', variant: 'ghost', onClick: () => { done = 0; paint(); } });
   const badges = row(preview);
   for (const tone of ['neutral', 'primary', 'info', 'success', 'warning', 'error'] as const) mountBadge(badges, { label: tone, tone });
   mountMenu(preview, { label: 'More actions', variant: 'outline', items: [{ id: 'copy', label: 'Copy this idea' }, { id: 'disabled', label: 'Not available yet', disabled: true }, { separator: true }, { id: 'reset', label: 'Reset progress', destructive: true }], onSelect: (id) => {
-    if (id === 'reset') { done = 0; paint(); } else void notice.run(async () => { await host.writeClipboard('A progress card built with @openchamber/sdk/ui'); notice.show('Copied', 'Now make it your own.', 'success'); });
+    if (id === 'reset') { done = 0; paint(); } else void notice.run(async () => { await host.writeClipboard('A progress card built with @openchamber/sdk/ui'); notice.clear(); await host.toast({ kind: 'success', message: 'Copied' }); });
   } });
   paint();
   const library = card(panel('components'), 'Find your next idea', 'Searchable lists and empty states should feel just as considered as the happy path.');
@@ -70,8 +70,8 @@ host.onReady((context) => {
   let draft = 'Help me design an OpenChamber extension.';
   const draftField = mountTextField(actions, { label: 'Text to compose', value: draft, multiline: true, rows: 3, onChange: (value) => { draft = value; draftField.update({ value }); } });
   const actionRow = row(actions);
-  mountButton(actionRow, { label: 'Compose', onClick: () => { void notice.run(async () => { await host.compose({ text: draft, mode: 'append' }); notice.show('Added to your draft', 'Review it in the chat before sending.', 'success'); }); } });
-  mountButton(actionRow, { label: 'Copy text', variant: 'outline', onClick: () => { void notice.run(async () => { await host.writeClipboard(draft); notice.show('Copied', '', 'success'); }); } });
+  const compose = mountButton(actionRow, { label: 'Compose', onClick: () => { void notice.run(async () => { await host.compose({ text: draft, mode: 'append' }); notice.clear(); confirmOn(compose, 'Added to your draft'); }); } });
+  const copyText = mountButton(actionRow, { label: 'Copy text', variant: 'outline', onClick: () => { void notice.run(async () => { await host.writeClipboard(draft); notice.clear(); confirmOn(copyText, 'Copied'); }); } });
   mountButton(actionRow, { label: 'Toast', variant: 'ghost', onClick: () => { void notice.run(() => host.toast({ kind: 'success', message: 'Hello from your extension.' })); } });
   mountButton(actionRow, { label: 'Open Files', variant: 'ghost', onClick: () => { void notice.run(() => host.openSurface('file')); } });
   mountButton(actionRow, { label: 'Open docs', variant: 'ghost', onClick: () => { void notice.run(() => host.openUrl('https://docs.openchamber.dev/sdk/')); } });
@@ -81,9 +81,8 @@ host.onReady((context) => {
   const chosenLine = paragraph(models, 'No model chosen yet.');
   mountButton(row(models), { label: 'Pick a model', variant: 'outline', onClick: () => { void notice.run(async () => {
     const model = await host.pickModel(chosen ? { current: chosen } : {});
-    if (!model) { notice.show('Nothing changed', 'The picker was closed without a choice.'); return; }
+    if (!model) return;
     chosen = model; chosenLine.textContent = `${model.providerID}/${model.modelID}`;
-    notice.show('Model chosen', 'Your extension got its two ids.', 'success');
   }); } });
   codeSample(models, 'const model = await host.pickModel({ current });\nif (model) save(model.providerID, model.modelID);');
 
@@ -92,9 +91,9 @@ host.onReady((context) => {
   const field = mountTextField(storage, { label: 'Your note', value: note, multiline: true, rows: 5, placeholder: 'An idea worth coming back to…', onChange: (value) => { edited = true; note = value; field.update({ value }); } });
   const storageActions = row(storage);
   const save = mountButton(storageActions, { label: 'Save note', disabled: true, onClick: () => { save.update({ loading: true }); void notice.run(async () => {
-    try { await host.storage.set('playground-note', note); notice.show('Note saved', 'Close and reopen the extension to try persistence.', 'success'); } finally { save.update({ loading: false }); }
+    try { await host.storage.set('playground-note', note); notice.clear(); confirmOn(save, 'Note saved'); } finally { save.update({ loading: false }); }
   }); } });
-  mountButton(storageActions, { label: 'Clear saved note', variant: 'ghost', onClick: () => { void notice.run(async () => { await host.storage.delete('playground-note'); notice.show('Saved note cleared', 'The text in your editor is kept.'); }); } });
+  const clearNote = mountButton(storageActions, { label: 'Clear saved note', variant: 'ghost', onClick: () => { void notice.run(async () => { await host.storage.delete('playground-note'); notice.clear(); confirmOn(clearNote, 'Saved note cleared. The text in your editor is kept.'); }); } });
   codeSample(storage, 'await host.storage.set("playground-note", note);\nconst saved = await host.storage.get("playground-note");');
   const loadNote = async () => {
     await notice.run(async () => { const saved = await host.storage.get('playground-note'); if (!edited) { note = String(saved ?? ''); field.update({ value: note }); } save.update({ disabled: false }); });

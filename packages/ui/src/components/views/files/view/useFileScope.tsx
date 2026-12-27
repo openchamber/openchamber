@@ -7,17 +7,20 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { normalizePath } from './fileViewPaths';
+import { type FilesViewProps } from './fileViewTypes';
 
-export function useFileScope({ isMobile, visible }: {
+export function useFileScope({ isMobile, visible, place, parked }: Pick<FilesViewProps, 'place'> & {
   isMobile: boolean;
   visible: boolean;
+  parked: boolean;
 }) {
   const showHidden = useDirectoryShowHidden();
   const showGitignored = useFilesViewShowGitignored();
   const zoneInteractive = useZoneInteractive();
 
-  const panelDirectory = useEffectiveDirectory() ?? '';
-  const currentDirectory = panelContentDirectory(useDraftRemoteTarget(), panelDirectory) ?? '';
+  const followedDirectory = useEffectiveDirectory() ?? '';
+  const followedContent = panelContentDirectory(useDraftRemoteTarget(), followedDirectory) ?? '';
+  const { panelDirectory, contentDirectory: currentDirectory } = place ?? { panelDirectory: followedDirectory, contentDirectory: followedContent };
   const root = normalizePath(currentDirectory.trim());
   const panelRoot = normalizePath(panelDirectory.trim());
   const treeEnabled = isMobile;
@@ -31,5 +34,5 @@ export function useFileScope({ isMobile, visible }: {
   treeScopeRef.current = treeScope;
   const gitStatus = useGitStatus(treeActive ? currentDirectory : null);
 
-  return { showHidden, showGitignored, zoneInteractive, currentDirectory, root, panelRoot, treeEnabled, treeActive, runtimeKey, fileScope, fileScopeRef, treeScope, treeScopeRef, gitStatus };
+  return { parked, showHidden, showGitignored, zoneInteractive, currentDirectory, root, panelRoot, treeEnabled, treeActive, runtimeKey, fileScope, fileScopeRef, treeScope, treeScopeRef, gitStatus };
 }
