@@ -1,13 +1,12 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
-import { Input } from "nsh/base";
 
 import { useUIStore } from "@/stores/useUIStore";
 
 import { onFieldLeave } from "../../host/focus";
 import { select } from "../../state/bind";
-import { dialogTextField } from "../dialog/focus-scope";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
+import { NativeInput } from "../input/input";
 
 export type NumberInputProps = {
   value?: number | null;
@@ -91,7 +90,6 @@ function Step(props: {
 }
 
 export function NumberInput(props: NumberInputProps) {
-  const registerField = dialogTextField();
   const phone = select(useUIStore, (state) => state.isMobile);
   const mobile = () => props.mobile ?? phone();
   const min = () => props.min ?? -Infinity;
@@ -206,8 +204,7 @@ export function NumberInput(props: NumberInputProps) {
           </Text>
         </View>
       ) : (
-        <Input
-          ref={(node) => registerField({ focus: () => node.focus(), measure: () => node.measure(), available: () => props.disabled !== true })}
+        <NativeInput
           testID={partID("field")}
           value={draft()}
           placeholder={props.placeholder}

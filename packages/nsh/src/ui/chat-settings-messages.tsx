@@ -18,7 +18,7 @@ import {
   USER_MESSAGE_RENDERING_OPTIONS,
 } from "./chat-settings-model";
 import { MessageSearchSettings } from "./message-search-settings";
-import { SETTINGS_OPTION_STACK_CLASS, SettingsCheckboxRow, SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
+import { SETTINGS_OPTION_STACK_CLASS, SettingsAnchorView, SettingsCheckboxRow, SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
 
 function ImagesSection() {
   const imageExportTarget = ui((state) => state.imageExportTarget);
@@ -66,7 +66,7 @@ export function MessagesTab() {
   return (
     <>
       <SettingsSection title={t("settings.layout.chat.section.activity")} contentClass="gap-3">
-        <View class={SETTINGS_OPTION_STACK_CLASS}>
+        <SettingsAnchorView settingsItem="chat.reasoning" class={SETTINGS_OPTION_STACK_CLASS}>
           <SettingsCheckboxRow
             checked={showReasoningTraces()}
             onChange={(enabled: boolean) => store().setShowReasoningTraces(enabled)}
@@ -146,7 +146,7 @@ export function MessagesTab() {
             ariaLabel={t("settings.openchamber.visual.field.showTurnChangedFilesAria")}
             settingsItem="chat.changed-files"
           />
-        </View>
+        </SettingsAnchorView>
       </SettingsSection>
 
       <SettingsSection title={t("settings.layout.chat.section.reading")} settingsItem="chat.message-appearance" contentClass="gap-3">

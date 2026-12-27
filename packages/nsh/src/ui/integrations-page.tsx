@@ -16,6 +16,7 @@ import type { CatalogExtensionsSectionProps } from "./catalog-extensions-section
 import { GuestIntegrationCard, GuestIntegrationsSection } from "./guest-integrations-section";
 import type { GuestIntegrationsSectionProps } from "./guest-integrations-section";
 import { Icon } from "./icon";
+import { settingsAnchor } from "./settings-anchors";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SettingsSection } from "./settings-section";
 import { SourceControlProviderCard } from "./source-control-provider-card";
@@ -55,6 +56,7 @@ export function IntegrationsPage(props: IntegrationsPageProps) {
   const builtInGuests = () => isVSCode() ? [] : props.activeBuiltInGuests ?? [];
   const hasBuiltIn = () => sourceControl().length > 0 || trackers().length > 0 || builtInGuests().length > 0;
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
+  const browseAnchor = settingsAnchor(() => "integrations.browse");
   const openCatalog = () => {
     if (!canBrowseCatalog()) return;
     const ui = useUIStore.getState();
@@ -70,7 +72,7 @@ export function IntegrationsPage(props: IntegrationsPageProps) {
         showSaveStatus
         headerEnd={canBrowseCatalog() ? (
           <Tooltip content={<Text>{t("settings.integrations.browse.hint")}</Text>}>
-            <Button testID={part("browse")} variant="outline" size="sm" class="h-9 shrink-0 gap-1.5" onPress={openCatalog} accessibilityLabel={t("settings.integrations.browse.label")}>
+            <Button ref={browseAnchor.ref} testID={part("browse")} variant="outline" size="sm" class={`h-9 shrink-0 gap-1.5 ${browseAnchor.highlightClass() ?? ""}`} onPress={openCatalog} accessibilityLabel={t("settings.integrations.browse.label")}>
               <Icon name="apps-2-add" class="size-4" />
               <Text>{t("settings.integrations.browse.label")}</Text>
             </Button>

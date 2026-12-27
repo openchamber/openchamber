@@ -6,7 +6,7 @@ import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { Button } from "./button";
 import { FOCUS_FILL } from "./focus";
-import { SettingsSection } from "./settings-section";
+import { SettingsAnchorView, SettingsSection } from "./settings-section";
 
 export type AppLinkSecuritySettingsProps = {
   testID?: string;
@@ -22,7 +22,7 @@ export function AppLinkSecuritySettings(props: AppLinkSecuritySettingsProps = {}
       title={t("settings.openchamber.appLinks.title")}
       description={t("settings.openchamber.appLinks.info")}
     >
-      <View class="gap-1" testID={props.testID}>
+      <SettingsAnchorView settingsItem="general.app-links" class="gap-1" testID={props.testID}>
         {trustedSchemes().length === 0 ? (
           <Text testID={partID("empty")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.openchamber.appLinks.empty")}
@@ -44,7 +44,7 @@ export function AppLinkSecuritySettings(props: AppLinkSecuritySettingsProps = {}
             </View>
           );
         })}
-      </View>
+      </SettingsAnchorView>
     </SettingsSection>
   );
 }

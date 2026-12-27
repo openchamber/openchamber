@@ -233,6 +233,11 @@ export function SettingsSection(props: SettingsSectionProps) {
   );
 }
 
+export function SettingsAnchorView(props: { settingsItem: string; class?: string; children: JSX.Element; testID?: string }) {
+  const anchor = settingsAnchor(() => props.settingsItem);
+  return <View ref={anchor.ref} testID={props.testID} class={cx(props.class, anchor.highlightClass())}>{props.children}</View>;
+}
+
 export type SettingsTwoColumnProps = {
   children: JSX.Element;
   class?: string;

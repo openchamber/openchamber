@@ -14,6 +14,7 @@ import { ExternalOpenCodePluginBanner } from "./external-open-code-plugin-banner
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import {
+  SettingsAnchorView,
   SETTINGS_ICON_BUTTON_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
   SettingsCheckboxRow,
@@ -196,7 +197,7 @@ export function OpenCodeCliSettings(props: OpenCodeCliSettingsProps) {
             ariaLabel={t("settings.openchamber.opencodeCli.field.showUpdateNotificationsAria")}
           />
 
-          <View class="flex-row flex-wrap justify-start gap-2 py-1.5">
+          <SettingsAnchorView settingsItem="sessions.opencode-restart" class="flex-row flex-wrap justify-start gap-2 py-1.5">
             <Button
               testID={part("save")}
               size="xs"
@@ -214,7 +215,7 @@ export function OpenCodeCliSettings(props: OpenCodeCliSettingsProps) {
               class="shrink-0 font-normal"
               label={t("settings.openchamber.opencodeCli.actions.restart")}
             />
-          </View>
+          </SettingsAnchorView>
           {connectedToSharedService() ? (
             <Text testID={part("shared-command")} class="pb-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {t("settings.openchamber.opencodeCli.restart.sharedServiceCommand")}{" "}

@@ -10,6 +10,7 @@ import { t, translate, type I18nKey } from "../lib/i18n";
 import { Button } from "./button";
 import { waitingBlink } from "./clock";
 import { ProjectLabel } from "./draft-target-selectors";
+import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SettingsChipGroup, SettingsSection, SettingsStackedField } from "./settings-section";
@@ -513,6 +514,7 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
     const message = edit.error === "projectInvalid" ? t("settings.magicPrompts.page.error.projectInvalid", { reason: edit.reason }) : t("settings.magicPrompts.page.error.globalInvalid", { reason: edit.reason });
     return errorView(active, api, message, edit.path);
   };
+  const resetAnchor = settingsAnchor(() => "magic-prompts.reset-overrides");
   const canResetAll = computed(() => {
     const edit = editable();
     return Boolean(context()) && edit?.kind === "editable" && edit.scopeOverrides.size > 0 && !writing();
@@ -527,6 +529,8 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
           titleAccessory={<SettingsInfoHint contentClassName="max-w-xs">{translate(config.descriptionKey)}</SettingsInfoHint>}
           headerEnd={(
             <Button
+              ref={resetAnchor.ref}
+              class={resetAnchor.highlightClass()}
               testID={id("reset-all")}
               variant="outline"
               size="sm"

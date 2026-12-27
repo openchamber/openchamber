@@ -19,10 +19,11 @@ import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { InstallSkillDialog } from "./install-skill-dialog";
 import type { InstallSkillDialogProps } from "./install-skill-dialog";
 import { liveProps } from "./live-props";
+import { settingsAnchor } from "./settings-anchors";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SettingsProjectSelector } from "./settings-project-selector";
 import type { SettingsProjectSelectorProps } from "./settings-project-selector";
-import { SettingsSection } from "./settings-section";
+import { SettingsAnchorView, SettingsSection } from "./settings-section";
 import { SkillsCatalogRows } from "./skills-catalog-rows";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
 import { toast } from "./toast";
@@ -116,6 +117,7 @@ function IconAction(props: { testID?: string; label: string; icon: IconName; onP
 
 export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
   const search = signal("");
+  const addAnchor = settingsAnchor(() => "skills.catalog.add-catalog");
   const catalogDialog = signal<{ id: string | null } | null>(null);
   const installing = signal<SkillsCatalogItem[] | null>(null);
   const selection = signal<ReadonlySet<string>>(new Set());
@@ -269,20 +271,20 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
         <SettingsProjectSelector {...liveProps(() => props.projectSelector ?? {})} className="ms-auto mb-4 w-56 max-w-full" />
         <If when={props.showModeTabs !== false}><View class="mb-4 h-7"><SortableTabsStrip items={[{ id: "manual", label: t("settings.skills.catalog.page.mode.manual") }, { id: "external", label: t("settings.skills.catalog.page.mode.external") }]}
           activeId={props.mode} onSelect={(next) => { if (next === "manual" || next === "external") props.onModeChange(next); }} label={t("settings.skills.catalog.page.title")} closeLabel={(name) => name} layoutMode="fit" variant="animated" animateActivePill={false} class="h-full" /></View></If>
-        <View class="mb-5 max-w-[28rem]">
-          <View testID={part("search-box")} class={`${FIELD_SURFACE} h-8 max-[1025px]:pointer-coarse:min-h-9 w-full flex-row items-center gap-2 px-2.5`}>
+        <SettingsAnchorView settingsItem="skills.catalog.search" class="mb-5">
+          <View testID={part("search-box")} class={`${FIELD_SURFACE} h-8 max-[1025px]:pointer-coarse:min-h-9 w-full max-w-[28rem] flex-row items-center gap-2 px-2.5`}>
             <FieldEdges radius={7} /><Icon name="search" class="size-3.5 text-muted-foreground" />
             <Input submitBehavior="submit" testID={part("search")} ref={(ref) => { searchField = ref; }} value={search()} placeholder={t("settings.skills.catalog.page.searchAllPlaceholder")}
               accessibilityLabel={t("settings.skills.catalog.page.searchAllPlaceholder")} onChange={({ value }) => search.set(value)} class="h-7 min-w-0 flex-1 text-[14px] max-[1025px]:pointer-coarse:text-[16px] placeholder:text-muted-foreground" />
             <If when={search()}><View testID={part("clear")} role="button" accessibilityLabel={t("settings.skills.catalog.page.search.clear")} onPress={() => { search.set(""); searchField?.focus(); }} class="size-4 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"><Icon name="close" class="size-3" /></View></If>
           </View>
-        </View>
+        </SettingsAnchorView>
         <View>
           <SettingsSection title={t("settings.skills.catalog.page.section.sources")} settingsItem="skills.catalog.source">
             <View class="grid grid-cols-1 gap-3 py-1.5 sm:grid-cols-2">
               <Each of={sources()} key={(source) => source.id}>{(source) => <SourceCard testID={part(`source-${source().id}`)} source={source()} active={source().id === src()} loading={!!props.catalog?.isLoadingSource && !isLoaded(source().id)}
                 count={isLoaded(source().id) ? (props.catalog?.itemsBySource[source().id] ?? []).length : null} onSelect={() => props.catalog?.setSelectedSource(source().id)} />}</Each>
-              <View testID={part("add")} role="button" onPress={() => catalogDialog.set({ id: null })} class={`min-h-24 max-[1025px]:pointer-coarse:min-h-9 flex-row items-start gap-3 rounded-[8px] border border-dashed border-foreground/14 p-3.5 text-start text-muted-foreground transition-colors hover:bg-interactive-hover`}>
+              <View ref={addAnchor.ref} testID={part("add")} role="button" onPress={() => catalogDialog.set({ id: null })} class={`min-h-24 max-[1025px]:pointer-coarse:min-h-9 flex-row items-start gap-3 rounded-[8px] border border-dashed border-foreground/14 p-3.5 text-start text-muted-foreground transition-colors hover:bg-interactive-hover ${addAnchor.highlightClass() ?? ""}`}>
                 <View class="size-8 shrink-0 items-center justify-center"><Icon name="add" class="size-4" /></View>
                 <View class="min-w-0"><Text class={LABEL}>{t("settings.skills.catalog.page.source.addOwnTitle")}</Text><Text class={`mt-0.5 ${MICRO}`}>{t("settings.skills.catalog.page.source.addOwnDescription")}</Text></View>
               </View>

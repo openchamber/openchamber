@@ -10,7 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsib
 import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { SettingsInfoHint } from "./settings-info-hint";
-import { SETTINGS_FIELD_LABEL_CLASS, SettingsGroupTitle } from "./settings-section";
+import { SETTINGS_FIELD_LABEL_CLASS, SettingsAnchorView, SettingsGroupTitle } from "./settings-section";
 import type { TunnelSettingsActions } from "./tunnel-settings-actions";
 import { formatInteger } from "./tunnel-settings-model";
 import type { ManagedRemoteTunnelPreset } from "./tunnel-settings-model";
@@ -135,7 +135,7 @@ export function ManagedRemoteTunnels(own: Remote) {
   const part = own.tunnel().part;
 
   return (
-    <View class="bg-oc-tile gap-2 rounded-lg p-3">
+    <SettingsAnchorView settingsItem="tunnel.managed-remote" class="bg-oc-tile gap-2 rounded-lg p-3">
       {() => port() !== null && (
         <View class="rounded-md bg-status-info-background/60 px-2 py-1.5">
           <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-info">
@@ -246,7 +246,7 @@ export function ManagedRemoteTunnels(own: Remote) {
       {() => !own.tunnel().selectedPreset && own.tunnel().managedRemoteValidationError && (
         <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{own.tunnel().managedRemoteValidationError}</Text>
       )}
-    </View>
+    </SettingsAnchorView>
   );
 }
 
@@ -257,7 +257,7 @@ export function ManagedLocalConfig(own: { tunnel: () => LoadedTunnel; settings: 
   const busy = () => own.tunnel().state === 'starting' || own.tunnel().state === 'stopping' || own.tunnel().isSavingMode;
 
   return (
-    <View class="bg-oc-tile gap-2 rounded-lg p-3">
+    <SettingsAnchorView settingsItem="tunnel.managed-local-config" class="bg-oc-tile gap-2 rounded-lg p-3">
       <View class="gap-1.5">
         <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.openchamber.tunnel.field.configurationFile')}</Text>
         <View class="flex-row items-center gap-2">
@@ -316,6 +316,6 @@ export function ManagedLocalConfig(own: { tunnel: () => LoadedTunnel; settings: 
           <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{own.tunnel().managedLocalConfigExtensionError}</Text>
         )}
       </View>
-    </View>
+    </SettingsAnchorView>
   );
 }

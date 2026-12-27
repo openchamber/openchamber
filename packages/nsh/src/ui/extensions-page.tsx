@@ -31,6 +31,7 @@ import { IdentityDropdown } from "./git-header";
 import { GuestApprovalDialog } from "./guest-approval-dialog";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { settingsAnchor } from "./settings-anchors";
 import { SETTINGS_CARD_GRID_CLASS, SettingsAddCard } from "./settings-cards";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { toast } from "./toast";
@@ -99,6 +100,8 @@ function CardGrid(props: { testID?: string; children: JSX.Element }) {
 }
 
 export function ExtensionsPage(props: ExtensionsPageProps) {
+  const browseAnchor = settingsAnchor(() => "extensions.browse");
+  const checkAnchor = settingsAnchor(() => "extensions.updates.check");
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const context: ExtensionPageContext = {
     ...props,
@@ -636,7 +639,7 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
         <View class="flex-row items-center gap-2">
           {props.enterpriseMode ? null : (
             <Tooltip content={t("settings.extensions.browse.hint")} triggerClass="shrink-0">
-              <Button testID={id("browse")} variant="outline" size="sm" class="h-9 shrink-0 gap-1.5" onPress={() => context.open(communityExtensionsUrl(locale()))}>
+              <Button ref={browseAnchor.ref} testID={id("browse")} variant="outline" size="sm" class={cx("h-9 shrink-0 gap-1.5", browseAnchor.highlightClass())} onPress={() => context.open(communityExtensionsUrl(locale()))}>
                 <Icon name="compass-3" class="size-4" />
                 <Text>{t("settings.extensions.browse.label")}</Text>
                 <Icon name="external-link" class="size-3.5 text-muted-foreground" />
@@ -648,10 +651,11 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
           </If>
           <Tooltip content={t("settings.extensions.updates.check")} triggerClass="shrink-0">
             <Button
+              ref={checkAnchor.ref}
               testID={id("check-updates")}
               variant="ghost"
               size="icon"
-              class="h-9 w-9 shrink-0 text-muted-foreground"
+              class={cx("h-9 w-9 shrink-0 text-muted-foreground", checkAnchor.highlightClass())}
               disabled={busy() || checking() || status() !== "ready"}
               accessibilityLabel={t("settings.extensions.updates.check.aria")}
               onPress={() => void checkForUpdates()}

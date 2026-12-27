@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { Input } from "./input/input";
+import { settingsAnchor } from "./settings-anchors";
 import { TooltipContent } from "./tooltip";
 
 export const SETTINGS_CARD_GRID_CLASS = "grid grid-cols-1 gap-3 @xl:grid-cols-2 @3xl:grid-cols-3";
@@ -252,8 +253,10 @@ export type SettingsAddCardProps = {
 };
 
 export function SettingsAddCard(props: SettingsAddCardProps) {
+  const anchor = settingsAnchor(() => props.settingsItem);
   return () => (
     <View
+      ref={anchor.ref}
       testID={props.testID}
       role="button"
       focusable
@@ -262,6 +265,7 @@ export function SettingsAddCard(props: SettingsAddCardProps) {
       class={cx(
         CARD_CLASS,
         "items-center justify-center gap-2 border border-dashed border-foreground/14 text-muted-foreground hover:bg-foreground/3 hover:text-foreground",
+        anchor.highlightClass(),
       )}
     >
       <View class="size-10 items-center justify-center rounded-[10px] bg-tile-inset">

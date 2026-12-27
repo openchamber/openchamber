@@ -8,7 +8,7 @@
 |---|---|
 | Navigation rows, groups, split pages, unavailable state | `lib/settings/metadata` with `isAvailable` against `useSettingsRuntimeContext` |
 | Search results, draft preparation, tab jumps | `lib/settings/search` (`buildSettingsSearchResults`, tracker and source control items), the agents, commands, MCP, snippets and skills stores, `chatSettingsTabs`, `themeVariantTab`, `projectSettingsTabs` |
-| Reveal and highlight of a found setting | `src/ui/settings-anchors.ts`: every settings section, field and checkbox row registers under its `settingsItem`, as React's `data-settings-item`; `findSettingsSearchAnchor`'s notification fallback is kept |
+| Reveal and highlight of a found setting | `src/ui/settings-anchors.ts`: every settings section, field and checkbox row registers under its `settingsItem`, as React's `data-settings-item`; `findSettingsSearchAnchor`'s notification fallback is kept. Two shown settings can share an id (`providers.models` on a machine's custom provider): the upper one is revealed and lit, as React's `querySelector` finds it. A place that is not a section or field uses `SettingsAnchorView` |
 | New badges | `lib/settings/newSettings` |
 | Anchor availability (`SettingsAnchorGate`, `SettingsNewBadge`) | `isSettingsAnchorAvailable` and `isNewSetting`, provided around every page and page sidebar |
 | Account fallback | `useOpenChamberAccountStore` |
