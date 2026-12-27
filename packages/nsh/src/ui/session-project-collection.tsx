@@ -7,6 +7,7 @@ import type { SessionProjectListProps as ReactListProps } from "@/components/ses
 import { finishBulkDoneWork, markSessionsDone } from "@/components/session/sidebar/works/workActions";
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
 
+import { menuOpen } from "./dropdown-menu/menu-window-dismiss";
 import { SessionBulkActions } from "./session-bulk-actions";
 import type { SessionFoldersView } from "./session-bulk-actions";
 import { SessionProjectScroller } from "./session-project-scroller";
@@ -49,17 +50,31 @@ export type SessionProjectCollectionProps = {
 };
 
 const idle: ContentSearchStatus = { kind: "idle" };
+const MENU_CLOSED_MS = 100;
 
 function VisibleCollection(props: SessionProjectCollectionProps) {
   const disconnect = props.connectVisibleCollection?.();
   if (disconnect) cleanup(disconnect);
   let holding = false;
+  let inside = false;
+  let menuClosed: ReturnType<typeof setTimeout> | undefined;
   const release = () => {
     if (!holding) return;
     holding = false;
     props.holdProjectOrder?.(null);
   };
-  cleanup(release);
+  const leave = () => {
+    inside = false;
+    if (!untracked(menuOpen)) release();
+  };
+  effect(() => {
+    clearTimeout(menuClosed);
+    if (!menuOpen()) menuClosed = setTimeout(() => { if (!inside) release(); }, MENU_CLOSED_MS);
+  });
+  cleanup(() => {
+    clearTimeout(menuClosed);
+    release();
+  });
   effect(() => {
     if (!props.view.isVisible || props.view.projectSortOrder !== "recent") release();
   });
@@ -102,7 +117,9 @@ function VisibleCollection(props: SessionProjectCollectionProps) {
     return <SessionProjectScroller model={scrollerModel()} view={scrollerView} actions={scrollerActions()} />;
   };
   const enter = (event: MouseEvent) => {
-    if (event.pointerType !== "mouse" || !props.view.isVisible || props.view.projectSortOrder !== "recent" || !props.holdProjectOrder) return;
+    if (event.pointerType === "touch" || event.pointerType === "pen" || !props.view.isVisible || props.view.projectSortOrder !== "recent" || !props.holdProjectOrder) return;
+    inside = true;
+    if (holding) return;
     holding = true;
     props.holdProjectOrder(props.model.sectionsForRender.map(({ project }) => project.id));
   };
@@ -120,7 +137,7 @@ function VisibleCollection(props: SessionProjectCollectionProps) {
       markSessionsDone={markSessionsDone}
       finishBulkDoneWork={finishBulkDoneWork}
     />
-    <View testID={props.testID} class="min-h-0 flex-1" onMouseEnter={enter} onMouseLeave={release}>
+    <View testID={props.testID} class="min-h-0 flex-1" onMouseEnter={enter} onMouseLeave={leave}>
       {scroller()}
     </View>
   </>;

@@ -443,5 +443,5 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     removeSessionsFromFolders: (scopeKey, sessionIds) => useSessionFoldersStore.getState().removeSessionsFromFolders(scopeKey, sessionIds),
   };
 
-  return { topology, model, scrollerActions, sessionFolders, projectSortOrder: order, searchStatus: search.status, searchTotalCount: search.totalCount, draftMatchCount: zones.draftMatchCount };
+  return { topology, model, scrollerActions, holdProjectOrder: sources.holdProjectOrder, sessionFolders, projectSortOrder: order, searchStatus: search.status, searchTotalCount: search.totalCount, draftMatchCount: zones.draftMatchCount };
 }

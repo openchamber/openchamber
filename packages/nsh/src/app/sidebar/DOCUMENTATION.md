@@ -134,6 +134,12 @@ there, unless the focus has moved since (`search-request.ts`).
 - `block-drag.ts` folds the projects, and for a section drag the sections too,
   while a project or section is dragged, from React's `useSidebarBlockDragStore`.
   The saved fold state does not change, so the end of the drag restores it.
+- While projects sort by recent activity, `heldProjectOrder` keeps the order
+  the mouse found until it leaves the list (React's `holdOrder`). A menu of the
+  list counts as the list, as React's portals do. After the menu closes, the
+  order waits 100 ms for the mouse to be reported over the list again. In the
+  browser `onMouseEnter` comes only from a mouse, but without `pointerType`, so
+  test for `"touch"` and `"pen"`, never for `"mouse"`.
 - A failed save of a section or project order is not rolled back, as in React:
   the order stays on screen and the settings queue reports the failure.
 - `session-actions.ts` gives session rows React's archive and delete

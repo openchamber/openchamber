@@ -3,7 +3,7 @@ import type { DirectorySessions } from "openchamber-native";
 
 import { useArchivedAutoFolders } from "@/components/session/sidebar/folders/useArchivedAutoFolders";
 import { goneFolderArchivedIds } from "@/components/session/sidebar/list/goneFolderArchive";
-import { rankByLatestActivity } from "@/components/session/sidebar/list/projectSort";
+import { holdOrder, rankByLatestActivity } from "@/components/session/sidebar/list/projectSort";
 import { useSidebarRemoteWorks } from "@/components/session/sidebar/list/useSidebarRemoteWorks";
 import { createSessionOwnershipIndex } from "@/components/session/sidebar/sessions/sessionOwnership";
 import type { SessionNode } from "@/components/session/sidebar/types";
@@ -211,12 +211,17 @@ export function sidebarSources(input: SidebarCollectionInput) {
     );
     return { project, groups };
   }), sameData);
-  const sectionsForRender = memo(() => [...rankByLatestActivity(
-    projectSections().map((section) => section.groups.some((group) => group.isArchivedBucket)
-      ? { ...section, groups: section.groups.filter((group) => !group.isArchivedBucket) }
-      : section),
-    order(), (section) => section.project.id, ownership().sessionsByProject,
-  )], sameData);
+  const heldProjectOrder = signal<readonly string[] | null>(null);
+  const sectionsForRender = memo(() => {
+    const ranked = rankByLatestActivity(
+      projectSections().map((section) => section.groups.some((group) => group.isArchivedBucket)
+        ? { ...section, groups: section.groups.filter((group) => !group.isArchivedBucket) }
+        : section),
+      order(), (section) => section.project.id, ownership().sessionsByProject,
+    );
+    const held = order() === "recent" ? heldProjectOrder() : null;
+    return [...(held ? holdOrder(ranked, held, (section) => section.project.id) : ranked)];
+  }, sameData);
   const zonesReady = signal<ReturnType<typeof sidebarZones> | null>(null);
   const folders = sidebarFolders({
     sections: () => sectionsForRender(),
@@ -322,7 +327,7 @@ export function sidebarSources(input: SidebarCollectionInput) {
     nativeActivity, readAhead, sidebarGrouping, projectSections, sectionsForRender, zones, showSubagentSessions, search, folders,
     collapsedGroups, pinnedSessionIds, sessionOrderIndex, groupStatusByKey, ownership, sessionBatchSize, runIndex, remote,
     worktreesByProject, projectRootBranches, projectRepoStatus, listedChildrenFor, sessionActions, toggleGroupOrWork, loads, starts,
-    knownDirectories, worktreeMetadata, branches, lists, collection, order,
+    knownDirectories, worktreeMetadata, branches, lists, collection, order, holdProjectOrder: heldProjectOrder.set,
   };
 }
 

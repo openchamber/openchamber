@@ -236,6 +236,7 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
     collection: {
       model: sidebar.model(),
       scrollerActions: sidebar.scrollerActions,
+      holdProjectOrder: sidebar.holdProjectOrder,
       searchStatus: sidebar.searchStatus(),
       searchTotalCount: sidebar.searchTotalCount(),
     },

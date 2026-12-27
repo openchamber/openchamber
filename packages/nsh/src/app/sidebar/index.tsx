@@ -152,6 +152,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
   const collection: NonNullable<SessionSidebarProps["collection"]> = {
     get model() { return sidebar.model(); },
     scrollerActions: sidebar.scrollerActions,
+    holdProjectOrder: sidebar.holdProjectOrder,
     sessionFolders: sidebar.sessionFolders,
     get searchStatus() { return sidebar.searchStatus(); },
     get searchTotalCount() { return sidebar.searchTotalCount(); },
