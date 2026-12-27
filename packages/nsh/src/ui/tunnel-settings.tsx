@@ -294,8 +294,6 @@ function useTunnelView(props: TunnelSettingsProps, timerActive: Signal<boolean>,
 
   const rest = () => (
     <>
-      <TunnelConnection tunnel={tunnel} run={run} modeLabel={modeLabel} controlsBusy={controlsBusy} />
-
       <SettingsSection title={t('settings.layout.tunnel.section.lifetime')} settingsItem="tunnel.ttl">
         <SettingsFieldRow label={t('settings.openchamber.tunnel.field.connectLinkTtl')}>
           <Select
@@ -328,7 +326,7 @@ function useTunnelView(props: TunnelSettingsProps, timerActive: Signal<boolean>,
   );
 
   const managed = tunnelMode === 'managed-remote' && hasLoaded ? 'remote' : tunnelMode === 'managed-local' ? 'local' : null;
-  return { page: null, tunnel, run, settings, setup, rest, managed };
+  return { page: null, tunnel, run, settings, modeLabel, controlsBusy, setup, rest, managed };
 }
 
 type TunnelView = ReturnType<typeof useTunnelView>;
@@ -356,6 +354,7 @@ function ReadyTunnelSettings(props: { view: () => ReadyTunnelView }) {
           <ManagedLocalConfig tunnel={() => props.view().tunnel} settings={() => props.view().settings} />
         ) : null}
       </SettingsSection>
+      <TunnelConnection view={props.view} />
       {() => props.view().rest()}
     </>
   );

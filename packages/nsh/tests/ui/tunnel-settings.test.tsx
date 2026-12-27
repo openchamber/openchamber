@@ -154,3 +154,19 @@ test("a new managed tunnel's name keeps the cursor while it is typed", async () 
   await app.keyboard.press("s");
   expect(app.value(name)).toBe("Des");
 });
+
+for (const [state, link] of [["quick-active", false], ["quick", true]] as const) {
+  test(`the address of a running tunnel keeps its hint through status checks (${state})`, async () => {
+    const app = await openUnit("tunnel-settings", { clock: {} }, { state });
+    if (link) await app.press(control(state, "start"));
+    await app.waitFor("text:Tunnel ready");
+    const address = link ? FIXTURE_LINK : "https://quick.example.test";
+    await app.hover(`text:${address}`);
+    await app.clock.runFor(1000);
+    expect(app.count(`text:${address}`)).toBe(2);
+    for (let check = 0; check < 3; check++) {
+      await app.clock.runFor(5000);
+      expect(app.count(`text:${address}`)).toBe(2);
+    }
+  });
+}
