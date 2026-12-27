@@ -1,4 +1,4 @@
-import { keymap } from "nsh";
+import { keymap, type KeyEvent } from "nsh";
 
 import { TYPING_KEYS } from "../lib/typing-keys";
 
@@ -34,8 +34,12 @@ const EDIT_KEYS: readonly Binding[] = [
   ["backspace", plain("Backspace")],
   ["space", plain(" ")],
   ["shift+space", shifted(" ")],
-  ...TYPING_KEYS.map(({ combo, character, shift }): Binding => [combo, { key: character, command: false, shift }]),
 ];
+export const CELL_TYPING_KEYS: readonly string[] = TYPING_KEYS.map(({ combo }) => combo);
+const KEEP_FROM_COMPOSER = Object.fromEntries(CELL_TYPING_KEYS.map((combo) => [combo, () => {}]));
+
+export const typedInCell = ({ key, modifiers }: KeyEvent): GridKey | null =>
+  key.length === 1 && key !== " " && !modifiers.control && !modifiers.platform && !modifiers.alt ? { key, command: false, shift: modifiers.shift } : null;
 
 export function bindGridKeys(shown: { cell: boolean; editable: boolean }, run: (key: GridKey) => void): () => void {
   const keys: Binding[] = [SELECT_ALL];
@@ -44,5 +48,6 @@ export function bindGridKeys(shown: { cell: boolean; editable: boolean }, run: (
   if (shown.cell && shown.editable) keys.push(...EDIT_KEYS);
   const stops = keys.map(([combo, key]) =>
     keymap.bind(combo, () => run(key), { when: "always", forFocus: true, overFocused: true, repeat: true }));
+  if (shown.cell && shown.editable) stops.push(keymap.bind(KEEP_FROM_COMPOSER, { when: "always", overFocused: true, repeat: true, passThrough: true }));
   return () => stops.forEach((stop) => stop());
 }

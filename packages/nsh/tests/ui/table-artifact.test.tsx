@@ -5,6 +5,8 @@ import type { App } from "nsh/test";
 import { bulkTable, tableArtifactStates, tablePasteSample, tablePrices, tableQuoted } from "../../src/ui/table-artifact.states";
 import reactDark from "../../units/table-artifact/react.dark.layout.json";
 import reactLight from "../../units/table-artifact/react.light.layout.json";
+import { typedKey } from "../../src/lib/typing-keys";
+import { typedInCell } from "../../src/ui/table-artifact-keys";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactTexts } from "../helpers/react-text";
 
@@ -23,6 +25,8 @@ const expectContent = async (app: App, expected: string, id = editable) => {
   await app.waitUntil(() => content(app, id) === expected);
   expect(content(app, id)).toBe(expected);
 };
+// The test host gives a view its own keys only on Linux.
+const openTyping = () => openUnit("table-artifact", { platform: "linux" });
 const replaceCell = async (app: App, id: string, row: number, column: number, value: string) => {
   await app.press(cell(id, row, column));
   await app.keyboard.press(value[0] ?? "f2");
@@ -55,7 +59,7 @@ describe("TableArtifact", () => {
   }
 
   test("undo takes back only the edit and redo preserves the new stock from disk", async () => {
-    const app = await openUnit("table-artifact");
+    const app = await openTyping();
     await replaceCell(app, editable, 0, 1, "2.20");
     await expectContent(app, changedPrice);
     expect(probeCount(app, `${editable}:edit`)).toBe(1);
@@ -68,7 +72,7 @@ describe("TableArtifact", () => {
   });
 
   test("undo and redo leave a newer value in the same cell intact", async () => {
-    const app = await openUnit("table-artifact");
+    const app = await openTyping();
     await replaceCell(app, editable, 0, 1, "2.20");
     await expectContent(app, changedPrice);
     await app.press("id:table-artifact-disk-same-cell");
@@ -82,7 +86,7 @@ describe("TableArtifact", () => {
   });
 
   test("undo restores exact quoted text and CRLF one step at a time, and redo restores both edits", async () => {
-    const app = await openUnit("table-artifact");
+    const app = await openTyping();
     await replaceCell(app, quoted, 0, 1, "x");
     await app.wait(DOUBLE_PRESS_MS);
     await replaceCell(app, quoted, 1, 1, "y");
@@ -157,7 +161,7 @@ describe("TableArtifact", () => {
   });
 
   test("read-only cells refuse editing and editors cancel or commit from the keyboard", async () => {
-    const app = await openUnit("table-artifact");
+    const app = await openTyping();
     await app.press(cell("table-artifact-readonly", 0, 1));
     await app.keyboard.press("f2");
     expect(app.count(field("table-artifact-readonly"))).toBe(0);
@@ -173,6 +177,16 @@ describe("TableArtifact", () => {
     await expectContent(app, tablePrices.replace("tea,2.00", "tea,x"));
     await app.keyboard.press("f2");
     expect(app.accessibility(field(editable))?.name).toBe("stock 2");
+  });
+
+  test("a typed key starts a cell with the letter of the keyboard layout and leaves shortcuts alone", () => {
+    expect(typedInCell(typedKey("п", false))).toEqual({ key: "п", command: false, shift: false });
+    expect(typedInCell(typedKey("П", true))).toEqual({ key: "П", command: false, shift: true });
+    expect(typedInCell(typedKey("Dead", false))).toBeNull();
+    for (const held of ["control", "alt", "platform"] as const) {
+      const event = typedKey("п", false);
+      expect(typedInCell({ ...event, modifiers: { ...event.modifiers, [held]: true } })).toBeNull();
+    }
   });
 
   test("heading sort and resize announce the labeled column", async () => {

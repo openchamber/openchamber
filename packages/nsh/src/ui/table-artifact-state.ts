@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, effect, signal, untracked, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, untracked, type KeyEvent, type ViewRef } from "nsh";
 import type { DataTableRef } from "nsh/base";
 
 import type { SortDirection } from "@/components/views/files/previews/tableCells";
@@ -8,7 +8,7 @@ import { direction, t } from "../lib/i18n";
 import type { TableGridProps } from "./table-artifact";
 import { createCommentPlacer, type TableComment } from "./table-artifact-comment";
 import { measureColumnChars } from "./table-artifact-grid";
-import { bindGridKeys, type GridKey } from "./table-artifact-keys";
+import { bindGridKeys, typedInCell, type GridKey } from "./table-artifact-keys";
 import { MAX_PASTE_COLUMN, tableSearch, type CellPosition, type CellText, type ColumnWidths } from "./table-artifact-model";
 import { appTableCells, appWidthMemory, type TableCellHelpers } from "./table-cell-helpers";
 
@@ -361,6 +361,11 @@ export function createTableGrid(props: TableGridProps) {
     if (!focusWithin() || editor()) return;
     return bindGridKeys({ cell: active() !== null, editable: Boolean(props.editing) }, onGridKey);
   });
+  const takesTyping = computed(() => focusWithin() && !editor() && active() !== null && Boolean(props.editing));
+  const onTyped = (event: KeyEvent) => {
+    const typed = untracked(takesTyping) ? typedInCell(event) : null;
+    if (typed) onGridKey(typed);
+  };
 
   const moveFromEditor = (step: number) => {
     const current = editor();
@@ -373,7 +378,7 @@ export function createTableGrid(props: TableGridProps) {
     widths, columnChars, columnCount, frozenColumns, viewRows, firstDataColumn, viewIndexOf, active, rangeEnd, comment, draft,
     releaseEditorBindings, finishEditing, moveFromEditor, select, stepFrom, restructure, helpers, commentPlacer, editor, pinnedRows,
     storeWidths, sort, toggleSort, startEditing, valueFilters, toggleValue, clearFilter, selection, selectedPlace, summary, isFiltered,
-    searchOpen, query, selectionChart, chartOpen, commentOpen, shownComment, lockedComment, hasColumns, focusWithin,
+    searchOpen, query, selectionChart, chartOpen, commentOpen, shownComment, lockedComment, hasColumns, focusWithin, takesTyping, onTyped,
     get grid() { return grid; },
     set grid(value: typeof grid) { grid = value; },
     get composing() { return composing; },

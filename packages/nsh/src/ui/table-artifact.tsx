@@ -23,6 +23,7 @@ import { Tooltip } from "./tooltip";
 import { UiBlock } from "./ui-block";
 import { gridClasses, pinnedRowClasses } from "./table-artifact-grid";
 import type { TableCellHelpers, TableWidthMemory } from "./table-cell-helpers";
+import { CELL_TYPING_KEYS } from "./table-artifact-keys";
 import type { CellText } from "./table-artifact-model";
 import { createTableGrid } from "./table-artifact-state";
 import { part } from "./table-artifact-model";
@@ -89,6 +90,8 @@ export function TableGrid(props: TableGridProps) {
     columnCount, viewRows, firstDataColumn, comment, commentPlacer, editor, pinnedRows, startEditing, selection, selectedPlace,
     summary, isFiltered, searchOpen, query, selectionChart, chartOpen, commentOpen, shownComment, lockedComment, hasColumns,
     focusWithin,
+    takesTyping,
+    onTyped,
   } = grid;
 
   const cells = createTableCells(grid, props);
@@ -208,6 +211,8 @@ export function TableGrid(props: TableGridProps) {
             ref={(node: ViewRef) => { grid.grid = node; }}
             focusable
             class="min-h-0 flex-1 pe-1.5"
+            captureKeys={takesTyping() ? CELL_TYPING_KEYS : undefined}
+            onKeyDown={onTyped}
             onFocusIn={() => focusWithin.set(true)}
             onFocusOut={() => focusWithin.set(false)}
           >
