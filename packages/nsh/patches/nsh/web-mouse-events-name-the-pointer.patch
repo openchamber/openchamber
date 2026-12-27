@@ -1,0 +1,75 @@
+diff --git a/crates/nsh-platform-web/src/browser/events.rs b/crates/nsh-platform-web/src/browser/events.rs
+index 311004e..bce3341 100644
+--- a/crates/nsh-platform-web/src/browser/events.rs
++++ b/crates/nsh-platform-web/src/browser/events.rs
+@@ -145,6 +145,10 @@ pub(super) fn payload(host: &Bindings, payload: &EventPayload) -> Result<Value,
+                     None => Value(1),
+                 },
+             ),
++            ("pointerType", Value::string(m.pointer_type.name())?),
++            ("pressure", number(m.pressure)),
++            ("tiltX", number(m.tilt_x)),
++            ("tiltY", number(m.tilt_y)),
+         ])?,
+         EventPayload::Pinch(p) => object([
+             ("position", point(p.position)?),
+diff --git a/crates/nsh-platform-web/src/browser/fixtures.rs b/crates/nsh-platform-web/src/browser/fixtures.rs
+index 95e7a53..1a5c20e 100644
+--- a/crates/nsh-platform-web/src/browser/fixtures.rs
++++ b/crates/nsh-platform-web/src/browser/fixtures.rs
+@@ -77,7 +77,7 @@ pub(crate) extern "C" fn nsh_browser_test_new_signal() -> u32 {
+ /// Exercise the Rust-to-browser event conversion with the actual value bridge.
+ #[unsafe(no_mangle)]
+ pub(crate) extern "C" fn nsh_browser_test_mouse_events() -> u32 {
+-    use nsh_core::{EventPayload, MouseButton, MouseEvent, keymap::Modifiers};
++    use nsh_core::{EventPayload, MouseButton, MouseEvent, PointerType, keymap::Modifiers};
+ 
+     use super::{bindings::Bindings, events, values::Value};
+     let host = Bindings::new();
+@@ -92,15 +92,18 @@ pub(crate) extern "C" fn nsh_browser_test_mouse_events() -> u32 {
+     let events = buttons.into_iter().map(|button| {
+         events::payload(
+             &host,
+-            &EventPayload::Mouse(MouseEvent::new(
+-                Point::new(Points(3.0), Points(4.0)),
+-                Point::new(Points(30.0), Points(40.0)),
+-                Modifiers {
+-                    shift: true,
+-                    ..Default::default()
+-                },
+-                button,
+-            )),
++            &EventPayload::Mouse(
++                MouseEvent::new(
++                    Point::new(Points(3.0), Points(4.0)),
++                    Point::new(Points(30.0), Points(40.0)),
++                    Modifiers {
++                        shift: true,
++                        ..Default::default()
++                    },
++                    button,
++                )
++                .with_pointer(PointerType::Pen, 0.25, 30.0, -15.0),
++            ),
+         )
+         .unwrap()
+     });
+diff --git a/crates/nsh-platform-web/web/browser/reactive.test.mjs b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+index 005ac29..54d15c8 100644
+--- a/crates/nsh-platform-web/web/browser/reactive.test.mjs
++++ b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+@@ -1595,12 +1595,13 @@ test("cleanup returns its callback and permits an unowned registration", { skip:
+ });
+ 
+ 
+-test("native mouse payloads preserve positions, modifiers and nullable pressed buttons", { skip: !path }, async () => {
++test("native mouse payloads preserve positions, modifiers, nullable pressed buttons and the pointer", { skip: !path }, async () => {
+   const f = await fixture();
+   try {
+     assert.deepEqual(f.mouseEvents(), [null, "left", "right", "middle", "back", "forward"].map(pressedButton => ({
+       position: { x: 3, y: 4 }, pagePosition: { x: 30, y: 40 },
+       modifiers: { control: false, alt: false, shift: true, platform: false }, pressedButton, button: null,
++      pointerType: "pen", pressure: 0.25, tiltX: 30, tiltY: -15,
+     })));
+   } finally { f.close(); }
+ });

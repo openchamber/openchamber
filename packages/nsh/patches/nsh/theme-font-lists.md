@@ -4,4 +4,4 @@ A theme file's `"font-mono": "\"SFMono-Regular\", \"Menlo\", monospace"` became 
 
 The token now keeps every family in order, in the form `fontFamily` already takes on each platform. Names lose quotes they do not need: the `font-*` utilities strip quotes from the ends of a value, which broke a list that starts with a quoted name. A list whose first family is generic sans or serif still means the system's font.
 
-Test: `a_font_list_keeps_its_fallbacks` in `nsh-base`.
+Tests: `a_font_list_keeps_its_fallbacks` in `nsh-base`, and `token_reads_the_apps_theme_in_the_appearance_shown` in `nsh-engine` reads the whole list through `token`.

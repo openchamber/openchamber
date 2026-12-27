@@ -13,9 +13,8 @@ const UI_LABEL = "text-[13.5px] leading-[20px]";
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
-const startTruncated = (): TextStyle => ({
-  writingDirection: "auto",
-  textOverflow: "ellipsis-start",
+const pathStyle = (): TextStyle => ({
+  writingDirection: "ltr",
   textAlign: getInlineStartSide(direction()),
 });
 
@@ -41,7 +40,7 @@ export const renderPathLikeGitChanges = (path: string, grow = true, testID?: str
         testID={testID}
         tooltip={pathTooltip(path, testID)}
         class={cx("min-w-0 truncate text-foreground", UI_LABEL, grow && "flex-1")}
-        style={startTruncated()}
+        style={pathStyle()}
       >
         {path}
       </NshText>
@@ -60,7 +59,7 @@ export const renderPathLikeGitChanges = (path: string, grow = true, testID?: str
           /
         </NshText>
       ) : null}
-      <NshText testID={part(testID, "dir")} class="min-w-0 shrink truncate text-muted-foreground" style={startTruncated()}>
+      <NshText testID={part(testID, "dir")} class="min-w-0 shrink truncate text-muted-foreground" style={pathStyle()}>
         {displayDir}
       </NshText>
       <NshText testID={part(testID, "name")} class="shrink-0" style={ltrText}>
@@ -120,7 +119,7 @@ export const renderAnimatedPathWithIcon = (
         <NshText
           testID={part(testID, "dir")}
           class="min-w-0 shrink truncate whitespace-nowrap text-tools-description"
-          style={startTruncated()}
+          style={pathStyle()}
         >
           {displayDir}
         </NshText>

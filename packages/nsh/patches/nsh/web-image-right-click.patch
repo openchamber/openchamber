@@ -1,0 +1,14 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 5d2dc2a..af5ccb6 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -459,6 +459,9 @@ const KEYFRAMES = `
+ .nsh-sticky { isolation: isolate; }
+ .nsh-fill { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; }
+ img.nsh-fill { pointer-events: none; }
++/* A right click finds the image itself, so the browser's menu offers to save or copy it. Not for a finger, whose
++   long press belongs to the app. It inherits, so a view that takes no presses keeps its image out too. */
++@media (hover: hover) and (pointer: fine) { img.nsh-fill { pointer-events: inherit; } }
+ .nsh-shader { pointer-events: none; border-radius: inherit; }
+ /* A shader effect, a running shader transition, the root under a screen effect (op_sh): its children show through its
+    shader's canvas over them; at opacity 0 they keep their pointer events. */

@@ -1094,3 +1094,31 @@ diff --git a/crates/nsh-testing/src/headless/mod.rs b/crates/nsh-testing/src/hea
      }
 
      #[test]
+diff --git a/crates/nsh-engine/tests/engine/compiled.rs b/crates/nsh-engine/tests/engine/compiled.rs
+--- a/crates/nsh-engine/tests/engine/compiled.rs
++++ b/crates/nsh-engine/tests/engine/compiled.rs
+@@ -1292,7 +1292,7 @@
+     <Input
+       placeholder="A much longer placeholder"
+       style={{ width: 300, height: 40 }}
+-      onContentSizeChange={({ size: e }) => size.set(`${e.width}x${Math.round(e.height * 100) / 100}`)}
++      onContentSizeChange={({ size: e }) => size.set(`${Math.round(e.width * 100) / 100}x${Math.round(e.height * 100) / 100}`)}
+     />
+     <Text>{`size ${size()}`}</Text>
+   </View>
+@@ -1331,5 +1331,5 @@
+     let (input, empty) = wait("");
+     // An empty line (ApproxTextEngine gives its zero-width space a width),
+     // its height exact rather than rounded up to a pixel (#4717).
+-    assert_eq!(empty, "size 8x16.8");
++    assert_eq!(empty, "size 7.7x16.8");
+     let control = engine.control();
+@@ -1337,5 +1337,5 @@
+     for (count, (text, want)) in [
+-        ("ab", "size 16x16.8"),
+-        ("abc", "size 24x16.8"),
+-        ("", "size 8x16.8"),
++        ("ab", "size 15.4x16.8"),
++        ("abc", "size 23.1x16.8"),
++        ("", "size 7.7x16.8"),
+     ]

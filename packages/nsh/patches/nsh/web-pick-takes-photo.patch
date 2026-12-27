@@ -1,0 +1,186 @@
+--- a/crates/nsh-core/src/picker.rs
++++ b/crates/nsh-core/src/picker.rs
+@@ -70,6 +70,9 @@ pub struct PickRequest {
+     pub quality: Option<Percentage>,
+     /// Which formats the images come in.
+     pub format: PickFormat,
++    /// The user takes a photo with the rear camera instead of picking one,
++    /// where the browser offers that. Only the web follows it.
++    pub capture: bool,
+ }
+ 
+ impl Default for PickRequest {
+@@ -79,6 +82,7 @@ impl Default for PickRequest {
+             max_dimension: None,
+             quality: None,
+             format: PickFormat::Compatible,
++            capture: false,
+         }
+     }
+ }
+--- a/crates/nsh-core/src/runtime/picker.rs
++++ b/crates/nsh-core/src/runtime/picker.rs
+@@ -205,6 +205,10 @@ pub(crate) struct PickImagesOptions {
+     /// any other format (HEIC, HEIF, TIFF) becomes a JPEG. `"current"`:
+     /// the format the photo is stored in.
+     format: Option<PickFormat>,
++    /// On the web: opens the rear camera to take a photo instead of the
++    /// photo picker, where the browser offers that (phones). Elsewhere the
++    /// photo picker shows as without it.
++    capture: Option<bool>,
+ }
+ 
+ /// The formats picked images come in.
+@@ -240,6 +244,7 @@ impl PickImagesOptions {
+             PickFormat::Compatible => picker::PickFormat::Compatible,
+             PickFormat::Current => picker::PickFormat::Current,
+         };
++        request.capture = self.capture.unwrap_or(false);
+         Ok(request)
+     }
+ }
+--- a/crates/nsh-engine/tests/engine/components.rs
++++ b/crates/nsh-engine/tests/engine/components.rs
+@@ -1889,7 +1889,7 @@ import { Picker } from "nsh";
+ 
+ const shown = signal("");
+ setTimeout(async () => {
+-  const images = await Picker.pickImages({ multiple: true, limit: 3, maxDimension: 1024 });
++  const images = await Picker.pickImages({ multiple: true, limit: 3, maxDimension: 1024, capture: true });
+   const [{ file, size }] = images;
+   const bytes = await file.bytes();
+   const url = URL.createObjectURL(file);
+@@ -1947,6 +1947,7 @@ fn picked_images_reach_js_as_files() {
+         asked.max_dimension,
+         Some(nsh_core::geometry::DevicePixels(1024))
+     );
++    assert!(asked.capture);
+ }
+ 
+ const FILE_PICKER: &str = r#"import { mount, signal, Text } from "nsh";
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1895,7 +1895,7 @@ fn encode_command(out: &mut Out, id: u32, command: &Command) {
+         }
+         // `nsh.js` `pickImages`: the request, the limit, the longest side
+         // (0: any), the quality (-1: none), whether the stored format is
+-        // asked for.
++        // asked for, whether the camera is.
+         Command::PickImages {
+             id: request,
+             request: asked,
+@@ -1908,6 +1908,7 @@ fn encode_command(out: &mut Out, id: u32, command: &Command) {
+                 .num(asked.max_dimension.map_or(0, |d| d.0.max(1)))
+                 .num(asked.quality.map_or(-1.0, |q| q.0))
+                 .bool(asked.format == nsh_core::picker::PickFormat::Current)
++                .bool(asked.capture)
+                 .end();
+         }
+         // `nsh.js` `pickFiles`: the request, the limit, the extensions
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -11244,7 +11244,7 @@ class Player {
+       case "readClipboardFiles": this.event(ROOT_ID, "onClipboard", { id: args[0], has: false, files: "" }); break;
+       case "pickScreenColor": this.pickScreenColor(args[0]); break;
+       case "renderCanvas": this.renderCanvas(...args); break;
+-      case "pickImages": this.pickImages(args[0], args[1], args[2], args[3], args[4]); break;
++      case "pickImages": this.pickImages(args[0], args[1], args[2], args[3], args[4], args[5]); break;
+       case "pickFiles": this.pickFiles(args[0], args[1], args[2], args[3]); break;
+       case "hostCall": this.hostCall(args[0], args[1], args[2]); break;
+       case "hostPost": this.hostPost(args[0], args[1]); break;
+@@ -11953,12 +11953,16 @@ class Player {
+    * unless one is larger than `maxDimension` (or a JPEG with a `quality`):
+    * then it is drawn upright at the size that fits and encoded again (a PNG
+    * stays a PNG), as `nsh_core::picker` says. A cancelled input sends none.
++   * With `capture` a phone's browser opens the rear camera instead of its
++   * chooser; others ignore the attribute.
+    */
+-  pickImages(request, limit, maxDimension, quality, current) {
++  pickImages(request, limit, maxDimension, quality, current, capture) {
+     const app = this.app;
+     const input = document.createElement("input");
+     input.type = "file";
+     input.accept = current ? "image/*" : "image/jpeg,image/png,image/gif,image/webp";
++    // Not the property: desktop Chrome has none, and it would set nothing.
++    if (capture) input.setAttribute("capture", "environment");
+     input.multiple = limit > 1;
+     input.style.display = "none";
+     let answered = false;
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -652,6 +652,47 @@ test("a picked file's bytes are taken over by the engine and let go by the page"
+   assert.equal(frees.length, 4);
+ });
+ 
++test("only a pick of images that asks for the camera opens it, and it still answers with the photo", async () => {
++  const { player } = fakePlayer();
++  trackMemory(player);
++  const picked = [];
++  player.wasm.nsh_picked_file = () => picked.push("file");
++  player.wasm.nsh_picked = (request) => { picked.push(request); return -1; };
++  player.root = { append() {} };
++  player.app = 1;
++  const saved = globalThis.document;
++  const inputOf = (pick) => {
++    let input;
++    globalThis.document = {
++      createElement: () => {
++        const handlers = {};
++        const attributes = {};
++        input = {
++          style: {}, attributes, handlers,
++          setAttribute: (name, value) => { attributes[name] = value; },
++          addEventListener: (name, f) => { handlers[name] = f; },
++          click() {}, remove() {},
++        };
++        return input;
++      },
++    };
++    try {
++      pick();
++    } finally {
++      globalThis.document = saved;
++    }
++    return input;
++  };
++  const camera = inputOf(() => player.pickImages(3, 1, 0, -1, true, true));
++  assert.deepEqual([camera.type, camera.accept, camera.multiple, camera.attributes], ["file", "image/*", false, { capture: "environment" }]);
++  assert.deepEqual(inputOf(() => player.pickImages(4, 1, 0, -1, true, false)).attributes, {});
++  assert.deepEqual(inputOf(() => player.pickFiles(5, 2, "", 1 << 20)).attributes, {});
++  camera.files = [{ name: "photo.png", type: "image/png", size: 3, lastModified: 1, arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer) }];
++  camera.handlers.change();
++  await new Promise((resolve) => setTimeout(resolve, 0));
++  assert.deepEqual(picked, ["file", 3]);
++});
++
+ test("a picked image is encoded to the compatible format and keeps its name for the core", async () => {
+   const saved = [globalThis.createImageBitmap, globalThis.OffscreenCanvas];
+   globalThis.createImageBitmap = async () => ({ width: 400, height: 300, close() {} });
+--- a/crates/nsh-testing/src/module.rs
++++ b/crates/nsh-testing/src/module.rs
+@@ -1002,6 +1002,9 @@ pub struct PickRequest {
+     /// The formats asked for: `"compatible"` or `"current"` (files come as
+     /// they are: `"current"`).
+     pub format: String,
++    /// The camera was asked for instead of the picker (`pickImages`'
++    /// `capture`).
++    pub capture: bool,
+     /// The file types offered (`pickFiles`); empty: any.
+     pub filters: Vec<PickFilter>,
+     /// The largest file read, in bytes (`pickFiles`' `maxSize`, at most
+@@ -1034,6 +1037,7 @@ impl From<&nsh_core::picker::Pick> for PickRequest {
+                     _ => "compatible",
+                 }
+                 .into(),
++                capture: request.capture,
+                 filters: Vec::new(),
+                 max_size: None,
+             },
+@@ -1044,6 +1048,7 @@ impl From<&nsh_core::picker::Pick> for PickRequest {
+                 max_dimension: None,
+                 quality: None,
+                 format: "current".into(),
++                capture: false,
+                 filters: request
+                     .filters
+                     .iter()

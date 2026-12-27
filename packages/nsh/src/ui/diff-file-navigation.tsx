@@ -73,7 +73,7 @@ export function FileList(props: FileListProps) {
                 <Text
                   tooltip={rowTooltip(<Text>{file.path}</Text>)}
                   class={`min-w-0 flex-1 truncate text-start ${META}`}
-                  style={{ writingDirection: "rtl" }}
+                  style={{ writingDirection: "ltr" }}
                 >
                   {file.path}
                 </Text>

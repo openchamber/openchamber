@@ -86,7 +86,7 @@ const readFilePath = (displayPath: string, animate: boolean): JSX.Element => {
       tooltip={rowTooltip(displayPath)}
     >
       {absolute ? <NativeText class="shrink-0 text-tools-description">/</NativeText> : null}
-      <NativeText class="min-w-0 shrink truncate whitespace-nowrap text-tools-description" style={{ writingDirection: "rtl" }}>{displayDir}</NativeText>
+      <NativeText class="min-w-0 shrink truncate whitespace-nowrap text-tools-description" style={{ writingDirection: "ltr" }}>{displayDir}</NativeText>
       <NativeText class="shrink-0 text-tools-description">/</NativeText>
       <Text variant={animate ? "generate-effect" : "static"} class="shrink-0 text-tools-title">{name}</Text>
     </View>

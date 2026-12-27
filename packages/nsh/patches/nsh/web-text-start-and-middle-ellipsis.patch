@@ -1,0 +1,535 @@
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+index c38d62d..cee9f72 100644
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -210,7 +210,10 @@ impl WebTextEngine {
+         );
+         if (text.max_lines > 0 || text.no_wrap)
+             && text.ellipsize != EllipsizeMode::Clip
+-            && let Some(style) = styles.last()
++            && let Some(style) = match text.ellipsize {
++                EllipsizeMode::Head | EllipsizeMode::Middle => styles.first(),
++                _ => styles.last(),
++            }
+         {
+             self.run_width(style, "…");
+         }
+@@ -840,6 +843,14 @@ fn step_cluster(s: &str, pos: usize) -> Option<(usize, char, u32)> {
+     Some((next, c, len))
+ }
+ 
++/// The bytes of the bidi paragraph a piece stands for.
++fn bidi_len(kind: AtomKind, text: &str) -> usize {
++    match kind {
++        AtomKind::Attachment(..) => OBJECT.len_utf8(),
++        _ => text.len(),
++    }
++}
++
+ /// The end of the paragraph atom `from` is in: its break, or the end.
+ fn paragraph_end(atoms: &[Atom], from: usize) -> usize {
+     atoms[from..]
+@@ -1510,6 +1521,83 @@ impl WebTextEngine {
+     }
+ }
+ 
++impl WebTextEngine {
++    /// The end of a line that fits `room`, for the text after a start or
++    /// middle ellipsis: whole clusters, without the spaces after the
++    /// ellipsis. `always` keeps the last drawn cluster or attachment even
++    /// where it does not fit, as a line cut at its end keeps its first.
++    fn keep_end(
++        &self,
++        styles: &[RunStyle],
++        pieces: impl DoubleEndedIterator<Item = Part>,
++        room: f32,
++        always: bool,
++    ) -> Vec<Part> {
++        let mut pieces = pieces.rev();
++        let mut kept: Vec<Part> = Vec::new();
++        let mut left = room + 0.01;
++        while let Some(mut piece) = pieces.next() {
++            if piece.width <= left {
++                left -= piece.width;
++                kept.push(piece);
++                continue;
++            }
++            let shown = |p: &Part| p.width > 0.0 && p.kind != AtomKind::Space;
++            let force = always && !kept.iter().any(shown);
++            if piece.kind == AtomKind::Text {
++                let run = &styles[piece.style as usize];
++                if let Some((from, width)) = self.text_end(run, &piece.text, left, force) {
++                    piece.start += piece.text[..from].encode_utf16().count() as u32;
++                    piece.text = piece.text[from..].into();
++                    piece.width = width;
++                    kept.push(piece);
++                }
++            } else if force && piece.kind != AtomKind::Space {
++                kept.push(piece);
++            }
++            break;
++        }
++        while kept.pop_if(|p| p.kind == AtomKind::Space).is_some() {}
++        kept.reverse();
++        kept
++    }
++
++    /// Where the longest end of `text` no wider than `room` starts, at a
++    /// cluster that is no space, and its width. Without one, `force` takes
++    /// the last cluster that has a width.
++    fn text_end(&self, run: &RunStyle, text: &str, room: f32, force: bool) -> Option<(usize, f32)> {
++        let mut starts = Vec::new();
++        let mut at = 0;
++        while let Some((next, first, _)) = step_cluster(text, at) {
++            if !first.is_whitespace() {
++                starts.push(at);
++            }
++            at = next;
++        }
++        let width = |from: usize| self.run_width(run, &text[from..]);
++        let found = if starts.len() > 16 && run.style.letter_spacing.0 >= 0.0 {
++            // A shorter end is never wider: a long token asks the browser
++            // for O(log K) widths.
++            starts.get(starts.partition_point(|&from| width(from) > room))
++        } else {
++            self.measure_together(|| {
++                for &from in &starts {
++                    width(from);
++                }
++            });
++            starts.iter().find(|&&from| width(from) <= room)
++        };
++        found
++            .filter(|&&from| width(from) > 0.0)
++            .or_else(|| {
++                force
++                    .then(|| starts.iter().rev().find(|&&from| width(from) > 0.0))
++                    .flatten()
++            })
++            .map(|&from| (from, width(from)))
++    }
++}
++
+ impl TextEngine for WebTextEngine {
+     type Prepared = Prepared;
+ 
+@@ -1695,11 +1783,41 @@ impl TextEngine for WebTextEngine {
+             // Not drawn, but a caret after them stands past them: the line
+             // reports them in its width, as CoreText's lines do.
+             let mut hanging: f32 = atoms[end..line.end].iter().map(|a| a.width).sum();
++            // Where the ellipsis stands. Lines cut off after a hard break
++            // are missing at the end of the last one, whatever the mode.
++            let mut cut = prepared.ellipsize;
++            if atoms
++                .get(line.end)
++                .is_some_and(|a| a.kind == AtomKind::Newline)
++            {
++                cut = EllipsizeMode::Tail;
++            }
++            // The first of the pieces after a start or middle ellipsis, and
++            // the bytes of the line's bidi text before it.
++            let mut resumed = None;
+             if clamped {
+                 hanging = 0.0;
+-                let style = pieces.last().map_or(0, |p| p.style);
++                let style = match cut {
++                    EllipsizeMode::Head | EllipsizeMode::Middle => pieces.first(),
++                    _ => pieces.last(),
++                }
++                .map_or(0, |p| p.style);
+                 let ellipsis = self.run_width(&styles[style as usize], "…");
+-                let fits = |width: f32| width + ellipsis <= available + 0.01;
++                if width + ellipsis <= available + 0.01 {
++                    cut = EllipsizeMode::Tail;
++                }
++                // The room of the text before the ellipsis, with it: half of
++                // the line's text for one in the middle.
++                let room = match cut {
++                    EllipsizeMode::Head => {
++                        pieces.clear();
++                        width = 0.0;
++                        available
++                    }
++                    EllipsizeMode::Middle => (available + ellipsis) / 2.0,
++                    _ => available,
++                };
++                let fits = |width: f32| width + ellipsis <= room + 0.01;
+                 // Pieces wholly past the box go at once (the line can hold
+                 // a long paragraph); the one the box ends in loses
+                 // characters from its end until the ellipsis fits.
+@@ -1760,6 +1878,7 @@ impl TextEngine for WebTextEngine {
+                 // CSS keeps the line's first character or attachment even
+                 // where the ellipsis then runs past the box, which clips it.
+                 if pieces.is_empty()
++                    && cut != EllipsizeMode::Head
+                     && let Some(mut first) = atoms[line.start..end].first().map(part)
+                     && first.kind != AtomKind::Space
+                 {
+@@ -1781,9 +1900,31 @@ impl TextEngine for WebTextEngine {
+                     attachment: None,
+                     ellipsis: true,
+                 });
++                if matches!(cut, EllipsizeMode::Head | EllipsizeMode::Middle) {
++                    let line_atoms = &atoms[line.start..end];
++                    let used: f32 = pieces.iter().map(|p| p.width).sum();
++                    let mut kept = self.keep_end(
++                        &styles,
++                        line_atoms.iter().map(part),
++                        available - used,
++                        cut == EllipsizeMode::Head,
++                    );
++                    // The attachments cut out keep their slots, unplaced.
++                    let is_attachment = |k: AtomKind| matches!(k, AtomKind::Attachment(..));
++                    let mut slot = attachment_index
++                        + line_atoms.iter().filter(|a| is_attachment(a.kind)).count();
++                    for part in kept.iter_mut().rev().filter(|p| is_attachment(p.kind)) {
++                        slot -= 1;
++                        part.attachment = Some(slot);
++                    }
++                    let all: usize = line_atoms.iter().map(|a| bidi_len(a.kind, &a.text)).sum();
++                    let shown: usize = kept.iter().map(|p| bidi_len(p.kind, &p.text)).sum();
++                    resumed = Some((pieces.len(), all - shown));
++                    pieces.append(&mut kept);
++                }
+             }
+             for part in &mut pieces {
+-                if matches!(part.kind, AtomKind::Attachment(..)) {
++                if matches!(part.kind, AtomKind::Attachment(..)) && part.attachment.is_none() {
+                     part.attachment = Some(attachment_index);
+                     attachment_index += 1;
+                 }
+@@ -1791,7 +1932,16 @@ impl TextEngine for WebTextEngine {
+             let slices = match &bidi {
+                 Some(bidi) if bidi.needed() => {
+                     let (start, runs) = bidi.line(n).unwrap_or((0, &[]));
+-                    if clamped {
++                    if let Some((from, skipped)) = resumed {
++                        bidi::resumed_visual_slices(
++                            &pieces,
++                            from,
++                            start,
++                            skipped,
++                            runs,
++                            prepared.rtl,
++                        )
++                    } else if clamped {
+                         bidi::clamped_visual_slices(&pieces, start, runs, prepared.rtl)
+                     } else {
+                         bidi::visual_slices(&pieces, start, runs)
+@@ -1841,8 +1991,12 @@ impl TextEngine for WebTextEngine {
+             };
+             let mut x = match align {
+                 // A clamped line wider than its box runs past the end edge,
+-                // the left one in an RTL paragraph.
+-                _ if clamped && prepared.rtl && width > available => {
++                // the left one in an RTL paragraph, and past the start edge
++                // where the ellipsis is there.
++                _ if clamped
++                    && prepared.rtl != (cut == EllipsizeMode::Head)
++                    && width > available =>
++                {
+                     start_inset + available - width
+                 }
+                 TextAlign::Center => start_inset + free / 2.0,
+@@ -1951,7 +2105,8 @@ impl TextEngine for WebTextEngine {
+                         });
+                     }
+                 }
+-                merge = true;
++                // Text after an ellipsis has an offset, so a run of its own.
++                merge = !ellipsis;
+                 merge_level = Some(positioned.level);
+             }
+             let range = (Points(x0), Points(x0 + width));
+diff --git a/crates/nsh-platform-web/src/text/bidi.rs b/crates/nsh-platform-web/src/text/bidi.rs
+index c602d69..89725b2 100644
+--- a/crates/nsh-platform-web/src/text/bidi.rs
++++ b/crates/nsh-platform-web/src/text/bidi.rs
+@@ -269,11 +269,7 @@ pub(super) fn visual_slices(pieces: &[Part], start: usize, runs: &[VisualRun]) -
+     let mut at = 0;
+     for part in pieces {
+         let from = at;
+-        at += if matches!(part.kind, AtomKind::Attachment(..)) {
+-            super::OBJECT.len_utf8()
+-        } else {
+-            part.text.len()
+-        };
++        at += super::bidi_len(part.kind, &part.text);
+         ranges.push(from..at);
+     }
+     let mut out = Vec::with_capacity(pieces.len());
+@@ -329,6 +325,50 @@ pub(super) fn clamped_visual_slices(
+     out
+ }
+ 
++/// The visual slices of a line with its ellipsis at the start or in the
++/// middle. `pieces[from..]` follow the ellipsis and start `skipped` bytes
++/// into the line. The ellipsis is a neutral: inside text of one level it
++/// takes that level, and elsewhere the paragraph's.
++pub(super) fn resumed_visual_slices(
++    pieces: &[Part],
++    from: usize,
++    start: usize,
++    skipped: usize,
++    runs: &[VisualRun],
++    rtl: bool,
++) -> Vec<VisualSlice> {
++    let (before, after) = pieces.split_at(from);
++    let Some((ellipsis, before)) = before.split_last() else {
++        return Vec::new();
++    };
++    debug_assert!(ellipsis.ellipsis);
++    let logical = |pieces: &[Part], start: usize, first: usize| {
++        let mut slices = visual_slices(pieces, start, runs);
++        slices.sort_by_key(|slice| (slice.piece, slice.bytes.start));
++        slices.iter_mut().for_each(|slice| slice.piece += first);
++        slices
++    };
++    let mut out = logical(before, start, 0);
++    let after = logical(after, start + skipped, from);
++    let paragraph = if rtl { Level::rtl() } else { Level::ltr() };
++    let level = match (out.last(), after.first()) {
++        (Some(a), Some(b)) if a.level == b.level => a.level,
++        _ => paragraph,
++    };
++    out.push(VisualSlice {
++        piece: before.len(),
++        bytes: 0..ellipsis.text.len(),
++        level,
++    });
++    out.extend(after);
++    let levels: Vec<Level> = out.iter().map(|slice| slice.level).collect();
++    let mut out: Vec<Option<VisualSlice>> = out.into_iter().map(Some).collect();
++    BidiInfo::reorder_visual(&levels)
++        .into_iter()
++        .filter_map(|i| out.get_mut(i)?.take())
++        .collect()
++}
++
+ pub(super) fn whole_pieces(pieces: &[Part], level: Level) -> Vec<VisualSlice> {
+     pieces
+         .iter()
+diff --git a/crates/nsh-platform-web/tests/text_engine/bidi.rs b/crates/nsh-platform-web/tests/text_engine/bidi.rs
+index f7d0997..244d0a4 100644
+--- a/crates/nsh-platform-web/tests/text_engine/bidi.rs
++++ b/crates/nsh-platform-web/tests/text_engine/bidi.rs
+@@ -281,6 +281,62 @@ fn an_override_spanning_into_a_clamped_line_keeps_its_direction() {
+     assert_hits_own_run(&engine, &layout);
+ }
+ 
++/// The runs of a one-line text cut with `mode`, from left to right.
++fn cut_line(s: &str, rtl: bool, mode: EllipsizeMode, columns: f32) -> Vec<String> {
++    let mut text = AttributedText {
++        rtl,
++        max_lines: 1,
++        ellipsize: mode,
++        ..AttributedText::default()
++    };
++    text.push(s, ResolvedTextStyle::default());
++    let engine = WebTextEngine::default();
++    let x = engine.prepare(&{
++        let mut x = AttributedText::default();
++        x.push("x", ResolvedTextStyle::default());
++        x
++    });
++    let width = Points(columns * engine.measure(&x, None).width.0);
++    let prepared = engine.prepare(&text);
++    let height = engine.measure(&prepared, Some(width)).height;
++    let layout = engine.layout(&prepared, Size::new(width, height));
++    assert_hits_own_run(&engine, &layout);
++    let mut runs = drawn_runs(&layout);
++    runs.sort_by(|a, b| a.1.total_cmp(&b.1));
++    runs.into_iter().map(|run| run.0).collect()
++}
++
++/// The start of a right-to-left line is its right edge, so an ellipsis
++/// there leaves the end of the text at the left.
++#[test]
++fn a_start_or_middle_ellipsis_follows_the_reading_direction() {
++    let hebrew = "אבגדהוזחטיכלמנ";
++    assert_eq!(
++        cut_line(hebrew, true, EllipsizeMode::Head, 5.0),
++        ["כלמנ", "…"]
++    );
++    assert_eq!(
++        cut_line(hebrew, true, EllipsizeMode::Middle, 5.0),
++        ["מנ", "אב…"]
++    );
++    // A Hebrew name in a left-to-right path: the ellipsis is at the left.
++    assert_eq!(
++        cut_line("src/components/אבגד", false, EllipsizeMode::Head, 7.0),
++        ["…", "s/", "אבגד"]
++    );
++    // A path in a right-to-left paragraph still reads from left to right
++    // around an ellipsis inside it.
++    assert_eq!(
++        cut_line("src/components/list.tsx", true, EllipsizeMode::Middle, 9.0),
++        ["src/…", ".tsx"]
++    );
++    // And a Hebrew name cut in a left-to-right line from right to left.
++    assert_eq!(
++        cut_line(hebrew, false, EllipsizeMode::Middle, 5.0),
++        ["מנ", "אב…"]
++    );
++}
++
+ /// `cargo test -p nsh-platform-web --release --test text_engine -- --ignored --nocapture`
+ #[test]
+ #[ignore = "a benchmark: prints paragraph layout timings"]
+diff --git a/crates/nsh-platform-web/tests/text_engine/clamp.rs b/crates/nsh-platform-web/tests/text_engine/clamp.rs
+index 7b45d30..1a5f351 100644
+--- a/crates/nsh-platform-web/tests/text_engine/clamp.rs
++++ b/crates/nsh-platform-web/tests/text_engine/clamp.rs
+@@ -364,3 +364,152 @@ fn a_clamped_line_keeps_its_first_character_in_a_narrow_box() {
+         }
+     }
+ }
++
++/// A line laid out by itself: what it draws from left to right, and the
++/// layout.
++fn drawn(
++    engine: &WebTextEngine,
++    t: &AttributedText,
++    box_width: f32,
++) -> (String, nsh_core::TextLayout) {
++    let p = engine.prepare(t);
++    let mut size = engine.measure(&p, Some(Points(box_width)));
++    size.width = Points(box_width);
++    let layout = engine.layout(&p, size);
++    let mut runs: Vec<_> = layout
++        .downcast::<WebLayout>()
++        .unwrap()
++        .runs
++        .iter()
++        .map(|r| (r.x, r.text.clone()))
++        .collect();
++    runs.sort_by(|a, b| a.0.total_cmp(&b.0));
++    (runs.into_iter().map(|r| r.1).collect(), layout)
++}
++
++fn character_width(engine: &WebTextEngine) -> f32 {
++    engine
++        .measure(&engine.prepare(&clamped("x", 0)), None)
++        .width
++        .0
++}
++
++/// `ellipsis-start` keeps the end of the line, where a path has its name,
++/// and `ellipsis-middle` both ends.
++#[test]
++fn a_start_or_middle_ellipsis_keeps_the_end_of_the_line() {
++    let engine = WebTextEngine::default();
++    let w = character_width(&engine);
++    let path = "src/components/ConversationList.tsx";
++    let words = "Cache layer for the catalogue";
++    for (text, mode, columns, expected) in [
++        (path, EllipsizeMode::Head, 23.0, "…s/ConversationList.tsx"),
++        (path, EllipsizeMode::Head, 23.9, "…s/ConversationList.tsx"),
++        (path, EllipsizeMode::Middle, 21.0, "src/compon…onList.tsx"),
++        (path, EllipsizeMode::Middle, 22.0, "src/compon…ionList.tsx"),
++        // No space stands beside the ellipsis.
++        (words, EllipsizeMode::Head, 15.0, "…the catalogue"),
++        (words, EllipsizeMode::Middle, 14.0, "Cache…atalogue"),
++        (words, EllipsizeMode::Middle, 21.0, "Cache laye…catalogue"),
++        // Text that fits has no ellipsis.
++        (path, EllipsizeMode::Head, 35.0, path),
++        (path, EllipsizeMode::Middle, 35.0, path),
++    ] {
++        let mut t = clamped(text, 1);
++        t.ellipsize = mode;
++        let (shown, layout) = drawn(&engine, &t, columns * w);
++        assert_eq!(shown, expected, "{mode:?} at {columns}");
++        let line = &engine.lines(&layout)[0];
++        assert_eq!(line.x.0, 0.0, "{mode:?} at {columns}");
++        assert!(line.width.0 <= columns * w + 0.01, "{mode:?} at {columns}");
++        assert_eq!((line.start, line.end), (0, text.len() as u32));
++    }
++}
++
++/// The kept end has its own offsets: a press on it finds its characters,
++/// a copy takes them and the ellipsis is in no selection.
++#[test]
++fn the_text_after_an_ellipsis_keeps_its_offsets() {
++    let engine = WebTextEngine::default();
++    let w = character_width(&engine);
++    for (mode, first, before) in [(EllipsizeMode::Head, 26, 0), (EllipsizeMode::Middle, 31, 5)] {
++        let text = "abcdefghijklmnopqrstuvwxyz0123456789";
++        let mut t = clamped(text, 1);
++        t.ellipsize = mode;
++        let (_, layout) = drawn(&engine, &t, 11.0 * w);
++        let runs = &layout.downcast::<WebLayout>().unwrap().runs;
++        let last = runs.last().unwrap();
++        assert_eq!(last.start, Some(first), "{mode:?}");
++        assert_eq!(last.text, text[first as usize..], "{mode:?}");
++        let at = nsh_core::geometry::point(Points(last.x + 0.1), Points(last.y + 1.0));
++        assert_eq!(engine.hit_test(&layout, at).offset, first, "{mode:?}");
++        let mut rects = Vec::new();
++        engine.range_rects(&layout, 0..text.len() as u32, &mut rects);
++        let selected: f32 = rects.iter().map(|r| r.size.width.0).sum();
++        assert!((selected - 10.0 * w).abs() < 0.01, "{mode:?}: {rects:?}");
++        assert_eq!(rects.len(), if before > 0 { 2 } else { 1 }, "{mode:?}");
++    }
++}
++
++/// Whole clusters only, also in a token long enough for the search, and
++/// the last one stays where nothing fits, against the box's end edge.
++#[test]
++fn a_start_ellipsis_keeps_whole_clusters() {
++    let engine = WebTextEngine::default();
++    let w = character_width(&engine);
++    let family = "👨‍👩‍👧‍👦";
++    let long = format!("a/very/long/path/of/a/project/{family}.ts");
++    for (text, columns, expected) in [
++        (long.as_str(), 6.0, "….ts".to_owned()),
++        (long.as_str(), 11.0, format!("…{family}.ts")),
++        ("ab👍🏻", 2.5, "…👍🏻".to_owned()),
++        ("Claude", 0.5, "…e".to_owned()),
++    ] {
++        let mut t = clamped(text, 1);
++        t.ellipsize = EllipsizeMode::Head;
++        let (shown, layout) = drawn(&engine, &t, columns * w);
++        assert_eq!(shown, expected, "{text} at {columns}");
++        let line = &engine.lines(&layout)[0];
++        if line.width.0 > columns * w {
++            let end = line.x.0 + line.width.0;
++            assert!((end - columns * w).abs() < 0.01, "{text}: {line:?}");
++        }
++    }
++}
++
++/// The line that is cut is the last one shown. Paragraphs after it are
++/// missing at its end, so the ellipsis stays there.
++#[test]
++fn a_start_ellipsis_cuts_the_last_line_shown() {
++    let engine = WebTextEngine::default();
++    let w = character_width(&engine);
++    let mut t = clamped("one two three four five six", 2);
++    t.ellipsize = EllipsizeMode::Head;
++    let (_, layout) = drawn(&engine, &t, 8.0 * w);
++    let runs = &layout.downcast::<WebLayout>().unwrap().runs;
++    let shown: Vec<_> = runs.iter().map(|r| r.text.as_str()).collect();
++    assert_eq!(shown, ["one two", "…", "ive six"]);
++    let mut t = clamped("First line,\n\nthe second paragraph", 1);
++    t.ellipsize = EllipsizeMode::Head;
++    assert_eq!(drawn(&engine, &t, 40.0 * w).0, "First line,…");
++}
++
++/// An attachment cut out has no place, and one that stays keeps its own.
++#[test]
++fn a_start_ellipsis_places_the_attachments_it_keeps() {
++    let engine = WebTextEngine::default();
++    let w = character_width(&engine);
++    let icon = nsh_core::Size::new(Points(w), Points(10.0));
++    let mut t = clamped("", 1);
++    t.push_attachment(icon, ResolvedTextStyle::default());
++    t.push("a long name ", ResolvedTextStyle::default());
++    t.push_attachment(icon, ResolvedTextStyle::default());
++    t.push("end", ResolvedTextStyle::default());
++    t.ellipsize = EllipsizeMode::Head;
++    let (shown, layout) = drawn(&engine, &t, 5.0 * w);
++    assert_eq!(shown, "…end");
++    let places = engine.attachments(&layout);
++    assert_eq!(places.len(), 2);
++    assert!(places[0].is_none(), "{places:?}");
++    assert!((places[1].unwrap().x.0 - w).abs() < 0.01, "{places:?}");
++}

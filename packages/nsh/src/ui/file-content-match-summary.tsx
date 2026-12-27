@@ -4,6 +4,7 @@ import { matchSegments } from "@/lib/search/matchSegments";
 
 import { FileTypeIcon } from "./file-type-icon";
 import { MatchHighlight } from "./match-highlight/match-highlight";
+import { startCutPath } from "./start-cut-path";
 
 export type FileContentMatchSummaryProps = {
   match: FileContentSearchMatch;
@@ -33,8 +34,8 @@ export function FileContentMatchSummary(props: FileContentMatchSummaryProps) {
           {directory ? (
             <Text
               testID={partID("directory")}
-              class="min-w-0 flex-1 truncate text-left text-[12px] leading-[17px] text-muted-foreground rtl:text-right"
-              style={{ writingDirection: "rtl" }}
+              class="min-w-0 flex-1 truncate text-[12px] leading-[17px] text-muted-foreground"
+              style={startCutPath()}
             >
               {`\u200E${directory}\u200E`}
             </Text>

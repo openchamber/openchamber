@@ -1,5 +1,18 @@
 --- a/crates/nsh-js/src/list.rs
 +++ b/crates/nsh-js/src/list.rs
+@@ -350,7 +350,12 @@
+ /// Maximum changed middle span (on either side) for extracting every JS key
+ /// into a full [`ListDiff::new_partial`]. Larger bulk sorts/replacements emit
+ /// a structural splice instead of calling `keyExtractor` millions of times.
+ const FULL_KEY_DIFF_LIMIT: i64 = 4096;
++
++/// The longest `ReadonlyListSource` whose rows are compared by key when it
++/// gives no splice. A longer one, such as a file read row by row, is
++/// replaced whole: comparing keys would read all of its rows.
++const KEYED_SOURCE_LIMIT: i64 = 65_536;
+ 
+ /// Maximum row count accepted for a `ReadonlyListSource`.
+ /// `nsh-core` allocates dense per-row geometry (`Vec<f32>` + Fenwick `Vec<f64>`,
 @@ -513,8 +513,7 @@
  }
 
@@ -37,7 +50,7 @@
      })
  }
 
-@@ -862,16 +861,27 @@
+@@ -862,16 +861,28 @@
              .map_or((0, false), |d| (d.last_len, d.last_is_array));
          let computed_diff = if old_len > 0 {
              let both_arrays = old_is_array && next_is_array;
@@ -59,7 +72,8 @@
 +                return key_of.1;
 +            }
 +            let keyed = qjs::JS_IsFunction(cx, key_of.1);
-+            let (diff, changed) = if explicit_splice.is_none() && (both_arrays || keyed) {
++            let by_key = keyed && old_len.max(next_len) <= KEYED_SOURCE_LIMIT;
++            let (diff, changed) = if explicit_splice.is_none() && (both_arrays || by_key) {
                  let max = old_len.min(next_len);
 -                // With a `keyExtractor`, rows are the same when their keys
 -                // are: apps that rebuild their rows (new objects, same keys)

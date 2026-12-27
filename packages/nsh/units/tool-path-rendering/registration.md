@@ -41,7 +41,7 @@ No icons.
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Tool path rendering | `chat/message/parts/toolRow/toolPathRendering.tsx` | `src/ui/tool-path-rendering.tsx`: `renderPathLikeGitChanges` and `renderAnimatedPathWithIcon` with React's arguments and an optional last `testID`; the folder is cut at its start (`textOverflow: "ellipsis-start"`, `writingDirection: "auto"`, aligned to the interface's start) as React's `direction: rtl; unicode-bidi: plaintext` with `oc-ui-start-align`; the name stays whole; the absolute root's `/` stays apart; the file icon and the generate effect as asked | `title` is a tooltip with the path (no browser title); the default `textClassName` is React's `TOOL_ROW_DESCRIPTION_CLASS` at the `sm` breakpoint (`text-[12.5px] leading-[24px]`), as `toolRowStyles.ts` is not a shared module and NSH has no breakpoints: below 640 px React's line is 20 px |
+| Tool path rendering | `chat/message/parts/toolRow/toolPathRendering.tsx` | `src/ui/tool-path-rendering.tsx`: `renderPathLikeGitChanges` and `renderAnimatedPathWithIcon` with React's arguments and an optional last `testID`; the folder is cut at its end (`writingDirection: "ltr"`, aligned to the interface's start) as React's `direction: rtl; unicode-bidi: plaintext` with `oc-ui-start-align`; the name stays whole; the absolute root's `/` stays apart; the file icon and the generate effect as asked | `title` is a tooltip with the path (no browser title); the default `textClassName` is React's `TOOL_ROW_DESCRIPTION_CLASS` at the `sm` breakpoint (`text-[12.5px] leading-[24px]`), as `toolRowStyles.ts` is not a shared module and NSH has no breakpoints: below 640 px React's line is 20 px |
 ```
 
 ## Lifted props

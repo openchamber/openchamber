@@ -106,3 +106,15 @@ index c655c39..47ea39b 100644
          // Of no kind a token has.
          assert_eq!(theme.tokens().get("shadow-sm"), None);
          // Keys left out keep the default.
+diff --git a/crates/nsh-engine/tests/engine/components.rs b/crates/nsh-engine/tests/engine/components.rs
+--- a/crates/nsh-engine/tests/engine/components.rs
++++ b/crates/nsh-engine/tests/engine/components.rs
+@@ -2584,7 +2584,7 @@
+         } else {
+             "#00ff00ff"
+         };
+-        let wanted = format!("up {up} radius 8 font Inter primary true");
++        let wanted = format!("up {up} radius 8 font Inter, system-ui primary true");
+         let batches = until(&rx, |b| shows(b, &wanted));
+         assert!(batches.iter().any(|b| shows(b, &wanted)), "{batches:?}");
+     };

@@ -122,9 +122,11 @@ describe("ArchivedWorktreeRow", () => {
   test("holding Delete in a desktop row on a touchscreen shows its hint without deleting", async () => {
     const app = await openUnit(unit, { platform: "android", clock: {} });
     await app.waitFor(`id:${base}`);
-    await app.longPress(deleteButton);
+    await app.touch([{ id: 1, actions: [{ type: "down", target: deleteButton }] }]);
+    await app.clock?.runFor(600);
     await app.waitFor(tooltip);
     expect(app.texts()).toContain("Supprimer définitivement");
+    await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
     expect(probeCount(app, `${base}:onDelete`)).toBe(0);
     await app.waitUntil(() => !app.shows(tooltip));
     await app.press(deleteButton);

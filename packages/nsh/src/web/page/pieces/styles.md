@@ -9,7 +9,7 @@
 | `paddingHorizontal`, `margin` and the like | their sides, and the narrower key wins |
 | `direction`, `writingDirection` | the attribute `dir`, so that `rtl:` classes follow. If they differ, `dir` is the layout's and `unicode-bidi` keeps the text's |
 | `numberOfLines` | one line: no wrapping and an ellipsis. More: `-webkit-line-clamp` |
-| `textOverflow: "ellipsis-start"` | `direction: rtl` with `unicode-bidi: plaintext`, as React does it |
+| `textOverflow: "ellipsis-start"` | `direction: rtl`, as React does it. `unicode-bidi: plaintext` beside it would cut the end instead |
 | `pointerEvents: "box-none"`, `"box-only"` | the attribute `data-touch` |
 | `pointerEvents: "none"` on a whole page (`absolute inset-0`) | `z-index: -1`, because `pointer-events` is inherited and would restyle everything on the page. JSX may set `style` before `class`, so this is settled when the class arrives |
 | `tintColor` | `color`: a tinted SVG is inline in `currentColor`, and any other image is a mask. So is an SVG with a gradient, mask, pattern or filter, which would lose its transparency in one color |

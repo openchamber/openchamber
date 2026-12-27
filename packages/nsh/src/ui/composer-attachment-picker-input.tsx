@@ -44,7 +44,7 @@ export function AttachmentPickerInput(props: AttachmentPickerInputProps) {
         let oversizedFiles: AttachmentPickerChangeEvent["oversizedFiles"] = [];
         try {
           if (props.camera) {
-            const [image] = await Picker.pickImages({ multiple: false, format: "current" });
+            const [image] = await Picker.pickImages({ multiple: false, format: "current", capture: true });
             files = image ? [image.file] : [];
           } else {
             const picked = await Picker.pickFiles({ multiple: true, maxSize: MAX_ATTACHMENT_BYTES });

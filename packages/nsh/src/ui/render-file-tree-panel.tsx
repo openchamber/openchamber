@@ -21,6 +21,7 @@ import type { IconName } from "./icon";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { startCutPath } from "./start-cut-path";
 import { TooltipView } from "./tooltip";
 
 export type RenderFileTreePanelProps = {
@@ -123,7 +124,7 @@ function SearchResult(props: { node: FileNode; active: boolean; onPress: () => v
       >
         <FileTypeIcon filePath={props.node.path} extension={props.node.extension} class="size-3.5" />
         <View class="min-w-0 flex-1" tooltip={rowTooltip(<Text>{props.node.path}</Text>)}>
-          <Text class={`text-start ${META}`} style={{ numberOfLines: 1, textOverflow: "ellipsis-start" }}>
+          <Text class={META} style={{ numberOfLines: 1, ...startCutPath() }}>
             {props.node.relativePath ?? props.node.path}
           </Text>
         </View>

@@ -234,3 +234,8 @@ list-end-as-viewport-grows.patch
 text-view-long-list-numbers.patch
 web-press-outside-focus.patch
 open-url-reserved-schemes.patch
+web-pick-takes-photo.patch
+web-image-right-click.patch
+web-undrawn-layout-animation.patch
+web-text-start-and-middle-ellipsis.patch
+web-mouse-events-name-the-pointer.patch

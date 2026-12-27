@@ -69,7 +69,7 @@ describe("AttachmentPickerInput", () => {
     await app.press(`id:${base}`);
     await app.waitUntil(() => probeCount(app, deliveredFile(base, photo)) === 1);
     expect(app.picks()).toHaveLength(1);
-    expect(app.picks()[0]).toMatchObject({ kind: "files", multiple: true, filters: [], maxSize: 20 * 1024 * 1024 });
+    expect(app.picks()[0]).toMatchObject({ kind: "files", multiple: true, capture: false, filters: [], maxSize: 20 * 1024 * 1024 });
     expect(probeCount(app, `${base}:press`)).toBe(1);
     expect(probeCount(app, `${base}:onChange`)).toBe(1);
     expect(probeCount(app, `${base}:files:notes.txt,photo.png`)).toBe(1);
@@ -99,7 +99,7 @@ describe("AttachmentPickerInput", () => {
     await app.keyboard.press("enter");
     await app.waitUntil(() => probeCount(app, deliveredFile(camera, photo)) === 1);
     expect(app.picks()).toHaveLength(1);
-    expect(app.picks()[0]).toMatchObject({ kind: "images", multiple: false, format: "current" });
+    expect(app.picks()[0]).toMatchObject({ kind: "images", multiple: false, format: "current", capture: true });
     expect(probeCount(app, `${camera}:press`)).toBe(1);
     expect(probeCount(app, `${camera}:onChange`)).toBe(1);
   });

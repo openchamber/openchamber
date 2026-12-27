@@ -5,26 +5,18 @@ import { fileTreeRowStateClassName } from "@/components/views/files/fileTreeRow"
 import { fileContentMatchKey, type useFileContentSearch } from "@/components/views/files/useFileContentSearch";
 import type { FileContentSearchMatch } from "@/lib/api/types";
 
-import { direction, getInlineStartSide, t } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { FileContentSearchResults } from "./file-content-search-results";
 import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
+import { startCutPath } from "./start-cut-path";
 import { Tooltip } from "./tooltip";
 
 
 const DOUBLE_PRESS_MS = 400;
 const META = "text-[12.5px] leading-[18px]";
-
-/* A result label lines up with the rows around it at the interface's start
-   edge, and a path too long for the row keeps its name end: "start" alone
-   would follow the path's own direction and trim the name. */
-const labelStyle = () => ({
-  writingDirection: "auto" as const,
-  textOverflow: "ellipsis-start" as const,
-  textAlign: getInlineStartSide(direction()),
-});
 
 const nshClasses = (classes: string) => classes.split(" ").filter((token) => !token.includes("[--")).join(" ");
 
@@ -93,7 +85,7 @@ export function FileTreeFallbackList(props: FileTreeFallbackListProps) {
             onPress={() => press(node)}
           >
             <FileTypeIcon filePath={node.path} extension={node.extension} class="size-3.5" />
-            <Text class={`min-w-0 flex-1 truncate ${META}`} style={labelStyle()}>
+            <Text class={`min-w-0 flex-1 truncate ${META}`} style={startCutPath()}>
               {`‎${node.relativePath ?? node.path}‎`}
             </Text>
           </View>

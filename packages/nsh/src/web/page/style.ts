@@ -90,7 +90,6 @@ function write(into: Values, key: string, value: Value): void {
 function direct(into: Values, { writingDirection, direction, textOverflow }: Values): void {
   if (textOverflow === "ellipsis-start") {
     into.direction = "rtl";
-    into.unicodeBidi = "plaintext";
     into.textOverflow = "ellipsis";
     return;
   }

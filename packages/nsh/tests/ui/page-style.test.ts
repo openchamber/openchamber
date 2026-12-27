@@ -46,7 +46,7 @@ test("direction follows the text or the layout", () => {
   expect(cssOf({ writingDirection: "ltr", direction: "ltr" })).toEqual({ dir: "ltr" });
   expect(cssOf({ writingDirection: "auto", direction: "rtl" })).toEqual({ dir: "rtl", unicodeBidi: "plaintext" });
   expect(cssOf({ writingDirection: "ltr", direction: "rtl" })).toEqual({ dir: "rtl", unicodeBidi: "isolate", direction: "ltr" });
-  expect(cssOf({ writingDirection: "auto", textOverflow: "ellipsis-start", textAlign: "left" })).toEqual({ direction: "rtl", unicodeBidi: "plaintext", textOverflow: "ellipsis", textAlign: "left" });
+  expect(cssOf({ writingDirection: "auto", textOverflow: "ellipsis-start", textAlign: "left" })).toEqual({ direction: "rtl", textOverflow: "ellipsis", textAlign: "left" });
 });
 
 test("lines are clamped", () => {

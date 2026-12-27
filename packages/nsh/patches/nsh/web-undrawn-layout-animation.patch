@@ -1,0 +1,103 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4657,8 +4657,9 @@
+     if (from && from.some((v, i) => v !== el._frame[i])) {
+       const box = (f) => ({ left: `${f[0]}px`, top: `${f[1]}px`, width: `${f[2]}px`, height: `${f[3]}px` });
+       const a = this.animateLayout(el, [box(from), box(el._frame)], update);
+       a.onfinish = () => { if (el._frameAnimation === a) el._frameAnimation = null; };
+       el._frameAnimation = a;
++      el._frameFrom = from;
+     }
+     // A canvas moved keeps its pixels (rows of a table move every scroll).
+     if (el._kind === "canvas" && resized) this.drawSoon(el);
+@@ -5701,9 +5702,11 @@
+     return NAVIGATED.has(el._kind) || parent?._kind === "stack";
+   }
+ 
+-  /** The frame `el` shows: where a running layout animation has it. */
++  /** The frame `el` shows: where a running layout animation has it, or
++   * the one before while the browser has not drawn that animation yet. */
+   shownFrame(el) {
+     if (!el._frameAnimation) return el._frame;
++    if (el._frameAnimation.pending) return el._frameFrom;
+     const cs = getComputedStyle(el);
+     return [cs.left, cs.top, cs.width, cs.height].map((v) => parseFloat(v) || 0);
+   }
+--- /dev/null
++++ b/crates/nsh-platform-web/web/frame-animation.test.mjs
+@@ -0,0 +1,75 @@
++import assert from 'node:assert/strict';
++import { readFile } from 'node:fs/promises';
++import test from 'node:test';
++
++const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++const { Player } = await import('data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player };').toString('base64'));
++
++function panel() {
++  const player = Object.create(Player.prototype);
++  const animations = [];
++  const el = {
++    _id: 7, _kind: 'view', _frame: [900, 0, 6, 400], style: {}, parentNode: null,
++    classList: { toggle() {} },
++    animate(keyframes) {
++      const a = { pending: true, keyframes, cancelled: false, cancel() { a.cancelled = true; } };
++      animations.push(a);
++      return a;
++    },
++  };
++  Object.assign(player, {
++    view: () => el,
++    seenByKeys: () => false,
++    readingChanged() {},
++    reduceMotion: () => false,
++  });
++  const slide = { duration: 300, delay: -16, easing: 'linear' };
++  const move = (frame) => {
++    player.op_la(['la', null, slide, null]);
++    player.op_f(['f', 7, ...frame]);
++    player.layoutAnimation = null;
++  };
++  return { el, animations, move };
++}
++
++const withStyle = (style, run) => {
++  const saved = globalThis.getComputedStyle;
++  globalThis.getComputedStyle = () => style;
++  try { run(); } finally { globalThis.getComputedStyle = saved; }
++};
++
++test('a panel closed before its opening was drawn does not move', () => {
++  const { el, animations, move } = panel();
++  withStyle({ left: '877px', top: '0px', width: '29px', height: '400px' }, () => {
++    move([266, 0, 640, 400]);
++    move([900, 0, 6, 400]);
++  });
++  assert.equal(animations.length, 1);
++  assert.equal(animations[0].cancelled, true);
++  assert.equal(el._frameAnimation, null);
++  assert.equal(el.style.width, '6px');
++});
++
++test('a panel turned twice before a frame starts from where it is on screen', () => {
++  const { animations, move } = panel();
++  withStyle({ left: '877px', top: '0px', width: '29px', height: '400px' }, () => {
++    move([266, 0, 640, 400]);
++    move([366, 0, 540, 400]);
++    move([466, 0, 440, 400]);
++  });
++  assert.equal(animations.length, 3);
++  assert.equal(animations[2].keyframes[0].width, '6px');
++  assert.equal(animations[2].keyframes[1].width, '440px');
++});
++
++test('a panel closed while it opens turns back from where it is', () => {
++  const { animations, move } = panel();
++  withStyle({ left: '600px', top: '0px', width: '306px', height: '400px' }, () => {
++    move([266, 0, 640, 400]);
++    animations[0].pending = false;
++    move([900, 0, 6, 400]);
++  });
++  assert.equal(animations.length, 2);
++  assert.equal(animations[1].keyframes[0].width, '306px');
++  assert.equal(animations[1].keyframes[1].width, '6px');
++});

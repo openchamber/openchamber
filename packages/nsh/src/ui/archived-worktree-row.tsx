@@ -42,19 +42,33 @@ function defaultDateLabel(archivedAt: number) {
 
 function DesktopDelete(props: { busy: boolean; label: string; onPress: () => void; testID?: string }) {
   const reason = signal<"hover" | "focus" | "long-press" | null>(null);
-  let mouseOver = false;
+  let touchStart: { identifier: number; pageX: number; pageY: number } | undefined;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
   const close = () => {
     clearTimeout(closeTimer);
     reason.set(null);
   };
-  cleanup(() => clearTimeout(closeTimer));
+  const cancelHold = () => {
+    touchStart = undefined;
+    clearTimeout(holdTimer);
+  };
+  const endTouch = () => {
+    cancelHold();
+    if (reason() === "long-press") closeTimer = setTimeout(close, 1600);
+  };
+  cleanup(() => {
+    cancelHold();
+    clearTimeout(closeTimer);
+  });
   effect(() => {
     if (reason()) return keymap.bind("escape", close, { when: "always", overFocused: true });
   });
   effect(() => {
-    if (props.busy) close();
+    if (!props.busy) return;
+    cancelHold();
+    close();
   });
 
   return (
@@ -66,24 +80,28 @@ function DesktopDelete(props: { busy: boolean; label: string; onPress: () => voi
       accessibilityState={{ disabled: props.busy }}
       disabled={props.busy}
       class="flex-row size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:bg-interactive-hover focus-visible:opacity-100 disabled:opacity-50"
-      onMouseEnter={(event) => { mouseOver = event.pointerType === "mouse"; }}
-      onMouseLeave={() => { mouseOver = false; }}
       onFocus={() => {
         if (inputModality() === "keyboard") reason.set("focus");
       }}
       onBlur={() => {
         if (reason() === "focus") close();
       }}
-      delayLongPress={600}
-      onLongPress={() => {
-        if (!mouseOver) {
+      onTouchStart={(event) => {
+        if (props.busy || event.pointerType === "mouse") return;
+        cancelHold();
+        if (reason() === "long-press") close();
+        touchStart = event;
+        holdTimer = setTimeout(() => {
           clearTimeout(closeTimer);
           reason.set("long-press");
-        }
+        }, 600);
       }}
-      onPressUp={() => {
-        if (reason() === "long-press") closeTimer = setTimeout(close, 1600);
+      onTouchMove={(event) => {
+        if (touchStart?.identifier !== event.identifier) return;
+        if (Math.abs(event.pageX - touchStart.pageX) > 10 || Math.abs(event.pageY - touchStart.pageY) > 10) cancelHold();
       }}
+      onTouchEnd={endTouch}
+      onTouchCancel={endTouch}
       onPress={() => {
         if (reason() === "long-press") return;
         close();
