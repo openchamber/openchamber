@@ -1,8 +1,9 @@
-import { effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 
 import type { ReleaseNotesRelease } from "@/components/update/releaseNotes";
 import { formatCanaryBuild, parseCanaryVersion } from "@/lib/updateChannel";
 
+import { openUrl } from "../host/open-url";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
 import { cx } from "./class-names";

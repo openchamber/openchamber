@@ -1,4 +1,4 @@
-import { openUrl, Text, View, type JSX } from "nsh";
+import { Text, View, type JSX } from "nsh";
 import { Input as NativeInput } from "nsh/base";
 
 import type { I18nKey } from "@/lib/i18n";
@@ -11,6 +11,7 @@ import {
   type CatalogMcpComponent,
 } from "@/lib/integrations-catalog/registry";
 
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";

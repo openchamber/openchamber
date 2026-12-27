@@ -1,4 +1,4 @@
-import { computed, effect, keymap, openUrl, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
@@ -8,6 +8,7 @@ import { rankByQuery } from "@/lib/search/fuzzySearch";
 import type { useSkillsCatalogStore } from "@/stores/useSkillsCatalogStore";
 import type { useSkillsStore } from "@/stores/useSkillsStore";
 
+import { openUrl } from "../host/open-url";
 import { AddCatalogDialog } from "./add-catalog-dialog";
 import type { AddCatalogDialogProps } from "./add-catalog-dialog";
 import { Button } from "./button";

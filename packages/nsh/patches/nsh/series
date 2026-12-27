@@ -233,3 +233,4 @@ text-view-link-looks.patch
 list-end-as-viewport-grows.patch
 text-view-long-list-numbers.patch
 web-press-outside-focus.patch
+open-url-reserved-schemes.patch

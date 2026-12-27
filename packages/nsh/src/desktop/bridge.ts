@@ -1,10 +1,12 @@
-import { appInfo, effect, openUrl, untracked, wakeCount } from "nsh";
+import { appInfo, effect, untracked, wakeCount } from "nsh";
 import { Menu, windows } from "nsh/desktop";
 import type { WindowRef } from "nsh/desktop";
 import { DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh, ServerSwitch, SystemIdle } from "openchamber-native";
 import { z } from "zod";
 import type { WebAPIsOptions } from "@web/api";
 
+import { openConfirmedAppLink } from "../host/open-app-link";
+import { openUrl } from "../host/open-url";
 import { browserCommands } from "./browser";
 import { pickThemeFile, type PickedThemeFile } from "./theme-file";
 import { saveFileDownload } from "./save-download";
@@ -168,7 +170,7 @@ export function shellCommands(shell: DesktopShell, windowId: string): Map<string
       if (!("url" in planned)) return planned;
       if (shell.windowRuntimeKey(windowId) !== runtimeKey) return { opened: false, reason: "instance-changed", settings: [] };
       try {
-        await openUrl(planned.url);
+        if (!(await openConfirmedAppLink(planned.url)).opened) return { opened: false, reason: "launch-failed", settings: [] };
       } catch {
         return { opened: false, reason: "launch-failed", settings: [] };
       }

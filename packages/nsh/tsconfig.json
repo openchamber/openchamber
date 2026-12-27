@@ -5,6 +5,7 @@
       "nsh": ["./.nsh/types/nsh/index.d.ts"],
       "nsh/*": ["./.nsh/types/nsh/*.d.ts"],
       "@/lib/runtime-switch": ["./src/state/runtime-switch.ts"],
+      "@/components/chat/appLinkConfirmation": ["./src/state/app-link-confirmation.ts"],
       "@/stores/utils/safeStorage": ["./src/state/safe-storage.ts"],
       "@/*": ["../ui/.tsbuild/ui/src/*"],
       "@ui/*": ["../ui/.tsbuild/ui/src/*"],

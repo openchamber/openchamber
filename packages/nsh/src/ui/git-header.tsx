@@ -1,4 +1,4 @@
-import { computed, effect, openUrl, Text, untracked, View } from "nsh";
+import { computed, effect, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { hasUncommittedTrackedChanges } from "@/components/views/git/changeStatus";
@@ -19,6 +19,7 @@ import { formatChangeRequestLabel } from "@/lib/source-control/providers/termino
 import { prVisualStateOf } from "@/lib/source-control/prVisualState";
 import { repositoryLinkFromRemotes } from "@/lib/source-control/repositoryUrl";
 
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";

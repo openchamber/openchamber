@@ -1,6 +1,7 @@
-import { computed, openUrl, signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { Accessor } from "nsh";
 
+import { openUrl } from "../host/open-url";
 import { locale, t } from "../lib/i18n";
 import { DisplayNames, formatNumberToLocaleString } from "../lib/i18n/intl";
 import { Button } from "./button";

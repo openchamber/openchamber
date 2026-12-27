@@ -1,4 +1,5 @@
-import { effect, openUrl, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
+import { openUrl } from "../../host/open-url";
 import { AboutLogo } from "../about-logo/about-logo";
 import { Dialog, DialogContent } from "../dialog/dialog";
 import { Icon } from "../icon";

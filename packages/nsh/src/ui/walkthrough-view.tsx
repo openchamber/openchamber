@@ -1,4 +1,4 @@
-import { computed, effect, keymap, openUrl, PanResponder, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, PanResponder, signal, Text, untracked, View } from "nsh";
 import { Popover } from "nsh/base";
 
 import type { useComparisonReview } from "@/components/review/useChangeRequestReview";
@@ -17,6 +17,7 @@ import type { SourceControlReadContext } from "@/lib/source-control/types";
 import type { WalkthroughSource, WalkthroughTarget, WalkthroughWorkingTreeScope } from "@/lib/walkthrough/types";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { openUrl } from "../host/open-url";
 import { direction, t, translate } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { BranchComparisonSelector } from "./branch-comparison-selector";

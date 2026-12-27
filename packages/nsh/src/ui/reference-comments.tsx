@@ -1,4 +1,4 @@
-import { computed, effect, Image, openUrl, signal, Text, untracked, View } from "nsh";
+import { computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { REFERENCE_META_TEXT } from "@/components/references/referencePickerItems";
@@ -12,6 +12,7 @@ import type {
 import type { EmojiShortcodes } from "@/lib/emoji/shortcodes";
 import { joinProjectPath } from "@/lib/source-control/projectPath";
 
+import { openPressedLink } from "../state/app-link-confirmation";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
@@ -404,7 +405,7 @@ export function ReferenceComments(props: ReferenceCommentsProps) {
     get links() { return props.links ?? NO_LINKS; },
     get rewriteMarkdown() { return props.rewriteMarkdown; },
     get emojiShortcodesOf() { return props.emojiShortcodesOf; },
-    get openLink() { return props.openLink ?? ((url: string) => void openUrl(url)); },
+    get openLink() { return props.openLink ?? openPressedLink; },
     get onAttachComment() { return props.onAttachComment; },
     get threadActions() { return props.threadActions; },
     get commentActions() { return props.commentActions; },

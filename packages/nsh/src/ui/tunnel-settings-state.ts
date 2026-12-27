@@ -1,7 +1,8 @@
-import { lifecycle, openUrl, platform, type ImageAsset, type Signal } from "nsh";
+import { lifecycle, platform, type ImageAsset, type Signal } from "nsh";
 
 import type { DesktopSettings } from "@/lib/desktop";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import React from "../state/hooks/react";
 import type { TunnelSettingsProps } from "./tunnel-settings";

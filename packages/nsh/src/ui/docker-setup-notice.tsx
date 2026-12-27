@@ -1,7 +1,8 @@
-import { cleanup, Clipboard, computed, createMotion, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, createMotion, effect, signal, Text, untracked, View } from "nsh";
 import type { ClipboardCopyResult } from "@/lib/clipboard";
 import type { DockerRemedy, DockerSetupAction, DockerSetupJob, SpacePlace } from "@/lib/spaces/spaces-api";
 
+import { openUrl } from "../host/open-url";
 import { currentIntlLocale, t } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";

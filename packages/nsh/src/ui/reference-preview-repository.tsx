@@ -1,4 +1,4 @@
-import { computed, effect, Image, openUrl, signal, Text, View, type ViewRef } from "nsh";
+import { computed, effect, Image, signal, Text, View, type ViewRef } from "nsh";
 
 import type { CachedValue } from "@/components/references/referenceCache";
 import type { ReferenceCommentActions } from "@/components/references/ReferenceComments";
@@ -8,6 +8,7 @@ import type { RepositoryReference, RepositoryReferenceDetail } from "@/lib/api/t
 import { joinProjectPath } from "@/lib/source-control/projectPath";
 import type { SourceControlProviderDescriptor } from "@/lib/source-control/providers/descriptor";
 
+import { openUrl } from "../host/open-url";
 import { t, template } from "../lib/i18n";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";

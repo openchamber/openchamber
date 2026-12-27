@@ -1,9 +1,10 @@
-import { computed, openUrl, signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 
 import { isSatelliteFresh, satelliteTone, signInHostOf } from "@/components/sections/machines/satellite-readiness";
 import type { Machine, SatelliteProject } from "@/lib/locations/nodes-api";
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";

@@ -1,4 +1,4 @@
-import { computed, effect, Image, openUrl, signal, Text, View } from "nsh";
+import { computed, effect, Image, signal, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 
 import type { ProviderCardStatus } from "@/components/sections/providers/providerAuth";
@@ -7,6 +7,7 @@ import type { IntegrationCatalog } from "@/lib/opencode/integration-catalog";
 import type { Model, Provider } from "@/lib/opencode/model";
 import { rankByQuery } from "@/lib/search/fuzzySearch";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";

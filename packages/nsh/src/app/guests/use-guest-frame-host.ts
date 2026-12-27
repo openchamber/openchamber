@@ -33,7 +33,6 @@ import {
 } from "@/lib/guests/oauth";
 import { useGuestOauthStore } from "@/lib/guests/oauth-store";
 import { guestOpenCodePluginEffects, pushGuestOpenCodePluginOptions } from "@/lib/guests/opencode-plugin-effects";
-import { openGuestLink } from "@/lib/guests/open-url";
 import { loadGuestServiceStatus, proxyPanelServiceRequest } from "@/lib/guests/service";
 import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from "@/lib/guests/start-session";
 import { createGuestStatusControls } from "@/lib/guests/status-controls";
@@ -54,6 +53,7 @@ import { useInputStore } from "@/sync/input-store";
 import { openGuestPageMessage } from "../../host/guest-frame-page";
 import type { PluginPaneProps } from "../../ui/plugin-pane";
 import { answerGuestBlock } from "./block-answer";
+import { openGuestAddress } from "./open-address";
 import { readGuestFrameMessage } from "./read-message";
 import { guestShellEffects } from "./shell-effects";
 import { showGuestToast } from "./toast";
@@ -278,7 +278,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
           if (!guestEnabledRef.current) return;
           showGuestToast(request, guestIdRef.current, translateRef.current);
         },
-        openUrl: (url) => openGuestLink(url, directoryRef.current || effectiveDirectoryRef.current || null, !isMobileSurfaceRuntime(), showTrackerItemRef.current, activeGuest),
+        openUrl: (url) => openGuestAddress(url, directoryRef.current || effectiveDirectoryRef.current || null, !isMobileSurfaceRuntime(), showTrackerItemRef.current, activeGuest),
         openSurface: (surfaceMode, options) => openGuestFrameSurface(surfaceMode, directoryRef.current || effectiveDirectoryRef.current || null, activeGuest, options),
         writeClipboard: async (text) => (await copyTextToClipboard(text)).ok,
         compose: (text, composeMode) => {

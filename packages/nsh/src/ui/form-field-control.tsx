@@ -1,4 +1,4 @@
-import { effect, keymap, openUrl, signal, Text, untracked, View } from "nsh";
+import { effect, keymap, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { FORM_CUSTOM_TEXTAREA_MIN_HEIGHT, getFormCustomTextareaHeight } from "@/components/chat/formTextareaSizing";
 import { isRecommendedOption, stripRecommendedMarker } from "@/components/chat/formSerializers";
@@ -7,6 +7,7 @@ import type { FormValues } from "@/components/chat/formCardState";
 import { dominantTextDirection } from "@/lib/i18n/textDirection";
 import type { FormField } from "@/lib/opencode/model";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";

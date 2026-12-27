@@ -1,9 +1,10 @@
-import { cleanup, computed, effect, openUrl, signal, untracked } from "nsh";
+import { cleanup, computed, effect, signal, untracked } from "nsh";
 
 import { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from "@/lib/api/types";
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import type { SourceControlCapabilities, SourceControlDeviceFlowStart, SourceControlIdentity } from "@/lib/source-control/types";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { useConfirmDialog } from "./confirm-dialog";
 import type { ProviderInstanceAccountsProps } from "./provider-instance-accounts";

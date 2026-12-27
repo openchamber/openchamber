@@ -1,4 +1,4 @@
-import { cleanup, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import type { SourceControlDeviceFlowStart } from "@/lib/api/types";
@@ -6,6 +6,7 @@ import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime
 import { GITHUB_SOURCE_CONTROL_IDENTITY } from "@/lib/source-control/identity";
 import type { SourceControlAuthStatus, SourceControlIdentity } from "@/lib/source-control/types";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { DeviceFlowCode } from "./device-flow-code";

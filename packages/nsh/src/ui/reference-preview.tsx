@@ -1,4 +1,4 @@
-import { computed, openUrl, signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { CachedValue } from "@/components/references/referenceCache";
@@ -12,6 +12,7 @@ import { unknownTrackerDescriptor } from "@/lib/trackers/descriptor";
 import { isSettledTrackerState, trackerStateGlyph } from "@/lib/trackers/stateLook";
 import type { TrackerDescriptor } from "@/lib/trackers/types";
 
+import { openUrl } from "../host/open-url";
 import { oneLine } from "../lib/one-line";
 import { t } from "../lib/i18n";
 import { CollapsedBody, ReferenceBody, ReferenceMarkdownContext } from "./collapsed-body";

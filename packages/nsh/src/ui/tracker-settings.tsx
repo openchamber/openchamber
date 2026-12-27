@@ -1,4 +1,4 @@
-import { computed, Image, openUrl, Text, View } from "nsh";
+import { computed, Image, Text, View } from "nsh";
 import type { PublicTracker } from "@openchamber/sdk";
 
 import type { TrackerAPI, TrackerAuthStatus, TrackerDescriptor } from "@/lib/api/types";
@@ -7,6 +7,7 @@ import type { InstalledGuest } from "@/lib/guests/types";
 import { reportSettingsSaveState } from "@/lib/persistence";
 import { trackerPresentation } from "@/lib/trackers/presentation";
 
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { BusyDots } from "./busy-dots";
 import { Button } from "./button";

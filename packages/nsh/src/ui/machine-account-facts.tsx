@@ -1,7 +1,8 @@
-import { openUrl, Text, View } from "nsh";
+import { Text, View } from "nsh";
 
 import { accountDevicesUrl as resolveDevicesUrl } from "@/lib/account/accountDevicesUrl";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { DropdownMenuItem, DropdownMenuLabel } from "./dropdown-menu/dropdown-menu";

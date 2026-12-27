@@ -1,4 +1,4 @@
-import { Clipboard, openUrl } from "nsh";
+import { Clipboard } from "nsh";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import type { TrackerDescriptor } from "@/lib/api/types";
@@ -32,6 +32,7 @@ import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useTrackerAuthStore } from "@/stores/useTrackerAuthStore";
 
+import { openUrl } from "../../host/open-url";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import type { GuestIntegrationHost, GuestOauthAccess } from "../../ui/guest-integrations-section";

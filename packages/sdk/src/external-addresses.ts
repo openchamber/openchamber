@@ -2,7 +2,7 @@ export const GUEST_URL_SCHEMES_MAX = 8;
 
 const URL_SCHEME = /^[a-z][a-z0-9+.-]{1,31}$/;
 
-const RESERVED_URL_SCHEMES: readonly string[] = [
+export const RESERVED_URL_SCHEMES: readonly string[] = [
   'http', 'https', 'mailto', 'tel', 'sms', 'callto', 'cid', 'xmpp', 'irc', 'news', 'nntp', 'feed', 'webcal',
   'javascript', 'data', 'vbscript', 'blob', 'filesystem', 'about',
   'chrome', 'chrome-extension', 'devtools', 'moz-extension', 'ms-browser-extension',

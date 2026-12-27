@@ -1,7 +1,8 @@
-import { effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { memo } from "../state/bind";
 import { Button } from "./button";

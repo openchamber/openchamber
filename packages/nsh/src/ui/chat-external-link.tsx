@@ -1,8 +1,9 @@
-import { cleanup, keymap, openUrl, Text, View } from "nsh";
+import { cleanup, keymap, Text, View } from "nsh";
 import type { JSX, PressEvent } from "nsh";
 
 import { chatExternalLinkHref } from "@/components/chat/message/parts/chatExternalLinkHref";
 
+import { openUrl } from "../host/open-url";
 import { TooltipContent } from "./tooltip";
 
 export type ChatExternalLinkProps = {

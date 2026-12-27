@@ -1,7 +1,8 @@
-import { Clipboard, openUrl, Text } from "nsh";
+import { Clipboard, Text } from "nsh";
 
 import { REFERENCE_META_TEXT } from "@/components/references/referencePickerItems";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
 import { toast } from "./toast";

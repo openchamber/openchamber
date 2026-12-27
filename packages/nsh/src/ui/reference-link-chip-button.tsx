@@ -1,8 +1,9 @@
-import { openUrl, Text, View } from "nsh";
+import { Text, View } from "nsh";
 
 import type { TrackerItemEvent } from "@/components/sourceBoard/openTrackerItem";
 import type { ReferenceLinkChip } from "@/lib/messages/referenceLinkChip";
 
+import { openUrl } from "../host/open-url";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { icons } from "./icons";

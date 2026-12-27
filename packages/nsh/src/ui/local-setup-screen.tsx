@@ -1,6 +1,7 @@
-import { cleanup, Clipboard, openUrl, platform, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, platform, signal, Text, View } from "nsh";
 
 import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { Button } from "./button";

@@ -1,8 +1,9 @@
-import { cleanup, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { OpenCodeCompatibility, recoverOpenCode } from "@/lib/opencode/compatibility";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import { Button } from "./button";

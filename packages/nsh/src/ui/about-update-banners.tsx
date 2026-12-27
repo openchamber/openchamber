@@ -1,7 +1,8 @@
-import { Image, openUrl, Text, View } from "nsh";
+import { Image, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { UpdateInfo } from "@/lib/desktop";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { FOCUS_FILL } from "./focus";

@@ -1,9 +1,10 @@
-import { openUrl } from "nsh";
 import type { JSX, Modifiers } from "nsh";
 import type { TextViewClasses, TextViewProps } from "nsh/base";
 import { MarkdownPages } from "openchamber-native";
 import type { LinkIconsProps, PageMarkdown, PartTextProps } from "openchamber-native";
 
+import { openUrl } from "../../host/open-url";
+import { openPressedLink } from "../../state/app-link-confirmation";
 import { t } from "../../lib/i18n";
 import { CodeActions, ExpandTable, type CodeAction } from "../../ui/markdown-code-actions";
 import { markdownPartClasses } from "../../ui/markdown-part-classes";
@@ -48,8 +49,6 @@ type Reads = Pick<MarkdownView, "options"> & {
   codes(): readonly string[];
   blockLinks(): void;
 };
-
-const openLink = (url: string): void => { void openUrl(url).catch(() => {}); };
 
 function markStyle(look: string | undefined): MarkStyle {
   if (!look) return "chat";
@@ -262,7 +261,7 @@ function drawTextView(markdown: Markdown, layer: Layer, seam: PageSeam, props: T
       pressCode: (code, modifiers) => props.onCodePress?.({ code, modifiers }),
       pressLink(url, modifiers) {
         props.onLinkPress?.({ url, modifiers });
-        if (props.links === "open" && !url.startsWith("#")) openLink(url);
+        if (props.links === "open" && !url.startsWith("#")) void openUrl(url).catch(() => undefined);
       },
       links: (code) => props.codeBlockLinks?.find((entry) => entry.code === code)?.ranges ?? [],
       custom: renderCustom,
@@ -361,7 +360,7 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
       pressCode: (code, modifiers) => props.onCodePress?.({ code, modifiers }),
       pressLink(url, modifiers) {
         if (props.onLinkPress) props.onLinkPress({ url, modifiers });
-        else if (!url.startsWith("#")) openLink(url);
+        else if (!url.startsWith("#")) openPressedLink(url);
       },
       links: () => [],
       custom(node) {

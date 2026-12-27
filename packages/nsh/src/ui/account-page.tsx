@@ -1,4 +1,4 @@
-import { effect, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
+import { effect, Image, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { accountFailureMessage } from "@/components/sections/account/accountFailure";
@@ -6,6 +6,7 @@ import type { AccountStatus, AccountSummary, SignInState } from "@/lib/account/s
 import type { accountActions } from "@/stores/useOpenChamberAccountStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { AccountStorageSection, type AccountStorageSectionProps } from "./account-storage-section";
 import { Button } from "./button";

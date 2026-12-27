@@ -1,4 +1,4 @@
-import { Image, openUrl, signal, Text, View } from "nsh";
+import { Image, signal, Text, View } from "nsh";
 import type { PressEvent, TextStyle } from "nsh";
 
 import type { TrackerItemEvent } from "@/components/sourceBoard/openTrackerItem";
@@ -6,6 +6,7 @@ import type { SidebarRefLink } from "@/components/session/sidebar/sessions/Sideb
 import { useOutsideRepository } from "@/components/sourceBoard/useOutsideRepository";
 import { hasRightToLeftText } from "@/lib/i18n/textDirection";
 
+import { openUrl } from "../host/open-url";
 import { useHook } from "../state/hooks/use-hook";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";

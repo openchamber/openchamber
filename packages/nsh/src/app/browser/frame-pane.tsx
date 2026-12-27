@@ -1,4 +1,4 @@
-import { cleanup, openUrl, signal, untracked, View } from "nsh";
+import { cleanup, signal, untracked, View } from "nsh";
 
 import { forgetBrowserTabOpenedWithAddress } from "@/lib/browser/devServerWait";
 import {
@@ -17,6 +17,7 @@ import { nodeIdOfLocation } from "@/lib/locations/location";
 import { selectBrowserHistory, useBrowserHistoryStore } from "@/stores/useBrowserHistoryStore";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 
+import { openUrl } from "../../host/open-url";
 import { PageFrame } from "../../host/page-frame";
 import { t } from "../../lib/i18n";
 import { select, snapshot } from "../../state/bind";

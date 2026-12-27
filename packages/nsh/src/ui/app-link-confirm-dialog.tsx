@@ -1,10 +1,10 @@
-import { effect, openUrl, Scroll, signal, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
 
 import type { AppLinkConfirmationChoice } from "@/components/chat/appLinkConfirmation";
 import { getUrlScheme, isAppLinkUrl } from "@/lib/url";
-import { useAppLinkTrustStore } from "@/stores/appLinkTrustStore";
 
 import { direction, t } from "../lib/i18n";
+import { chosenAppLink, isAppLinkTrusted } from "../state/app-link-confirmation";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { FOCUS_FILL } from "./focus";
@@ -102,15 +102,13 @@ export function useAppLinkConfirm(testID?: string) {
   const scheme = () => getUrlScheme(request()?.url ?? "");
   const open = (url: string) => {
     if (!isAppLinkUrl(url)) return;
-    if (useAppLinkTrustStore.getState().isSchemeTrusted(getUrlScheme(url) ?? "")) void openUrl(url);
+    if (isAppLinkTrusted(url)) void chosenAppLink(url, "open");
     else request.set({ url });
   };
   const settle = (choice: AppLinkConfirmationChoice) => {
     const url = request()?.url;
     request.set(null);
-    if (!url || choice === "cancel") return;
-    if (choice === "trust") useAppLinkTrustStore.getState().trustScheme(getUrlScheme(url) ?? "");
-    void openUrl(url);
+    if (url) void chosenAppLink(url, choice);
   };
   return {
     open,

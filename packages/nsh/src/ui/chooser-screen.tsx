@@ -1,8 +1,9 @@
-import { cleanup, Clipboard, openUrl, platform as host, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, platform as host, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import type { desktopHostsGet, desktopHostsSet } from "@/lib/desktopHosts";
 import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
 
+import { openUrl } from "../host/open-url";
 import { Button } from "./button";
 import { waitingBlink } from "./clock";
 import { cx } from "./class-names";

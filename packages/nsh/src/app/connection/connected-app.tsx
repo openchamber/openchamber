@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, effect, openUrl, platform, signal, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, platform, signal, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { startConnectionRecoveryWatch } from "@/components/connection/watchConnectionRecovery";
@@ -12,6 +12,7 @@ import type { UpdateInfo } from "@/lib/desktop";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { checkConnectedServerForUpdates } from "@/stores/useUpdateStore";
 
+import { openUrl } from "../../host/open-url";
 import { status } from "../../sources/desktop-data";
 import { bridgeTheme } from "../../state/app-bridges";
 import { select } from "../../state/bind";

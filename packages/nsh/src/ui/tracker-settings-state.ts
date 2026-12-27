@@ -1,10 +1,11 @@
-import { cleanup, Clipboard, computed, effect, openUrl, signal, untracked } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, untracked } from "nsh";
 
 import { trackerSettingsCopy } from "@/components/sections/integrations/trackerSettingsCopy";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import type { TrackerConnectResult, TrackerConnectTokenInput } from "@/lib/api/types";
 import { reportSettingsSaveState } from "@/lib/persistence";
 
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { toast } from "./toast";
 import type { TrackerSettingsProps } from "./tracker-settings";

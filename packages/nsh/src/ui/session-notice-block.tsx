@@ -1,4 +1,4 @@
-import { openUrl, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { IconName as ReactIconName } from "@/components/icon/icons";
 import { getReasoningSummary } from "@/components/chat/message/parts/reasoningPresentation";
 import type { SessionNoticeLine } from "@/components/chat/message/sessionNoticePresentation";
@@ -7,6 +7,7 @@ import type { Message } from "@/lib/opencode/model";
 import type { SessionNotice } from "@/lib/opencode/session-notices";
 import { readWorkflowReport } from "@/lib/workflows/report";
 
+import { openUrl } from "../host/open-url";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";

@@ -1,4 +1,4 @@
-import { Picker, Text, View, computed, effect, openUrl, signal, untracked } from "nsh";
+import { Picker, Text, View, computed, effect, signal, untracked } from "nsh";
 import type { JSX, PickFilesOptions } from "nsh";
 import { FileDropZone } from "openchamber-native";
 import { isGuestApproved } from "@openchamber/sdk";
@@ -19,6 +19,7 @@ import type { InstalledGuest } from "@/lib/guests/types";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import type { GitIdentityProfile } from "@/stores/useGitIdentitiesStore";
 
+import { openUrl } from "../host/open-url";
 import { locale, t, translate } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";

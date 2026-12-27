@@ -1,6 +1,5 @@
 import "../host/collator";
 
-import { openUrl } from "nsh";
 
 import { cellParts, fromTsv, selectionSummary, sortedRowOrder, toTsv } from "@/components/views/files/previews/tableCells";
 import type { SortDirection } from "@/components/views/files/previews/tableCells";
@@ -8,6 +7,8 @@ import { chartProgram } from "@/components/views/files/previews/tableChart";
 import { loadColumnWidths, saveColumnWidths } from "@/lib/columnWidthMemory";
 import type { ColumnWidths } from "@/lib/columnWidthMemory";
 import { isExternalHttpUrl } from "@/lib/url";
+
+import { openUrl } from "../host/open-url";
 
 export type TableCellHelpers = {
   sortedRowOrder: (rows: string[][], column: number, direction: SortDirection, pinnedRows: number) => number[];

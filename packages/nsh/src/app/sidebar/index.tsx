@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, openUrl, signal, untracked } from "nsh";
+import { cleanup, Clipboard, effect, signal, untracked } from "nsh";
 
 import { isDesktopShell } from "@/lib/desktop";
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from "@/lib/shortcuts";
@@ -15,6 +15,7 @@ import { useLeadAvatarPicks } from "@/sync/lead-avatar-picks";
 import { pickLeadAvatar } from "@/sync/session-lead";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { openUrl } from "../../host/open-url";
 import { currentIntlLocale, translate } from "../../lib/i18n";
 import { dict } from "@/lib/i18n/messages/en";
 import type { I18nKey } from "../../lib/i18n";

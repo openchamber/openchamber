@@ -1,9 +1,10 @@
-import { cleanup, computed, context, effect, Image, keymap, openUrl, pixelRatio, resource, signal, Text, untracked, Video, View, windowSize } from "nsh";
+import { cleanup, computed, context, effect, Image, keymap, pixelRatio, resource, signal, Text, untracked, Video, View, windowSize } from "nsh";
 import type { Accessor, ImageProps as NativeImageProps, JSX, VideoProps as NativeVideoProps, VideoRef, ViewRef, ViewStyle } from "nsh";
 
 import type { MarkdownParagraph as ReactMarkdownParagraph } from "@/components/chat/markdown/MarkdownMedia";
 import { hasMarkdownMediaCredentials, isBareVideoUrl, isVideoSource, markdownMediaCopySource, markdownMediaFilename } from "@/components/chat/markdown/markdownVideo";
 import type { ToolPopupContent } from "@/components/chat/message/types";
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";

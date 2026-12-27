@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { Clipboard, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 
 import type { FormField, FormValue } from "@/lib/opencode/model";
 import { nodeIdOfLocation, remoteDirectoryHeaders } from "@/lib/locations/location";
@@ -9,6 +9,7 @@ import { runtimeFetch } from "@/lib/runtime-fetch";
 import * as providerOAuth from "@/components/sections/providers/provider-oauth";
 import type { OAuthAttempt } from "@/components/sections/providers/provider-oauth";
 import type { SignInMethod } from "@/components/sections/providers/providerAuth";
+import { openUrl } from "../host/open-url";
 import { t, translate, type I18nKey } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";

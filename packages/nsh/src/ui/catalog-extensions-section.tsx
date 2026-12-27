@@ -1,4 +1,4 @@
-import { computed, Image, openUrl, signal, Text, View } from "nsh";
+import { computed, Image, signal, Text, View } from "nsh";
 
 import { errorToastKey, updateErrorToastKey } from "@/components/sections/extensions/extensionToasts";
 import {
@@ -14,6 +14,7 @@ import type { updateGuest } from "@/lib/guests/updates";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";

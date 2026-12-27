@@ -1,4 +1,4 @@
-import { effect, openUrl, signal, Text, untracked } from "nsh";
+import { effect, signal, Text, untracked } from "nsh";
 import type { Accessor, JSX, ViewRef } from "nsh";
 import type { PartShell } from "openchamber-native";
 
@@ -14,6 +14,7 @@ import { findSessionLinks, parseSessionLink, sessionLinkKey } from "@/lib/sessio
 import { useRepositoryUrlMatcher } from "@/lib/source-control/repositoryUrlMatcher";
 import { useTrackerUrlMatcher } from "@/lib/trackers/matchTrackerUrl";
 
+import { openUrl } from "../host/open-url";
 import { phoneSurface } from "../host/phone-surface";
 import { useHook } from "../state/hooks/use-hook";
 import { AttachmentCitationChip } from "../ui/attachment-citation-chips";

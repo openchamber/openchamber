@@ -1,8 +1,9 @@
-import { openUrl, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { TextViewImage } from "nsh/base";
 
 import type { ToolPopupContent } from "@/components/chat/message/types";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
 import { createMarkdownMediaOwner } from "./markdown-media-owner";

@@ -1,9 +1,10 @@
-import { effect, Image, openUrl, signal, Text, untracked, View } from "nsh";
+import { effect, Image, signal, Text, untracked, View } from "nsh";
 import { z } from "zod";
 import type { JsonValue } from "@/lib/opencode/model";
 import { tokenizeShellCommand } from "@/components/chat/message/parts/toolRow/shellCommandPreview";
 import { chatExternalLinkHref } from "@/components/chat/message/parts/chatExternalLinkHref";
 import { getExternalFaviconUrl } from "@/lib/url";
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { rowTooltip } from "../ui/row-tooltip";
 import { renderAnimatedPathWithIcon } from "../ui/tool-path-rendering";

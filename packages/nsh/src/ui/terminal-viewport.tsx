@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, keymap, openUrl, signal, untracked, View } from "nsh";
+import { cleanup, Clipboard, effect, keymap, signal, untracked, View } from "nsh";
 import type { ContextMenuEvent, GestureResponderEvent } from "nsh";
 import { Terminal } from "nsh/base";
 import type { TerminalRef, TerminalSelection } from "nsh/base";
@@ -17,6 +17,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { useInputStore } from "@/sync/input-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { openUrl } from "../host/open-url";
 import { toNshChord } from "../host/shortcut-bridge";
 import { t } from "../lib/i18n";
 import { zoomTerminalWhile } from "../lib/zoom";

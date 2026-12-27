@@ -1,4 +1,4 @@
-import { colorScheme, computed, effect, ErrorBoundary, openUrl, signal, Text, untracked, View } from "nsh";
+import { colorScheme, computed, effect, ErrorBoundary, signal, Text, untracked, View } from "nsh";
 import type { JSX, Modifiers, Signal } from "nsh";
 import { TextView } from "nsh/base";
 import type { TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
@@ -17,9 +17,11 @@ import { fenceUiBlocks } from "@/components/chat/uiBlocks/taggedBlocks";
 import type { GuestLinkRule } from "@/lib/guests/links";
 import { isInvisibleText } from "@/lib/invisibleText";
 import { toAbsoluteFilePath } from "@/lib/path-utils";
+import { isAppLinkUrl } from "@/lib/url";
 import type { Part } from "@/lib/opencode/model";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { openPressedLink } from "../state/app-link-confirmation";
 import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
@@ -316,7 +318,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
     if (openDocumentLink(event)) return;
     const asLink = () => {
       if (props.onLinkPress) props.onLinkPress(event.url, event.modifiers);
-      else if ((files || props.documentAssets) && !event.url.startsWith("#")) void openUrl(event.url);
+      else if (files || props.documentAssets ? !event.url.startsWith("#") : isAppLinkUrl(event.url)) openPressedLink(event.url);
     };
     if (files && fileNavigation() && files.openLink(event, asLink)) return;
     asLink();

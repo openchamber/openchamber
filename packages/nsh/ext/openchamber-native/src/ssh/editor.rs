@@ -42,7 +42,7 @@ pub(super) fn plan(app_id: &str, parsed: Option<&SshCommand>, project_path: &str
     let Some(parsed) = parsed else { return refusal("instance-changed", &[]) };
     let app_id = app_id.trim().to_lowercase();
     let path = project_path.trim();
-    if !APP_IDS.contains(&app_id.as_str()) || !path.starts_with('/') {
+    if !APP_IDS.contains(&app_id.as_str()) || !stays_on_machine(path) {
         return refusal("unsupported", &[]);
     }
     let Ok(connection) = dump(&parsed.destination, &parsed.args) else { return refusal("unresolved", &[]) };
@@ -76,6 +76,13 @@ pub(super) fn plan(app_id: &str, parsed: Option<&SshCommand>, project_path: &str
         }
     }
     refusal("settings-mismatch", &differing)
+}
+
+/// Whether `path` is absolute with no `.` or `..` part. The machine stands in
+/// the link's path before it, and whoever reads the link as a URL would let
+/// `/../other` take the machine's place.
+fn stays_on_machine(path: &str) -> bool {
+    path.starts_with('/') && !path.split('/').any(|part| matches!(part, "." | ".."))
 }
 
 fn dump(destination: &str, args: &[String]) -> Result<Dump, String> {
@@ -167,7 +174,23 @@ fn link(app_id: &str, host: &str, user: &str, port: &str, path: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{destination_host, link};
+    use super::{SshCommand, destination_host, link, plan, refusal};
+
+    #[test]
+    fn a_path_that_could_replace_the_machine_makes_no_link() {
+        let machine = SshCommand { destination: "me@box".into(), args: Vec::new() };
+        for app in ["zed", "vscode", "vscode-insiders"] {
+            for path in ["/../evil.example/p", "/home/../../ssh-remote+evil.example/p", "/home/..", "/./p", "home", ""] {
+                assert_eq!(plan(app, Some(&machine), path), refusal("unsupported", &[]), "{app} {path}");
+            }
+        }
+        for (app, path) in [("zed", "/home/me/..hidden/a%2e%2e/.config"), ("vscode", "/home/me/a\\..\\b")] {
+            let made = link(app, "box", "me", "22", path);
+            let machine = link(app, "box", "me", "22", "/").replace("?windowId=_blank", "");
+            assert!(!made.split('/').any(|part| matches!(part, "." | "..")), "{made}");
+            assert!(made.starts_with(&machine), "{made}");
+        }
+    }
 
     #[test]
     fn builds_electrons_editor_links() {

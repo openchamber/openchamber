@@ -1,4 +1,5 @@
-import { cleanup, Image, keymap, openUrl, View } from "nsh";
+import { cleanup, Image, keymap, View } from "nsh";
+import { openUrl } from "../host/open-url";
 import { icons } from "./icons";
 
 export type LinkedItemOpenControlProps = {

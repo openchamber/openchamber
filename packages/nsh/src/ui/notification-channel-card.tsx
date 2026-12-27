@@ -1,4 +1,4 @@
-import { Text, View, computed, effect, openUrl, signal, untracked } from "nsh";
+import { Text, View, computed, effect, signal, untracked } from "nsh";
 
 import { guestPackageIconSrc, resolveGuestIconName } from "@/lib/guests/icon";
 import type { InstalledGuest } from "@/lib/guests/types";
@@ -7,6 +7,7 @@ import type * as Channels from "@/lib/notifications/channels";
 import { reportSettingsSaveState } from "@/lib/persistence";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { GuestIcon } from "./guest-rail-icon";

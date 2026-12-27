@@ -128,6 +128,10 @@ export default defineConfig({
       rules: { "openchamber/no-direct-simple-git": "error" },
     },
     {
+      files: ["packages/nsh/**/*.ts", "packages/nsh/**/*.tsx"],
+      rules: { "openchamber/nsh-open-url-gate": "error" },
+    },
+    {
       files: ["packages/ui/src/**/*.ts", "packages/ui/src/**/*.tsx"],
       rules: {
         "openchamber/no-physical-sides": "error",

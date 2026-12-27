@@ -10,9 +10,28 @@ import { strangersTo } from '../packages/nsh/tools/page-css/strangers.ts';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-class-without-rule', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'nsh-text-tooltip', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-class-without-rule', 'nsh-lone-spread-props', 'nsh-open-url-gate', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'nsh-text-tooltip', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
+  'packages/nsh/src/ui/opens-links.tsx': [
+    'import { openUrl, View } from "nsh";',
+    'import { openUrl as go } from "nsh/device";',
+    'export { openUrl } from "nsh";',
+    'import * as nsh from "nsh"; export const open = (url: string) => nsh.openUrl(url);',
+    'export const later = async (url: string) => { const { openUrl } = await import("nsh"); await openUrl(url); };',
+    'import { openConfirmedAppLink } from "../host/open-app-link";',
+    'import { openUrl as gate } from "../host/open-url";',
+    'import { Text } from "nsh";',
+    'import { chosenAppLink } from "../state/app-link-confirmation";',
+    'import { settleAppLinkConfirmation as yes } from "@/components/chat/appLinkConfirmation";',
+    'import * as links from "../state/app-link-confirmation";',
+    'export const late = () => import(`nsh`);',
+    'import { openPressedLink } from "../state/app-link-confirmation";',
+  ],
+  'packages/nsh/src/desktop/bridge.ts': ['import { openConfirmedAppLink } from "../host/open-app-link";', 'export { openConfirmedAppLink as open } from "../host/open-app-link";'],
+  'packages/nsh/src/ui/app-link-confirm-dialog.tsx': ['import { chosenAppLink } from "../state/app-link-confirmation"; void chosenAppLink;'],
+  'packages/nsh/src/host/open-url.ts': ['import { openUrl as openWithEngine } from "nsh"; export { openWithEngine };'],
+  'packages/nsh/src/state/app-link-confirmation.ts': ['import { openConfirmedAppLink } from "../host/open-app-link"; export { openConfirmedAppLink };'],
   'packages/nsh/src/ui/text-tooltip.tsx': [
     'import { Text, View } from "nsh";',
     'import { rowTooltip } from "./row-tooltip";',
@@ -457,6 +476,14 @@ test('a native Button draws its icon with Icon, so it narrows its padding like R
 
 test('the native port puts no full-height child into a scroll whose content view does not grow', () => {
   assert.deepEqual(linesOf('packages/nsh/src/ui/scroll-fill.tsx', 'nsh-scroll-child-full-height'), [4, 5, 6, 7]);
+});
+
+test('the native port opens addresses only through its gate, and other apps only from a confirmed place', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/opens-links.tsx', 'nsh-open-url-gate'), [1, 2, 3, 4, 5, 6, 9, 10, 11, 12]);
+  assert.deepEqual(linesOf('packages/nsh/src/desktop/bridge.ts', 'nsh-open-url-gate'), [2]);
+  assert.deepEqual(linesOf('packages/nsh/src/ui/app-link-confirm-dialog.tsx', 'nsh-open-url-gate'), []);
+  assert.deepEqual(linesOf('packages/nsh/src/host/open-url.ts', 'nsh-open-url-gate'), []);
+  assert.deepEqual(linesOf('packages/nsh/src/state/app-link-confirmation.ts', 'nsh-open-url-gate'), []);
 });
 
 test('the host seams are imported through the alias the native shell replaces', () => {

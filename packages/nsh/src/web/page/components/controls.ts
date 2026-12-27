@@ -1,5 +1,5 @@
-import { openUrl } from "nsh";
 
+import { openUrl } from "../../../host/open-url";
 import { definePageComponent } from "../components";
 import type { Handler, PageEvent, Value } from "../dom";
 import { fieldsOf, isWords } from "../guards";
@@ -16,8 +16,7 @@ const RADIO = new Set(["checked", "onChange"]);
 const BUTTON = new Set(["selected", "busy", "expanded", "hasPopup"]);
 const LINK = new Set(["href", "title", "openWith", "current", "onOpen"]);
 const COLLAPSIBLE = new Set(["open", "content", "reveal", "revealSpring"]);
-const WITH_SCHEME = /^[a-z][a-z\d+.-]*:/i;
-const BROWSER_OPENS = /^(https?|mailto|tel):/i;
+const BROWSER_OPENS = /^(https?|mailto):/i;
 
 const withModifier = ({ altKey, ctrlKey, metaKey, shiftKey }: PageEvent) => altKey || ctrlKey || metaKey || shiftKey;
 
@@ -77,7 +76,7 @@ function link(kit: ControlKit, props: PageProps): Value {
     const target = href();
     if (target !== undefined) {
       kit.emit(made, props, "onOpen", { href: target });
-      if (props.openWith !== "app" && WITH_SCHEME.test(target)) void openUrl(target).catch(() => {});
+      if (props.openWith !== "app" && BROWSER_OPENS.test(target)) void openUrl(target).catch(() => {});
     }
     kit.emit(made, props, "onPress", {});
   };

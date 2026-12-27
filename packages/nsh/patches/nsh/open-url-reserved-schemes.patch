@@ -1,0 +1,368 @@
+diff --git a/crates/nsh-base/src/link.rs b/crates/nsh-base/src/link.rs
+index 896805f..4a68553 100644
+--- a/crates/nsh-base/src/link.rs
++++ b/crates/nsh-base/src/link.rs
+@@ -1,6 +1,6 @@
+ //! `Link`: a press target that goes somewhere, with no look of its own.
+ 
+-use nsh_core::{AccessibilityCurrent, AccessibilityState, open_url::check_url, prelude::*};
++use nsh_core::{AccessibilityCurrent, AccessibilityState, open_url::{is_plain_link, opens_by_itself}, prelude::*};
+ 
+ use crate::{
+     link_hint::{HintAt, link_hint},
+@@ -10,10 +10,11 @@ use crate::{
+ /// How a [`Link`] opens its `href` (`openWith`).
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+ pub enum LinkOpenWith {
+-    /// A URL of another app or site (with a scheme: `https:`, `mailto:`,
+-    /// `tel:`, ...) opens outside the app (`openUrl`: the embedding app
+-    /// first, then the system, under the app's `openUrl` capability); any
+-    /// other `href` (a path of the app's, `#anchor`) is only reported.
++    /// A web page or a mail (`https:`, `http:`, `mailto:`) opens outside
++    /// the app (`openUrl`: the embedding app first, then the system, under
++    /// the app's `openUrl` capability); any other `href` (another app's
++    /// scheme, a path of the app's, `#anchor`) is only reported, for the
++    /// app to ask before it opens one.
+     #[default]
+     System,
+     /// Nothing opens: the app's `onOpen` handler is how (a route of its
+@@ -114,18 +115,19 @@ pub fn Link(props: LinkProps, cx: Scope<LinkEvent>) -> impl IntoElement {
+         .hit_slop(props.hit_slop)
+         // Where it goes, for a platform that links its text (a terminal's
+         // hyperlink, the web's `<a href>`); a disabled link goes nowhere.
++        // One to another app stays out: both follow it without asking.
+         .__link_href(Prop::bind(move || {
+             if disabled.get() {
+                 None
+             } else {
+-                props.href.get()
++                props.href.get().filter(|href| is_plain_link(href))
+             }
+         }))
+         .on_press(move |_: &()| {
+             if let Some(href) = props.href.get_untracked() {
+                 cx.emit(LinkEvent::Open(href.clone()));
+                 if props.open_with.get_untracked() == LinkOpenWith::System
+-                    && check_url(&href).is_ok()
++                    && opens_by_itself(&href)
+                 {
+                     // Whether it opened is the platform's to show; a
+                     // capability that does not grant it is reported there.
+diff --git a/crates/nsh-base/src/rich_editor/extensions/link.rs b/crates/nsh-base/src/rich_editor/extensions/link.rs
+index b68f590..ae1bfbe 100644
+--- a/crates/nsh-base/src/rich_editor/extensions/link.rs
++++ b/crates/nsh-base/src/rich_editor/extensions/link.rs
+@@ -78,7 +78,7 @@ pub struct LinkOptions {
+     /// when `None`.
+     pub should_auto_link: Option<UrlPredicate>,
+     /// Opens a pressed link; NSH's `open_url` (the embedding app first,
+-    /// then the platform) when `None`.
++    /// then the platform) when `None`, for a web page or a mail only.
+     pub open: Option<LinkOpener>,
+ }
+ 
+@@ -856,7 +856,9 @@ impl PluginSpec for ClickLink {
+                 handled |= match &self.options.open {
+                     Some(open) => open(&press),
+                     None => {
+-                        drop(nsh_core::element::open_url(press.href));
++                        if nsh_core::open_url::opens_by_itself(&press.href) {
++                            drop(nsh_core::element::open_url(press.href));
++                        }
+                         true
+                     }
+                 };
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 990ecd5..789d79f 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -344,10 +344,9 @@ pub enum TextViewLinks {
+     /// It is reported (`onLinkPress`); the app decides what opens.
+     #[default]
+     Report,
+-    /// It is reported, then a URL of another app or site (with a scheme:
+-    /// `https:`, `mailto:`, ...) opens outside the app
+-    /// ([`nsh_core::element::open_url`]); an anchor in the document (`#…`) is
+-    /// only reported.
++    /// It is reported, then a web page or a mail opens outside the app
++    /// ([`nsh_core::element::open_url`]); an anchor in the document (`#…`)
++    /// or another app's scheme is only reported.
+     Open,
+ }
+ 
+@@ -4044,7 +4043,7 @@ fn press_link(
+         url: url.clone(),
+         modifiers,
+     }));
+-    if links == TextViewLinks::Open && !url.starts_with('#') {
++    if links == TextViewLinks::Open && nsh_core::open_url::opens_by_itself(url) {
+         // Whether it opened is the platform's to show; a refused URL or
+         // capability is logged.
+         drop(open_url(url.to_string()));
+diff --git a/crates/nsh-base/tests/base/link.rs b/crates/nsh-base/tests/base/link.rs
+index 68329c9..96c86fa 100644
+--- a/crates/nsh-base/tests/base/link.rs
++++ b/crates/nsh-base/tests/base/link.rs
+@@ -88,6 +88,27 @@ fn a_path_of_the_apps_is_only_reported() {
+     assert!(app.screen().opened_urls().is_empty());
+ }
+ 
++#[component]
++fn OtherApp() -> impl IntoElement {
++    let opened = signal(String::new());
++    view()
++        .child(
++            link()
++                .href("zed://file/a.rs")
++                .on_open(move |href: &SharedString| opened.set(href.to_string()))
++                .child(text("Editor")),
++        )
++        .child(text(move || format!("opened:{}", opened.get())))
++}
++
++#[test]
++fn an_address_of_another_app_is_only_reported() {
++    let mut app = start::<OtherApp>();
++    app.press("role:link[Editor]").unwrap();
++    app.wait_for("text:opened:zed://file/a.rs").unwrap();
++    assert!(app.screen().opened_urls().is_empty());
++}
++
+ #[test]
+ fn return_and_space_each_open_the_focused_link() {
+     let mut app = start::<Links>();
+diff --git a/crates/nsh-core/src/access.rs b/crates/nsh-core/src/access.rs
+index 46a8746..69a96fd 100644
+--- a/crates/nsh-core/src/access.rs
++++ b/crates/nsh-core/src/access.rs
+@@ -4986,14 +4986,14 @@ mod tests {
+             |declared: Capabilities, granted: Option<Capabilities>| Access { declared, granted };
+         let any = access(caps(serde_json::json!({ "openUrl": true })), None);
+         assert!(any.allows_open_url("https://a.com"));
+-        assert!(any.allows_open_url("tel:+15550100"));
++        assert!(any.allows_open_url("maps://?q=Paris"));
+         let some = access(
+             caps(serde_json::json!({ "openUrl": { "schemes": ["HTTPS", "mailto"] } })),
+             None,
+         );
+         assert!(some.allows_open_url("https://a.com"));
+         assert!(some.allows_open_url("MAILTO:a@b.c"));
+-        assert!(!some.allows_open_url("tel:1"));
++        assert!(!some.allows_open_url("maps://a"));
+         // The embedding app grants less.
+         let narrowed = access(
+             caps(serde_json::json!({ "openUrl": true })),
+diff --git a/crates/nsh-core/src/open_url.rs b/crates/nsh-core/src/open_url.rs
+index ef5c3e8..49c761a 100644
+--- a/crates/nsh-core/src/open_url.rs
++++ b/crates/nsh-core/src/open_url.rs
+@@ -26,24 +26,61 @@ use crate::url_host::ParsedUrl;
+ /// The longest URL opened, in bytes (a `mailto:` link with a body fits).
+ pub const MAX_URL_LEN: usize = 16 * 1024;
+ 
+-/// Schemes never opened: they run code or reach the app's own files and
+-/// data rather than another app.
++/// Schemes never opened, whatever the app's grant: they run code, reach
++/// files, the browser or the app itself, start a system tool, or call and
++/// message people.
+ const REFUSED_SCHEMES: &[&str] = &[
++    // Code, files and data.
+     "javascript",
+     "vbscript",
+     "data",
+     "blob",
++    "filesystem",
+     "file",
+     "about",
+     "asset",
++    "cid",
++    // The browser's own pages and extensions.
++    "chrome",
++    "chrome-extension",
++    "devtools",
++    "moz-extension",
++    "ms-browser-extension",
++    // Connections and transfers.
++    "ws",
++    "wss",
++    "ftp",
++    "ftps",
++    // Tools of the system that take commands from an address.
++    "intent",
++    "ms-msdt",
++    "search",
++    "search-ms",
++    "shell",
++    // Calls, messages and subscriptions.
++    "tel",
++    "sms",
++    "callto",
++    "xmpp",
++    "irc",
++    "news",
++    "nntp",
++    "feed",
++    "webcal",
++    // The app itself.
++    "openchamber",
++    "openchamber-ui",
++    "capacitor",
+ ];
+ 
++/// Schemes a link opens by itself ([`opens_by_itself`]).
++const LINK_SCHEMES: &[&str] = &["http", "https", "mailto"];
++
+ /// Checks a URL an app asks to open: absolute (a scheme), at most
+ /// [`MAX_URL_LEN`] bytes, no whitespace or control characters, and of a
+-/// scheme that opens another app (not `javascript:`, `data:`, `blob:`,
+-/// `file:`, `about:` or `asset:`, and not one letter long: that is a
+-/// Windows path, `C:/…`, which names a file or a program to run). The error
+-/// says what is wrong.
++/// scheme that opens another app (none of `REFUSED_SCHEMES`, and not one
++/// letter long: that is a Windows path, `C:/…`, which names a file or a
++/// program to run). The error says what is wrong.
+ pub fn check_url(url: &str) -> Result<(), String> {
+     if url.len() > MAX_URL_LEN {
+         return Err(format!(
+@@ -74,6 +111,27 @@ pub fn check_url(url: &str) -> Result<(), String> {
+     Ok(())
+ }
+ 
++/// Whether a link opens `url` on a press with no code of the app's in
++/// between (`nsh-base`'s `Link`, `TextView` and rich text): a web page or a
++/// mail. A link of a text the app did not write can name any other app, so
++/// that one opens only by the app's own `openUrl`, after it asked.
++pub fn opens_by_itself(url: &str) -> bool {
++    check_url(url).is_ok()
++        && ParsedUrl::parse(url).is_ok_and(|parsed| LINK_SCHEMES.contains(&parsed.scheme()))
++}
++
++/// Whether `href` may stand on a page or in a terminal as a link that the
++/// browser or the terminal follows without the app: an address
++/// [`opens_by_itself`], or one with no scheme (a path, an `#anchor`). Read
++/// as a browser reads it, which drops the spaces and control characters
++/// around an address and the tabs and newlines in it.
++pub fn is_plain_link(href: &str) -> bool {
++    match ParsedUrl::parse(href) {
++        Ok(parsed) => LINK_SCHEMES.contains(&parsed.scheme()),
++        Err(_) => !has_scheme(href.trim_start_matches(|c: char| c <= ' ')),
++    }
++}
++
+ /// Why an app may not open `url`: what its `openUrl` rejects with when
+ /// the `openUrl` capability does not grant the URL's scheme
+ /// ([`JsError::access_denied`](crate::element::JsError::access_denied),
+@@ -617,9 +675,9 @@ mod tests {
+             "https://example.com/a?b=c#d",
+             "http://localhost:8080",
+             "mailto:ada@example.com?subject=Hi%20there",
+-            "tel:+1-555-0100",
+-            "sms:+15550100",
+             "maps://?q=Paris",
++            "zed://file/a.rs",
++            "Obsidian://open?vault=a",
+             "lb://router/stock/700.HK",
+         ] {
+             assert_eq!(check_url(url), Ok(()), "{url}");
+@@ -651,4 +709,40 @@ mod tests {
+         let long = format!("https://example.com/{}", "a".repeat(MAX_URL_LEN));
+         assert!(check_url(&long).is_err());
+     }
++
++    #[test]
++    fn reserved_schemes_are_refused_however_they_are_written() {
++        for scheme in REFUSED_SCHEMES {
++            for url in [
++                format!("{scheme}:x"),
++                format!("{scheme}://x/y"),
++                format!("{}://x", scheme.to_uppercase()),
++                format!(" {scheme}://x"),
++                format!("\u{1}{scheme}://x"),
++                format!("\t\n{scheme}:x"),
++                format!("{}\t{}://x", &scheme[..1], &scheme[1..]),
++            ] {
++                assert!(check_url(&url).is_err(), "{url:?}");
++                assert!(!opens_by_itself(&url), "{url:?}");
++                assert!(!is_plain_link(&url), "{url:?}");
++            }
++        }
++    }
++
++    #[test]
++    fn a_link_opens_only_pages_and_mail_by_itself() {
++        for url in ["https://a.com", "HTTP://a.com", "mailto:a@b.c"] {
++            assert!(opens_by_itself(url) && is_plain_link(url), "{url}");
++        }
++        for url in ["zed://file/a.rs", "ZED:a", "maps://?q=Paris"] {
++            assert_eq!(check_url(url), Ok(()), "{url}");
++            assert!(!opens_by_itself(url) && !is_plain_link(url), "{url}");
++        }
++        for url in [" zed://a", "\u{1}zed://a", "z\ned://a"] {
++            assert!(!is_plain_link(url), "{url:?}");
++        }
++        for path in ["/docs/a:b", "notes/1", "#a", "?q=1", "//cdn.test/x"] {
++            assert!(!opens_by_itself(path) && is_plain_link(path), "{path}");
++        }
++    }
+ }
+diff --git a/crates/nsh-core/src/runtime/device.rs b/crates/nsh-core/src/runtime/device.rs
+index df8822c..fb40740 100644
+--- a/crates/nsh-core/src/runtime/device.rs
++++ b/crates/nsh-core/src/runtime/device.rs
+@@ -19,8 +19,7 @@ pub(crate) struct Device;
+ #[module(flat)]
+ impl Device {
+     /// Opens `url` outside the app: a web page in the browser, a `mailto:`
+-    /// link in the mail app, a `tel:` link in the phone app, any scheme
+-    /// another app registered. The embedding app may take it first and
++    /// link in the mail app, any scheme another app registered. The embedding app may take it first and
+     /// route it its own way. Resolves with `{ opened }`: whether it opened
+     /// (`false` when no app handles it). Rejects with a `TypeError` for a
+     /// URL it never opens (not absolute, `javascript:`, `data:`, `file:`,
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 5d2dc2a..d296fdb 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -99,7 +99,7 @@ const MOUSE_MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
+ const LINK_SELECTOR = "a.nsh-v[href], a.nsh-link[href]";
+ /** The schemes of the addresses a link of text is drawn as an `a` for
+  * (`textLinkAddress`): what a browser opens from a page. */
+-const TEXT_LINK_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
++const TEXT_LINK_SCHEMES = new Set(["http:", "https:", "mailto:"]);
+ 
+ /**
+  * Whether pointer event `e` holds a modifier key. A click with one on a link
+@@ -9771,7 +9771,7 @@ class Player {
+    * `AttributedText::link_hrefs`) is drawn with as an `a` (`fillRun`), as a
+    * `Link`'s is (`linkHref` under the site's base), or null to draw it as a
+    * span: an address a browser opens from a page (`TEXT_LINK_SCHEMES`: a
+-   * web page, a path of the site, mail and phone links). An `#anchor` is a
++   * web page, a path of the site, mail links). An `#anchor` is a
+    * heading of the text's own document, and any other scheme (an app's own
+    * routes, `javascript:`) is the app's to route: a span. So is a relative
+    * address in an app with no site (`baseURL`), as a file named in a chat:
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 060435e..9734e55 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -9038,7 +9038,7 @@ test("focus() on a link of text focuses its stop", () => {
+   assert.equal(player.linkFocusCall, false);
+ });
+ 
+-test("a link of text is an a for web pages, paths of the site, mail and phone", () => {
++test("a link of text is an a for web pages, paths of the site and mail", () => {
+   const savedDocument = globalThis.document;
+   globalThis.document = { baseURI: "https://page.test/app/n/1" };
+   try {
+@@ -9052,10 +9052,9 @@ test("a link of text is an a for web pages, paths of the site, mail and phone",
+     assert.equal(address("/docs/about"), "https://site.test/docs/about");
+     assert.equal(address("notes/1"), "https://site.test/app/notes/1");
+     assert.equal(address("mailto:me@example.com"), "mailto:me@example.com");
+-    assert.equal(address("tel:+15550100"), "tel:+15550100");
+     // A heading of the text's own document, the app's own routes, scripts
+     // and data: spans, the app's to route.
+-    for (const href of ["#notes", "app:item/42", "myapp://open", "javascript:alert(1)", "JavaScript:alert(1)",
++    for (const href of ["#notes", "tel:+15550100", "app:item/42", "myapp://open", "javascript:alert(1)", "JavaScript:alert(1)",
+       "data:text/html,x", "file:///etc/hosts", undefined, null]) {
+       assert.equal(address(href), null, String(href));
+     }

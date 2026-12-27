@@ -1,4 +1,4 @@
-import { effect, openUrl, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { AgentMentionInfo, ToolPopupContent } from "@/components/chat/message/types";
@@ -18,6 +18,7 @@ import type { FilePart, Part } from "@/lib/opencode/model";
 import { getDirectoryForFilePath } from "@/lib/path-utils";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { glueChipPunctuation, withAttachmentChips, type InlineTextNode } from "./attachment-citation-chips";

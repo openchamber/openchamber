@@ -1,4 +1,4 @@
-import { computed, openUrl, signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { machinePlaceLabel } from "@/components/chat/machinePlaceLabel";
@@ -20,6 +20,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { ChildOpensHere, openChildSession } from "../app/surfaces/open-child";
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { select } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";

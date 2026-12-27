@@ -1,4 +1,4 @@
-import { Canvas, Image, openUrl, Path2D, Text, View, type ImageAsset } from "nsh";
+import { Canvas, Image, Path2D, Text, View, type ImageAsset } from "nsh";
 
 import { MCP_DRAFT_OAUTH_UNSET } from "@/components/sections/mcp/mcpDraft";
 import type { SkillsInstallRequest, SkillsInstallResponse } from "@/lib/api/skills-catalog";
@@ -17,6 +17,7 @@ import type { McpServerStatus } from "@/lib/opencode/model";
 import type { McpDraft } from "@/stores/useMcpConfigStore";
 import type { RegistryResult } from "@/stores/usePluginsStore";
 
+import { openUrl } from "../host/open-url";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
 import { cx } from "./class-names";
 import { Icon } from "./icon";

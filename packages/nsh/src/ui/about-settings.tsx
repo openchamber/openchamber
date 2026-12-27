@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { Signal } from "nsh";
 
 import { dict } from "@/lib/i18n/messages/en";
@@ -8,6 +8,7 @@ import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import { parseCanaryVersion } from "@/lib/updateChannel";
 import type { UpdateChannel } from "@/lib/updateChannel";
 
+import { openUrl } from "../host/open-url";
 import { AboutLogo } from "./about-logo/about-logo";
 import { AboutReleaseNotes } from "./about-release-notes";
 import type { AboutReleaseNotesProps } from "./about-release-notes";

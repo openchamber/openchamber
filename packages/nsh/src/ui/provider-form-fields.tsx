@@ -1,8 +1,9 @@
-import { computed, openUrl, signal, Text, untracked, View } from "nsh";
+import { computed, signal, Text, untracked, View } from "nsh";
 
 import { fieldLabel, visibleFields } from "@/components/sections/providers/provider-oauth";
 import type { FormField, FormValue } from "@/lib/opencode/model";
 
+import { openUrl } from "../host/open-url";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { Input } from "./input/input";

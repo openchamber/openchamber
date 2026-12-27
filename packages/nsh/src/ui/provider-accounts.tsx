@@ -1,10 +1,11 @@
-import { cleanup, keymap, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, keymap, signal, Text, untracked, View } from "nsh";
 
 import { connectionNeedsAuth } from "@/components/sections/providers/providerAuth";
 import type { AccountRenewState, CredentialConnection } from "@/components/sections/providers/providerAuth";
 import { ascendingIdCreatedAt } from "@/lib/opencode/ids";
 import type { IntegrationConnection as ConnectionInfo } from "@/lib/opencode/model";
 
+import { openUrl } from "../host/open-url";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
 import { Button } from "./button";

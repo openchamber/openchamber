@@ -1,5 +1,6 @@
+import { openUrl } from "../../host/open-url";
 import { translateUi } from "../../lib/i18n/ui-translate";
-import { cleanup, computed, effect, openUrl, signal, untracked } from "nsh";
+import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { dropFormDraft, formDraftScope, loadFormDraft, saveFormDraft } from "@/components/chat/formDrafts";
 import { opencodeClient } from "@/lib/opencode/client";
 import { GLOBAL_EVENT_DIRECTORY, syncEventSessionID } from "@/lib/opencode/events";

@@ -1,9 +1,10 @@
-import { computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { reportSettingsSaveState } from "@/lib/persistence";
 import type { ClassifierSource, RoutingState } from "@/lib/routing/routingApi";
 
+import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { Button } from "./button";

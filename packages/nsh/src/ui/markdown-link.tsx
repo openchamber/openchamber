@@ -1,4 +1,4 @@
-import { context, effect, Image, openUrl, signal, Text, View } from "nsh";
+import { context, effect, Image, signal, Text, View } from "nsh";
 import type { JSX, Modifiers, PressEvent } from "nsh";
 
 import type { classifyMarkdownHref } from "@/components/chat/markdown/markdownLinkActions";
@@ -7,6 +7,8 @@ import type { ReferenceLinkChip } from "@/lib/messages/referenceLinkChip";
 import type { SessionMentionChip } from "@/lib/messages/sessionMentionChip";
 import type { SessionLinkTarget } from "@/lib/sessionLinks";
 
+import { openUrl } from "../host/open-url";
+import { openPressedLink } from "../state/app-link-confirmation";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
@@ -168,7 +170,7 @@ function ScreenMarkdownHref(props: MarkdownLinkProps & { href: string }) {
     // open-externally modifier; anything else as a link.
     const file = path();
     if (file && files?.open(probe(), file, opensExternally(event.modifiers), probeKind())) return;
-    void openUrl(props.href);
+    openPressedLink(props.href);
   };
 
   return () => {

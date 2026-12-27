@@ -1,7 +1,7 @@
-import { openUrl } from "nsh";
 import { Menu } from "nsh/desktop";
 import type { MenuItem } from "nsh/desktop";
 
+import { openUrl } from "../host/open-url";
 import { externalUrl } from "./external-url";
 import type { MiniChatTarget } from "./hotkeys";
 import { applicationMenu, normalizeMenuLocale, type MenuShortcuts } from "./menu";
