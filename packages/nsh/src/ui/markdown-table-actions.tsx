@@ -1,5 +1,6 @@
 import { cleanup, Clipboard, platform, signal, View } from "nsh";
 import type { TextViewInline, TextViewTable } from "nsh/base";
+import { DesktopNative } from "openchamber-native";
 
 import { downloadBrowserFile } from "../host/download";
 import { t } from "../lib/i18n";
@@ -8,6 +9,7 @@ import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { rowTooltip } from "./row-tooltip";
+import { toast } from "./toast";
 
 type TableFormat = "csv" | "tsv" | "md";
 type DownloadFormat = Exclude<TableFormat, "tsv">;
@@ -120,9 +122,16 @@ export function TextViewTableActions(props: { table: TextViewTable; nodeText?: C
       return;
     }
   };
-  const download = (format: DownloadFormat) => {
+  const download = async (format: DownloadFormat) => {
     const text = serialize(props.table, format, props.nodeText);
-    if (platform.os !== "web") return;
+    if (platform.os !== "web") {
+      try {
+        await DesktopNative.save(`table.${format}`, format, text);
+      } catch {
+        toast.error(t("filesView.toast.saveFailed"));
+      }
+      return;
+    }
     downloadBrowserFile(`table.${format}`, new Blob([text], {
       type: format === "csv" ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8",
     }));
@@ -146,7 +155,7 @@ export function TextViewTableActions(props: { table: TextViewTable; nodeText?: C
         label={t("markdownRenderer.table.actions.downloadTitle")}
         icon="download"
         formats={DOWNLOAD_FORMATS}
-        onSelect={download}
+        onSelect={(format) => { void download(format); }}
       />
     </View>
   );
