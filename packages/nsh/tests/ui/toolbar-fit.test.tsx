@@ -14,3 +14,12 @@ test("a toolbar drops its parts one by one while the row does not fit, and takes
   await app.waitFor("text:first");
   await app.waitFor("text:second");
 });
+
+test("a toolbar whose row is replaced while it is measured still drops what does not fit", async () => {
+  const app = await open("./toolbar-fit-app.tsx", { platform: "macos", width: 600, height: 200 });
+  await app.waitFor("text:row 1");
+  await app.press("id:replace");
+  await app.waitFor("text:row 4");
+  await app.waitFor("text:folded");
+  expect(app.shows("text:extra")).toBe(false);
+});

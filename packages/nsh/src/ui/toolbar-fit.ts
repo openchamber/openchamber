@@ -7,18 +7,21 @@ export function toolbarFit(steps: number, content: () => string, contentWidth?: 
   let available = 0;
   let row: ViewRef | null = null;
   let fitting = false;
+  let remeasure = false;
 
   const fit = async () => {
+    remeasure = true;
     if (fitting) return;
     fitting = true;
     try {
       while (row && available > 0 && current() < steps) {
+        remeasure = false;
         const measured = current();
+        const roomWhenMeasured = available;
         const width = contentWidth ? await contentWidth() : (await row.measure())?.bounds.size.width;
-        if (width === undefined) return;
         if (current() !== measured) continue;
-        if (width <= available + 1) return;
-        step.set(measured + 1);
+        if (width !== undefined && width > roomWhenMeasured + 1) step.set(measured + 1);
+        else if (!remeasure) return;
       }
     } finally {
       fitting = false;
@@ -39,7 +42,10 @@ export function toolbarFit(steps: number, content: () => string, contentWidth?: 
       if (grew) step.set(0);
       void fit();
     },
-    row: (view: ViewRef | null) => { row = view; },
+    row: (view: ViewRef | null) => {
+      row = view;
+      if (view) void fit();
+    },
     onContent: () => { void fit(); },
   };
 }
