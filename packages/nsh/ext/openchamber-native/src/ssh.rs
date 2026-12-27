@@ -4,10 +4,10 @@
 //! `ssh-manager.mjs`): only the options that cannot take over the connection
 //! or run local commands of ours, no `ControlMaster`, `ProxyCommand` or
 //! `BatchMode` of the user's. The tunnel is `ssh -N -L` to the server's port
-//! on the other machine (`external` mode: the server already runs there);
-//! starting or installing the server over SSH (`managed`) and password
-//! prompts are not built yet and say so. Every connection answers to the
-//! enterprise policy's `remoteMachines`.
+//! on the other machine (`external` mode: the server already runs there), or
+//! one through the ssh that installed and started the server (`managed`, see
+//! `session`). A password goes to ssh through a program it asks (`Auth`).
+//! Every connection answers to the enterprise policy's `remoteMachines`.
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -28,6 +28,10 @@ use crate::hosts::enterprise;
 
 mod door;
 mod editor;
+#[cfg(all(test, unix))]
+mod managed_tests;
+mod remote;
+mod session;
 
 use door::door;
 #[cfg(all(test, unix))]
@@ -48,6 +52,12 @@ struct Connection {
     generation: u64,
     /// Other devices may come in too (see `tunnel_args`).
     shared: bool,
+    /// The sign-in and, for a server this app started, the way to stop it.
+    session: Option<session::Session>,
+    /// This connect started the server.
+    started: bool,
+    /// What this connect found out, until it is saved (`keep_fresh`).
+    fresh: Option<Fresh>,
     status: Value,
     logs: Arc<Mutex<VecDeque<String>>>,
 }
@@ -137,6 +147,11 @@ impl DesktopSsh {
     /// Opens the tunnel of instance `id`; resolves once it is started, its
     /// progress is in `status`.
     pub fn connect(id: String) -> Result<(), String> {
+        let open = connections().lock().map_err(|_| "ssh: lock poisoned")?;
+        if open.get(&id).is_some_and(Connection::opening) {
+            return Ok(());
+        }
+        drop(open);
         start(&id, None)
     }
 
@@ -147,18 +162,13 @@ impl DesktopSsh {
 
     /// Stops and reaps the SSH children owned by this app.
     pub async fn shutdown_all() -> Result<(), String> {
-        let children: Vec<_> = connections()
-            .lock()
-            .map_err(|_| "ssh: lock poisoned")?
-            .drain()
-            .filter_map(|(_, connection)| connection.child)
-            .collect();
+        let ended: Vec<_> = connections().lock().map_err(|_| "ssh: lock poisoned")?.drain().collect();
         let (send, receive) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
-            for mut child in children {
-                let _ = child.kill();
-                let _ = child.wait();
+            for (id, mut connection) in ended {
+                session::close(&id, &mut connection);
             }
+            session::closed(None);
             let _ = send.send(());
         });
         receive.await.map_err(|_| "The SSH shutdown worker stopped".into())
@@ -167,6 +177,7 @@ impl DesktopSsh {
     /// The tunnels' state (JSON list of Electron's `DesktopSshInstanceStatus`),
     /// of `id` only when given.
     pub fn status(id: Option<String>) -> Result<String, String> {
+        keep_fresh();
         let connections = connections().lock().map_err(|_| "ssh: lock poisoned")?;
         let list: Vec<Value> = match id {
             Some(id) => vec![
@@ -254,83 +265,81 @@ fn start(id: &str, dropped: Option<&Forward>) -> Result<(), String> {
         disconnect_inner(id);
     }
     let place = place_of(&instance)?;
-    let remote = instance.get("remoteOpenchamber").cloned().unwrap_or(Value::Null);
-    if remote.get("mode").and_then(Value::as_str) != Some("external") {
-        return Err("Starting OpenChamber over SSH is not available in this build yet: choose an already running server (external)".into());
+    let managed = instance.pointer("/remoteOpenchamber/mode").and_then(Value::as_str) != Some("external");
+    if !managed && place.remote_port.is_none() {
+        return Err("External mode requires a preferred remote OpenChamber port".into());
     }
-    if instance.pointer("/auth/sshPassword/enabled").and_then(Value::as_bool) == Some(true) {
-        return Err("SSH passwords are not available in this build yet: use a key or an agent".into());
-    }
-    let remote_port = place.remote_port.ok_or("Set the server's port on the other machine")?;
     // As in the Electron app, `0.0.0.0` lets other devices in; that is a forward of its own.
     let shared = instance.pointer("/localForward/bindHost").and_then(Value::as_str).map(str::trim) == Some("0.0.0.0")
         && !enterprise::network_access_blocked();
-    let free = |address: &str, port: u16| TcpListener::bind((address, port)).is_ok();
-    let is_free = |port: &u16| free("127.0.0.1", *port) && (!shared || free("0.0.0.0", *port));
-    let local_port = match dropped {
-        Some(Forward { local_port, .. }) => Some(*local_port).filter(is_free)
-            .ok_or_else(|| format!("Port {local_port} is already in use by another program"))?,
-        None => instance
-            .pointer("/localForward/preferredLocalPort")
-            .and_then(Value::as_u64)
-            .and_then(|port| u16::try_from(port).ok())
-            .filter(|port| *port >= 1024 && is_free(port))
-            .or_else(|| (0..20).find_map(|_| free_port().filter(is_free)))
-            .ok_or("No free local port")?,
-    };
     let timeout =
         instance.get("connectionTimeoutSec").and_then(Value::as_u64).unwrap_or(DEFAULT_TIMEOUT_SEC).clamp(5, 600);
-    let args = tunnel_args(&place.command, timeout, local_port, remote_port, shared, can_stay());
-    let another = || Err("Could not confirm that this is still the same machine. Connect again".to_owned());
-    let resolved = dropped.and_then(|_| resolved(&place.command));
-    if dropped.is_some_and(|dropped| resolved.is_none() || resolved != dropped.resolved) {
-        return another();
-    }
+    let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
 
-    // Held until the new ssh is in the list, so that a disconnect comes either before it starts or
+    // Held until the new connection is in the list, so that a disconnect comes either before it or
     // finds it there to end.
     let mut open = connections().lock().map_err(|_| "ssh: lock poisoned")?;
-    let logs = match dropped {
+    let (logs, session, fresh) = match dropped {
         Some(dropped) => match dropped.waiting(&mut open) {
-            Some(connection) if connection.place != place => return another(),
-            Some(connection) => connection.logs.clone(),
+            Some(connection) if connection.place != place => return Err(ANOTHER.into()),
+            // The server to stop and what is not saved yet go on with the next one.
+            Some(connection) => (connection.logs.clone(), connection.session.take(), connection.fresh.take()),
             None => return Ok(()),
         },
-        None => Arc::default(),
+        None => Default::default(),
     };
-    note_port(local_port);
-    let child = spawn_ssh(&args, &logs)?;
-    let local_url = format!("http://127.0.0.1:{local_port}");
-    let status = status_value(id, "forwarding", None, Some(&local_url), Some(local_port), Some(remote_port));
-    let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
-    let command = place.command.clone();
-    open.insert(id.to_owned(), Connection { child: Some(child), place, generation, shared, status, logs });
+    let attempt = session::Attempt {
+        id: id.to_owned(), generation, command: place.command.clone(), remote_port: place.remote_port, instance, shared, managed, timeout,
+        again: dropped.map(|dropped| (dropped.local_port, dropped.resolved.clone())), logs: logs.clone(),
+    };
+    let status = status_value(id, "config_resolved", Some("Resolving SSH command"), None, None, None);
+    open.insert(id.to_owned(), Connection { child: None, place, generation, shared, session, started: false, fresh, status, logs });
+    let work = session::Work::begin(id, session::Kind::Connect);
     drop(open);
-    let mut forward = Forward { id: id.to_owned(), generation, local_port, remote_port, local_url, shared, attempt: u32::from(dropped.is_some()), resolved };
-    // The watching thread reads the saved list when it opens the tunnel again.
+    // The thread reads the saved list when it opens the tunnel again.
     let mut dirs = AppDirs::default();
     dirs.data_dir = nsh_core::data_dir();
     std::thread::spawn(move || {
         let _engine = EngineContext::default().with(dirs).enter();
-        if forward.resolved.is_none() {
-            forward.resolved = self::resolved(&command);
+        let established = attempt.establish();
+        drop(work);
+        match established {
+            Ok(forward) => watch(forward, Duration::from_secs(timeout)),
+            Err(reason) => attempt.failed(&reason),
         }
-        watch(forward, Duration::from_secs(timeout));
     });
     Ok(())
 }
 
 /// What ssh makes of `command` with `~/.ssh/config`: the same words lead to another machine once that
-/// file says so. `None` when ssh does not tell.
-fn resolved(command: &SshCommand) -> Option<String> {
-    let mut ask = Command::new(ssh_program());
-    let (known, settings) = answer_of(ask.arg("-G").args(&command.args).arg(&command.destination), Duration::from_secs(5)).ok()?;
-    known.then_some(settings)
+/// file says so.
+fn resolve(command: &SshCommand, go_on: &dyn Fn() -> bool) -> Result<String, String> {
+    let (known, settings, error) = talk(Command::new(ssh_program()).arg("-G").args(&command.args).arg(&command.destination), None, go_on)?;
+    if known {
+        return Ok(settings);
+    }
+    Err(Some(error.trim()).filter(|error| !error.is_empty()).unwrap_or("Failed to resolve SSH config").to_owned())
 }
 
+/// The local port of the tunnel: `again` only when one is opened again, where the windows expect it.
+fn choose_port(instance: &Value, again: Option<u16>, shared: bool) -> Result<u16, String> {
+    let free = |address: &str, port: u16| TcpListener::bind((address, port)).is_ok();
+    let is_free = |port: &u16| free("127.0.0.1", *port) && (!shared || free("0.0.0.0", *port));
+    if let Some(port) = again {
+        return Some(port).filter(is_free).ok_or_else(|| format!("Port {port} is already in use by another program"));
+    }
+    instance.pointer("/localForward/preferredLocalPort").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port >= 1024 && is_free(port))
+        .or_else(|| (0..20).find_map(|_| free_port().filter(is_free)))
+        .ok_or_else(|| "No free local port".into())
+}
+
+const ANOTHER: &str = "Could not confirm that this is still the same machine. Connect again";
+
 /// Starts ssh with `args`; the command and what ssh writes go to `logs`.
-fn spawn_ssh(args: &[String], logs: &Arc<Mutex<VecDeque<String>>>) -> Result<Child, String> {
+fn spawn_ssh(args: &[String], logs: &Arc<Mutex<VecDeque<String>>>, auth: &session::Auth) -> Result<Child, String> {
     let mut command = Command::new(ssh_program());
+    auth.apply(&mut command);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -340,10 +349,10 @@ fn spawn_ssh(args: &[String], logs: &Arc<Mutex<VecDeque<String>>>) -> Result<Chi
     let mut child = command.spawn().map_err(|error| format!("ssh could not start: {error}"))?;
     push_log(logs, format!("ssh {}", args.join(" ")));
     if let Some(stderr) = child.stderr.take() {
-        let logs = logs.clone();
+        let (logs, auth) = (logs.clone(), auth.clone());
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                push_log(&logs, line);
+                push_log(&logs, auth.clean(&line));
             }
         });
     }
@@ -413,6 +422,11 @@ pub(crate) struct Way {
 impl Connection {
     fn phase(&self) -> &str {
         self.status.get("phase").and_then(Value::as_str).unwrap_or_default()
+    }
+
+    /// Whether a connect is under way.
+    fn opening(&self) -> bool {
+        !["", "idle", "error", "degraded", "ready"].contains(&self.phase())
     }
 
     /// The address of the tunnel while it is ready. Its ssh process is asked itself: once it is gone,
@@ -496,14 +510,14 @@ pub(crate) async fn open_tunnel(id: &str, wanted: &impl Fn() -> bool) -> Result<
     let status = |key: &str| connections().lock().ok()
         .and_then(|open| open.get(id)?.status.get(key).and_then(Value::as_str).map(str::to_owned));
     let place = saved_place(id).ok_or("SSH machine not found")?;
-    let opening = connections().lock().is_ok_and(|open| open.get(id).is_some_and(|connection| connection.place == place
-        && connection.status.get("phase").and_then(Value::as_str) == Some("forwarding")));
+    let opening = connections().lock().is_ok_and(|open| open.get(id).is_some_and(|connection| connection.place == place && connection.opening()));
     if !opening && ready_at(id).is_none() {
         DesktopSsh::connect(id.to_owned())?;
     }
     loop {
         match status("phase").as_deref() {
             Some("ready") => {
+                keep_fresh();
                 let at = status("localUrl").ok_or("The tunnel has no address")?;
                 let led_to = place.text();
                 let url = door(id, &led_to, &at)?;
@@ -511,9 +525,9 @@ pub(crate) async fn open_tunnel(id: &str, wanted: &impl Fn() -> bool) -> Result<
                 let open = Arc::new(move || leads(&id, &place, &at));
                 return if open() { Ok(Way { url, place: Some(led_to), open }) } else { Err("The SSH connection ended".into()) };
             }
-            Some("forwarding") if wanted() => timer(Duration::from_millis(200)).await,
-            Some("forwarding") => return Err("Another server was chosen".into()),
-            _ => return Err(status("detail").unwrap_or_else(|| "The SSH connection failed".into())),
+            None | Some("idle" | "error" | "degraded") => return Err(status("detail").unwrap_or_else(|| "The SSH connection failed".into())),
+            Some(_) if wanted() => timer(Duration::from_millis(200)).await,
+            Some(_) => return Err("Another server was chosen".into()),
         }
     }
 }
@@ -527,23 +541,22 @@ pub(crate) async fn open_tunnel(id: &str, wanted: &impl Fn() -> bool) -> Result<
 /// devices; ssh ends when it cannot hold both. On Linux nobody can: there the wildcard address
 /// alone keeps 127.0.0.1 from every other program.
 fn tunnel_args(command: &SshCommand, timeout: u64, local_port: u16, remote_port: u64, shared: bool, stays: bool) -> Vec<String> {
-    let own = ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none"];
-    let mut args: Vec<String> = own.map(str::to_owned).into();
-    if stays {
-        args.extend(STAY.map(str::to_owned));
-    }
-    args.extend(command.args.iter().cloned());
+    let own = ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none"];
+    let stay: &[&str] = if stays { &STAY } else { &[] };
+    let mut args = session::options(own.iter().chain(stay).copied(), command, cfg!(windows));
     args.extend(["-o".into(), format!("ConnectTimeout={timeout}")]);
+    args.extend(forwards(local_port, remote_port, shared));
+    args.push(command.destination.clone());
+    args
+}
+
+fn forwards(local_port: u16, remote_port: u64, shared: bool) -> Vec<String> {
     let addresses: &[&str] = match shared {
         false => &["127.0.0.1"],
         true if cfg!(target_os = "linux") => &["0.0.0.0"],
         true => &["127.0.0.1", "0.0.0.0"],
     };
-    for address in addresses {
-        args.extend(["-L".into(), format!("{address}:{local_port}:127.0.0.1:{remote_port}")]);
-    }
-    args.push(command.destination.clone());
-    args
+    addresses.iter().flat_map(|address| ["-L".into(), format!("{address}:{local_port}:127.0.0.1:{remote_port}")]).collect()
 }
 
 /// Keeps ssh from leaving its process behind for another one, which would hold the port unseen.
@@ -558,31 +571,49 @@ fn can_stay() -> bool {
 
 /// Whether `command` ended well and what it wrote, waiting for it no longer than `limit`.
 fn answer_of(command: &mut Command, limit: Duration) -> Result<(bool, String), String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let started = Instant::now();
+    match converse(command, None, &|| started.elapsed() < limit)? {
+        Some((well, out, _)) => Ok((well, out)),
+        None => Err(format!("{name} did not answer in time")),
+    }
+}
+
+/// The same with what it wrote as an error, for as long as `go_on` says.
+fn talk(command: &mut Command, input: Option<&str>, go_on: &dyn Fn() -> bool) -> Result<(bool, String, String), String> {
+    converse(command, input, go_on)?.ok_or_else(|| session::CANCELLED.into())
+}
+
+fn converse(command: &mut Command, input: Option<&str>, go_on: &dyn Fn() -> bool) -> Result<Option<(bool, String, String)>, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
+    fn read(from: Option<impl std::io::Read + Send + 'static>) -> impl FnOnce() -> String {
+        let reading = from.map(|mut from| std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = from.read_to_end(&mut text);
+            String::from_utf8_lossy(&text).into_owned()
+        }));
+        move || reading.and_then(|reading| reading.join().ok()).unwrap_or_default()
+    }
     let name = command.get_program().to_string_lossy().into_owned();
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+    let mut child = command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         .map_err(|error| format!("{name} could not start: {error}"))?;
-    let written = child.stdout.take().map(|mut out| std::thread::spawn(move || {
-        let mut text = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut out, &mut text);
-        String::from_utf8_lossy(&text).into_owned()
-    }));
-    let started = Instant::now();
+    if let (Some(input), Some(mut to)) = (input.map(str::to_owned), child.stdin.take()) {
+        // It may be read only after the sign-in.
+        std::thread::spawn(move || std::io::Write::write_all(&mut to, input.as_bytes()));
+    }
+    let (out, error) = (read(child.stdout.take()), read(child.stderr.take()));
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let text = written.and_then(|written| written.join().ok()).unwrap_or_default();
-                return Ok((status.success(), text));
-            }
-            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(10)),
+            Ok(Some(status)) => return Ok(Some((status.success(), out(), error()))),
+            Ok(None) if go_on() => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("{name} did not answer in time"));
+                return Ok(None);
             }
         }
     }
@@ -638,14 +669,62 @@ struct Forward {
     shared: bool,
     /// 1 for a tunnel opened again after a drop, until it is ready.
     attempt: u32,
-    /// Where ssh was told to go when the tunnel opened, see `resolved`.
+    /// Where ssh was told to go when the tunnel opened, see `resolve`.
     resolved: Option<String>,
+    /// The rest of the work before it is ready is done, see `prepare`.
+    prepared: bool,
+    /// The saved OpenChamber password, for a server that was not signed in to yet.
+    password: Option<String>,
+    /// The user's other forwards that did not open.
+    warnings: Vec<String>,
+}
+
+/// A client token and the id of the server that gave it.
+pub(crate) struct Given {
+    pub token: String,
+    pub server_id: Option<String>,
+}
+
+struct Fresh {
+    local_port: u16,
+    given: Option<Given>,
+}
+
+/// Saves what the connects found out: the local port, so that the next one takes the same, and the
+/// sign-in for the saved password. Runs where the rest of the app writes these files, not on the
+/// thread of the connect.
+fn keep_fresh() {
+    let fresh: Vec<_> = {
+        let Ok(mut open) = connections().lock() else { return };
+        open.iter_mut().filter(|(_, connection)| connection.phase() == "ready")
+            .filter_map(|(id, connection)| Some((id.clone(), connection.fresh.take()?, connection.place.text(), connection.logs.clone()))).collect()
+    };
+    for (id, Fresh { local_port, given }, place, logs) in fresh {
+        let signed_in = given.map_or(Ok(()), |given| crate::hosts::keep_given(&id, &place, &format!("http://127.0.0.1:{local_port}"), given));
+        for error in [signed_in, keep_local_port(&id, local_port)].into_iter().filter_map(Result::err) {
+            session::log(&logs, "WARN", &format!("Could not save the connection: {error}"));
+        }
+    }
+}
+
+fn keep_local_port(id: &str, port: u16) -> Result<(), String> {
+    let mut store = read_store()?;
+    let instance = store.get_mut("instances").and_then(Value::as_array_mut)
+        .and_then(|list| list.iter_mut().find(|entry| entry.get("id").and_then(Value::as_str) == Some(id)));
+    let Some(instance) = instance.filter(|entry| entry.pointer("/localForward/preferredLocalPort").and_then(Value::as_u64) != Some(port.into())) else {
+        return Ok(());
+    };
+    if !instance["localForward"].is_object() {
+        instance["localForward"] = json!({});
+    }
+    instance["localForward"]["preferredLocalPort"] = json!(port);
+    write_store(&store)
 }
 
 /// Watches a tunnel until it ends. One that was ready is opened again once, as Electron's
 /// `spawnMonitor` does; when that fails the user has to act.
 fn watch(mut forward: Forward, timeout: Duration) {
-    watch_ssh(&forward, timeout);
+    watch_ssh(&mut forward, timeout);
     if !connections().lock().is_ok_and(|mut open| forward.waiting(&mut open).is_some()) {
         return;
     }
@@ -657,10 +736,12 @@ fn watch(mut forward: Forward, timeout: Duration) {
         && let Some(connection) = forward.waiting(&mut open)
     {
         connection.status = forward.failed(&reason);
+        // Refused by the policy, or it leads elsewhere now: nothing is stopped over there.
+        connection.session = None;
     }
 }
 
-fn watch_ssh(forward: &Forward, timeout: Duration) {
+fn watch_ssh(forward: &mut Forward, timeout: Duration) {
     let started = Instant::now();
     let address = SocketAddr::from(([127, 0, 0, 1], forward.local_port));
     loop {
@@ -678,6 +759,16 @@ fn watch_ssh(forward: &Forward, timeout: Duration) {
         };
         let held = ssh.map_or(Ok(false), |ssh| listens(ssh, forward.local_port, forward.shared))
             .map(|held| held && TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok());
+        if held == Ok(true) && !forward.prepared && let Some(ssh) = ssh && let Err(reason) = {
+            let _work = session::Work::begin(&forward.id, session::Kind::Connect);
+            session::prepare(forward, ssh)
+        } {
+            if let Ok(mut open) = connections().lock() && let Some(connection) = forward.connection(&mut open) && connection.opening() {
+                session::close(&forward.id, connection);
+                connection.status = forward.failed(&reason);
+            }
+            return;
+        }
         if !forward.settle(held, started.elapsed() > timeout) {
             return;
         }
@@ -697,19 +788,29 @@ impl Forward {
 
     /// Whether there is no ssh to watch any more, with the reason kept when it ended by itself.
     fn ended(&self, connection: &mut Connection) -> bool {
-        if connection.child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None))) {
+        let lost = connection.session.as_mut().and_then(session::Session::lost_forward);
+        if lost.is_none() && connection.child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None))) {
             return false;
         }
-        if connection.child.take().is_some() {
-            let detail = connection.logs.lock().ok().and_then(|logs| why_it_ended(logs.iter()));
+        if let Some(mut child) = connection.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let detail = lost.or_else(|| connection.logs.lock().ok().and_then(|logs| why_it_ended(logs.iter())));
             let reason = detail.as_deref().unwrap_or("ssh exited");
-            connection.status = if connection.phase() == "ready" {
+            let was_ready = connection.phase() == "ready";
+            connection.status = if was_ready {
                 let mut status = status_value(&self.id, "degraded", Some(&format!("{reason}. Reconnecting")), None, None, None);
                 status["retryAttempt"] = json!(1);
                 status
             } else {
                 self.failed(reason)
             };
+            if was_ready {
+                // The next try finds its server running, or stops it.
+                connection.session = connection.session.take().and_then(session::Session::between);
+            } else {
+                session::close(&self.id, connection);
+            }
         }
         true
     }
@@ -729,17 +830,19 @@ impl Forward {
             return false;
         }
         if held == Ok(true) {
+            let detail = match self.warnings.as_slice() {
+                [] => "SSH instance is ready".to_owned(),
+                warnings => format!("SSH instance is ready with forward warnings: {}", warnings.join("; ")),
+            };
             connection.status =
-                status_value(&self.id, "ready", None, Some(&self.local_url), Some(self.local_port), Some(self.remote_port));
+                status_value(&self.id, "ready", Some(&detail), Some(&self.local_url), Some(self.local_port), Some(self.remote_port));
+            connection.status["startedByUs"] = json!(connection.started);
             return true;
         }
         if !late {
             return true;
         }
-        if let Some(mut child) = connection.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        session::close(&self.id, connection);
         connection.status = self.failed(&match held {
             Err(reason) => format!("The tunnel did not open in time: {reason}"),
             Ok(_) => "The tunnel did not open in time".to_owned(),
@@ -748,19 +851,24 @@ impl Forward {
     }
 }
 
-/// What the last ssh said about its end: the address it could not listen on, otherwise its last line.
-fn why_it_ended<'a>(lines: impl DoubleEndedIterator<Item = &'a String> + Clone) -> Option<String> {
-    let said = lines.rev().take_while(|line| !line.starts_with("ssh -"));
-    said.clone().find(|line| line.starts_with("bind [")).or_else(|| said.clone().next()).cloned()
+/// What the last ssh said, without the lines of our own (`session::log`).
+fn said_by_ssh<'a>(lines: impl DoubleEndedIterator<Item = &'a String>) -> Vec<&'a str> {
+    let ours = |line: &str| line.strip_prefix('[').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    let mut said: Vec<_> = lines.rev().take_while(|line| !line.starts_with("ssh -")).map(String::as_str).filter(|line| !ours(line)).collect();
+    said.reverse();
+    said
+}
+
+/// The reason in it: the address it could not listen on, otherwise its last line.
+fn why_it_ended<'a>(lines: impl DoubleEndedIterator<Item = &'a String>) -> Option<String> {
+    let said = said_by_ssh(lines);
+    said.iter().rev().find(|line| line.starts_with("bind [")).or(said.last()).map(|line| (*line).to_owned())
 }
 
 fn disconnect_inner(id: &str) {
     let Ok(mut connections) = connections().lock() else { return };
     if let Some(connection) = connections.get_mut(id) {
-        if let Some(mut child) = connection.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        session::close(id, connection);
         connection.status = status_value(id, "idle", None, None, None, None);
     }
 }
@@ -1116,6 +1224,9 @@ fn hold_tunnel_by(id: &str, command: &str, url: &str, child: Child) {
         place: place_of(&machine).unwrap(),
         generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
         shared: false,
+        session: None,
+        started: false,
+        fresh: None,
         status: status_value(id, "ready", None, Some(url), port, Some(3000)),
         logs: Default::default(),
     });
@@ -1206,6 +1317,9 @@ mod tests {
                 place,
                 generation: 0,
                 shared: false,
+                session: None,
+                started: false,
+                fresh: None,
                 status: status_value("tun", "ready", None, Some(&url), Some(port), Some(3000)),
                 logs: Default::default(),
             });
@@ -1288,6 +1402,9 @@ mod tests {
                 place: place_of(&machine(command)).unwrap(),
                 generation: 0,
                 shared: false,
+                session: None,
+                started: false,
+                fresh: None,
                 status: status_value("place", "ready", None, Some("http://127.0.0.1:4100"), Some(4100), Some(3000)),
                 logs: Default::default(),
             });
@@ -1367,11 +1484,14 @@ mod tests {
             place: place_of(&machine).unwrap(),
             generation: 7,
             shared: false,
+            session: None,
+            started: false,
+            fresh: None,
             status: status_value("taken", "forwarding", None, Some(&local_url), Some(local_port), Some(3000)),
             logs: std::sync::Arc::new(std::sync::Mutex::new([format!("debug1: Local forwarding listening on 127.0.0.1 port {local_port}.")].into())),
         });
         let watching = std::thread::spawn(move || {
-            watch(Forward { id: "taken".into(), generation: 7, local_port, remote_port: 3000, local_url, shared: false, attempt: 0, resolved: None }, Duration::from_millis(600));
+            watch(Forward { id: "taken".into(), generation: 7, local_port, remote_port: 3000, local_url, shared: false, attempt: 0, resolved: None, prepared: false, password: None, warnings: Vec::new() }, Duration::from_millis(600));
         });
         let status = loop {
             let status = connections().lock().unwrap()["taken"].status.clone();
@@ -1397,7 +1517,7 @@ mod tests {
             let mut open = connections().lock().unwrap();
             let connection = open.get_mut(id).unwrap();
             connection.status = status_value(id, "forwarding", None, Some(url), Some(4100), Some(3000));
-            Forward { id: id.into(), generation: connection.generation, local_port: 4100, remote_port: 3000, local_url: url.into(), shared: false, attempt: 0, resolved: None }
+            Forward { id: id.into(), generation: connection.generation, local_port: 4100, remote_port: 3000, local_url: url.into(), shared: false, attempt: 0, resolved: None, prepared: false, password: None, warnings: Vec::new() }
         };
         let phase = |id: &str| connections().lock().unwrap()[id].status["phase"].clone();
         let closed = forward("closed");
@@ -1423,12 +1543,11 @@ mod tests {
         use super::{DesktopSsh, SSH_PROGRAM, SSH_TURN, Value, connections, disconnect_inner, json, open_tunnel};
         use nsh_core::element::{AppDirs, EngineContext};
         use std::{future::Future, os::unix::fs::PermissionsExt, pin::pin, task::{Context, Poll, Waker}, time::{Duration, Instant}};
-        // Listens where ssh is told to and notes its arguments, unless the file `down` is there.
         let folder = std::env::temp_dir().join(format!("oc-ssh-again-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let (program, down, runs, config) = (folder.join("ssh"), folder.join("down"), folder.join("runs"), folder.join("config"));
+        let (program, down, runs, config) = (folder.join("ssh"), folder.join("refused"), folder.join("runs"), folder.join("config"));
         std::fs::write(&config, "hostname a").unwrap();
-        std::fs::write(&program, format!("#!/usr/bin/env python3\nimport os, socket, sys, time\nif '-G' in sys.argv: sys.exit(print(open({config:?}).read()))\nopen({runs:?}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nif os.path.exists({down:?}): sys.exit('box is off')\nport = int(sys.argv[sys.argv.index('-L') + 1].split(':')[1])\nheld = socket.create_server(('127.0.0.1', port))\ntime.sleep(60)\n")).unwrap();
+        std::fs::write(&program, include_str!("ssh/stand_ssh.py")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         // As in the app: only this thread knows the data folder.
         let mut dirs = AppDirs::default();
@@ -1482,21 +1601,21 @@ mod tests {
             assert!(since.elapsed() >= Duration::from_millis(1000), "{:?}", since.elapsed());
             let again = until("ready");
             assert_eq!((&again["localUrl"], again["retryAttempt"].as_u64(), started()), (&first["localUrl"], Some(0), count));
-            assert!(std::fs::read_to_string(&runs).unwrap().lines().last().unwrap().contains(&format!("ConnectTimeout={}", 20 + count)));
+            assert!(std::fs::read_to_string(folder.join("calls")).unwrap().contains(&format!("ConnectTimeout={}", 20 + count)));
             assert!((way.open)(), "the windows go on with the address they have");
         }
 
         // A try that fails is the last one.
-        std::fs::write(&down, "").unwrap();
+        std::fs::write(&down, "box is off").unwrap();
         kill();
         let failed = until("error");
         assert_eq!((failed["detail"].as_str(), failed["retryAttempt"].as_u64(), failed["requiresUserAction"].as_bool()), (Some("box is off"), Some(1), Some(true)));
-        stays("error", 4);
+        stays("error", 3);
         std::fs::remove_file(&down).unwrap();
 
         // The machine leads elsewhere by now: in the list, edited behind the app, or in ssh's own file.
         let saved = Value::Object(super::read_store().unwrap());
-        for (count, elsewhere) in [(5, true), (6, false)] {
+        for (count, elsewhere) in [(4, true), (5, false)] {
             DesktopSsh::connect("again".into()).unwrap();
             until("ready");
             kill();
@@ -1520,7 +1639,7 @@ mod tests {
         kill();
         until("degraded");
         DesktopSsh::disconnect("again".into());
-        stays("idle", 7);
+        stays("idle", 6);
 
         // Another program takes the port during the wait: it is told nothing.
         DesktopSsh::connect("again".into()).unwrap();
@@ -1530,7 +1649,7 @@ mod tests {
         let stranger = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
         let taken = until("error");
         assert_eq!((taken["detail"].clone(), taken["requiresUserAction"].as_bool()), (json!(format!("Port {port} is already in use by another program")), Some(true)));
-        stays("error", 8);
+        stays("error", 7);
         stranger.set_nonblocking(true).unwrap();
         assert!(stranger.accept().is_err());
 
@@ -1540,8 +1659,7 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// A machine whose ssh is a program of the test. Files in `folder` steer it: `mute` fails `ssh -G`,
-    /// `gate` holds it until `go` is there and says so with `asked`. `runs` has the arguments of each tunnel.
+    /// A machine whose ssh is a program of the test, steered by files in `folder` (`stand_ssh.py`).
     #[cfg(unix)]
     struct Stand {
         id: &'static str,
@@ -1557,24 +1675,7 @@ mod tests {
             let folder = std::env::temp_dir().join(format!("oc-ssh-{id}-{}", std::process::id()));
             std::fs::create_dir_all(folder.join("data")).unwrap();
             let program = folder.join("ssh");
-            std::fs::write(&program, r#"#!/usr/bin/env python3
-import os, socket, sys, time
-folder, told = os.path.dirname(os.path.abspath(sys.argv[0])), sys.argv[1:]
-there = lambda name: os.path.exists(os.path.join(folder, name))
-if '-G' in told:
-    if there('mute'): sys.exit(1)
-    if there('gate'):
-        open(os.path.join(folder, 'asked'), 'w').close()
-        while not there('go'): time.sleep(0.01)
-    sys.exit(print('hostname a'))
-open(os.path.join(folder, 'runs'), 'a').write(' '.join(told) + '\n')
-held = []
-for at in [told[i + 1] for i, word in enumerate(told) if word == '-L']:
-    address, port = at.split(':')[:2]
-    try: held.append(socket.create_server((address, int(port))))
-    except OSError: sys.exit(f'bind [{address}]:{port}: Address already in use\nCould not request local forwarding.')
-time.sleep(60)
-"#).unwrap();
+            std::fs::write(&program, include_str!("ssh/stand_ssh.py")).unwrap();
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
             *super::SSH_PROGRAM.lock().unwrap() = Some(program.to_string_lossy().into_owned());
             Self { id, folder, _turn: turn }
@@ -1599,6 +1700,10 @@ time.sleep(60)
 
         fn put(&self, name: &str) {
             std::fs::write(self.folder.join(name), "").unwrap();
+        }
+
+        fn gate(&self, call: &str) {
+            std::fs::write(self.folder.join("gate"), call).unwrap();
         }
 
         fn remove(&self, name: &str) {
@@ -1629,11 +1734,11 @@ time.sleep(60)
             self.until("degraded");
         }
 
-        /// Waits until the held `ssh -G` runs.
+        /// Waits until the held call runs.
         fn asked(&self) {
             let since = std::time::Instant::now();
             while !self.folder.join("asked").exists() {
-                assert!(since.elapsed() < std::time::Duration::from_secs(20), "ssh -G was not run");
+                assert!(since.elapsed() < std::time::Duration::from_secs(20), "ssh was not run");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
@@ -1667,8 +1772,7 @@ time.sleep(60)
             let _engine = stand.enter();
             stand.save(bind_host);
             let port = stand.open();
-            // The port is asked about before `ssh -G`, and ssh starts after it.
-            stand.put("gate");
+            stand.gate("forward");
             stand.drop_tunnel();
             stand.asked();
             let stranger = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
@@ -1759,7 +1863,7 @@ time.sleep(60)
         assert_eq!(stand.runs().len(), 1);
         // The app quits while the try is about to start its ssh.
         stand.open();
-        stand.put("gate");
+        stand.gate("-G");
         stand.drop_tunnel();
         stand.asked();
         quit();
@@ -1823,7 +1927,7 @@ time.sleep(60)
         std::fs::remove_file(&config).unwrap();
         let read = String::from_utf8_lossy(&read.stdout).to_lowercase();
         let has = |line: &str| read.lines().any(|read| read == line);
-        assert!(has("exitonforwardfailure yes") && has("controlmaster false") && has("batchmode yes") && has("port 2200"), "{read}");
+        assert!(has("exitonforwardfailure yes") && has("controlmaster false") && has("batchmode no") && has("port 2200"), "{read}");
         assert!(!read.contains("controlpath /") && !has("forkafterauthentication yes"), "{read}");
     }
 

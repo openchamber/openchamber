@@ -280,11 +280,18 @@ pub(crate) async fn switch_target(id: &str, wanted: &impl Fn() -> bool) -> Resul
     }
     let saved = saved_host(id).map_err(|error| SwitchOutcome::refused("missing", error))?;
     let ssh = over_ssh(id, saved.as_ref()).map_err(|error| SwitchOutcome::refused("missing", error))?;
+    // A tunnel that opens may bring a new sign-in with it.
+    let (saved, tunnel) = if ssh {
+        let way = crate::ssh::open_tunnel(id, wanted).await.map_err(|error| SwitchOutcome::refused("ssh", error))?;
+        (saved_host(id).map_err(|error| SwitchOutcome::refused("missing", error))?, Some(way))
+    } else {
+        (saved, None)
+    };
     let Some(entry) = saved.clone().or_else(|| ssh.then(|| json!({}))) else {
         return Err(SwitchOutcome::refused("missing", "This server is no longer saved"));
     };
-    let way = if ssh {
-        crate::ssh::open_tunnel(id, wanted).await.map_err(|error| SwitchOutcome::refused("ssh", error))?
+    let way = if let Some(way) = tunnel {
+        way
     } else {
         let url = entry_address(&entry)
             .ok_or_else(|| SwitchOutcome::refused("relay", "This build cannot connect through the relay yet"))?;
@@ -568,6 +575,21 @@ fn keep_token(store: &mut Map<String, Value>, id: &str, address: &str, token: St
     }
     entry.insert("clientToken".into(), Value::String(token));
     mark_own_address(&mut hosts[known]);
+}
+
+/// Keeps the sign-in machine `id`'s server gave for the saved password, for the place its tunnel led to.
+pub(crate) fn keep_given(id: &str, place: &str, address: &str, given: crate::ssh::Given) -> Result<(), String> {
+    let mut store = read_store()?;
+    keep_token(&mut store, id, address, given.token, Some(place));
+    let entry = store.get_mut("hosts").and_then(Value::as_array_mut)
+        .and_then(|hosts| hosts.iter_mut().find(|host| host.get("id").and_then(Value::as_str) == Some(id)));
+    if let Some(entry) = entry.and_then(Value::as_object_mut) {
+        match given.server_id {
+            Some(server_id) => entry.insert("serverId".into(), Value::String(server_id)),
+            None => entry.remove("serverId"),
+        };
+    }
+    write_store(&store)
 }
 
 /// Says that the credentials of `host`, just given by the user, are for its address on this Mac.

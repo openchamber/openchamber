@@ -47,12 +47,15 @@ export class NativeEvents {
     }
   }
 
+  private readonly sshWatches = new Map<string, object>();
+
   watchSsh(id: string): void {
+    const watch = {};
+    this.sshWatches.set(id, watch);
     let last = "";
-    let polls = 0;
     const statusSchema = z.array(z.looseObject({ phase: z.string() }));
     const tick = () => {
-      polls += 1;
+      if (this.sshWatches.get(id) !== watch) return;
       const list = statusSchema.safeParse(JSON.parse(DesktopSsh.status(id)));
       const status = list.success ? list.data[0] : undefined;
       if (status) {
@@ -61,7 +64,10 @@ export class NativeEvents {
           last = key;
           this.emit("openchamber:ssh-instance-status", jsonValue.parse(status));
         }
-        if (status.phase === "error" || status.phase === "idle" || polls > 1200) return;
+        if (status.phase === "error" || status.phase === "idle") {
+          this.sshWatches.delete(id);
+          return;
+        }
       }
       setTimeout(tick, status?.phase === "ready" ? 10_000 : 1_000);
     };

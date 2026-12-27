@@ -64,12 +64,16 @@ impl Led {
     /// that it closed, so if it still listens there, it did all along. On Windows another program can
     /// listen on the same port beside ssh, so there the connection itself (from `client`) must be ssh's.
     fn took(&self, ssh: Holder, client: SocketAddr) -> bool {
-        let its_own = if cfg!(windows) {
-            windows_connections().is_ok_and(|all| server_of(&all, self.ssh, client) == Some(ssh.pid))
-        } else {
-            listens(ssh.pid, self.ssh.port(), ssh.shared) == Ok(true)
-        };
-        its_own && self.holder() == Some(ssh)
+        took(ssh.pid, ssh.shared, self.ssh, client) && self.holder() == Some(ssh)
+    }
+}
+
+/// Whether process `pid` took the connection from `client` to `server`, see `Led::took`.
+pub(super) fn took(pid: u32, shared: bool, server: SocketAddr, client: SocketAddr) -> bool {
+    if cfg!(windows) {
+        windows_connections().is_ok_and(|all| server_of(&all, server, client) == Some(pid))
+    } else {
+        listens(pid, server.port(), shared) == Ok(true)
     }
 }
 
