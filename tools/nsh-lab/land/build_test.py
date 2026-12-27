@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 # Compiles ext/ once per content, like Cargo. `slow` in a source makes it take long.
@@ -552,6 +553,100 @@ class Compressed(unittest.TestCase):
             self.assertEqual(before[1], f"{root}/bin|{path}|first|{web}")
             (root / "scripts/nsh").write_text("other settings")
             self.assertEqual(run("remember_cargo; cargo_ahead web", "third").strip(), "The settings of the compile are others now")
+
+    def test_of_two_layers_one_goes_into_the_cache_whole(self):
+        """The real locks, mounts and merges. A commit is called like its Rust, and compiling it leaves a file of that name."""
+        source = Path(__file__).with_name("worker.sh").read_text()
+        functions = source[source.index("said() {"):source.index("# Every change of our Rust or the engine leaves its own copy")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            script = root / "script.sh"
+            script.write_text(f"""set -euo pipefail
+L=$NSH_LAND_ROOT verb=$1 commit=$2 layer=${{NSH_LAND_LAYER:-warm}}
+{functions}
+rust_of() {{ echo "$1"; }}
+trim_cache() {{ :; }}
+verify() {{ [[ $commit != bad ]] || return 1; touch "$L/cache/$commit"; echo "$commit" > "$L/cache/rust"; }}
+case $verb in
+  fill) if [[ -n ${{NSH_LAND_ABOVE:-}} ]]; then verify; else
+    mkdir -p "$L/$layer"/{{cache,dot}}/{{files,work}}; cp "$L/cache/rust" "$L/$layer/below"
+    above "$L/repo" fill "$commit"; echo "$commit" > "$L/$layer/rust"; fi ;;
+  verify) if [[ -n ${{NSH_LAND_ABOVE:-}} ]]; then verify; else run_round parent gate "${{3:-}}"; fi ;;
+  unspeculate) drop_spec ;;
+esac
+""")
+
+            def run(*words, layer="warm"):
+                return subprocess.run(["bash", str(script), *words], env={**os.environ, "NSH_LAND_ROOT": str(root), "NSH_LAND_LAYER": layer}, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+            def holds():
+                return sorted(path.name for path in (root / "cache").iterdir() if path.name != "rust"), (root / "cache/rust").read_text().strip(), [name for name in ("warm", "spec") if (root / name / "cache").exists()]
+
+            def start():
+                for name in ("cache", "warm", "spec", "repo"):
+                    subprocess.run(["sudo", "-n", "rm", "-rf", str(root / name)], check=True)
+                (root / "cache").mkdir()
+                (root / "repo/packages/nsh/.nsh").mkdir(parents=True)
+                (root / "cache/rust").write_text("old\n")
+                run("fill", "one")
+                run("fill", "both", layer="spec")
+                self.assertEqual(holds(), ([], "old", ["warm", "spec"]))
+
+            start()
+            run("verify", "one", "check")
+            self.assertFalse((root / "warm/landed").exists())
+            for _ in range(2):  # And another round with the same Rust.
+                self.assertIn("compiled already", run("verify", "one"))
+                self.assertEqual((holds(), (root / "warm/landed").exists()), (([], "old", ["warm", "spec"]), True))
+            self.assertIn("compiled already", run("verify", "both"))
+            self.assertEqual((holds(), (root / "warm/landed").exists()), ((["both"], "both", []), False))
+            start()  # Other Rust lands in between.
+            run("verify", "one")
+            self.assertNotIn("compiled already", run("verify", "other"))
+            self.assertEqual(holds(), (["one", "other"], "other", []))
+            start()  # The second one is refused, the first one has landed.
+            run("verify", "one")
+            run("unspeculate", "-")
+            self.assertEqual(holds(), ([], "old", ["warm"]))
+            run("verify", "one")
+            self.assertEqual(holds(), (["one"], "one", []))
+            start()  # The first one is refused, and the next compile takes its layer.
+            run("unspeculate", "-")
+            self.assertEqual((holds(), (root / "warm/landed").exists()), (([], "old", ["warm"]), False))
+            start()  # Killed while the second one went into the cache.
+            run("verify", "one")
+            (root / "spec/adopting").touch()
+            run("verify", "both")
+            self.assertEqual(holds(), (["both"], "both", []))
+            start()  # The same, and then its author leaves: what is half in the cache goes in whole.
+            run("verify", "one")
+            (root / "spec/adopting").touch()
+            run("unspeculate", "-")
+            self.assertEqual(holds(), ([], "old", ["warm", "spec"]))
+            self.assertNotIn("compiled already", run("verify", "other"))
+            self.assertEqual(holds(), (["both", "other"], "other", []))
+            start()  # A speculative compile that failed leaves no layer behind.
+            (root / "spec/rust").unlink()
+            run("verify", "one")
+            self.assertEqual(holds(), (["one"], "one", []))
+
+    def test_packages_for_other_platforms_are_seen_by_their_command(self):
+        build = runpy.run_path(str(HERE / "build"))
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder).resolve() / "build"
+            script.write_text("import time\ntime.sleep(60)\n")
+            look = build["separate_builds"]
+            with mock.patch.dict(look.__globals__, LAND=script.parent, LINE=script.parent / "line"):
+                for words, seen in ((["--reason", "macos-windows"], True), (["--keep"], False)):
+                    other = subprocess.Popen([sys.executable, str(script), *words])
+                    self.addCleanup(other.wait)
+                    self.addCleanup(other.kill)
+                    time.sleep(0.5)
+                    self.assertEqual((other.pid in look(), other.pid in look(waiting=True)), (seen, False))
+                    if seen:
+                        (script.parent / "line/place").mkdir(parents=True)
+                        (script.parent / f"line/place/1.000-{other.pid}").touch()
+                        self.assertEqual(look(waiting=True), {other.pid})
 
     def test_only_what_makes_a_base_has_one_prepared_before_the_landing(self):
         source = Path(__file__).with_name("worker.sh").read_text()

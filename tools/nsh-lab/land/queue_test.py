@@ -38,6 +38,13 @@ if [ "$1" = warm ]; then
   mkdir -p "$NSH_LAND_ROOT/engines"
   touch "$NSH_LAND_ROOT/engines/$(RUST_OF)"
 fi
+if [ "$1" = speculate ]; then
+  [ -e "$NSH_LAND_ROOT/speculates" ] || exit 78
+  [ ! -e "$NSH_LAND_ROOT/no-memory" ] || exit 75
+  sleep "$(cat "$NSH_LAND_ROOT/spec-delay" 2>/dev/null || echo 1)"
+  cd "$NSH_LAND_ROOT/repo"
+  [ ! -e "$NSH_LAND_ROOT/spec-broken" ] && ! git grep -q NOTRUST "$2" -- packages || { echo "FAILED native-check"; exit 65; }
+fi
 if [ "$1" = rehearse ]; then sleep "$(cat "$NSH_LAND_ROOT/rehearse-delay" 2>/dev/null || echo 0)"; exit "$(cat "$NSH_LAND_ROOT/rehearse-code" 2>/dev/null || echo 0)"; fi
 if [ "$1" = engine ]; then if [ -e "$NSH_LAND_ROOT/engines/$2" ]; then echo kept; else echo missing; fi; fi
 if [ "$1" = smoke ] && git -C "$NSH_LAND_ROOT/repo" grep -q SHUT "$2" -- packages; then echo "VERDICT FAIL"; exit 1; fi
@@ -229,7 +236,7 @@ class Queue(unittest.TestCase):
         return self.git("log", "--format=%s", "port/nsh", cwd=self.hub).split("\n")[:-2]
 
     def calls(self, verb):
-        return [line.split()[1] for line in (self.worker / "calls").read_text().splitlines() if line.startswith(verb)]
+        return [" ".join(line.split()[1:2]) for line in (self.worker / "calls").read_text().splitlines() if line.startswith(verb)]
 
     @contextlib.contextmanager
     def held(self, processes):
@@ -435,6 +442,81 @@ class Queue(unittest.TestCase):
         self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
         self.assertEqual((len(self.calls("warm")), len(self.calls("verify"))), (2, 2))
 
+    def speculation(self, first="a rust", second="b rust", **files):
+        """Two changes with new Rust, the second one submitted when the first one compiles."""
+        self.env.update(NSH_LAND_JOINS="0", NSH_LAND_LOOKS="0.5")
+        for name, text in {"warm-delay": "15", "speculates": "", **{name.replace("_", "-"): text for name, text in files.items()}}.items():
+            (self.worker / name).write_text(text)
+        one = self.submit("a", first, "../patches/one")
+        self.wait_for_calls("warm", 1)
+        return {"a": one, "b": self.submit("b", second, "../patches/two")}
+
+    def counts(self, *verbs):
+        return [len(self.calls(verb)) for verb in verbs]
+
+    def test_the_next_rust_compiles_on_top_of_what_compiles_now(self):
+        answers = self.finish(self.speculation())
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        self.assertEqual((self.landed(), self.counts("warm", "speculate", "verify", "unspeculate")), (["fix: b", "fix: a"], [1, 1, 2, 0]))
+
+    def test_what_stood_on_a_refused_change_is_thrown_away_and_blamed_for_nothing(self):
+        # It passes the compile and fails its round.
+        processes = self.speculation(first="BAD", spec_delay="60")
+        self.wait_for_calls("speculate", 1)
+        (self.worker / "warm-delay").write_text("1")
+        answers = self.finish(processes)
+        self.assertEqual([code for _, code in answers.values()], [1, 0], answers)
+        self.assertNotIn("again", answers["b"][0])
+        self.assertEqual((self.landed(), self.counts("speculate", "verify")), (["fix: b"], [1, 2]))
+        # The third one can be for the refused copy, before its author comes again.
+        self.assertIn(len(self.calls("warm")), (2, 3))
+        self.assertGreater(len(self.calls("unspeculate")), 0)
+
+    def test_nobody_hears_of_a_speculative_compile_that_fails(self):
+        answers = self.finish(self.speculation(spec_broken=""))
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        # The same two are not tried again.
+        self.assertEqual((self.landed(), self.counts("warm", "speculate", "verify")), (["fix: b", "fix: a"], [2, 1, 2]))
+
+    def test_what_is_ready_waits_and_does_not_compile_again(self):
+        answers = self.finish(self.speculation(spec_delay="0"))
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        self.assertEqual(self.counts("warm", "speculate", "verify"), [1, 1, 2])
+
+    def test_a_killed_speculation_holds_nobody_up(self):
+        processes = self.speculation(spec_delay="60", warm_delay="8")
+        self.wait_for_calls("speculate", 1)
+        found = subprocess.run(["pgrep", "-f", f"{self.home}/repo .*land.py speculate$"], stdout=subprocess.PIPE, text=True).stdout.split()
+        self.assertEqual(len(found), 1)
+        os.kill(int(found[0]), signal.SIGKILL)
+        answers = self.finish(processes)
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        self.assertEqual(self.counts("warm", "verify"), [2, 2])
+        self.assertGreater(len(self.calls("unspeculate")), 0)
+
+    def test_without_room_the_next_rust_waits_as_before(self):
+        answers = self.finish(self.speculation(no_memory=""))
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        self.assertEqual(self.counts("warm", "verify"), [2, 2])
+        self.assertGreater(len(self.calls("speculate")), 1)
+        self.assertFalse((self.home / "spec.json").exists())
+
+    def test_only_one_compile_at_a_time_stands_on_another(self):
+        processes = self.speculation(spec_delay="20")
+        self.wait_for_calls("speculate", 1)
+        processes["c"] = self.submit("c", "c rust", "../patches/three")
+        answers = self.finish(processes)
+        self.assertEqual([code for _, code in answers.values()], [0, 0, 0], answers)
+        self.assertEqual((self.landed(), self.counts("warm", "speculate", "verify")), (["fix: c", "fix: b", "fix: a"], [2, 1, 3]))
+
+    def test_a_speculative_compile_ends_when_its_author_leaves(self):
+        processes = self.speculation(spec_delay="60")
+        self.wait_for_calls("speculate", 1)
+        processes["b"].kill()
+        processes.pop("b").communicate()
+        self.wait_for_calls("unspeculate", 1)
+        self.assertEqual(self.finish(processes)["a"][1], 0)
+
     def test_a_patch_that_does_not_apply_sends_only_its_own_change_back(self):
         spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
         land = importlib.util.module_from_spec(spec)
@@ -599,6 +681,43 @@ class Queue(unittest.TestCase):
         self.assertIn("changed on the branch in the same places", said)
         self.assertEqual(self.landed(), ["fix: wide", "fix: c"])
         self.assertFalse((self.home / "hold.json").exists())
+
+    def test_during_a_cut_only_the_named_copies_land(self):
+        (self.home / "cut").write_text("fix other\n")
+        waits = self.submit("a", "a2")
+        self.assertEqual(self.finish_one(self.submit("fix", "fix"))[1], 0)
+        self.assertIsNone(waits.poll())
+        self.assertEqual(self.landed(), ["fix: fix"])
+        self.assertIn("Cut:     only fix, other may land", subprocess.run([str(self.home / "land"), "status"], env=self.env, text=True, stdout=subprocess.PIPE).stdout)
+        (self.home / "cut").unlink()
+        said, code = self.finish({"a": waits})["a"]
+        self.assertEqual(code, 0, said)
+        self.assertIn("a version is tested by hand", said)
+        self.assertEqual(self.landed(), ["fix: a", "fix: fix"])
+
+    def test_a_cut_does_not_leave_new_rust_behind_a_compile_that_may_not_land(self):
+        waits = self.speculation(spec_delay="0")
+        for _ in range(400):
+            if (self.home / "spec.json").exists() and json.loads((self.home / "spec.json").read_text())["state"] == "ready":
+                break
+            time.sleep(0.1)
+        (self.home / "cut").write_text("fix\n")
+        (self.worker / "warm-delay").write_text("1")
+        said, code = self.finish_one(self.submit("fix", "fix rust", "../patches/three"))
+        self.assertEqual(code, 0, said)
+        self.assertEqual((self.landed(), [one.poll() for one in waits.values()]), (["fix: fix"], [None, None]))
+        (self.home / "cut").unlink()
+        answers = self.finish(waits)
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        # They were in the queue before the file was there.
+        self.assertIn("a version is tested by hand", answers["a"][0])
+
+    def test_a_named_copy_does_not_wait_for_a_held_one_that_is_not_named(self):
+        self.hold_copy("wide", src_a="wide")
+        (self.home / "cut").write_text("fix\n")
+        said, code = self.finish_one(self.submit("fix", "fix", "a"))
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("a version is tested by hand", said)
 
     def hold_copy(self, name, **files):
         """A copy with these edits, held."""

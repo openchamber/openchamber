@@ -56,6 +56,12 @@ BATCH = 1000
 RUST = [*(f"packages/nsh/{name}" for name in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")), "packages/nsh/tools/i18n/catalog.mjs", "packages/nsh/tools/i18n/codegen.mjs", "packages/ui/src/lib/i18n/messages"]
 # The changes that the worker compiles or has compiled beside the rounds.
 WARM = ROOT / "warm.json"
+# The next changes with new Rust, which the worker compiles on top of those in WARM before they have landed, one such compile at a time.
+SPEC = ROOT / "spec.json"
+SPECULATED = ROOT / "speculated.jsonl"
+SPECULATION_OFF = 78
+# Seconds until it asks again whether the worker has room for that.
+LOOKS = float(os.environ.get("NSH_LAND_LOOKS", 15))
 # Changes with new Rust that are still being checked by their authors, one file for each copy.
 EARLY = ROOT / "early"
 # The branch can get other Rust while one compiles. It compiles once more, and after that it does not give way again.
@@ -643,6 +649,12 @@ def held():
     return note if note and time.time() - note["at"] < HELD_FOR and Path(note["copy"]).exists() else None
 
 
+def goes_first():
+    """The held copy, unless a cut keeps it: nobody waits for what may not land itself."""
+    note, named = held(), named_by_the_cut()
+    return note if note and (named is None or Path(note["copy"]).name in named) else None
+
+
 def let_go(copy):
     if copy and (read_json(HOLD) or {}).get("copy") == str(copy):
         HOLD.unlink(missing_ok=True)
@@ -653,11 +665,25 @@ def edited(base, change):
     return set(git("diff", "--name-only", "--no-renames", base, change).splitlines()) - {INVENTORY, LAYOUTS, *SERIES}
 
 
+def named_by_the_cut():
+    """While somebody tests one version by hand, only the copies whose names are in this file land. None when there is no such file."""
+    with contextlib.suppress(FileNotFoundError):
+        return set((ROOT / "cut").read_text().split())
+    return None
+
+
+def kept_by_the_cut(ticket):
+    """A check lands nothing, and what takes back a broken change waits for nobody."""
+    named = named_by_the_cut()
+    return named is not None and not (ticket.check or "culprit" in ticket.state or ticket.copy and Path(ticket.copy).name in named)
+
+
 def give_way(tickets):
     """Those of the queue that may go now, in their order. A wide change is refused again and again when others land in its files while
     its author checks it. For a held copy they wait, also before it is in the queue, and it goes first. A check lands nothing, and what
     takes back a broken change waits for nobody."""
-    note = held()
+    tickets = [ticket for ticket in tickets if not kept_by_the_cut(ticket)]
+    note = goes_first()
     if not note:
         return tickets
     free = [ticket for ticket in tickets if ticket.check or "culprit" in ticket.state]
@@ -744,9 +770,9 @@ def split(batch, report):
 
 
 def rust(commit):
-    """What the compiled part of the app is made of in this commit; `rust_of` in worker.sh means the same."""
+    """What the compiled part of the app is made of in this commit, as one hash; `rust_of` in worker.sh means the same."""
     listed = git("ls-tree", "-r", commit, "--", *RUST).splitlines()
-    return [line for line in listed if not re.search(r"\.(md|d\.ts)$|/Cargo\.lock$", line)]
+    return hashlib.sha256("\n".join(line for line in listed if not re.search(r"\.(md|d\.ts)$|/Cargo\.lock$", line)).encode()).hexdigest()
 
 
 def compiles_long(ticket, tip, keep=True):
@@ -869,11 +895,9 @@ def compiled(batch):
 
 
 def holds_rust(commit, *states):
-    done = read_json(WARM) or {}
     # A compile that was killed leaves its note behind.
-    if done.get("state") not in (states or ("ready",)) or time.time() - done.get("ready", done["since"]) > COMPILED_FOR:
-        return False
-    return rust(done["commit"]) == rust(commit)
+    notes = [note for path in (WARM, SPEC) if (note := read_json(path)) and note["state"] in (states or ("ready",)) and time.time() - note.get("ready", note["since"]) <= COMPILED_FOR]
+    return bool(notes) and rust(commit) in {rust(note["commit"]) for note in notes}
 
 
 def alive(note):
@@ -990,10 +1014,10 @@ def next_batch(tickets, tip):
     round of its own kind. Everything else goes on landing meanwhile. So does a change to what makes a base, until one is made with it."""
     tickets = with_one_base(tickets, tip)
     long = [ticket for ticket in tickets if compiles_long(ticket, tip)]
-    names = (read_json(WARM) or {}).get("tickets", [])
-    batch = compose([ticket for ticket in long if ticket.name in names], tip) if names else []
-    if compiled(batch):
-        return batch
+    for path in (WARM, SPEC):
+        names = (read_json(path) or {}).get("tickets", [])
+        if compiled(batch := compose([ticket for ticket in long if ticket.name in names], tip)):
+            return batch
     for ticket in long:
         if not ticket.result_path.exists() and compiled(batch := compose([ticket], tip)):
             return batch
@@ -1006,9 +1030,9 @@ def gives_way_no_more(ticket):
     return ticket.state.get("compiles", 0) > RECOMPILES or ticket.state.get("warm_faults", 0) >= 4
 
 
-def start_warming():
+def start_warming(verb="warm"):
     with (ROOT / "warm.log").open("ab") as log:
-        subprocess.Popen([str(ROOT / "land"), "warm"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
+        subprocess.Popen([str(ROOT / "land"), verb], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
 
 
 def warm(_):
@@ -1022,9 +1046,147 @@ def warm(_):
             pass
 
 
+def stack(tickets, head):
+    """As `compose`, but on changes that have not landed: whoever does not fit is left out and hears nothing of it."""
+    members = []
+    for ticket in tickets:
+        if ticket.check or ticket.merged or min(member.state["cap"] for member in [*members, ticket]) <= len(members):
+            continue
+        try:
+            tree = rebase(ticket.base, ticket.change, head)
+        except Refused:
+            continue
+        if rust(tree) != rust(head):
+            head = commit_tree(tree, head, ticket.message)
+            members.append(ticket)
+    return head, members
+
+
+def brings(ticket, tip, commit):
+    """Whether this change alone makes the Rust of that commit."""
+    try:
+        return rust(rebase(ticket.base, ticket.change, tip)) == rust(commit)
+    except Refused:
+        return False
+
+
+def speculates():
+    """Whether a process still looks after the speculative compile. One that was killed leaves its note as it was."""
+    with (ROOT / "spec.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def stands(note):
+    """Whether what the speculative compile makes can still land: the changes below it are on the branch or about to be, and its own
+    are what they were."""
+    if note["state"] == "compiling" and not speculates() or time.time() - note.get("ready", note["since"]) > COMPILED_FOR:
+        return False
+    # Before the tip: a change leaves the queue only after the branch has it.
+    line, done, tip = waiting(), read_json(WARM) or {}, git("rev-parse", TIP)
+    # Of those only what may go now: the next compile waits for this one, and it would wait for a change that waits itself.
+    line = {ticket.name: ticket for ticket in [*give_way(line), *(ticket for ticket in line if ticket.state.get("running"))]}
+    landed = rust(tip) == rust(note["first"])
+    if not landed and (rust(tip) != note["under"] or done.get("state") not in ("compiling", "ready") or rust(done["commit"]) != rust(note["first"]) or not line.keys() >= set(note["on"])):
+        return False
+    if not line.keys() >= set(note["tickets"]):
+        return False
+    own = [line[name] for name in note["tickets"]]
+    if any(ticket.state.get("running") for ticket in own):
+        return True
+    head, members = stack(own, tip if landed else note["first"])
+    return len(members) == len(own) and rust(head) == rust(note["commit"])
+
+
+def speculate(_):
+    """While the worker compiles for the queue, the next changes compile on top of that. A second one leaves at once."""
+    with (ROOT / "spec.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        failed = set()
+        if (left := read_json(SPEC)) and left["state"] == "compiling":  # Of a process that was killed.
+            SPEC.unlink(missing_ok=True)
+            worker("unspeculate", output=subprocess.DEVNULL)
+        while (done := read_json(WARM)) and done["state"] == "compiling" and time.time() - done["since"] < COMPILED_FOR:
+            # Until then a change joins that compile instead, unless it began before its own change was in the queue.
+            if (done["early"] or time.time() - done["since"] > JOINS_FOR) and speculate_on(done, failed) == SPECULATION_OFF:
+                return
+            time.sleep(LOOKS)
+
+
+def note_speculation(event, note, **more):
+    with contextlib.suppress(OSError), SPECULATED.open("a") as log:
+        log.write(json.dumps({"at": time.time(), "event": event, "commit": note["commit"], "whose": note["whose"], **more}) + "\n")
+
+
+def speculate_on(done, failed):
+    """One such compile. Nobody hears of its failure: each change compiles again with what is really below it."""
+    if (ready := read_json(SPEC)) and stands(ready):
+        return None
+    tip = git("rev-parse", TIP)
+    tickets = [ticket for ticket in with_one_base(give_way(waiting()), tip) if ticket.source == SOURCE and not ticket.state.get("running") and not gives_way_no_more(ticket)]
+    tickets = [ticket for ticket in tickets if compiles_long(ticket, tip, keep=False)]
+    below = [ticket for ticket in tickets if ticket.name in done["tickets"] or done["early"] and brings(ticket, tip, done["commit"])]
+    # A check lands nothing, and what compiles for an older branch compiles again.
+    if not below or rust(tip) != rust(done["tip"]) or any(ticket.check for ticket in below):
+        return None
+    head, members = stack([ticket for ticket in tickets if ticket not in below], done["commit"])
+    if not members or rust(head) in failed:
+        return None
+    note = {"on": [ticket.name for ticket in below], "first": done["commit"], "under": rust(tip), "tickets": [ticket.name for ticket in members], "commit": head, "since": time.time(), "state": "compiling",
+            "whose": [Path(ticket.copy).name if ticket.copy else ticket.message.split("\n")[0] for ticket in members]}
+    git("update-ref", "refs/land/spec", head)
+    write_json(SPEC, note)
+    log = QUEUE / "rounds" / f"spec-{head}.log"
+    log.parent.mkdir(exist_ok=True)
+    with log.open("wb") as output:
+        try:
+            send(head, done["commit"], "spec")
+            code = worker("speculate", head, done["commit"], output=output, gives_way=lambda: not stands(note)).returncode
+        except GaveWay:
+            output.write(b"What it stood on or its own changes are others now\n")
+            code = None
+            worker("unspeculate", output=output)
+        except Refused as error:
+            output.write(f"{error}\n".encode())
+            code = 255
+    for old in sorted(log.parent.glob("spec-*.log"), key=lambda path: path.stat().st_mtime)[:-20]:
+        old.unlink()
+    if code == 0 and read_json(SPEC) != note:  # `drop_speculation` was faster.
+        code = None
+    if code not in (75, SPECULATION_OFF):  # That one never started, or made room.
+        note_speculation("thrown away" if code is None else "failed" if code else "ready", note, since=note["since"], code=code)
+    if code == 0:
+        write_json(SPEC, {**note, "state": "ready", "ready": time.time()})
+    else:
+        SPEC.unlink(missing_ok=True)
+        if code not in (None, 75, SPECULATION_OFF):
+            failed.add(rust(head))
+    return code
+
+
+def drop_speculation():
+    """Removes one that is worth nothing any more. True while there is one to wait for."""
+    if not (note := read_json(SPEC)):
+        return False
+    if stands(note):
+        return True
+    SPEC.unlink(missing_ok=True)
+    note_speculation("dropped", note, since=note["since"])
+    worker("unspeculate", output=subprocess.DEVNULL)
+    return False
+
+
 def warm_next():
     """One compile. False when nothing needs one now; the next round looks again."""
     tip = fetch()
+    if drop_speculation():
+        return False
     done = read_json(WARM) or {}
     # This process keeps nothing of what it finds here: a round writes the same files.
     tickets = [ticket for ticket in with_one_base(give_way(waiting()), tip) if ticket.source == SOURCE and compiles_long(ticket, tip, keep=False)]
@@ -1040,12 +1202,13 @@ def warm_next():
             WARM.unlink(missing_ok=True)
         return False
     head, members = early[0] if early else batch[-1][1], [ticket for ticket, _, _ in batch]
-    note = {"tickets": [ticket.name for ticket in members], "commit": head, "since": time.time(), "again": any(ticket.state.get("compiles") for ticket in members), "early": bool(early),
+    note = {"tickets": [ticket.name for ticket in members], "commit": head, "tip": tip, "since": time.time(), "again": any(ticket.state.get("compiles") for ticket in members), "early": bool(early),
             "whose": [Path(early[2]["copy"]).name] if early else [Path(ticket.copy).name if ticket.copy else ticket.message.split("\n")[0] for ticket in members]}
     git("update-ref", "refs/land/warm", head)
     write_json(WARM, {**note, "state": "compiling"})
     if early:
         note_early("starts", early[2]["copy"])
+    start_warming("speculate")
     # From the first start: it does not begin again for ever.
     began = done["began"] if done.get("state") == "joined" else note["since"]
     log = QUEUE / "rounds" / f"warm-{head}.log"
@@ -1104,6 +1267,8 @@ def warm_next():
 def why_outside(ticket):
     """What a change with new Rust waits for, for `land status`."""
     done = read_json(WARM) or {}
+    if ticket.name in (next_one := read_json(SPEC) or {}).get("tickets", []):
+        return "new Rust, " + ("compiled" if next_one["state"] == "ready" else "compiles") + " on top of the changes before it"
     if ticket.state.get("makes_base") and ticket.name not in done.get("tickets", []):
         return "changes what makes a base, waits until one is made with it and for others that change it"
     if ticket.name not in done.get("tickets", []):
@@ -1925,7 +2090,7 @@ def lead(_):
     line = give_way(tickets)
     batch = next_batch(line, tip)
     taken = [ticket for ticket, _, _ in batch]
-    if any(ticket.state.get("new_rust") for ticket in line if ticket not in taken and not ticket.result_path.exists()) or early_due(tip):
+    if any(ticket.state.get("new_rust") for ticket in line if ticket not in taken and not ticket.result_path.exists()) or early_due(tip) or (note := read_json(SPEC)) and not stands(note):
         start_warming()
     makers = [ticket for ticket in line if ticket not in taken and not ticket.result_path.exists() and changes_base(ticket, tip)]
     for ticket in line:
@@ -2695,13 +2860,17 @@ def submit(args, seen=None):
         # A round goes on without the author, so a reader who is gone must not end this.
         say(f"In the queue with {len(waiting()) - 1} other changes")
         mine = [one for one in waiting() if one.name == ticket.name]
-        if (first := held()) and mine and not give_way(mine):
+        told = False
+        if (first := goes_first()) and mine and not kept_by_the_cut(mine[0]) and not give_way(mine):
             say(f"It waits until {Path(first['copy']).name} lands, a wide change to the same files, {HELD_FOR // 60} minutes at most")
         threading.Thread(target=take_turns, args=(ticket, gave_up), daemon=True).start()
         while not ticket.result_path.exists():
             if gave_up:
                 raise Refused(f"No round could start: {gave_up[0]}")
             running = (read_json(ticket.state_path) or {}).get("running")
+            if not told and not running and mine and kept_by_the_cut(mine[0]):
+                say("It waits: a version is tested by hand, and until that is over only fixes of what is found there land. Leave this command running")
+                told = True
             if running != said and running is not None:
                 say(f"Checking it in a batch of {running}" if running else "That batch did not land; this change goes into a later, smaller one")
                 doing(f"checked by the queue in a batch of {running}" if running else "in the queue again")
@@ -3470,11 +3639,13 @@ def status(args):
                 unsteady[f"{note['scenario']} {key}"] = unsteady.get(f"{note['scenario']} {key}", 0) + 1
     for key, count in sorted(unsteady.items(), key=lambda item: -item[1]):
         print(f"Flaky:   {count} times in 7 days  {key}")
-    if note := held():
+    if (named := named_by_the_cut()) is not None:
+        print(f"Cut:     only {', '.join(sorted(named)) or 'nothing'} may land until the file {ROOT / 'cut'} is gone")
+    if note := goes_first():
         print(f"Held:    {Path(note['copy']).name} goes first, and changes to its {len(note['paths'])} files wait for it, for {int(note['at'] + HELD_FOR - time.time()) // 60} more min at most")
     engines()
     for ticket in line:
-        doing = "checking" if ticket.state.get("running") else f"waiting ({why_outside(ticket)})" if ticket.state.get("new_rust") or ticket.state.get("makes_base") else "waiting"
+        doing = "checking" if ticket.state.get("running") else "waiting (not named in the cut)" if kept_by_the_cut(ticket) else f"waiting ({why_outside(ticket)})" if ticket.state.get("new_rust") or ticket.state.get("makes_base") else "waiting"
         print(f"Queue:   {doing} {int(time.time() - ticket.at) // 60} min  {ticket.message.splitlines()[0]}")
 
 
@@ -3572,6 +3743,7 @@ def main():
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
     commands.add_parser("rehearse", help="internal: prepare a base with the waiting changes that make bases another way, started by a round").set_defaults(run=rehearse)
     commands.add_parser("warm", help="internal: compile the changes with new Rust that wait, started by a round").set_defaults(run=warm)
+    commands.add_parser("speculate", help="internal: compile the next ones on top of those, started by `warm`").set_defaults(run=speculate)
     commands.add_parser("replays", help="internal: play the pairs of landed changes again, started by a landing").set_defaults(run=replays)
     commands.add_parser("news", help="differences found after a landing that nobody has read yet; prints nothing if there are none").set_defaults(run=news)
     live = commands.add_parser("real", help="serve the published build on this machine's own OpenChamber data; chats there are real")

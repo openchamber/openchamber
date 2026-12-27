@@ -2,6 +2,8 @@
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
 #   worker.sh verify <commit> <parent> [<gate base> [check|small]]   gate, package and smoke one commit; leaves builds/<commit>
 #   worker.sh warm <commit> <parent> [early]   compile the Rust of one commit beside the rounds, for the round that lands it
+#   worker.sh speculate <commit> <parent>   the same for changes on top of one that compiles now, in a second layer. 78: switched off
+#   worker.sh unspeculate                drop that layer
 #   worker.sh rehearse <commit> <parent>  prepare a base with a commit that changes how bases are made, beside the rounds
 #   worker.sh smoke <commit>             open a landed build in Chrome, beside the rounds. 1: the page is broken, 75: no answer
 #   worker.sh publish <commit>           show a verified build in the web preview
@@ -12,13 +14,16 @@ set -euo pipefail
 umask 077
 L=${NSH_LAND_ROOT:?}
 verb=${1:?verify, warm, publish, delta or status}
-if [[ $verb != delta && $verb != status ]]; then
+if [[ $verb != delta && $verb != status && $verb != unspeculate ]]; then
   commit=${2:?commit}
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
 fi
+# Which layer this script works in: `warm`, or `spec` for a speculative compile.
+layer=${NSH_LAND_LAYER:-warm}
 if [[ -n ${NSH_LAND_ABOVE:-} ]]; then
   # In a mount namespace of its own (`above`). It can outlive the script that holds the locks and started it.
-  [[ $verb == parent-tests ]] || { exec 9>"$L/warm/$verb.lock"; flock 9; }
+  # `cache`: the tests of the parent below the layers, which only the lock of the round guards.
+  if [[ $NSH_LAND_ABOVE != cache ]]; then exec 9>"$L/$layer/${verb/#parent-tests/verify}.lock"; flock 9; fi
 elif [[ $verb == verify || $verb == publish ]]; then
   exec 9>"$L/lock"
   flock -n 9 || { echo "Waiting for the build that is running on the worker"; flock 9; }
@@ -72,6 +77,10 @@ wait_for_disk() {
 #   cache/rust     which Rust the cache holds compiled
 #   cache/stamps   the times of its files. Git writes new ones when it changes a file there and back, and Cargo goes by them
 #   warm/rust      which Rust the layer holds compiled, warm/below what the cache under it held, warm/commit from which commit
+#   warm/landed    its change has landed, but it stays a layer: a speculative compile stands on the cache as it is
+# `spec` is a second such layer over the same cache. It holds the changes of `warm` and the next ones together, so nothing depends on
+# whether `warm` is done. While it exists the cache stays as it is, and rounds go on over `warm`. In the end one of the two goes into the
+# cache whole: `spec` when its round passed, else `warm`.
 RUST=(packages/nsh/{nsh.json,scripts/nsh,scripts/nsh-patches.sh,nsh-rust.lock,ext,patches} packages/nsh/tools/i18n/{catalog,codegen}.mjs packages/ui/src/lib/i18n/messages)
 rust_of() { git -C "$L/repo" ls-tree -r "$1" -- "${RUST[@]}" | grep -vE '\.(md|d\.ts)$|/Cargo\.lock$' | sha256sum | cut -d' ' -f1; }
 said() { cat "$L/$1" 2>/dev/null || true; }
@@ -140,31 +149,65 @@ above() {
   shift
   mount='set -e
     layer() { mount -t overlay overlay -o "lowerdir=$1,upperdir=$2/files,workdir=$2/work" "$3"; }
-    layer "$1/repo/packages/nsh/.nsh" "$1/warm/dot" "$2/packages/nsh/.nsh"
-    layer "$1/cache" "$1/warm/cache" "$1/cache"
+    layer "$1/repo/packages/nsh/.nsh" "$1/$5/dot" "$2/packages/nsh/.nsh"
+    layer "$1/cache" "$1/$5/cache" "$1/cache"
     [ "$2" = "$1/repo" ] || mount --rbind "$2" "$1/repo"
-    exec setpriv --reuid "$3" --regid "$4" --init-groups "${@:5}"'
-  sudo -n unshare -m --propagation private bash -c "$mount" _ "$L" "$repo" "$UID" "$(id -g)" \
-    env HOME="$HOME" USER="${USER:-}" NSH_LAND_ROOT="$L" NSH_LAND_ABOVE=1 DISK_WAIT="${DISK_WAIT:-900}" bash "$0" "$@"
+    exec setpriv --reuid "$3" --regid "$4" --init-groups "${@:6}"'
+  sudo -n unshare -m --propagation private bash -c "$mount" _ "$L" "$repo" "$UID" "$(id -g)" "$layer" \
+    env HOME="$HOME" USER="${USER:-}" NSH_LAND_ROOT="$L" NSH_LAND_LAYER="$layer" NSH_LAND_ABOVE=1 DISK_WAIT="${DISK_WAIT:-900}" bash "$0" "$@"
 }
 
 # Nobody else uses the layer until this process ends, not even what a killed one left running.
 claim_layer() {
-  mkdir -p "$L/warm"
-  exec 7>"$L/warm/lock"
+  mkdir -p "$L/$layer"
+  exec 7>"$L/$layer/lock"
   flock 7
-  (flock 6) 6>"$L/warm/compile.lock"
-  (flock 6) 6>"$L/warm/verify.lock"
+  (flock 6) 6>"$L/$layer/compile.lock"
+  (flock 6) 6>"$L/$layer/verify.lock"
 }
 
 drop_layer() {
-  rm -f "$L/warm/rust" "$L/warm/adopting"
-  sudo -n rm -rf --one-file-system "$L/warm/cache" "$L/warm/dot"
+  rm -f "$L/$layer/rust" "$L/$layer/adopting" "$L/$layer/landed"
+  sudo -n rm -rf --one-file-system "$L/$layer/cache" "$L/$layer/dot"
+}
+
+# Whether the cache is still what the layer was compiled over.
+fits_cache() { [[ $(said cache/rust) =~ ^("$(said "$layer/below")")?$ ]]; }
+
+stop_speculation() { XDG_RUNTIME_DIR=/run/user/$UID systemctl --user stop nsh-land-spec 2>/dev/null || true; }
+
+# The speculative layer goes, whatever state it is in. Its script can be about to start the compile, so it is stopped until the lock is free.
+drop_spec() (
+  [[ -d $L/spec ]] || exit 0
+  layer=spec
+  stop_speculation
+  exec 7>"$L/spec/lock"
+  until flock -w 2 7; do stop_speculation; done
+  stop_speculation
+  claim_layer
+  if [[ -e $L/spec/adopting ]]; then
+    # A round was killed while this went into the cache. Whoever holds "$L/lock" ends that first: half of it there would look new to Cargo.
+    [[ $verb != unspeculate ]] || exit 0
+    adopt_layer
+  fi
+  drop_layer
+)
+
+# For whoever holds "$L/lock": no layer is left, and what landed is in the cache. A layer that landed can be older than the cache, when a
+# round that took `spec` was killed in between.
+settle() {
+  drop_spec
+  layer=warm
+  [[ -e $L/warm/landed ]] || return 0
+  claim_layer
+  if fits_cache; then touch "$L/warm/adopting"; adopt_layer; fi
+  drop_layer
+  exec 7>&-
 }
 
 # Moves what the layer holds into the cache. It goes on where it was interrupted.
 adopt_layer() {
-  sudo -n python3 - "$L/warm/cache/files" "$L/cache" "$L/warm/dot/files" "$L/repo/packages/nsh/.nsh" <<'PY'
+  sudo -n python3 - "$L/$layer/cache/files" "$L/cache" "$L/$layer/dot/files" "$L/repo/packages/nsh/.nsh" <<'PY'
 import os, shutil, stat, sys
 OPAQUE = "trusted.overlay.opaque"
 
@@ -204,7 +247,7 @@ PY
 trim_cache() {
   # Full after one compile it holds 14 GiB. Compiling it again takes 50 CPU minutes within a round, so first only
   # what nobody used for two weeks goes. A patch of the web crate alone leaves the native programs as old as they were.
-  [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] || return 0
+  [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache && ! -d $L/spec/cache ]] || return 0
   if (($(free_gib) < 80 || $(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 32)); then
     python3 -B - "$L/build" "$L/cache" <<'PY' || true
 import runpy, shutil, sys
@@ -219,32 +262,53 @@ PY
   fi
 }
 
-# A round in the cache itself, or over the layer when that has compiled its Rust.
+# A round in the cache itself, or over a layer when that has compiled its Rust.
 run_round() {
   local rust
-  mkdir -p "$L/warm"
-  (flock 6) 6>"$L/warm/verify.lock"
-  if [[ -e $L/warm/adopting ]]; then claim_layer; adopt_layer; drop_layer; fi
+  for layer in spec warm; do
+    mkdir -p "$L/$layer"
+    (flock 6) 6>"$L/$layer/verify.lock"
+    if [[ -e $L/$layer/adopting ]]; then claim_layer; adopt_layer; drop_layer; exec 7>&-; fi
+  done
   # Of a change that failed or was only checked, in case its author comes again. While it is there, the cache is not trimmed.
-  if [[ -n $(find "$L/warm/rust" -mmin +120 2>/dev/null) ]]; then claim_layer; drop_layer; exec 7>&-; fi
+  if [[ -n $(find "$L/spec/rust" -mmin +120 2>/dev/null) ]]; then drop_spec; fi
+  # Of a speculative compile that failed or was killed.
+  if [[ -d $L/spec/cache && ! -e $L/spec/rust ]] && (flock -n 6) 6>"$L/spec/lock"; then drop_spec; fi
+  if [[ -e $L/warm/landed ]]; then
+    [[ -d $L/spec/cache ]] || settle
+  elif [[ -n $(find "$L/warm/rust" -mmin +120 2>/dev/null) ]]; then
+    claim_layer; drop_layer; exec 7>&-
+  fi
   rust=$(rust_of "$commit")
-  if [[ $(said cache/rust) != "$rust" && $(said warm/rust) == "$rust" ]]; then
-    claim_layer
-    if [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then
-      echo "The Rust of this round is compiled already"
-      above "$L/repo" verify "$commit" "$@" || return $?
-      # A check never lands, so its Rust stays out of the cache.
-      if [[ ${3:-} != check ]]; then
-        touch "$L/warm/adopting"
+  if [[ $(said cache/rust) != "$rust" ]]; then
+    for layer in spec warm; do
+      [[ $(said "$layer/rust") == "$rust" ]] || continue
+      claim_layer
+      if [[ $(said "$layer/rust") == "$rust" ]] && fits_cache; then
+        echo "The Rust of this round is compiled already"
+        above "$L/repo" verify "$commit" "$@" || return $?
+        # A check never lands, so its Rust stays out of the cache.
+        [[ ${3:-} != check ]] || return 0
+        if [[ $layer == warm && -d $L/spec/cache ]]; then
+          touch "$L/warm/landed"
+          # From now on a change waits for that compile. Until here everybody else went before it.
+          XDG_RUNTIME_DIR=/run/user/$UID systemctl --user set-property --runtime nsh-land-spec.service CPUWeight=100 2>/dev/null || true
+          return 0
+        fi
+        touch "$L/$layer/adopting"
         adopt_layer
         drop_layer
+        # The changes of the first layer are part of the second.
+        if [[ $layer == spec ]]; then layer=warm; claim_layer; drop_layer; fi
         # The next layer is often there before the next round, and then nothing is trimmed. The change has passed by now.
         trim_cache || true
+        return 0
       fi
-      return
-    fi
-    exec 7>&-
+      exec 7>&-
+    done
+    settle  # This round compiles in the cache.
   fi
+  layer=warm
   verify "$@"
 }
 
@@ -361,10 +425,13 @@ settle_tests() {
   for file in "${nsh[@]}"; do
     if git cat-file -e "$parent:$file" 2>/dev/null; then existing+=("$file"); fi
   done
-  if ((${#existing[@]})) && [[ -n ${NSH_LAND_ABOVE:-} ]]; then
-    # The cache below the layer has the parent's Rust. Here it would have to compile, and then the new one again.
+  if ((${#existing[@]})) && [[ -n ${NSH_LAND_ABOVE:-} && $(rust_of "$parent") != "$(rust_of "$commit")" ]]; then
+    # The cache below the layer has the parent's Rust, or the layer `warm` has it, when that landed and is not in the cache yet.
+    # Here it would have to compile, and then the new one again.
+    local over=(NSH_LAND_ABOVE=cache)
+    [[ ! -e $L/warm/landed || $(said warm/rust) != "$(rust_of "$parent")" ]] || over=(NSH_LAND_LAYER=warm)
     sudo -n nsenter -t 1 -m setpriv --reuid "$UID" --regid "$(id -g)" --init-groups env HOME="$HOME" USER="${USER:-}" \
-      NSH_LAND_ROOT="$L" NSH_LAND_ABOVE=1 bash "$0" parent-tests "$commit" "$parent" "${existing[@]}" || return $?
+      NSH_LAND_ROOT="$L" "${over[@]}" bash "$0" parent-tests "$commit" "$parent" "${existing[@]}" || return $?
     git checkout -q -f --detach "$commit" && stamps restore || return 1
     before=("$logs"/parent/*/*/results.json.gz)
     ((${#before[@]} == 1)) || return 1
@@ -546,7 +613,7 @@ verify() {
     python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
   fi
   trim_cache
-  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]]; then
+  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache && ! -d $L/spec/cache ]]; then
     forget_old_rust "$CARGO_BUILD_BUILD_DIR"/{describe,wasm32-unknown-unknown/web}/build || true
   fi
   if (($(free_gib) < 18 && $(size_gib "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR") >= 5)); then
@@ -678,12 +745,14 @@ warm() {
   # `mixed`: two versions of the Rust were compiled there. If that round still runs, it may bring the cache in order.
   # Before the layer is claimed: a round that holds this lock can wait for the layer.
   [[ $(said cache/rust) != mixed ]] || (flock 6) 6>"$L/lock"
+  # The queue has no use for a speculative compile that is still there, and this one stands on what has landed.
+  if [[ -e $L/warm/landed || -d $L/spec/cache ]]; then (flock 6; settle) 6>"$L/lock"; fi
   claim_layer
   if [[ -e $L/warm/adopting ]]; then echo "A round has to finish its landing first"; exit 75; fi
   rust=$(rust_of "$commit")
   if [[ $(said cache/rust) == "$rust" ]]; then echo "This Rust is compiled already"; return 0; fi
   if [[ $(said cache/rust) == mixed ]] && ! (flock -n 6) 6>"$L/lock"; then echo "A round compiles other Rust now"; exit 75; fi
-  if [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then
+  if [[ $(said warm/rust) == "$rust" ]] && fits_cache; then
     touch "$L/warm/rust"  # Rounds drop a layer that nobody asked for in two hours.
     echo "This Rust is compiled already"
     return 0
@@ -692,48 +761,102 @@ warm() {
   # A layer with an engine patch took 2 GiB, and the early compile of the loop writes 7 at the same time. Under 40 GiB the
   # loop refuses its commands.
   wait_for_disk 50
+  compile_in_layer "$parent" "$rust" "${2:-landing}"
+}
+
+# The changes that wait on top of those that compile now, together with them, in the layer `spec`. It takes only what nobody else wants:
+# whatever is in the way ends it with 75 before it starts, and the queue asks again. A file $1 in nsh-slots with a 1 switches it on.
+speculate() {
+  local parent=$1 rust loop=${L%/*}/nsh-loop
+  [[ $parent =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
+  [[ $(cat "${L%/*}/nsh-slots/speculate" 2>/dev/null) == 1 ]] || { echo "Speculative compiles are switched off"; exit 78; }
+  export XDG_RUNTIME_DIR=/run/user/$UID
+  layer=spec
+  rust=$(rust_of "$commit")
+  mkdir -p "$L/spec"
+  # Under the lock of the rounds, so none of them puts a layer into the cache while this one begins to stand on it.
+  exec 6>"$L/lock"
+  flock -n 6 || { echo "A round runs, which goes first"; exit 75; }
+  [[ ! -e $L/warm/landed && ! -e $L/warm/adopting && $(said cache/rust) =~ ^[0-9a-f]{64}$ ]] || { echo "The cache has to take the last change first"; exit 75; }
+  # Below this the first compile itself soon waits for disk.
+  (($(free_gib) >= 60)) || { echo "Only $(free_gib) GiB of disk are free"; exit 75; }
+  python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import worker
+sys.exit(0 if hasattr(worker.line, "enter_if_free") and not worker.build.separate_builds() and worker.line.has_room("seal", "warm") else 75)' "$loop/kit" ||
+    { echo "The memory is not free, or a package for another platform is built"; exit 75; }
+  drop_spec
+  claim_layer
+  mkdir -p "$L/spec/cache/files"
+  cp "$L/cache/rust" "$L/spec/below"
+  exec 6>&-
+  compile_in_layer "$parent" "$rust" spec
+}
+
+# compile_in_layer PARENT RUST WHY: `landing`, `early` before the change is in the queue, or `spec`.
+compile_in_layer() {
+  local parent=$1 rust=$2 why=$3 rc=0 loop=${L%/*}/nsh-loop weight=()
   logs=$L/logs/warm-$commit
-  rm -rf "$logs" "$L/warm/source" "$L/warm/tmp"
-  mkdir -p "$logs" "$L/warm"/{source,tmp,repo,{cache,dot}/{files,work}}
-  chmod --reference="$L/cache" "$L/warm/cache/files"
-  chmod --reference="$L/repo/packages/nsh/.nsh" "$L/warm/dot/files"
-  git -C "$L/repo" archive "$commit" | tar x -C "$L/warm/source"
+  rm -rf "$logs" "$L/$layer/source" "$L/$layer/tmp"
+  mkdir -p "$logs" "$L/$layer"/{source,tmp,repo,{cache,dot}/{files,work}}
+  chmod --reference="$L/cache" "$L/$layer/cache/files"
+  chmod --reference="$L/repo/packages/nsh/.nsh" "$L/$layer/dot/files"
+  git -C "$L/repo" archive "$commit" | tar x -C "$L/$layer/source"
   # Without times: a file that is the same keeps its own.
   # The declarations of packages/ui stay, which take half a minute from nothing. tsc goes by the times of the files, so never add -t here.
-  rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh --exclude /packages/ui/.tsbuild "$L/warm/source/" "$L/warm/repo/"
-  rm -rf "$L/warm/source"
-  mkdir -p "$L/warm/repo/packages/nsh/.nsh"
-  if [[ -s $L/cache/rust ]]; then cp "$L/cache/rust" "$L/warm/below"; else rust_of "$parent" > "$L/warm/below"; fi
-  echo "$commit" > "$L/warm/commit"
-  trap 'rc=$?; systemctl --user stop nsh-land-warm 2>/dev/null || true; rm -rf "$L/warm/tmp"' EXIT
+  rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh --exclude /packages/ui/.tsbuild "$L/$layer/source/" "$L/$layer/repo/"
+  rm -rf "$L/$layer/source"
+  mkdir -p "$L/$layer/repo/packages/nsh/.nsh"
+  if [[ -s $L/cache/rust ]]; then cp "$L/cache/rust" "$L/$layer/below"; else rust_of "$parent" > "$L/$layer/below"; fi
+  echo "$commit" > "$L/$layer/commit"
+  trap 'rc=$?; systemctl --user stop "nsh-land-$layer" 2>/dev/null || true; rm -rf "$L/$layer/tmp"' EXIT
   trap 'exit 130' INT TERM HUP
   # It stands in the line of the loop's commands, before those of authors, and is measured by its unit.
-  systemd-run --user --quiet --wait --pipe --collect --unit=nsh-land-warm --slice=nshbuilds.slice \
-    env NSH_LAND_ROOT="$L" python3 -B -c '
+  # A speculative one takes the processor time that is left over.
+  [[ $why != spec ]] || weight=(-p CPUWeight=20)
+  systemd-run --user --quiet --wait --pipe --collect --unit="nsh-land-$layer" --slice=nshbuilds.slice "${weight[@]}" \
+    env NSH_LAND_ROOT="$L" NSH_LAND_LAYER="$layer" python3 -B -c '
 import subprocess, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 try:
     import worker
 except ImportError:
-    pass
+    if sys.argv[4] == "spec":
+        sys.exit(75)
 else:
     warm = Path(sys.argv[2])
     # The cache below goes when the disk is full. Then this compiles everything.
     whole = not (warm.parent / "cache/build").is_dir() or not hasattr(worker, "layer_room")
     place = worker.Place(warm, sys.argv[3])
     place.early = sys.argv[4] == "early"
-    worker.line.enter("seal", place, ["nsh-land-warm"], disk=worker.LAYER if whole else worker.layer_room(warm / "repo"))
-sys.exit(subprocess.run(sys.argv[5:]).returncode)' "$loop/kit" "$L/warm" "$(kind_of_warm "$L/warm/repo")" "${2:-landing}" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
+    disk = worker.LAYER if whole else worker.layer_room(warm / "repo")
+    if sys.argv[4] == "spec":
+        if not worker.line.enter_if_free("seal", place, ["nsh-land-spec"], disk=disk):
+            sys.exit(print("The memory is not free") or 75)
+        # Whoever builds a package for another platform goes first. The end of this process ends all that runs in its unit.
+        compiling = subprocess.Popen(sys.argv[5:])
+        while True:
+            try:
+                sys.exit(compiling.wait(5))
+            except subprocess.TimeoutExpired:
+                switch = warm.parents[1] / "nsh-slots/speculate"
+                if not switch.exists() or switch.read_text().strip() != "1":
+                    sys.exit(print("Speculative compiles were switched off") or 78)
+                if worker.build.separate_builds(waiting=True):
+                    sys.exit(print("A package for another platform waits for its turn, so this compile ends") or 75)
+    worker.line.enter("seal", place, ["nsh-land-warm"], disk=disk)
+sys.exit(subprocess.run(sys.argv[5:]).returncode)' "$loop/kit" "$L/$layer" "$(kind_of_warm "$L/$layer/repo")" "$why" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
   if ((rc)); then
     # Cargo's output is the first to go when the disk is full, and then the failure says nothing about the change.
     (($(free_gib) >= 20)) || exit 75
     exit "$rc"
   fi
-  echo "$rust" > "$L/warm/rust"
+  echo "$rust" > "$L/$layer/rust"
   # Only now: both compile the whole engine, and side by side each took twice as long while a change waited for this one.
   # Before it is in the queue it may never land. Its round starts that one then.
-  [[ ${2:-} == early ]] || compile_ahead "$parent"
+  [[ $why != landing ]] || compile_ahead "$parent"
   echo "warmed $commit"
 }
 
@@ -755,7 +878,8 @@ os.environ["PATH"] = os.pathsep.join(folder for folder in os.environ["PATH"].spl
 cargo = shutil.which("cargo")
 words = [cargo, *sys.argv[1:]]
 kind = "" if "build" not in words or "--bin" in words else "web" if words[-2:] == ["--profile", "web"] else "test" if "--profile" not in words and "nsh-app-openchamber-native-test" in words else ""
-if kind:
+# A speculative compile runs beside the one that writes these.
+if kind and os.environ.get("NSH_LAND_LAYER") != "spec":
     kept = os.path.join(os.environ["NSH_LAND_ROOT"], "ahead", kind + ".json")
     with open(kept + ".new", "w") as file:
         json.dump({"settings": os.environ["AHEAD_SETTINGS"], "words": words, "folder": os.getcwd(), "environment": dict(os.environ)}, file)
@@ -775,14 +899,14 @@ if known["settings"] != os.environ["AHEAD_SETTINGS"]:
     sys.exit(print("The settings of the compile are others now"))
 os.chdir(known["folder"])
 at = known["words"].index("build") + 1
-os.execve(known["words"][0], [*known["words"][:at], "--locked", *known["words"][at:]], known["environment"])' "$L/ahead/$1.json"
+os.execve(known["words"][0], [*known["words"][:at], "--locked", *known["words"][at:]], {**known["environment"], "TMPDIR": os.environ["TMPDIR"]})' "$L/ahead/$1.json"
 }
 
 # The copy that stands in the checkout's place here has no Git. Only 65 says that the change is at fault.
 compile() {
   local rust=$1 checks early=() unchecked=0 unpacked=0
   logs=$L/logs/warm-$commit
-  export TMPDIR=$L/warm/tmp
+  export TMPDIR=$L/$layer/tmp
   cd "$L/repo"
   begin_rust "$rust"
   step install bun install --frozen-lockfile --ignore-scripts || exit 75
@@ -910,7 +1034,7 @@ await_rehearsal() {
 forget_ahead() {
   (($1)) && [[ -n ${ahead:-} ]] || return 0
   XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect python3 -B "${L%/*}/nsh-loop/kit/worker.py" forget "$commit" || true
-  [[ -z ${NSH_LAND_ABOVE:-} ]] || XDG_RUNTIME_DIR=/run/user/$UID systemctl --user stop "nsh-loop-ahead_$(said warm/commit)" 2>/dev/null || true
+  [[ -z ${NSH_LAND_ABOVE:-} ]] || XDG_RUNTIME_DIR=/run/user/$UID systemctl --user stop "nsh-loop-ahead_$(said "$layer/commit")" 2>/dev/null || true
 }
 
 # The edit loop opens on the branch tip. A newer landing replaces a seal that still runs.
@@ -1036,10 +1160,12 @@ case $verb in
   verify)
     if [[ -n ${NSH_LAND_ABOVE:-} ]]; then verify "${@:3}"; else run_round "${3:?parent}" "${4:-$3}" "${5:-}"; fi ;;
   warm) warm "${3:?parent}" "${4:-}" "${5:-}" ;;
+  speculate) speculate "${3:?parent}" ;;
+  unspeculate) drop_spec ;;
   rehearse) rehearse_beside "${3:?parent}" ;;
   # Internal: these two run apart from the script that started them.
-  compile) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then compile "$3"; else above "$L/warm/repo" compile "$commit" "$3"; fi ;;
-  parent-tests) parent_tests "${@:3}" ;;
+  compile) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then compile "$3"; else above "$L/$layer/repo" compile "$commit" "$3"; fi ;;
+  parent-tests) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then parent_tests "${@:3}"; else above "$L/repo" parent-tests "$commit" "${@:3}"; fi ;;
   smoke) smoke_landed ;;
   publish) publish ;;
   delta) delta "${2:-}" ;;

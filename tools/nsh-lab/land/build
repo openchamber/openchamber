@@ -242,6 +242,18 @@ def limit_memory():
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
+def separate_builds(waiting=False):
+    """Processes of `build --reason`: packages for other platforms, which go before a speculative compile. With `waiting` only those that
+    stand in a line here."""
+    found = set()
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):
+            words = path.read_bytes().split(b"\0")
+            if any(word == b"--reason" or word.startswith(b"--reason=") for word in words) and any(word == os.fsencode(LAND / "build") for word in words):
+                found.add(int(path.parent.name))
+    return found & {int(ticket.name.rsplit("-", 1)[1]) for name in ("compile", "place") for ticket in (LINE / name).glob("[!.]*-*")} if waiting else found
+
+
 class Waiting:
     """Says at once and then every 30 s that a command waits and why. A silent one looks hung and gets killed. When its client
     is gone the next line cannot be written, and that ends the command and frees its turn."""
@@ -365,7 +377,8 @@ def mounted(below, run, command):
 @contextlib.contextmanager
 def queue_rests(*others):
     """Yields whether no round or warm compile runs, and keeps them waiting. One of `others` lets only one cleaner in."""
-    locks = [*others, LAND / "lock", *(LAND / "warm" / name for name in ("lock", "compile.lock", "verify.lock"))]
+    locks = [*others, LAND / "lock", *(LAND / "warm" / name for name in ("lock", "compile.lock", "verify.lock")),
+             *(LAND / "spec" / name for name in ("lock", "compile.lock", "verify.lock"))]
     with contextlib.ExitStack() as held:
         yield all(held.enter_context(locked(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)) for lock in locks if lock.parent.is_dir())
 
@@ -379,7 +392,8 @@ def drop_replaced(every=3600):
         if shutil.disk_usage(LAND).free >= LOW_DISK_GIB * 2**30 or not (cache / "build").is_dir() or stamp.exists() and time.time() - stamp.stat().st_mtime < every:
             return
         with queue_rests(LAND / "replaced.lock") as free:
-            if not free or (LAND / "warm/adopting").exists():
+            # The second layer can be all that is left of what the cache under it had, so it waits for that one too.
+            if not free or (LAND / "warm/adopting").exists() or (LAND / "spec/cache").exists():
                 return  # The next one does it.
             stamp.touch()
             for folder in replaced(cache, above=layer):
@@ -397,7 +411,7 @@ def drop_old_sources(keep=4, age=7200):
     Only while no round or warm compile reads them: those name a tree by a path that stays the same."""
     home = LAND / "cache/nsh"
     def old():
-        configs = [folder / "packages/nsh/.cargo/config.toml" for folder in (LAND / "repo", LAND / "warm/repo")]
+        configs = [folder / "packages/nsh/.cargo/config.toml" for folder in (LAND / "repo", LAND / "warm/repo", LAND / "spec/repo")]
         used = "".join(config.read_text() for config in configs if config.exists())
         for top in [*home.glob("nsh-patched-*"), home / "opencode-rune-patched"]:
             trees = [path for path in (top.iterdir() if top.is_dir() else ()) if len(path.name) == 64 and not path.is_symlink()]

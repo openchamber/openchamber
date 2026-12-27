@@ -386,6 +386,20 @@ class Line:
             finally:
                 ticket.unlink(missing_ok=True)
 
+    def has_room(self, kind, name):
+        """Whether memory for this is free now and nobody waits for any. For what may only use what is left over."""
+        with self.locked():
+            return not self.in_need() and self.room()[0] >= self.row(kind, name)["need"]
+
+    def enter_if_free(self, kind, place, units, disk=0):
+        """Never waits. False when there is no room now."""
+        mine = self.row(kind, place.name)
+        with self.locked():
+            if self.in_need() or self.room()[0] < mine["need"]:
+                return False
+            self.reserve(place, {**mine, "disk": disk}, units)
+        return True
+
     def note(self, mine, began, waiting, looks, over=False):
         """What stands here proves that the line works, or that it does not."""
         waited, memory = time.time() - began, sum(short for _, short, _ in looks)

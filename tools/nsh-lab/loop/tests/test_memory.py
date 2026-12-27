@@ -259,6 +259,19 @@ class MemoryTests(unittest.TestCase):
                 self.assertTrue(self.line.enter("types", place, []))
             self.assertEqual(kept, [(quick, bool(more))])
 
+    def test_a_speculative_compile_takes_only_what_is_left_over(self):
+        place = self.worker.Place(self.root / "spec", "warm")
+        self.addCleanup(self.line.leave, place)
+        self.past("seal", *[("warm", 4, 2, 9)] * 6)
+        self.left = 3
+        self.assertEqual((self.line.has_room("seal", "warm"), self.line.enter_if_free("seal", place, ["unit"])), (False, False))
+        self.left = 20
+        with mock.patch.object(self.line, "tickets", lambda: [("a", self.row(30))]):
+            self.assertEqual((self.line.has_room("seal", "warm"), self.line.enter_if_free("seal", place, ["unit"])), (False, False), "somebody waits")
+        self.assertEqual((self.line.running(), self.line.has_room("seal", "warm")), ([], True))
+        self.assertTrue(self.line.enter_if_free("seal", place, ["unit"], disk=2))
+        self.assertEqual([(row["place"], row["disk"]) for row in self.line.running()], [("warm", 2)])
+
     def test_nobody_passes_a_new_tip(self):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
         for waited, passes in ((50, True), (70, False)):
