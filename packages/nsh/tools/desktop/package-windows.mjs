@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { changed, commit, installDependencies, move, newFolder, nsh, patchedCompiler, quick, run, script, serverPayload, sha256, step, timings } from "./packaging.mjs";
+import { archived, changed, commit, installDependencies, move, newFolder, nsh, patchedCompiler, quick, run, script, serverPayload, sha256, step, timings } from "./packaging.mjs";
 
 const out = await newFolder("win32", "package-windows.mjs");
 const compiler = await step("compiler", patchedCompiler);
@@ -24,7 +24,7 @@ try {
     if (schemes && !info.schemes) await writeFile(about, JSON.stringify({ ...info, schemes }));
   });
   const archive = join(work, "app.zip");
-  await step("archive", () => run(join(process.env.SystemRoot, "System32/tar.exe"), ["-a", "-cf", archive, "-C", work, "--", name]));
+  if (archived) await step("archive", () => run(join(process.env.SystemRoot, "System32/tar.exe"), [...(quick ? ["--options", "zip:compression-level=1"] : []), "-a", "-cf", archive, "-C", work, "--", name]));
   await writeFile(join(work, "build.json"), `${JSON.stringify({
     commit,
     changed: Boolean(changed),
@@ -32,7 +32,7 @@ try {
     compiler,
     app: name,
     executableSha256: await sha256(join(app, `${name}.exe`)),
-    archiveSha256: await sha256(archive),
+    archiveSha256: archived ? await sha256(archive) : null,
     seconds: timings,
   }, null, 2)}\n`);
   await move(work, out);

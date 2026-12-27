@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,9 +13,12 @@ const NODE_SHA256 = {
   "win32-x64": "58e74bf02fc5bbacc41dcb8bef089961cd5bddd37830b87784e4fc624d145d1f",
 };
 const PAYLOAD_INPUTS = [
-  "package.json", "bun.lock", "bun-patches", "scripts",
+  "package.json", "postcss.config.js", "bun.lock", "bun-patches", "scripts",
   "packages/web", "packages/electron", "packages/sdk", "packages/ui", "packages/extensions", "packages/account-core",
   "packages/nsh/tools/desktop/packaging.mjs",
+];
+const WEB_SOURCES = [
+  "packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "postcss.config.js", "bun.lock", "bun-patches",
 ];
 const UNUSED_PACKAGES = [
   /^bun-pty$/, /^@vscode\/ripgrep-/, /^@lydell\/node-pty/, /^@parcel\/watcher/, /^@ff-labs\/fff-/,
@@ -32,6 +35,7 @@ const web = join(repo, "packages/web");
 export const timings = {};
 export const packaging = { ...process.env, OPENCHAMBER_NSH_HOME: home.replaceAll("\\", "/"), OPENCHAMBER_NSH_TEST_BUILD: "1", NSH_COMPILER_REQUIRED: "1" };
 export const quick = process.argv.includes("--quick");
+export const archived = !quick || process.argv.includes("--archive");
 for (const name of ["OPENCHAMBER_NSH_ONE_TREE", "OPENCHAMBER_NSH_IN_PARTS"]) {
   if (quick) packaging[name] = "1";
   else delete packaging[name];
@@ -45,7 +49,7 @@ export async function newFolder(system, name) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--out");
   if (process.platform !== system || args.includes("--help") || at < 0 || !args[at + 1]) {
-    console.error(`Usage, on ${windows ? "Windows" : "a Mac"}: node packages/nsh/tools/desktop/${name} --out <new folder> [--quick] [--allow-changes]\n--quick compiles only the parts of the engine that changed since the last quick package, without link-time optimization. For clicks, never for times or a package somebody keeps.`);
+    console.error(`Usage, on ${windows ? "Windows" : "a Mac"}: node packages/nsh/tools/desktop/${name} --out <new folder> [--quick [--archive]] [--allow-changes]\n--quick compiles only the parts of the engine that changed since the last quick package, without link-time optimization. For clicks, never for times or a package somebody keeps. On Windows it makes app.zip only with --archive.`);
     process.exit(args.includes("--help") ? 0 : 2);
   }
   const out = resolve(args[at + 1]);
@@ -77,15 +81,15 @@ export async function patchedCompiler() {
 export async function serverPayload() {
   const inputs = createHash("sha256");
   for (const path of PAYLOAD_INPUTS) inputs.update(`${path} ${git("rev-parse", `HEAD:${path}`)}\n`);
-  inputs.update(NODE_VERSION + process.arch);
+  inputs.update(NODE_VERSION + process.arch + (quick ? "quick" : ""));
   const folder = join(home, "server-payloads");
   const kept = join(folder, inputs.digest("hex").slice(0, 20));
   if (!changed && existsSync(join(kept, "service.mjs"))) return kept;
 
-  run("bun", ["run", "build:web-assets"], { cwd: electron });
-  run("bun", ["run", "prepare:opencode-server"], { cwd: electron });
-  run("bun", ["run", "prepare:ripgrep"], { cwd: electron });
-  run("bun", ["run", "bundle:main"], { cwd: electron });
+  await step("server: web", webAssets);
+  await step("server: opencode", () => run("bun", ["run", "prepare:opencode-server"], { cwd: electron }));
+  await step("server: ripgrep", () => run("bun", ["run", "prepare:ripgrep"], { cwd: electron }));
+  await step("server: bundle", () => run("bun", ["run", "bundle:main"], { cwd: electron }));
 
   await mkdir(folder, { recursive: true });
   const target = await mkdtemp(join(folder, ".making-"));
@@ -98,7 +102,7 @@ export async function serverPayload() {
     await copy(join(electron, "resources/opencode-server"), join(target, "opencode-server"));
     await copy(join(electron, "resources/ripgrep"), join(target, "ripgrep"));
     await copy(join(web, "build/server/built-in-extensions"), join(target, "built-in-extensions"));
-    await copyModules(join(target, "node_modules"));
+    await step("server: modules", () => copyModules(join(target, "node_modules")));
     if (changed) {
       const once = join(folder, `changed-${process.pid}`);
       await move(target, once);
@@ -111,6 +115,74 @@ export async function serverPayload() {
     return kept;
   } catch (error) {
     await rm(target, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export const webSources = (at = "HEAD") => WEB_SOURCES.map((path) => ({ path, tree: git("rev-parse", `${at}:${path}`) }));
+
+export function webKey(at) {
+  const inputs = createHash("sha256");
+  for (const { path, tree } of webSources(at)) inputs.update(`${path} ${tree}\n`);
+  return inputs.digest("hex").slice(0, 20);
+}
+
+export async function listFiles(folder) {
+  const files = {};
+  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    if (!entry.isDirectory()) files[relative(folder, path).split(sep).join("/")] = await sha256(path);
+  }
+  return files;
+}
+
+export function differentFiles(wanted, found) {
+  return [...new Set([...Object.keys(wanted), ...Object.keys(found)])].filter((path) => wanted[path] !== found[path]);
+}
+
+async function takeReadyWeb(kept, dist) {
+  if (!quick) return "a full package builds them";
+  if (changed) return "the checkout has uncommitted changes";
+  if (!existsSync(join(kept, "files.json"))) return `none are kept for these sources in ${kept}`;
+  try {
+    const wanted = JSON.parse(await readFile(join(kept, "files.json"), "utf8"));
+    await rm(dist, { recursive: true, force: true });
+    await copy(join(kept, "dist"), dist);
+    const different = differentFiles(wanted, await listFiles(dist));
+    return different.length > 0 ? `${different.length} kept files differ from their list, the first is ${different[0]}` : null;
+  } catch (error) {
+    return `the kept ones cannot be read: ${error.message}`;
+  }
+}
+
+async function webAssets() {
+  const folder = join(home, "web-dists");
+  const kept = join(folder, webKey());
+  const dist = join(web, "dist");
+  const why = await takeReadyWeb(kept, dist);
+  if (!why) {
+    console.log(`Web pages: taken ready from ${kept}, same sources, every file checked`);
+    run("bun", ["run", "build"], { cwd: join(repo, "packages/sdk") });
+    run("bun", ["run", "build:server"], { cwd: web });
+    run("bun", ["run", "build:web-assets"], { cwd: electron, env: { ...process.env, OPENCHAMBER_REUSE_WEB_ASSETS: "1" } });
+    return;
+  }
+  console.log(`Web pages: built here, because ${why}`);
+  run("bun", ["run", "build:web-assets"], { cwd: electron });
+  if (changed || !quick) return;
+  await keepWeb(folder, kept, dist).catch((error) => console.log(`Web pages: not kept for the next package, ${error.message}`));
+}
+
+async function keepWeb(folder, kept, dist) {
+  await rm(folder, { recursive: true, force: true });
+  await mkdir(folder, { recursive: true });
+  const making = await mkdtemp(join(folder, ".making-"));
+  try {
+    await copy(dist, join(making, "dist"));
+    await writeFile(join(making, "files.json"), JSON.stringify(await listFiles(join(making, "dist"))));
+    await move(making, kept);
+  } catch (error) {
+    await rm(making, { recursive: true, force: true });
     throw error;
   }
 }
