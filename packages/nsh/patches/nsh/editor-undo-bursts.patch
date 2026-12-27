@@ -1,0 +1,351 @@
+diff --git a/crates/nsh-base/src/editor/buffer.rs b/crates/nsh-base/src/editor/buffer.rs
+index d451f33..cd7cbcb 100644
+--- a/crates/nsh-base/src/editor/buffer.rs
++++ b/crates/nsh-base/src/editor/buffer.rs
+@@ -10,8 +10,9 @@
+ //! on; while the text holds one of those (rare: a form feed in old C
+ //! sources), the buffer keeps a line index of its own instead.
+ 
+-use std::{borrow::Cow, collections::VecDeque, fmt, ops::Range, sync::OnceLock};
++use std::{borrow::Cow, collections::VecDeque, fmt, ops::Range, sync::OnceLock, time::Duration};
+ 
++use nsh_core::time::{Instant, now};
+ use ropey::Rope;
+ 
+ use super::{
+@@ -23,6 +24,9 @@ use super::{
+ const MAX_UNDO_STEPS: usize = 1000;
+ /// A step with this many edits takes no more: undoing it stays quick.
+ const MAX_EDITS_PER_STEP: usize = 10_000;
++/// Typing this long after the last edit starts a new undo step (CodeMirror's
++/// `newGroupDelay`).
++const NEW_STEP_DELAY: Duration = Duration::from_millis(500);
+ 
+ /// One change, as applied: `range` (in the text as it was just before this
+ /// change, i.e. after the earlier changes of the same list) was replaced by
+@@ -36,15 +40,17 @@ pub(crate) struct Change {
+     pub(crate) new_len: usize,
+ }
+ 
+-/// How an edit groups into undo steps: runs of typing (or deleting) at one
+-/// place merge into one step.
++/// How an edit groups into undo steps, as in CodeMirror: typing and deleting
++/// go on with the step of the edit just before them when they follow it
++/// without a pause, the caret has not moved and they touch what the step
++/// changed.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub(crate) enum EditKind {
+     /// Typed text.
+     Typing,
+     /// Backspace or Delete.
+     Deleting,
+-    /// Anything else: a step of its own.
++    /// Anything else: starts a step of its own.
+     Other,
+ }
+ 
+@@ -86,7 +92,6 @@ struct Step {
+     before: Selections,
+     /// The selections after it: what redo restores.
+     after: Selections,
+-    kind: EditKind,
+ }
+ 
+ /// The text of an editor, with its undo history.
+@@ -95,8 +100,9 @@ pub(crate) struct Buffer {
+     version: u64,
+     undo: VecDeque<Step>,
+     redo: Vec<Step>,
+-    /// Whether the next edit may merge into the last undo step.
+-    open: bool,
++    /// When the last edit was made, while the next one may merge into its
++    /// undo step.
++    last_edit: Option<Instant>,
+     last_span: Option<LineSpan>,
+     /// The chars ropey counts as line breaks besides `\n` in the text (only
+     /// counted when ropey counts them).
+@@ -135,7 +141,7 @@ impl Buffer {
+             version: self.version,
+             undo: VecDeque::new(),
+             redo: Vec::new(),
+-            open: false,
++            last_edit: None,
+             last_span: None,
+             other_breaks: self.other_breaks,
+             line_starts: self.line_starts.clone(),
+@@ -149,7 +155,7 @@ impl Buffer {
+             version: 0,
+             undo: VecDeque::new(),
+             redo: Vec::new(),
+-            open: false,
++            last_edit: None,
+             last_span: None,
+             other_breaks: 0,
+             line_starts: None,
+@@ -338,7 +344,6 @@ impl Buffer {
+         // as it is now the next edit may start at the earliest.
+         let mut delta = 0isize;
+         let mut floor = 0;
+-        let mut word_break = false;
+         for (range, text) in edits {
+             let start = range.start.min(len);
+             let end = range.end.clamp(start, len);
+@@ -354,12 +359,6 @@ impl Buffer {
+                 floor = end;
+                 continue;
+             }
+-            if kind == EditKind::Typing
+-                && new.starts_with(char::is_whitespace)
+-                && self.char_before(start).is_some_and(is_word_char)
+-            {
+-                word_break = true;
+-            }
+             self.replace(start, &old, &new, &mut span);
+             delta += new.len() as isize - old.len() as isize;
+             floor = start + new.len();
+@@ -379,7 +378,7 @@ impl Buffer {
+         }
+         self.version += 1;
+         self.redo.clear();
+-        self.record(applied, before, after, kind, word_break);
++        self.record(applied, before, after, kind);
+         changes
+     }
+ 
+@@ -440,7 +439,7 @@ impl Buffer {
+         self.version += 1;
+         self.undo.clear();
+         self.redo.clear();
+-        self.open = false;
++        self.last_edit = None;
+         self.last_span = Some(LineSpan {
+             first: 0,
+             old_count,
+@@ -462,7 +461,7 @@ impl Buffer {
+         }
+         self.version += 1;
+         self.last_span = span;
+-        self.open = false;
++        self.last_edit = None;
+         let selections = step.before.clone();
+         self.redo.push(step);
+         Some((changes, selections))
+@@ -483,7 +482,7 @@ impl Buffer {
+         }
+         self.version += 1;
+         self.last_span = span;
+-        self.open = false;
++        self.last_edit = None;
+         let selections = step.after.clone();
+         self.undo.push_back(step);
+         Some((changes, selections))
+@@ -499,9 +498,9 @@ impl Buffer {
+         !self.redo.is_empty()
+     }
+ 
+-    /// The next edit starts a new undo step (a caret moved away, a pause).
++    /// The next edit starts a new undo step (a caret moved away).
+     pub(crate) fn break_undo_group(&mut self) {
+-        self.open = false;
++        self.last_edit = None;
+     }
+ 
+     /// The lines the last change list (edit, set_text, undo, redo, reset:
+@@ -601,17 +600,18 @@ impl Buffer {
+         before: &Selections,
+         after: &Selections,
+         kind: EditKind,
+-        word_break: bool,
+     ) {
+-        let merge = self.open
+-            && kind != EditKind::Other
+-            && !word_break
++        let time = now();
++        let merge = kind != EditKind::Other
++            && self
++                .last_edit
++                .is_some_and(|last| time.saturating_duration_since(last) < NEW_STEP_DELAY)
+             && self.undo.back().is_some_and(|last| {
+-                last.kind == kind
+-                    && last.edits.len() < MAX_EDITS_PER_STEP
++                last.edits.len() < MAX_EDITS_PER_STEP
+                     && same_selections(&last.after, before)
++                    && touches(&last.edits, &edits)
+             });
+-        self.open = true;
++        self.last_edit = Some(time);
+         if merge {
+             let Some(last) = self.undo.back_mut() else {
+                 return;
+@@ -626,7 +626,6 @@ impl Buffer {
+             edits,
+             before: before.clone(),
+             after: after.clone(),
+-            kind,
+         });
+         if self.undo.len() > MAX_UNDO_STEPS {
+             self.undo.pop_front();
+@@ -695,6 +694,27 @@ fn coalesce(edits: &mut Vec<Edit>, edit: Edit) {
+     edits.push(edit);
+ }
+ 
++/// Whether one of `edits` touches what `step` changed (CodeMirror's
++/// `isAdjacent`).
++fn touches(step: &[Edit], edits: &[Edit]) -> bool {
++    // How far the earlier of `edits` moved the text: without it their
++    // offsets are in the text as the step left it.
++    let mut delta = 0isize;
++    edits.iter().any(|edit| {
++        let mut start = edit.offset.saturating_add_signed(-delta);
++        delta += edit.new.len() as isize - edit.old.len() as isize;
++        // Back through the step's edits, each in the text it left.
++        step.iter().rev().any(|done| {
++            let end = done.offset + done.new.len();
++            if start > end {
++                start = start - done.new.len() + done.old.len();
++                return false;
++            }
++            start + edit.old.len() >= done.offset
++        })
++    })
++}
++
+ /// Whether two selection sets are at the same places (goals aside).
+ fn same_selections(a: &Selections, b: &Selections) -> bool {
+     a.len() == b.len()
+@@ -704,10 +724,6 @@ fn same_selections(a: &Selections, b: &Selections) -> bool {
+             .all(|(a, b)| a.anchor == b.anchor && a.head == b.head)
+ }
+ 
+-fn is_word_char(c: char) -> bool {
+-    c.is_alphanumeric() || c == '_'
+-}
+-
+ /// `text` with `\r\n` and `\r` turned into `\n`.
+ fn normalize(text: &str) -> Cow<'_, str> {
+     if !text.contains('\r') {
+@@ -752,6 +768,10 @@ fn saturate(value: usize) -> u32 {
+ 
+ #[cfg(test)]
+ mod tests {
++    use std::time::SystemTime;
++
++    use nsh_core::time::Clock;
++
+     use super::{super::types::Selection, *};
+ 
+     fn caret(at: usize) -> Selections {
+@@ -1066,18 +1086,46 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn typing_groups_by_word() {
++    fn a_burst_of_typing_is_one_step_and_a_pause_starts_another() {
++        let clock = Clock::manual(SystemTime::UNIX_EPOCH);
++        let _entered = clock.enter();
+         let mut buffer = Buffer::new("");
+-        type_text(&mut buffer, 0, "foo bar");
+-        assert_eq!(buffer.text(), "foo bar");
++        // Longer than the delay as a whole, with no pause that long.
++        let mut at = 0;
++        for word in ["let ", "first ", "= ", "1; "] {
++            at = type_text(&mut buffer, at, word);
++            clock.advance_to(clock.now() + Duration::from_millis(499));
++        }
++        clock.advance_to(clock.now() + Duration::from_millis(1));
++        type_text(&mut buffer, at, "two words");
++        assert_eq!(buffer.text(), "let first = 1; two words");
+         buffer.undo();
+-        assert_eq!(buffer.text(), "foo");
++        assert_eq!(buffer.text(), "let first = 1; ");
+         buffer.undo();
+         assert_eq!(buffer.text(), "");
+         assert!(!buffer.can_undo());
+         buffer.redo();
+         buffer.redo();
+-        assert_eq!(buffer.text(), "foo bar");
++        assert_eq!(buffer.text(), "let first = 1; two words");
++    }
++
++    #[test]
++    fn typing_goes_on_with_the_line_break_before_it() {
++        let clock = Clock::manual(SystemTime::UNIX_EPOCH);
++        let _entered = clock.enter();
++        let mut buffer = Buffer::new("");
++        let at = type_text(&mut buffer, 0, "one");
++        buffer.edit(
++            vec![(at..at, "\n".into())],
++            &caret(at),
++            &caret(at + 1),
++            EditKind::Other,
++        );
++        type_text(&mut buffer, at + 1, "two");
++        buffer.undo();
++        assert_eq!(buffer.text(), "one");
++        buffer.undo();
++        assert_eq!(buffer.text(), "");
+     }
+ 
+     #[test]
+@@ -1128,15 +1176,56 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn typing_then_deleting_are_two_steps() {
++    fn typing_away_from_the_change_before_it_is_a_new_step() {
++        let clock = Clock::manual(SystemTime::UNIX_EPOCH);
++        let _entered = clock.enter();
++        // The file changed on disk after the caret, then before it.
++        for (new, at) in [("one\ntwo\n3\n", 3), ("1\ntwo\nthree\n", 5)] {
++            let mut buffer = Buffer::new("one\ntwo\nthree\n");
++            buffer.set_text(new, &caret(at), &caret(at));
++            type_text(&mut buffer, at, "ab");
++            buffer.undo();
++            assert_eq!(buffer.text(), new);
++            buffer.undo();
++            assert_eq!(buffer.text(), "one\ntwo\nthree\n");
++        }
++    }
++
++    #[test]
++    fn typing_at_several_carets_goes_on_with_the_paste_before_it() {
++        let clock = Clock::manual(SystemTime::UNIX_EPOCH);
++        let _entered = clock.enter();
++        let mut buffer = Buffer::new("a\nb");
++        buffer.edit(
++            vec![(1..1, "xx".into()), (3..3, "yy".into())],
++            &carets(&[1, 3]),
++            &carets(&[3, 7]),
++            EditKind::Other,
++        );
++        buffer.edit(
++            vec![(3..3, "!".into()), (7..7, "!".into())],
++            &carets(&[3, 7]),
++            &carets(&[4, 9]),
++            EditKind::Typing,
++        );
++        assert_eq!(buffer.text(), "axx!\nbyy!");
++        buffer.undo();
++        assert_eq!(buffer.text(), "a\nb");
++    }
++
++    #[test]
++    fn deleting_in_a_burst_of_typing_is_the_same_step() {
++        let clock = Clock::manual(SystemTime::UNIX_EPOCH);
++        let _entered = clock.enter();
+         let mut buffer = Buffer::new("");
+         let at = type_text(&mut buffer, 0, "abc");
+-        backspace(&mut buffer, at);
+-        assert_eq!(buffer.text(), "ab");
+-        buffer.undo();
+-        assert_eq!(buffer.text(), "abc");
++        let at = backspace(&mut buffer, at);
++        type_text(&mut buffer, at, "d");
++        assert_eq!(buffer.text(), "abd");
+         buffer.undo();
+         assert_eq!(buffer.text(), "");
++        buffer.redo();
++        assert_eq!(buffer.text(), "abd");
+     }
+ 
+     #[test]

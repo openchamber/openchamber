@@ -242,3 +242,4 @@ web-mouse-events-name-the-pointer.patch
 web-field-direction.patch
 text-view-formula-sizes.patch
 restart-discard-at-exit.patch
+editor-undo-bursts.patch
