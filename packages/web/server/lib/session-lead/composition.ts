@@ -67,7 +67,6 @@ export const createSessionContext = ({
     ready: () => index().index.whenReady(),
     isQuiet: (id) => lead.quiet.isQuiet(id),
     listLeads: (signal) => index().listLeads(signal),
-    syncKnowledge: (id, directory): Promise<boolean> => sessionKnowledgeRuntime.sync(id, directory),
     syncBriefEntry: (id, directory, brief): Promise<boolean> => sessionKnowledgeRuntime.syncLeadBrief(id, directory, brief),
     readSessionMetadata: readStoredSessionMetadata,
     updateMetadata: (id, decide, directory) => updateSessionMetadataWith(id, decide, { directory }),

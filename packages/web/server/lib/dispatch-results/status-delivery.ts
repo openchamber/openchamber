@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { REPORT_TOOL } from '../openchamber-control/actions.js';
 import { OPERATOR_CHILD_NOTE_SOURCE, OPERATOR_CHILD_STATUS_NOTE } from '../openchamber-sessions/create-session.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
-import { askedSchema, firstAnswer, owesAnswerNow, placeAsked } from './asked.js';
+import { askedSchema, firstAnswer, owesAnswerNow, placeAsked, wantsAnswerNow } from './asked.js';
 import { ARCHIVED_NOTICE, combinedOutcome, outcomeBody, UNENDED_WAIT_MS } from './result-text.js';
 import { endedLine, endedText, historyNotices, inboxNotices, isLive, watchedItemSchema } from './bound-wait.js';
 import type { ShellState } from './bound-wait.js';
 import type { OwnWork } from './own-work.js';
 import type { SessionReport, WaitNote } from './report.js';
+import type { ReportCause } from './message.js';
 import type { DispatchEntry, DispatchOutcome, DispatchPermissionRule, DispatchResultMessage } from './runtime.js';
 import { cutOffTurn, hasUnendedTurn, realIdleId, turnEndedBy, type FollowedTurn } from './turns.js';
 import { ownerKeyOf } from './remote-owner.js';
@@ -100,7 +101,7 @@ interface StatusDeliveryOptions {
   persist: (ids: string[]) => Promise<void>;
   readOwnWork: (sessionId: string, active: ReadonlySet<string>) => Promise<OwnWork | null>;
   createMessageId: (now: number) => string;
-  buildMessage: (input: { sessionId: string; title: string; outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true }) => DispatchResultMessage;
+  buildMessage: (input: { sessionId: string; title: string; outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true; cause?: ReportCause }) => DispatchResultMessage;
   postToChild: (sessionId: string, message: ChildMessage) => Promise<void>;
   readChild: (sessionId: string) => Promise<ChildPermissions | null>;
   writePermissions: (sessionId: string, permissions: DispatchPermissionRule[]) => Promise<void>;
@@ -329,7 +330,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     console.log(`[dispatch-results] gave ${entry.sessionId} the report tool`);
   };
 
-  const mintForParent = (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true }, wait = entry.waiting) => {
+  const mintForParent = (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true; cause?: ReportCause }, wait = entry.waiting) => {
     entry.messageId = createMessageId(now());
     if (target) entry.targetIdleId = target;
     const outgoing = buildMessage({ sessionId: entry.sessionId, title, ...message });
@@ -350,9 +351,10 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
 
   const deliverReported = async (entry: DispatchEntry, child: WatchedChild, turns: FollowedTurn[], target: FollowedTurn, report: SessionReport, notice = '') => {
     const answersParent = owesAnswerNow(entry, turns);
+    const answerNow = wantsAnswerNow(entry, turns);
     if (report.state === 'waiting' && (entry.held || (turns.length > 1 && !entry.waiting))) {
       const earlier = turns.slice(0, -1);
-      const message: Parameters<typeof mintForParent>[3] = combinedOutcome(earlier, entry, '');
+      const message: Parameters<typeof mintForParent>[3] = { ...combinedOutcome(earlier, entry, ''), cause: wantsAnswerNow(entry, earlier) ? 'answer' : 'works' };
       if (owesAnswerNow(entry, earlier)) message.wakesLead = true;
       return mintForParent(entry, child.title, earlier.at(-1)?.idleId ?? entry.afterIdleId, message);
     }
@@ -372,6 +374,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       const { outcome, body } = turns.length > 0 || entry.held ? combinedOutcome(turns, entry, notice) : { outcome: COMPLETED, body: '' };
       const message: Parameters<typeof mintForParent>[3] = { outcome, body: [statusHeader(report), ...passed, body].filter(Boolean).join('\n\n'), status: report.state };
       if (answersParent) message.wakesLead = true;
+      if (answerNow) message.cause = 'answer';
       return mintForParent(entry, child.title, target.idleId, message);
     }
     const wait = waitFrom(entry, report);
@@ -393,6 +396,8 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     ].join('\n\n');
     const note: Parameters<typeof mintForParent>[3] = { outcome: target.outcome, body, status: 'waiting' };
     if (wakes) note.wakesLead = true;
+    if (asks) note.cause = 'asks';
+    else if (answerNow) note.cause = 'answer';
     return mintForParent(entry, child.title, target.idleId, note);
   };
 
@@ -410,16 +415,19 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     keepForLater(entry, turns.slice(0, -1));
     delete entry.reminded;
     const body = `${outcomeBody(target.outcome, entry.sessionId)}\n\nIt gave no new status and goes on waiting for: ${wait.waitingFor}.`;
-    return mintForParent(entry, title, target.idleId, { outcome: target.outcome, body, status: 'waiting', wakesLead: true });
+    const message: Parameters<typeof mintForParent>[3] = { outcome: target.outcome, body, status: 'waiting', wakesLead: true };
+    if (wantsAnswerNow(entry, turns)) message.cause = 'answer';
+    return mintForParent(entry, title, target.idleId, message);
   };
 
-  const deliverMissed = async (entry: DispatchEntry, child: WatchedChild, missed: string[]) => {
+  const deliverMissed = async (entry: DispatchEntry, child: WatchedChild, missed: string[], missedNow: boolean) => {
     const turns = missed.flatMap((idleId) => turnEndedBy(child.records, idleId));
     const sent = new Set(turns.map(({ outcome }) => outcomeBody(outcome, entry.sessionId)));
     entry.quiet = entry.quiet?.filter((idleId) => !missed.includes(idleId));
     entry.passed = entry.passed?.filter((body) => !sent.has(body));
     const message: Parameters<typeof mintForParent>[3] = { ...combinedOutcome(turns, entry, ''), wakesLead: true };
     if (entry.waiting) message.status = 'waiting';
+    if (missedNow) message.cause = 'answer';
     return mintForParent(entry, child.title, entry.afterIdleId, message);
   };
 
@@ -430,6 +438,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       bodies: [...(entry.held?.bodies ?? []), ...turns.map((turn) => outcomeBody(turn.outcome, entry.sessionId))],
     };
     if (asked) entry.held.asked = true;
+    if (wantsAnswerNow(entry, turns)) entry.held.askedNow = true;
     entry.afterIdleId = target.idleId;
     delete entry.watching;
     entry.reminded = true;
@@ -541,7 +550,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       if (current.blocked) return { hold: waitCheckMs, newTurn: false };
       entry.waiting = { ...current, blocked: true };
       const body = [`Status: waiting\n${current.summary}\n${waitingLine(current)}`, ASKS_LINE].join('\n\n');
-      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true });
+      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true, cause: 'asks' });
     }
     const wait = { ...current };
     if (wait.blocked && work) {
@@ -579,14 +588,18 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       if (left > 0) return { hold: left, newTurn: false };
       reason = 'nothing-runs';
     }
+    if (wait.checkIns >= CHECK_INS_BEFORE_PARENT && (work === null || work.running.length > 0)) {
+      nothingRunsSince.delete(entry.id);
+      return { hold: waitCheckMs, newTurn: false };
+    }
     nothingRunsSince.delete(entry.id);
     if (wait.checkIns >= CHECK_INS_BEFORE_PARENT) {
       entry.waiting = { ...wait, escalated: true };
       const body = [
         `Status: waiting\n${wait.summary}\n${waitingLine(wait)}`,
-        `It has been waiting for ${minutesSince(wait.since, now())} minutes on: ${wait.waitingFor}. ${CHECK_INS_BEFORE_PARENT} check-ins with it did not end the wait${reason === 'nothing-runs' ? ', and nothing it started is running now' : ''}.`,
+        `It has been waiting for ${minutesSince(wait.since, now())} minutes on: ${wait.waitingFor}. ${CHECK_INS_BEFORE_PARENT} check-ins with it did not end the wait, and nothing it started is running now.`,
       ].join('\n\n');
-      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true });
+      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true, cause: 'stopped' });
     }
     entry.checkIn = { messageId: createMessageId(now()), reason, text: checkInText(reason, wait, now()), waitAt: wait.at };
     entry.waiting = { ...wait, at: now(), asked: true };
@@ -637,8 +650,8 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
 
   const decide = async (entry: DispatchEntry, child: WatchedChild, turns: FollowedTurn[]): Promise<'legacy' | 'minted' | { hold: number; newTurn: boolean }> => {
     const target = turns.at(-1);
-    const { forgotten, missed } = await placeAsked(entry, { records: child.records, turns, readInbox: () => readInbox(entry.sessionId) });
-    if (missed.length > 0) return deliverMissed(entry, child, missed);
+    const { forgotten, missed, missedNow } = await placeAsked(entry, { records: child.records, turns, readInbox: () => readInbox(entry.sessionId) });
+    if (missed.length > 0) return deliverMissed(entry, child, missed, missedNow);
     if (forgotten) await persist([entry.id]);
     const report = unusedReport(entry, child.report);
     const placement = report ? placeReport(entry, report, turns, child.newestIdleId, child.records) : null;

@@ -343,7 +343,9 @@ page and lets other clients pay only for the digest they already show.
   `edits` (`{ find, replace }`, each `find` exactly once, in order) changes it;
   `strands` sets a strand whole or closes it by id. A file without the marker is
   all free part, so a brief written before strands reads and edits as it did.
-  A strand is at most 600 characters without headings, the file at most 12,000.
+  Agents are told 600 characters per strand and 12,000 per file; a call is
+  refused from 900 and 14,000, because models cannot count characters and exact
+  limits were over half of all failed calls. Digest texts follow the same rule.
   One call is one write: a failed edit, strand or limit is refused
   with nothing written. A missing file reads as "no brief yet"; a failed read
   is never an empty brief: the knowledge sync then leaves the entry the session
@@ -385,8 +387,9 @@ page and lets other clients pay only for the digest they already show.
   Without any of the four the call returns the open digest and
   writes nothing. One call is one write: a question without `about` or with
   one under 40 characters, fewer than 2 options, a recommendation that is no
-  option label, a field over its limit, an id named twice, a close of an
-  unknown id or more than 12 open questions or tracks refuses the whole call.
+  option label, a field over its limit, an id named twice, more than 12 open
+  questions or more than 20 tracks refuses the whole call. Closing an id that is
+  already gone is accepted, and a track change may name only what changed.
   A lead without a brief file gets `409` and nothing is written, so the
   context a lead wakes up with never rests on the digest alone.
 - The server sets a question's `at` when its id is first stored and keeps it
@@ -764,16 +767,22 @@ Activity and it may hold what the user should not have to read.
 
 ### Why the lead is woken by exception and looks at its own cadence
 
-Every finished result used to start a lead turn, so the lead's attention
-followed its agents' turn ends. Finished results now arrive together
-(`../watch/`, the default batch for a lead), and at once when nobody works
-(each one waits or has stopped); a decision, a failure, a stall or an agent that stopped without a
-status still wakes it at once, and it can ask for one result immediately.
+Every report used to start a lead turn, so the lead's attention followed its
+agents' turn ends. Now an agent wakes it in two cases: it stopped, or it needs a
+decision (`../watch/`). A decision comes at once; agents and squads that stop
+within 2 minutes arrive as one message that says who left no result.
 What reports cannot show (idleness, the age of a wait, spend) the lead reads
 in `lead.team` when woken and at moments it sets with a timer wait. The
 server still checks in with a child whose wait runs long
-(`../dispatch-results/`), so the lead needs no watchdog of its own over its
-agents. For a duty with no end the rules name a scheduled task with a check
+(`../dispatch-results/`), so the lead needs no watchdog over single agents.
+Conditions across them (a queue that grows, a landing that idles, finished work
+nobody submitted) only the lead can name, and it watches them with a script
+wait. `wake-guard.ts` backs that up: when a lead ends a turn with agents, squads
+or workflow runs at work and no wait, watch of its own, schedule or automation
+aimed at it, it gets one message asking to set a wait or say why none is needed.
+It asks again only for new work and at most once in 4 hours. Asking for every
+new agent was rejected: on the measured history that is 123 extra turns in four
+days, against 20. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check
 finds nothing, which a wait that the lead re-arms each time would.
 

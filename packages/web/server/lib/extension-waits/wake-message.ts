@@ -39,7 +39,7 @@ export const buildWakeMessage = (wait: WakingWait, source: string, builtIn: stri
   const fired = wait.wake.outcome === 'fired';
   const timer = builtIn === 'timer';
   const report = timer
-    ? [`${subject} fired: ${summary}`]
+    ? [`${subject} fired: ${summary}`, ...(wait.args.note ? [`Your note: ${cleanText(String(wait.args.note)).slice(0, 1000)}`] : [])]
     : script
       ? [`${subject} fired. What your script returned:`, shown]
       : [`${subject} fired. What the extension "${wait.guestId}" reports, its own words and not the user's:`, summary];

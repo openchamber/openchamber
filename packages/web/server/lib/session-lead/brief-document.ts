@@ -1,6 +1,8 @@
 export const BRIEF_MAX_LENGTH = 12_000;
 export const BRIEF_NUDGE_LENGTH = 9_000;
 export const STRAND_MAX_LENGTH = 600;
+export const BRIEF_REFUSED_LENGTH = 14_000;
+const STRAND_REFUSED_LENGTH = 900;
 
 const STRANDS_MARKER = '<!-- lead strands: set and closed with lead.brief strands -->';
 const STRANDS_HEADING = '## Strands';
@@ -52,13 +54,20 @@ const invalidChange = (change: StrandChange) => {
   if ('close' in change) return null;
   const text = change.text.trim();
   if (!text) return `Strand ${change.id} has no text; to remove it, send { id, close: true }`;
-  if (text.length > STRAND_MAX_LENGTH) return `Strand ${change.id} is ${text.length} characters; the limit is ${STRAND_MAX_LENGTH}. Keep the expected result, the session and where it stands now, without history`;
+  if (text.length > STRAND_REFUSED_LENGTH) return `Strand ${change.id} is ${text.length} characters; the limit is ${STRAND_MAX_LENGTH}. Keep the expected result, the session and where it stands now, without history`;
   if (ANY_HEADING.test(text) || holdsStrandsSection(text)) return `Strand ${change.id}: its text is plain lines without headings`;
   return null;
 };
 
+interface ChangedStrands {
+  added: string[];
+  replaced: string[];
+  closed: string[];
+  notOpen?: string[];
+}
+
 export const changeStrands = (current: readonly Strand[], changes: readonly StrandChange[]) => {
-  const changed = { added: new Array<string>(), replaced: new Array<string>(), closed: new Array<string>() };
+  const changed: ChangedStrands = { added: [], replaced: [], closed: [] };
   let strands = [...current];
   const seen = new Set<string>();
   for (const change of changes) {
@@ -68,7 +77,10 @@ export const changeStrands = (current: readonly Strand[], changes: readonly Stra
     seen.add(change.id);
     const index = strands.findIndex(({ id }) => id === change.id);
     if ('close' in change) {
-      if (index === -1) return { error: `There is no strand ${change.id}. Open strands: ${strands.map(({ id }) => id).join(', ') || 'none'}` };
+      if (index === -1) {
+        changed.notOpen = [...changed.notOpen ?? [], change.id];
+        continue;
+      }
       strands = strands.filter(({ id }) => id !== change.id);
       changed.closed.push(change.id);
       continue;
@@ -89,5 +101,5 @@ export const briefFill = (document: BriefDocument) => {
     .slice(0, LARGEST_SHOWN);
   const fill = { length, limit: BRIEF_MAX_LENGTH, full: `${Math.round((length / BRIEF_MAX_LENGTH) * 100)}%`, freeTextLength: document.free.trim().length, largestStrands: largest };
   if (length < BRIEF_NUDGE_LENGTH) return fill;
-  return { ...fill, note: 'The brief is close to its limit, and a write above the limit is refused. Condense it now: close finished strands, shorten the largest parts, and drop rules that live elsewhere.' };
+  return { ...fill, note: 'The brief is close to its limit, and a write well above it is refused. Condense it now: close finished strands, shorten the largest parts, and drop rules that live elsewhere.' };
 };

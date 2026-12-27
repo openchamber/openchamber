@@ -15,7 +15,7 @@ async function exercise(check) {
   const sent = [];
   const events = createGlobalMessageStreamHub({});
   const delivery = { offline: false, attempts: [] };
-  const machine = { answers: true, starts: [] };
+  const machine = { answers: true, starts: [], command: false };
   const emit = (sessionID, nodeId = null, type = 'session.usage.updated', spaceId = null) => {
     events.injectEvent({ nodeId, spaceId, directory: dataDir, payload: { type, data: { sessionID } } });
     events.flushPending();
@@ -30,7 +30,7 @@ async function exercise(check) {
   };
   const local = {
     start: async input => ({ sessionId: `ses_${input.agentKey}`, outcome: await run(input) }),
-    sessionGone: async () => false, attach: run, readUsage: async () => null,
+    sessionGone: async () => false, attach: run, runsCommand: async () => machine.command, readUsage: async () => null,
   };
   const machines = () => ({
     candidates: async () => [{ name: 'Linux', nodeId, directory: `/nodes/${nodeId}/project` }],
@@ -68,7 +68,7 @@ async function exercise(check) {
     };
     const restart = async () => { runtime.shutdown(); runtime = open(); runtime.wake(); await tick(0); };
     const status = squadId => runtime.executeAction('squad.status', { squadId }, 'owner');
-    await check({ machine, resolve: (squadId, squad) => runtime.executeAction('squad.resolve', { squadId, squad }, 'owner'), create, sent, emit, report, restart, status, delivery });
+    await check({ act: (action, squadId, squad) => runtime.executeAction(action, { squadId, squad }, 'owner'), machine, resolve: (squadId, squad) => runtime.executeAction('squad.resolve', { squadId, squad }, 'owner'), create, sent, emit, report, restart, status, delivery });
   } finally {
     runtime.shutdown();
     vi.useRealTimers();
@@ -109,6 +109,11 @@ it('keeps a silent reservation and alerts once across restart while another work
     await tick(4);
     emit('ses_busy');
     await tick(11);
+    expect(sent).toHaveLength(1);
+    emit('ses_busy');
+    await tick(14);
+    emit('ses_busy');
+    await tick(1);
     expect(sent).toHaveLength(2);
     expect(sent[1].text).toContain('silent');
     expect(sent[1].id).not.toBe(sent[0].id);
@@ -142,7 +147,7 @@ it('retries a pending alert with its original id after restart and drops a stale
     await tick(1);
     emit('ses_build');
     delivery.offline = true;
-    await tick(15);
+    await tick(30);
     expect(delivery.attempts).toHaveLength(3);
     await tick(0.05);
     emit('ses_build');
@@ -178,4 +183,48 @@ it('starts no second worker while a stopped one may run on a machine that never 
     await tick(5);
     expect(new Set(machine.starts).size).toBe(1);
     expect((await status(id)).tasks[0]).toMatchObject({ state: 'running', attempts: 1, stopping: 'retry' });
+  }));
+
+it('restarts the clock on every waiting report, and still raises one alarm for a wait hours past its estimate', () =>
+  exercise(async ({ create, report, sent }) => {
+    await create([{ key: 'land' }]);
+    for (let i = 0; i < 4; i++) {
+      await report('land', { state: 'waiting', summary: `In the landing queue, ${4 - i} ahead`, minutes: 20 });
+      await tick(35);
+    }
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain('waiting for 120 minutes in all');
+    await report('land', { state: 'waiting', summary: 'Next in the queue', minutes: 20 });
+    await tick(35);
+    expect(sent).toHaveLength(1);
+  }));
+
+it('stays silent while the squad is paused and while the worker runs a command', () =>
+  exercise(async ({ create, act, sent, machine }) => {
+    const id = await create([{ key: 'build' }]);
+    await act('squad.pause', id);
+    await tick(90);
+    expect(sent).toEqual([]);
+    machine.command = true;
+    await act('squad.resume', id);
+    await tick(16);
+    expect(sent).toHaveLength(1);
+    const second = await create([{ key: 'tests' }]);
+    await tick(45);
+    expect(sent).toHaveLength(1);
+    await tick(20);
+    expect(sent[1].metadata.runId ?? second).toBe(second);
+    expect(sent).toHaveLength(2);
+  }));
+
+it('changes only the named fields of a waiting task and drops one that never ran', () =>
+  exercise(async ({ create, act, status, resolve }) => {
+    const id = await create([{ key: 'prepare' }, { key: 'other', dependsOn: ['prepare'], resources: ['lab'], acceptance: 'Green' }, { key: 'extra', dependsOn: ['prepare'] }]);
+    await act('squad.configure', id, { tasks: [{ key: 'other', dependsOn: ['prepare', 'extra'] }] });
+    expect((await status(id)).tasks[1]).toMatchObject({ dependsOn: ['prepare', 'extra'], resources: ['lab'], acceptance: 'Green', brief: 'Check' });
+    await expect(act('squad.configure', id, { tasks: [{ key: 'extra', dependsOn: ['other'] }] })).rejects.toThrow('other -> extra -> other');
+    await act('squad.configure', id, { tasks: [{ key: 'other', dependsOn: ['prepare'] }] });
+    await resolve(id, { key: 'extra', decision: 'cancel', reason: 'Not needed' });
+    expect((await status(id)).tasks.map(({ key, state }) => [key, state])).toEqual([['prepare', 'running'], ['other', 'queued'], ['extra', 'cancelled']]);
+    await expect(act('squad.configure', id, { tasks: [{ key: 'other', depends: [] }] })).rejects.toThrow('squad.tasks[0].depends is not a field');
   }));

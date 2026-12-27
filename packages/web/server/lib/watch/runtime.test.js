@@ -143,7 +143,7 @@ describe('a lead that started no watch', () => {
   };
   beforeEach(() => leads.add(owner));
 
-  it('gets done reports together 20 minutes after the first, on its own timer, and has no timer while nothing pends', async () => {
+  it('gets done reports together 2 minutes after the first, on its own timer, and has no timer while nothing pends', async () => {
     vi.useFakeTimers();
     runtime.stop();
     runtime = createWatchRuntime({
@@ -151,7 +151,7 @@ describe('a lead that started no watch', () => {
       recordReport: () => {}, readUsage: async () => undefined,
     });
     expect(await accept('a')).toBe(true);
-    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    await vi.advanceTimersByTimeAsync(MINUTE);
     expect(await accept('b')).toBe(true);
     expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(MINUTE);
@@ -164,16 +164,48 @@ describe('a lead that started no watch', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('hears a question, a failure, a stop, an escalation and a report without a status at once', async () => {
-    const escalated = report('waiting');
-    escalated.metadata.wakesLead = true;
-    const stopped = report('done');
-    stopped.metadata.state = 'cancelled';
-    const messages = [report('needs-decision'), report('failed'), stopped, escalated, report(undefined)];
-    for (const [id, message] of messages.entries()) {
+  const caused = (cause, status, state = 'completed') => {
+    const message = report(status);
+    Object.assign(message.metadata, { cause, state, wakesLead: true });
+    return message;
+  };
+
+  it('hears at once only a decision, a request that waits on the user, and an answer it asked for now', async () => {
+    for (const [id, message] of [report('needs-decision'), caused('asks', 'waiting'), caused('answer', 'done')].entries()) {
       expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(false);
     }
     expect(runtime.subscriptions(owner)[0].nextDueAt).toBeNull();
+  });
+
+  it('never wakes for a child that still works, whatever it reports', async () => {
+    for (const [id, message] of [report('waiting'), caused(undefined, 'waiting'), caused('works', undefined)].entries()) {
+      expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(true);
+    }
+    await later(30);
+    expect(sent).toEqual([]);
+    expect(runtime.read(owner, {}).events.map(({ state }) => state)).toEqual(['waiting', 'waiting', 'waiting']);
+  });
+
+  it('gets everything that stopped within 2 minutes as one message, squads included, and says who left no result', async () => {
+    const stopped = [report('done'), report('failed'), report(undefined), caused('stopped', 'waiting'), caused(undefined, undefined, 'error')];
+    for (const [id, message] of stopped.entries()) expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(true);
+    const note = { id: 'squad-note', squad: 'squad_1', kind: 'result', text: 'All 3 tasks are done' };
+    expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
+    expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
+    await later(2);
+    expect(sent.map(({ metadata }) => metadata.count)).toEqual([6]);
+    expect(sent[0].text).toContain('Squad squad_1 (done): All 3 tasks are done');
+    expect(sent[0].text.match(/\(stopped without a result(: error)?\)/g)).toEqual(['(stopped without a result: error)', '(stopped without a result)', '(stopped without a result)']);
+    expect(runtime.reports.pendingChildren(owner)).toEqual([]);
+    await later(30);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('leaves squad notes to their own message for a session that is not a lead, or a lead that wants each result at once', async () => {
+    const note = { id: 'n', squad: 'squad_1', kind: 'stall', text: 'Silent' };
+    expect(await runtime.reports.acceptNote('ses_other', note)).toBe(false);
+    await runtime.execute(owner, 'watch.start', { mode: 'immediate' });
+    expect(await runtime.reports.acceptNote(owner, note)).toBe(false);
   });
 
   it('holds a report until the server knows whether its owner is a lead', async () => {
@@ -216,7 +248,7 @@ describe('a lead that started no watch', () => {
     await runtime.execute(owner, 'watch.stop', {});
     expect(runtime.subscriptions(owner)).toEqual([]);
     await accept('c');
-    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId: 'lead-default', minutes: 20 })]);
+    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId: 'lead-default', minutes: 2 })]);
   });
 
   it('keeps its default id for the watch over every session', async () => {
@@ -225,15 +257,15 @@ describe('a lead that started no watch', () => {
   });
 
   it('reads one long report whole and shares the message between several', async () => {
-    await accept('a', 'done', 'ses_one', 'x'.repeat(7000));
+    await accept('a', 'done', 'ses_one', 'x'.repeat(6000));
     await later(20);
-    expect(sent[0].text).toContain('x'.repeat(7000));
+    expect(sent[0].text).toContain('x'.repeat(6000));
     for (const child of ['ses_one', 'ses_two', 'ses_three']) await accept(child, 'done', child, child === 'ses_three' ? 'short' : child.repeat(2000));
     await later(20);
     expect(sent[1].text.length).toBeLessThanOrEqual(8000);
-    const [, , ...lines] = sent[1].text.split('\n');
+    const lines = sent[1].text.split('\n').slice(-3);
     expect(lines[0]).toBe('ses_three (done): short');
-    expect(lines[1].length).toBeGreaterThan(3500);
+    expect(lines[1].length).toBeGreaterThan(2800);
     expect(Math.abs(lines[1].length - lines[2].length)).toBeLessThan(5);
   });
 

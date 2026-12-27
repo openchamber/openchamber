@@ -422,8 +422,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   };
 
   const MESSAGE_PAGE_LIMIT = 200;
-  const sessionMessages = async (client: ControlClient, sessionID: string, role: string, limit: number | undefined) => {
-    const fetchLimit = limit === undefined ? undefined : Math.min(MESSAGE_PAGE_LIMIT, Math.max(100, limit * 4));
+  const sessionMessages = async (client: ControlClient, sessionID: string, role: string, limit: number | undefined, skip = 0) => {
+    const fetchLimit = limit === undefined ? undefined : Math.min(MESSAGE_PAGE_LIMIT, Math.max(100, (limit + skip) * 4));
     const collected: MessageRecord[] = [];
     const seenCursors = new Set();
     let cursor;
@@ -437,12 +437,12 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       collected.push(...raw);
       const next = asNonEmptyString(response?.cursor?.next);
       if (!next || raw.length === 0 || seenCursors.has(next)) break;
-      if (limit !== undefined && extractTextMessages(collected, role).length >= limit) break;
+      if (limit !== undefined && extractTextMessages(collected, role).length >= limit + skip) break;
       seenCursors.add(next);
       cursor = next;
     }
     const messages = extractTextMessages(collected, role);
-    return limit === undefined ? messages : messages.slice(-limit);
+    return limit === undefined ? messages : messages.slice(-(limit + skip), skip ? -skip : undefined);
   };
 
   const waitForIdle = async ({ client, sessionID, timeoutMs, requireActivity, baselineMessageID, startedAt, signal }: { client: ControlClient; sessionID: string; directory: string; timeoutMs: number; requireActivity: boolean; baselineMessageID?: string | undefined; startedAt: number; signal: AbortSignal | undefined }) => {
@@ -674,8 +674,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     delete publicResult.baselineAssistantMessageId;
     if (input.remoteOwner === undefined) delete publicResult.commandPosition;
     if (delivery || input.remoteOwner === undefined) delete publicResult.baselineIdleRecordId;
-    if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto) };
-    if (action === 'session.send' && parentSessionID) await resultReturns.noteParentMessage(result, parentSessionID, startedAt);
+    if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto, input.answerNow === true) };
+    if (action === 'session.send' && parentSessionID) await resultReturns.noteParentMessage(result, parentSessionID, startedAt, input.answerNow === true);
     if (input.wait !== true) return publicResult;
     const client = await getClient(result.directory);
     const status = await waitForIdle({
@@ -1154,7 +1154,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
             ? await waitForIdle({ client, sessionID, directory, timeoutMs: normalizeWaitTimeoutMs(input.timeout), requireActivity: false, startedAt: now(), signal: options.signal })
             : await sessionStatus(client, sessionID);
           const limit = input.all === true ? undefined : (last ? 1 : positiveInteger(input.limit, 10, 'limit'));
-          return { sessionId: sessionID, directory, role, sessionStatus: currentStatus, messages: await sessionMessages(client, sessionID, role, limit) } satisfies SessionMessagesResult;
+          return { sessionId: sessionID, directory, role, sessionStatus: currentStatus, messages: await sessionMessages(client, sessionID, role, limit, input.offset ? positiveInteger(input.offset, 0, 'offset') : 0) } satisfies SessionMessagesResult;
         }
       }
       throw new OpenChamberControlError(`Unsupported OpenChamber action: ${action || 'missing'}`, 400);

@@ -16,7 +16,7 @@ export const LINK_PARAMETER = {
 
 const project = ['projectId', 'directory'];
 const session = [...project, 'sessionId'];
-const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult', 'directionId'];
+const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult', 'answerNow', 'directionId'];
 const checkout = ['worktree', 'branch', 'startRef', 'existingBranch', 'folder'];
 const task = [...project, 'taskId', 'target'];
 const target = ['ref', 'selector'];
@@ -38,7 +38,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'session.send': [...session, ...dispatch],
   'session.fork': [...session, ...dispatch, 'messageId'],
   'session.status': session,
-  'session.messages': [...session, 'lastAssistant', 'all', 'last', 'limit', 'role'],
+  'session.messages': [...session, 'lastAssistant', 'all', 'last', 'limit', 'offset', 'role'],
   'session.moveToWorktree': [...session, ...checkout, 'carry'],
   'session.link': [...session, 'link', 'url', 'title', 'kind', 'identifier'],
   'session.unlink': [...session, 'link', 'url', 'title', 'kind', 'identifier'],
@@ -47,7 +47,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'watch.list': [],
   'watch.read': ['watchId', 'cursor', 'limit'],
   'watch.stop': ['watchId'],
-  'wait.start': ['source', 'args'],
+  'wait.start': ['source', 'args', 'waitId'],
   'wait.stop': ['waitId', 'url'],
   'work.name': ['sessionId', 'title', 'branch'],
   'lead.brief': [...session, 'brief', 'edits', 'strands'],

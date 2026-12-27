@@ -165,7 +165,7 @@ it('keeps rejected work out of integration until a fresh check and owner accepta
     expect(prompts).toHaveLength(1);
     await idle(author, 142000);
     const check = prompts[1];
-    await expect(accept()).rejects.toThrow(/acceptance/i);
+    await expect(accept()).rejects.toThrow(/still waits for its checks: check/);
     staged = join(tmpdir(), check.text.match(/oc-squad-[a-f0-9]+-proof\.png/)[0].replace('proof.png', 'install.txt'));
     writeFileSync(staged, 'Missing entry point');
     await report(check, 'Install failed', {

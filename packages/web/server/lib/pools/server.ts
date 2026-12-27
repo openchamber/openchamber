@@ -20,11 +20,12 @@ export function createPoolServer(
   changed: Parameters<typeof createPoolRuntime>[0]['changed'],
   indexed: (sessionId: string) => Pick<IndexedSession, 'tokens' | 'cost' | 'updated'> | null | undefined = () => null,
   events?: Pick<GlobalMessageStreamHub, 'subscribeEvent'>,
+  collect?: Parameters<typeof createPoolRuntime>[0]['collect'],
 ) {
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;
   const mailbox = createPoolMailbox(local.postSynthetic, enabled);
   const pools = createPoolRuntime({
-    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events,
+    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events, collect,
     usageOf: (id, nodeId) => {
       const entry = nodeId ? null : indexed(id);
       return entry ? { tokens: entry.tokens, cost: entry.cost, updatedAt: entry.updated } : null;

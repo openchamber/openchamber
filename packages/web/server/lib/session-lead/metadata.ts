@@ -22,6 +22,10 @@ export const DIGEST_LIMITS = Object.freeze({
   suggestion: 300,
 });
 
+const REFUSED_OVER = 1.5;
+const TRACKS_REFUSED = 20;
+const EFFECT_REFUSED_OVER = 2;
+
 const DIGEST_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 const optionSchema = z.object({ label: z.string(), effect: z.string().optional().catch(undefined) });
@@ -182,7 +186,7 @@ const sameText = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim(
 
 type Parsed<Value> = { value: Value } | { error: string };
 
-const overLimit = (what: string, text: string, limit: number) => (text.length > limit
+const overLimit = (what: string, text: string, limit: number, refusedOver = REFUSED_OVER) => (text.length > limit * refusedOver
   ? `${what} is ${text.length} characters; the limit is ${limit}: "${text.slice(0, 60)}…"`
   : null);
 
@@ -211,7 +215,7 @@ const questionInputSchema = z.union([closeInputSchema, z.object({
   sessionId: optionalText,
 })]);
 const withStoredLinks = <Track extends { squadIds?: string[] | undefined }>({ squadIds, ...track }: Track) => ({ ...track, poolIds: squadIds?.map(storedId) });
-const finish = closeInputSchema.extend({ ...givenLinks, line: z.string().trim().min(1).max(200).optional() }).transform(withStoredLinks);
+const finish = closeInputSchema.extend({ ...givenLinks, line: z.string().trim().min(1).max(DIGEST_LIMITS.trackLine * REFUSED_OVER).optional() }).transform(withStoredLinks);
 const trackInputSchema = z.union([finish, z.object({ id: z.string(), title: optionalText, line: optionalText, sessionId: optionalText, ...givenLinks }).transform(withStoredLinks)]);
 
 type Close = z.infer<typeof closeInputSchema>;
@@ -245,7 +249,7 @@ const readQuestion = (input: z.infer<typeof questionInputSchema>): Parsed<Questi
     overLimit(`The question of ${name.toLowerCase()}`, question, DIGEST_LIMITS.question),
     ...[...options.values()].flatMap(({ label, effect }) => [
       overLimit(`An option label of ${name.toLowerCase()}`, label, DIGEST_LIMITS.label),
-      overLimit(`An option effect of ${name.toLowerCase()}`, effect ?? '', DIGEST_LIMITS.effect),
+      overLimit(`An option effect of ${name.toLowerCase()}`, effect ?? '', DIGEST_LIMITS.effect, EFFECT_REFUSED_OVER),
     ]),
   ].find(Boolean);
   if (long) return { error: long };
@@ -259,16 +263,17 @@ const readQuestion = (input: z.infer<typeof questionInputSchema>): Parsed<Questi
   return { value };
 };
 
-const readTrack = (input: z.infer<typeof trackInputSchema>): Parsed<TrackChange> => {
+const readTrack = (input: z.infer<typeof trackInputSchema>, stored?: LeadTrack): Parsed<TrackChange> => {
   if ('close' in input) return { value: input };
-  const title = cleanLine(input.title);
-  const line = cleanLine(input.line);
+  const partial = !input.title || !input.line;
+  const title = cleanLine(input.title ?? stored?.title);
+  const line = cleanLine(input.line ?? stored?.line);
   if (!title) return { error: `Track ${input.id} has no title: name the work in plain words` };
   if (!line) return { error: `Track ${input.id} has no line: one plain line saying where it stands` };
   const long = overLimit(`The title of track ${input.id}`, title, DIGEST_LIMITS.trackTitle) ?? overLimit(`The line of track ${input.id}`, line, DIGEST_LIMITS.trackLine);
   if (long) return { error: long };
   const sessionId = cleanLine(input.sessionId);
-  const value: LeadTrack = { id: input.id, title, line };
+  const value: LeadTrack = { ...(partial ? stored : undefined), id: input.id, title, line };
   if (input.goal) value.goal = input.goal;
   if (input.assignmentIds) value.assignmentIds = input.assignmentIds;
   if (input.reportIds) value.reportIds = input.reportIds;
@@ -306,10 +311,10 @@ export interface DigestChanges {
   suggestions: string[] | null;
 }
 
-export const parseDigestInput = (input: DigestInput): { changes: DigestChanges } | { error: string } => {
+export const parseDigestInput = (input: DigestInput, storedTracks: readonly LeadTrack[] = []): { changes: DigestChanges } | { error: string } => {
   const questions = readChanges(input.questions, questionInputSchema, readQuestion, 'questions is a list of { id, title, about, question, options: [{ label, effect }], recommended, sessionId } or { id, close: true }');
   if ('error' in questions) return questions;
-  const tracks = readChanges(input.tracks, trackInputSchema, readTrack, 'tracks is a list of { id, title, line, sessionId } or { id, close: true }');
+  const tracks = readChanges(input.tracks, trackInputSchema, (track) => readTrack(track, storedTracks.find(({ id }) => id === track.id)), 'tracks is a list of { id, title, line, sessionId } or { id, close: true }');
   if ('error' in tracks) return tracks;
   const news = readLines(input.news, 'news', DIGEST_LIMITS.newsLine);
   if ('error' in news) return news;
@@ -319,8 +324,6 @@ export const parseDigestInput = (input: DigestInput): { changes: DigestChanges }
   const givesSuggestions = input.suggestions !== undefined && input.suggestions !== null;
   return { changes: { questions: questions.value, tracks: tracks.value, news: news.value, suggestions: givesSuggestions ? suggestions.value : null } };
 };
-
-const openIds = (items: readonly { id: string }[]) => items.map(({ id }) => id).join(', ') || 'none';
 
 const withChange = <Item extends { id: string }>(items: readonly Item[], next: Item) => (
   items.some(({ id }) => id === next.id) ? items.map((item) => (item.id === next.id ? next : item)) : [...items, next]
@@ -347,7 +350,6 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
   for (const change of changes.questions) {
     const previous = questions.find(({ id }) => id === change.id);
     if ('close' in change) {
-      if (!previous) return { error: `There is no question ${change.id}. Open questions: ${openIds(questions.filter((question) => !isAnswered(question)))}` };
       questions = questions.filter(({ id }) => id !== change.id);
       continue;
     }
@@ -366,10 +368,9 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
       tracks = withChange(tracks, change);
       continue;
     }
-    if (!tracks.some(({ id }) => id === change.id)) return { error: `There is no track ${change.id}. Tracks in the digest: ${openIds(tracks)}` };
     tracks = tracks.filter(({ id }) => id !== change.id);
   }
-  if (tracks.length > DIGEST_LIMITS.tracks) return { error: `That would leave ${tracks.length} tracks; the digest takes at most ${DIGEST_LIMITS.tracks}. Close the finished ones` };
+  if (tracks.length > TRACKS_REFUSED) return { error: `That would leave ${tracks.length} tracks; the digest takes at most ${TRACKS_REFUSED}. Close the finished ones: ${tracks.map(({ id }) => id).join(', ')}` };
 
   const news = [...(stored?.news ?? [])];
   const known = new Set(news.map(({ text }) => sameText(text)));

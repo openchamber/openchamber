@@ -119,7 +119,8 @@ describe('agent tool action allowlist', () => {
 
   it('refuses a misspelled field before dispatch for every agent action', async () => {
     const { runtime, executeAction } = await createRuntime();
-    for (const action of Object.keys(AGENT_TOOL_ACTION_TITLES)) {
+    const takesSquadInput = (action) => /^squad\.(?!list|status|pause|resume|stop|close)/.test(action);
+    for (const action of Object.keys(AGENT_TOOL_ACTION_TITLES).filter((name) => !takesSquadInput(name))) {
       await expect(runtime.execute({ input: { action, typo: true } })).resolves.toMatchObject({
         action, ok: false, error: { kind: 'usage', message: expect.stringContaining('typo') },
       });

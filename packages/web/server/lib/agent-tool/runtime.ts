@@ -56,6 +56,8 @@ import {
 import { keepResponseAlive } from './keep-alive.js';
 import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
 import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
+import { MEMORY_ONLY_PARAMETER_NAMES, MEMORY_PARAMETER_NAMES, MEMORY_PARAMETER_OVERRIDES } from './memory-parameters.js';
+import { acceptInput } from './accepted-input.js';
 import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError, type ParameterSchema } from './action-parameters.js';
 import { POOL_CALL_NAMES_HELPER, POOL_CALL_NAMES_HOOK, readAgentCall } from './pool-call-names.js';
 import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
@@ -131,18 +133,12 @@ export interface ResultFields {
   data?: Awaited<ReturnType<NonNullable<AgentToolDependencies['executeAction']>>>
     | { partial: true; partialAction: unknown; sessionId: unknown; directory: unknown };
   error?: { message: string; kind: 'usage' | 'runtime'; code?: string };
+  note?: string;
 }
 
 const PLUGIN_ID = 'openchamber-agent-tool';
 
 const WEB_PARAMETER_NAMES = ['url', 'ref', 'selector', 'text', 'value', 'submit', 'direction', 'viewport', 'label', 'tabId', 'to', 'toSelector', 'key', 'paths', 'accept', 'dialog', 'gone', 'timeoutMs'];
-const MEMORY_ONLY_PARAMETER_NAMES = ['body', 'scope', 'memoryId', 'type'];
-const MEMORY_PARAMETER_NAMES = [...MEMORY_ONLY_PARAMETER_NAMES, 'title'];
-const MEMORY_PARAMETER_OVERRIDES = {
-  title: { type: 'string', description: 'As the session index spells it; prefer it over memoryId for an entry you can see. On save: at most 60 characters, no date (the store keeps dates)' },
-  scope: { type: 'string', enum: ['global', 'project', 'both'], description: 'global: about the user, every project. project: this codebase. Required for save and delete; read and list search both when omitted' },
-};
-
 const ALL_PARAMETER_PROPERTIES = {
   projectId: { type: 'string', description: 'Not with directory' },
   directory: { type: 'string', description: "Absolute path; default: this session's directory" },
@@ -164,9 +160,10 @@ const ALL_PARAMETER_PROPERTIES = {
   existingBranch: { type: 'string', description: 'Check out this existing local or remote branch (origin/feature) instead of a new one; not with branch or startRef' },
   setUpstream: { type: 'boolean', description: 'Track the upstream branch' },
   pullRequest: { type: 'integer', minimum: 1, description: "session.create only, when the user asks to work on that pull or merge request: the session starts in a new worktree on its branch. worktree and branch then only rename the folder and local branch" },
-  goal: { type: 'boolean', description: 'Goal Mode; only when the user asks' },
+  goal: { type: ['boolean', 'string'], description: 'true: Goal Mode, only when the user asks. Text: squad.create, what the squad must reach' },
   goalTokenBudget: { type: 'integer', minimum: 1000, maximum: 100_000_000, description: 'Requires goal' },
   returnResult: { type: 'boolean', description: 'Return this prompt’s result under your Watch policy. Defaults on for ownWork creation with a prompt. False skips registration, not existing deliveries. Use watch.start to reduce noise.' },
+  answerNow: { type: 'boolean', description: 'session.send, from a lead: wake me with the answer. Without it a routine answer joins the next batch; decisions and failures always wake' },
   ownWork: { type: 'boolean', description: 'session.create: nest a worker under this session. You handle user questions. Once registered, reports continue across turns. Omit for a session the user will run.' },
   lead: { type: 'boolean', description: 'session.create: start the session as a lead, one that owns a direction of work and hands it to its own sessions. Only when the user asks for a lead; not with ownWork' },
   lastAssistant: { type: 'boolean', description: 'Only the last assistant message' },
@@ -177,8 +174,8 @@ const ALL_PARAMETER_PROPERTIES = {
   busy: { type: 'boolean', description: 'session.list: only sessions running now' },
   children: { type: 'boolean', description: 'session.list: include subagent sessions and sessions created with ownWork' },
   provider: { type: 'string', description: 'Provider id or name' },
-  offset: { type: 'integer', minimum: 0, description: 'Results to skip, for the next page' },
-  last: { type: 'boolean', description: 'Only the last matching message' },
+  offset: { type: 'integer', minimum: 0, description: 'Results to skip, for the next page. session.messages: how many of the newest to skip' },
+  last: { type: ['boolean', 'integer'], description: 'session.messages: true for the last matching message, or how many of the last ones, the same as limit' },
   withStatus: { type: 'boolean' },
   role: { type: 'string', enum: ['all', 'user', 'assistant'] },
   name: { type: 'string' },
@@ -204,7 +201,7 @@ const ALL_PARAMETER_PROPERTIES = {
   tabId: { type: 'string', description: "From the tabs browser.snapshot lists. Default: the tab you last used; else the user's open tab, if they opened it in this project" },
   body: { type: 'string', description: 'At most 2000 characters; longer is rejected. Written to make sense without this conversation' },
   memoryId: { type: 'string', description: 'From memory.list or memory.read; on save it rewrites that entry' },
-  type: { type: 'string', enum: ['fact', 'preference', 'reference'], description: 'fact: something true. preference: how the user wants work done. reference: a resource hard to find again' },
+  type: { type: 'string', enum: ['fact', 'preference', 'feedback', 'user', 'reference'], description: 'fact: something true. preference (or feedback, user): how the user wants work done. reference: a resource hard to find again' },
 };
 
 const pickParameters = (names: string[]) => Object.fromEntries(
@@ -363,7 +360,7 @@ const BOOLEAN_PARAMETER_NAMES = [...new Set([
   WORKFLOW_PARAMETER_PROPERTIES,
   SECRET_PARAMETER_PROPERTIES,
 ].flatMap((properties) => Object.entries(properties)
-  .filter((entry): entry is [keyof AgentToolInput, typeof entry[1]] => entry[1].type === 'boolean')
+  .filter((entry): entry is [keyof AgentToolInput, typeof entry[1]] => [entry[1].type].flat()[0] === 'boolean')
   .map(([name]) => name)))];
 
 const SHARED_PARAMETER_NAMES = new Map([
@@ -383,7 +380,7 @@ const nonBooleanParameterError = (input: AgentToolInput) => {
   return field ? `${field} must be a boolean` : null;
 };
 
-const createResult = ({ ok, action, data, error }: ResultFields) => {
+const createResult = ({ ok, action, data, error, note }: ResultFields) => {
   const result: ResultFields & { schemaVersion: number } = {
     schemaVersion: TOOL_SCHEMA_VERSION,
     ok,
@@ -391,6 +388,7 @@ const createResult = ({ ok, action, data, error }: ResultFields) => {
   };
   if (data !== undefined) result.data = data;
   if (error) result.error = error;
+  if (note) result.note = note;
   return result;
 };
 
@@ -770,7 +768,8 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     if (!names) {
       return createResult({ ok: false, action, error: { message: `Unsupported OpenChamber action: ${action}`, kind: 'usage' } });
     }
-    const input = { ...given, action };
+    const accepted = acceptInput(action, given);
+    const input = { ...accepted.input, action };
     const poolFence = (action === 'report.send' && tool === REPORT_TOOL) || action.startsWith('squad.') ? asNonEmptyString(payload.poolFence) : null;
     const allowed = poolFence && action === 'report.send' ? workerReport.keyof().options
       : action === 'wait.start' && asNonEmptyString(input.source) === 'pr' ? [...names, 'url'] : names;
@@ -800,7 +799,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       const data = projectActions && OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action)
         ? await projectActions.execute(action, input, { directory: contextDirectory ?? null, sessionId: sessionID, signal: options.signal })
         : await executeAction(action, input, contextDirectory, actionOptions);
-      return createResult({ ok: true, action, data });
+      return createResult(accepted.note ? { ok: true, action, data, note: accepted.note } : { ok: true, action, data });
     } catch (error) {
       const fields = controlErrorFields(error);
       const result: ResultFields = { ok: false, action };

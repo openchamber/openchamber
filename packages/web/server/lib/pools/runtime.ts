@@ -8,8 +8,10 @@ import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions, WorkflowTu
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
 import { createInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
 import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, resourcesFor, settle, validateReport } from './queue.js';
+import { parseSquadInput } from './input.js';
 import { createWorkerAccess } from './worker-access.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
+import type { SquadNote } from '../watch/contracts.js';
 import { shown, shownId, shownNote, storedId } from './names.js';
 import { poolStatus, type UsageOf } from './status.js';
 import { createPoolStore, type PoolPlan } from './store.js';
@@ -20,6 +22,7 @@ interface Options {
   local: WorkflowAgentSessions;
   machines: () => MachineAgentPort | null;
   postSynthetic: (session: string, body: SyntheticMessage) => Promise<void>;
+  collect?: ((owner: string, note: SquadNote) => Promise<boolean>) | undefined;
   enabled: () => Promise<boolean>;
   changed: (owner: string, pool: ReturnType<typeof projection>) => void;
   ownerDirectory: (session: string) => Promise<string>;
@@ -69,7 +72,7 @@ export function createPoolRuntime(options: Options) {
     return Boolean(owner);
   }
 
-  const supervision = createSupervision({ update, wake, events: options.events });
+  const supervision = createSupervision({ update, wake, events: options.events, runsCommand: options.local.runsCommand });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
     let currentId = note.id;
@@ -78,7 +81,9 @@ export function createPoolRuntime(options: Options) {
     delivering.add(currentId);
     try {
       try {
-        const outcome = await sendSyntheticWithConflictRecovery(currentId, {
+        const { kind } = note;
+        const collected = kind !== 'question' && await options.collect?.(pool.owner, { id: note.id, squad: shownId(pool.poolId), kind, text: shownNote(note.text) });
+        const outcome = collected ? 'sent' : await sendSyntheticWithConflictRecovery(currentId, {
           isCurrent: () => !closed && Boolean(store.get(pool.poolId)?.outbox.some(n => n.id === currentId)),
           send: (id) => options.postSynthetic(pool.owner, {
             id, description: 'Squad', text: shownNote(note.text), delivery: 'steer', resume: true,
@@ -383,7 +388,7 @@ export function createPoolRuntime(options: Options) {
     };
     const result = store.transaction(save => {
       if (action === 'squad.create') {
-        const pool = create(owner, directory, createInput.parse(input.squad));
+        const pool = create(owner, directory, parseSquadInput(action, createInput, input.squad));
         checkLinks(pool);
         save(pool);
         return projection(pool);

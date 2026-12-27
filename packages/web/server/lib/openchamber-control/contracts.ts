@@ -109,6 +109,7 @@ export interface ControlInput {
   taskId?: unknown;
   wait?: unknown;
   returnResult?: unknown;
+  answerNow?: unknown;
   ownWork?: unknown;
   lead?: unknown;
   timeout?: unknown;

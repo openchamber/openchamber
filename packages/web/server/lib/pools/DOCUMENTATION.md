@@ -164,9 +164,14 @@ restart settles without a wake.
 ### Why silence only alerts the owner
 
 Each claim has one deadline. After 15 minutes without observed activity, the
-owner gets a notice naming the worker, machine and reserved resources. A wait
-extends the deadline to twice its first estimate, or one hour without an
-estimate. A progress or final report ends that wait. The owner can investigate
+owner gets a notice naming the worker, machine and reserved resources. Each
+`waiting` report moves the deadline to twice the estimate it gives, or one hour
+without one; a running command counts as a 60 minute wait, and a paused squad
+raises nothing. Repeated waits get one alarm once they pass twice the first
+estimate and at least two hours. Further alarms on one silence come at doubled
+intervals. Of 549 measured alarms 69% fired inside an estimate the worker had
+renewed. For a lead, silence and completion notes join its batch (`collect`,
+`../watch/`); questions go out at once. A progress or final report ends that wait. The owner can investigate
 without interrupting a long command or freeing a resource on a disconnected
 machine. A technical failure blocks even an independent task and asks the
 owner for a decision. A completed negative audit is a result.
@@ -291,8 +296,8 @@ closes. Ordinary questions keep `{key,answer}`.
 The queue snapshot only stages new facts. Saving it also commits them to
 `pool_facts`, unique by squad and trimmed text, keeping the first author's
 task, session and attempt. Opening a pre-table store moves existing inline
-facts in order in one transaction. A new claim includes only complete recent
-entries within its prompt budget. The archive stays searchable by source or
+facts in order in one transaction. A new claim includes up to 20 recent
+entries within 5,000 characters, each cut at 800 with a pointer to the whole. The archive stays searchable by source or
 text. `after` is the last returned id for that query, including when the
 response budget ends the page before the requested limit.
 

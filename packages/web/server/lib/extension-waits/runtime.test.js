@@ -1561,7 +1561,7 @@ return args.trigger`;
         [{ minutes: 1441 }, 'minutes must be a whole number from 1 to 1440'],
         [{ minutes: '5' }, 'Argument "minutes" must be a number'],
         [{}, 'Argument "minutes" is required'],
-        [{ minutes: 5, seconds: 1 }, 'Unknown argument "seconds"; this wait takes minutes'],
+        [{ minutes: 5, seconds: 1 }, 'Unknown argument "seconds"; this wait takes minutes, note'],
       ];
       for (const [args, message] of refusals) {
         await expect(startTimer(runtime, args)).rejects.toMatchObject({ status: 400, message });

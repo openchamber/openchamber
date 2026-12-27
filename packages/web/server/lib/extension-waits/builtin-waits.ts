@@ -34,7 +34,7 @@ export const TIMER = {
   extension: BUILT_IN_EXTENSION,
   title: 'Timer',
   description: 'Wakes the session once the given number of minutes has passed',
-  params: { minutes: { type: 'number', description: `Whole minutes, 1 to ${TIMER_MINUTES_MAX}`, required: true } },
+  params: { minutes: { type: 'number', description: `Whole minutes, 1 to ${TIMER_MINUTES_MAX}`, required: true }, note: { type: 'string', description: 'What to do when it fires, repeated in the wake' } },
 } as const;
 
 export const isBuiltIn = (wait: Pick<Wait, 'guestId'>) => wait.guestId === null;

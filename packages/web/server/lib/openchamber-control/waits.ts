@@ -65,7 +65,7 @@ const readWaitId = (input: ControlInput) => {
   return url.success ? url.data : undefined;
 };
 
-export const runWaitAction = async ({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory }: WaitActionRequest) => {
+const runAction = async ({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory }: WaitActionRequest) => {
   const prSource = prWatch?.waitSource() ?? null;
 
   if (action === 'wait.list') {
@@ -105,4 +105,17 @@ export const runWaitAction = async ({ action, input, sessionID, extensionWaits, 
     return prWatch.watch({ sessionID, directory, url: readPrWaitUrl(input) });
   }
   return extensionWaits.startWait({ sessionID, directory, source: input.source, args: input.args });
+};
+
+export const runWaitAction = async (request: WaitActionRequest) => {
+  const { waitId, ...input } = request.input;
+  if (request.action !== 'wait.start' || waitId === undefined) return runAction(request);
+  const started = await runAction({ ...request, input });
+  try {
+    await runAction({ ...request, action: 'wait.stop', input: { waitId } });
+  } catch (error) {
+    const fields = controlErrorFields(error);
+    if (fields?.statusCode !== 404 && fields?.status !== 404) throw error;
+  }
+  return started;
 };

@@ -102,7 +102,7 @@ export const createRemoteChildren = ({ reserveSlot, register, noteParentMessage,
     const answer = await runAction(null);
     if (!('promptDispatched' in answer) || answer.promptDispatched !== true) return answer;
     const baseline = 'baselineIdleRecordId' in answer ? z.string().nullable().safeParse(answer.baselineIdleRecordId).data : undefined;
-    const prompt = sentPromptOf(sentReceiptSchema.parse(answer));
+    const prompt = sentPromptOf(sentReceiptSchema.parse(answer), input.answerNow === true);
     if (request.returnResult === false && !resumes) {
       if (prompt) await noteParentMessage({ parentSessionId: owner.sessionId, sessionId, dispatchedAt, remoteOwner: caller, prompt }).catch((error: Error) => console.warn('[node-self] could not note a message from the hub:', error));
       return { ...answer, remoteOwnerConfirmed: true };

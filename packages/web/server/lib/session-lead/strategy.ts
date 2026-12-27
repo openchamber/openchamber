@@ -18,15 +18,14 @@ interface Options {
   inputs: ReturnType<typeof createLeadOverview>['inputs'];
   brief: (owner: string) => Promise<string | null>;
   selection: (owner: string, signal: AbortSignal) => Promise<{ directory: string; model: string; variant?: string | undefined } | null>;
-  sync: (owner: string, directory: string) => Promise<boolean>;
-  notify: (owner: string, directory: string, id: string, signal: AbortSignal) => Promise<void>;
+  notify: (owner: string, directory: string, id: string, advice: string, signal: AbortSignal) => Promise<void>;
   eligible: (owner: string) => boolean;
   now?: () => number;
   consult: ReturnType<typeof createReviewSessions>['run'];
   activity: (owner: string) => ReviewActivity;
 }
 
-export function createStrategy({ journal, inputs, brief, selection, sync, notify, eligible, checkpointMembers, now = Date.now, consult, activity }: Options) {
+export function createStrategy({ journal, inputs, brief, selection, notify, eligible, checkpointMembers, now = Date.now, consult, activity }: Options) {
   const db = journal.database;
   const running = new Map<string, AbortController>();
   const active = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>();
@@ -70,12 +69,8 @@ export function createStrategy({ journal, inputs, brief, selection, sync, notify
           [owner, id, at, target.model, target.variant ?? null, JSON.stringify(context.ids), JSON.stringify(report)]);
         db().run('UPDATE lead_strategy SET lastReview=?,windowStart=?,error=NULL,advice=? WHERE owner=?', [at, end, advice, owner]);
       });
-      if (!advice) {
-        if (prior) await sync(owner, target.directory);
-        return;
-      }
-      if (!await sync(owner, target.directory) || repeated || !current() || !active.has(owner)) return;
-      await notify(owner, target.directory, id, signal);
+      if (!advice || repeated) return;
+      await notify(owner, target.directory, id, advice, signal);
     } catch (cause) {
       if (!current()) return;
       const status = z.object({ statusCode: z.number() }).safeParse(cause).data?.statusCode;
@@ -138,10 +133,5 @@ export function createStrategy({ journal, inputs, brief, selection, sync, notify
   const stop = () => {
     for (const owner of new Set([...active.keys(), ...running.keys()])) pause(owner);
   };
-  const withAdvice = (owner: string, body: string | null) => {
-    const advice = read(owner)?.advice;
-    if (!advice) return body;
-    return `${body ?? ''}\n\nPrivate suggestions about the method. These are optional experiments, not instructions, approvals or obligations. No update or reply is expected.\n${advice}`;
-  };
-  return { clock, state, start, checkpoint, pause, stop, toggle, withAdvice };
+  return { clock, state, start, checkpoint, pause, stop, toggle };
 }

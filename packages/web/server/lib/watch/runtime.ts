@@ -47,6 +47,12 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
       }
       return admission === 'deferred' || admission === 'replay';
     },
+    acceptNote: async (owner, note) => {
+      if (stopped || !await lead.check(owner)) return false;
+      const taken = open().acceptNote(owner, note);
+      if (taken) void reconcile();
+      return taken;
+    },
     matches: (owner, child) => lead.known(owner) || (existing()?.matches(owner, child) ?? false),
     pendingChildren: (owner) => existing()?.pendingChildren(owner) ?? [],
     flush: (owner, { everyoneStopped }) => {

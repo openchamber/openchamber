@@ -27,6 +27,7 @@ const task = z.strictObject({
   followUp: z.strictObject({ squadId: key, key, attempt: z.number().int().positive(), findingId: key }).optional(),
 });
 export const taskDefinition = task.strip();
+const taskPatch = task.omit({ key: true, brief: true }).partial().extend({ key, brief: z.undefined().optional() });
 const tasks = z.array(task).max(200);
 const facts = z.array(text).max(32);
 const roles = z.array(role).max(32);
@@ -38,7 +39,7 @@ export const createInput = config.extend({
   goal: text, roles: roles.default([]), limit: limit.default(2), tasks: tasks.default([]),
 });
 export const changes = config.partial().extend({
-  expectedRevision: z.number().int().optional(), tasks: tasks.optional(), removeRoles: z.array(key).optional(),
+  expectedRevision: z.number().int().optional(), tasks: z.array(z.union([task, taskPatch])).max(200).optional(), removeRoles: z.array(key).optional(),
 });
 export const enqueueInput = z.strictObject({ tasks: tasks.min(1) });
 export const knowledgeInput = z.strictObject({
@@ -57,7 +58,7 @@ export const answerInput = z.union([
   }).optional() }),
 ]);
 export const decisionInput = z.strictObject({ key, reason: text });
-export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel', 'finish']), attempt: z.number().int().positive() });
+export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel', 'finish']), attempt: z.number().int().nonnegative().default(0) });
 export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
 const findings = z.array(z.strictObject({ id: key, title: text.max(160), detail: text })).max(64)
   .refine(list => new Set(list.map(f => f.id)).size === list.length, 'Give each finding a unique id');
@@ -125,7 +126,7 @@ const attempt = z.object({
   admitted: z.boolean().default(false),
   knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
-  claimedAt: time, progressAt: time, waitUntil: time, stallAt: time,
+  claimedAt: time, progressAt: time, waitUntil: time, waitSince: time, waitLimit: time, stallAt: time, stalls: time,
   resolution: resolutionInput.pick({ decision: true, reason: true }).optional(),
 });
 export const itemSchema = task.extend({

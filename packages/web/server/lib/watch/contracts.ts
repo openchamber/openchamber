@@ -6,7 +6,8 @@ import type { Query } from '../shared/http-contracts.js';
 import { isRecord } from '../shared/guards.js';
 
 export const LEAD_WATCH = 'lead-default';
-export const DEFAULT_MINUTES = 20;
+export const DEFAULT_MINUTES = 2;
+const RETIRED_MINUTES = 20;
 
 const watchId = z.string().trim().min(1).max(100);
 const minutes = z.number().int().min(1).max(1440);
@@ -27,7 +28,7 @@ const config = z.discriminatedUnion('mode', [
   quota.strict(),
 ]).refine((value) => value.mode !== 'quota' || value.reset || value.remainingPercent !== undefined, 'Choose reset or remainingPercent');
 export const configSchema = z.preprocess((input) => isRecord(input) && input.mode === undefined ? { ...input, mode: 'batch' } : input, config);
-const retiredConfig = reports.extend({ mode: z.enum(['intervention', 'overview']), minutes: minutes.default(DEFAULT_MINUTES) })
+const retiredConfig = reports.extend({ mode: z.enum(['intervention', 'overview']), minutes: minutes.default(RETIRED_MINUTES) })
   .transform((value) => ({ ...value, mode: 'batch' as const }));
 export const storedConfigSchema = z.union([config, retiredConfig]);
 export const selector = z.object({ watchId: watchId.optional() });
@@ -42,14 +43,16 @@ export const parseInput = <T>(result: z.ZodSafeParseResult<T>) => {
 };
 export type Config = z.infer<typeof config>;
 export type QuotaConfig = Extract<Config, { mode: 'quota' }>;
+export interface SquadNote { id: string; squad: string; kind: 'result' | 'stall'; text: string }
 export type WatchReports = {
   accept: (owner: string, id: string, message: DispatchResultMessage, wake: boolean) => Promise<boolean>;
   matches: (owner: string, child: string) => boolean;
   pendingChildren: (owner: string) => string[];
+  acceptNote: (owner: string, note: SquadNote) => Promise<boolean>;
   flush: (owner: string, team: { everyoneStopped: boolean }) => void;
 };
 export const eventSchema = z.object({
-  id: z.string(), at: z.number(), watchId, source: z.enum(['session', 'quota', 'overview']),
+  id: z.string(), at: z.number(), watchId, source: z.enum(['session', 'quota', 'overview', 'squad']),
   sessionId: z.string().optional(), title: z.string().optional(), machine: z.string().optional(),
   machineId: z.string().optional(), state: z.string(), text: z.string(),
 });

@@ -18,7 +18,7 @@ workflow triggers or squad notifications.
 
 - No subscription means normal dispatch, except for a lead (`lead.check`). Its
   first report that matches no watch creates a `batch` over every child, id
-  `lead-default`, every 20 minutes, in the transaction that admits the report.
+  `lead-default`, 2 minutes from the first result, in the transaction that admits the report.
   A catch-all watch the lead starts replaces the default and releases what it
   held. After `watch.stop` the next report creates it again. Only a catch-all
   may take that id.
@@ -28,18 +28,27 @@ workflow triggers or squad notifications.
   ordinary session.
 - A child-specific group wins over a catch-all. The newest matching
   registration wins within each scope. Quota watches are independent.
-- Failures, cancellations, decisions and `wakesLead` go through the original
-  delivery path, and so does a lead's report without a status. Waiting notes
-  are stored and never enter a batch. A report going into Watch still advances
-  the child's follower, including its bound-work checks and check-ins.
+- For a lead, only three reports go through the original delivery path at once:
+  `needs-decision`, and `metadata.cause` `asks` (something the child runs waits
+  on an answer or an approval) or `answer` (the lead sent with `answerNow`).
+  A child that still works (`status: 'waiting'` or cause `works`) is stored
+  and never enters a batch. Everything else means the child stopped and joins
+  the batch, failures included. A report without a status, a wait whose work is
+  gone (cause `stopped`) and a failed turn are shown as `stopped without a
+  result`. For other sessions failures, cancellations, decisions and
+  `wakesLead` pass a watch at once.
+- `acceptNote` puts a squad's result and silence notes into the lead's
+  catch-all batch, so agents and squads that stop together arrive as one
+  message. It returns false for a session that is no lead or whose catch-all is
+  `immediate`; the squad then sends its own message.
+- A report going into Watch still advances the child's follower, including its
+  bound-work checks and check-ins.
 - A batch has a due time only while a report pends: the first one sets it and
   the flush clears it. An idle lead has no timer. Every deferred report
   reconciles the scheduler.
-- `flush(owner, { everyoneStopped })` releases a lead's default batch early.
-  `../dispatch-results` calls it once nobody the lead runs is working: each
-  one stopped or waits. A batch the lead started itself goes out early only
-  when everyone stopped.
-- The first line of an early batch is written at each send from `readTeam`:
+- `flush(owner, { everyoneStopped })` releases pending batches early once
+  every session the lead runs stopped.
+- The first line of a lead's default batch, and of any early one, is written at each send from `readTeam`:
   who still works, who stopped, who waits for what and how long. When that
   cannot be read the line is left out. 1,600 of the 8,000 characters are kept
   free for it.
@@ -74,24 +83,16 @@ workflow triggers or squad notifications.
 
 ## Decisions
 
-### Why a lead's reports are batched by default
+### Why a lead hears only that a child stopped or needs a decision
 
-Each report used to start a turn over the lead's whole context, so a team that
-finished one by one cost a full turn per child. Leaving the batch to
-`watch.start` relied on the lead remembering to ask for it. Twenty minutes
-bounds the delay, and the flush when nobody works ends it early, so a lead
-never sits out an interval while its agents are done or only wait. A waiting
-agent used to hold the batch, and one stuck wait kept finished results of the
-others from the lead.
+Over four days one lead spent 187M of its 805M tokens on turns started only by
+waiting notes, two thirds of which called no tool. A child that waits on its own
+build or timer wakes itself, so its note changes nothing the lead can act on.
+With those gone the length of the window hardly matters: replayed on the same
+history, 2 minutes save another 1.2% and 20 minutes 5.1%. Two minutes merge
+agents that stop together without keeping a result from the work it unblocks.
 
-### Why a report without a status is urgent
-
-A child that ended its turn without a status neither works, waits nor reports,
-and an ordinary session that answers `session.send` has no status to give. In a
-batch either could sit unnoticed while the lead thinks it still works. Sessions
-that are not leads keep the batching they asked for.
-
-### Why intercept before synthetic delivery
+### Why intercept before### Why intercept before synthetic delivery
 
 Even `resume: false` adds a report to the model's next turn. The owner accepts
 deferred results before the POST and before the remote reader acknowledges
@@ -104,7 +105,7 @@ response could include newer reports under an already accepted message ID.
 The frozen prompt is temporary, while the original activity remains the single
 source for reads and replay decisions.
 
-### Why the first line of an early batch is not frozen with it
+### Why the first line of a batch is not frozen with it
 
 The line used to be fixed when the batch was released, and the lead read that
 everyone had stopped after it had already given one of them new work. It says

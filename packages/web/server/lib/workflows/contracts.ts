@@ -57,6 +57,7 @@ export interface PromptAdmission {
 }
 
 export interface WorkflowAgentSessions {
+  runsCommand?: (sessionId: string) => Promise<boolean>;
   start: (input: TurnAddress & {
     directory: string;
     parentSessionId: string | null;

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pacoteGitFallbackPlugin } from './pacote-git-fallback-plugin.mjs';
+import { agentCompactionPlugin } from './agent-compaction-plugin.mjs';
 import { retryKindPlugin } from './retry-kind-plugin.mjs';
 import { wildcardMatchPlugin } from './wildcard-match-plugin.mjs';
 
@@ -658,6 +659,7 @@ export const bundleOpenCodeServer = async ({
       quietSubagentReportPlugin(quietSubagentReports),
       retryKindPlugin(retryKinds),
       mcpPoolCwdPlugin(mcpPoolCwds),
+      agentCompactionPlugin,
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
       preserveRevertFilesPlugin(preserveRevertFiles),

@@ -690,5 +690,7 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, hasPrompt, postSynthetic, stop: unsubscribe };
+  const runsCommand = async (sessionId: string) => ((await activityProbe.fetchRunningBackgroundJobs(sessionId))?.length ?? 0) > 0;
+
+  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, hasPrompt, postSynthetic, runsCommand, stop: unsubscribe };
 };

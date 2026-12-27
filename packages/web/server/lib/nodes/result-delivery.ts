@@ -39,6 +39,7 @@ export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCod
       origin: { kind: 'node', id: node.id, name: node.name },
       chosenByAuto: entry.metadata.chosenByAuto,
       wakesLead: entry.metadata.wakesLead,
+      cause: entry.metadata.cause,
     });
     if (entry.metadata.assignment) message.metadata.assignment = entry.metadata.assignment;
     if (entry.metadata.wait) message.metadata.wait = entry.metadata.wait;

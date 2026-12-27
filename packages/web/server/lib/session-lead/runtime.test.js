@@ -64,17 +64,17 @@ describe('lead digest input', () => {
     expect(refusal({ options: [{ label: 'Yes' }] })).toContain('at least 2 options');
     expect(refusal({ options: ['a', 'b', 'c', 'd', 'e', 'f'], recommended: undefined })).toContain('at most 5 options');
     expect(refusal({ recommended: 'Maybe' })).toContain('one of its option labels');
-    expect(refusal({ title: 'x'.repeat(121) })).toContain('the limit is 120');
-    expect(refusal({ about: 'x'.repeat(801) })).toContain('the limit is 800');
-    expect(refusal({ question: 'x'.repeat(301) })).toContain('the limit is 300');
-    expect(refusal({ options: [{ label: 'x'.repeat(61) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 60');
-    expect(refusal({ options: [{ label: 'a', effect: 'x'.repeat(201) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 200');
+    expect(refusal({ title: 'x'.repeat(181) })).toContain('the limit is 120');
+    expect(refusal({ about: 'x'.repeat(1201) })).toContain('the limit is 800');
+    expect(refusal({ question: 'x'.repeat(451) })).toContain('the limit is 300');
+    expect(refusal({ options: [{ label: 'x'.repeat(91) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 60');
+    expect(refusal({ options: [{ label: 'a', effect: 'x'.repeat(401) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 200');
     expect(parseDigestInput({ questions: [question('Relay protocol')] }).error).toContain('is not an id');
     expect(parseDigestInput({ questions: [question('relay'), { id: 'relay', close: true }] }).error).toContain('named twice');
-    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'x'.repeat(61), line: 'a' }] }).error).toContain('the limit is 60');
-    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'Git panel', line: 'x'.repeat(201) }] }).error).toContain('the limit is 200');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'x'.repeat(91), line: 'a' }] }).error).toContain('the limit is 60');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'Git panel', line: 'x'.repeat(301) }] }).error).toContain('the limit is 200');
     expect(parseDigestInput({ tracks: [{ id: 'git', text: 'Git panel: green' }] }).error).toContain('has no title');
-    expect(parseDigestInput({ news: ['x'.repeat(401)] }).error).toContain('the limit is 400');
+    expect(parseDigestInput({ news: ['x'.repeat(601)] }).error).toContain('the limit is 400');
     expect(parseDigestInput({ suggestions: ['a', 'b', 'c', 'd'] }).error).toContain('at most 3');
   });
 
@@ -154,7 +154,7 @@ describe('lead actions', () => {
     expect(saved).toMatchObject({ saved: true, length: 15 });
     expect(await fs.readFile(saved.file, 'utf8')).toBe('# Goal\n\nShip it\n');
     expect(await actions.execute('lead.brief', {}, 'ses_lead')).toMatchObject({ file: saved.file });
-    await expect(actions.execute('lead.brief', { brief: 'x'.repeat(12_001) }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
+    await expect(actions.execute('lead.brief', { brief: 'x'.repeat(14_001) }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
     expect(await briefs.read('ses_lead')).toBe('# Goal\n\nShip it\n');
   });
 
@@ -192,13 +192,13 @@ describe('lead actions', () => {
     expect(await briefs.read('ses_lead')).toBe('# New goal\n');
   });
 
-  it('refuses a strand that is a history, a heading, unknown or named twice, and saves nothing of the call', async () => {
+  it('refuses a strand that is a history, a heading or named twice, and saves nothing of the call', async () => {
     const { actions, briefs } = await setup();
     await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'ci', text: 'Green main' }] }, 'ses_lead');
     const before = await briefs.read('ses_lead');
     for (const strands of [
-      [{ id: 'ci', text: 'x'.repeat(601) }], [{ id: 'ci', text: 'a\n### other\nb' }], [{ id: 'CI run', text: 'a' }], [{ id: 'ci', text: ' ' }],
-      [{ id: 'new', text: 'a' }, { id: 'typo', close: true }], [{ id: 'ci', text: 'a' }, { id: 'ci', close: true }],
+      [{ id: 'ci', text: 'x'.repeat(901) }], [{ id: 'ci', text: 'a\n### other\nb' }], [{ id: 'CI run', text: 'a' }], [{ id: 'ci', text: ' ' }],
+      [{ id: 'ci', text: 'a' }, { id: 'ci', close: true }],
     ]) {
       await expect(actions.execute('lead.brief', { strands }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
     }
@@ -337,17 +337,15 @@ describe('lead actions', () => {
     expect(texts.slice(-2)).toEqual(['Change 30 landed', 'Change 31 landed']);
   });
 
-  it('refuses a close of an unknown id and a queue over its limit, and saves nothing of the call', async () => {
+  it('refuses a queue over its limit, and saves nothing of the call', async () => {
     const { actions, briefs, state, writes } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
     const many = (count, from = 0) => Array.from({ length: count }, (_, index) => `item-${from + index}`);
-    await actions.execute('lead.digest', { questions: many(12).map((id) => question(id)), tracks: many(12).map((id) => ({ id, title: 'Git panel', line: 'Moved' })) }, 'ses_lead');
+    await actions.execute('lead.digest', { questions: many(12).map((id) => question(id)), tracks: many(20).map((id) => ({ id, title: 'Git panel', line: 'Moved' })) }, 'ses_lead');
     const before = digestOf(state);
     for (const [input, message] of [
-      [{ news: ['Landed'], questions: [{ id: 'typo', close: true }] }, 'There is no question typo. Open questions: item-0'],
-      [{ news: ['Landed'], tracks: [{ id: 'typo', close: true }] }, 'There is no track typo'],
       [{ news: ['Landed'], questions: [question('one-more')] }, 'at most 12'],
-      [{ news: ['Landed'], tracks: [{ id: 'one-more', title: 'CI', line: 'Green' }] }, 'at most 12'],
+      [{ news: ['Landed'], tracks: [{ id: 'one-more', title: 'CI', line: 'Green' }] }, 'at most 20'],
       [{ news: ['Landed'], questions: [question('item-0', { about: 'short' })] }, 'Nothing was saved'],
     ]) {
       await expect(actions.execute('lead.digest', input, 'ses_lead')).rejects.toThrow(message);
@@ -356,6 +354,17 @@ describe('lead actions', () => {
     expect(digestOf(state)).toEqual(before);
     await actions.execute('lead.digest', { questions: [{ id: 'item-0', close: true }, question('one-more')] }, 'ses_lead');
     expect(digestOf(state).questions).toHaveLength(12);
+  });
+
+  it('takes a close of something already gone, and a track change that names only what changed', async () => {
+    const { actions, briefs, state } = await setup();
+    await briefs.write('ses_lead', '# Goal\n');
+    await actions.execute('lead.digest', { tracks: [{ id: 'git', title: 'Git panel', line: 'Moved', sessionId: 'ses_a' }] }, 'ses_lead');
+    await actions.execute('lead.digest', { questions: [{ id: 'gone', close: true }], tracks: [{ id: 'gone', close: true }, { id: 'git', line: 'Tested' }] }, 'ses_lead');
+    expect(digestOf(state).tracks).toEqual([{ id: 'git', title: 'Git panel', line: 'Tested', sessionId: 'ses_a' }]);
+    await expect(actions.execute('lead.digest', { tracks: [{ id: 'new', line: 'Started' }] }, 'ses_lead')).rejects.toThrow('has no title');
+    const saved = await actions.execute('lead.brief', { strands: [{ id: 'gone', close: true }] }, 'ses_lead');
+    expect(saved.strands).toMatchObject({ closed: [], notOpen: ['gone'] });
   });
 
   it('drops the revision of a question the user answered, and an answer to an older revision hides nothing', async () => {

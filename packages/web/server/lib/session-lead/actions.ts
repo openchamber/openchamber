@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parseGuestIconRef } from '@openchamber/sdk';
-import { BRIEF_MAX_LENGTH, briefFill, briefForDisplay, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
+import { BRIEF_MAX_LENGTH, BRIEF_REFUSED_LENGTH, briefFill, briefForDisplay, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
 import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestForLead, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest, LeadDigest } from './metadata.js';
 import type { createDirections } from './directions.js';
@@ -169,7 +169,7 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
       const existing = await briefs.read(session.id);
       const { document, changed } = nextBrief(existing, parsed.data);
       const body = writeBriefDocument(document);
-      if (body.length > BRIEF_MAX_LENGTH) {
+      if (body.length > BRIEF_REFUSED_LENGTH) {
         throw createError(`The brief would be ${body.length} characters; the limit is ${BRIEF_MAX_LENGTH}. Close finished strands and condense the rest: rules and outcomes, not history. Nothing was saved.`, 400);
       }
       await briefs.write(session.id, `${body}\n`);
@@ -197,7 +197,7 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
     if (await briefs.read(session.id) === null) {
       throw createError('This lead has no brief yet. Write the brief with lead.brief first, then send the digest again. Nothing was saved.', 409);
     }
-    const parsed = parseDigestInput(fields.data);
+    const parsed = parseDigestInput(fields.data, lead?.digest?.tracks);
     if ('error' in parsed) throw createError(`${parsed.error}. Nothing was saved.`, 400);
     const outcome: DigestWriteOutcome = { applied: null };
     let previous = lead?.digest;
@@ -394,7 +394,8 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
   const checkDirection = async (owner: string, id: string) => {
     const session = await requireLead(owner);
     if (directions.read(owner, readLead(session.metadata)?.digest).get(id)?.closedAt !== null) {
-      throw createError('Open the direction with lead.digest before dispatching work', 409);
+      const open = readLead(session.metadata)?.digest?.tracks.map((track) => track.id).join(', ') || 'none';
+      throw createError(`directionId "${id}" is not an open track. Open tracks: ${open}. Use one of them, leave directionId out, or open it first with lead.digest tracks:[{id:"${id}",title:"...",line:"..."}].`, 409);
     }
   };
   const assign = (owner: string, id: string, member: string, direction: string | null, sent: number) => {

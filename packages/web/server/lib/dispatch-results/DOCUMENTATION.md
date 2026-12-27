@@ -225,11 +225,13 @@ line travels inside the envelope so Watch and older hubs keep it on replay.
 Before posting to a local owner, offer the minted report to `../watch`.
 Acceptance commits the original report and replaces the POST. The follower
 still advances and checks its bound work. An approval that releases a legacy
-answer carries `wakesLead` even if there is no notice text. The hub applies
+answer carries `wakesLead` even if there is no notice text. `cause` says why a
+report goes out beside its status: `asks`, `answer`, `stopped` or `works`
+(`message.ts`); the lead policy in `../watch/` reads it. The hub applies
 the same policy to remote results in `../nodes/result-delivery.ts`.
 
 A lead's routine reports wait there in a batch. `flushWhenNobodyWorks`
-(`team-standing.ts`) releases it once no session the lead runs is working. It
+(`team-standing.ts`) releases it once every session the lead runs stopped. It
 runs after each tick, after `unregister` and after each result from another
 machine. `readTeam` places every session the lead runs in one of three states:
 
@@ -263,7 +265,7 @@ sends the batch, and `describeTeam` words the first line from that answer.
   A failure or stop says so ("The session failed: …", "stopped before it
   finished") and keeps any last reply; an empty completed answer says it had
   no text, never silence.
-- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto?, wakesLead?, wait? }`,
+- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto?, wakesLead?, cause?, wait? }`,
   `state` one of `completed`, `error`, `cancelled`: how the turn ended.
   `status` is what the child reported (`done`, `waiting`, `needs-decision`,
   `failed`) and is absent when it reported nothing. The UI reads it in
@@ -488,10 +490,11 @@ dropped check-in counts for nothing and puts the wait's clock back. The turn it 
 ordinary turn of the child, delivered by the rules above. After a check-in only
 the estimate, counted again from the check-in, can trigger the next one, so a
 child that has not answered yet is not asked twice. A wait keeps its count of
-check-ins across the waiting reports that answer them. In place of a third
-check-in the parent is woken (`resume: true`) with the note and how long the
-child has been waiting on what; the watch then stops until the child reports
-again. `done` and `failed` end the wait and its count.
+check-ins across the waiting reports that answer them. After two the server
+only watches: while anything the child started still runs, nobody is woken, and
+once nothing does the parent is woken (`resume: true`, cause `stopped`) with the
+note and how long the child waited on what. The watch then stops until the child
+reports again. `done` and `failed` end the wait and its count.
 
 The check-in that says to stop polling (`stop` on it) goes out whatever the
 child did since, unless its newest report is no longer `waiting`.
@@ -501,10 +504,11 @@ child did since, unless its newest report is no longer `waiting`.
 The quiet rules above cover the prompt that created the session and the turns
 nobody asked for: background results, timers, check-ins. Every later message
 the parent sends is a question or a correction, with or without
-`returnResult`. The first turn that took it in goes to the parent at once with
-`wakesLead`, whatever status the child reports, so it also passes a lead's
-batch when the status is `done`. Later turns are quiet again until the parent
-writes again.
+`returnResult`. The first turn that took it in goes to the parent with
+`wakesLead`, whatever status the child reports. For a lead it follows the
+lead's batching (`../watch/`) unless the message was sent with `answerNow`,
+which marks it `now` in `asked` and the answer with cause `answer`. Later turns
+are quiet again until the parent writes again.
 
 - `waiting`: the note wakes the parent and carries the full answer instead of
   the pointer.

@@ -922,7 +922,7 @@ describe('lead history', () => {
     const generate = vi.fn(() => response.promise);
     const notify = vi.fn();
     const strategy = createStrategy({
-      journal, inputs: overview.inputs, brief: async () => 'Ship it', eligible: () => true, consult: generate, activity: () => ({}), notify, sync: async () => true,
+      journal, inputs: overview.inputs, brief: async () => 'Ship it', eligible: () => true, consult: generate, activity: () => ({}), notify,
       selection: async () => ({ directory: '/repo', model: 'opencode-go/deepseek-v4.1-flash', variant: 'low' }),
     });
     const team = createLeadTeam({
@@ -952,7 +952,6 @@ describe('lead history', () => {
     response.resolve({ recommendations: [{ kind: 'method', action: 'Verify', reason: 'Missing proof', check: 'Reproduce on the phone', evidenceIds: ['id'] }] });
     await vi.advanceTimersByTimeAsync(0);
     expect(notify).not.toHaveBeenCalled();
-    expect(strategy.withAdvice(owner, 'goal')).toBe('goal');
     team.disconnect();
   });
 });
