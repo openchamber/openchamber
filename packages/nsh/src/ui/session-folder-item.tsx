@@ -59,7 +59,14 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
   const renaming = computed(() => externalRenaming() || localRenaming());
   const draft = () => (externalRenaming() ? props.renameDraft ?? "" : localDraft());
   const alwaysShowActions = () => props.alwaysShowActions ?? props.mobileVariant ?? false;
-  const archived = () => props.archivedBucket ?? false;
+  const archived = computed(() => props.archivedBucket ?? false);
+  const canExpand = computed(() => props.canExpand ?? true);
+  const toggleable = computed(() => !renaming() && canExpand());
+  const startsSession = computed(() => !archived() && Boolean(props.onNewSession));
+  const showsActions = computed(() => !renaming() && (!(props.hideActions ?? false) || archived()));
+  const showsBody = computed(() => !props.isCollapsed && (props.renderBody ?? true));
+  const hasSessions = computed(() => props.sessions.length > 0);
+  const folderName = () => props.folder.name;
   const dropTarget = () => props.isDropTarget ?? false;
 
   const startRename = () => {
@@ -146,104 +153,95 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
     </View>
   );
 
-  const actions = () => {
-    const folderName = props.folder.name;
-    const onNewSession = props.onNewSession;
-    return (
-      <View
-        testID={partID("actions")}
-        class={`absolute end-0.5 top-0 bottom-0 z-10 flex-row items-center gap-0.5 ${alwaysShowActions() ? "opacity-100" : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-has-focus-visible:opacity-100 group-has-focus-visible:pointer-events-auto"}`}
-      >
-        {!archived() && onNewSession ? (
-          <View
-            testID={partID("new-session")}
-            role="button"
-            accessibilityLabel={t("sessions.sidebar.folderItem.newSessionAria", { folderName })}
-            tooltip={<Text>{t("sessions.sidebar.project.actions.newSession")}</Text>}
-            onPress={onNewSession}
-            class={`${ACTION_BUTTON} hover:text-foreground`}
-          >
-            <Icon name="add" class="h-3.5 w-3.5" />
-          </View>
-        ) : null}
-        {!archived() ? (
-          <View
-            testID={partID("rename-start")}
-            role="button"
-            accessibilityLabel={t("sessions.sidebar.folderItem.renameAria", { folderName })}
-            onPress={startRename}
-            class={`${ACTION_BUTTON} hover:text-foreground`}
-          >
-            <Icon name="pencil-ai" class="h-3 w-3" />
-          </View>
-        ) : null}
+  const actions = () => (
+    <View
+      testID={partID("actions")}
+      class={`absolute end-0.5 top-0 bottom-0 z-10 flex-row items-center gap-0.5 ${alwaysShowActions() ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100"}`}
+    >
+      {startsSession() ? (
         <View
-          testID={partID("delete")}
+          testID={partID("new-session")}
           role="button"
-          accessibilityLabel={
-            archived()
-              ? t("sessions.sidebar.folderItem.deleteArchivedInFolderAria", { folderName })
-              : t("sessions.sidebar.folderItem.deleteFolderAria", { folderName })
-          }
-          onPress={props.onDelete}
-          class={`${ACTION_BUTTON} hover:text-destructive`}
+          accessibilityLabel={t("sessions.sidebar.folderItem.newSessionAria", { folderName: folderName() })}
+          tooltip={<Text>{t("sessions.sidebar.project.actions.newSession")}</Text>}
+          onPress={() => props.onNewSession?.()}
+          class={`${ACTION_BUTTON} hover:text-foreground`}
         >
-          <Icon name="delete-bin" class="h-3 w-3" />
+          <Icon name="add" class="h-3.5 w-3.5" />
         </View>
-      </View>
-    );
-  };
-
-  return () => {
-    const canExpand = props.canExpand ?? true;
-    const toggleable = !renaming() && canExpand;
-    const folderName = props.folder.name;
-    const reserve = archived()
-      ? alwaysShowActions() ? "pe-7" : "group-hover:pe-7 group-has-focus-visible:pe-7"
-      : alwaysShowActions() ? "pe-20" : "group-hover:pe-20 group-has-focus-visible:pe-20";
-    const showBody = !props.isCollapsed && (props.renderBody ?? true);
-    return (
-      <View testID={props.testID} class="flex-col">
-        <TooltipPressable
-          testID={partID("header")}
-          role={toggleable ? "button" : undefined}
-          focusable={toggleable}
-          accessibilityLabel={
-            toggleable
-              ? props.isCollapsed
-                ? t("sessions.sidebar.folderItem.expandAria", { folderName })
-                : t("sessions.sidebar.folderItem.collapseAria", { folderName })
-              : undefined
-          }
-          onPress={toggleable ? props.onToggle : undefined}
-          ref={(node) => props.droppableRef?.(node)}
-          onLayout={props.onHeaderLayout ? ({ bounds }) => props.onHeaderLayout?.({ x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height }) : undefined}
-          style={{ paddingStart: Number.parseFloat(sessionTreeRowPaddingLeft(props.depth ?? 0)) }}
-          class={`group relative min-w-0 flex-row items-center justify-between gap-1.5 rounded-[6px] py-1 ${dropTarget() ? "bg-primary/10 ring-1 ring-inset ring-primary/30" : ""}`}
+      ) : null}
+      {!archived() ? (
+        <View
+          testID={partID("rename-start")}
+          role="button"
+          accessibilityLabel={t("sessions.sidebar.folderItem.renameAria", { folderName: folderName() })}
+          onPress={startRename}
+          class={`${ACTION_BUTTON} hover:text-foreground`}
         >
-          <View class={`min-w-0 flex-1 flex-row items-center gap-0.5 ${reserve}`}>
-            {canExpand ? <FileTreeChevron expanded={!props.isCollapsed} /> : <View class="size-3.5 shrink-0" />}
-            <Icon
-              name={props.isCollapsed ? "folder" : "folder-open"}
-              class={`mx-px h-3 w-3 shrink-0 ${dropTarget() ? "text-primary" : "text-muted-foreground"}`}
-            />
-            {renaming() ? renameForm() : label()}
-          </View>
-          {!renaming() && (!(props.hideActions ?? false) || archived()) ? actions() : null}
-        </TooltipPressable>
-        {showBody ? (
-          <View testID={partID("body")} class="pb-1">
-            {props.subFolderItems}
-            {props.sessions.length > 0 ? (
-              props.children
-            ) : props.subFolderItems ? null : (
-              <Text testID={partID("empty")} class="py-1 ps-1.5 text-start text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
-                {t("sessions.sidebar.folderItem.emptyFolder")}
-              </Text>
-            )}
-          </View>
-        ) : null}
+          <Icon name="pencil-ai" class="h-3 w-3" />
+        </View>
+      ) : null}
+      <View
+        testID={partID("delete")}
+        role="button"
+        accessibilityLabel={
+          archived()
+            ? t("sessions.sidebar.folderItem.deleteArchivedInFolderAria", { folderName: folderName() })
+            : t("sessions.sidebar.folderItem.deleteFolderAria", { folderName: folderName() })
+        }
+        onPress={props.onDelete}
+        class={`${ACTION_BUTTON} hover:text-destructive`}
+      >
+        <Icon name="delete-bin" class="h-3 w-3" />
       </View>
-    );
-  };
+    </View>
+  );
+
+  const reserve = () => archived()
+    ? alwaysShowActions() ? "pe-7" : "group-hover:pe-7 group-has-focus-visible:pe-7"
+    : alwaysShowActions() ? "pe-20" : "group-hover:pe-20 group-has-focus-visible:pe-20";
+
+  return (
+    <View testID={props.testID} class="flex-col">
+      <TooltipPressable
+        testID={partID("header")}
+        role={toggleable() ? "button" : undefined}
+        focusable={toggleable()}
+        accessibilityLabel={
+          toggleable()
+            ? props.isCollapsed
+              ? t("sessions.sidebar.folderItem.expandAria", { folderName: folderName() })
+              : t("sessions.sidebar.folderItem.collapseAria", { folderName: folderName() })
+            : undefined
+        }
+        onPress={toggleable() ? props.onToggle : undefined}
+        ref={(node) => props.droppableRef?.(node)}
+        onLayout={props.onHeaderLayout ? ({ bounds }) => props.onHeaderLayout?.({ x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height }) : undefined}
+        style={{ paddingStart: Number.parseFloat(sessionTreeRowPaddingLeft(props.depth ?? 0)) }}
+        class={`group relative min-w-0 flex-row items-center justify-between gap-1.5 rounded-[6px] py-1 ${dropTarget() ? "bg-primary/10 ring-1 ring-inset ring-primary/30" : ""}`}
+      >
+        <View class={`min-w-0 flex-1 flex-row items-center gap-0.5 ${reserve()}`}>
+          {canExpand() ? <FileTreeChevron expanded={!props.isCollapsed} /> : <View class="size-3.5 shrink-0" />}
+          <Icon
+            name={props.isCollapsed ? "folder" : "folder-open"}
+            class={`mx-px h-3 w-3 shrink-0 ${dropTarget() ? "text-primary" : "text-muted-foreground"}`}
+          />
+          {renaming() ? renameForm() : label()}
+        </View>
+        {showsActions() ? actions() : null}
+      </TooltipPressable>
+      {showsBody() ? (
+        <View testID={partID("body")} class="pb-1">
+          {props.subFolderItems}
+          {hasSessions() ? (
+            props.children
+          ) : props.subFolderItems ? null : (
+            <Text testID={partID("empty")} class="py-1 ps-1.5 text-start text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
+              {t("sessions.sidebar.folderItem.emptyFolder")}
+            </Text>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
 }

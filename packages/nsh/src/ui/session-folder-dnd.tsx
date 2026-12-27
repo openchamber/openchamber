@@ -180,7 +180,8 @@ export function DroppableFolderWrapper(props: DroppableFolderWrapperProps) {
   const unregister = scope?.register(target);
   if (unregister) cleanup(unregister);
   const setNode = (node: ViewRef | null) => { target.node = node; };
-  return <>{props.children(setNode, !target.disabled() && scope?.over() === target && scope.active()?.session().ownerKey === props.ownerKey)}</>;
+  const isOver = computed(() => !target.disabled() && scope?.over() === target && scope.active()?.session().ownerKey === props.ownerKey);
+  return <>{props.children(setNode, isOver())}</>;
 }
 
 export type SessionFolderDndScopeProps = {

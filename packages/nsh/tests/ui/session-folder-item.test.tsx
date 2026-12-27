@@ -71,6 +71,18 @@ describe("SessionFolderItem", () => {
     expect(probeCount(app, probeOf("actions", "toggle"))).toBe(0);
   });
 
+  test("hidden actions take a press without a hover first and leave the folder as it was", async () => {
+    const app = await openUnit("session-folder-item");
+    expect(app.viewStyle(part("collapsed", "delete"))?.effectiveOpacity).toBe(0);
+    await app.press(part("collapsed", "new-session"));
+    expect(probeCount(app, probeOf("collapsed", "new-session"))).toBe(1);
+    await app.press(part("collapsed", "delete"));
+    expect(probeCount(app, probeOf("collapsed", "delete"))).toBe(1);
+    await app.press(part("collapsed", "rename-start"));
+    expect(app.shows(part("collapsed", "rename-input"))).toBe(true);
+    expect(probeCount(app, probeOf("collapsed", "toggle"))).toBe(0);
+  });
+
   test("an archived bucket only deletes its archived sessions and cannot be expanded", async () => {
     const app = await openUnit("session-folder-item");
     expect(app.count(part("archived", "rename-start"))).toBe(0);
@@ -90,6 +102,20 @@ describe("SessionFolderItem", () => {
     await app.press(part("actions", "rename-save"));
     expect(probeCount(app, probeOf("actions", "rename:Shipped"))).toBe(1);
     expect(app.count(part("actions", "rename-input"))).toBe(0);
+  });
+
+  test("a folder that gets another session shows it and keeps a half-typed name", async () => {
+    const app = await openUnit("session-folder-item", {}, { updating: "true" });
+    await app.press("id:update");
+    expect(app.texts()).toContain("• 2");
+    await app.press("id:updating-rename-start");
+    await app.clear("id:updating-rename-input");
+    await app.type("id:updating-rename-input", "Shipped");
+    await app.press("id:update");
+    expect(app.shows("id:updating-rename-input")).toBe(true);
+    await app.press("id:updating-rename-save");
+    expect(probeCount(app, "updating:rename:Shipped")).toBe(1);
+    expect(app.texts()).toContain("• 3");
   });
 
   test("Escape cancels a rename the host started", async () => {

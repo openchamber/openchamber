@@ -1,5 +1,6 @@
-import { signal, Text, View } from "nsh";
+import { host, signal, Text, View } from "nsh";
 
+import { DroppableFolderWrapper } from "../../src/ui/session-folder-dnd";
 import { SessionFolderItem } from "../../src/ui/session-folder-item";
 import { sessionFolder, sessionFolderItemStates } from "../../src/ui/session-folder-item.states";
 import type { SessionFolderItemState } from "../../src/ui/session-folder-item.states";
@@ -44,7 +45,36 @@ function Item(props: { state: SessionFolderItemState }) {
   );
 }
 
+function UpdatingItem() {
+  const row = signal({ folder: { id: "updating", name: "Design reviews", sessionIds: ["a"], createdAt: 0 }, sessions: ["a"] });
+  const update = () => {
+    const sessions = [...row().sessions, "b"];
+    row.set({ folder: { ...row().folder, sessionIds: sessions }, sessions });
+  };
+  return (
+    <View testID="fixture" class="bg-background p-4" style={{ width: 280 }}>
+      <View testID="update" role="button" class="h-6" onPress={update} />
+      <DroppableFolderWrapper folderId={row().folder.id} scopeKey="scope" ownerKey={null}>
+        {(ref, over) => (
+          <SessionFolderItem
+            testID="updating"
+            folder={row().folder}
+            sessions={row().sessions}
+            isCollapsed
+            isDropTarget={over}
+            droppableRef={ref}
+            onToggle={probe("updating:toggle")}
+            onRename={(name) => probe(`updating:rename:${name}`)()}
+            onDelete={probe("updating:delete")}
+          />
+        )}
+      </DroppableFolderWrapper>
+    </View>
+  );
+}
+
 export function SessionFolderItemFixture() {
+  if (host.params.updating === "true") return <UpdatingItem />;
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
       {sessionFolderItemStates.map((state) => (
