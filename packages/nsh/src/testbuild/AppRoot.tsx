@@ -74,6 +74,7 @@ import { useTestBuildDesktopShell } from "./desktop-shell";
 import { useWebNotificationStream } from "@/hooks/useWebNotificationStream";
 import { registerMenuActions } from "./menu-actions";
 import { installPluginPaneHost } from "../app/guests";
+import { forgetPressedSurface } from "../host/pressed-surface";
 import { webContextWindowOwner } from "../host/web-context-window";
 import { followIntegrationProviders, refreshIntegrationRegistries } from "../app/settings-pages/integration-registries";
 
@@ -389,7 +390,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   return (
     <FireworksProvider>
     <CommentsProvider>
-    <View class="flex-1 bg-background" onTouchStartCapture={() => { leaveArrowKeyRegion(); releaseButtonFocus(); }} onFocusIn={() => { if (inputModality() === "keyboard") leaveArrowKeyRegion(); }}>
+    <View class="flex-1 bg-background" onTouchStartCapture={() => { leaveArrowKeyRegion(); releaseButtonFocus(); forgetPressedSurface(); }} onFocusIn={() => { if (inputModality() === "keyboard") leaveArrowKeyRegion(); }}>
       {() => checksUpdates() ? <UpdatePolling /> : null}
       <AppShell
         testID="shell"

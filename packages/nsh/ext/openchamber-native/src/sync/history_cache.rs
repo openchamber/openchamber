@@ -289,6 +289,7 @@ impl Store {
         });
         if let Some(side) = &mut self.chat.side {
             side.tail_applied = 0;
+            side.loading_older = false;
             side.streamed.restart();
         }
         self.prune_history_cache(Instant::now());

@@ -1,10 +1,9 @@
-import { cleanup, effect, keymap, platform, signal, untracked, View } from "nsh";
+import { cleanup, effect, platform, signal, untracked, View } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
-import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -15,9 +14,6 @@ import { isPromptMoving } from "../composer/stop-take-back";
 import { subscribeMessageFocus } from "../../chat/message-focus";
 import { createChatComposer } from "./chat-composer";
 import { Transcript } from "../../chat/Transcript";
-import { focusedField } from "../../host/focus";
-import { toNshChord } from "../../host/shortcut-bridge";
-import { trace, tracing } from "../../testbuild/trace";
 import type { TranscriptMessage } from "../../sources/transcript-source";
 import { useChatKeyboardNavigation } from "../../ported/components/chat/column/chatKeyboardNavigation";
 import { useStatusOverlayHeight } from "../../ported/components/chat/column/useStatusOverlayHeight";
@@ -28,7 +24,6 @@ import ChatEmptyState from "../../ui/chat-empty-state";
 import { ChatScrollFadeEnd } from "../../ui/chat-scroll-fade-end";
 import { ChatScrollFadeTop } from "../../ui/chat-scroll-fade-top";
 import { activeThemeBackdrop } from "../../state/theme-backdrop";
-import { ChatSearchBar } from "../../ui/chat-search-bar";
 import { ForkSessionDialog } from "../../ui/fork-session-dialog";
 import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
@@ -45,13 +40,13 @@ import { createSelectionImage } from "./selection-image";
 import type { ChatData } from "./chat-data";
 import { chatPlaceholder } from "./chat-placeholder";
 import { createKeptChats } from "./kept-chats";
+import { createChatSearch } from "./chat-search";
 import { createSearchScrollNode } from "./search-scroll-node";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { ColumnApprovals, columnInset } from "./column-approvals";
 import { chatColumnWidth } from "../../ui/chat-column-width";
 import { createColumnRequests } from "./column-requests";
-import { loadSearchHits } from "./search-hits";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
 import { createChatColumn } from "./chat-column-state";
@@ -88,7 +83,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const chat = createChatColumn(props);
   const {
     entry, data, hasOlder, loadingOlder, part, transcript, contextsOf, promptSession, promptReadOnly, atEnd, scrolledOffTop, turn,
-    working, opened, loaded, spaceStopped, hasSession, search, focused, pressedInside, active, searchEnabled, shortcutOverrides, empty,
+    working, opened, loaded, spaceStopped, hasSession, active, empty,
     expandedInput, holdsOtherChat, timelineHasLayout, showsWork, parentSession, snippets, timelineOpen, initError, access,
   } = chat;
 
@@ -115,6 +110,13 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     sessionId: () => props.sessionId,
     view: () => chat.view,
     loadUntilMessage: entry.loadUntilMessage,
+  });
+  const chatSearch = createChatSearch({
+    sessionId: () => props.sessionId,
+    active,
+    scrollNode: searchScrollNode,
+    onTakeViewport: entry.takeViewport,
+    testID: part("search"),
   });
 
   const timelineWidth = signal(0);
@@ -209,38 +211,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   effect(() => {
     if (!hasSession() && props.onAutoOpenDraft && !data.connectionError()) untracked(() => props.onAutoOpenDraft?.());
   });
-  effect(() => {
-    props.sessionId;
-    search.set(null);
-  });
-  if (tracing("chat-focus")) {
-    effect(() => trace("chat-focus", "column-focused", { focused: focused(), t: Date.now() }));
-    effect(() => trace("chat-focus", "search-state", { search: search(), t: Date.now() }));
-  }
-  effect(() => {
-    const sessionId = props.sessionId;
-    const takesShortcut = focused() || (focusedField() === null && pressedInside());
-    if (!sessionId || !active() || !searchEnabled() || !takesShortcut) {
-      untracked(() => trace("chat-focus", "find-unbound", { session: props.sessionId, active: active(), enabled: searchEnabled(), focused: focused(), t: Date.now() }));
-      return;
-    }
-    const combo = getEffectiveShortcutCombo("find_in_file", shortcutOverrides()).trim();
-    if (!combo || /\s/.test(combo)) {
-      trace("chat-focus", "find-no-combo", { combo, t: Date.now() });
-      return;
-    }
-    const chord = toNshChord(combo);
-    trace("chat-focus", "find-bound", { session: sessionId, chord, t: Date.now() });
-    const dispose = keymap.bind(chord, () => {
-      trace("chat-focus", "find-fired", { session: sessionId, t: Date.now() });
-      search.set({ sessionId, request: ++chat.request });
-    }, { when: "always", overFocused: focused() });
-    return () => {
-      dispose();
-      trace("chat-focus", "find-unbind", { session: sessionId, t: Date.now() });
-    };
-  });
-
   const { shows: showsPlaceholder, Stage: PlaceholderStage } = chatPlaceholder({ transcriptOpen: () => transcript.session()?.id === props.sessionId, hasRows: () => !empty(), holdsSkeleton: chats.holdsSkeleton, findingPlace: entry.findingPlace, input: () => ({
     testID: part("placeholder"),
     draftOpen: false,
@@ -350,16 +320,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         testID={props.testID}
         class={`relative h-full min-h-0 flex-1 flex-col ${activeThemeBackdrop() ? "" : "bg-background"}`}
         onLayout={({ bounds }) => workStatus.measure(bounds.size.width, bounds.size.height)}
-        onFocusIn={() => {
-          trace("chat-focus", "column-focus-in", { t: Date.now() });
-          focused.set(true);
-        }}
-        onFocusOut={() => {
-          trace("chat-focus", "column-focus-out", { t: Date.now() });
-          focused.set(false);
-          pressedInside.set(false);
-        }}
-        onTouchStartCapture={() => pressedInside.set(true)}
+        {...chatSearch.surface}
       >
         {hasSession() ? (
           <View testID={part("surface")} class="relative min-h-0 flex-1 flex-col">
@@ -393,18 +354,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
                 {promptNavigation.rail()}
               </View>
             </PlaceholderStage>
-            {search()?.sessionId === props.sessionId && searchEnabled() && props.sessionId ? (
-              <View testID={part("search")} class="absolute end-3 top-2 z-20" style={{ pointerEvents: "box-none" }}>
-                <ChatSearchBar
-                  sessionId={props.sessionId}
-                  scrollNode={searchScrollNode}
-                  searchResults={loadSearchHits}
-                  focusRequest={search()?.request ?? 0}
-                  onTakeViewport={entry.takeViewport}
-                  onClose={() => search.set(null)}
-                />
-              </View>
-            ) : null}
+            {chatSearch.bar()}
             <ComposerSlot
               testID={part("composer")}
               attachComposerSlot={(node) => { chat.composer = node; }}

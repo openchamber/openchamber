@@ -59,7 +59,7 @@ export function ChatSurface(props: { sessionId: string; directory: string; panel
       <SideChatSessionLine sessionId={props.sessionId} directory={props.directory} place={place()} />
       <EngineArea class="min-h-0 flex-1">
       {() => holds() ? untracked(() => (
-        <SideMessages fill bar={bar} filePanelDirectory={props.panelDirectory} sessionId={props.sessionId} directory={props.directory} boundaryMessageID={null} working={false} testID={props.testID ? `${props.testID}-messages` : undefined} />
+        <SideMessages fill search bar={bar} filePanelDirectory={props.panelDirectory} sessionId={props.sessionId} directory={props.directory} boundaryMessageID={null} working={false} testID={props.testID ? `${props.testID}-messages` : undefined} />
       )) : null}
       </EngineArea>
     </View>

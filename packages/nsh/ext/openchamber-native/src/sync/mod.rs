@@ -325,6 +325,11 @@ struct Side {
     revert_revision: u64,
     discarded: HashSet<String>,
     reload: Option<HashSet<String>>,
+    older_cursor: Option<String>,
+    loading_older: bool,
+    /// Moves when a fresh tail replaces the loaded window: an older page asked
+    /// for before it would prepend a disconnected one.
+    window_revision: u64,
 }
 
 thread_local! {
@@ -602,6 +607,17 @@ impl Data {
         connection::bound(load_older_history(session)).await?
     }
 
+    /// [`Self::load_older`] for the side session (`followSide`).
+    pub async fn load_older_side(session: String) -> Result<(), String> {
+        load_older_side_history(session).await
+    }
+
+    /// The side session's loaded window, as [`Self::open_session`]'s transcript
+    /// reports the open one's.
+    pub fn side_history(_cx: &mut ModuleCx) -> Signal<OpenTranscript> {
+        side_history()
+    }
+
     /// Follows session `id` beside the open one: reads its latest messages
     /// and applies its events, for the side store (`Transcript.openSide`).
     /// Following another replaces it; the open session is untouched.
@@ -615,6 +631,7 @@ impl Data {
         history_cache::schedule_expiry();
         permissions::refresh(permissions::Slot::Side, true);
         crate::transcript::store::store_of(crate::transcript::store::Slot::Side).borrow_mut().close();
+        publish_side_history();
     }
 
     /// Opens session `id` under the name the app gave it, before the server has it: an empty,
@@ -1071,7 +1088,7 @@ fn follow_side(id: String) {
         already_followed || store.chat.side.as_ref().is_some_and(|side| needs_read(side.history_ready, &side.coverage))
     });
     history_cache::schedule_expiry();
-    live::mirror_side(0);
+    live::mirror_side(0, false);
     unread_history::publish();
     if read == Some(true) {
         reread_side();
@@ -1084,6 +1101,33 @@ fn follow_side(id: String) {
 
 thread_local! {
     static SIDE_FORMS: Signal<u32> = Owner::detached().run(|| signal(0_u32));
+}
+
+thread_local! {
+    static SIDE_HISTORY: Signal<OpenTranscript> = Owner::detached().run(|| signal(OpenTranscript::default()));
+}
+
+fn side_history() -> Signal<OpenTranscript> {
+    #[derive(Clone)]
+    struct History(Signal<OpenTranscript>);
+    app_window::own(
+        || History(SIDE_HISTORY.with(|history| *history)),
+        || History(app_window::owned(|| signal(OpenTranscript::default()))),
+    ).0
+}
+
+fn publish_side_history() {
+    let next = with_store(|store| store.chat.side.as_ref().map(|side| OpenTranscript {
+        session: side.transcript.session.clone(),
+        loaded: side.history_ready,
+        has_older: side.history_ready && side.older_cursor.is_some() && side.reload.is_none(),
+        loading_older: side.loading_older,
+        ..OpenTranscript::default()
+    })).flatten().unwrap_or_default();
+    let history = side_history();
+    if history.with_untracked(|history| *history != next) {
+        history.set(next);
+    }
 }
 
 fn side_forms() -> Signal<u32> {
@@ -1124,7 +1168,7 @@ fn refresh_side_revert() {
             side.revert = marker;
             true
         });
-        if changed == Some(true) { live::mirror_side(0); }
+        if changed == Some(true) { live::mirror_side(0, false); }
     });
 }
 
@@ -1144,7 +1188,7 @@ fn reread_side() {
         }).await;
         let applied = with_store(|store| store.apply_side_window(&id, revision, ticket, plan, result));
         match applied {
-            Some(Ok(true)) => live::mirror_side(0),
+            Some(Ok(true)) => live::mirror_side(0, false),
             Some(Err(error)) => fail(error),
             _ => {}
         }
@@ -1183,9 +1227,8 @@ fn older_cursor(page: &model::WireMessagePage, limit: usize) -> Option<String> {
 const HISTORY_TURN_ALIGNMENT_EXTRA_PAGES: usize = 2;
 
 async fn read_aligned_older_history(
-    server: Server, session: &str, cursor: &str, revision: u64,
+    server: Server, session: &str, cursor: &str, is_current: impl Fn() -> bool,
 ) -> Result<model::WireMessagePage, PageError> {
-    let is_current = || with_store(|store| store.is_open_history(session, revision)).unwrap_or(false);
     let mut page = read_page_retrying(&server, &history_path(session, Some(cursor)), &is_current).await?;
     let mut visited = HashSet::from([cursor.to_owned()]);
     let mut extra = 0;
@@ -1229,7 +1272,9 @@ async fn load_older_history(session: String) -> Result<(), String> {
     }).flatten() else { return Ok(()) };
 
     publish_open_transcript();
-    let result = read_aligned_older_history(server, &session, &cursor, revision).await;
+    let result = read_aligned_older_history(server, &session, &cursor, || {
+        with_store(|store| store.is_open_history(&session, revision)).unwrap_or(false)
+    }).await;
     let Some(result) = with_store(|store| {
         if !store.is_open_history(&session, revision) {
             store.release_detached_page(&session, result.as_ref().ok());
@@ -1244,6 +1289,53 @@ async fn load_older_history(session: String) -> Result<(), String> {
         publish_open_transcript();
     }
     result.map(|_| ())
+}
+
+/// [`load_older_history`] for the side session.
+async fn load_older_side_history(session: String) -> Result<(), String> {
+    let Some((server, visit, window, cursor)) = with_store(|store| {
+        let side = store.chat.side.as_mut()?;
+        if side.transcript.session != session || !side.history_ready || side.reload.is_some() || side.loading_older {
+            return None;
+        }
+        let cursor = side.older_cursor.clone()?;
+        side.loading_older = true;
+        Some((store.server.clone(), store.chat.side_revision, side.window_revision, cursor))
+    }).flatten() else { return Ok(()) };
+
+    publish_side_history();
+    let result = read_aligned_older_history(server, &session, &cursor, || {
+        with_store(|store| store.is_side_window(visit, window)).unwrap_or(false)
+    }).await;
+    let Some(result) = with_store(|store| store.apply_older_side_page(&session, visit, window, &cursor, result)).flatten() else {
+        return Ok(());
+    };
+    if result == Ok(true) {
+        live::mirror_side(0, true);
+    } else {
+        publish_side_history();
+    }
+    result.map(|_| ())
+}
+
+/// Puts an older page in front of `transcript`, without what it already holds
+/// and what a revert dropped: whether anything came, and the cursor after it.
+fn prepend_page(
+    transcript: &mut KitTranscript, discarded: &HashSet<String>, page: model::WireMessagePage, cursor: &str,
+) -> Result<(bool, Option<String>), String> {
+    let next = older_cursor(&page, OLDER_PAGE_SIZE);
+    if next.as_deref() == Some(cursor) {
+        return Err("Session history pagination made no progress".into());
+    }
+    let current: HashSet<&str> = transcript.messages.iter().map(Message::id).collect();
+    let older = page.messages.into_iter()
+        .filter(|message| !current.contains(message.id()) && !discarded.contains(message.id()))
+        .collect();
+    let mut prefix = KitTranscript::default();
+    prefix.merge(older);
+    let changed = !prefix.messages.is_empty();
+    transcript.messages.splice(..0, prefix.messages);
+    Ok((changed, next))
 }
 
 /// A write to the hub (`Server::write`); its answer's JSON.
@@ -1892,7 +1984,7 @@ impl Drain {
     /// their structure changed, and the text of every changed message.
     fn publish(&mut self) {
         if let Some(from) = self.side_changed_from.take() {
-            live::mirror_side(from);
+            live::mirror_side(from, false);
         }
         let Some(from) = self.changed_from.take() else { return };
         let Some((session, from, rows, texts, loaded)) = with_store(|store| {
@@ -2021,6 +2113,7 @@ impl Store {
             "session.revert.committed" => {
                 let Some(to) = data["to"].as_str() else { return false };
                 self.chat.side_revision += 1;
+                side.loading_older = false;
                 if let Some(at) = revert_index(&side.transcript.messages, to, None) {
                     side.discarded.extend(side.transcript.messages[at..].iter().map(|message| message.id().to_owned()));
                     if side.transcript.apply_from(ty, data, now_ms()).is_none() { side.transcript.messages.truncate(at); }
@@ -2081,11 +2174,37 @@ impl Store {
             side.discarded.extend(obsolete);
             side.transcript.messages.retain(|message| !side.discarded.contains(message.id()));
         }
-        let (_, dropped) = plan.commit(&mut side.transcript, &mut side.gapped, &side.discarded, window);
+        let (cursor, dropped) = plan.commit(&mut side.transcript, &mut side.gapped, &side.discarded, window);
+        if let CursorUpdate::Replace(cursor) = cursor {
+            side.older_cursor = cursor;
+            side.window_revision += 1;
+            side.loading_older = false;
+        }
         side.history_ready = true;
         side.coverage = Coverage::Fresh;
         self.release_user_extras(dropped);
         Ok(true)
+    }
+
+    fn is_side_window(&self, visit: u64, window: u64) -> bool {
+        self.chat.side_revision == visit && self.chat.side.as_ref().is_some_and(|side| side.window_revision == window)
+    }
+
+    /// Applies an older page to the side window it was asked for; `None` when that window is gone.
+    fn apply_older_side_page(
+        &mut self, session: &str, visit: u64, window: u64, cursor: &str, result: Result<model::WireMessagePage, PageError>,
+    ) -> Option<Result<bool, String>> {
+        if !self.is_side_window(visit, window) {
+            self.release_detached_page(session, result.as_ref().ok());
+            return None;
+        }
+        let side = self.chat.side.as_mut()?;
+        side.loading_older = false;
+        Some(result.map_err(String::from).and_then(|page| {
+            let (changed, next) = prepend_page(&mut side.transcript, &side.discarded, page, cursor)?;
+            side.older_cursor = next;
+            Ok(changed)
+        }))
     }
 
     #[cfg(test)]
@@ -2102,20 +2221,10 @@ impl Store {
     }
 
     fn prepend_history(&mut self, page: model::WireMessagePage, cursor: &str) -> Result<bool, String> {
-        let next = older_cursor(&page, OLDER_PAGE_SIZE);
-        if next.as_deref() == Some(cursor) {
-            return Err("Session history pagination made no progress".into());
-        }
         let Some(transcript) = self.chat.transcript.as_mut() else { return Ok(false) };
         let cut = self.chat.revert.as_deref().and_then(|marker| projected_revert_cut(&page, marker));
-        let current: HashSet<&str> = transcript.messages.iter().map(Message::id).collect();
-        let older = page.messages.into_iter()
-            .filter(|message| !current.contains(message.id()) && !self.chat.discarded_messages.contains(message.id()))
-            .collect();
-        let mut prefix = KitTranscript::default();
-        prefix.merge(older);
-        let changed = !prefix.messages.is_empty() || cut.is_some();
-        transcript.messages.splice(..0, prefix.messages);
+        let (prepended, next) = prepend_page(transcript, &self.chat.discarded_messages, page, cursor)?;
+        let changed = prepended || cut.is_some();
         if cut.is_some() {
             self.chat.revert_cut = cut;
         }
@@ -2732,6 +2841,36 @@ mod tests {
         assert!(side.history_ready);
         assert_eq!(side.transcript.messages.iter().map(Message::id).collect::<Vec<_>>(), ["fork_prompt"]);
         assert_eq!(store.chat.transcript.as_ref().unwrap().session, "main");
+    }
+
+    #[test]
+    fn older_side_pages_prepend_to_the_window_they_were_asked_for() {
+        let page = |records, cursor: &str, ids: &[&str]| WireMessagePage {
+            messages: ids.iter().map(|&id| Message::User { id: id.into(), text: String::new() }).collect(),
+            stubs: vec![MessageStub { id: String::new(), kind: MessageStubKind::Other, created: 0 }; records],
+            next_cursor: Some(cursor.into()),
+        };
+        let ids = |store: &Store| store.chat.side.as_ref().unwrap().transcript.messages.iter().map(|m| m.id().to_owned()).collect::<Vec<_>>();
+        let mut store = store_with_open("main");
+        store.select_side_history(Some("side".into()));
+        let visit = store.chat.side_revision;
+        store.apply_side_history("side", visit, 1, Ok(page(TAIL_PAGE_SIZE, "first", &["tail"]))).unwrap();
+        assert_eq!(store.chat.side.as_ref().unwrap().older_cursor.as_deref(), Some("first"));
+        let window = store.chat.side.as_ref().unwrap().window_revision;
+        let older = page(OLDER_PAGE_SIZE, "second", &["old", "tail"]);
+        assert_eq!(store.apply_older_side_page("side", visit, window, "first", Ok(older)), Some(Ok(true)));
+        assert_eq!(ids(&store), ["old", "tail"]);
+
+        store.apply_side_history("side", visit, 2, Ok(page(TAIL_PAGE_SIZE, "refresh", &["tail", "new"]))).unwrap();
+        assert_eq!(store.chat.side.as_ref().unwrap().older_cursor.as_deref(), Some("second"), "a joined tail keeps the older cursor");
+
+        store.select_side_history(None);
+        store.select_side_history(Some("side".into()));
+        assert_eq!(store.chat.side.as_ref().unwrap().older_cursor.as_deref(), Some("second"), "the cursor is parked with the session");
+        let late = page(1, "", &["late"]);
+        assert_eq!(store.apply_older_side_page("side", visit, window, "second", Ok(late)), None);
+        assert_eq!(ids(&store), ["old", "tail", "new"]);
+        assert!(store.chat.transcript.as_ref().unwrap().messages.is_empty(), "the open session is untouched");
     }
 
     #[test]

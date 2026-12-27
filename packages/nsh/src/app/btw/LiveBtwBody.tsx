@@ -6,7 +6,7 @@ import type { LastMessageState } from "@/components/chat/sessionErrorNoticeState
 
 import { t } from "../../lib/i18n";
 import { unreadHistory } from "../../sources/native-signals";
-import { Transcript } from "../../chat/Transcript";
+import { Transcript, type TranscriptView } from "../../chat/Transcript";
 import type { TranscriptStore } from "../../stores/transcript";
 import { chatColumnPadding } from "../../ui/chat-column-padding";
 import { FormCard } from "../../ui/form-card";
@@ -17,6 +17,7 @@ import { SessionErrorNotice } from "../../ui/session-error-notice";
 import { fadeMask, scrollEdges, type ScrollEdges, type ScrollGeometry } from "../../ui/scroll-shadow";
 import { Spinner } from "../../ui/spinner";
 import { createBtwRequests, type BtwRequestCards } from "./btw-requests";
+import { createSideSearch } from "./side-search";
 import { claimSideSession, createSideTranscript } from "./side-session";
 
 const BODY_MAX = 520;
@@ -36,10 +37,11 @@ export function LiveBtwBody(props: { sessionId: string; directory: string; bound
   return () => holds() ? untracked(() => <SideMessages {...props} />) : null;
 }
 
-export function SideMessages(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; fill?: boolean; filePanelDirectory?: () => string; bar?: (busy: () => boolean) => JSX.Element; testID?: string }) {
+export function SideMessages(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; fill?: boolean; filePanelDirectory?: () => string; bar?: (busy: () => boolean) => JSX.Element; search?: boolean; testID?: string }) {
   const store = createSideTranscript(props.sessionId, props.boundaryMessageID, !props.fill);
+  const search = props.search ? createSideSearch(store, props.sessionId, props.directory, props.testID) : null;
   const requests = createBtwRequests(props.sessionId, props.directory);
-  return (
+  const body = () => (
     <>
       <BtwMessages
         testID={props.testID}
@@ -52,10 +54,19 @@ export function SideMessages(props: { sessionId: string; directory: string; boun
         filePanelDirectory={props.filePanelDirectory}
         historyRead={() => !unreadHistory().side}
         refetch={async () => Data.followSide(props.sessionId)}
+        onView={search?.onView}
+        onUserScroll={search?.onUserScroll}
+        history={search?.history}
+        overlay={search?.bar}
       />
       {props.bar?.(store.running)}
     </>
   );
+  return search ? (
+    <View class="min-h-0 flex-1 flex-col" focusable={false} {...search.surface}>
+      {untracked(body)}
+    </View>
+  ) : body();
 }
 
 /**
@@ -75,6 +86,10 @@ export function BtwMessages(props: {
   fill?: boolean;
   filePanelDirectory?: () => string;
   historyRead?: () => boolean;
+  onView?: (view: TranscriptView | null) => void;
+  onUserScroll?: () => void;
+  history?: Parameters<typeof Transcript>[0]["history"];
+  overlay?: () => JSX.Element;
   testID?: string;
 }) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
@@ -152,7 +167,7 @@ export function BtwMessages(props: {
       <Transcript
         store={store}
         testID={part("transcript")}
-        topInset={props.fill ? 48 : EDGE_PADDING}
+        topInset={props.fill ? undefined : EDGE_PADDING}
         tailReserve={props.fill ? 0 : EDGE_PADDING}
         gutterPx={() => (props.fill ? 0 : BODY_PADDING) + columnPadding()}
         peek={!props.fill}
@@ -163,7 +178,11 @@ export function BtwMessages(props: {
         historyRead={props.historyRead}
         sessionDirectory={() => props.directory}
         onScrollGeometry={scrolled}
+        onView={props.onView}
+        onUserScroll={props.onUserScroll}
+        history={props.history}
       />
+      {props.overlay?.()}
     </View>
   ));
 }

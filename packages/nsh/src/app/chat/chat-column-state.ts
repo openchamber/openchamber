@@ -24,21 +24,15 @@ export function createChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   const active = () => props.active ?? true;
   const hasSession = memo(() => props.sessionId !== null && props.sessionId !== "");
-  const searchEnabled = select(useUIStore, (state) => state.messageSearchEnabled);
-  const shortcutOverrides = select(useUIStore, (state) => state.shortcutOverrides);
   const timelineOpen = select(useUIStore, (state) => state.isTimelineDialogOpen);
   // React's isDesktopExpandedInput (ChatContainer): the expanded composer fills the column and
   // the transcript steps aside. Phones expand inside the composer instead.
   const expandedInput = select(useUIStore, (state) => state.isExpandedInput && platform.idiom !== "phone");
-  const focused = signal(false);
-  const pressedInside = signal(false);
   const atEnd = signal(true);
   const scrolledOffTop = signal(false);
   const timeFormat = select(useUIStore, (state) => state.timeFormatPreference);
   const snippets = select(useSnippetsStore, (state) => state.snippets);
   const timelineHasLayout = signal(false);
-  const search = signal<{ sessionId: string; request: number } | null>(null);
-  let request = 0;
   let shown: string | null = null;
 
   const opened = memo(() => data.opened().session);
@@ -111,7 +105,7 @@ export function createChatColumn(props: ChatColumnProps & { data: ChatData }) {
 
   return {
     entry, data, hasOlder, loadingOlder, part, transcript, contextsOf, promptSession, promptReadOnly: access.readOnly, access, atEnd, scrolledOffTop, turn,
-    working, opened, loaded, spaceStopped, hasSession, search, focused, pressedInside, active, searchEnabled, shortcutOverrides, empty,
+    working, opened, loaded, spaceStopped, hasSession, active, empty,
     expandedInput, holdsOtherChat, timelineHasLayout, showsWork, record, timeFormat, parentSession, snippets, timelineOpen, initError,
     get view() { return view; },
     set view(value: typeof view) { view = value; },
@@ -119,8 +113,6 @@ export function createChatColumn(props: ChatColumnProps & { data: ChatData }) {
     set composer(value: typeof composer) { composer = value; },
     get shown() { return shown; },
     set shown(value: typeof shown) { shown = value; },
-    get request() { return request; },
-    set request(value: typeof request) { request = value; },
   };
 }
 

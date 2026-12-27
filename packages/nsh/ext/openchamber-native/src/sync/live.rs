@@ -103,7 +103,7 @@ fn finish(step: &model::Assistant) -> Option<&str> {
 }
 
 /// [`mirror`] for the side session, into the side store.
-pub(super) fn mirror_side(from: usize) {
+pub(super) fn mirror_side(from: usize, prepended: bool) {
     let mirrored = with_store(|store| {
         let transcript = &store.chat.side.as_ref()?.transcript;
         if !mirrors_live_session(Slot::Side, &transcript.session) { return None; }
@@ -112,9 +112,10 @@ pub(super) fn mirror_side(from: usize) {
     })
     .flatten();
     if let Some((from, messages, busy)) = mirrored {
-        let update = if from == 0 || message_count(Slot::Side) > messages.len() + from { LiveUpdate::Replace } else { LiveUpdate::Suffix };
+        let update = update_of(from, prepended, false, message_count(Slot::Side) > messages.len() + from);
         apply_live(Slot::Side, messages, busy, update, None, None);
     }
+    super::publish_side_history();
 }
 
 fn run_end(messages: &[KitMessage]) -> Option<&str> {
