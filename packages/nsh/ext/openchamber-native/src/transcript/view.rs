@@ -361,7 +361,9 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
         .part(TextViewPart::AlertWarning, |s| s.border_color(token("status-warning")))
         .part(TextViewPart::AlertCaution, |s| s.border_color(token("status-error")))
         .part(TextViewPart::Details, move |s| s.gap(unfolded(BLOCK_GAP)))
-        .part(TextViewPart::Summary, move |s| s.gap(rem(6.0)).py(rem(6.0)).font_weight(FontWeight::MEDIUM).text_color(move || heading().opacity(0.9)))
+        .part(TextViewPart::Summary, move |s| s.gap(rem(6.0)).py(rem(6.0)).font_weight(FontWeight::MEDIUM))
+        // React's own text color of a reply: a paragraph's, a quote's or an alert's covers it.
+        .part(TextViewPart::OuterSummary, move |s| s.text_color(move || heading().opacity(0.9)))
         // The grid clips its header row and cells to its 8 pt corners, as
         // React's table frame does (`overflow: hidden` on a rounded box).
         .part(TextViewPart::TableGrid, move |s| s.rounded(rem(8.0)).overflow_hidden().border_color(table_frame).bg(code_bg))

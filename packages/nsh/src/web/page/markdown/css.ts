@@ -56,6 +56,9 @@ export const MARKDOWN_CSS = `
 :where(.md) :where(.md-sm){display:inline-flex;flex-shrink:0;align-self:flex-start;margin-top:0.25em;user-select:none;}
 .md details[open]>summary>.md-sm{transform:rotate(90deg);}
 .md details:dir(rtl)[open]>summary>.md-sm{transform:rotate(-90deg);}
+.md summary>.md-sn>:is(h1,h2,h3,h4,h5,h6){display:inline;margin:0;}
+.md summary:has(>.md-sn>:is(h1,h2,h3,h4,h5,h6)){align-items:center;}
+.md summary:has(>.md-sn>:is(h1,h2,h3,h4,h5,h6))>.md-sm{align-self:center;margin-top:0;}
 :where(.md) :where(.md-sn){flex:1 1 0;min-width:0;}
 :where(.md) :where(.md-db){gap:10.4px;margin-top:10.4px;}
 :where(.md) :where(.md-im){display:flex;flex-direction:column;align-items:flex-start;}

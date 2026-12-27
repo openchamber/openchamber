@@ -1,0 +1,363 @@
+diff --git a/crates/nsh-base/src/text_view/document.rs b/crates/nsh-base/src/text_view/document.rs
+index f0037f4..2b857bc 100644
+--- a/crates/nsh-base/src/text_view/document.rs
++++ b/crates/nsh-base/src/text_view/document.rs
+@@ -127,6 +127,9 @@ pub enum Block {
+         open: bool,
+         /// What it says closed.
+         summary: Vec<Inline>,
++        /// The level of the heading the summary is (`<summary><h3>`).
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        level: Option<u8>,
+         /// Its blocks.
+         children: Vec<Block>,
+     },
+@@ -837,7 +840,7 @@ export type TextViewBlock =
+   | { type: \"math\"; tex: string }
+   | ({ type: \"table\" } & TextViewTable)
+   | { type: \"rule\" }
+-  | { type: \"details\"; open?: boolean; summary: TextViewInline[]; children: TextViewBlock[] }
++  | { type: \"details\"; open?: boolean; summary: TextViewInline[]; level?: 1 | 2 | 3 | 4 | 5 | 6; children: TextViewBlock[] }
+   | ({ type: \"custom\" } & TextViewCustomNode);";
+ 
+ const INLINE: &str = "/** Inline content of a `TextViewBlock`, by its `type`. */
+diff --git a/crates/nsh-base/src/text_view/html/mod.rs b/crates/nsh-base/src/text_view/html/mod.rs
+index 351365b..9e16aa0 100644
+--- a/crates/nsh-base/src/text_view/html/mod.rs
++++ b/crates/nsh-base/src/text_view/html/mod.rs
+@@ -480,6 +480,7 @@ impl<'p> Reader<'p> {
+                     Block::Details {
+                         open: attr(node, "open").is_some(),
+                         summary: summary_content,
++                        level: None,
+                         children,
+                     },
+                 );
+diff --git a/crates/nsh-base/src/text_view/html/tests.rs b/crates/nsh-base/src/text_view/html/tests.rs
+index 2f80271..8efdab5 100644
+--- a/crates/nsh-base/src/text_view/html/tests.rs
++++ b/crates/nsh-base/src/text_view/html/tests.rs
+@@ -444,6 +444,7 @@ fn details() {
+                     content: vec![t("info")]
+                 }
+             ],
++            level: None,
+             children: vec![p(vec![t("Body")]), p(vec![t("text")])],
+         }]
+     );
+@@ -452,6 +453,7 @@ fn details() {
+         vec![Block::Details {
+             open: false,
+             summary: vec![],
++            level: None,
+             children: vec![p(vec![t("x")])],
+         }]
+     );
+diff --git a/crates/nsh-base/src/text_view/markdown/disclosure.rs b/crates/nsh-base/src/text_view/markdown/disclosure.rs
+index 589a1b8..f8273a8 100644
+--- a/crates/nsh-base/src/text_view/markdown/disclosure.rs
++++ b/crates/nsh-base/src/text_view/markdown/disclosure.rs
+@@ -331,10 +331,11 @@ fn code_end(source: &str, at: usize, run: usize) -> Option<usize> {
+     None
+ }
+ 
+-/// The text of a summary that is one heading, `<h3>Title</h3>`.
+-pub(super) fn heading(summary: &str) -> Option<&str> {
++/// The level and the text of a summary that is one heading,
++/// `<h3>Title</h3>`.
++pub(super) fn heading(summary: &str) -> Option<(u8, &str)> {
+     let text = summary.trim();
+-    let level = text.as_bytes().get(2).filter(|b| (b'1'..=b'6').contains(*b))?;
++    let level = *text.as_bytes().get(2).filter(|b| (b'1'..=b'6').contains(*b))?;
+     if !starts(text, "<h") {
+         return None;
+     }
+@@ -346,8 +347,8 @@ pub(super) fn heading(summary: &str) -> Option<&str> {
+     let content = &inner[tag_end + 1..];
+     let close = content.rfind("</")?;
+     let name = content[close + 2..].strip_suffix('>')?.trim_end();
+-    let closes = matches!(name.as_bytes(), [b'h' | b'H', digit] if digit == level);
+-    closes.then_some(&content[..close])
++    let closes = matches!(name.as_bytes(), [b'h' | b'H', digit] if *digit == level);
++    closes.then_some((level - b'0', &content[..close]))
+ }
+ 
+ /// The text of a quote without its markers.
+diff --git a/crates/nsh-base/src/text_view/markdown/mod.rs b/crates/nsh-base/src/text_view/markdown/mod.rs
+index 908adc3..e1934ca 100644
+--- a/crates/nsh-base/src/text_view/markdown/mod.rs
++++ b/crates/nsh-base/src/text_view/markdown/mod.rs
+@@ -930,28 +930,27 @@ impl<'a> Converter<'a> {
+             match piece {
+                 disclosure::Piece::Markdown(text) => out.extend(self.nested(text)),
+                 disclosure::Piece::Disclosure(found) => {
+-                    let summary = self.disclosure_summary(found.summary);
++                    let (level, summary) = self.disclosure_summary(found.summary);
+                     let children = self.nested(found.body);
+-                    out.push(Block::Details { open: found.open, summary, children });
++                    out.push(Block::Details { open: found.open, summary, level, children });
+                 }
+             }
+         }
+         Some(run.last)
+     }
+ 
+-    /// A summary is one line of text: a paragraph's content, a heading's in
+-    /// bold, anything else as written.
+-    fn disclosure_summary(&mut self, summary: &str) -> Vec<Inline> {
+-        let heading = disclosure::heading(summary);
+-        let text = heading.unwrap_or(summary);
++    /// A summary is one line of text: a paragraph's content, a heading's
++    /// with its level, anything else as written.
++    fn disclosure_summary(&mut self, summary: &str) -> (Option<u8>, Vec<Inline>) {
++        let (level, text) = match disclosure::heading(summary) {
++            Some((level, text)) => (Some(level), text),
++            None => (None, summary),
++        };
+         let content = match self.nested(text).into_iter().next() {
+             Some(Block::Paragraph { content, .. }) => content,
+             _ => vec![Inline::Text { text: text.trim().to_owned() }],
+         };
+-        match heading {
+-            Some(_) => vec![Inline::Strong { content }],
+-            None => content,
+-        }
++        (level, content)
+     }
+ 
+     /// The text of quote `node` when it holds a disclosure, whose lines the
+diff --git a/crates/nsh-base/src/text_view/markdown/tests.rs b/crates/nsh-base/src/text_view/markdown/tests.rs
+index 65e23e3..2a72cea 100644
+--- a/crates/nsh-base/src/text_view/markdown/tests.rs
++++ b/crates/nsh-base/src/text_view/markdown/tests.rs
+@@ -1079,6 +1079,7 @@ fn html_in_markdown() {
+             Block::Details {
+                 open: false,
+                 summary: vec![t("More")],
++                level: None,
+                 children: vec![p(vec![t("Hidden "), strong(vec![t("text")])])],
+             },
+             p(vec![t("After")]),
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 0b582bb..eba43f6 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -240,6 +240,9 @@ parts! {
+     details => Details,
+     /// The summary of a disclosure (a press toggles it).
+     summary => Summary,
++    /// A summary outside quotations, alerts and lists, after `summary`: in
++    /// them it takes the color of the text around it.
++    outer_summary => OuterSummary,
+     /// The marker of a summary (`▸`, `▾`).
+     summary_marker => SummaryMarker,
+     /// The footnotes after the blocks (a column).
+diff --git a/crates/nsh-base/src/text_view/selection.rs b/crates/nsh-base/src/text_view/selection.rs
+index c965385..d5b75be 100644
+--- a/crates/nsh-base/src/text_view/selection.rs
++++ b/crates/nsh-base/src/text_view/selection.rs
+@@ -574,6 +574,7 @@ impl Cut {
+             Block::Details {
+                 open,
+                 summary,
++                level,
+                 children,
+             } => {
+                 let summary_part = self.inlines(summary);
+@@ -592,6 +593,7 @@ impl Cut {
+                 Some(Block::Details {
+                     open: *open,
+                     summary: summary.clone(),
++                    level: *level,
+                     children,
+                 })
+             }
+@@ -828,6 +830,7 @@ fn md_block(block: &Block, indent: &str, out: &mut String) {
+             open,
+             summary,
+             children,
++            ..
+         } => {
+             out.push_str(if *open { "<details open>" } else { "<details>" });
+             out.push_str("<summary>");
+@@ -1118,6 +1121,7 @@ fn html_block(block: &Block, out: &mut String) {
+             open,
+             summary,
+             children,
++            ..
+         } => {
+             out.push_str(if *open { "<details open>" } else { "<details>" });
+             out.push_str("<summary>");
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index fefca1c..0af10a9 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1168,6 +1168,9 @@ struct Cx {
+     /// Inside a quotation's blocks: its strong text takes
+     /// `blockquoteStrong` too.
+     in_quote: std::cell::Cell<bool>,
++    /// Inside a quotation, an alert or a list, whose text color a summary
++    /// takes ([`Part::OuterSummary`]).
++    in_block: std::cell::Cell<bool>,
+     /// The part strong text takes too, inside a heading or a header cell.
+     strong_in: std::cell::Cell<Option<Part>>,
+     /// The part the next paragraph takes too: a task item's first one.
+@@ -1269,6 +1272,7 @@ impl Cx {
+             ordered_depth: std::cell::Cell::new(0),
+             in_done: std::cell::Cell::new(false),
+             in_quote: std::cell::Cell::new(false),
++            in_block: std::cell::Cell::new(false),
+             strong_in: std::cell::Cell::new(None),
+             task_text: std::cell::Cell::new(None),
+             task: std::cell::Cell::new(0),
+@@ -1637,7 +1641,10 @@ impl Cx {
+         if is_terminal() && blank_in_terminal(block) {
+             return view().into_element();
+         }
++        let holds = matches!(block, Block::Blockquote { .. } | Block::List { .. });
++        let in_block = self.in_block.replace(self.in_block.get() || holds);
+         let el = self.block_content(block, key, tail, before);
++        self.in_block.set(in_block);
+         // A terminal's blocks carry no margins: a block after another, a
+         // heading's included, takes one blank row before it, as a Markdown
+         // source has. Not in a list (its items' blocks stay together).
+@@ -1711,14 +1718,7 @@ impl Cx {
+                 align,
+                 ..
+             } => {
+-                let part = match level {
+-                    1 => Part::Heading1,
+-                    2 => Part::Heading2,
+-                    3 => Part::Heading3,
+-                    4 => Part::Heading4,
+-                    5 => Part::Heading5,
+-                    _ => Part::Heading6,
+-                };
++                let part = heading_part(*level);
+                 if is_terminal() {
+                     return self
+                         .parts(
+@@ -1872,8 +1872,9 @@ impl Cx {
+             Block::Details {
+                 open,
+                 summary,
++                level,
+                 children,
+-            } => self.details(*open, summary, children, key, tail),
++            } => self.details(*open, summary, *level, children, key, tail),
+             Block::Custom(node) => self.custom_block(node, key, tail),
+         }
+     }
+@@ -3440,10 +3441,31 @@ impl Cx {
+             .into_element()
+     }
+ 
++    /// A summary that is a heading: in the summary's line, as a browser
++    /// draws an inline `<h3>`, with the heading's looks and none of its
++    /// margins.
++    fn summary_heading(&self, level: u8, content: &[Inline], key: &str) -> Text {
++        let strong_in = self.strong_in.replace(Some(Part::HeadingStrong));
++        let (spans, found) = self.in_text(|| self.inlines(content, key));
++        self.strong_in.set(strong_in);
++        let h = Heading::of(level);
++        let heading = text("")
++            .children(spans)
++            .font_weight(FontWeight::SEMIBOLD)
++            .text_size(px(h.size))
++            .line_height(px(h.size * h.line))
++            .letter_spacing(px(h.size * h.tracking));
++        let el = text("")
++            .when(self.selectable, |t| t.select_text())
++            .child(self.parts(heading, &[Part::Heading, heading_part(level)]));
++        self.found_text(el, key, found)
++    }
++
+     fn details(
+         &self,
+         open: bool,
+         summary: &[Inline],
++        level: Option<u8>,
+         children: &[Block],
+         key: &str,
+         tail: bool,
+@@ -3466,7 +3488,10 @@ impl Cx {
+                 self.part(marker, Part::SummaryMarker).into_element()
+             }
+         };
+-        let name = self.paragraph(summary, &format!("{key}.s"), false);
++        let name = match level {
++            None => self.paragraph(summary, &format!("{key}.s"), false),
++            Some(level) => self.summary_heading(level, summary, &format!("{key}.s")),
++        };
+         let first_mark = self.mark.get();
+         let hidden = self.search.as_ref().map_or(0, |search| {
+             let counter = Counter {
+@@ -3480,7 +3505,28 @@ impl Cx {
+         let current = self.search.as_ref().and_then(|search| search.current);
+         let inside = current.is_some_and(|n| (first_mark..first_mark + hidden).contains(&n));
+         let name = self.found_text(name, &format!("{key}.s"), (inside && !open).then_some(0));
+-        let summary = self.part(
++        let parts: &[Part] = match self.in_block.get() {
++            true => &[Part::Summary],
++            false => &[Part::Summary, Part::OuterSummary],
++        };
++        // A heading's line may be lower than the text's: as in CSS, the
++        // summary's line keeps the text's height, the heading in its middle.
++        let name = match level {
++            Some(_) => view()
++                .flex_row()
++                .items_center()
++                .flex_1()
++                .min_w(px(0.0))
++                .child(
++                    self.chrome(text("\u{200b}"))
++                        .w(px(0.0))
++                        .accessibility_elements_hidden(true),
++                )
++                .child(name.flex_1())
++                .into_element(),
++            None => name.flex_1().into_element(),
++        };
++        let summary = self.parts(
+             view()
+                 .flex_row()
+                 .role(AccessibilityRole::Button)
+@@ -3490,8 +3536,9 @@ impl Cx {
+                 })
+                 .on_press(move || shown.set(!shown.get()))
+                 .child(marker)
+-                .child(name.flex_1()),
+-            Part::Summary,
++                .child(name)
++                .when(level.is_some(), |row| row.items_center()),
++            parts,
+         );
+         // The content is made each time it opens, its tasks counted from
+         // the same place each time; what follows counts on after them.
+@@ -4909,6 +4956,18 @@ impl Before {
+     }
+ }
+ 
++/// The part of a heading of `level`, after [`Part::Heading`].
++fn heading_part(level: u8) -> Part {
++    match level {
++        1 => Part::Heading1,
++        2 => Part::Heading2,
++        3 => Part::Heading3,
++        4 => Part::Heading4,
++        5 => Part::Heading5,
++        _ => Part::Heading6,
++    }
++}
++
+ /// A heading level's typography.
+ struct Heading {
+     size: f32,
+@@ -5514,6 +5573,7 @@ mod tests {
+             Block::Details {
+                 open: false,
+                 summary: Vec::new(),
++                level: None,
+                 children: Vec::new(),
+             },
+             Block::Custom(CustomNode::new("callout")),

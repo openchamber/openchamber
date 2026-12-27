@@ -10,13 +10,13 @@ import { dropPieces, followInlines, onlyImages, type Pieces, type Within } from 
 import { drawTable } from "./table";
 import { colorOf, dropAll, follow, read, type Drawn, type MarkdownView, type PartName } from "./view";
 
-export type Place = { key: string; within: Within; inQuote: boolean; bullets: number };
+export type Place = { key: string; within: Within; inQuote: boolean; inBlock: boolean; bullets: number };
 type DrawnBlock = Drawn<Block>;
 
 const HEADINGS = ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6"] as const;
 const ALERTS = { note: "alertNote", tip: "alertTip", important: "alertImportant", warning: "alertWarning", caution: "alertCaution" } as const satisfies Record<string, PartName>;
 const GLYPHS = { note: "i", tip: "✓", important: "i", warning: "!", caution: "!" };
-const TOP: Place = { key: "", within: [], inQuote: false, bullets: 0 };
+const TOP: Place = { key: "", within: [], inQuote: false, inBlock: false, bullets: 0 };
 
 const at = (place: Place, index: number): Place => ({ ...place, key: place.key ? `${place.key}.${index}` : String(index) });
 
@@ -81,7 +81,7 @@ function drawQuote(view: MarkdownView, first: BlockOf<"blockquote">, place: Plac
     element.setAttribute("data-alert", alert);
     element.appendChild(icon);
   }
-  const inside: Place = { ...place, within: alert ? place.within : ["blockquoteStrong"], inQuote: true };
+  const inside: Place = { ...place, within: alert ? place.within : ["blockquoteStrong"], inQuote: true, inBlock: true };
   const show = (block: BlockOf<"blockquote">) => {
     followBlocks(view, element, drawn, block.children, inside, 0, alert ? 1 : 0);
     read(element, blocksText(block.children));
@@ -114,7 +114,7 @@ function drawItem(view: MarkdownView, first: Item, ordered: boolean, place: Plac
   const content = view.make("div", "md-lc", "listItemContent");
   element.appendChild(content);
   const drawn: DrawnBlock[] = [];
-  const inside: Place = { ...place, bullets: place.bullets + (ordered ? 0 : 1) };
+  const inside: Place = { ...place, inBlock: true, bullets: place.bullets + (ordered ? 0 : 1) };
   const show = (item: Item) => {
     followBlocks(view, content, drawn, item.children, inside);
     read(element, blocksText(item.children));
@@ -162,12 +162,15 @@ function drawList(view: MarkdownView, first: BlockOf<"list">, place: Place): Dra
 function drawDetails(view: MarkdownView, first: BlockOf<"details">, place: Place): DrawnBlock {
   const element = view.make("details", "", "details");
   if (first.open) element.setAttribute("open", "");
-  const summary = view.make("summary", "", "summary");
+  const summary = view.make("summary", "", "summary", ...(place.inBlock ? [] : ["outerSummary"] as const));
   const icon = view.slot("span", `md-sm ${view.look("summaryMarker")}`.trim(), disclosureIcon);
   summary.appendChild(icon.element);
   const name = view.make("span", "md-sn");
   summary.appendChild(name);
-  const text = drawText(view, name, first.summary, place.within);
+  const { level } = first;
+  const heading = level && view.make(`h${level}`, "", "heading", HEADINGS[level - 1] ?? "heading6");
+  if (heading) name.appendChild(heading);
+  const text = drawText(view, heading || name, first.summary, heading ? ["headingStrong"] : place.within);
   const body = view.make("div", "md-db");
   const drawn: DrawnBlock[] = [];
   followBlocks(view, body, drawn, first.children, place);
@@ -181,7 +184,7 @@ function drawDetails(view: MarkdownView, first: BlockOf<"details">, place: Place
       dropAll(drawn);
     },
     change(next) {
-      if (next.type !== "details") return false;
+      if (next.type !== "details" || next.level !== level) return false;
       text.show(next.summary);
       followBlocks(view, body, drawn, next.children, place);
       return true;

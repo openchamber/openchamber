@@ -204,7 +204,8 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     tableHeaderCell: cx("px-4 py-2.5 text-[14px] font-semibold", tableLine, tableColor ?? "text-foreground"),
     mathBlock: paged ? undefined : FORMULA_LINE[phone ? "phone" : "desktop"][variant],
     rule: "my-6 first:mt-0 last:mb-0 border-markdown-hr",
-    summary: cx("py-1.5 font-medium", paged && variant !== "reasoning" && "text-foreground"),
+    summary: "py-1.5 font-medium",
+    outerSummary: paged && variant !== "reasoning" ? "text-foreground" : undefined,
     details: "min-w-0",
   };
 }

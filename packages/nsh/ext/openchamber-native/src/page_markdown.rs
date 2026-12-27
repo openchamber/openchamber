@@ -298,7 +298,9 @@ mod tests {
     #[test]
     fn a_disclosure_summary_reads_a_heading_tag() {
         let summary = |text: &str| reply(&format!("<details><summary>{text}</summary>\n\nx\n\n</details>"))[0]["summary"].clone();
-        assert_eq!(summary("<h3 id=\"b\">Build *it*</h3>"), summary("**Build *it***"));
+        assert_eq!(summary("<h3 id=\"b\">Build *it*</h3>"), summary("Build *it*"));
+        let level = |text: &str| reply(&format!("<details><summary>{text}</summary>\n\nx\n\n</details>"))[0]["level"].clone();
+        assert_eq!([level("<h3>T</h3>"), level("<H1>T</H1>"), level("T")], [json!(3), json!(1), json!(null)]);
         assert_eq!(summary("# Title")[0]["text"], json!("# Title"));
         assert_eq!(summary("<h3>Їжак</h2>")[0]["text"], json!("<h3>Їжак</h2>"));
     }

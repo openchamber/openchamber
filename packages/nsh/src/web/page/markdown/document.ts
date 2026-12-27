@@ -2,8 +2,9 @@ import type { TextViewBlock, TextViewCustomNode, TextViewInline, TextViewTable }
 
 export type Inline = TextViewInline;
 export type Runs = readonly number[];
-export type Block = TextViewBlock & { lines?: readonly Runs[] };
-export type BlockOf<T extends Block["type"]> = Extract<TextViewBlock, { type: T }> & { lines?: readonly Runs[] };
+type Read = { lines?: readonly Runs[]; level?: 1 | 2 | 3 | 4 | 5 | 6 };
+export type Block = TextViewBlock & Read;
+export type BlockOf<T extends Block["type"]> = Extract<TextViewBlock, { type: T }> & Read;
 export type InlineOf<T extends Inline["type"]> = Extract<Inline, { type: T }>;
 export type Cell = TextViewTable["head"][number];
 export type Footnote = { label: string; index: number; children: Block[] };
