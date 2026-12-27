@@ -10,6 +10,10 @@
 
 `isIsolatedSpacesPageVisible` reads the store without subscribing. `settings-context.tsx` therefore checks page availability again when Settings opens and when `isolatedSpacesEnabled` turns on. It does not when the setting turns off, so the page that turned it off stays open, as in React.
 
+## New space dialog host
+
+`NewSpaceDialogHost` gives the ported dialog its places, the uncommitted files, the providers with their logins and the creation request. The bare `NewSpaceDialog` opens too, but its defaults report a missing Docker and cannot create a space, so live screens render the host.
+
 ## Space access dialog host
 
 `SpaceAccessDialogHost` mounts the ported space access dialog (`src/ui/space-access-dialog.tsx`) where React mounts `SpaceAccessDialog`: the desktop test build's `AppRoot` and the phone shell (`src/app/mobile-shell/index.tsx`) both render it, as React's `MainLayout` and `MobileApp` do. `useSpacesStore`'s `accessDialog` is the target, the journey entry is the dialog's entry, and `isMobile` comes from `useUIStore`.

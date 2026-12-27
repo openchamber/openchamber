@@ -5,9 +5,9 @@ import type { SpaceEntry } from "@/lib/spaces/spaces-api";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { NewSpaceDialogHost } from "../app/spaces/new-space-dialog-host";
 import { Button } from "./button";
 import { Icon } from "./icon";
-import { NewSpaceDialog } from "./new-space-dialog";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsSection } from "./settings-section";
 import { SpaceRowHost } from "./space-row-host";
@@ -52,7 +52,7 @@ export function SpacesView(props: SpacesViewProps) {
             </SettingsSection>
           </View>
         </ScrollableOverlay>
-        {creating() ? <NewSpaceDialog open onOpenChange={(open: boolean) => { if (!open) creating.set(false); }} project={{ id: project.id, path: project.path }} /> : null}
+        {creating() ? <NewSpaceDialogHost open onOpenChange={(open: boolean) => { if (!open) creating.set(false); }} project={{ id: project.id, path: project.path }} /> : null}
       </View>
     );
   };

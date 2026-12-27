@@ -79,6 +79,7 @@ describe("NewSpaceDialog", () => {
     expect(app.value(DOMAIN)).toBe("");
     await app.type(DOMAIN, "https://bad/path,");
     await app.waitFor("id:new-space-domain-error");
+    expect(app.value(DOMAIN)).toBe("https://bad/path");
     expect(app.texts()).toContain("Enter the domain name only, like registry.npmjs.org.");
     expect(app.count("id:new-space-domain-1")).toBe(0);
     expect(app.accessibility("id:new-space-domain-0-remove")).toMatchObject({ role: "button", name: "Remove registry.npmjs.org" });

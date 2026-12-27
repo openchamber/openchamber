@@ -319,10 +319,10 @@ export function NewSpaceDialog(props: NewSpaceDialogProps) {
         <View class="gap-2">
           <View testID={id("place-single")} class={`flex-row items-start gap-2 ${LABEL} text-foreground`}>
             <Icon name="server" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-            <Text class="min-w-0 flex-1">
-              {placeName(chosen)}
+            <View class="min-w-0 flex-1 flex-row flex-wrap items-baseline">
+              <Text>{placeName(chosen)}</Text>
               {chosen.available && chosen.version ? <Text class={`ms-2 whitespace-nowrap ${META} text-muted-foreground`}>{`Docker ${chosen.version}`}</Text> : null}
-            </Text>
+            </View>
           </View>
           {placeDetails(chosen)}
         </View>
@@ -380,7 +380,7 @@ export function NewSpaceDialog(props: NewSpaceDialogProps) {
           <View
             testID={id("files-toggle")}
             role="button"
-            class={`flex-row items-center self-start ${META} text-muted-foreground hover:text-foreground`}
+            class={`mt-[0.3125rem] mb-px flex-row items-center self-start ${META} text-muted-foreground hover:text-foreground`}
             onPress={() => showFiles.set(!untracked(showFiles))}
           >
             <Text>{showFiles() ? t("spaces.create.start.hideFiles") : t("spaces.create.start.showFiles")}</Text>
@@ -411,38 +411,38 @@ export function NewSpaceDialog(props: NewSpaceDialogProps) {
           description={canRestrict() ? undefined : t("spaces.create.network.cannotRestrict")}
         />
         <View class="gap-1.5 ps-6">
-          {domains().length > 0 ? (
+          <If when={domains().length > 0}>
             <View testID={id("domains")} class="flex-row flex-wrap gap-1">
-              {domains().map((domain, index) => (
-                <View testID={id(`domain-${index}`)} class={`flex-row items-center gap-1 rounded-md bg-surface-muted px-1.5 py-0.5 ${META} text-foreground`}>
-                  <Text class="font-mono" style={{ direction: "ltr" }}>{domain}</Text>
+              <Each of={domains()} key={(domain) => domain}>{(domain, index) => (
+                <View testID={id(`domain-${index()}`)} class={`flex-row items-center gap-1 rounded-md bg-surface-muted px-1.5 py-0.5 ${META} text-foreground`}>
+                  <Text class="font-mono" style={{ direction: "ltr" }}>{domain()}</Text>
                   <View
-                    testID={id(`domain-${index}-remove`)}
+                    testID={id(`domain-${index()}-remove`)}
                     role="button"
-                    accessibilityLabel={t("spaces.create.network.removeDomain", { domain })}
+                    accessibilityLabel={t("spaces.create.network.removeDomain", { domain: domain() })}
                     accessibilityState={{ disabled: effectiveMode() !== "allowlist" }}
                     disabled={effectiveMode() !== "allowlist"}
                     onPress={() => {
                       domainsTouched = true;
-                      domains.set(untracked(domains).filter((value) => value !== domain));
+                      const removed = untracked(domain);
+                      domains.set(untracked(domains).filter((value) => value !== removed));
                     }}
                   >
                     <Icon name="close" class="h-3 w-3 text-muted-foreground hover:text-foreground" />
                   </View>
                 </View>
-              ))}
+              )}</Each>
             </View>
-          ) : null}
+          </If>
           <Input
             testID={id("domain-input")}
             value={domainInput()}
             onChange={(value) => {
+              domainInput.set(value);
               if (value.endsWith(",")) {
-                domainInput.set(value.slice(0, -1));
-                addDomain();
+                queueMicrotask(addDomain);
                 return;
               }
-              domainInput.set(value);
               domainError.set(false);
             }}
             onSubmit={() => addDomain()}
