@@ -1,0 +1,126 @@
+diff -ru a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+--- a/crates/nsh-core/src/core/list.rs	2026-12-26 22:05:51
++++ b/crates/nsh-core/src/core/list.rs	2026-12-26 22:06:09
+@@ -734,6 +734,9 @@
+     /// A row grows under a scoped layout animation in this commit
+     /// ([`ListState::anchor_end`] does not follow the end it moves).
+     pub(super) revealing: bool,
++    /// This layout grew the viewport, so an offset past the new end is
++    /// clamped to it ([`Self::anchor_end`]).
++    pub(super) grew: bool,
+     /// `loadMoreAtStartThreshold`, in viewports.
+     pub(super) start_threshold: f32,
+     /// Main-axis offset the list's window is at, in content coordinates:
+@@ -872,6 +875,7 @@
+             viewable: None,
+             end_threshold: END_THRESHOLD,
+             revealing: false,
++            grew: false,
+             start_threshold: START_THRESHOLD,
+             offset: 0.0,
+             viewport: 0.0,
+@@ -2394,6 +2398,7 @@
+         self.measured_scroll = 0.0;
+         self.animated_end = false;
+         let revealing = std::mem::take(&mut self.revealing);
++        let grew = std::mem::take(&mut self.grew);
+         if self.viewport <= 0.0 {
+             return 0.0;
+         }
+@@ -2422,6 +2427,20 @@
+             // short of the end. Let the platform finish its drag and bounce
+             // instead of sending a competing ScrollBy on every report.
+             let settle = bottom && (0.0..=PIN_SLACK).contains(&distance);
++            // Platforms clamp the offset as the viewport grows and report it
++            // later. Rows measured before that report would be followed from
++            // the old offset, and the list left short of its end by the
++            // growth. Sent as a scroll, the clamp is counted.
++            if grew
++                && end < was
++                && self.offset > end
++                && distance >= -PIN_SLACK
++                && !self.animating_to_end()
++            {
++                let delta = end - self.offset;
++                self.offset = end;
++                return delta;
++            }
+             if !opening && (was.is_nan() || distance > threshold || (end <= was && !settle)) {
+                 return 0.0;
+             }
+diff -ru a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs	2026-12-26 22:05:56
++++ b/crates/nsh-core/src/core/mod.rs	2026-12-26 22:06:09
+@@ -15149,6 +15149,7 @@
+         };
+         let list = self.nodes[key as usize].list.as_mut().expect("list");
+         list.revealing = revealing;
++        list.grew = grew;
+         // Inverted lists keep their distance from the end instead;
+         // `maintainVisibleContentPosition` follows the end near it.
+         anchor += list.anchor_end(kept);
+diff -ru a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+--- a/crates/nsh-core/src/core/tests.rs	2026-12-26 22:06:01
++++ b/crates/nsh-core/src/core/tests.rs	2026-12-26 22:06:09
+@@ -5700,6 +5700,61 @@
+     );
+ }
+ 
++/// A list at its end whose viewport grows, then rows measured before the
++/// platform reports where that left it (a window made larger as a chat
++/// opens): the list stays at its end.
++#[test]
++fn rows_measured_after_the_viewport_grew_keep_the_list_at_its_end() {
++    let mut c = core();
++    estimated_list(&mut c);
++    apply(
++        &mut c,
++        vec![Op::SetProp {
++            id: 2,
++            prop: Prop::FollowEnd(Some(px(80.0)), false),
++        }],
++    );
++    let (mut next_id, mut cells) = (100, Vec::new());
++    let mut platform = ScrollingPlatform::default();
++    platform.settle(&mut c, &mut next_id, &mut cells, &|_| 50.0);
++    c.apply(Op::Command {
++        id: 2,
++        command: Command::ScrollToEnd { animated: false },
++    })
++    .unwrap();
++    platform.settle(&mut c, &mut next_id, &mut cells, &|_| 50.0);
++    assert_eq!(platform.y, 4600.0);
++
++    apply(
++        &mut c,
++        vec![style_op(2, &[("height", StyleValue::Number(1200.0))])],
++    );
++    let mut viewport = 400.0;
++    let mut play = |batch: &MountBatch| {
++        for item in &batch.items {
++            match item {
++                MountItem::Frame { id: 2, frame } => viewport = frame.size.height.0,
++                MountItem::ScrollContent { id: 2, size } => platform.content = size.height.0,
++                MountItem::ScrollBy { id: 2, dy, .. } => platform.y += dy.0,
++                _ => {}
++            }
++            platform.y = platform.y.clamp(0.0, platform.content - viewport);
++        }
++    };
++    play(&c.commit().expect("the grown viewport"));
++    // No report yet: the rows it uncovered are taller than estimated.
++    for _ in 0..10 {
++        render_binds(&mut c, &mut next_id, &mut cells, 90.0);
++        match c.commit() {
++            Some(batch) => play(&batch),
++            None => break,
++        }
++    }
++    assert_eq!(viewport, 1200.0);
++    assert!(platform.content > 5000.0, "{}", platform.content);
++    assert_eq!(platform.y, platform.content - 1200.0);
++}
++
+ /// List 2 (follow_end 80 pt) at its end, then its last row grows by
+ /// 300 pt, under its own layout animation when `revealing`: where the list
+ /// is after that commit, and the end it could follow to.

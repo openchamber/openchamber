@@ -17,7 +17,8 @@ for (const [name, size] of [["reply", 14], ["tool", 12.5]] as const) {
       .toEqual({ bullet: 20, nested: 40, number: size * 2, underNumber: size * 2 + 20, underTask: 40 });
     // The paragraph starts at the indent, and its first line 1 or 2 points further in.
     expect({ task: start("Task"), done: start("Done") }).toEqual({ task: 20, done: 20 });
-    expect(start("Numbered task")).toBe(Math.round(13 + 0.61 * size));
+    // This label includes the 13 points of its box.
+    expect(start("Numbered task")).toBe(Math.round(0.61 * size));
   });
 }
 

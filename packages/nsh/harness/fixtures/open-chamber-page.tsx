@@ -11,7 +11,7 @@ import { SettingsAvailabilityProvider } from "../../src/ui/settings-section";
 const desktopBridge = (isLocalOrigin: boolean): DesktopAppBridge => ({
   isShell: true,
   isLocalOrigin,
-  platform: "darwin",
+  platform: host.params.desktop === "win32" ? "win32" : "darwin",
   getLaunchAtLogin: async () => desktopAppStatuses.launchAtLogin,
   setLaunchAtLogin: async (enabled) => ({ supported: true, enabled }),
   getMinimizeToTray: async () => desktopAppStatuses.minimizeToTray,

@@ -3,13 +3,13 @@ import { describe, expect, test } from "nsh/test";
 import { t } from "../../src/lib/i18n";
 import { openUnit } from "../helpers/open-unit";
 
-const open = (state: string) => openUnit("open-chamber-page", {}, { state: `open-chamber-page-${state}` });
+const open = (state: string, params: Record<string, string> = {}) => openUnit("open-chamber-page", {}, { ...params, state: `open-chamber-page-${state}` });
 
 describe("OpenChamberPage layout", () => {
-  test("a remote desktop with no desktop rows starts General with its first section where the web page does", async () => {
+  test("a Windows desktop on a remote server, which has no desktop rows, starts General with its first section where the web page does", async () => {
     const title = `text:${t("settings.openchamber.tools.title")}`;
     const web = await open("general");
-    const remote = await open("general-desktop-remote");
+    const remote = await open("general-desktop-remote", { desktop: "win32" });
     expect(web.layout(title)?.height ?? 0).toBeGreaterThan(0);
     expect(remote.texts()).not.toContain(t("settings.layout.general.desktopApp.title"));
     expect(remote.layout(title)?.y).toBe(web.layout(title)?.y);
