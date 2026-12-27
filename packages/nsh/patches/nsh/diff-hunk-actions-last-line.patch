@@ -1,0 +1,275 @@
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -398,6 +398,12 @@
+     /// right of each change in view; they call the ref's `revertHunk` /
+     /// `acceptHunk` with the hunk's `index`.
+     pub render_hunk_actions: Prop<Option<Renderer<DiffHunk>>>,
++    /// How tall the app's hunk actions are, in points. Given it, they are
++    /// centred on the change's last line instead of starting at the top of
++    /// its first: the last added line, or the last deleted one when the
++    /// change adds none, then at the right of the old side if split. They
++    /// stay 2 points inside the rows. A terminal's keep their own row.
++    pub hunk_actions_height: Prop<Option<f32>>,
+     /// Classes of the view's parts, after their own styles.
+     #[prop(default)]
+     pub classes: Prop<DiffViewClasses>,
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -32,6 +32,10 @@
+ /// The room around a gutter's numbers and before a line's text.
+ pub(crate) const PAD: f32 = 8.0;
+ 
++/// The room `hunkActionsHeight` leaves between the actions and the first
++/// row's top or the last one's bottom.
++const ACTIONS_EDGE: f32 = 2.0;
++
+ /// `el` with the classes and styles of `list`, in order (later parts win).
+ fn parts<E: Element>(el: E, props: DiffViewProps, list: Vec<DiffViewPart>) -> E {
+     let styles = list.clone();
+@@ -926,8 +930,31 @@
+     .into_element()
+ }
+ 
+-/// The app's actions of the changes whose first row is in view (in a
+-/// terminal, whose last row is: they take a row of their own below it).
++/// The row of change `hunk`'s last line on `side`, when it is `row`.
++fn is_last_line(rows: &[Row], row: usize, hunk: usize, side: DiffSide) -> bool {
++    let line = |at: &Row| match at {
++        Row::Line { old, new, hunk: h, .. } if *h == Some(hunk) => Some(match side {
++            DiffSide::Old => old.is_some(),
++            DiffSide::New => new.is_some(),
++        }),
++        _ => None,
++    };
++    let mut from = rows.iter().skip(row).map_while(line);
++    from.next() == Some(true) && !from.any(|has| has)
++}
++
++/// Where actions `height` tall go for a line `line` tall at `top`, in rows
++/// `rows` tall: centred on the line, [`ACTIONS_EDGE`] inside the rows.
++fn actions_top(top: Points, line: Points, height: Points, rows: Points) -> Points {
++    let edge = px(ACTIONS_EDGE);
++    (top + line / 2.0 - height / 2.0)
++        .min(rows - height - edge)
++        .max(edge)
++}
++
++/// The app's actions of the changes whose first row is in view (with
++/// `hunkActionsHeight`, whose last line is; in a terminal, whose last row
++/// is: they take a row of their own below it).
+ fn hunk_actions(dv: Dv, rows: Memo<Vec<usize>>) -> impl IntoElement {
+     let props = dv.props;
+     let list = {
+@@ -937,6 +964,8 @@
+             if props.render_hunk_actions.get().is_none() {
+                 return Vec::new();
+             }
++            let on_last_line = props.hunk_actions_height.get().is_some();
++            let split = props.layout.get() == DiffLayout::Split;
+             let st = dv.st.borrow();
+             let hunks = st.hunks();
+             rows.get()
+@@ -945,6 +974,16 @@
+                     let Row::Line { hunk: Some(h), .. } = st.rows.get(row)? else {
+                         return None;
+                     };
++                    if on_last_line && !st.action_rows {
++                        let hunk = hunks.get(*h).copied()?;
++                        // The added lines are the last, if there are any.
++                        let side = match hunk.new_lines {
++                            0 => DiffSide::Old,
++                            _ => DiffSide::New,
++                        };
++                        return is_last_line(&st.rows, row, *h, side)
++                            .then_some((row, hunk, split && side == DiffSide::Old));
++                    }
+                     // A terminal's actions take the row after the change's
+                     // last (`State::action_rows`), others overlay its first.
+                     let neighbour = if st.action_rows {
+@@ -958,25 +997,33 @@
+                     };
+                     starts
+                         .then(|| (row, hunks.get(*h).copied()))
+-                        .and_then(|(r, h)| Some((r, h?)))
++                        .and_then(|(r, h)| Some((r, h?, false)))
+                 })
+                 .collect::<Vec<_>>()
+         })
+     };
+     each(
+         list,
+-        |(row, hunk)| (*row, *hunk),
++        |item| *item,
+         move |item, _| {
+-            let (row, hunk) = item.get_untracked();
++            let (row, hunk, in_old_side) = item.get_untracked();
+             let top = dv.clone();
++            let at_right = match in_old_side {
++                true => view().absolute().right(relative(0.5)).mr(px(PAD)),
++                false => view().absolute().right(px(PAD)),
++            };
+             // A stable view per change, which `each` keeps while the change
+             // stays in view.
+             part(
+-                view().absolute().right(px(PAD)).top(move || {
++                at_right.top(move || {
+                     // A terminal's: the row it takes after the change (and
+                     // its annotations).
+                     let at = if top.st.borrow().action_rows {
+                         top.row_top(row + 1) - top.st.borrow().font.line_height
++                    } else if let Some(height) = props.hunk_actions_height.get() {
++                        let (start, rows) = (top.row_top(row), top.rows_height());
++                        let line = top.st.borrow().geometry.text_height(row);
++                        actions_top(start, line, px(height), rows)
+                     } else {
+                         top.row_top(row)
+                     };
+@@ -1095,4 +1142,48 @@
+             }))
+         },
+     )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{super::layout::Kind, *};
++
++    #[test]
++    fn a_change_s_last_line_is_the_last_of_its_side() {
++        let row = |old: Option<usize>, new: Option<usize>, hunk: usize| Row::Line {
++            old,
++            new,
++            kind: Kind::Modified,
++            hunk: Some(hunk),
++        };
++        // Split: two lines become one, then another change deletes two.
++        let rows = [
++            row(Some(0), Some(0), 0),
++            row(Some(1), None, 0),
++            row(Some(2), None, 1),
++            row(Some(3), None, 1),
++        ];
++        let last = |hunk, side| -> Vec<usize> {
++            (0..rows.len())
++                .filter(|at| is_last_line(&rows, *at, hunk, side))
++                .collect()
++        };
++        assert_eq!(last(0, DiffSide::New), [0]);
++        assert_eq!(last(0, DiffSide::Old), [1]);
++        assert_eq!(last(1, DiffSide::Old), [3]);
++    }
++
++    #[test]
++    fn actions_centre_on_their_line_inside_the_rows() {
++        let top = |line_top: f32, line: f32| {
++            actions_top(px(line_top), px(line), px(32.0), px(400.0)).0
++        };
++        assert_eq!(top(100.0, 20.0), 94.0);
++        // A wrapped line: its middle.
++        assert_eq!(top(100.0, 60.0), 114.0);
++        assert_eq!(top(0.0, 20.0), 2.0);
++        assert_eq!(top(380.0, 20.0), 366.0);
++        // Rows shorter than the actions: from the top.
++        assert_eq!(actions_top(px(0.0), px(20.0), px(32.0), px(20.0)).0, 2.0);
++    }
+ }
+diff --git a/crates/nsh-base/tests/base/diff.rs b/crates/nsh-base/tests/base/diff.rs
+--- a/crates/nsh-base/tests/base/diff.rs
++++ b/crates/nsh-base/tests/base/diff.rs
+@@ -43,6 +43,8 @@
+     custom_header: bool,
+     /// Draw each change's actions as `Act <index>`.
+     hunk_actions: bool,
++    /// The view's `hunkActionsHeight`.
++    hunk_actions_height: Option<f32>,
+ }
+ 
+ fn texts(old: &str, new: &str) -> HarnessProps {
+@@ -56,6 +58,7 @@
+         ignore_whitespace: false,
+         custom_header: false,
+         hunk_actions: false,
++        hunk_actions_height: None,
+     }
+ }
+ 
+@@ -172,7 +175,15 @@
+         el = el.render_file_header(|file: &DiffFile| text(file.path.clone()));
+     }
+     if props.hunk_actions {
+-        el = el.render_hunk_actions(|h: &DiffHunk| text(format!("Act {}", h.index)));
++        el = el.render_hunk_actions(|h: &DiffHunk| {
++            view()
++                .w(px(40.0))
++                .h(px(32.0))
++                .child(text(format!("Act {}", h.index)))
++        });
++        if let Some(height) = props.hunk_actions_height {
++            el = el.hunk_actions_height(height);
++        }
+     }
+     el = match props.patch.clone() {
+         Some(patch) => el.patch(patch),
+@@ -949,6 +960,60 @@
+     assert!((with - cell * 19.0).abs() < 0.1, "{plain} {with}");
+     let desktop = height(Idiom::Desktop, false, &|_| true);
+     assert_eq!(height(Idiom::Desktop, true, &|_| true), desktop);
++}
++
++/// Where the actions of change `hunk` start, `None` while they do not show.
++fn actions_at(app: &Headless, hunk: usize) -> Option<(f32, f32)> {
++    let label = format!("Act {hunk}");
++    let nodes = app.screen().layout_nodes();
++    let node = nodes
++        .into_iter()
++        .find(|n| n.text.as_ref().is_some_and(|t| *t.text.text == *label))?;
++    Some((node.bounds.origin.x.0, node.bounds.origin.y.0))
++}
++
++/// With their height given, hunk actions are centred on the change's last
++/// added line, or its last deleted one in the old side, and a change taller
++/// than the view shows them once that line is in view.
++#[test]
++fn hunk_actions_stand_on_the_last_line_of_their_change() {
++    let old = numbered(60);
++    let mut new = old.clone();
++    // Five lines become two, and three are deleted.
++    new.splice(9..14, ["line ten".to_string(), "line eleven".to_string()]);
++    new.drain(37..40);
++    let place = |layout: DiffLayout, hunk: usize| {
++        let mut app = start(HarnessProps {
++            hunk_actions: true,
++            hunk_actions_height: Some(32.0),
++            layout,
++            ..texts(&old.join("\n"), &new.join("\n"))
++        });
++        see(&mut app, &format!("Act {hunk}"));
++        actions_at(&app, hunk).unwrap()
++    };
++    // A separator, 3 lines of context and the change's own rows, of 20.
++    // Split, the second added line stands beside the fifth deleted one.
++    assert_eq!(place(DiffLayout::Split, 0), (752.0, 20.0 * 8.0 + 10.0 - 16.0));
++    assert_eq!(place(DiffLayout::Unified, 0), (752.0, 20.0 * 10.0 + 10.0 - 16.0));
++    // Split, the change that only deletes: at the right of the old side.
++    // 9 rows, 3 of context, a separator, 3 of context, 3 deleted.
++    assert_eq!(place(DiffLayout::Split, 1), (352.0, 20.0 * 18.0 + 10.0 - 16.0));
++
++    let mut long = numbered(2);
++    long.extend((0..100).map(|i| format!("added {i}")));
++    let mut app = start(HarnessProps {
++        hunk_actions: true,
++        hunk_actions_height: Some(32.0),
++        layout: DiffLayout::Unified,
++        ..texts("line 1\nline 2", &long.join("\n"))
++    });
++    see(&mut app, "added 3");
++    assert_eq!(actions_at(&app, 0), None);
++    app.press("id:scroll-far").unwrap();
++    see(&mut app, "Act 0");
++    // The last row ends the rows: the actions stay 2 inside them.
++    assert_eq!(actions_at(&app, 0), Some((752.0, 400.0 - 32.0 - 2.0)));
+ }
+ 
+ #[test]

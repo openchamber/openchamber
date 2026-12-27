@@ -398,7 +398,7 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     if (!hunks?.anchors.length) return undefined;
     return {
       anchors: hunks.anchors,
-      render: (index, revealed) => <HunkActions testID={part(props.testID, `hunk-${index}`)} index={index} revealed={revealed} staged={staged()} busyHunk={hunkBusy()} disabled={loading() || !availableHunks() || Boolean(failure())} onAction={applyHunk} />,
+      render: (index, revealed) => <HunkActions testID={part(props.testID, `hunk-${index}`)} actionOffset={0} index={index} revealed={revealed} staged={staged()} busyHunk={hunkBusy()} disabled={loading() || !availableHunks() || Boolean(failure())} onAction={applyHunk} />,
     };
   };
   const setLayout = (layout: DiffViewMode) => {

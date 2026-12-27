@@ -50,6 +50,7 @@ import {
   viewSide,
 } from "./pierre-diff-viewer.model";
 import type { DiffViewSource, FileDiffMetadata } from "./pierre-diff-viewer.model";
+import { rem } from "./root-size";
 
 export type { ContextExpansionRequest, DiffFindWordRequest, PierreDiffViewerHandle };
 
@@ -395,7 +396,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   };
 
   const renderHunkActions = (hunk: DiffHunk): JSX.Element => (
-    <View class="relative h-8 w-28 flex-row justify-end" style={{ pointerEvents: "box-none" }}>
+    <View class="relative h-8 w-28 flex-row justify-end" style={{ pointerEvents: "box-none", marginRight: -8 }}>
       {() => {
         const index = placements().get(hunk.index);
         const actions = hunkActions();
@@ -670,6 +671,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       classes={DIFF_CLASSES}
       renderSeparator={renderSeparator}
       renderHunkActions={hunkActions() ? renderHunkActions : undefined}
+      hunkActionsHeight={rem(2)}
       marks={marks()}
       annotations={annotations()}
       renderAnnotation={renderAnnotation}

@@ -1,0 +1,49 @@
+diff --git a/crates/nsh-base/src/diff/layout.rs b/crates/nsh-base/src/diff/layout.rs
+--- a/crates/nsh-base/src/diff/layout.rs
++++ b/crates/nsh-base/src/diff/layout.rs
+@@ -240,8 +240,15 @@
+             }
+             Layout::Unified if options.placed => {
+                 let pairs = model.placed_pairs(gap, old, new);
++                // Pairs from the first line on leave the change whole; only
++                // pairs that moved to a better place part it.
++                let whole = pairs
++                    .first()
++                    .is_some_and(|pair| pair.old.is_some() && pair.new.is_some());
+                 for run in pairs.chunk_by(|a, b| {
+-                    (a.old.is_some(), a.new.is_some()) == (b.old.is_some(), b.new.is_some())
++                    whole
++                        || (a.old.is_some(), a.new.is_some())
++                            == (b.old.is_some(), b.new.is_some())
+                 }) {
+                     for line in run.iter().filter_map(|pair| pair.old) {
+                         out.line(Some(line), None, Kind::Deleted, Some(gap));
+@@ -733,7 +740,28 @@
+                 deleted(3, 1),
+                 added(3, 1),
+             ]
++        );
++    }
++
++    #[test]
++    fn placed_deletions_left_over_stay_before_the_added_lines() {
++        let placed = Options {
++            placed: true,
++            ..unified()
++        };
++        let rows = |old: &[&str], new: &[&str]| {
++            layout(&text(old), &text(new), &placed, &Expansions::default())
++        };
++        // Paired from the first line on: every deleted line, then the added.
++        assert_eq!(
++            rows(&["one", "two", "three"], &["x"]),
++            [deleted(0, 0), deleted(1, 0), deleted(2, 0), added(0, 0)]
+         );
++        // The pair is further down: what is left over stays around it.
++        assert_eq!(
++            rows(&["gone", "value = name", "also gone"], &["value = title"]),
++            [deleted(0, 0), deleted(1, 0), added(0, 0), deleted(2, 0)]
++        );
+     }
+ 
+     #[test]
