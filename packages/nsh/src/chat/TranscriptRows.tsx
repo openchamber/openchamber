@@ -52,7 +52,7 @@ import type { Summary } from "./rows";
 import { FooterChangedFiles } from "./FooterChangedFiles";
 import { Disclosure } from "../ui/motion/disclosure";
 import { prefersReducedMotion, type MotionPlace } from "../ui/motion/height-motion";
-import { rem } from "../ui/root-size";
+import { chatText, rem } from "../ui/root-size";
 import { BlockBody } from "../ui/tool-block-line";
 import { REASONING_BODY_MS } from "../ui/reasoning-body";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
@@ -129,7 +129,7 @@ function FoldIcon(props: { icon: () => IconName; open: () => boolean }) {
   );
 }
 
-const userLineHeight = () => rem(touchType() ? 1.625 : 1.5);
+const userLineHeight = () => (touchType() ? rem(1.625) : chatText(24));
 const MICRO = "text-[12px] leading-[17px]";
 const KEPT_NATURAL_HEIGHTS = 4000;
 // A prompt's text height from its last layout, by message. The list recycles a cell for another prompt and keeps
