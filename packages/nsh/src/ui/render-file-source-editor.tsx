@@ -151,6 +151,7 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
           classes={SOURCE_EDITOR_CLASSES}
           styles={SOURCE_EDITOR_STYLES}
           language={options().language ?? undefined}
+          markdownLook="file"
           softWrap={options().softWrap}
           autoClose={options().autoClose}
           indentGuides={options().indentGuides}

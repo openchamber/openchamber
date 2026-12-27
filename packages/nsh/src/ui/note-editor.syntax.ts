@@ -32,13 +32,13 @@ const monospace = tagHighlighter([{ tag: tags.monospace, class: "mono" }]);
 export function createNoteSyntaxParser(): (value: string) => NoteMarkdownSyntax {
   let previous: { value: string; tree: Tree } | undefined;
   return (value) => {
-    const tree = noteParser.parse(value, previous ? reusable(previous.value, previous.tree, value) : undefined);
+    const tree = noteParser.parse(value, previous ? reusableFragments(previous.value, previous.tree, value) : undefined);
     previous = { value, tree };
     return noteSyntax(value, tree);
   };
 }
 
-function reusable(before: string, tree: Tree, after: string): readonly TreeFragment[] {
+export function reusableFragments(before: string, tree: Tree, after: string): readonly TreeFragment[] {
   const limit = Math.min(before.length, after.length);
   let start = 0;
   while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start += 1;

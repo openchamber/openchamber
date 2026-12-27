@@ -8,6 +8,8 @@ import type { GitHunks } from "./file-editor-support";
 import { createFileKeyboardReveal } from "./file-keyboard-reveal";
 import { FindBar } from "./find-bar";
 import { GitHunkBlock, gitHunkBlockHeight } from "./git-hunk-block";
+import { createMarkdownColors } from "./markdown-colors";
+import type { MarkdownLook } from "./markdown-colors";
 
 const DEFAULT_EDITOR_LINE_HEIGHT = 24;
 const DEFAULT_EDITOR_FONT_SIZE = 13;
@@ -59,6 +61,7 @@ type Props = {
   compactSearch?: boolean;
   label: string;
   language?: string;
+  markdownLook?: MarkdownLook;
   lineNumbers?: boolean;
   lineNumberMinWidth?: EditorProps["lineNumberMinWidth"];
   fileChangeGutter?: EditorProps["fileChangeGutter"];
@@ -126,13 +129,19 @@ export function CodeMirrorEditor(props: Props) {
     onOpenChange: (open) => props.onSearchOpenChange?.(open),
   });
   cleanup(() => props.onViewDestroy?.());
+  const parseMarkdown = createMarkdownColors();
+  const markdown = computed(() => props.language === "markdown" ? parseMarkdown(props.value, props.markdownLook ?? "source") : undefined);
+  const decorations = () => {
+    const colors = markdown();
+    return colors ? [...colors, ...(props.decorations ?? [])] : props.decorations;
+  };
   const marks = () => {
     const range = props.highlightLines;
-    if (!range) return props.decorations;
+    if (!range) return decorations();
     const start = Math.max(1, range.start) - 1;
     const end = Math.min(props.value.split("\n").length, Math.max(range.start, range.end, 1)) - 1;
-    if (end < start) return props.decorations;
-    return [...(props.decorations ?? []), {
+    if (end < start) return decorations();
+    return [...(decorations() ?? []), {
       range: { start: { line: start, column: 0 }, end: { line: end, column: Number.MAX_SAFE_INTEGER } },
       lineClass: "bg-interactive-selection",
     }];
