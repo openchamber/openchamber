@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { computed, View } from "nsh";
 
 import { composerReferenceKey, withComposerReferences, type ComposerReference } from "@/components/chat/composer/composerReferences";
 import type { GuestAttachItem } from "@/hooks/useGuestSurfaces";
@@ -86,6 +86,10 @@ function ComposerDialogs(props: ComposerDialogDependencies) {
   const fileInput = () => props.filePicker?.fileInput ?? null;
   const cameraInput = () => props.mobile ? props.filePicker?.cameraInput ?? null : null;
   const attach = () => props.mobile ? props.mobileAttach ?? null : null;
+  const repositories = computed(() => {
+    const menu = attach();
+    return menu ? [menu.repositoryDescriptor] : [];
+  });
   const draftTarget = () => props.mobile ? props.draftTarget ?? null : null;
 
   const closeAnd = (restore: "cancel" | "skip", action?: () => void, defer = true) => {
@@ -135,17 +139,14 @@ function ComposerDialogs(props: ComposerDialogDependencies) {
         <MobileOverlayPanel open={attach()?.open ?? false} title={t("chat.chatInput.actions.addAttachment")} onClose={() => attach()?.setOpen(false)} testID={part("attach")}>
           <MobileSheetRow icon="camera" label={t("chat.chatInput.actions.takePhoto")} testID={part("camera")} onPress={() => closeAnd("cancel", props.filePicker?.handlePickCameraPhoto, false)} />
           <MobileSheetRow icon="attachment-2" label={t("chat.chatInput.actions.attachFiles")} testID={part("files")} onPress={() => closeAnd("cancel", props.filePicker?.handlePickLocalFiles)} />
-          {(() => {
-            const descriptor = attach()?.repositoryDescriptor;
-            return descriptor ? (
-              <MobileSheetRow
-                leading={<ProviderIcon descriptor={descriptor} className="size-4 shrink-0 text-muted-foreground" />}
-                label={t(`chat.chatInput.actions.linkRepositoryItem.${descriptor.terminology.changeRequest}`, { provider: descriptor.label })}
-                testID={part("repository")}
-                onPress={() => closeAnd("skip", attach()?.openGitHubPicker)}
-              />
-            ) : null;
-          })()}
+          <Each of={repositories()} key={() => "repository"}>
+            {(descriptor) => <MobileSheetRow
+              leading={<ProviderIcon descriptor={descriptor()} className="size-4 shrink-0 text-muted-foreground" />}
+              label={t(`chat.chatInput.actions.linkRepositoryItem.${descriptor().terminology.changeRequest}`, { provider: descriptor().label })}
+              testID={part("repository")}
+              onPress={() => closeAnd("skip", attach()?.openGitHubPicker)}
+            />}
+          </Each>
           <Each of={attach()?.trackerPickers ?? []} key={(picker) => picker.provider}>
             {(picker) => <MobileSheetRow icon={picker().icon} label={picker().label} testID={part(`tracker-${picker().provider}`)} onPress={() => closeAnd("skip", picker().open)} />}
           </Each>
