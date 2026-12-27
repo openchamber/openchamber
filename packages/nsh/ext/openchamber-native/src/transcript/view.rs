@@ -794,7 +794,10 @@ fn block_texts(block: &nsh_base::text_view::Block, read: &mut dyn FnMut(&[Inline
         Block::Paragraph { content, .. } | Block::Heading { content, .. } => read(content),
         Block::Blockquote { children, .. } => children.iter().for_each(|b| block_texts(b, read)),
         Block::List { items, .. } => items.iter().flat_map(|item| item.children.iter()).for_each(|b| block_texts(b, read)),
-        Block::Table(table) => table.head.iter().chain(table.rows.iter().flatten()).for_each(|cell| read(&cell.content)),
+        Block::Table(table) => table.head.iter().chain(table.rows.iter().flatten()).for_each(|cell| {
+            read(&cell.content);
+            cell.children.iter().for_each(|b| block_texts(b, read));
+        }),
         Block::Details { summary, children, .. } => {
             read(summary);
             children.iter().for_each(|b| block_texts(b, read));
@@ -1043,6 +1046,9 @@ fn table_text(table: &MarkdownTable, format: TableFormat) -> String {
                 .map(|cell| {
                     let mut text = String::new();
                     cell_text(&cell.content, markdown, &mut text);
+                    for block in &cell.children {
+                        block_texts(block, &mut |content| cell_text(content, markdown, &mut text));
+                    }
                     text.trim().to_owned()
                 })
                 .collect()

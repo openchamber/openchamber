@@ -1,4 +1,4 @@
-import type { TextViewBlock, TextViewCustomNode, TextViewInline, TextViewTable } from "nsh/base";
+import type { TextViewBlock, TextViewCustomNode, TextViewInline, TextViewTable, TextViewTableCell } from "nsh/base";
 
 export type Inline = TextViewInline;
 export type Runs = readonly number[];
@@ -6,7 +6,7 @@ type Read = { lines?: readonly Runs[]; level?: 1 | 2 | 3 | 4 | 5 | 6 };
 export type Block = TextViewBlock & Read;
 export type BlockOf<T extends Block["type"]> = Extract<TextViewBlock, { type: T }> & Read;
 export type InlineOf<T extends Inline["type"]> = Extract<Inline, { type: T }>;
-export type Cell = TextViewTable["head"][number];
+export type Cell = TextViewTableCell;
 export type Footnote = { label: string; index: number; children: Block[] };
 export type Change = { streaming: boolean; from: number; blocks: Block[]; footnotes?: Footnote[] };
 
@@ -81,7 +81,10 @@ export function eachCode(blocks: readonly Block[], inline: (code: string) => voi
     else if (at.type === "codeBlock") block(at.code);
     else if (at.type === "blockquote") eachCode(at.children, inline, block);
     else if (at.type === "list") for (const item of at.items) eachCode(item.children, inline, block);
-    else if (at.type === "table") for (const row of rowsOf(at)) for (const cell of row) eachInline(cell.content, inline);
+    else if (at.type === "table") for (const row of rowsOf(at)) for (const cell of row) {
+      eachInline(cell.content, inline);
+      eachCode(cell.children ?? [], inline, block);
+    }
     else if (at.type === "details") {
       eachInline(at.summary, inline);
       eachCode(at.children, inline, block);

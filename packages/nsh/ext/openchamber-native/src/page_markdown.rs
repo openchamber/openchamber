@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use nsh_base::text_view::{Block, CodeBlock, Document, Footnote, MarkdownStream, Parser};
+use nsh_base::text_view::{Block, CodeBlock, Document, Footnote, MarkdownStream, Parser, TableCell};
 use nsh_base::{MarkdownExtension, MarkdownOptions};
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
@@ -77,6 +77,19 @@ fn each_child(block: &Block, value: &mut Value, visit: &mut impl FnMut(&Block, &
                 all(&item.children, &mut value["children"]);
             }
         }
+        Block::Table(table) => {
+            let mut row = |cells: &[TableCell], value: &mut Value| {
+                for (cell, value) in cells.iter().zip(value.as_array_mut().into_iter().flatten()) {
+                    if !cell.children.is_empty() {
+                        all(&cell.children, &mut value["children"]);
+                    }
+                }
+            };
+            row(&table.head, &mut value["head"]);
+            for (cells, value) in table.rows.iter().zip(value["rows"].as_array_mut().into_iter().flatten()) {
+                row(cells, value);
+            }
+        }
         _ => {}
     }
 }
@@ -96,6 +109,7 @@ fn holds_code(block: &Block) -> bool {
         Block::CodeBlock(_) => true,
         Block::Blockquote { children, .. } | Block::Details { children, .. } => children.iter().any(holds_code),
         Block::List { items, .. } => items.iter().flat_map(|item| &item.children).any(holds_code),
+        Block::Table(table) => table.head.iter().chain(table.rows.iter().flatten()).flat_map(|cell| &cell.children).any(holds_code),
         Block::Custom(node) => node.children.iter().any(holds_code),
         _ => false,
     }
@@ -293,6 +307,20 @@ mod tests {
         assert_eq!(kinds(&"<details><summary>Q</summary>A</details>\n".repeat(40)), ["details"; 40]);
         assert_eq!(kinds("<details><summary>a</summary>x</details>\nbetween\n<details><summary>b</summary>\n\ny\n\n</details>"), ["details", "paragraph", "details"]);
         assert_eq!(kinds("Step <details><summary>more</summary>body</details> then"), ["paragraph", "details", "paragraph"]);
+    }
+
+    #[test]
+    fn a_disclosure_in_a_table_cell_folds_there() {
+        let table = reply("| a | b |\n|---|---|\n| lead <details open><summary>s</summary>x **y**</details> tail | <b>z</b> |\n| <details><summary>t</summary>w</details> | v |");
+        let cell = &table[0]["rows"][0][0];
+        assert_eq!(cell["content"], json!([{ "type": "text", "text": "lead " }]));
+        assert_eq!(cell["children"][0]["type"], json!("details"));
+        assert_eq!(cell["children"][0]["open"], json!(true));
+        assert_eq!(cell["children"][0]["children"], reply("x **y**"));
+        assert_eq!(cell["children"][1], reply("tail")[0]);
+        assert_eq!(table[0]["rows"][0][1], json!({ "content": [{ "type": "text", "text": "<b>z</b>" }] }));
+        assert_eq!(table[0]["rows"][1][0]["content"], json!([]));
+        assert_eq!(table[0]["rows"][1][0]["children"].as_array().map(Vec::len), Some(1));
     }
 
     #[test]

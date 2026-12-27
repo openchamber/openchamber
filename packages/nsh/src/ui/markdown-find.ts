@@ -1,6 +1,6 @@
 import { computed, signal, untracked } from "nsh";
 import type { ViewRef } from "nsh";
-import type { TextViewBlock, TextViewDocument, TextViewInline } from "nsh/base";
+import type { TextViewBlock, TextViewDocument, TextViewInline, TextViewTableCell } from "nsh/base";
 
 import { findMatchRanges } from "@/components/views/markdownPreviewFind";
 
@@ -58,7 +58,11 @@ function visitBlocks(blocks: readonly TextViewBlock[], visit: Visit): void {
         else visit.run(block.code);
         break;
       case "table": {
-        for (const cells of [block.head, ...(block.rows ?? [])]) for (const cell of cells) visitInlines(cell.content, visit);
+        const rows: TextViewTableCell[][] = [block.head, ...(block.rows ?? [])];
+        for (const cells of rows) for (const cell of cells) {
+          visitInlines(cell.content, visit);
+          visitBlocks(cell.children ?? [], visit);
+        }
         break;
       }
       case "details":

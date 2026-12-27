@@ -1,0 +1,514 @@
+diff --git a/crates/nsh-base/src/text_view/direction.rs b/crates/nsh-base/src/text_view/direction.rs
+--- a/crates/nsh-base/src/text_view/direction.rs
++++ b/crates/nsh-base/src/text_view/direction.rs
+@@ -32,6 +32,10 @@
+     let mut text = String::new();
+     for cell in std::iter::once(&table.head).chain(&table.rows).flatten() {
+         own_inlines(&cell.content, &mut text);
++        if !cell.children.is_empty() {
++            text.push(' ');
++            own_blocks(&cell.children, &mut text);
++        }
+         text.push(' ');
+     }
+     of_prose(&text).unwrap_or(LayoutDirection::Ltr)
+diff --git a/crates/nsh-base/src/text_view/document.rs b/crates/nsh-base/src/text_view/document.rs
+--- a/crates/nsh-base/src/text_view/document.rs
++++ b/crates/nsh-base/src/text_view/document.rs
+@@ -154,6 +154,11 @@
+             Block::Blockquote { children, .. } | Block::Details { children, .. } => {
+                 within(children)
+             }
++            Block::Table(table) => table
++                .all_rows()
++                .flatten()
++                .map(|cell| within(&cell.children))
++                .sum(),
+             _ => 0,
+         }
+     }
+@@ -251,6 +256,12 @@
+                             out.push('\t');
+                         }
+                         inline_text(&cell.content, out);
++                        if !cell.children.is_empty() {
++                            if !cell.content.is_empty() {
++                                out.push('\n');
++                            }
++                            blocks(out, &cell.children, "\n");
++                        }
+                     }
+                 }
+             }
+@@ -505,6 +516,9 @@
+ pub struct TableCell {
+     /// Its content.
+     pub content: Vec<Inline>,
++    /// Its blocks, below the content: a disclosure and what follows it.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub children: Vec<Block>,
+     /// The columns it spans (HTML's `colspan`), when more than one.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub colspan: Option<u32>,
+@@ -515,10 +529,41 @@
+     pub fn new(content: Vec<Inline>) -> Self {
+         Self {
+             content,
++            children: Vec::new(),
+             colspan: None,
+         }
+     }
+ 
++    /// The text it shows at first, a line for each block: of a closed
++    /// disclosure its summary, after its marker.
++    pub(crate) fn shown_text(&self) -> String {
++        fn line(text: &str, out: &mut String) {
++            if !out.is_empty() {
++                out.push('\n');
++            }
++            out.push_str(text);
++        }
++        fn blocks(list: &[Block], out: &mut String) {
++            for block in list {
++                match block {
++                    Block::Details { open, summary, children, .. } => {
++                        let mut name = String::from("▸ ");
++                        inline_text(summary, &mut name);
++                        line(&name, out);
++                        if *open {
++                            blocks(children, out);
++                        }
++                    }
++                    block => line(&block.plain_text(), out),
++                }
++            }
++        }
++        let mut out = String::new();
++        inline_text(&self.content, &mut out);
++        blocks(&self.children, &mut out);
++        out
++    }
++
+     /// The columns it spans (at least one).
+     pub fn span(&self) -> usize {
+         self.colspan.map_or(1, |n| n.max(1) as usize)
+@@ -879,9 +924,9 @@
+   /** The alignment of each column. */
+   align?: (\"none\" | \"left\" | \"center\" | \"right\")[];
+   /** The header row's cells; empty when the table has none (an HTML table without `<th>` cells). */
+-  head: { content: TextViewInline[]; colspan?: number }[];
+-  /** The body's rows. */
+-  rows?: { content: TextViewInline[]; colspan?: number }[][];
++  head: { content: TextViewInline[]; children?: TextViewBlock[]; colspan?: number }[];
++  /** The body's rows. A cell's `children` are its blocks below its content (a disclosure and what follows it). */
++  rows?: { content: TextViewInline[]; children?: TextViewBlock[]; colspan?: number }[][];
+ }";
+ 
+ const LIST_ITEM: &str = "/** An item of a list. */
+diff --git a/crates/nsh-base/src/text_view/markdown/disclosure.rs b/crates/nsh-base/src/text_view/markdown/disclosure.rs
+--- a/crates/nsh-base/src/text_view/markdown/disclosure.rs
++++ b/crates/nsh-base/src/text_view/markdown/disclosure.rs
+@@ -5,7 +5,10 @@
+ //! nothing. The converter and the search for blocks that are final
+ //! (`incremental.rs`) both go by [`Run`].
+ 
+-use markdown::mdast::Node;
++use markdown::{
++    mdast::{Node, Paragraph},
++    unist::Position,
++};
+ 
+ use super::{Parser, tree};
+ 
+@@ -109,6 +112,23 @@
+             }
+         }
+     }
++}
++
++/// [`run`] of a table cell's inline `nodes`: a disclosure without a closing
++/// tag ends with its cell.
++pub(super) fn in_cell<'s>(parser: &Parser, source: &'s str, nodes: &[Node]) -> Option<Run<'s>> {
++    if !nodes.iter().any(|node| matches!(node, Node::Html(_))) {
++        return None;
++    }
++    let position = Position {
++        start: nodes.first()?.position()?.start.clone(),
++        end: nodes.last()?.position()?.end.clone(),
++    };
++    let text = Node::Paragraph(Paragraph {
++        children: nodes.to_vec(),
++        position: Some(position),
++    });
++    run(parser, source, std::slice::from_ref(&text), 0).ok()?
+ }
+ 
+ /// The first block of `rest` that opens a disclosure, and what `read` finds
+diff --git a/crates/nsh-base/src/text_view/markdown/mod.rs b/crates/nsh-base/src/text_view/markdown/mod.rs
+--- a/crates/nsh-base/src/text_view/markdown/mod.rs
++++ b/crates/nsh-base/src/text_view/markdown/mod.rs
+@@ -906,12 +906,29 @@
+     fn row(&mut self, row: &mdast::TableRow) -> Vec<TableCell> {
+         row.children
+             .iter()
+-            .map(|cell| {
+-                TableCell::new(self.content(cell.children().map_or(&[][..], Vec::as_slice)))
+-            })
++            .map(|cell| self.cell(cell.children().map_or(&[][..], Vec::as_slice)))
+             .collect()
+     }
+ 
++    /// A cell of `nodes`: its text, and from its first disclosure on its
++    /// blocks.
++    fn cell(&mut self, nodes: &[Node]) -> TableCell {
++        let run = reads_disclosures(self.parser)
++            .then(|| disclosure::in_cell(self.parser, self.source, nodes))
++            .flatten();
++        let Some(run) = run else {
++            return TableCell::new(self.content(nodes));
++        };
++        let mut content = self.content(&nodes[..run.before]);
++        if is_blank(&content) {
++            content.clear();
++        }
++        TableCell {
++            children: self.disclosed(run.pieces),
++            ..TableCell::new(content)
++        }
++    }
++
+     /// The disclosures that start in `nodes[at]` where other HTML is text,
+     /// and what stands around them in the blocks they reach into. Returns
+     /// the index of the last of these.
+@@ -926,7 +943,14 @@
+                 out.push(Block::paragraph(content));
+             }
+         }
+-        for piece in run.pieces {
++        out.extend(self.disclosed(run.pieces));
++        Some(run.last)
++    }
++
++    /// The blocks of `pieces`.
++    fn disclosed(&mut self, pieces: Vec<disclosure::Piece<'_>>) -> Vec<Block> {
++        let mut out = Vec::new();
++        for piece in pieces {
+             match piece {
+                 disclosure::Piece::Markdown(text) => out.extend(self.nested(text)),
+                 disclosure::Piece::Disclosure(found) => {
+@@ -936,7 +960,7 @@
+                 }
+             }
+         }
+-        Some(run.last)
++        out
+     }
+ 
+     /// A summary is one line of text: a paragraph's content, a heading's
+diff --git a/crates/nsh-base/src/text_view/markdown/tests.rs b/crates/nsh-base/src/text_view/markdown/tests.rs
+--- a/crates/nsh-base/src/text_view/markdown/tests.rs
++++ b/crates/nsh-base/src/text_view/markdown/tests.rs
+@@ -1995,3 +1995,35 @@
+         ]
+     );
+ }
++
++/// A disclosure in a cell is drawn as one: the text before it is the cell's
++/// content, and it and what follows are the cell's blocks.
++#[test]
++fn a_disclosure_in_a_table_cell_is_a_block_of_the_cell() {
++    let parser = Parser::new().options(MarkdownOptions {
++        html: false,
++        disclosures: true,
++        ..options()
++    });
++    let text = "| a | b |\n|---|---|\n| lead <details><summary>S</summary>in **b**</details> tail | <b>x</b> |\n| <details open><summary>never closed | y |\n| <details open><summary>o</summary>rest | z |\n\nafter";
++    let doc = parser.markdown(text);
++    let [Block::Table(table), after] = doc.blocks.as_slice() else {
++        panic!("{:?}", doc.blocks);
++    };
++    assert_eq!(*after, p(vec![t("after")]));
++    let details = |open, summary: &str, children| Block::Details { open, summary: vec![t(summary)], level: None, children };
++    let cell = &table.rows[0][0];
++    assert_eq!(cell.content, vec![t("lead ")]);
++    assert_eq!(
++        cell.children,
++        vec![
++            details(false, "S", vec![p(vec![t("in "), strong(vec![t("b")])])]),
++            p(vec![t("tail")]),
++        ]
++    );
++    assert_eq!(cell.shown_text().lines().collect::<Vec<_>>(), ["lead ", "▸ S", "tail"]);
++    assert_eq!(table.rows[0][1], TableCell::new(vec![t("<b>x</b>")]));
++    assert!(table.rows[1][0].children.is_empty());
++    assert_eq!(table.rows[2][0].children, vec![details(true, "o", vec![p(vec![t("rest")])])]);
++    assert_eq!(table.rows[2][1], TableCell::new(vec![t("z")]));
++}
+diff --git a/crates/nsh-base/src/text_view/search.rs b/crates/nsh-base/src/text_view/search.rs
+--- a/crates/nsh-base/src/text_view/search.rs
++++ b/crates/nsh-base/src/text_view/search.rs
+@@ -302,7 +302,7 @@
+                     if col >= columns {
+                         break;
+                     }
+-                    count += self.inlines(&cell.content);
++                    count += self.inlines(&cell.content) + self.blocks(&cell.children);
+                     col += cell.span().min(columns - col);
+                 }
+                 count
+diff --git a/crates/nsh-base/src/text_view/selection.rs b/crates/nsh-base/src/text_view/selection.rs
+--- a/crates/nsh-base/src/text_view/selection.rs
++++ b/crates/nsh-base/src/text_view/selection.rs
+@@ -236,6 +236,7 @@
+                     for row in std::iter::once(&mut table.head).chain(table.rows.iter_mut()) {
+                         for cell in row {
+                             inlines(&mut cell.content, f);
++                            blocks(&mut cell.children, f);
+                         }
+                     }
+                 }
+@@ -544,9 +545,17 @@
+                             self.advance("\t");
+                         }
+                         let content = self.inlines(&cell.content);
+-                        any |= !content.is_empty();
++                        let mut children = Vec::new();
++                        if !cell.children.is_empty() {
++                            if !cell.content.is_empty() {
++                                self.advance("\n");
++                            }
++                            children = self.blocks(&cell.children, "\n");
++                        }
++                        any |= !content.is_empty() || !children.is_empty();
+                         cells.push(TableCell {
+                             content,
++                            children,
+                             colspan: cell.colspan,
+                         });
+                     }
+@@ -794,6 +803,12 @@
+                     out.push(' ');
+                     let mut text = String::new();
+                     md_inlines(&cell.content, &mut text);
++                    if !cell.children.is_empty() {
++                        if !text.is_empty() {
++                            text.push(' ');
++                        }
++                        md_blocks(&cell.children, "", &mut text);
++                    }
+                     out.push_str(&text.replace('|', "\\|").replace('\n', " "));
+                     out.push_str(" |");
+                 }
+@@ -1096,6 +1111,7 @@
+                     }
+                     out.push('>');
+                     html_inlines(&cell.content, out);
++                    html_blocks(&cell.children, out);
+                     let _ = write!(out, "</{tag}>");
+                     col += cell.span();
+                 }
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -478,6 +478,11 @@
+             .iter()
+             .flat_map(|item| item.children.iter())
+             .for_each(|b| block_code_blocks(b, out)),
++        Block::Table(table) => table
++            .all_rows()
++            .flatten()
++            .flat_map(|cell| &cell.children)
++            .for_each(|b| block_code_blocks(b, out)),
+         Block::Custom(node) => node.children.iter().for_each(|b| block_code_blocks(b, out)),
+         _ => {}
+     }
+@@ -503,7 +508,10 @@
+         Block::Table(table) => table
+             .all_rows()
+             .flatten()
+-            .for_each(|cell| inline_codes(&cell.content, out)),
++            .for_each(|cell| {
++                inline_codes(&cell.content, out);
++                cell.children.iter().for_each(|b| block_codes(b, out));
++            }),
+         Block::Custom(node) => {
+             inline_codes(&node.content, out);
+             node.children.iter().for_each(|b| block_codes(b, out));
+@@ -2896,6 +2904,7 @@
+             |glyph: &'static str| crate::terminal::glyph_column(glyph, move || theme().border);
+         let last_row = table.rows.len();
+         let mut lines = vec![ruled(['┌', '┬', '┐'])];
++        let empty = super::TableCell::default();
+         // Row 0 is the header's, when there is one.
+         let headless = usize::from(table.head.is_empty());
+         let rows = std::iter::once(&table.head).chain(&table.rows);
+@@ -2918,12 +2927,12 @@
+                     break;
+                 }
+                 let span = cell.span().min(columns - col);
+-                placed.push((col, span, cell.content.as_slice()));
++                placed.push((col, span, cell));
+                 col += span;
+             }
+-            placed.extend((col..columns).map(|c| (c, 1, &[][..])));
++            placed.extend((col..columns).map(|c| (c, 1, &empty)));
+             let mut row = view().flex_row().child(bar("│ "));
+-            for (n, (c, span, content)) in placed.into_iter().enumerate() {
++            for (n, (c, span, placed)) in placed.into_iter().enumerate() {
+                 if n > 0 {
+                     row = row.child(bar(" │ "));
+                 }
+@@ -2933,7 +2942,8 @@
+                 let cells = move || {
+                     widths.with(|widths| widths[c..c + span].iter().sum::<usize>() + 3 * (span - 1))
+                 };
+-                let t = self.paragraph(content, &key, end);
++                let below = !placed.children.is_empty();
++                let t = self.paragraph(&placed.content, &key, end && !below);
+                 let t = match align(c) {
+                     ColumnAlign::Center => t.text_center(),
+                     ColumnAlign::Right => t.text_right(),
+@@ -2944,7 +2954,14 @@
+                 let cell = view()
+                     .flex_none()
+                     .w(move || Length::from(cell * cells() as f32));
+-                row = row.child(self.parts(cell, cell_parts).child(t));
++                let cell = self.parts(cell, cell_parts);
++                row = row.child(if below {
++                    let column = view().flex_col();
++                    let column = if placed.content.is_empty() { column } else { column.child(t) };
++                    cell.child(self.blocks(column, &placed.children, &key, end))
++                } else {
++                    cell.child(t)
++                });
+             }
+             lines.push(self.parts(row.child(bar(" │")), row_parts).into_element());
+             if head {
+@@ -3106,6 +3123,7 @@
+                     .sum::<f32>()
+             });
+         let mut grid = Vec::with_capacity((columns + 1) * (last_row + 1));
++        let empty = super::TableCell::default();
+         // Row 0 is the header's, when there is one.
+         let headless = usize::from(table.head.is_empty());
+         let rows = std::iter::once(&table.head).chain(&table.rows);
+@@ -3121,15 +3139,14 @@
+                     break;
+                 }
+                 let span = cell.span().min(columns - col);
+-                placed.push((col, span, cell.content.as_slice()));
++                placed.push((col, span, cell));
+                 col += span;
+             }
+-            placed.extend((col..columns).map(|c| (c, 1, &[][..])));
+-            grid.extend(placed.into_iter().map(|(c, span, content)| {
++            placed.extend((col..columns).map(|c| (c, 1, &empty)));
++            grid.extend(placed.into_iter().map(|(c, span, cell)| {
+                 let end = tail && r == last_row && c + span == columns;
+-                let mut name = String::new();
+-                super::document::inline_text(content, &mut name);
+-                let content = self.grid_content(content, &format!("{key}.{r}.{c}"), end, align(c), r == 0);
++                let name = cell.shown_text();
++                let content = self.grid_content(cell, &format!("{key}.{r}.{c}"), end, align(c), r == 0);
+                 self.grid_cell(r, line, c, span, columns)
+                     .copy_as(copied_cell(r, c, span, align(c)))
+                     .label(name)
+@@ -3180,6 +3197,7 @@
+             })
+         });
+         let key = row.with_untracked(|r| r.index.to_string());
++        let empty = Rc::new(super::TableCell::default());
+         let cx = self.clone();
+         cx.line.set(TABLE_SIZE * TABLE_LINE);
+         cx.formula_in.set(Part::TableCell);
+@@ -3192,7 +3210,7 @@
+                 let mut cells = Vec::with_capacity(columns + 1);
+                 cells.push(cx.grid_row_background(r, line));
+                 for c in 0..columns {
+-                    let cx = cx.clone();
++                    let (cx, empty) = (cx.clone(), empty.clone());
+                     let text_key = format!("{key}.{r}.{c}");
+                     let alignment = align.get(c).copied().unwrap_or_default();
+                     let cell = cx.grid_cell(r, line, c, 1, columns).copy_as(copied_cell(r, c, 1, alignment));
+@@ -3200,10 +3218,7 @@
+                         cell.child(dynamic(move || {
+                             item.with(|record| {
+                                 cx.grid_content(
+-                                    record
+-                                        .cells
+-                                        .get(c)
+-                                        .map_or(&[], |cell| cell.content.as_slice()),
++                                    record.cells.get(c).unwrap_or(&empty),
+                                     &text_key,
+                                     false,
+                                     alignment,
+@@ -3247,13 +3262,17 @@
+ 
+     fn grid_content(
+         &self,
+-        content: &[Inline],
++        cell: &super::TableCell,
+         key: &str,
+-        end: bool,
++        tail: bool,
+         align: ColumnAlign,
+         head: bool,
+     ) -> AnyElement {
++        let content = cell.content.as_slice();
++        let below = !cell.children.is_empty();
++        let end = tail && !below;
+         if self.table_block_cells
++            && !below
+             && let ([Inline::Custom(node)], Some(render)) = (content, &self.render_custom)
+         {
+             return render
+@@ -3281,6 +3300,29 @@
+                 }
+             }
+         };
++        let content = if below {
++            // The room a disclosure keeps around it, past the cell's own
++            // padding too.
++            let ends = matches!(cell.children.last(), Some(Block::Details { .. }));
++            let column = view()
++                .flex_col()
++                .gap(px(BLOCK_GAP))
++                .when(ends, |v| v.pb(px(BLOCK_GAP)));
++            let column = if cell.content.is_empty() {
++                column.pt(px(BLOCK_GAP))
++            } else {
++                column.child(content)
++            };
++            let mut children = cell.children.clone();
++            Block::align_all(&mut children, align);
++            // A cell has a text color of its own, which its summaries take.
++            let in_block = self.in_block.replace(true);
++            let column = self.blocks(column, &children, key, tail).into_element();
++            self.in_block.set(in_block);
++            column
++        } else {
++            content
++        };
+         self.strong_in.set(strong_in);
+         self.in_quote.set(in_quote);
+         content
+@@ -4595,8 +4637,7 @@
+                 break;
+             }
+             let span = cell.span().min(columns - col);
+-            let mut text = String::new();
+-            super::document::inline_text(&cell.content, &mut text);
++            let text = cell.shown_text();
+             let width = text.lines().map(&cells).max().unwrap_or(0);
+             match span {
+                 1 => widths[col] = widths[col].max(width),
+@@ -5064,8 +5105,7 @@
+     const PADDING: f32 = 2.0;
+     let content = cells
+         .map(|cell| {
+-            let mut text = String::new();
+-            super::document::inline_text(&cell.content, &mut text);
++            let text = cell.shown_text();
+             let units: Box<dyn Iterator<Item = &str>> = if wrap && word {
+                 Box::new(text.split_whitespace())
+             } else {

@@ -1,16 +1,17 @@
 import type { PageElement } from "../dom";
 import { beforeMeasure } from "../measure";
 import { attribute } from "../props";
-import type { Place } from "./blocks";
+import type { followBlocks, Place } from "./blocks";
 import { fillColumns, fitColumns, headingWidth } from "./columns";
-import { inlineText, liveCustom, liveTable, type Block, type BlockOf, type Cell } from "./document";
+import { blocksText, inlineText, liveCustom, liveTable, type Block, type BlockOf, type Cell } from "./document";
 import { whenFormulasDrawn } from "./formula";
 import { dropPieces, followInlines, onlyImages, type Pieces } from "./inline";
 import { createTableMemory, type TableMemory } from "./table-memory";
-import { read, type Drawn, type MarkdownView } from "./view";
+import { dropAll, read, type Drawn, type MarkdownView } from "./view";
 
 type Table = BlockOf<"table">;
 type DrawnCell = Drawn<Cell>;
+type FollowBlocks = typeof followBlocks;
 type Row = { element: PageElement; cells: DrawnCell[] };
 
 const spanOf = (cell: Cell): number => Math.max(1, cell.colspan ?? 1);
@@ -74,7 +75,7 @@ export function createTableMeasures(view: Pick<MarkdownView, "seam">): TableMeas
   };
 }
 
-function drawCell(view: MarkdownView, first: Cell, head: boolean, column: number, columns: number, align: string): DrawnCell {
+function drawCell(view: MarkdownView, first: Cell, head: boolean, column: number, columns: number, align: string, place: Place, follow: FollowBlocks): DrawnCell {
   const span = spanOf(first);
   const element = view.make(head ? "th" : "td", "", "tableCell",
     ...(head ? ["tableHeaderCell"] as const : []), ...(column === 0 ? ["tableFirstCell"] as const : []), ...(column + span >= columns ? ["tableLastCell"] as const : []));
@@ -98,23 +99,33 @@ function drawCell(view: MarkdownView, first: Cell, head: boolean, column: number
     };
   }
   const pieces: Pieces = [];
+  const drawn: Drawn<Block>[] = [];
   const within = head ? ["tableHeaderStrong"] as const : [];
+  const below = Boolean(first.children?.length);
+  const led = first.content.length > 0;
+  const line = below && led ? view.make("span", "md-ct") : element;
+  if (line !== element) element.appendChild(line);
   const show = (cell: Cell) => {
-    followInlines(view, element, pieces, cell.content, within);
-    element.classList.toggle("md-im", onlyImages(cell.content));
+    if (led || !below) followInlines(view, line, pieces, cell.content, within);
+    line.classList.toggle("md-im", onlyImages(cell.content));
+    if (cell.children?.length) follow(view, element, drawn, cell.children, { ...place, within, inQuote: false, inBlock: true }, 0, led ? 1 : 0);
   };
   show(first);
   return {
-    element, drop: () => dropPieces(pieces),
+    element,
+    drop() {
+      dropPieces(pieces);
+      dropAll(drawn);
+    },
     change(next) {
-      if (spanOf(next) !== span || (view.options.table.blockCells() && next.content.length === 1 && next.content[0]?.type === "custom")) return false;
+      if (spanOf(next) !== span || Boolean(next.children?.length) !== below || (below && next.content.length > 0 !== led) || (view.options.table.blockCells() && next.content.length === 1 && next.content[0]?.type === "custom")) return false;
       show(next);
       return true;
     },
   };
 }
 
-export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn<Block> {
+export function drawTable(view: MarkdownView, first: Table, place: Place, follow: FollowBlocks): Drawn<Block> {
   const { table: options } = view.options;
   const document = view.seam.root.ownerDocument;
   const { reactive } = view.seam;
@@ -177,7 +188,7 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
     placed.forEach(({ cell, column: from }, i) => {
       const now = row.cells[i];
       if (now?.change(cell)) return;
-      const made = drawCell(view, cell, isHead, from, columns, first.align?.[from] ?? "none");
+      const made = drawCell(view, cell, isHead, from, columns, first.align?.[from] ?? "none", { ...place, key: `${place.key}.${at}.${from}` }, follow);
       row.element.insertBefore(made.element, now ? now.element : null);
       now?.drop?.();
       now?.element.remove();
@@ -192,7 +203,7 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
       gone.element.remove();
     }
     all.forEach((cells, i) => showRow(headed && i === 0 ? head : body, i, cells, headed && i === 0));
-    read(element, all.map((cells) => cells.map((cell) => inlineText(cell.content, true)).join(" ")).join(" "));
+    read(element, all.map((cells) => cells.map((cell: Cell) => inlineText(cell.content, true) + blocksText(cell.children ?? [])).join(" ")).join(" "));
   };
   show(first);
 

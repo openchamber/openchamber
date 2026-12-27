@@ -33,7 +33,7 @@ function eachText(node: PageElement, see: (texts: PageText[]) => void): void {
   for (const child of node.childNodes) {
     if (isText(child)) see([child]);
     else if (isElement(child) && !/\bmd-(cu|in|ch|cb|cbl|ta|f)\b/.test(child.className)) {
-      if (child.className.includes("md-cs")) {
+      if (child.classList.contains("md-cs")) {
         const texts: PageText[] = [];
         const collect = (inside: PageElement) => {
           for (const part of inside.childNodes) {

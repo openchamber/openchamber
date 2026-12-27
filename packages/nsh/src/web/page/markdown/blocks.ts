@@ -241,7 +241,7 @@ function draw(view: MarkdownView, block: Block, place: Place): DrawnBlock {
     case "blockquote": return drawQuote(view, block, place);
     case "list": return drawList(view, block, place);
     case "codeBlock": return drawCodeBlock(view, block, place.key);
-    case "table": return drawTable(view, block, place);
+    case "table": return drawTable(view, block, place, followBlocks);
     case "details": return drawDetails(view, block, place);
     case "custom": return drawCustom(view, block, place);
     case "math": return drawMath(view, block);

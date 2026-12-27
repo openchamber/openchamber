@@ -50,9 +50,9 @@ test("codes that can be pressed are found in every block, but not inside a link"
   eachCode([
     { type: "blockquote", children: [{ type: "paragraph", content: [code("a"), { type: "link", url: "#", content: [code("no")] }] }] },
     { type: "list", items: [{ children: [{ type: "codeBlock", code: "b" }] }] },
-    { type: "table", head: [{ content: [code("c")] }], rows: [[{ content: [{ type: "emphasis", content: [code("d")] }] }]] },
+    { type: "table", head: [{ content: [code("c")] }], rows: [[{ content: [{ type: "emphasis", content: [code("d")] }] }], [{ content: [], children: [{ type: "details", summary: [code("e")], children: [{ type: "paragraph", content: [code("f")] }] }] }]] },
   ], (text) => { inline.push(text); }, (text) => { block.push(text); });
-  expect(inline).toEqual(["a", "c", "d"]);
+  expect(inline).toEqual(["a", "c", "d", "e", "f"]);
   expect(block).toEqual(["b"]);
 });
 

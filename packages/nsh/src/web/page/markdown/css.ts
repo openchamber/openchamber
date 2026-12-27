@@ -63,6 +63,10 @@ export const MARKDOWN_CSS = `
 :where(.md) :where(.md-db){gap:10.4px;margin-top:10.4px;}
 :where(.md) :where(.md-im){display:flex;flex-direction:column;align-items:flex-start;}
 :where(.md) :where(td.md-im,th.md-im){display:table-cell;}
+:where(.md) :where(.md-ct){display:block;}
+:where(.md) :where(td,th)>:where(details){margin-block:12px;}
+:where(.md) :where(td,th)>details~:where(:not(details)){margin-block:10.4px;}
+:where(.md) :where(td,th)>details~p:last-child{margin-bottom:0;}
 :where(.md) :where(.md-in>div){display:inline-flex;vertical-align:middle;max-width:100%;}
 :where(.md) :where(.md-pic>div){vertical-align:top;}
 :where(.md) :where(.md-pic>div:not(:has(img,video))){vertical-align:text-bottom;margin-bottom:-2px;}

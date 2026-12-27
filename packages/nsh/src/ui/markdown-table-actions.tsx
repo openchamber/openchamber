@@ -1,5 +1,5 @@
 import { cleanup, Clipboard, platform, signal, View } from "nsh";
-import type { TextViewInline, TextViewTable } from "nsh/base";
+import type { TextViewBlock, TextViewInline, TextViewTable, TextViewTableCell } from "nsh/base";
 import { DesktopNative } from "openchamber-native";
 
 import { downloadBrowserFile } from "../host/download";
@@ -45,9 +45,20 @@ function cellText(nodes: readonly TextViewInline[], markdown: boolean, nodeText?
   }).join("");
 }
 
+function blocksText(blocks: readonly TextViewBlock[], markdown: boolean, nodeText?: CellNodeText): string {
+  return blocks.map((block): string => {
+    if (block.type === "paragraph" || block.type === "heading") return cellText(block.content, markdown, nodeText);
+    if (block.type === "details") return cellText(block.summary, markdown, nodeText) + blocksText(block.children, markdown, nodeText);
+    if (block.type === "blockquote") return blocksText(block.children, markdown, nodeText);
+    if (block.type === "list") return block.items.map((item) => blocksText(item.children, markdown, nodeText)).join("");
+    if (block.type === "codeBlock") return markdown ? escapeCell(block.code) : block.code;
+    return "";
+  }).join("");
+}
+
 function serialize(table: TextViewTable, format: TableFormat, nodeText?: CellNodeText): string {
   const rows = (table.head.length ? [table.head, ...(table.rows ?? [])] : (table.rows ?? []))
-    .map((row) => row.map((cell) => cellText(cell.content, format === "md", nodeText).trim()));
+    .map((row) => row.map((cell: TextViewTableCell) => (cellText(cell.content, format === "md", nodeText) + blocksText(cell.children ?? [], format === "md", nodeText)).trim()));
   if (format === "md") {
     const [head = [], ...body] = rows;
     return [head, head.map(() => "---"), ...body].map((row) => `| ${row.join(" | ")} |`).join("\n");
