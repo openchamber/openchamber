@@ -26,6 +26,7 @@ declare module "../dom" {
 
 defineCss(`
 .pg-menu{overflow:hidden auto;flex-shrink:1;min-height:0;overscroll-behavior:contain;}
+:where(.pg-select){max-width:100%;}
 `);
 
 export const menu: PagePiece = (host) => {

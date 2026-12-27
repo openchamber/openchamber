@@ -44,10 +44,11 @@ export type Popup = {
   emit(name: (typeof EVENTS)[number], payload?: Value): void;
 };
 
-export function createPopup(kit: PopoverKit, props: PageProps, own: ReadonlySet<string>): Popup {
+export function createPopup(kit: PopoverKit, props: PageProps, own: ReadonlySet<string>, base = ""): Popup {
   const { seam, element, insert, spread, events } = kit;
   const { reactive } = seam;
   const host = element("view");
+  if (base) host.className = host.$page!.base = base;
   spread(host, without(props, own));
   insert(host, () => props.trigger);
   reactive.renderEffect(() => attribute(host, "data-through", !!host.firstElementChild && props.style == null && NO_BOX.test(String(props.class ?? ""))));

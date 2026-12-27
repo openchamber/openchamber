@@ -45,7 +45,7 @@ function select(kit: MenuKit, props: PageProps): Value {
   const { signal, computed, renderEffect, untracked, batch, cleanup } = seam.reactive;
   for (const name of MISSING) if (props[name]) lacks(`select ${name}`);
   if (props.presentation !== "popover" && touch()) lacks("a select as a sheet");
-  const popup = createPopup(kit, props, SELECT);
+  const popup = createPopup(kit, props, SELECT, "pg-select");
   const trigger = describe(kit, popup, "listbox") ?? popup.host;
   const isOff = () => untracked(() => props.disabled) === true;
 
