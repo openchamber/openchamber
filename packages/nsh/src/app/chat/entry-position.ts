@@ -1,7 +1,7 @@
 import { effect, platform, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
-import { beginSessionVisit, endSessionVisitSoon, readVisitBaseline } from "@/sync/session-unread";
+import { beginSessionVisit, endSessionVisitSoon } from "@/sync/session-unread";
 
 import { markMessageFocusShown, peekMessageFocus, settleMessageFocus } from "../../chat/message-focus";
 import {
@@ -19,6 +19,7 @@ import type { createTranscriptStore } from "../../stores/transcript";
 import { toast } from "../../ui/toast";
 import { unreadReplyStart } from "../../ui/unread-reply-start";
 import type { ChatData } from "./chat-data";
+import { startVisit, type Visit } from "./visit-baseline";
 
 const REMEMBERED_OLDER_PAGES = 3;
 const REMEMBERED_PLACE_WAIT_MS = 800;
@@ -42,7 +43,7 @@ async function endOnceLaidOut(endPosition: () => Promise<ListPosition | null>, i
   return end;
 }
 
-type Entry = { sessionId: string; key: string; decided: boolean; replyIsNew: boolean | undefined; visit?: { since: number | undefined }; taken?: boolean; older?: "reading" | "read"; replyArrivedLate?: boolean; replyWaitOver?: boolean; takesLateReply?: boolean };
+type Entry = { sessionId: string; key: string; decided: boolean; replyIsNew: boolean | undefined; visit?: Visit; taken?: boolean; older?: "reading" | "read"; replyArrivedLate?: boolean; replyWaitOver?: boolean; takesLateReply?: boolean };
 type MessageLink = NonNullable<ReturnType<typeof peekMessageFocus>>;
 
 export function createEntryPosition(input: {
@@ -175,7 +176,7 @@ export function createEntryPosition(input: {
     });
   };
 
-  const visitOf = (current: Entry) => (current.visit ??= { since: readVisitBaseline(current.sessionId) });
+  const visitOf = (current: Entry) => (current.visit ??= startVisit(current.sessionId));
 
   const awaitsFinishedReply = (since: number | undefined, working: boolean, idle: number | null | undefined) =>
     since !== undefined && !working && (idle ?? 0) > since && transcript.lastReplyUnfinished();

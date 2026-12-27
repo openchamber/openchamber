@@ -30,6 +30,7 @@ import { SidebarScreen } from "../app/sidebar";
 import { followNativeLists } from "../app/sidebar/native-loads";
 import { workspaceNative } from "../app/sidebar/native-source";
 import { AppShell } from "../app/shell";
+import { holdPageLoadVisit } from "../app/chat/page-load-visit";
 import { claimSessionReadAhead, hasWebSessionRoute, sessionReadAhead, watchWebSessionRoute } from "../app/web-session-route";
 import { watchWebSettingsRoute } from "../app/web-settings-route";
 import { isLinkIdentifier, requestMessageFocus } from "../chat/message-focus";
@@ -173,6 +174,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     return panel?.tabs.find((tab) => tab.mode === "terminal")?.targetDirectory ?? null;
   });
 
+  holdPageLoadVisit();
   let asked: string | null = null;
   effect(() => {
     live().session;

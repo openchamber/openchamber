@@ -5,6 +5,7 @@ import type { MessageShell } from "openchamber-native";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
 import { createEntryPosition } from "../../src/app/chat/entry-position";
+import { holdVisit } from "../../src/app/chat/visit-baseline";
 import {
   findUnreadReply,
   opensAtUnreadStart,
@@ -67,7 +68,13 @@ test("a position is remembered only when leaving away from the bottom, and leavi
 });
 
 test("the visit's baseline is the one known when the first rows are drawn; without a record the chat opens at the end", async () => {
-  const opened = async (sessionId: string, recordedBeforeRows: boolean) => {
+  const opened = async (sessionId: string, recorded: "before the rows" | "after the rows" | "never") => {
+    const record = () => useGlobalSessionsStore.getState().upsertSessions([{
+      id: sessionId, title: sessionId, projectID: "project", directory: "/work", cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 200, idle: 200, viewed: 150 },
+    }]);
+    const laidOut = signal(false);
     const shownRows = signal(false);
     const scrolled: number[] = [];
     const asked: (number | undefined)[] = [];
@@ -95,27 +102,31 @@ test("the visit's baseline is the one known when the first rows are drawn; witho
         anchor: () => null,
         atEnd: () => true,
       }),
-      hasLayout: () => true,
+      hasLayout: laidOut,
       hasOlder: () => false,
       loaded: () => true,
     });
     entry.enter(sessionId);
     entry.show();
-    if (recordedBeforeRows) {
-      useGlobalSessionsStore.getState().upsertSessions([{
-        id: sessionId, title: sessionId, projectID: "project", directory: "/work", cost: 0,
-        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-        time: { created: 1, updated: 200, idle: 200, viewed: 150 },
-      }]);
-    }
+    if (recorded === "before the rows") record();
     shownRows.set(true);
+    entry.showAtEnd();
+    if (recorded === "after the rows") record();
+    laidOut.set(true);
     entry.show();
     await Promise.resolve();
     await Promise.resolve();
-    return { asked, scrolled };
+    return { asked: [...new Set(asked)], scrolled };
   };
-  expect(await opened("known", true)).toEqual({ asked: [150], scrolled: [rows.findIndex((row) => row.key === "t:a2:text")] });
-  expect(await opened("unknown", false)).toEqual({ asked: [undefined], scrolled: [] });
+  expect(await opened("known", "before the rows")).toEqual({ asked: [150], scrolled: [rows.findIndex((row) => row.key === "t:a2:text")] });
+  holdVisit("page", undefined);
+  expect(await opened("page", "before the rows")).toEqual({ asked: [undefined], scrolled: [] });
+  expect((await opened("page", "before the rows")).asked).toEqual([150]);
+  holdVisit("page", undefined);
+  await opened("known", "before the rows");
+  expect((await opened("page", "before the rows")).asked).toEqual([150]);
+  expect(await opened("late", "after the rows")).toEqual({ asked: [undefined], scrolled: [] });
+  expect(await opened("unknown", "never")).toEqual({ asked: [undefined], scrolled: [] });
 });
 
 test("a record that arrives after the chat was shown at its end does not move it to the unread reply", async () => {
