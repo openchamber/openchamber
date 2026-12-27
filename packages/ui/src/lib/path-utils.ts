@@ -116,7 +116,7 @@ export const isFilePathWithinDirectory = (filePath: string | null | undefined, d
   return comparablePath === comparableDirectory || comparablePath.startsWith(prefix);
 };
 
-const networkServer = (path: string): string | undefined => /^\/{2,}([^/]+)/.exec(normalizeFilePath(path))?.[1]?.toLowerCase();
+const networkServer = (path: string): string | undefined => /^\/{2,}(?!\/)(?!wsl(?:\$|\.localhost)(?:\/(?![/.])|$))([^/]+)/i.exec(normalizeFilePath(path))?.[1]?.toLowerCase();
 
 export const isForeignNetworkPath = (path: string, directory: string): boolean => {
   const server = networkServer(path);

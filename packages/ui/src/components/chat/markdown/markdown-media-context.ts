@@ -26,6 +26,13 @@ type VideoTarget = {
   route: string;
   query?: { path: string; directory?: string; allowOutsideWorkspace?: string; outsideFileGrant?: string };
 };
+
+const asksForNetworkServer = (source: string): boolean => {
+  if (!URL.canParse(source, 'http://app.local')) return false;
+  const { pathname, searchParams } = new URL(source, 'http://app.local');
+  return pathname.toLowerCase().startsWith('/api/') && [...searchParams.values()].some((value) => /^[\s"']*[\\/]{2}/.test(value));
+};
+
 export class VideoPreviewLimit extends Error {
   constructor(readonly target: VideoTarget, readonly reason: 'size' | 'deadline') {
     super('Video preview stopped at its limit');
@@ -113,6 +120,7 @@ export class MarkdownMediaOwner {
       return source;
     }
     if (/^data:/i.test(source)) return resolveMarkdownImageSource(source, signal);
+    if ((mode === 'local' || (mode === 'document' && !documentAssets)) && asksForNetworkServer(source)) throw new Error('Media source is unavailable');
     if (video && this.runtimeKey === MOBILE_DISCONNECTED_RUNTIME_KEY) throw new Error('Runtime disconnected');
     if (mode === 'document') {
       if (!documentAssets) {

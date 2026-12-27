@@ -140,6 +140,10 @@ describe('resolveMarkdownFile', () => {
     expect(resolveMarkdownFile('../../../evil.example/share/a.txt', '//nas/work/repo', 'click')).toBeNull();
     expect(resolveMarkdownFile('src/a.txt', '//nas/work/repo', 'click')?.resolvedPath).toBe('//nas/work/repo/src/a.txt');
     expect(resolveMarkdownFile('file:////NAS/work/other/a.txt', '//nas/work/repo', 'click', 'href')?.resolvedPath).toBe('//NAS/work/other/a.txt');
+    for (const path of ['//wsl$/Ubuntu/home/me/a.txt', '//wsl.localhost/Ubuntu/home/me/a.txt']) {
+      for (const directory of ['C:/repo', '//wsl$/Ubuntu/home/me']) expect(resolveMarkdownFile(path, directory, 'click')?.resolvedPath).toBe(path);
+    }
+    expect(resolveMarkdownFile('//wsl$.evil.example/share/a.txt', 'C:/repo', 'click')).toBeNull();
   });
 
   test('a folder on a foreign network server is not revealed', () => {

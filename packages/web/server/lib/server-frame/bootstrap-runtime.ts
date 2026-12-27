@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Server } from 'node:http';
 import { directoryGate } from '../directory-reachability/gate.js';
+import { createForeignServerRefusal, knownFoldersReader } from '../fs/foreign-server.js';
 import { registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { registerFreePortRoute } from './free-port-route.js';
 import { publishDockerHealthTarget } from './docker-health-target.js';
@@ -56,6 +57,7 @@ type BaseRoutesOptions =
   & { desktopUpdater: OpenChamberRouteDependencies['desktopUpdater'] }
   & SayTtsDependencies
   & {
+    normalizeDirectoryPath: (value: string) => string;
     uiPassword: string | null;
     accountLogin?: AccountLogin | null;
     sessionRuntime: Required<SessionSnapshots>;
@@ -116,6 +118,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getServerLabel,
       refusesClientKind,
       readSettingsFromDiskMigrated,
+      normalizeDirectoryPath,
       normalizeTunnelSessionTtlMs,
       sayTTSCapability,
       ensurePushInitialized,
@@ -245,7 +248,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
     }
     registerAgentsOffRoute(app, { express, runWithClientManagementAuth, remoteClientAuthRuntime });
     registerHubExchangeRoute(app, { express, uiAuthController, remoteClientAuthRuntime, refusesClientKind });
-    app.use('/api', directoryGate);
+    app.use('/api', createForeignServerRefusal({ normalizeDirectoryPath, readKnownFolders: knownFoldersReader(process.env, readSettingsFromDiskMigrated) }), directoryGate);
 
     notificationEmitRoutes.registerApiRoute(requireApiAuth);
 

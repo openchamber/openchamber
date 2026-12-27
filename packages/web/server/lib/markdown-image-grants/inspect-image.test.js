@@ -78,6 +78,16 @@ describe('local image on a network server', () => {
     }
   });
 
+  it.each(['//wsl$/Ubuntu/home/me/a.png', '\\\\wsl.localhost\\Ubuntu\\home\\me\\a.png'])('reads %s, which is WSL on this machine', async (source) => {
+    for (const directory of ['C:\\repo', '\\\\wsl$\\Ubuntu\\home\\me']) {
+      expect((await inspect(source, directory)).status).toBe('missing');
+    }
+  });
+
+  it.each(['//wsl$.evil.example/share/a.png', '//wsl$/../evil.example/a.png'])('does not take %s for WSL', async (source) => {
+    expect(await inspect(source, 'C:\\repo')).toEqual({ status: 'error', reads: 0 });
+  });
+
   it('still reads pictures of a project on a network server', async () => {
     const directory = '\\\\nas\\work\\repo';
     for (const source of ['a.png', '../a.png', 'file:////NAS/work/repo/a.png']) {
