@@ -15,15 +15,12 @@ import { useNodesStore } from "@/lib/locations/nodes-store";
 import { buildMultiRunIndex } from "@/lib/multirun/runs";
 import type { Session } from "@/lib/opencode/model";
 import { normalizePath } from "@/lib/pathNormalization";
-import { getRuntimeKey } from "@/lib/runtime-switch";
-import { getPinnedSessionKey, isSessionPinnedInMetadata } from "@/lib/sessionPins";
 import { isSpaceArchiveDirectory } from "@/lib/spaces/space-archives";
 import { partitionWorktreesByRegisteredProject, worktreeMapsEqual } from "@/lib/worktrees/worktreeManager";
 import { useGitStore } from "@/stores/useGitStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { resolveSidebarGrouping, useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
-import { useSessionPinnedStore } from "@/stores/useSessionPinnedStore";
 import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -44,6 +41,7 @@ import { sidebarGroupStatus } from "./group-status";
 import { followNativeLoads } from "./native-loads";
 import { coalesceSidebarEntries, isUnder, listedInSidebar, parentsWithChildren, sidebarArchivedSessions } from "./native-source";
 import { nestedSessionOwners } from "./nested-owners";
+import { sidebarPinnedIds } from "./pinned-ids";
 import { isWorkExpanded } from "./project-view";
 import { readOnPress } from "./read-ahead";
 import { sidebarSearch } from "./search";
@@ -97,17 +95,7 @@ export function sidebarSources(input: SidebarCollectionInput) {
   const knownDirectories = memo(() => new Set([...baseKnown(), ...goneDirectories()]), sameSet);
   const loads = followNativeLoads({ ...input, projects: ownProjects }, baseKnown);
 
-  const storedPins = select(useSessionPinnedStore, (state) => state.ids);
-  const pinnedSessionIds = memo((): Set<string> => {
-    const runtimeKey = getRuntimeKey();
-    const ids = new Set(storedPins());
-    for (const session of lists().sessions) {
-      if (!session.directory || !isSessionPinnedInMetadata(session)) continue;
-      const key = getPinnedSessionKey(runtimeKey, session.directory, session.id);
-      if (key) ids.add(key);
-    }
-    return ids;
-  }, sameSet);
+  const pinnedSessionIds = sidebarPinnedIds(() => lists().sessions, sameSet);
   const savedFolders = select(useSessionFoldersStore, (state) => state.foldersMap);
   const busySessions = select(useGlobalSessionStatusStore, (state) => state.activeSessionIds);
   const reportedCheckouts = select(useNodesStore, (state) => state.reportedCheckouts);

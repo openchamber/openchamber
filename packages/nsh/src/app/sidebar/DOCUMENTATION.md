@@ -272,9 +272,10 @@ there, unless the focus has moved since (`search-request.ts`).
   writes older metadata over a newer announcement. Track as in work, Mark done
   and pins reach the row and its menu without a reload, from any client, and
   the global session store takes the same changes (`src/state/session-metadata-bridge.ts`).
-- Pinned sessions are the shared pinned store's ids plus the native sessions
-  whose metadata is pinned, as React's pinned store derives them from the
-  global session list. They lead their project's list, and sessions follow the
+- Pinned sessions (`pinned-ids.ts`) are the shared pinned store's ids. A native
+  session's own metadata adds a pin only while the global session list does not
+  have that session: otherwise a pending unpin would lose to the old metadata.
+  They lead their project's list, and sessions follow the
   shared ordering store's ranks while the sidebar shows, as in React.
 - `ui/session-menu-wiring.ts` gives that menu, for the chat it was opened on, its
   turn activity, the offline computer's reason, Open in new tab, Open in mini

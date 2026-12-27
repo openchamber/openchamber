@@ -1,11 +1,14 @@
 import { requestNewFolder } from "@/components/session/sidebar/folders/newFolderRequest";
+import { canAddSidebarSection, requestNewPinList } from "@/components/session/sidebar/sections/sectionActions";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
 import { worktreeFolderMemberId } from "@/components/session/sidebar/works/sidebarWorks";
 import { useWorktreeWork } from "@/components/session/sidebar/works/useWorktreeWork";
 import { useOpenTrackerItem } from "@/components/sourceBoard/openTrackerItem";
 import { normalizePath } from "@/lib/pathNormalization";
 import { sessionEvents } from "@/lib/sessionEvents";
+import { SIDEBAR_PIN_LISTS_MAX } from "@/lib/sidebarSections";
 import { formatDirectoryName } from "@/lib/utils";
+import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionFoldersStore, type SessionFolder } from "@/stores/useSessionFoldersStore";
 
 import { select } from "../../state/bind";
@@ -27,6 +30,8 @@ export function SidebarWorktreeWorkRow(props: WorktreeWorkRowProps) {
     openTrackerItem: useOpenTrackerItem(),
     zoneProjectNames: useZoneProjectNames(),
   }));
+  const pinLists = select(useSessionDisplayStore, (state) => state.pinLists);
+  const canCreateList = select(useSessionDisplayStore, (state) => state.pinLists.length < SIDEBAR_PIN_LISTS_MAX && canAddSidebarSection(state.sections));
   const foldersMap = select(useSessionFoldersStore, (state) => state.foldersMap);
   const folders = (): WorkFolders | undefined => {
     const { project, directory } = hooked().work;
@@ -55,6 +60,7 @@ export function SidebarWorktreeWorkRow(props: WorktreeWorkRowProps) {
       work={hooked().work}
       zoneProjectNames={hooked().zoneProjectNames}
       folders={folders()}
+      pinMenu={{ pinLists: pinLists(), canCreateList: canCreateList(), requestNewPinList }}
       openTrackerItem={(url: string, directory: string | null) => { void hooked().openTrackerItem(url, directory); }}
       requestDelete={(request) => sessionEvents.requestDelete({ ...request, sessions: [...request.sessions] })}
     />

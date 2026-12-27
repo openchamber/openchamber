@@ -27,7 +27,7 @@ import { Icon } from "./icon";
 import { icons, type IconName } from "./icons";
 import { LeadAvatarIcon } from "./lead-avatar-icon";
 import { MachineStatusLines, MachineStatusMark } from "./machine-status";
-import { PinToMenu } from "./pin-to-menu";
+import { PinToMenu, type PinToMenuProps } from "./pin-to-menu";
 import { createPressFocus } from "./press-focus";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionReadShortcut } from "./session-read-menu-item";
@@ -74,6 +74,7 @@ export type WorktreeWorkRowProps = {
   zoneProjectNames?: boolean;
   guestMarks?: readonly RowGuestMark[];
   folders?: WorkFolders;
+  pinMenu?: Pick<PinToMenuProps, "pinLists" | "canCreateList" | "requestNewPinList">;
   openTrackerItem?: (url: string, directory: string | null) => void;
   openGuestUrl?: (url: string) => void;
   openGuestSurface?: (request: { mode: ContextPanelMode; directory: string | null | undefined; supported: boolean }) => void;
@@ -329,6 +330,9 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             current={current.pinList}
             onPin={(list: Parameters<WorktreeWork["setPin"]>[1]) => { void current.setPin(true, list); }}
             onUnpin={() => { void current.setPin(false); }}
+            pinLists={props.pinMenu?.pinLists}
+            canCreateList={props.pinMenu?.canCreateList}
+            requestNewPinList={props.pinMenu?.requestNewPinList}
           />
         ) : null}
         {workLead ? <LeadAppearanceMenuItem session={workLead.session} avatar={workLead.avatar} Item={slots.Item} /> : null}
