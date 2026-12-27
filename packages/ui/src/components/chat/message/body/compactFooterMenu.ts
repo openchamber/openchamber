@@ -5,8 +5,8 @@ import { getDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 export type MenuOpenKey = 'ArrowDown' | 'ArrowUp';
 
 export function footerMenuKey(event: KeyboardEvent): MenuOpenKey | null {
-    if (event.defaultPrevented || isIMECompositionEvent(event)) return null;
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') return event.key;
+    if (event.defaultPrevented) return null;
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') return isIMECompositionEvent(event) ? null : event.key;
     return getDropdownNavigationKey(event);
 }
 

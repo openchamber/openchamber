@@ -840,9 +840,11 @@ for (const renderer of ['react', 'native'] as const) {
         const fixture = await draw(assistant());
         const button = fixture[renderer].querySelector<HTMLButtonElement>(compactTrigger);
         if (!button) throw new Error('Missing compact footer trigger');
+        await act(async () => { button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', isComposing: true, bubbles: true })); });
+        expect(document.querySelector('[role="menu"]')).toBeNull();
         for (const key of ['ArrowDown', 'ArrowUp', 'n', 'p']) {
             button.focus();
-            await act(async () => { button.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: key.length === 1, bubbles: true, cancelable: true })); });
+            await act(async () => { button.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: key.length === 1, isComposing: key === 'p', bubbles: true, cancelable: true })); });
             const menu = document.querySelector('[role="menu"]');
             if (!menu) throw new Error('Missing keyboard menu');
             const items = menu.querySelectorAll('[role="menuitem"]:not([aria-disabled="true"])');
