@@ -1,11 +1,12 @@
 import { computed, context, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewProps, ViewRef } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
+import { boxFocusReturn } from "./box-focus";
 import { DialogCollisionBoundary } from "./collision-boundary";
 import { DialogFocusScopeContext, initialFocusTarget } from "./focus-scope";
 import type { DialogFocusTarget } from "./focus-scope";
 import { dialogGrowth } from "./growth";
-import { holdDialogOpen } from "./open-dialogs";
+import { dialogOpenAbove, holdDialogOpen } from "./open-dialogs";
 import { sheetBackdropClass, sheetSlideClass, sheetSlides } from "./sheet-slide";
 import { dialogSheetSurface } from "./sheet-surface";
 import { WINDOW_CORNERS, WINDOW_CORNERS_TOP, WINDOW_RADIUS } from "../window-corners";
@@ -21,6 +22,8 @@ import { InputEscapeAction } from "../input/input";
 import { OverlayScroll } from "../overlay-scrollbar/overlay-scrollbar";
 import { focusedButton, releaseButtonFocus, returnButtonFocus } from "../press-focus";
 import { SettingsButtons } from "../settings-buttons";
+import { focusElement, stopsIn } from "../../web/page/focus";
+import { elementOf } from "../../web/page/view-ref";
 
 type DialogRoot = {
   open: () => boolean;
@@ -160,9 +163,10 @@ export function DialogContent(props: DialogContentProps) {
   const title = signal("");
   const description = signal("");
   const sheet = () => (props.sheet ?? dialogSheetSurface()) && props.heldToTop !== true;
+  const owner = Symbol();
   effect(() => {
     if (!(root?.open() ?? true)) return;
-    return holdDialogOpen();
+    return holdDialogOpen(owner);
   });
   const surface: DialogSurface = {
     get sheet() {
@@ -207,6 +211,17 @@ export function DialogContent(props: DialogContentProps) {
       box.focus();
     },
   };
+  let closeControl: ViewRef | null = null;
+  const boxFocus = boxFocusReturn({
+    covered: () => untracked(() => dialogOpenAbove(owner)),
+    release: () => boxFocusable.set(false),
+    focusFirstControl: () => {
+      const drawn = box && elementOf(box);
+      const stop = drawn ? stopsIn(drawn)[0] : undefined;
+      if (stop) focusElement(stop);
+      else if (!drawn) closeControl?.focus();
+    },
+  });
   const open = () => root?.open() ?? true;
   const { entered, growthClass, onLayout } = dialogGrowth(open);
   const slides = () => sheet() && sheetSlides();
@@ -219,6 +234,7 @@ export function DialogContent(props: DialogContentProps) {
     if (!open() || props.autoFocus !== undefined) return;
     // A view removed with the focus inside it hears no focus-out: start each opening afresh.
     focusedInside = false;
+    boxFocus.reset();
     boxFocusable.set(false);
     let cancelled = false;
     const frame = requestAnimationFrame(() => {
@@ -252,7 +268,7 @@ export function DialogContent(props: DialogContentProps) {
     if (props.closeOnEscape !== false && root.open()) root.setOpen(false);
   };
   const closeButton = () => props.showCloseButton === false ? null : (
-    <View testID={props.closeTestID} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={() => root?.setOpen(false)} class={props.closeClass ? `${CLOSE} ${props.closeClass}` : CLOSE}>
+    <View ref={(node) => { closeControl = node; }} testID={props.closeTestID} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={() => root?.setOpen(false)} class={props.closeClass ? `${CLOSE} ${props.closeClass}` : CLOSE}>
       <Icon name="close" />
     </View>
   );
@@ -283,7 +299,8 @@ export function DialogContent(props: DialogContentProps) {
         onTouchStartCapture={releaseButtonFocus}
         onFocusIn={() => { focusedInside = true; }}
         onFocusOut={() => { focusedInside = false; }}
-        onBlur={() => boxFocusable.set(false)}
+        onFocus={boxFocus.reached}
+        onBlur={boxFocus.left}
       >
         {props.boxOverlay && (root?.open() ?? true) ? props.boxOverlay : null}
         <InputEscapeAction.Provider value={root ? escape : null}>
