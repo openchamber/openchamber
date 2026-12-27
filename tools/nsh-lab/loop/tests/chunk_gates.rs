@@ -3,7 +3,7 @@
 //!
 //! `nsh package` works this out while it links the runtime, and prints it nowhere. This is `GatePlan::of` and `linked_gates_of` of
 //! nsh-cli 0.9.0 (`web.rs`), which no crate exports. It leaves out where a WOFF font goes: the app ships none.
-use std::{collections::BTreeSet, env, fs, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicUsize, Ordering}}};
 use anyhow::{Context, Result, bail};
 use nsh_bundler::{Imported, NativeUse};
 use nsh_core::element::{Registry, description::{Description, SetParts, parts_from_json}};
@@ -115,6 +115,17 @@ impl Gates {
             Ok(uses)
         };
         let first = list("entryChunks")?;
+        // Reading what each file needs is nearly all of the work, and an author waits for it.
+        let ids = [vec!["bundle.js".to_owned()], list("chunks")?].concat();
+        let (next, read) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
+        std::thread::scope(|scope| for _ in 0..8 {
+            scope.spawn(|| while let Some(id) = ids.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let found = uses(id);
+                read.lock().expect("no reader panics").insert(id.clone(), found);
+            });
+        });
+        let mut read = read.into_inner().expect("no reader panics");
+        let mut uses = |id: &str| read.remove(id).with_context(|| format!("{id} is named twice"))?;
         let mut main = uses("bundle.js")?;
         let mut whole = main.clone();
         let mut chunks = Vec::new();

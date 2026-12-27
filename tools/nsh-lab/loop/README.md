@@ -13,6 +13,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop engine-test CRATE [...]` | an engine crate's own Rust tests pass with your engine patches, new tests of a patch included. What follows the crate goes to `cargo test`: `loop engine-test nsh-base --test base menu`. For a patch of the JSX compiler (`patches/nsh-compiler`): `loop engine-test nsh-bundler --features bundle --lib jsx::` | about 5 min the first time in a copy, then 1 to 2 |
 | `loop sh 'cd packages/nsh/ext/openchamber-native && cargo test --lib'` | our own Rust's tests pass. `sh` lets this `cargo test` use the engine that the base compiled | about 1 min after a Rust edit |
 | `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
+| `loop try SCENARIO --only STEP` | the same as `pair` right after an edit of NSH: only NSH plays, React's answer is kept. No line and no proof. An edit of React, the server, the player or Rust needs `pair` | 20 s |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
 | `loop pair SCENARIO --profile` | [which functions take the time](#where-the-time-goes), with their names, on the engine that people get | |
 | `loop probe` | what one step does in React and NSH, for [finding the steps of a scenario](#take-single-steps) | 30 to 45 s to open, 4 to 8 s a step |
@@ -76,6 +77,8 @@ The installed kit opens the place and transfers the files, so changes to mountin
 Everything runs on the build server. All pairs together reserve at most 24 GiB (`PAIRS` in `admission.py`), about nine at a time, and one that waits for that holds nobody else up. Let it wait: starting it again loses its place.
 
 ## Scenarios
+
+Play a new or edited scenario with `loop try` until it reaches its end. Only then play the pair.
 
 Find its steps with [`loop probe`](#take-single-steps), not by playing a file again and again. A scenario plays once in each app. Each app has a server, chats, files and a Chrome of its own, new for every pair, with a temporary folder too, and both see them at the same paths. The servers start while your page is bundled, and then the apps play at the same time. Before the next scenario each server goes back to the same chats and files (about 6 s), so a scenario may change and delete things. Each app also loads the scenario file for itself: a variable at its top is not shared between them. A file that says `motion` anywhere, or imports one beside it that does, plays one app after the other, so that they don't disturb each other's movement. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
 

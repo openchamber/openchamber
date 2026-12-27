@@ -28,6 +28,7 @@ import tarfile
 import time
 import admission
 import literals
+import quick
 from probe import Session, scenario, told
 
 KIT = Path(__file__).resolve().parent
@@ -443,7 +444,8 @@ class Place:
         with log.open("wb") as output:
             # Everybody waits for a new base. On 26 December its React took 6 to 9 minutes at the usual weight, with 0.85 of a processor at a load of 44.
             # Less than what `timed` gives, and nobody waits for a rehearsal.
-            code = self.run(command, cwd, ("-p", "CPUWeight=500") if self.folder.parent == TIPS and self.folder != REHEARSAL else (), stdout=output, stderr=output)
+            limits = timed(self) if getattr(self, "at_once", False) else ("-p", "CPUWeight=500") if self.folder.parent == TIPS and self.folder != REHEARSAL else ()
+            code = self.run(command, cwd, limits, stdout=output, stderr=output)
         if code == KILLED and (killed_for_memory(self.folder / "ended") or spoiled(self, True, not (self.folder / "ended").exists())):
             sys.exit(KILLED)
         if code:
@@ -880,7 +882,7 @@ def compiling(place, *made):
     elif made:
         stale = needs_cargo(place, *made)
     else:
-        stale = place.read().get("rust", tip_rust(place)) != rust_of(place)
+        stale = rust_waits(place)
     if not stale:
         yield False
         return
@@ -891,6 +893,13 @@ def compiling(place, *made):
     place.size = {**getattr(place, "size", {}), "rust": size}
     room(place)
     yield True
+
+
+def rust_waits(place):
+    """Whether a page of this place needs Cargo first."""
+    if place.read().get("beside") and "page" in place.read()["compiled"]["made"]:
+        return False
+    return place.read().get("rust", tip_rust(place)) != rust_of(place)
 
 
 def own_engine(place):
@@ -1412,7 +1421,7 @@ def show(place, pages=True, proof=False):
         fit_description(place)
     if not fast:
         # A pair or a session is in already, with its servers.
-        if not (reserved := getattr(place, "reserved", None)) or reserved[2]["kind"] not in ("pair", "probe"):
+        if not getattr(place, "at_once", False) and (not (reserved := getattr(place, "reserved", None)) or reserved[2]["kind"] not in ("pair", "probe")):
             wait_for_memory("bundle", place)
         place.quiet("bundle", f"{compiler('live_bundle')} {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
@@ -3153,6 +3162,12 @@ def sweep():
             if subprocess.run(["systemctl", "--user", "is-active", "--quiet", name], env=user_env()).returncode:
                 unit(name, "-p", f"StandardOutput=append:{ROOT}/seal.log", "-p", "StandardError=inherit",
                      sys.executable, "-B", str(KIT / "worker.py"), "seal", commit)
+    try:
+        if (TIPS / "current").exists() and not OWN:
+            with contextlib.redirect_stdout(sys.stderr):
+                quick.tend(sys.modules[__name__])
+    except (Exception, SystemExit) as error:
+        say(f"Could not tend the servers of loop try: {error!r}")
 # Held while a round prepares its tip from the last one, because the branch can move on meanwhile.
 KEEP_TIPS = ROOT / "keep-tips.lock"
 
@@ -3398,7 +3413,15 @@ def command(place, verb, rest):
         return shell(place, rest[0])
     return {"test": lambda: test(place, rest), "engine-test": lambda: engine_test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
             "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place, "--typed" in rest), "lint": lambda: lint(place), "compile": lambda: compile_once(place, rest),
-            "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
+            "try": lambda: tried(place, rest), "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
+
+
+def tried(place, arguments):
+    """`loop try`. Its pictures go to stdout, which `main` has kept free of words, so one connection brings both."""
+    code = quick.attempt(sys.modules[__name__], place, arguments)
+    if (place.folder / "out/try").exists() and code in (0, 10, 11):
+        subprocess.run(["tar", "c", "-C", str(place.folder / "out/try"), "."], stdout=quick.pictures, check=True)
+    return code
 
 
 def to_the_end(place, verb, rest):
@@ -3460,7 +3483,7 @@ def end_commands(name):
                 os.kill(int(process.name), signal.SIGTERM)
                 ended += 1
     place, own = Place(WORK / name, name), Place(WORK / f"{name}{OWN_KIT}", f"{name}{OWN_KIT}")
-    units = [f"{place.unit}_command", f"{own.unit}_kit", f"{own.unit}_command", f"nsh-loop-saved_{name}_command"]
+    units = [f"{place.unit}_command", f"{own.unit}_kit", f"{own.unit}_command", f"nsh-loop-saved_{name}_command", *quick.played_for(sys.modules[__name__], name)]
     for one in (place, own):
         if not probing(one):
             units += one.stands()
@@ -3563,6 +3586,9 @@ def main():
         return open_beside(name, rest[0], rest[1])
     if verb == "close" and re.fullmatch(r"(pair|test)_[a-f0-9]{32}", name):
         end_left(Place(WORK / name, name))
+    if verb == "try":
+        quick.pictures = os.dup(1)
+        os.dup2(2, 1)
     with build.locked(WORK / f".{name}.lock"), contextlib.ExitStack() as archive_lock:
         place = Place(WORK / name, name)
         saved = ROOT / "saved" / name

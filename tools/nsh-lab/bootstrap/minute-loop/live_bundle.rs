@@ -19,10 +19,13 @@ fn main() -> Result<()> {
     app.name = config["name"].as_str().map(str::to_owned);
     app.version = config["version"].as_str().map(str::to_owned);
     app.build = config["build"].as_u64();
-    let bundle = nsh_bundler::bundle(&BundleOptions {
+    let options = BundleOptions {
         entry: entry.clone(), minify: true, development: false, split: true, ui_sets, app,
         asset_root_from: None, validate_output: true,
-    }).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    };
+    // `nsh_bundler::bundle` compiles all modules on one thread.
+    let bundle = tokio::runtime::Builder::new_multi_thread().worker_threads(8).enable_all().build()?
+        .block_on(nsh_bundler::bundle_async(&options)).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     fs::create_dir_all(output)?;
     fs::write(output.join("bundle.js"), bundle.code)?;
     let mut chunks = Vec::new();

@@ -14,6 +14,7 @@
   loop compare --native UNIT...  everything in which these units on page DOM differ from the app's own Linux window
   loop types                    type-check
   loop engine-test CRATE [...]  run an engine crate's own Rust tests with your engine patches; what follows goes to cargo test: loop engine-test nsh-base --test base menu
+  loop try SCENARIO [--only STEP]  the same as pair in seconds, after an edit of NSH or of a scenario: only NSH plays; no landing receipt
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
@@ -171,7 +172,8 @@ def base_with_rust(root, tip):
     return tip or under
 
 
-def send(name, root, arguments, extra=None, version=None, reference=None, on=None):
+def send(name, root, arguments, extra=None, version=None, reference=None, on=None, got=None):
+    """`got` takes what the worker writes to stdout, which this Mac otherwise shows."""
     after = version or tree_now()
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     used = state.stat() if state.exists() else None
@@ -213,7 +215,10 @@ def send(name, root, arguments, extra=None, version=None, reference=None, on=Non
         if arguments[0] == "sh":
             # First, because an interrupted shell has changed files too.
             state.write_text(json.dumps({"tree": before, "tip": tip, "shell": True}))
-        code = call(name, arguments, data).returncode
+        done = call(name, arguments, data, **({} if got is None else {"stdout": subprocess.PIPE}))
+        code = done.returncode
+        if got is not None:
+            got[:] = [done.stdout]
         if code == 94:
             return code
         if code != MOVED:
@@ -598,6 +603,7 @@ def helped(verb):
     return "\n".join([first, "", *own, "", *([PROBE.format_help()] if verb == "probe" else []), "`loop --help` names all commands."]) if own else __doc__
 
 
+STARTED = time.time()
 # The commands that run in the copies: COPY/PID, locked by its command while that lives, so a number that another process has by now is never hit.
 RUNNING, LISTED = Path.home() / ".openchamber-nsh/land/running", []
 
@@ -741,7 +747,7 @@ def main():
             del arguments[0]
         if not arguments or arguments[0] not in crates:
             sys.exit(f"Name one of the engine's crates that we patch, then what cargo test takes: loop engine-test nsh-base --test base menu\n{' '.join(crates)}")
-    if verb in ("show", "bundle", "test", "engine-test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate", "probe"):
+    if verb in ("show", "bundle", "test", "engine-test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate", "probe", "try"):
         working(root)
     if not own and not ASIDE and (verb in ("show", "bundle", "test", "engine-test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments or verb == "probe" and arguments[:1] == ["start"]):
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
@@ -840,6 +846,8 @@ def main():
             tunnel.terminate()
     if verb == "recapture":
         return recapture(root, arguments, name if own else None)
+    if verb == "try":
+        sys.exit(attempt(name, root, caller, arguments))
     if verb == "probe":
         sys.exit(probe(name, root, caller, arguments, own))
     if verb == "_compile":
@@ -944,6 +952,28 @@ def probe(name, root, caller, arguments, own):
 TEXTS = "tools/nsh-lab/loop/texts.mjs"
 # The lead's checkouts: a landing copy has no node_modules of its own.
 MODULES = [Path.home() / "projects" / name / "node_modules" for name in ("openchamber-nsh", "openchamber")]
+
+
+def attempt(name, root, caller, arguments):
+    """One step of a scenario on the page with your edits, beside what React answered to it. No landing receipt."""
+    if not arguments or arguments[0].startswith("-"):
+        sys.exit("Name the scenario file: loop try tools/nsh-lab/loop/scenarios/composer.mjs --only recall")
+    began, scenario, options = time.time(), (caller / arguments[0]).resolve(strict=True), arguments[1:]
+    for option in options:
+        if option.startswith("--") and option not in ("--only", "--theme", "--held"):
+            sys.exit("loop try takes --only, --theme and --held. loop pair does the rest.")
+    os.environ["NSH_MUX"] = "1"  # bb.sh then keeps the connection, which takes 2 s to open.
+    got = []
+    code = send(name, root, ["try", scenario.name, *options], {path.name: path for path in scenario.parent.glob("*.mjs")}, got=got)
+    if got and got[0]:
+        out = Path(tempfile.gettempdir()) / "nsh-loop" / name / f"try-{time.time_ns() // 10**6}"
+        out.mkdir(parents=True)
+        unpack(got[0], out.resolve())
+        for old in sorted(out.parent.glob("try-*"))[:-5]:
+            shutil.rmtree(old, ignore_errors=True)
+        print(f"Pictures: {out}")
+    print(f"{time.time() - began:.0f}s in all. For your eyes only: land needs loop pair", flush=True)
+    return 1 if code in (10, 11) else code
 
 
 def texts(root, tree, own=False):
@@ -1117,16 +1147,20 @@ def compare(name, root, arguments, extra, tree, receipt, reference=None):
     sys.exit(evidence(name, arguments, code, name, tree, receipt))
 
 
+def unpack(pictures, out):
+    with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
+        for entry in tar:
+            if entry.isfile() and out in (out / entry.name).resolve().parents:
+                tar.extract(entry, out)
+
+
 def downloaded(worker, stem, name):
     """The pictures of the last comparison, in a new folder here."""
     parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
     parent.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(dir=parent, prefix=f"{stem}-")).resolve()
     pictures = call(worker, ["pictures", stem], stdout=subprocess.PIPE, check=True).stdout
-    with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
-        for entry in tar:
-            if entry.isfile() and out in (out / entry.name).resolve().parents:
-                tar.extract(entry, out)
+    unpack(pictures, out)
     return out
 
 
@@ -1171,7 +1205,8 @@ def evidence(worker, arguments, code, name, tree, receipt):
                 # An older pair of this scenario is not handed on after that: `keep` in land.py.
                 broke = receipt.parent.parent / "broke"
                 broke.mkdir(exist_ok=True)
-                (broke / receipt.name).write_text(json.dumps({"copy": name, "arguments": arguments}))
+                why = json.loads((out / "broke.json").read_text()) if (out / "broke.json").exists() else {}
+                (broke / receipt.name).write_text(json.dumps({"copy": name, "arguments": arguments, "seconds": round(time.time() - STARTED), **why}))
             print("Incomplete comparison. Fix the scenario and run it again.")
     return 1 if code in (10, 11) else code
 

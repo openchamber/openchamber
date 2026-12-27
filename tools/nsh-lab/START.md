@@ -30,6 +30,8 @@ loop test tests/ui/button.test.tsx     # one test file; without a name, the test
 
 Here `loop` is `~/.openchamber-nsh/loop`, run from the copy. Fix every difference before you play a pair. Details: [compare](loop/README.md#compare-a-unit), [probe](loop/README.md#take-single-steps), [test reports](loop/tests/README.md).
 
+After each edit under `packages/nsh/src`, `loop try` with the same words as `loop pair` plays that step in about 20 s without a line, against React's kept answer. It is no proof for a landing: play the pair once, at the end. Play a new or edited scenario with `loop try` too until it reaches its end, and only then the pair: most pairs that gave no verdict stopped on the scenario itself.
+
 The proof of behavior is a pair: one scenario played in React and in NSH, with pictures and values side by side.
 
 ```sh

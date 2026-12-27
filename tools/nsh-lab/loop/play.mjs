@@ -6,7 +6,7 @@
 // A file exports `scenarios`: [{ name, width?, height?, touch?, reducedMotion?, query?, run(side, ctx) }].
 // side.mjs plays one app. The apps play at the same time, and one after the other where movement is recorded.
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { cpus, loadavg } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -66,7 +66,7 @@ const alone = profile || moves(resolve(file))
 
 /** One app's player, inside the mount where the app's own server has its chats and project at the usual path. */
 const player = (kind) => {
-  const stand = join(WORK, "stands", kind), { pid } = JSON.parse(readFileSync(join(stand, "stand.json"), "utf8"))
+  const stand = join(WORK, "stands", argv.includes("--answers") ? "nsh" : kind), { pid } = JSON.parse(readFileSync(join(stand, "stand.json"), "utf8"))
   const given = JSON.stringify({ theme, touch: picked.every((scenario) => scenario.touch), out, now: fixedNow(), held, profile })
   const own = spawn("sudo", ["-n", "nsenter", `--mount=/proc/${pid}/ns/mnt`, "setpriv", "--reuid", String(process.getuid()), "--regid", String(process.getgid()), "--init-groups",
     "env", "-i", ...Object.entries({ ...process.env, LOOP_STAND: stand }).map(([key, value]) => `${key}=${value}`), "node", join(import.meta.dirname, "side.mjs"), resolve(file), kind, given], { stdio: ["pipe", "pipe", "inherit"] })
@@ -82,9 +82,44 @@ const player = (kind) => {
     end: () => { own.stdin.end(); return gone },
   }
 }
-const players = Object.fromEntries(sides.map((kind) => [kind, player(kind)]))
+
+/** `loop try` keeps what an app answered in this folder, as KIND.json with the app's pictures. An app that has answered does not play again. */
+const answers = option("answers"), kept = (kind) => join(answers, `${kind}.json`)
+const ofKind = (kind) => new RegExp(`\\.${kind}\\.(png|json|film)$`)
+const recorded = (kind) => {
+  const results = JSON.parse(readFileSync(kept(kind), "utf8"))
+  const bring = (wanted) => { for (const name of readdirSync(join(answers, kind))) if (wanted(name)) cpSync(join(answers, kind, name), join(out, name)) }
+  bring((name) => !name.endsWith(".film"))
+  return {
+    // The other app may move again, and `take` deletes the films each time.
+    play: async ({ name, done }) => {
+      const result = structuredClone(results[name])
+      for (const label of done) { delete result.motions[label]; delete result.films[label] }
+      const films = new Set(Object.values(result.films).map((film) => basename(film.name)))
+      bring((file) => films.has(file))
+      for (const film of Object.values(result.films)) film.name = join(out, basename(film.name))
+      return result
+    },
+    end: async () => undefined,
+  }
+}
+const heard = {}
+/** Before `take`, which deletes the films. */
+const keep = (kind, name, result) => {
+  if (!answers || existsSync(kept(kind)) || kind !== "react") return
+  const part = join(answers, `${kind}.part`)
+  mkdirSync(part, { recursive: true })
+  for (const file of readdirSync(out)) if (ofKind(kind).test(file)) cpSync(join(out, file), join(part, file))
+  // A later try measured only the movement that the earlier one lost.
+  const first = heard[name] ??= result
+  for (const [label, summary] of Object.entries(result.motions)) if (summary) first.motions[label] = summary
+  Object.assign(first.films, result.films)
+}
+const players = Object.fromEntries(sides.map((kind) => [kind, answers && existsSync(kept(kind)) ? recorded(kind) : player(kind)]))
 
 let differs = 0, errors = 0, compared = 0
+const began = Date.now(), broke = []
+rmSync(join(out, "broke.json"), { force: true })
 const differences = [], moved = []
 const TRIES = 3
 /** React starts on a new chat and deletes that chat's folder when the scenario's own chat opens. If it was still reading the
@@ -93,6 +128,14 @@ const TRIES = 3
 const LEFT = /^\[bootstrap\] environment initialization failed for (\S+\/oc-data\/chats\/[\d-]+\/session-[\da-f-]+) OpencodeApiError: \S+ failed: Location not found: \1\s/
 const lostRace = ({ react, ...others }) => react?.messages.length > 0 && react.error === undefined && react.messages.every((message) => LEFT.test(message))
   && Object.values(others).every(({ error, messages }) => error === undefined && !messages.length)
+// `loop try` starts Chrome while the page is still being bundled, and writes this file when it is there.
+if (option("wait")) {
+  while (!existsSync(option("wait"))) await wait(50)
+  if (readFileSync(option("wait"), "utf8") !== "go") {
+    await Promise.all(Object.values(players).map(({ end }) => end()))
+    process.exit(12)
+  }
+}
 try {
   for (const [number, scenario] of picked.entries()) {
     const notes = {}, motions = {}, films = {}, stops = {}, before = errors
@@ -126,6 +169,7 @@ try {
           errors++
           differs = 1
           notes[kind].set("ERROR", JSON.stringify(result.error))
+          broke.push({ scenario: scenario.name, side: kind, kind: "error", text: String(result.error).slice(0, 500) })
           if (result.stopped) stops[kind] = result.stopped
         }
       }
@@ -134,13 +178,17 @@ try {
         else {
           errors++
           notes[kind].set("page errors", JSON.stringify(result.messages))
+          broke.push({ scenario: scenario.name, side: kind, kind: "page error", text: String(result.messages[0]).slice(0, 500) })
         }
       }
     }
     for (let attempt = 1; attempt === 1 || (attempt <= TRIES && again()); attempt++) {
       const measured = () => Object.keys(motions).filter((label) => Object.keys(motions[label]).length === sides.length && !frozen(motions[label]))
       const play = (kind) => players[kind].play({ name: scenario.name, attempt, done: attempt > 1 ? measured() : [], alone, more: number + 1 < picked.length })
-      if (attempt > 1) { for (const kind of sides) take(kind, attempt, await play(kind)); continue }
+      if (attempt > 1) {
+        for (const kind of sides) { const result = await play(kind); keep(kind, scenario.name, result); take(kind, attempt, result) }
+        continue
+      }
       const earlier = new Set(readdirSync(out))
       for (let start = 1; ; start++) {
         const results = {}
@@ -152,7 +200,7 @@ try {
           for (const name of readdirSync(out)) if (!earlier.has(name)) rmSync(join(out, name), { recursive: true })
           continue
         }
-        for (const kind of sides) take(kind, attempt, results[kind])
+        for (const kind of sides) { keep(kind, scenario.name, results[kind]); take(kind, attempt, results[kind]) }
         break
       }
     }
@@ -171,10 +219,14 @@ try {
       const lost = pending.includes(label) ? broken : ""
       if (!lost && sides.some((kind) => !recorded[kind])) {
         console.error(`Incomplete motion: ${label}`)
+        broke.push({ scenario: scenario.name, side: sides.filter((kind) => !recorded[kind]).join(","), kind: "motion", text: label })
         errors++
         continue
       }
       const [first, ...others] = sides
+      // Everybody would compare with this one for days.
+      const poor = !others.length && answers && (lost || frozen(recorded))
+      if (poor) { console.error(`React's movement was not measured: ${label}: ${poor}`); errors++ }
       for (const other of others) {
         const still = lost || frozen({ [first]: recorded[first], [other]: recorded[other] })
         const load = `${held ? "held clock, " : ""}server load ${Math.max(...sides.map((kind) => recorded[kind]?.load ?? 0), lost ? loadavg()[0] : 0).toFixed(0)} on ${cpus().length} cores`
@@ -205,8 +257,22 @@ try {
   await Promise.all(Object.values(players).map(({ end }) => end()))
   await chrome?.stop()
 }
-if (!profile && !errors && compared === picked.length && sides.includes("react") && sides.includes("nsh")) {
+if (sides.length === 1 && answers) {
+  const whole = !errors && compared === picked.length && Object.keys(heard).length === picked.length
+  if (whole) {
+    rmSync(join(answers, "react"), { recursive: true, force: true })
+    renameSync(join(answers, "react.part"), join(answers, "react"))
+    writeFileSync(`${kept("react")}.part`, JSON.stringify(heard))
+    renameSync(`${kept("react")}.part`, kept("react"))
+  }
+  process.exit(whole ? 0 : 11)
+}
+if (!answers && !profile && !errors && compared === picked.length && sides.includes("react") && sides.includes("nsh")) {
   const { tree, tip } = JSON.parse(readFileSync(join(WORK, "state.json"), "utf8"))
   writeFileSync(join(out, "pair.json"), JSON.stringify({ tree, tip, sides, scenarios: picked.map((s) => s.name), differs, differences, motion: moved, arguments: [basename(file), ...argv.slice(1)] }))
+}
+if (errors || compared !== picked.length) {
+  // Why a pair gave no verdict. The client keeps it in broke/, to count what stops people.
+  writeFileSync(join(out, "broke.json"), JSON.stringify({ causes: broke, playSeconds: Math.round((Date.now() - began) / 1000) }))
 }
 process.exit(errors || compared !== picked.length ? 11 : differs ? 10 : 0)

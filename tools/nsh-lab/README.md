@@ -2,6 +2,18 @@
 
 Start with [START.md](START.md). `land` is `~/.openchamber-nsh/land/land`, `loop` is `~/.openchamber-nsh/loop`, run from your landing copy.
 
+After each edit under `packages/nsh/src` or of a scenario, about 20 s, no line:
+
+```sh
+~/.openchamber-nsh/loop try tools/nsh-lab/loop/scenarios/composer.mjs --only recall
+```
+
+Once, when the edit is finished, as the proof for landing:
+
+```sh
+~/.openchamber-nsh/loop pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
+```
+
 | Task | Command |
 | --- | --- |
 | Take a copy, see the queue | `land copy NAME`, `land status [NAME]` |
