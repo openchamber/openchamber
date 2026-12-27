@@ -41,7 +41,6 @@ function EndpointInput(props: {
     <View class="group relative w-full min-w-0 flex-row items-center gap-2">
       <Input
         testID={props.testID}
-        role={props.type === "password" ? undefined : "textbox"}
         accessibilityLabel={props.label}
         accessibilityState={{ disabled: props.disabled }}
         value={props.value}

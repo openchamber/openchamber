@@ -68,7 +68,6 @@ export function PinField(props: PinFieldProps) {
             ref={(input) => { inputs[index] = input; }}
             testID={props.testID ? `${props.testID}-digit-${index + 1}` : undefined}
             class="h-full w-full rounded-[7px] bg-field-bg p-0 text-center font-mono text-sm leading-5 text-foreground outline-none disabled:opacity-50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-            role="textbox"
             accessibilityLabel={t("chat.sharedPage.pin.digit", { n: index + 1 })}
             accessibilityState={{ disabled: props.disabled, invalid: invalid() || undefined }}
             disabled={props.disabled}

@@ -273,7 +273,6 @@ export function ChatSearchBar(props: ChatSearchBarProps) {
       <Input
         testID={id("query")}
         ref={inputRef.set}
-        role="textbox"
         value={query()}
         placeholder={t("chat.search.placeholder")}
         accessibilityLabel={t("chat.search.placeholder")}

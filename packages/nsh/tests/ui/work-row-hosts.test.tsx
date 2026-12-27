@@ -41,16 +41,15 @@ for (const [kind, key] of [["run", "f2"], ["session", "f3"], ["worktree", "f4"]]
   test(`a half-typed name of a ${kind} on a phone survives a change of the list`, async () => {
     const app = await open("./work-row-hosts-app.tsx");
     const field = `label:${t("sessions.sidebar.session.rename.save")}`;
-    const input = `role:textbox`;
     await app.keyboard.press("f8");
     await app.waitFor(openRun);
     await app.keyboard.press(key);
     await app.waitFor(field);
-    await app.type(input, "Checks again");
+    await app.type(field, "Checks again");
     await app.keyboard.press("f7");
     await app.waitFor("text:change:2");
     await app.keyboard.press("x");
-    expect(app.value(input)).toBe("Checks againx");
+    expect(app.value(field)).toBe("Checks againx");
   });
 }
 

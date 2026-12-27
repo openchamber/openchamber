@@ -103,7 +103,8 @@ describe("DiffFindBar", () => {
 
   test("names every control and disables only navigation with no matches", async () => {
     const app = await english();
-    expect(app.accessibility(part("matches", "input"))).toMatchObject({ role: "textbox", name: "Find in changes", disabled: false });
+    expect(app.accessibility(part("matches", "input"))).toMatchObject({ name: "Find in changes", disabled: false });
+    expect(app.value(part("matches", "input"))).not.toBeNull();
     for (const [action, label] of [["previous", "Previous match"], ["next", "Next match"], ["close", "Close search"]]) {
       expect(app.accessibility(part("matches", action))).toMatchObject({ role: "button", name: label, disabled: false });
       expect(app.accessibility(part("no-matches", action))).toMatchObject({ role: "button", name: label, disabled: action !== "close" });

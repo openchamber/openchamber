@@ -59,7 +59,8 @@ describe("SettingsColorField", () => {
         expect(app.accessibility(selector(id, `preset-${index}`))).toMatchObject({ role: "button", name: label });
       }
       if (app.shows(selector(id, "hex"))) {
-        expect(app.accessibility(selector(id, "hex"))).toMatchObject({ role: "textbox", name: hex });
+        expect(app.accessibility(selector(id, "hex"))).toMatchObject({ name: hex });
+        expect(app.value(selector(id, "hex"))).not.toBeNull();
       }
     }
     expect(app.accessibility(selector(`${UNIT}-preset`, "preset-3"))?.pressed).toBe("true");
@@ -153,7 +154,7 @@ describe("SettingsColorField", () => {
     await app.press(selector(BASE, "custom"));
     const field = selector(BASE, "picker-hex");
     await app.waitFor(field);
-    expect(app.accessibility(field)).toMatchObject({ role: "textbox", name: "Color hex code" });
+    expect(app.accessibility(field)).toMatchObject({ name: "Color hex code" });
     expect(app.value(field)?.toLowerCase()).toBe("#808080");
     await app.clear(field);
     await app.type(field, "#2468AC");

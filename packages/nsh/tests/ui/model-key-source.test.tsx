@@ -61,7 +61,7 @@ describe("ModelKeySource", () => {
     const envLabel = "label:Environment variable with the OpenAI key";
     expect(app.accessibility(envLabel)?.name).toBe("Environment variable with the OpenAI key");
     expect(app.value(envLabel)).toBe("");
-    expect(app.accessibility("label:Anthropic key")).toMatchObject({ role: "textbox", name: "Anthropic key", disabled: false });
+    expect(app.accessibility("label:Anthropic key")).toMatchObject({ name: "Anthropic key", disabled: false });
     expect(app.value(KEY_FIELD)).toBe("");
   });
 

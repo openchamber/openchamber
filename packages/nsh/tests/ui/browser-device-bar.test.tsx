@@ -54,8 +54,6 @@ describe("BrowserDeviceBar", () => {
     const app = await openBar();
     for (const [part, role, name] of [
       ["preset", "combobox", "Préréglage d’appareil"],
-      ["width", "textbox", "Largeur du viewport"],
-      ["height", "textbox", "Hauteur du viewport"],
       ["rotate", "button", "Pivoter"],
       ["schemes", "group", "Apparence de la page"],
       ["system", "button", "Auto"],
@@ -63,6 +61,10 @@ describe("BrowserDeviceBar", () => {
       ["dark", "button", "Sombre"],
     ]) {
       expect(app.accessibility(selector(`${fill}-${part}`))).toMatchObject({ role, name });
+    }
+    for (const [part, name] of [["width", "Largeur du viewport"], ["height", "Hauteur du viewport"]]) {
+      expect(app.accessibility(selector(`${fill}-${part}`))?.name).toBe(name);
+      expect(app.value(selector(`${fill}-${part}`))).not.toBeNull();
     }
     expect(app.accessibility(selector(`${fill}-system`))?.pressed).toBe("true");
     expect(app.accessibility(selector(`${fill}-rotate`))?.disabled).toBe(true);

@@ -13,7 +13,7 @@ import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const prefix = "machine-provider-endpoint";
 const part = (state: string, name: string) => `id:${prefix}-${state}-${name}`;
-const input = (state: string, name: string) => `${part(state, name)} >> role:textbox`;
+const input = (state: string, name: string) => `${part(state, name)}`;
 
 async function openEndpoint() {
   const app = await openUnit(prefix, { height: 1600 });
@@ -108,14 +108,14 @@ describe("MachineProviderEndpoint", () => {
     expect(app.accessibility(part("ready", "summary"))?.expanded).toBe(true);
     expect(app.accessibility(part("ready", "submit"))).toMatchObject({ role: "button", name: replace, disabled: false });
     expect(app.accessibility(part("conflict", "submit"))).toMatchObject({ role: "button", name: copy, disabled: false });
-    expect(app.accessibility(input("ready", "url"))).toMatchObject({
-      role: "textbox", name: t("settings.providers.page.custom.field.baseURL.label"),
+    expect(app.accessibility(input("ready", "url"))?.children?.[0]).toMatchObject({
+      name: t("settings.providers.page.custom.field.baseURL.label"),
     });
-    expect(app.accessibility(input("ready", "key"))).toMatchObject({
-      role: "textbox", name: t("settings.providers.page.custom.field.apiKey.label"),
+    expect(app.accessibility(input("ready", "key"))?.children?.[0]).toMatchObject({
+      name: t("settings.providers.page.custom.field.apiKey.label"),
     });
-    expect(app.accessibility(input("conflict", "copy-id"))).toMatchObject({
-      role: "textbox", name: t("settings.providers.page.custom.field.providerID.label"),
+    expect(app.accessibility(input("conflict", "copy-id"))?.children?.[0]).toMatchObject({
+      name: t("settings.providers.page.custom.field.providerID.label"),
     });
   });
 

@@ -36,7 +36,6 @@ export function PreviewDomainField(props: PreviewDomainFieldProps = {}) {
       <View class={disabled() ? "group w-full min-w-0 shrink opacity-50" : "group w-full min-w-0 shrink"}>
         <Input
           testID={props.testID}
-          role="textbox"
           accessibilityLabel={label()}
           accessibilityState={{ disabled: disabled(), invalid: props.previewDomain?.invalid ?? false }}
           keyboardType="url"

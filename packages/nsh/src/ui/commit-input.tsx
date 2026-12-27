@@ -42,7 +42,6 @@ export function CommitInput(props: CommitInputProps) {
       <View class={`group relative w-full min-w-0 ${props.disabled ? "opacity-50" : ""}`}>
         <Input
           testID={props.testID}
-          role="textbox"
           accessibilityLabel={placeholder()}
           accessibilityState={{ disabled: props.disabled === true }}
           multiline

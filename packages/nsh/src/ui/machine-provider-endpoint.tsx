@@ -75,7 +75,6 @@ function EndpointField(props: {
           <FieldEdges radius={7} />
           <Input
             ref={props.inputRef}
-            role="textbox"
             accessibilityLabel={props.label}
             accessibilityState={{ disabled: props.disabled }}
             value={props.value}

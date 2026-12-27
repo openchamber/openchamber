@@ -179,7 +179,6 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
               <ColorField
                 ref={(node) => { pickerField = node; }}
                 testID={id("picker-hex")}
-                role="textbox"
                 accessibilityLabel={props.labels.hex}
                 class={`${FIELD_SURFACE} ${HEX_STYLE} h-7 px-2`}
               />
@@ -192,7 +191,6 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
         <View class="group relative h-7 w-24 shrink-0">
           <NativeInput
             testID={id("hex")}
-            role="textbox"
             value={draft()}
             onChange={({ value }) => draft.set(value)}
             onFocus={visit.onFocus}

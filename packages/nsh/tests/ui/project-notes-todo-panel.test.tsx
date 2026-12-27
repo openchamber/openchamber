@@ -63,7 +63,7 @@ describe("ProjectNotesTodoPanel", () => {
     expect(app.accessibility(control)?.name).toBe(label);
     await app.press(control);
     expect(app.accessibility(control)?.pressed).toBe("true");
-    await app.type(`role:textbox[${label}]`, "Release");
+    await app.type(part("base", "search-field-input"), "Release");
     expect(app.texts()).toContain("Release checklist");
     expect(app.texts()).not.toContain(peerNote.body);
     await app.keyboard.press("escape");

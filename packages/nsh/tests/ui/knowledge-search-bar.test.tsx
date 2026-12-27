@@ -53,7 +53,8 @@ describe("KnowledgeSearchBar", () => {
   test("the field and close button have their own accessible names and are enabled", async () => {
     const app = await openUnit(unit, {}, { case: base });
     expect(app.accessibility(`id:${base}`)?.role).toBe("search");
-    expect(app.accessibility(field)).toMatchObject({ role: "textbox", name: "Search OpenChamber" });
+    expect(app.accessibility(field)).toMatchObject({ name: "Search OpenChamber" });
+    expect(app.value(field)).not.toBeNull();
     expect(app.accessibility(close)).toMatchObject({ role: "button", name: "Close search" });
     expect(app.enabled(field)).toBe(true);
     expect(app.enabled(close)).toBe(true);

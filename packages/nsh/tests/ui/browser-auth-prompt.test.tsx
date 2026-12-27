@@ -65,7 +65,8 @@ describe("BrowserAuthPrompt", () => {
       expect(app.accessibility(selector(`${BASE}-${part}`))).toMatchObject({ role, name });
     }
     expect(app.accessibility("label:Username")?.name).toBe("Username");
-    expect(app.accessibility("label:Password")).toMatchObject({ role: "textbox", name: "Password" });
+    expect(app.accessibility("label:Password")).toMatchObject({ name: "Password" });
+    expect(app.value("label:Password")).toBe("");
     for (const part of ["username", "password", "cancel", "sign-in"]) {
       expect(app.enabled(selector(`${BASE}-${part}`))).toBe(true);
     }

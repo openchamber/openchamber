@@ -47,7 +47,7 @@ describe("CommitSection", () => {
       const message = messages.get(node.testID ?? "");
       if (!message || !node.text) return node;
       expect(node.text.endsWith(message)).toBe(true);
-      expect(app.value(`id:${node.testID} >> role:textbox`)).toBe(message);
+      expect(app.value(`id:${node.testID} >> label:Commit message`)).toBe(message);
       return { ...node, text: node.text.slice(0, -message.length) };
     });
     expectReactTexts(app, drawn);

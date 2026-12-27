@@ -77,7 +77,7 @@ describe("PreviewDomainField", () => {
       const value = phase === "saving" ? savingDomain
         : phase === "retrying" ? retryDomain
           : phase === "invalid" || phase === "save-failed-invalid" ? invalidDomain : storedValue ?? "";
-      expect(app.accessibility(selector(id))).toMatchObject({ role: "textbox", name: label, disabled });
+      expect(app.accessibility(selector(id))).toMatchObject({ name: label, disabled });
       expect(app.value(selector(id))).toBe(value);
     }
     for (const { id } of previewDomainFieldStates.filter(({ phase, storedValue }) => phase === "saving" || phase === "retrying" || storedValue === undefined)) {

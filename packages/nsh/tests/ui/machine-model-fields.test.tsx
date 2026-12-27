@@ -142,7 +142,7 @@ describe("MachineModelFields", () => {
         expect(app.accessibility(`id:${id}-${price}`)).toMatchObject({ role: "spinbutton", name: "", disabled: false });
         expect(app.value(`id:${id}-${price}`)).toBe(value[price] == null ? "" : String(value[price]));
       }
-      expect(app.accessibility(`id:${id}-variants`)).toMatchObject({ role: "textbox", name: "", disabled: false });
+      expect(app.accessibility(`id:${id}-variants`)).toMatchObject({ name: "", disabled: false });
       expect(app.value(`id:${id}-variants`)).toBe(value.variants?.join(", ") ?? "");
     }
   });

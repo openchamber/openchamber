@@ -38,12 +38,13 @@ test("a half-typed name in the sheet survives new sessions arriving", async () =
   await app.waitFor("text:Beta first");
   await app.longPress("text:Beta first");
   await app.press(`text:${t("sessions.sidebar.session.menu.rename")}`);
-  await app.waitFor("role:textbox");
-  await app.type("role:textbox", "Checks again");
+  const field = `label:${t("sessions.sidebar.session.rename.save")}`;
+  await app.waitFor(field);
+  await app.type(field, "Checks again");
   await app.keyboard.press("f7");
   await app.waitFor("text:Added 1");
   await app.keyboard.press("x");
-  expect(app.value("role:textbox")).toBe("Checks againx");
+  expect(app.value(field)).toBe("Checks againx");
 });
 
 test("New chat in the sheet opens the store's new-session draft and tells the host", async () => {
@@ -134,7 +135,7 @@ test("the AI name button in the sheet's rename form can be pressed once the chat
   await app.waitFor("text:Beta first");
   await app.longPress("text:Beta first");
   await app.press(`text:${t("sessions.sidebar.session.menu.rename")}`);
-  await app.waitFor("role:textbox");
+  await app.waitFor(`label:${t("sessions.sidebar.session.rename.save")}`);
   await app.waitUntil(() => app.accessibility(`label:${t("sessions.aiRename.action")}`)?.state?.disabled !== true);
 });
 

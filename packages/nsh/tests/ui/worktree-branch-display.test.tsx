@@ -51,7 +51,8 @@ describe("WorktreeBranchDisplay", () => {
   test("exposes the translated names and roles of the editor controls", async () => {
     const app = await openDisplay();
     expect(app.accessibility(`${row("base")}-edit`)).toMatchObject({ role: "button", name: rename, disabled: false });
-    expect(app.accessibility(`${row("editing")}-input`)).toMatchObject({ role: "textbox", name: input });
+    expect(app.accessibility(`${row("editing")}-input`)).toMatchObject({ name: input });
+    expect(app.value(`${row("editing")}-input`)).not.toBeNull();
     expect(app.accessibility(`${row("editing")}-save`)).toMatchObject({ role: "button", name: save, disabled: false });
     expect(app.accessibility(`${row("editing")}-cancel`)).toMatchObject({ role: "button", name: cancel, disabled: false });
     for (const state of ["locked", "hidden", "detached"]) expect(app.shows(`${row(state)}-edit`)).toBe(false);

@@ -145,7 +145,6 @@ describe("DirtyBranchSwitchDialog", () => {
       description: "Switching to feature/git-history is paused so your 3 changed files are not lost. Commit them, or revert them first.",
     });
     for (const [part, role, name] of [
-      ["message", "textbox", "Commit message"],
       ["push", "checkbox", "Push after commit"],
       ["generate", "button", "Generate"],
       ["commit", "button", "Commit and switch"],
@@ -154,6 +153,8 @@ describe("DirtyBranchSwitchDialog", () => {
     ]) {
       expect(app.accessibility(selector(base, part))).toMatchObject({ role, name, disabled: false });
     }
+    expect(app.accessibility(selector(base, "message"))).toMatchObject({ name: "Commit message", disabled: false });
+    expect(app.value(selector(base, "message"))).toBe("");
     expect(checked(app, base)).toBe("false");
   });
 

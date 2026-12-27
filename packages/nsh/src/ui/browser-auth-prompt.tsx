@@ -93,7 +93,6 @@ function SignInForm(props: {
               autoComplete="off"
               autoCapitalize="none"
               autoCorrect={false}
-              role="textbox"
               accessibilityLabel={passwordLabel()}
               submitBehavior="submit"
               class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground selection:bg-interactive-selection"

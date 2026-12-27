@@ -68,7 +68,6 @@ export function WorktreeBranchDisplay(props: WorktreeBranchDisplayProps) {
       <Icon name="git-branch" class="size-4 text-primary" />
       <Input
         testID={id("input")}
-        role="textbox"
         accessibilityLabel={t("gitView.branch.namePlaceholder")}
         placeholder={t("gitView.branch.namePlaceholder")}
         value={draft() ?? ""}

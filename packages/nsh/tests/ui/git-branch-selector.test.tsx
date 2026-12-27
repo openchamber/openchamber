@@ -150,7 +150,8 @@ describe("BranchSelector", () => {
     const app = await openPicker();
     await app.press(node(CREATE));
     await app.waitFor(node(NEW_NAME));
-    expectControl(app, node(NEW_NAME), "textbox", "New branch name");
+    expect(app.accessibility(node(NEW_NAME))?.name).toBe("New branch name");
+    expect(app.value(node(NEW_NAME))).toBe("");
     expectControl(app, node(CONFIRM), "button", "Create");
     expectControl(app, node(CANCEL), "button", "Cancel");
     await expect(app.press(node(CONFIRM))).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });

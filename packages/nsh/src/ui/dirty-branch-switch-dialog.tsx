@@ -124,7 +124,6 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
             <FieldEdges radius={8} />
             <NativeInput
               testID={id("message")}
-              role="textbox"
               accessibilityLabel={placeholder()}
               accessibilityState={{ disabled: isProcessing() }}
               value={commitMessage()}

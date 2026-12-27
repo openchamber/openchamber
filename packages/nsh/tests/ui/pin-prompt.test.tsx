@@ -60,8 +60,8 @@ describe("PinPrompt", () => {
     expect(app.accessibility(`id:${id}-status`)?.name).toBe(hint);
     for (const n of digits) {
       const field = app.accessibility(digit(id, n));
-      expect({ role: field?.role, name: field?.name, enabled: app.enabled(digit(id, n)), value: app.value(digit(id, n)) }).toEqual({
-        role: "textbox", name: `PIN-Ziffer ${n}`, enabled: true, value: "",
+      expect({ name: field?.name, enabled: app.enabled(digit(id, n)), value: app.value(digit(id, n)) }).toEqual({
+        name: `PIN-Ziffer ${n}`, enabled: true, value: "",
       });
     }
   });

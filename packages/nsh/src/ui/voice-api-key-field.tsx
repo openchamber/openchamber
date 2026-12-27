@@ -53,7 +53,6 @@ export function VoiceApiKeyField(props: VoiceApiKeyFieldProps) {
       <Input
         ref={(node) => { input = node; }}
         testID={props.testID ? `${props.testID}-input` : undefined}
-        role="textbox"
         accessibilityLabel={t("settings.voice.page.field.apiKey")}
         accessibilityState={{ disabled: isSaving() }}
         masked

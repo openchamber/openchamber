@@ -50,7 +50,8 @@ describe("ChatSearchBar", () => {
     const app = await openSearch();
     expect(app.accessibility(id(empty))?.role).toBe("search");
     for (const bar of [empty, matches]) {
-      expect(app.accessibility(id(`${bar}-query`))).toMatchObject({ role: "textbox", name: "Rechercher dans cette conversation" });
+      expect(app.accessibility(id(`${bar}-query`))).toMatchObject({ name: "Rechercher dans cette conversation" });
+      expect(app.value(id(`${bar}-query`))).not.toBeNull();
       expect(app.accessibility(id(`${bar}-previous`))).toMatchObject({ role: "button", name: "Résultat précédent", disabled: bar === empty });
       expect(app.accessibility(id(`${bar}-next`))).toMatchObject({ role: "button", name: "Résultat suivant", disabled: bar === empty });
       expect(app.accessibility(id(`${bar}-close`))).toMatchObject({ role: "button", name: "Fermer la recherche", disabled: false });

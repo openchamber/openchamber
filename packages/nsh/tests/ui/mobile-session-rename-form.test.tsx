@@ -44,7 +44,8 @@ describe("MobileSessionRenameForm", () => {
   test("names the textbox and the actions, and exposes the AI hint and disabled state", async () => {
     const app = await openUnit(unit);
     for (const { id, ai } of mobileSessionRenameFormStates) {
-      expect(app.accessibility(`id:${id}-input`)).toMatchObject({ role: "textbox", name: "Save session name" });
+      expect(app.accessibility(`id:${id}-input`)).toMatchObject({ name: "Save session name" });
+      expect(app.value(`id:${id}-input`)).not.toBeNull();
       expect(app.accessibility(`id:${id}-save`)).toMatchObject({ role: "button", name: "Save session name", disabled: false });
       expect(app.accessibility(`id:${id}-cancel`)).toMatchObject({ role: "button", name: "Cancel renaming session", disabled: false });
       if (ai) {

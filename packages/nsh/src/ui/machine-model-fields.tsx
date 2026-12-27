@@ -241,7 +241,6 @@ export function MachineModelFields(props: MachineModelFieldsProps) {
         <SettingsStackedField label={t("settings.providers.page.custom.models.variantsLabel")}>
           <ModelInput
             testID={id("variants")}
-            role="textbox"
             defaultValue={initialVariants}
             onChange={({ value }) => patch({ variants: value.split(",").map((part) => part.trim()).filter(Boolean) })}
           />

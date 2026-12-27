@@ -76,7 +76,8 @@ describe("VoiceApiKeyField", () => {
   test("fields and remove buttons expose translated roles and names", async () => {
     const app = await openField();
     for (const { id, props } of voiceApiKeyFieldStates) {
-      expect(app.accessibility(`id:${id}-input`)).toMatchObject({ role: "textbox", name: inputLabel, disabled: false });
+      expect(app.accessibility(`id:${id}-input`)).toMatchObject({ name: inputLabel, disabled: false });
+      expect(app.value(`id:${id}-input`)).not.toBeNull();
       const button = app.accessibility(`id:${id}-remove`);
       if (props.kind === "openai") expect(button).toBeNull();
       else expect(button).toMatchObject({ role: "button", name: removeLabel, disabled: false });

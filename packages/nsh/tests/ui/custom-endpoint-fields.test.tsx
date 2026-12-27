@@ -104,8 +104,8 @@ describe("CustomEndpointFields", () => {
       ["format", "group", "API format"],
       ["systemone", "button", "System One"],
       ["decisions", "button", "Decisions"],
-      ["url", "textbox", "Endpoint URL"],
-      ["model", "textbox", "Model"],
+      ["url", undefined, "Endpoint URL"],
+      ["model", undefined, "Model"],
       ["key", undefined, "API key"],
       ["save", "button", "Save"],
       ["remove", "button", "Remove endpoint"],
@@ -119,6 +119,7 @@ describe("CustomEndpointFields", () => {
       const node = app.accessibility(field("decisions", part));
       expect(node?.name).toBe(name);
       expect(node?.role ?? undefined).toBe(role);
+      if (role === undefined) expect(app.value(field("decisions", part))).not.toBeNull();
     }
     expectDisabled(app, "empty", ["save", "test"]);
     for (const part of ["save", "test"]) {

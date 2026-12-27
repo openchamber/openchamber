@@ -54,7 +54,6 @@ function CredentialField(props: {
         <Input
           ref={(ref) => { input = ref; }}
           testID={props.id}
-          role="textbox"
           accessibilityLabel={label()}
           value={props.value}
           placeholder={props.placeholder}

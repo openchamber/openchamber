@@ -95,7 +95,6 @@ export function MobileSessionRenameForm(props: MobileSessionRenameFormProps) {
     >
       <Input
         testID={id("input")}
-        role="textbox"
         accessibilityLabel={t("sessions.sidebar.session.rename.save")}
         placeholder={props.placeholder ?? t("sessions.sidebar.session.menu.rename")}
         autoFocus

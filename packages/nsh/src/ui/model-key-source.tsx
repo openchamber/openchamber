@@ -112,7 +112,6 @@ export function ModelKeySource(props: ModelKeySourceProps) {
             <FieldEdges radius={7} />
             <NativeInput
               masked
-              role="textbox"
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="off"

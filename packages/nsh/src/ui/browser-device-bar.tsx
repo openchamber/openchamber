@@ -109,7 +109,6 @@ export function BrowserDeviceBar(props: BrowserDeviceBarProps) {
             {side === "height" ? <Text class="text-[12.5px] leading-[18px] text-muted-foreground" accessibilityElementsHidden>×</Text> : null}
             <Input
               testID={id(side)}
-              role="textbox"
               accessibilityLabel={t(side === "width" ? "contextPanel.browser.device.width" : "contextPanel.browser.device.height")}
               value={String(size()?.[side] ?? "")}
               placeholder={panelSize()[side] > 0 ? String(panelSize()[side]) : ""}

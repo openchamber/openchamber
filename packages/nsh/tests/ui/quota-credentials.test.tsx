@@ -98,7 +98,7 @@ describe("QuotaCredentials", () => {
       ["exe", "usageToken", "Usage API token"], ["exe-narrow", "usageToken", "Usage API token"],
       ["error", "platformApiKey", "Platform API key"], ["rtl", "platformApiKey", "Platform API key"],
     ]) {
-      expect(app.accessibility(part(state, field))).toMatchObject({ role: "textbox", name, disabled: false });
+      expect(app.accessibility(part(state, field))).toMatchObject({ name, disabled: false });
       expect(app.value(part(state, field))).toBe("");
     }
     for (const { id, props, status } of quotaCredentialsStates) {

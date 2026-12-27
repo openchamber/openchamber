@@ -47,7 +47,6 @@ describe("PinField", () => {
       expect(values(app, id)).toEqual(empty);
       for (const index of indexes) {
         expect(app.accessibility(digit(id, index))).toMatchObject({
-          role: "textbox",
           name: `الرقم ${index} من رمز PIN`,
           disabled: props.disabled === true,
         });

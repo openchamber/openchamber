@@ -87,7 +87,6 @@ function DiscoveryField(props: DiscoveryFieldProps) {
           autoCorrect={false}
           autoCapitalize="none"
           submitBehavior="submit"
-          role="textbox"
           accessibilityLabel={props.label}
           accessibilityState={{ disabled: props.disabled }}
           onChange={({ value }) => props.onChange(value)}

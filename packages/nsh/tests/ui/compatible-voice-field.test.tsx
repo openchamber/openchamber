@@ -66,7 +66,7 @@ describe("CompatibleVoiceField", () => {
   test("uncommitted, loading and empty lists keep the saved voice in an enabled textbox", async () => {
     const app = await openUnit(UNIT);
     for (const state of ["base", "loading", "empty", "enterprise"]) {
-      expect(app.accessibility(input(state))).toMatchObject({ role: "textbox", name: "Voice", disabled: false });
+      expect(app.accessibility(input(state))).toMatchObject({ name: "Voice", disabled: false });
       expect(app.value(input(state))).toBe(SAVED_VOICE);
       expect(app.count(short(state))).toBe(0);
       expect(app.count(action(state))).toBe(0);
@@ -99,7 +99,7 @@ describe("CompatibleVoiceField", () => {
 
   test("an unlisted saved voice is preserved and shown in a Custom voice ID textbox", async () => {
     const app = await openCase("short-missing");
-    expect(app.accessibility(input("short-missing"))).toMatchObject({ role: "textbox", name: "Custom voice ID", disabled: false });
+    expect(app.accessibility(input("short-missing"))).toMatchObject({ name: "Custom voice ID", disabled: false });
     expect(app.texts()).toContain("Custom…");
     expect(app.value(input("short-missing"))).toBe(SAVED_VOICE);
     expect(changed(app, SAVED_VOICE)).toBe(0);

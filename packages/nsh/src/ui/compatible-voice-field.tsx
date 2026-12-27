@@ -141,7 +141,6 @@ export function CompatibleVoiceField(props: CompatibleVoiceFieldProps) {
             <Input
               testID={part(props.testID, "input")}
               ref={(node) => { input = node; }}
-              role="textbox"
               value={voice()}
               onFocus={() => inputFocused.set(true)}
               onBlur={() => {

@@ -445,7 +445,6 @@ export function BranchSelector(props: BranchSelectorProps) {
                   <Input
                     {...focusControl("name")}
                     testID={id("new-name")}
-                    role="textbox"
                     accessibilityLabel={newNameLabel()}
                     placeholder={newNameLabel()}
                     value={newBranchName()}

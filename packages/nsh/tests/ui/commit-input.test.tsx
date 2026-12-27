@@ -34,7 +34,6 @@ describe("CommitInput", () => {
       const expected = reactLight.nodes.find((node: { testID: string | null }) => node.testID === id);
       expect(app.value(`id:${id}`)).toBe(expected?.text ?? "");
       expect(app.accessibility(`id:${id}`)).toMatchObject({
-        role: "textbox",
         name: props.placeholder ?? "Commit message",
         disabled: props.disabled === true,
       });

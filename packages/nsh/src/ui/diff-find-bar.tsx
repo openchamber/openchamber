@@ -119,7 +119,6 @@ export function DiffFindBar(props: DiffFindBarProps) {
           <Input
             ref={(input) => inputRef.set(input)}
             testID={id("input")}
-            role="textbox"
             accessibilityLabel={t("diffFind.placeholder")}
             placeholder={t("diffFind.placeholder")}
             value={props.query}

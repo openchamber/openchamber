@@ -134,7 +134,6 @@ export function KnowledgeSearchBar(props: KnowledgeSearchBarProps) {
       <Input
         ref={(node) => { input = node; }}
         testID={id("input")}
-        role="textbox"
         value={props.query}
         placeholder={props.placeholder}
         accessibilityLabel={props.placeholder}

@@ -64,8 +64,9 @@ describe("MachineProviderDiscovery", () => {
       const busy = discovery?.status === "loading";
       for (const field of ["url", "key"] as const) {
         expect(app.accessibility(`id:${id}-${field}`)).toMatchObject({
-          role: "textbox", name: labels[field], disabled: busy,
+          name: labels[field], disabled: busy,
         });
+        expect(app.value(`id:${id}-${field}`)).not.toBeNull();
       }
       expect(app.accessibility(`id:${id}-submit`)).toMatchObject({
         role: "button", name: busy ? labels.loading : labels.submit, disabled: busy || !baseURL,
