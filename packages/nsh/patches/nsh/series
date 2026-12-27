@@ -247,3 +247,4 @@ text-view-summary-looks.patch
 web-wheel-stays-in-popup-lists.patch
 set-routes-tests-wait-for-pages.patch
 web-copy-html.patch
+web-app-focus-keeps-showing.patch

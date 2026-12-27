@@ -1,0 +1,531 @@
+--- a/crates/nsh-core/src/core/classes.rs
++++ b/crates/nsh-core/src/core/classes.rs
+@@ -594,7 +594,10 @@
+         let id = self.nodes[key as usize].id;
+         if focused {
+             self.focus = (key != self.root).then_some((key, id));
+-            self.focus_visible = self.focus_shows(key);
++            // `focus_by_keys` still tells of the focus this one follows.
++            let kept = self.app_focus.take() == Some(id) && self.focus_by_keys;
++            self.focus_visible = kept || self.focus_shows(key);
++            self.focus_by_keys = kept || self.keyboard_moves_focus();
+             // The focus a dialog gave its first control as it opened: no
+             // hint for it (`Core::modal_focus_given`).
+             let given_by_modal = self.modal_focus_given.take() == Some(id);
+@@ -610,6 +613,12 @@
+         } else if self.focus == Some((key, id)) {
+             self.focus = None;
+             self.blur_held = true;
++            // Taken off by the user, not by a move of the app's: the next
++            // focus shows by the user's last input alone.
++            if !std::mem::take(&mut self.app_blur) && self.app_focus.is_none() {
++                self.focus_visible = false;
++                self.focus_by_keys = false;
++            }
+         } else {
+             return;
+         }
+@@ -629,6 +638,14 @@
+         self.restoring_modal_focus = false;
+         self.modal_focus_given = None;
+         self.modality = Some(modality);
++        self.app_focus = None;
++        self.app_blur = false;
++        if self.focus.is_none() {
++            self.focus_visible = false;
++            self.focus_by_keys = false;
++        } else if modality == InputModality::Keyboard {
++            self.focus_by_keys = true;
++        }
+         self.components.runtime.set_input_modality(modality);
+         if modality == InputModality::Keyboard && self.focus.is_some() && !self.focus_visible {
+             self.focus_visible = true;
+@@ -636,6 +653,26 @@
+         }
+     }
+ 
++    /// The app's `focus()` or `blur()` goes out to the platform for `id`.
++    /// In a browser a focus a script moves shows if the one before it
++    /// showed, whatever the user's last input: a menu opened by a click on
++    /// a button whose focus shows marks its rows as the button was. A field
++    /// passes that on only once something is typed in it. Kept to
++    /// the web, whose moves the page reports as they happen.
++    pub(super) fn note_app_focus(&mut self, id: NodeId, focus: bool) {
++        if self.components.environment.os != crate::platform::Os::Web {
++            return;
++        }
++        let held = self.focus.map(|(_, id)| id);
++        if focus {
++            if held != Some(id) {
++                self.app_focus = Some(id);
++            }
++        } else if held.is_some_and(|held| id == held || id == crate::ROOT_ID) {
++            self.app_blur = true;
++        }
++    }
++
+     /// Whether the focus coming to `key` shows (`focus-visible:`), the
+     /// one rule every platform follows, after CSS's `:focus-visible`: an
+     /// input that edits always shows it (it takes typing), any other view
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -526,6 +526,8 @@
+     decorates: bool,
+     /// Everything but the text style, which comes from the node's style.
+     config: InputConfig,
++    /// `autoFocus` went to the platform, which focuses the input for it once.
++    auto_focused: bool,
+     /// Last content box sent to the platform.
+     content: Option<Bounds<Points>>,
+     /// Last size `onContentSizeChange` reported.
+@@ -2239,6 +2241,15 @@
+     /// The focus shows (`focus-visible:`), decided when it was reported
+     /// (`classes::focus_shows`) and again when a key is typed.
+     focus_visible: bool,
++    /// The focus shows for the keyboard, not only as a field that edits
++    /// always does: what a focus the app moves on the web takes over.
++    focus_by_keys: bool,
++    /// Web: the view the app's last `focus()` went out for, until the
++    /// platform reports it or the user acts (`classes::note_app_focus`).
++    app_focus: Option<NodeId>,
++    /// Web: the app's `blur()` went out for the focus, as `app_focus`, or
++    /// a dialog opened, which the page takes the focus off for.
++    app_blur: bool,
+     /// The keyboard moved the focus, on a platform whose tooltips follow
+     /// it (`classes::focus_shows_hints`), decided when it was reported
+     /// and kept until it moves again, whatever is typed meanwhile: only
+@@ -2620,6 +2631,9 @@
+             focus_within_changed: false,
+             modality: None,
+             focus_visible: false,
++            focus_by_keys: false,
++            app_focus: None,
++            app_blur: false,
+             focus_by_keyboard: false,
+             focus_by_pointer: false,
+             pointer_keymap: None,
+@@ -5081,6 +5095,9 @@
+                 if id == crate::ROOT_ID {
+                     self.remember_app_menu(desktop);
+                 }
++            }
++            if matches!(command, Command::Focus | Command::Blur) {
++                self.note_app_focus(id, matches!(command, Command::Focus));
+             }
+             // Lists resolved theirs in `update_lists`; a scroll view can
+             // still scroll to its end.
+@@ -10589,16 +10606,21 @@
+                 || !self.displayed_in_tree(modal)
+                 // A window of the app's own is no dialog.
+                 || self.window_ids.values().any(|(root, _)| *root == node.id)
+-                || node.root.as_ref().is_some_and(|r| r.keeps_focus)
+             {
+                 continue;
+             }
++            let keeps_focus = node.root.as_ref().is_some_and(|r| r.keeps_focus);
+             if self
+                 .focus
+                 .is_some_and(|(key, _)| self.is_ancestor(modal, key))
+             {
+                 continue;
+             }
++            self.app_blur = self.focus.is_some()
++                && self.components.environment.os == crate::platform::Os::Web;
++            if keeps_focus {
++                continue;
++            }
+             let inside = |this: &Self, id: NodeId| {
+                 this.key(id).is_ok_and(|key| this.is_ancestor(modal, key))
+             };
+@@ -12013,6 +12035,14 @@
+                     });
+                 }
+             }
++            // The page focuses the field itself: the app's move, as its `focus()`.
++            if flags & dirty::INPUT != 0
++                && let Some(input) = &mut self.nodes[key as usize].input
++                && input.config.auto_focus
++                && !std::mem::replace(&mut input.auto_focused, true)
++            {
++                self.note_app_focus(id, true);
++            }
+             if flags & dirty::TEXT_MOUNT != 0 {
+                 self.queue_text(key);
+             }
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -15398,6 +15398,245 @@
+ }
+ 
+ #[test]
++fn on_the_web_a_focus_the_app_moves_shows_as_the_one_before_it_did() {
++    use crate::{
++        platform::{InputModality, Os},
++        tailwind::state::FOCUSED,
++    };
++    // A menu's button (2) and two of its rows (4, 6).
++    let open = |os| {
++        let mut c = core();
++        c.set_environment(crate::element::Environment {
++            os,
++            ..Default::default()
++        });
++        views(&mut c, &[(2, ROOT_ID, ""), (4, ROOT_ID, ""), (6, ROOT_ID, "")]);
++        c.commit();
++        c
++    };
++    let app = |c: &mut Core<FakeEngine>, id, command| {
++        c.commands.push((id, command));
++        c.commit();
++    };
++    let moves = |c: &mut Core<FakeEngine>, from, to| {
++        c.set_states(from, 0);
++        c.set_states(to, FOCUSED);
++        c.commit();
++    };
++    for (os, shows) in [(Os::Web, true), (Os::Linux, false)] {
++        let mut c = open(os);
++        // Escape gave the button the focus; a click then opens its menu.
++        c.set_input_modality(InputModality::Keyboard);
++        c.set_states(2, FOCUSED);
++        c.commit();
++        c.set_input_modality(InputModality::Pointer);
++        app(&mut c, 4, Command::Focus);
++        moves(&mut c, 2, 4);
++        assert_eq!(focus_visible(&c, 4), shows, "{os:?}: the row pointed at");
++        // Off the row, over a separator, and on to the next.
++        app(&mut c, 4, Command::Blur);
++        c.set_states(4, 0);
++        c.run_frame(crate::time::now());
++        c.commit();
++        assert!(!focus_visible(&c, 4));
++        app(&mut c, 6, Command::Focus);
++        c.set_states(6, FOCUSED);
++        c.commit();
++        assert_eq!(focus_visible(&c, 6), shows, "{os:?}: the next row");
++        // A press moves it to the button: neither it nor the app's next move shows.
++        moves(&mut c, 6, 2);
++        assert!(!focus_visible(&c, 2));
++        app(&mut c, 4, Command::Focus);
++        moves(&mut c, 2, 4);
++        assert!(!focus_visible(&c, 4));
++        // The app's `focus()` that answers a press is the press's.
++        c.set_input_modality(InputModality::Keyboard);
++        c.set_input_modality(InputModality::Pointer);
++        app(&mut c, 6, Command::Focus);
++        c.set_input_modality(InputModality::Pointer);
++        moves(&mut c, 4, 6);
++        assert!(!focus_visible(&c, 6));
++    }
++    // A press on nothing takes the focus off.
++    let mut c = open(Os::Web);
++    c.set_input_modality(InputModality::Keyboard);
++    c.set_states(2, FOCUSED);
++    c.commit();
++    c.set_input_modality(InputModality::Pointer);
++    c.set_states(2, 0);
++    c.run_frame(crate::time::now());
++    c.commit();
++    app(&mut c, 4, Command::Focus);
++    c.set_states(4, FOCUSED);
++    c.commit();
++    assert!(!focus_visible(&c, 4));
++}
++
++#[test]
++fn on_the_web_a_field_passes_its_shown_focus_on_only_once_typed_in() {
++    use crate::{
++        platform::{InputModality, Os},
++        tailwind::state::FOCUSED,
++    };
++    // A menu a click opened: its search field (2) has the focus, and the
++    // app moves it to the row (4) the mouse comes over.
++    for typed in [false, true] {
++        let mut c = core();
++        c.set_environment(crate::element::Environment {
++            os: Os::Web,
++            ..Default::default()
++        });
++        apply(
++            &mut c,
++            vec![
++                Op::Create {
++                    id: 2,
++                    tag: Tag::Input,
++                },
++                Op::Insert {
++                    parent: ROOT_ID,
++                    child: 2,
++                    before: None,
++                },
++            ],
++        );
++        views(&mut c, &[(4, ROOT_ID, "")]);
++        c.commit();
++        c.set_input_modality(InputModality::Pointer);
++        c.commands.push((2, Command::Focus));
++        c.commit();
++        c.set_states(2, FOCUSED);
++        c.commit();
++        assert!(focus_visible(&c, 2), "a field always shows its focus");
++        if typed {
++            c.set_input_modality(InputModality::Keyboard);
++            c.commit();
++        }
++        c.commands.push((4, Command::Focus));
++        c.commit();
++        c.set_states(2, 0);
++        c.set_states(4, FOCUSED);
++        c.commit();
++        assert_eq!(focus_visible(&c, 4), typed);
++    }
++}
++
++#[test]
++fn on_the_web_an_auto_focus_field_keeps_what_the_focus_before_it_showed() {
++    use crate::{
++        platform::{InputModality, Os},
++        tailwind::state::FOCUSED,
++    };
++    // Tab or a press brought the focus to a menu's button (2); a click
++    // opens the menu, whose search field (4) the page focuses, and the
++    // mouse comes over a row (6).
++    for (first, shows) in [
++        (InputModality::Keyboard, true),
++        (InputModality::Pointer, false),
++    ] {
++        let mut c = core();
++        c.set_environment(crate::element::Environment {
++            os: Os::Web,
++            ..Default::default()
++        });
++        views(&mut c, &[(2, ROOT_ID, "")]);
++        c.commit();
++        c.set_input_modality(first);
++        c.set_states(2, FOCUSED);
++        c.commit();
++        c.set_input_modality(InputModality::Pointer);
++        apply(
++            &mut c,
++            vec![
++                Op::Create {
++                    id: 4,
++                    tag: Tag::Input,
++                },
++                Op::SetProp {
++                    id: 4,
++                    prop: Prop::AutoFocus(true),
++                },
++                Op::Insert {
++                    parent: ROOT_ID,
++                    child: 4,
++                    before: None,
++                },
++            ],
++        );
++        views(&mut c, &[(6, ROOT_ID, "")]);
++        c.commit();
++        c.set_states(2, 0);
++        c.set_states(4, FOCUSED);
++        c.commit();
++        assert!(focus_visible(&c, 4));
++        c.commands.push((6, Command::Focus));
++        c.commit();
++        c.set_states(4, 0);
++        c.set_states(6, FOCUSED);
++        c.commit();
++        assert_eq!(focus_visible(&c, 6), shows, "{first:?}");
++    }
++}
++
++#[test]
++fn on_the_web_a_dialog_shows_its_first_focus_as_its_button_did() {
++    use crate::{
++        platform::{InputModality, Os},
++        tailwind::state::FOCUSED,
++    };
++    // `auto`: the dialog's `autoFocus`; without it the app gives the focus.
++    for (shows, auto) in [(true, true), (false, true), (true, false), (false, false)] {
++        let mut c = core();
++        c.set_environment(crate::element::Environment {
++            os: Os::Web,
++            ..Default::default()
++        });
++        views(&mut c, &[(2, ROOT_ID, "")]);
++        c.commit();
++        // Escape closed the dialog and gave its button the focus, or a
++        // press did; a click opens it (again).
++        c.set_input_modality(if shows {
++            InputModality::Keyboard
++        } else {
++            InputModality::Pointer
++        });
++        c.set_states(2, FOCUSED);
++        c.commit();
++        c.set_input_modality(InputModality::Pointer);
++        apply(
++            &mut c,
++            vec![
++                Op::Create {
++                    id: 10,
++                    tag: Tag::Modal,
++                },
++                Op::SetProp {
++                    id: 10,
++                    prop: Prop::Modal(crate::ops::ModalProp::AutoFocus(auto)),
++                },
++                Op::Insert {
++                    parent: ROOT_ID,
++                    child: 10,
++                    before: None,
++                },
++            ],
++        );
++        views(&mut c, &[(12, 10, "")]);
++        c.commit();
++        // The page takes the focus off the button; the app gives it to the
++        // dialog's first control a frame later.
++        c.set_states(2, 0);
++        c.run_frame(crate::time::now());
++        c.commit();
++        c.commands.push((12, Command::Focus));
++        c.commit();
++        c.set_states(12, FOCUSED);
++        c.commit();
++        assert_eq!(focus_visible(&c, 12), shows, "autoFocus={auto}");
++    }
++}
++
++#[test]
+ fn a_part_projected_focused_shows_focus_visible_while_the_focus_does() {
+     use crate::{
+         platform::InputModality,
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -2375,8 +2375,8 @@
+     /// The user gave the surface input with `modality`: a pointer, finger
+     /// or pen going down, or a key pressed (not a modifier alone). Called
+     /// for every such event, before the platform acts on it, so it reaches
+-    /// the core ahead of the focus move it causes; only a change crosses
+-    /// to the engine. The core shows the keyboard focus by it
++    /// the core ahead of the focus move it causes. Every press crosses to
++    /// the engine, and of the keys only the first after one. The core shows the keyboard focus by it
+     /// (`focus-visible:`; [`nsh_core::Core::set_input_modality`]).
+     pub fn set_input_modality(&self, modality: nsh_core::platform::InputModality) {
+         use std::sync::atomic::Ordering;
+@@ -2384,7 +2384,10 @@
+             nsh_core::platform::InputModality::Keyboard => 1,
+             nsh_core::platform::InputModality::Pointer => 2,
+         };
+-        if self.modality.swap(code, Ordering::Relaxed) != code {
++        // Each press starts over what a focus the app moves shows
++        // (`Core::set_input_modality`), so none is left out.
++        let press = modality == nsh_core::platform::InputModality::Pointer;
++        if self.modality.swap(code, Ordering::Relaxed) != code || press {
+             let _ = self.tx.send(Message::Modality(modality));
+         }
+     }
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -5741,7 +5741,8 @@
+   }
+ 
+   /** Tells the core the input modality (0 the keyboard, 1 a pointer);
+-   * the engine's control passes on only a change. */
++   * the engine's control passes on each press, but of the keys only the
++   * first after one. */
+   inputWith(modality) {
+     // Optional: test stand-ins for the engine may lack it.
+     if (this.wasm) this.call((w) => w.nsh_input_modality?.(modality));
+@@ -11098,6 +11099,9 @@
+     if (name !== "scrollTo" && name !== "scrollToEnd") this.settleLayout();
+     switch (name) {
+       case "focus":
++        // The app answers the press that is down (`onPressDown`): the focus
++        // is the press's, not one the app moves on from the last.
++        if (this.pressing) this.inputWith(1);
+         if (el?._field) {
+           if (this.keysOff(el)) break;
+           el._field.focus();
+@@ -12930,9 +12934,19 @@
+     // What the user gives input with, told before it acts (the capture
+     // phase, ahead of the app's handlers and the browser's focus moves):
+     // the core shows the focus by it (`focus-visible:`), as the browser
+-    // decides `:focus-visible`. Only a change crosses to the engine.
+-    root.addEventListener("pointerdown", () => this.inputWith(1), true);
+-    window.addEventListener("keydown", (e) => MODALITY_KEYS_SKIPPED.has(e.key) || this.inputWith(0), true);
++    // decides `:focus-visible`. Every press crosses to the engine, and of
++    // the keys only the first after one.
++    root.addEventListener("pointerdown", () => {
++      this.pressing = true;
++      this.inputWith(1);
++    }, true);
++    for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => { this.pressing = false; }, true);
++    // The release may never come: a native menu took it, or another window.
++    window.addEventListener("keydown", (e) => {
++      if (MODALITY_KEYS_SKIPPED.has(e.key)) return;
++      this.pressing = false;
++      this.inputWith(0);
++    }, true);
+     root.addEventListener("pointerdown", (e) => this.pointerDown(e));
+     // A cancelled press must not turn into a DOM click on whatever the
+     // pointer ended over. Keyboard and programmatic clicks are separate.
+@@ -12976,6 +12990,7 @@
+     window.addEventListener("pointercancel", (e) => this.pointerUp(e, true));
+     window.addEventListener("blur", () => {
+       this.hoverButtons = 0;
++      this.pressing = false;
+       for (const [pointerId, p] of [...this.pointers]) {
+         p.scrolls = null;
+         this.pointerUp({ pointerId, buttons: 0 }, true);
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -9374,6 +9374,48 @@
+     assert.equal(click(7, 0), false);
+     assert.equal(click(7, 1), true);
+     assert.equal(click(7, 1), false);
++  } finally {
++    if (savedWindow === undefined) delete globalThis.window;
++    else globalThis.window = savedWindow;
++    if (savedDocument === undefined) delete globalThis.document;
++    else globalThis.document = savedDocument;
++  }
++});
++
++test("a press whose release never comes ends at the next key or as the window loses the focus", () => {
++  const savedWindow = globalThis.window;
++  const savedDocument = globalThis.document;
++  const page = fakeElement("div");
++  globalThis.window = page;
++  globalThis.document = { addEventListener() {}, createElement: fakeElement };
++  try {
++    const { player } = fakePlayer();
++    player.root = fakeElement("div");
++    player.installFileDrop = () => {};
++    player.settleLayout = () => {};
++    player.view = () => ({});
++    player.focusPressable = () => {};
++    player.installInput();
++    const told = [];
++    player.inputWith = (modality) => told.push(modality);
++    player.pointerDown = () => {};
++    player.keyDown = () => {};
++    player.pointers = new Map();
++    const row = () => {
++      told.length = 0;
++      player.op_cmd(["cmd", 4, "focus"]);
++      return told.length;
++    };
++    const press = () => fire(player.root, "pointerdown", { target: player.root });
++    press();
++    assert.equal(row(), 1, "the press is down: the focus is its own");
++    fire(page, "keydown", { key: "Shift" });
++    assert.equal(row(), 1, "a modifier leaves the press down");
++    fire(page, "keydown", { key: "ArrowDown" });
++    assert.equal(row(), 0, "a key ends it");
++    press();
++    fire(page, "blur", {});
++    assert.equal(row(), 0, "the window losing the focus ends it");
+   } finally {
+     if (savedWindow === undefined) delete globalThis.window;
+     else globalThis.window = savedWindow;

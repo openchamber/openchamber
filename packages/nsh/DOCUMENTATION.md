@@ -467,6 +467,8 @@ On the web, [our engine patch](patches/nsh/web-press-moves-focus.md) moves the k
 
 A pressed row therefore holds the focus after the pointer leaves. Show hover-only controls with `has-focus-visible:` or `group-has-focus-visible:` ([our engine patch](patches/nsh/has-focus-visible.md)), and in code with `createShownFocus` (`src/ui/focus.ts`): a mouse press does not show the focus, a key does, and once shown it stays so until the focus leaves. `focus-within:` would keep them on screen.
 
+On the web, a focus that code moves shows if the focus before it showed ([our engine patch](patches/nsh/web-app-focus-keeps-showing.md)), as in a browser. A menu opened by a click on a button whose focus shows therefore gives its rows `focus-visible:` under the mouse. A press starts over, and so does `focus()` called while it is down.
+
 `Button` also takes the focus itself (`src/ui/press-focus.ts`; other pressable views use `createPressFocus`), which the native desktop builds need, and `AppRoot` and `DialogContent` release it on a press elsewhere. `DialogContent` remembers the focused button as it opens and gives it the focus back on close, unless the user has pressed elsewhere since. A focus change alone must not cancel this: the engine restores an older focus by itself as the dialog closes. Phone and pad skip this.
 
 Where React calls `preventDefault` on a button's mouse down, wrap the button in `KeepFieldFocus` (`src/ui/keep-field-focus.tsx`): the text field keeps the focus and the button stays a Tab stop. The rows above the composer and the folder dialog use it.
