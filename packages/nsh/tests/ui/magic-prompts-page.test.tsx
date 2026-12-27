@@ -28,6 +28,12 @@ async function replaceText(app: App, selector: string, text: string) {
 }
 
 describe("MagicPromptsPage", () => {
+  test("the editor at rest has the fill of every other text field in the dark theme", async () => {
+    const app = await openUnit(MAGIC_UNIT, { colorScheme: "dark" });
+    await readVisible(app, builtin);
+    expect(app.viewStyle(id(VISIBLE))?.backgroundColor).toBe("#171413ff");
+  });
+
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the scope and visible editor match React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(MAGIC_UNIT, { colorScheme: scheme });

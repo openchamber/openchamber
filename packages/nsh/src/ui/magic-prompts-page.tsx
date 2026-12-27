@@ -472,7 +472,7 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
           accessibilityLabel={translate(block.titleKey)}
           value={draft()}
           fieldMinHeight={touchType() ? undefined : 220}
-          outerClass="h-[250px] max-[1025px]:pointer-coarse:h-[86px] bg-surface-elevated"
+          outerClass="h-[250px] max-[1025px]:pointer-coarse:h-[86px]"
           class="text-start font-mono text-sm leading-[20px] min-h-[220px] max-[1025px]:pointer-coarse:min-h-[56px]"
           onChange={(value) => setDraft(target, block.id, value)}
         />

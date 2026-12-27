@@ -150,7 +150,7 @@ export function Textarea(props: TextareaProps) {
       onLayout={({ bounds }) => frame.set({ ...frame(), wrapper: bounds.size.height })}
       disabled={props.disabled}
       accessibilityElementsHidden={false}
-      class={`group relative w-full flex-col rounded-xl dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:hover:bg-field-bg ${props.outerClass ?? ""}`}
+      class={`group relative w-full flex-col rounded-xl shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:hover:bg-field-bg ${props.outerClass ?? ""}`}
       style={height() === undefined ? undefined : { height: height() }}
     >
       <View class="min-h-0 flex-1 flex-col gap-2">
