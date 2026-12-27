@@ -431,7 +431,7 @@
   .bg-surface-muted,
   [class~="bg-[var(--surface-muted)]"],
   .bg-sidebar,
-  .oc-glass-panel {
+  .oc-glass-panel-content {
     --foreground: var(--surface-foreground);
     color: var(--foreground);
   }
@@ -479,6 +479,9 @@
 
 .oc-glass-panel {
   --oc-glass-color: var(--surface-muted);
+}
+
+.oc-glass-panel-content {
   --muted-foreground: color-mix(in oklab, var(--surface-foreground) 25%, var(--surface-muted-foreground));
 }
 
