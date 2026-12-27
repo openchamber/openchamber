@@ -52,6 +52,9 @@ const persist = (changes: { usageDisplayMode?: DisplayMode; usageResetDisplay?: 
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
+const TOUCH_TEXT = "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const TOUCH_HEIGHT = "max-[1025px]:pointer-coarse:min-h-9";
+
 const STATUS = { off: "bg-surface-muted-foreground opacity-40", critical: "bg-status-error", warn: "bg-status-warning", safe: "bg-status-success" } as const;
 
 export function UsageSidebar(props: UsageSidebarProps) {
@@ -115,7 +118,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
               { value: "usage", title: displayLabel("usage") },
               { value: "remaining", title: displayLabel("remaining") },
             ]}
-            triggerClass="w-fit"
+            triggerClass={`w-fit ${TOUCH_HEIGHT} ${TOUCH_TEXT}`}
             onValueChange={(value) => {
               if (value !== "usage" && value !== "remaining") return;
               props.onDisplayModeChange?.(value);
@@ -133,7 +136,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
               { value: "absolute", title: resetLabel("absolute") },
               { value: "relative", title: resetLabel("relative") },
             ]}
-            triggerClass="w-fit"
+            triggerClass={`w-fit ${TOUCH_HEIGHT} ${TOUCH_TEXT}`}
             onValueChange={(value) => {
               if (value !== "absolute" && value !== "relative") return;
               props.onResetDisplayChange?.(value);
