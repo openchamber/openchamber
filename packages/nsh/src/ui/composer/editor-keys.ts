@@ -4,6 +4,7 @@ import { shouldSubmitEnter } from "@/components/chat/composer/keyboardPolicy";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { select } from "../../state/bind";
+import { cardTakesKey } from "../permission-keys";
 
 const LIST_CHORDS = ["mod+p", "ctrl+p", "mod+n", "ctrl+n"];
 
@@ -77,14 +78,16 @@ export function bindEditorKeys(options: EditorKeysOptions) {
   });
 
   effect(() => {
-    if (options.focused()) return keymap.bind("alt+enter", options.newline, { when: "always", repeat: true });
+    if (options.focused() && !cardTakesKey("alt+enter")) return keymap.bind("alt+enter", options.newline, { when: "always", repeat: true });
   });
   effect(() => {
-    if (options.focused() && !listTakesKeys()) return keymap.bind("shift+enter", options.continueLine, { when: "always", repeat: true });
+    if (options.focused() && !listTakesKeys() && !cardTakesKey("shift+enter")) return keymap.bind("shift+enter", options.continueLine, { when: "always", repeat: true });
   });
   effect(() => {
     if (!options.focused()) return;
-    return keymap.bind({ "ctrl+enter": () => options.send(true), "cmd+enter": () => options.send(true) }, { when: "always" });
+    const send = () => options.send(true);
+    const chords = ["ctrl+enter", "cmd+enter"].filter((chord) => !cardTakesKey(chord));
+    if (chords.length > 0) return keymap.bind(Object.fromEntries(chords.map((chord) => [chord, send])), { when: "always" });
   });
 
   effect(() => {

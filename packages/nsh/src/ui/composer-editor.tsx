@@ -8,6 +8,7 @@ import type { ComposerLanguageContext } from "@/components/chat/composer/languag
 import { cx } from "./class-names";
 import { decorationsFor } from "./composer/decorations";
 import { EDITOR_COLORS } from "./composer/field-colors";
+import { cardTakesKey } from "./permission-keys";
 
 export interface ComposerSelection {
   start: number;
@@ -203,6 +204,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     const table: Record<string, () => void> = {};
     const options = { when: "always", forFocus: true, overFocused: true, repeat: true } as const;
     for (const keystroke of keys) {
+      if (NEWLINE_KEYS.has(keystroke) && cardTakesKey(keystroke)) continue;
       if (keystroke === "tab" && props.passTab) bindings.push(keymap.bind("tab", () => runKey("tab"), { ...options, passThrough: true }));
       else table[keystroke] = () => runKey(keystroke);
     }
@@ -212,6 +214,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     void props.interceptKeys;
     void props.passTab;
     composing();
+    for (const keystroke of NEWLINE_KEYS) cardTakesKey(keystroke);
     if (untracked(focused)) untracked(bind);
   });
 

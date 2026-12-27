@@ -14,6 +14,7 @@ import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
 import { InlineDictationButton } from "./inline-dictation-button";
 import { FieldEdges } from "./input/input";
+import { cardTakesKey } from "./permission-keys";
 
 type InputHolder = { current: InputRef | null };
 
@@ -118,7 +119,8 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
   effect(() => {
     if (!focused() || composing() || disabled() || (multiline() && isMobile())) return;
     const add = () => void submit();
-    return keymap.bind(multiline() ? { "alt+enter": add } : { "shift+enter": add, "alt+enter": add }, { when: "always", forFocus: true, overFocused: true });
+    const chords = (multiline() ? ["alt+enter"] : ["shift+enter", "alt+enter"]).filter((chord) => !cardTakesKey(chord));
+    if (chords.length > 0) return keymap.bind(Object.fromEntries(chords.map((chord) => [chord, add])), { when: "always", forFocus: true, overFocused: true });
   });
   const showCounter = () => text().length >= props.maxLength * COUNTER_THRESHOLD;
   const canSend = () => !disabled() && !submitting() && text().trim().length > 0;

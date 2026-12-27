@@ -82,7 +82,8 @@ export function PermissionDock(props: PermissionDockProps) {
   const keys = answerPermissionKeys({
     aside: props.aside,
     permission: () => (props.shortcutHints && props.respond && !props.hidden ? current() : undefined),
-    unavailable: () => props.offline === true || responding().has(current()?.id ?? ""),
+    offline: () => props.offline === true,
+    responding: () => responding().has(current()?.id ?? ""),
     arrivedNow: () => !known.has(current()?.id ?? ""),
     respond: (permission, reply) => void respond(permission, reply),
   });

@@ -87,6 +87,18 @@ export const scenarios = [
     await until(wait, "the main card left", async () => await cards(side) === 0)
     note("the main chat waits after its answer", await pending(state))
   } },
+  { name: "main-permission-field-focused-later", setup, query, run: async (side, tools) => {
+    const { state, note, shot, wait, kind } = tools
+    await wait(1500)
+    await api(state, "POST", `/api/session/${state.turn}/prompt`, { text: ASK })
+    await side.waitText("Permission required"); await wait(1500)
+    await side.click({ text: ASK }); await wait(500)
+    await focus(side, kind); await wait(500)
+    await reads(side, note, "focused"); await shot("focused")
+    await side.press("Enter", ["alt"]); await wait(3000)
+    note("cards after the keys", await cards(side)); await shot("answered")
+    note("the main chat waits after its answer", await pending(state))
+  } },
   { name: "side-question", setup, run: async (side, tools) => {
     const { note, shot, wait } = tools
     await side.waitText("пауза між повторами", { timeoutMs: 30_000 })

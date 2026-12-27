@@ -543,7 +543,8 @@ export function PermissionCard(props: PermissionCardProps) {
   const respond = (reply: PermissionReply) => response().respond(reply, reply === "reject" ? denyReason().trim() || undefined : undefined);
   const keys = answerPermissionKeys({
     permission: () => (props.actions?.shortcutHints && !response().hasResponded ? props.permission : undefined),
-    unavailable: () => props.actions?.offline === true || response().isResponding,
+    offline: () => props.actions?.offline === true,
+    responding: () => response().isResponding,
     respond: (_permission, reply) => respond(reply),
   });
   return () => {
