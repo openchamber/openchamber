@@ -13,7 +13,7 @@ import { Icon } from "./icon";
 const ALERT_TITLE = "oc-alert-title";
 const ALERT_MARKER = /\[!(?:note|tip|important|warning|caution)\]/i;
 
-const REACT_BLOCK_GAP = 10.4;
+export const REACT_BLOCK_GAP = 10.4;
 const ENGINE_QUOTE_GAP = 11.2;
 
 const TITLE_COLOR = {

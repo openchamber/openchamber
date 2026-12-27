@@ -65,6 +65,11 @@ const PAGE_ORDERED_GUTTER = {
   phone: { assistant: "ps-[12px]", tool: "ps-[8px]", reasoning: "ps-[8px]" },
 } satisfies Record<"desktop" | "phone", Record<MarkdownVariant, string>>;
 
+const FORMULA_LINE = {
+  desktop: { assistant: "leading-[20.8px]", tool: "leading-[17.8px]", reasoning: "leading-[17.8px]" },
+  phone: { assistant: "leading-[24.8px]", tool: "leading-[20.8px]", reasoning: "leading-[20.8px]" },
+} satisfies Record<"desktop" | "phone", Record<MarkdownVariant, string>>;
+
 const TASK_BOX = "size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15";
 
 const LISTS_BY_LINE = {
@@ -155,7 +160,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     ...listClasses(variant, phone),
     taskMarkerChecked: "bg-foreground/10 dark:bg-foreground/45",
     taskCheckmark: "border-black/75",
-    blockquote: cx("first:mt-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
+    blockquote: cx("gap-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
     alert: cx("flex-col gap-[10.4px] rounded-none border-0 border-s-2 bg-transparent ps-[12.8px] pe-0 py-0", variant !== "reasoning" && "text-foreground"),
     alertIcon: "hidden",
     alertNote: "border-status-info",
@@ -184,8 +189,9 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     tableHead: "bg-transparent",
     tableCell: cx("border-border/60 px-4 py-2.5 text-[14px]", tableLine, tableColor ?? "text-foreground/90"),
     tableHeaderCell: cx("px-4 py-2.5 text-[14px] font-semibold", tableLine, tableColor ?? "text-foreground"),
+    mathBlock: paged ? undefined : FORMULA_LINE[phone ? "phone" : "desktop"][variant],
     rule: "my-6 first:mt-0 last:mb-0 border-markdown-hr",
     summary: cx("py-1.5 font-medium", paged && variant !== "reasoning" && "text-foreground"),
-    details: paged ? "min-w-0" : "my-3 first:mt-0 last:mb-0 min-w-0",
+    details: "min-w-0",
   };
 }

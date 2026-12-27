@@ -28,7 +28,7 @@ import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
 import { cardTableClasses, filePreviewClasses, filePreviewStyles, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
-import { drawnAlertTitle, mayHaveAlerts, withAlertTitles } from "./markdown-alerts";
+import { drawnAlertTitle, mayHaveAlerts, REACT_BLOCK_GAP, withAlertTitles } from "./markdown-alerts";
 import { documentMediaReaders } from "./markdown-document-readers";
 import { createMarkdownFileReferences } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
@@ -262,6 +262,13 @@ export function MarkdownContent(props: MarkdownContentProps) {
 
   const shownDocument = computed((): TextViewDocument =>
     mediaDocumentBlocks() ?? TextView.parse(markdownText(), markdownOptions(), [...extensions()]));
+  const quoteEdges = computed(() => {
+    if (!/^ {0,3}>/m.test(markdownText())) return {};
+    const { blocks, footnotes } = shownDocument();
+    const starts = blocks[0]?.type === "blockquote";
+    const ends = variant() === "assistant" && !footnotes?.length && blocks.at(-1)?.type === "blockquote";
+    return { marginTop: starts ? REACT_BLOCK_GAP : undefined, marginBottom: ends ? REACT_BLOCK_GAP : undefined };
+  });
   effect(() => props.find?.attach(shownDocument));
   const findMark = () => {
     const mark = props.find?.mark();
@@ -315,6 +322,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
     <View
       testID={props.testID}
       class={cx("w-full min-w-0", PROSE[variant()], props.className)}
+      style={quoteEdges()}
       onLayout={(event: { bounds: { size: { width: number } } }) => layoutWidth.set(event.bounds.size.width)}
     >
       <ErrorBoundary fallback={fallback}>
