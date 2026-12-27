@@ -353,13 +353,13 @@ registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
 began is the baseline). A registration for a pair that already has a follower
 folds into it, marks it `awaitingTurn` again and takes no new place, so it is
-accepted at 200 too, unless it was handed over while idle. Such a session has
-nothing to answer yet, so its entry is marked `handedIdle` and counts as `stopped`
-until a prompt goes to it; otherwise the lead's batch waited its full time for a
-turn nobody had asked for. `awaitingTurn` still keeps its place at 200 until its
-first answer went out. A tick marks an entry stored without the mark
-(`markIdleHandovers`) when the idle session has an idle record, no turn after the
-baseline and no prompt noted on the entry. An entry stored before
+accepted at 200 too. A session handed over while idle has nothing to answer yet,
+so its entry, new or reused, is also marked `handedIdle` unless it still owes an
+answer, and counts as `stopped` until a prompt goes to it; otherwise the lead's
+batch waited its full time for a turn nobody had asked for. `awaitingTurn` still
+keeps its place at 200 until its next answer went out. A tick marks an entry
+stored without the mark when the idle session has an idle record, no turn after
+the baseline and no `promptedAt`. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.

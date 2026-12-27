@@ -1207,7 +1207,7 @@ describe('dispatch results runtime', () => {
   it.each([
     ['with an earlier answer', [assistant('Earlier answer', 4), idle('succeeded', 5)], 'msg_i5'],
     ['that is still empty', [], null],
-  ])('counts a session handed over while idle, %s, as stopped, also when it is handed over again', async (_name, records, afterIdleId) => {
+  ])('counts a session handed over while idle, %s, as stopped until it gets a prompt, also when it is handed over again', async (_name, records, afterIdleId) => {
     const { runtime, openCode, dataDir } = await createRuntime();
     openCode.state.sessions.ses_old = { id: 'ses_old', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
     openCode.state.records.ses_old = records;
@@ -1222,6 +1222,8 @@ describe('dispatch results runtime', () => {
     const [stored] = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries;
     expect(stored).toMatchObject({ id: first.id, follow: true, afterIdleId, handedIdle: true });
     expect(stored.promptedAt).toBeUndefined();
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_old', dispatchedAt: 30, afterIdleId });
+    expect(await runtime.readTeam('ses_parent')).toEqual([{ sessionId: 'ses_old', state: 'working' }]);
   });
 
   it('counts a session handed over while running as working until its turn reaches the lead', async () => {
@@ -1261,22 +1263,32 @@ describe('dispatch results runtime', () => {
     expect(runtime.pending().filter((entry) => entry.handedIdle).map((entry) => entry.sessionId)).toEqual(['ses_handed']);
   });
 
-  it.each([['with an earlier answer', 'msg_i000'], ['that is still empty', null]])('at the limit keeps the place of a session handed over while idle, %s, until its first answer went out', async (_name, afterIdleId) => {
+  it.each([
+    ['with an earlier answer', 'msg_i000', 'none'],
+    ['that is still empty', null, 'none'],
+    ['for the second time', 'msg_i000', 'this server'],
+    ['for the second time, first by another server', 'msg_i000', 'another server'],
+  ])('at the limit keeps the place of a session handed over while idle, %s, until its next answer went out', async (_name, afterIdleId, follower) => {
     const dataDir = await makeDataDir();
-    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: answeredFollowers(200).slice(1) }));
+    const others = answeredFollowers(200).slice(1);
+    const answered = { id: 'dispatch-old', parentSessionId: 'ses_parent', sessionId: 'ses_old', dispatchedAt: 1, afterIdleId, follow: true };
+    const store = (entries) => fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries }));
+    await store(follower === 'this server' ? [answered, ...others] : others);
     const { runtime, openCode, emit } = await createRuntime({ dataDir });
     openCode.state.sessions.ses_old = { id: 'ses_old', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
     openCode.state.records.ses_old = afterIdleId ? [{ ...idle('succeeded', 5), id: afterIdleId }] : [];
+    await runtime.load();
+    if (follower === 'another server') await store([answered, ...others]);
     await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_old', dispatchedAt: 10, afterIdleId, handedIdle: true });
-    await vi.waitFor(() => expect(runtime.pending().find((entry) => entry.sessionId === 'ses_old')).toMatchObject({ follow: true }));
+    await vi.waitFor(async () => expect(await runtime.readTeam('ses_parent')).toEqual([{ sessionId: 'ses_old', state: 'stopped' }]));
     await settle();
 
     await runtime.register({ parentSessionId: 'ses_other', sessionId: 'ses_child', dispatchedAt: 700, afterIdleId: null });
 
     expect(await storedIds(dataDir)).not.toContain('dispatch-1');
-    openCode.state.records.ses_old.push(user(11), assistant('First answer', 12), idle('succeeded', 13));
+    openCode.state.records.ses_old.push(user(11), assistant('Next answer', 12), idle('succeeded', 13));
     emit({ type: 'session.status', properties: { sessionID: 'ses_old', status: { type: 'idle' } } });
-    await vi.waitFor(() => expect(openCode.state.synthetic).toContainEqual(expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('First answer') })));
+    await vi.waitFor(() => expect(openCode.state.synthetic).toContainEqual(expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Next answer') })));
   });
 
   it('at the limit frees the session idle longest, skipping one this server is about to check and one another server changed', async () => {
