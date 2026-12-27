@@ -13,6 +13,7 @@ type Decoration = {
   backgroundColor?: string;
   fontWeight?: number;
   fontStyle?: string;
+  ltr?: boolean;
 };
 
 const INPUT = "id:composer-input";
@@ -57,6 +58,14 @@ describe("Composer language", () => {
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
     const name = headless(app) ? "shot.png" : "image-1.png";
     expect(chips(app).map((d) => [d.label, textOf(app, d)])).toEqual([[name, `[${name}]`]]);
+  });
+
+  test("a chip reads the way its line does, and code left to right", async () => {
+    const app = await open();
+    await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
+    await app.type(INPUT, " راجع `src/dates.ts` مع #review ");
+    expect(chips(app).map((d) => d.ltr)).toEqual([undefined, undefined]);
+    expect(decorations(app).find((d) => textOf(app, d) === "`src/dates.ts`")?.ltr).toBe(true);
   });
 
   test("$, # and : open their lists", async () => {

@@ -8,6 +8,6 @@ A field was laid out in the page's direction whatever was typed into it: an Arab
 - `writingDirection` on the input still wins. Alignments `start` and `end` follow the text, those that name a side do not.
 - `onCaretMove` reports the caret on the side where the text goes on.
 
-Text without right-to-left letters gets no elements of its own. Only the web reads `ltr`, `InputConfig::direction_set` and `InputConfig::logical_align`; the native platforms keep the layout's direction.
+Text without right-to-left letters gets no elements of its own. macOS follows the same rule for multiline inputs (`macos-input-line-direction.md`), where `ltr` matters only for chips. The other native platforms do not read `ltr`, `InputConfig::direction_set` or `InputConfig::logical_align` and keep the layout's direction.
 
 Run `node --test crates/nsh-platform-web/web/inline-input-browser.test.mjs` on the materialized engine ("each line reads from the side of most of its words").

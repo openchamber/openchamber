@@ -1,0 +1,348 @@
+diff --git a/crates/nsh-core/src/input_decorations/mod.rs b/crates/nsh-core/src/input_decorations/mod.rs
+index 47ef4ea..3196132 100644
+--- a/crates/nsh-core/src/input_decorations/mod.rs
++++ b/crates/nsh-core/src/input_decorations/mod.rs
+@@ -312,6 +312,89 @@ fn ellipsize<'a>(label: &'a str, max: f32, width: &mut impl FnMut(&str) -> f32)
+         .unwrap_or(0)))
+ }
+ 
++/// Whether `c` is a letter of a script written from right to left.
++fn is_rtl_letter(c: char) -> bool {
++    matches!(c,
++        '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}'
++        | '\u{10ec0}'..='\u{10eff}' | '\u{1e900}'..='\u{1e95f}' | '\u{1ee00}'..='\u{1eeff}')
++        && c.is_alphabetic()
++}
++
++/// Whether `text` has a letter of a script written from right to left.
++pub fn has_rtl_letters(text: &str) -> bool {
++    !text.is_ascii() && text.chars().any(is_rtl_letter)
++}
++
++/// Whether `line` reads from the right: most of its words do, or half of
++/// them. Inline code and addresses do not count, and a line without words
++/// reads from the left.
++fn line_is_rtl(line: &str) -> bool {
++    if !has_rtl_letters(line) {
++        return false;
++    }
++    let (mut words, mut rtl) = (0usize, 0usize);
++    // Whether the word being read has shown its first letter.
++    let mut counted = false;
++    let mut rest = line;
++    while let Some(c) = rest.chars().next() {
++        let skipped = if c == '`' {
++            rest[1..].find('`').map(|end| end + 2)
++        } else {
++            ["http://", "https://"]
++                .iter()
++                .find_map(|scheme| rest.strip_prefix(scheme))
++                .filter(|address| address.starts_with(|c: char| !c.is_whitespace()))
++                .map(|address| {
++                    let end = address.find(char::is_whitespace).unwrap_or(address.len());
++                    rest.len() - address.len() + end
++                })
++        };
++        if let Some(skipped) = skipped {
++            counted = false;
++            rest = &rest[skipped..];
++            continue;
++        }
++        if c.is_whitespace() {
++            counted = false;
++        } else if !counted && c.is_alphabetic() {
++            counted = true;
++            words += 1;
++            rtl += usize::from(is_rtl_letter(c));
++        }
++        rest = &rest[c.len_utf8()..];
++    }
++    words > 0 && rtl * 2 >= words
++}
++
++/// Lines of an input's text that follow each other and read from one side.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct LineRun {
++    /// The first line's start.
++    pub start: u32,
++    /// The last line's end, its line break included.
++    pub end: u32,
++    /// Whether they read from the right.
++    pub rtl: bool,
++}
++
++/// The side each line of `text` reads from, as runs that cover all of it.
++/// The last has a line without text after a final line break.
++pub fn line_runs(text: &str) -> Vec<LineRun> {
++    let mut runs: Vec<LineRun> = Vec::new();
++    let mut start = 0;
++    let last = text.ends_with('\n').then_some("");
++    for line in text.split_inclusive('\n').chain(last) {
++        let end = start + line.encode_utf16().count() as u32;
++        let rtl = line_is_rtl(line);
++        match runs.last_mut() {
++            Some(run) if run.rtl == rtl => run.end = end,
++            _ => runs.push(LineRun { start, end, rtl }),
++        }
++        start = end;
++    }
++    runs
++}
++
+ /// The pointer over an input's decorations: what it is over and what it
+ /// went down on, by the decorations' keys. One without a key hears nothing.
+ #[derive(Debug, Default)]
+diff --git a/crates/nsh-core/src/input_decorations/tests.rs b/crates/nsh-core/src/input_decorations/tests.rs
+index c7805e3..f1099d9 100644
+--- a/crates/nsh-core/src/input_decorations/tests.rs
++++ b/crates/nsh-core/src/input_decorations/tests.rs
+@@ -278,3 +278,23 @@ fn icons_are_tinted_or_keep_their_colors() {
+     assert_eq!(tinted.pixels[..4], [0, 0, 128, 128], "premultiplied");
+     assert!(icon_raster("no svg", None, 2).is_none());
+ }
++
++#[test]
++fn each_line_reads_from_the_side_of_most_of_its_words() {
++    let runs = |text: &str| -> Vec<(u32, u32, bool)> {
++        line_runs(text).iter().map(|run| (run.start, run.end, run.rtl)).collect()
++    };
++    let rtl = |text: &str| runs(text).iter().all(|run| run.2);
++    assert!(rtl("[page.pdf]راجع الملف src/dates.ts ثم اكتب test للتاريخ"));
++    assert!(rtl("[page.pdf] בדוק את הקובץ src/dates.ts ואז כתוב test לתאריך"));
++    assert!(!rtl("Fix كلمة in the parser"), "most words are English");
++    assert!(!rtl("كلمة is the word to fix"), "whatever the first letter");
++    assert!(rtl("fix كلمة"), "a tie");
++    assert!(rtl("`npm run build` ثم https://example.com/a/b"), "code and addresses do not count");
++    assert!(!rtl("`كلمة` 12"), "no word is left");
++    assert!(rtl("`كلمة ثم build"), "a lone backtick is no code");
++    assert_eq!(runs("راجع\nثم\nfix it\n"), [(0, 8, true), (8, 15, false)]);
++    assert_eq!(runs("راجع\n"), [(0, 5, true), (5, 5, false)], "a new line starts from the left");
++    assert_eq!(runs("🙂 راجع"), [(0, 7, true)], "UTF-16 units");
++    assert_eq!(runs(""), []);
++}
+diff --git a/crates/nsh-platform-macos/src/text_decorations.rs b/crates/nsh-platform-macos/src/text_decorations.rs
+index fc512ed..aa983be 100644
+--- a/crates/nsh-platform-macos/src/text_decorations.rs
++++ b/crates/nsh-platform-macos/src/text_decorations.rs
+@@ -45,7 +45,7 @@ use objc2::{
+ };
+ use objc2_app_kit::{
+     NSBezierPath, NSTextLayoutFragment, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage,
+-    NSKernAttributeName,
++    NSKernAttributeName, NSParagraphStyle, NSParagraphStyleAttributeName, NSWritingDirection,
+     NSStrikethroughStyleAttributeName, NSTextInputClient, NSTextView,
+     NSUnderlineStyleAttributeName,
+ };
+@@ -502,6 +502,23 @@ struct Piece<'a> {
+     chip: Option<ChipFit<'a>>,
+     /// The decoration's first piece, which has its icon.
+     first: bool,
++    /// Whether its icon and label go from the right, as its line does.
++    rtl: bool,
++}
++
++/// Whether the line at UTF-16 offset `at` of `view` reads from the right.
++fn line_is_rtl(view: &NSTextView, at: usize) -> bool {
++    // SAFETY: the text view's own storage, on the main thread.
++    let Some(storage) = (unsafe { view.textStorage() }) else {
++        return false;
++    };
++    if at >= storage.length() {
++        return false;
++    }
++    // SAFETY: an offset inside the storage; no effective range is asked for.
++    unsafe { storage.attribute_atIndex_effectiveRange(NSParagraphStyleAttributeName, at, std::ptr::null_mut()) }
++        .and_then(|style| style.downcast::<NSParagraphStyle>().ok())
++        .is_some_and(|style| style.baseWritingDirection() == NSWritingDirection::RightToLeft)
+ }
+ 
+ /// The fills of the decorations of `list` that `wanted` takes, as `view`
+@@ -593,6 +610,7 @@ fn pieces<'a>(
+                 rect,
+                 chip,
+                 first,
++                rtl: d.label.is_some() && !d.ltr && line_is_rtl(view, d.start as usize),
+             });
+         }
+     }
+@@ -670,7 +688,7 @@ pub(crate) fn draw_fills(
+             path.stroke();
+         }
+         if let Some(chip) = &piece.chip {
+-            draw_label(&chip.label, d, &label_font(&base_font, d), r);
++            draw_label(&chip.label, d, &label_font(&base_font, d), r, piece.rtl);
+         }
+         let tint = d.icon_color.or(d.color).filter(|_| !d.icon_original);
+         if piece.first
+@@ -678,8 +696,10 @@ pub(crate) fn draw_fills(
+             && (d.icon_original || tint.is_some())
+         {
+             let side = if d.icon_size > 0.0 { CGFloat::from(d.icon_size) } else { r.size.height * 0.8 };
++            let inset = CGFloat::from(d.icon_inset);
++            let x = if piece.rtl { r.size.width - inset - side } else { inset };
+             let at = NSRect::new(
+-                NSPoint::new(r.origin.x + CGFloat::from(d.icon_inset), r.origin.y + (r.size.height - side) / 2.0),
++                NSPoint::new(r.origin.x + x, r.origin.y + (r.size.height - side) / 2.0),
+                 NSSize::new(side, side),
+             );
+             if let Some(image) = icon(svg, tint) {
+@@ -805,15 +825,17 @@ fn label_string(label: &str, font: &NSFont, color: Option<&NSColor>) -> Retained
+     }
+ }
+ 
+-/// Draws `label` in fill `rect`, `d.label_inset` from its start, centered
+-/// on its height.
+-fn draw_label(label: &str, d: &InputDecoration, font: &NSFont, rect: NSRect) {
++/// Draws `label` in fill `rect`, `d.label_inset` from its start (its right
++/// side with `rtl`), centered on its height.
++fn draw_label(label: &str, d: &InputDecoration, font: &NSFont, rect: NSRect, rtl: bool) {
+     let color = d.color.map(crate::text_input::ns_color).unwrap_or_else(NSColor::textColor);
+     let text = label_string(label, font, Some(&color));
+     // SAFETY: NSAttributedString's drawing methods (AppKit), on the main thread.
+     let size: NSSize = unsafe { msg_send![&*text, size] };
++    let inset = CGFloat::from(d.label_inset);
++    let x = if rtl { rect.size.width - inset - size.width } else { inset };
+     let at = NSPoint::new(
+-        rect.origin.x + CGFloat::from(d.label_inset),
++        rect.origin.x + x,
+         rect.origin.y + (rect.size.height - size.height) / 2.0,
+     );
+     // SAFETY: as above, drawing into the current context.
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 25401ad..84d1a26 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -537,6 +537,7 @@ impl Ctx {
+         input.remember_undo_manager();
+         let text = input.editor.borrow().text();
+         input.known.borrow_mut().clone_from(&text);
++        input.direct_lines();
+         // A composition that starts or changes is reported before the text
+         // holding it, one that ends after the text it committed, as
+         // browsers order them.
+@@ -613,6 +614,7 @@ impl Ctx {
+                 input.editor.borrow().apply_spacing(spacing, &color, locale);
+             }
+             input.flush_pending_placeholder_if_empty();
++            input.direct_lines();
+             if let Editor::Area { view, .. } = &*input.editor.borrow() {
+                 crate::text_decorations::composition_ended(view, &input.decor, &input.decor_base());
+             }
+@@ -808,6 +810,8 @@ impl Ctx {
+         let mut pending = None;
+         if focused {
+             let editor = input.style_editor();
++            // The input's letter spacing went over the room of the chips.
++            input.decorate_again();
+             pending = input.pending_selection.take();
+             if let Some((start, end)) = pending {
+                 input.editor.borrow().select(start, end);
+@@ -3659,6 +3663,68 @@ impl InputState {
+         }
+     }
+ 
++    /// Lays each line of a multiline input out from the side most of its
++    /// words read from, unless the app set the direction.
++    fn direct_lines(&self) {
++        let editor = self.editor.borrow().clone();
++        let Editor::Area { view, storage, .. } = &editor else {
++            return;
++        };
++        let config = self.config.borrow();
++        // Never rewrite marked text; the composition's end comes here again.
++        if config.direction_set || view.hasMarkedText() {
++            return;
++        }
++        let Some(own) = view.defaultParagraphStyle() else {
++            return;
++        };
++        let text = editor.text();
++        let all = NSRange::new(0, storage.length());
++        let caret = view.selectedRange().location;
++        let mut typing = own.clone();
++        if text.is_empty() || !(config.rtl || nsh_core::input_decorations::has_rtl_letters(&text)) {
++            apply_storage_paragraph(storage, all, &own);
++        } else {
++            let directed = |rtl: bool| -> Retained<NSParagraphStyle> {
++                // SAFETY: a paragraph style's mutable copy is an
++                // `NSMutableParagraphStyle`.
++                let style: Retained<NSMutableParagraphStyle> =
++                    unsafe { msg_send![&*own, mutableCopy] };
++                style.setBaseWritingDirection(if rtl {
++                    NSWritingDirection::RightToLeft
++                } else {
++                    NSWritingDirection::LeftToRight
++                });
++                // `start` and `end` follow the line.
++                match (config.logical_align, rtl) {
++                    (Some(TextAlign::Left), false) | (Some(TextAlign::Right), true) => {
++                        style.setAlignment(NSTextAlignment::Left);
++                    }
++                    (Some(TextAlign::Left), true) | (Some(TextAlign::Right), false) => {
++                        style.setAlignment(NSTextAlignment::Right);
++                    }
++                    _ => {}
++                }
++                Retained::into_super(style)
++            };
++            let (left, right) = (directed(false), directed(true));
++            storage.beginEditing();
++            for run in nsh_core::input_decorations::line_runs(&text) {
++                let style = if run.rtl { &right } else { &left };
++                let (start, end) = (run.start as usize, (run.end as usize).min(all.length));
++                if start < end {
++                    apply_storage_paragraph(storage, NSRange::new(start, end - start), style);
++                }
++                if start <= caret {
++                    typing = style.clone();
++                }
++            }
++            storage.endEditing();
++        }
++        // An empty last line has no letter to take its side from.
++        type_in_paragraph(view, &typing);
++    }
++
+     /// Shows the decorations again after the text or its attributes were
+     /// replaced (a value from JS, a new style) or a composition ended.
+     fn decorate_again(&self) {
+@@ -4474,7 +4540,9 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+         }
+     }
+     input.update_placeholder();
+-    // A new font or letter spacing went over the decorations' own.
++    // The input's paragraph style went over the lines' own, and a new font
++    // or letter spacing over the decorations'.
++    input.direct_lines();
+     input.decorate_again();
+     let first = !input.configured.replace(true);
+     if first && config.auto_focus {
+@@ -4746,6 +4814,12 @@ fn apply_storage_kern(storage: &NSTextStorage, range: NSRange, spacing: Option<P
+ /// height to AppKit's default.
+ fn apply_paragraph(text: &NSTextView, storage: &NSTextStorage, style: &NSParagraphStyle) {
+     text.setDefaultParagraphStyle(Some(style));
++    type_in_paragraph(text, style);
++    apply_storage_paragraph(storage, NSRange::new(0, storage.length()), style);
++}
++
++/// Sets the paragraph style of what is typed next.
++fn type_in_paragraph(text: &NSTextView, style: &NSParagraphStyle) {
+     let typing = NSMutableDictionary::dictionaryWithDictionary(&text.typingAttributes());
+     // SAFETY: `NSParagraphStyleAttributeName` is an immutable AppKit attribute
+     // key taking an `NSParagraphStyle`, and the resulting dictionary stays
+@@ -4754,7 +4828,6 @@ fn apply_paragraph(text: &NSTextView, storage: &NSTextStorage, style: &NSParagra
+         typing.insert(NSParagraphStyleAttributeName, style);
+         text.setTypingAttributes(&typing);
+     }
+-    apply_storage_paragraph(storage, NSRange::new(0, storage.length()), style);
+ }
+ 
+ fn apply_storage_paragraph(storage: &NSTextStorage, range: NSRange, style: &NSParagraphStyle) {
+@@ -5700,6 +5773,7 @@ pub(crate) fn value(view: &NshView, text: &str, count: u32) -> bool {
+     *input.pending_value.borrow_mut() = None;
+     let stale = count < input.count.get();
+     input.apply_value(text, count);
++    input.direct_lines();
+     input.decorate_again();
+     stale
+ }

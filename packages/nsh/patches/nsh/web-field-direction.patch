@@ -20,7 +20,7 @@ index e7f9f00..b2c3463 100644
    maxWidth?: number;
    /** The icon keeps its document's colors, untinted. */
    iconOriginal?: boolean;
-+  /** On the web: the range reads left to right apart from the text around it, whatever its line's direction (code, a path). */
++  /** On the web, and for a chip on macOS: the range reads left to right apart from the text around it, whatever its line's direction (code, a path). */
 +  ltr?: boolean;
  }
  
@@ -55,7 +55,7 @@ index cd4545f..fe2bcd9 100644
      /// The icon keeps the colors of its document (a file type's), untinted.
      pub icon_original: bool,
 +    /// The range reads left to right apart from the text around it, whatever
-+    /// its line's direction: code, a path (web).
++    /// its line's direction: code, a path (web; on macOS only a chip).
 +    pub ltr: bool,
  }
  

@@ -179,17 +179,21 @@ function reactChipDecoration(chip: Chip, index: number, text: string, style: Chi
 
 export function decorationsFor(reading: Reading, text: string, style: ChipStyle): InputDecoration[] {
   const out: InputDecoration[] = [];
-  const technicalChips = new Set<number>();
+  const technicalRuns: { start: number; end: number }[] = [];
   let chip = 0;
   for (const segment of reading.segments) {
+    if (technical(segment)) {
+      const last = technicalRuns.at(-1);
+      if (last && segment.start <= last.end) last.end = Math.max(last.end, segment.end);
+      else technicalRuns.push({ start: segment.start, end: segment.end });
+    }
     while (chip < reading.chips.length && reading.chips[chip].end <= segment.start) chip += 1;
     const inside = chip < reading.chips.length && reading.chips[chip].start <= segment.start && segment.end <= reading.chips[chip].end;
     if (!inside) out.push(segmentDecoration(segment));
-    else if (technical(segment)) technicalChips.add(chip);
   }
   reading.chips.forEach((c, index) => {
     const d = CHIPS_LIKE_REACT ? reactChipDecoration(c, index, text, style) : chipDecoration(c, text, style);
-    if (technicalChips.has(index)) d.ltr = true;
+    if (technicalRuns.some((run) => run.start < c.start && c.end < run.end)) d.ltr = true;
     out.push(d);
   });
   out.sort((a, b) => a.start - b.start);
