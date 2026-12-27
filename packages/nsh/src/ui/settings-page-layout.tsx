@@ -161,7 +161,7 @@ export function SettingsPageLayout(props: SettingsPageLayoutProps) {
           {status()}
         </View>
       ) : props.showSaveStatus ? (
-        <View testID={part(props.testID, "save-status-bar")} class="z-10 h-0 flex-row justify-end overflow-visible">
+        <View testID={part(props.testID, "save-status-bar")} class="sticky top-0 z-10 h-0 flex-row justify-end overflow-visible">
           <View class="rounded-md bg-background px-1">{status()}</View>
         </View>
       ) : null}

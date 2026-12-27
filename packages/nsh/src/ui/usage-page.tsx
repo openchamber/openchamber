@@ -4,6 +4,7 @@ import { selectVisibleModelNames, toggleVisibleModel } from "@/components/usage/
 import type { MachineUnavailableReason } from "@/components/sections/shared/SettingsMachineUnavailable";
 import type { useUsageMachine } from "@/components/sections/usage/useUsageMachine";
 import type { QuotaScope } from "@/stores/useQuotaStore";
+import { dominantTextDirection } from "@/lib/i18n/textDirection";
 import { getAllModelFamilies, groupModelsByFamilyWithGetter, sortModelFamilies } from "@/lib/quota/model-families";
 import type { QuotaProviderId } from "@/types";
 
@@ -13,11 +14,13 @@ import { NumberFormat } from "../lib/i18n/intl";
 import { formatTimeForPreference } from "../lib/timeFormat";
 import type { TimeFormatPreference } from "../lib/timeFormat";
 import { ClaudeCodeSignIn } from "./claude-code-sign-in";
+import type { ClaudeCodeSignInLookup } from "./claude-code-sign-in";
 import { waitingBlink } from "./clock";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
 import { ConsoleBudgetsSection } from "./console-budgets-section";
 import { icons } from "./icons";
 import { QuotaCredentials } from "./quota-credentials";
+import type { QuotaCredentialsProps } from "./quota-credentials";
 import { QuotaProviderLogo } from "./quota-provider-logo";
 import { SettingsMachineUnavailable } from "./settings-machine-unavailable";
 import { SettingsPageLayout } from "./settings-page-layout";
@@ -40,6 +43,8 @@ export type UsagePageProps = {
   persistSettings?: (settings: { usageDropdownProviders?: string[]; usageSelectedModels?: Record<string, string[]> }) => void;
   timeFormatPreference?: TimeFormatPreference;
   display?: Required<Pick<UsageCardProps, "displayMode" | "resetDisplay" | "format">>;
+  runtimeFetch?: QuotaCredentialsProps["runtimeFetch"];
+  claudeLookup?: ClaudeCodeSignInLookup;
   onClaudeSignedIn?: () => void;
   onRetryMachine?: (machine: string) => void;
 };
@@ -59,6 +64,11 @@ const DIVIDER = "border-t border-surface-subtle";
 const WARNING = "mb-8 rounded-lg bg-status-warning-background px-4 py-3";
 const WARNING_TITLE = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-status-warning";
 const WARNING_DESCRIPTION = "mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning";
+
+function OwnDirectionText(props: { text: string; class: string }) {
+  const direction = () => dominantTextDirection(props.text.match(/\p{L}/u)?.[0]) ?? "ltr";
+  return <Text class={`text-start ${props.class}`} style={{ direction: direction(), writingDirection: direction() }}>{props.text}</Text>;
+}
 
 export function UsagePage(props: UsagePageProps) {
   const selected = memo(() => props.selectedProviderId ?? null);
@@ -161,7 +171,7 @@ export function UsagePage(props: UsagePageProps) {
   const remoteSetup = (claude: boolean) => (
     <>
       <Text class={WARNING_TITLE}>{t(claude ? "settings.usage.page.state.claudeSignedOutTitle" : "settings.usage.page.state.providerNotConfiguredTitle")}</Text>
-      <Text class={WARNING_DESCRIPTION}>{t("settings.usage.page.state.setUpOnMachine", { machine: machineName() })}</Text>
+      <OwnDirectionText class={WARNING_DESCRIPTION} text={t("settings.usage.page.state.setUpOnMachine", { machine: machineName() })} />
     </>
   );
   const hasModels = memo(() => models().length > 0);
@@ -226,15 +236,15 @@ export function UsagePage(props: UsagePageProps) {
         {refreshError() ? (
           <View class="mb-8 rounded-lg bg-status-error-background px-4 py-3">
             <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-status-error">{t("settings.usage.page.state.refreshFailedTitle")}</Text>
-            <Text class="mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error opacity-80">{refreshError()}</Text>
+            <OwnDirectionText class="mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error opacity-80" text={refreshError() ?? ""} />
           </View>
         ) : null}
         {known() && !configured() ? (
           machine() ? <View class={WARNING}>{remoteSetup(isClaude())}</View>
             : credentials() ? null
-              : <View class={WARNING}>{isClaude() ? <ClaudeCodeSignIn onSignedIn={() => props.onClaudeSignedIn?.()} notConnected={notConfigured()} /> : notConfigured()}</View>
+              : <View class={WARNING}>{isClaude() ? <ClaudeCodeSignIn onSignedIn={() => props.onClaudeSignedIn?.()} notConnected={notConfigured()} lookup={props.claudeLookup} /> : notConfigured()}</View>
         ) : null}
-        {((provider) => provider && !machine() ? <QuotaCredentials providerId={provider} providerName={providerName()} /> : null)(credentials())}
+        {((provider) => provider && !machine() ? <QuotaCredentials providerId={provider} providerName={providerName()} runtimeFetch={props.runtimeFetch} /> : null)(credentials())}
         {hasWindows() ? (
           <SettingsSection testID={part(props.testID, "provider-windows")} settingsItem="usage.model-quotas"
             description={isGo() && account() ? <Text class="wrap-anywhere">{account()}</Text> : undefined}>

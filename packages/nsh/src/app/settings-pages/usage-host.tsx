@@ -7,6 +7,7 @@ import { retryMachine } from "@/lib/locations/nodes-api";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { resolveUsageTone } from "@/lib/quota";
 import { isVSCodeRuntime } from "@/lib/desktop";
+import { runtimeFetch } from "@/lib/runtime-fetch";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useSettingsTarget } from "@/lib/settings/machine-target";
 import { quotaScopeOf, useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaStore } from "@/stores/useQuotaStore";
@@ -18,6 +19,7 @@ import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { UsagePage } from "../../ui/usage-page";
 import { UsageSidebar } from "../../ui/usage-sidebar";
+import { claudeSignInLookup } from "./claude-sign-in";
 import { usageDisplay } from "./usage-display";
 
 function useUsageModel(refreshes: boolean) {
@@ -59,6 +61,8 @@ export function UsagePageHost(props: { testID?: string }) {
   const loadedRuntimeKey = inScope((scope) => scope.loadedRuntimeKey);
   const unavailable = inScope((scope) => scope.unavailable);
   const display = computed(() => usageDisplay({ displayMode: displayMode(), resetDisplay: resetDisplay() }, timeFormatPreference()));
+  const claudeLookup = claudeSignInLookup(memo(() => selectedProviderId() === "claude" && !machine().machine
+    && results().some((result) => result.providerId === "claude" && !result.configured)));
   const scope = {
     get results() { return results(); },
     get isLoading() { return isLoading(); },
@@ -83,6 +87,8 @@ export function UsagePageHost(props: { testID?: string }) {
       persistSettings={persistSettings}
       timeFormatPreference={timeFormatPreference()}
       display={display()}
+      runtimeFetch={runtimeFetch}
+      claudeLookup={claudeLookup()}
       onClaudeSignedIn={() => void useQuotaStore.getState().fetchProviderQuota("claude")}
       onRetryMachine={(machine) => {
         void retryMachine(machine).catch(() => undefined)
