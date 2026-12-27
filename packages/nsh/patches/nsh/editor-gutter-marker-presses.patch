@@ -1,0 +1,141 @@
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index 04bfcb6..36823a4 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -258,6 +258,7 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+         let hit = element_ref();
+         let desktop = is_desktop();
+         let number_mouse = signal(false);
++        let on_marker = signal(false);
+         let number_width_in_press = number_width;
+         let left_ed = ed.clone();
+         let in_number_lane = move |at: Point<Points>| {
+@@ -296,6 +297,14 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+             .on_layout(move |b: &Bounds<Points>| left_ed.gutter_left.set(b.origin.x))
+             .on_touch(move |e: &TouchEvent| {
+                 if e.phase == TouchPhase::Start {
++                    // Under the pointer may be a fold chevron or a change's
++                    // mark: the touch's location is in it then, not in the
++                    // gutter, so it says nothing about the number lane.
++                    on_marker.set(
++                        e.points
++                            .iter()
++                            .any(|p| p.changed && hit.node() != Some(p.target)),
++                    );
+                     number_mouse.set(
+                         desktop
+                             && e.points.iter().any(|p| {
+@@ -311,6 +320,7 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+             .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
+                 let at = request.event.location;
+                 if number_mouse.get_untracked()
++                    && !on_marker.get_untracked()
+                     && props.line_number_selection.get_untracked()
+                         != EditorLineNumberSelection::Disabled
+                     && in_number_lane(at)
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index 0b38c72..8194fff 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -656,13 +656,28 @@ fn a_press_below_the_last_line_puts_the_caret_at_the_end() {
+ 
+ fn gutter_mouse(
+     app: &Headless,
++) -> impl Fn(&mut Headless, nsh_core::TouchPhase, f32, f32, bool) + use<> {
++    let id = number_gutter(app);
++    mouse_over(app, id, vec![id])
++}
++
++/// The mouse on view `target`, with the views around it that listen to
++/// touches in `around`, at points of the target.
++fn mouse_over(
++    app: &Headless,
++    target: NodeId,
++    around: Vec<NodeId>,
+ ) -> impl Fn(&mut Headless, nsh_core::TouchPhase, f32, f32, bool) + use<> {
+     use nsh_core::{
+         EventKind, EventPayload, PointerType, ROOT_ID, TouchEvent, TouchPhase, TouchPoint,
+     };
+-    let id = number_gutter(app);
+-    let gutter = format!("view:{id}");
+-    let origin = app.screen().layout(&gutter).unwrap().unwrap().bounds.origin;
++    let origin = app
++        .screen()
++        .layout(&format!("view:{target}"))
++        .unwrap()
++        .unwrap()
++        .bounds
++        .origin;
+     move |app: &mut Headless, phase, x, y, shift| {
+         let location = point(px(x), px(y));
+         app.engine().control().dispatch_event(
+@@ -674,9 +689,9 @@ fn gutter_mouse(
+                 activated: None,
+                 points: vec![TouchPoint {
+                     id: 1,
+-                    target: id,
++                    target,
+                     path: if phase == TouchPhase::Start {
+-                        vec![id]
++                        around.clone()
+                     } else {
+                         vec![]
+                     },
+@@ -796,6 +811,57 @@ fn line_number_controlled_updates_cancel_the_drag_without_reporting_the_old_rang
+     }
+ }
+ 
++#[test]
++fn a_mouse_on_a_marker_of_the_gutter_selects_no_line_number() {
++    use nsh_core::{EventKind, EventPayload, PressEvent, TouchPhase};
++    let mut app = start_component::<LineNumberSelectionHarness>("header");
++    let gutter = number_gutter(&app);
++    let gutter_box = app
++        .screen()
++        .layout(&format!("view:{gutter}"))
++        .unwrap()
++        .unwrap()
++        .bounds;
++    let chevron = app
++        .screen()
++        .layout_nodes()
++        .iter()
++        .find(|n| {
++            n.parent == gutter
++                && n.bounds.origin.x == gutter_box.origin.x + px(42.0)
++                && n.bounds.size.width == px(14.0)
++        })
++        .expect("fold hit box")
++        .id;
++    let mouse = mouse_over(&app, chevron, vec![chevron, gutter]);
++    mouse(&mut app, TouchPhase::Start, 5.0, 10.0, false);
++    mouse(&mut app, TouchPhase::End, 5.0, 10.0, false);
++    app.press(&format!("view:{chevron}")).unwrap();
++    app.wait_for_gone("text:body", Duration::from_secs(5))
++        .unwrap();
++    assert!(app.shows("Events"));
++
++    // The mouse slips from the marker onto a number before it lets go.
++    mouse(&mut app, TouchPhase::Start, 1.0, 10.0, false);
++    mouse(&mut app, TouchPhase::End, -5.0, 10.0, false);
++    app.engine().control().dispatch_event(
++        gutter,
++        EventKind::Press,
++        EventPayload::Press(PressEvent {
++            position: point(px(10.0), px(10.0)),
++            clicks: 1,
++            ..PressEvent::default()
++        }),
++    );
++    app.wait(Duration::from_millis(1)).unwrap();
++    assert!(app.shows("Events"));
++
++    let mouse = gutter_mouse(&app);
++    mouse(&mut app, TouchPhase::Start, 10.0, 10.0, false);
++    mouse(&mut app, TouchPhase::End, 10.0, 10.0, false);
++    see(&mut app, "Events Start:1-1 End:1-1");
++}
++
+ #[test]
+ fn line_number_touch_taps_extend_and_clear_but_the_fold_lane_still_folds() {
+     let mut config = EngineConfig {

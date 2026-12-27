@@ -4,7 +4,7 @@ The editing aids of React's CodeMirror editor that the native `Editor` lacked. E
 
 - `highlightOccurrences` marks the other places of the selected text, or of the word at the caret, in the same case. A word counts only as a whole word. Only the rows around the view are searched, without what a fold hides, and over 100 places in view none show. A selection between 2 and 200 characters is looked for.
 - `stickyScopes` keeps the first lines of the scopes around the top of the view over the text, the three innermost at most. The app gives the scopes: the engine's highlighter keeps no syntax tree. Their text has no syntax colors, as in React.
-- `changeGutterPresses` lets the Git change lane take presses, reported by `onChangeGutterPress`, and shows the hand over its marks. An empty `before` mark in that lane draws as a triangle pointing at the text instead of a line across it. Nothing in the app sets it yet: the Git changes in the Files editor will, with `before` marks, so neither shows until then.
+- `changeGutterPresses` lets the Git change lane take presses, reported by `onChangeGutterPress`, and shows the hand over its marks. An empty `before` mark in that lane draws as a triangle pointing at the text instead of a line across it. The Files editor uses it for its Git changes.
 - `altBlockSelection` swaps the pointer's modifiers to CodeMirror's: an Alt-drag selects a block and a Mod-click adds or removes a caret.
 - The `unmatchedBracket` part draws a bracket at the caret that has no partner. It has no look of its own. Nothing is drawn where the partner may lie past the search's limit or where the highlighter has not been yet.
 

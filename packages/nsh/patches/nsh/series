@@ -265,3 +265,4 @@ text-view-range-highlights.patch
 editor-captured-keys.patch
 tailwind-group-text.patch
 macos-input-line-direction.patch
+editor-gutter-marker-presses.patch
