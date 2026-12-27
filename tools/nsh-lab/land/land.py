@@ -1605,6 +1605,58 @@ def tidy():
             subprocess.Popen([sys.executable, "-c", code.stdout.decode(), str(ROOT), TIP], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
 
 
+def start_smoke(head=None):
+    """Opens the newest landed page in Chrome, apart from everybody."""
+    if head:
+        (ROOT / "smoke-due").write_text(head)
+    with (ROOT / "smoke.log").open("ab") as log:
+        subprocess.Popen([str(ROOT / "land"), "smoke"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
+
+
+def notes(name):
+    """The lines of this file. One that a full disk cut short is left out."""
+    path = ROOT / name
+    for line in path.read_text().splitlines() if path.exists() else []:
+        with contextlib.suppress(ValueError):
+            yield json.loads(line)
+
+
+def smokes():
+    return list(notes("smokes.jsonl"))
+
+
+def smoke(_):
+    """Until the newest landing has been opened. What lands meanwhile is opened in one go, and a second one leaves at once."""
+    silent, last = 0, None
+    while (due := (ROOT / "smoke-due").read_text().strip()) != next((note["commit"] for note in reversed(smokes()) if note["result"] != "no answer"), None):
+        with (ROOT / "smoke.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            began, answer = time.time(), worker("smoke", due, output=subprocess.PIPE)
+            said = answer.stdout.decode(errors="replace")
+            print(said, flush=True)
+            how = {0: "pass", 1: "broken"}.get(answer.returncode, "no answer")
+            silent, last = (silent if due == last else 0) + 1 if how == "no answer" else 0, due
+            good = next((note["commit"] for note in reversed(smokes()) if note["result"] == "pass"), None)
+            with (ROOT / "smokes.jsonl").open("a") as log:
+                log.write(json.dumps({"at": time.time(), "took": round(time.time() - began), "commit": due, "result": how, "good": good, "said": "" if how == "pass" else said[-1500:]}) + "\n")
+        if silent == 3 and (ROOT / "smoke-due").read_text().strip() == due:
+            return  # The next landing starts it again.
+        if silent:
+            time.sleep(60)
+
+
+def broken_page():
+    """What to tell while the last page that gave an answer does not open."""
+    note = next((note for note in reversed(smokes()) if note["result"] != "no answer"), None)
+    if not note or note["result"] == "pass":
+        return None
+    since = git("log", "--first-parent", "--format=  %h %s", f"{note['good']}..{note['commit']}", check=False).stdout.decode().rstrip() if note["good"] else ""
+    return f"THE PAGE OF THE BRANCH DOES NOT OPEN since {note['commit'][:10]}. Landed since the last one that did:\n{since or '  unknown'}\n{note['said']}"
+
+
 def start_replays():
     if owed() or late():
         with (ROOT / "replays.log").open("ab") as log:
@@ -1689,6 +1741,11 @@ def news(_):
     if (line := alarm()) and (not told_alarm.exists() or time.time() - told_alarm.stat().st_mtime > LATE - 300):
         print(line)
         told_alarm.touch()
+    told_page, page = REPLAYS / "read-page", broken_page()
+    if page and (not told_page.exists() or told_page.read_text() != page):
+        print(page)
+        REPLAYS.mkdir(exist_ok=True)
+        told_page.write_text(page)
     told_tests = REPLAYS / "read-tests"
     known = told_tests.read_text().split() if told_tests.exists() else []
     records = [record for record in broken_tests() if record["commit"] not in known]
@@ -1720,6 +1777,7 @@ def lead(_):
             let_go(ticket.copy)
             owe_replay(ticket, commit, tip)
             ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip, own=commit)
+            start_smoke(tip)
     tidy()
     start_replays()
     for ticket in tickets:
@@ -1772,6 +1830,7 @@ def lead(_):
         if pushed.returncode == 0 or git("merge-base", "--is-ancestor", head, now, check=False).returncode == 0:
             outcome = "landed"
             shown = worker("publish", head, output=subprocess.DEVNULL).returncode == 0
+            start_smoke(head)
             preview = f"Preview: {config()['preview']}" if shown else f"{head[:10]} is not in the preview. Run `land publish`."
             for ticket, commit, _ in batch:
                 let_go(ticket.copy)
@@ -2235,7 +2294,8 @@ def keep(copy, base, change, words):
                 continue
             if one["base"] not in met:
                 met[one["base"]] = touched(change, base, one["base"])
-            meets = {path: why for path, why in met[one["base"]].items() if name == "pair" or why != ALL_PAIRS}
+            # The round makes the same checks on the new tip, so an edit that passed them once does not need them again here.
+            meets = {} if name == "checks" else {path: why for path, why in met[one["base"]].items() if name == "pair" or why != ALL_PAIRS}
             if name == "tests" and not meets:
                 meets = touched_tests(change, base, one["base"], there["tests"])
             if meets:
@@ -2281,7 +2341,14 @@ def kept(args):
     for name, (one, meets) in ended.items():
         print(f"No longer valid: {label[name]}. This changed on the branch since:\n{named(meets, base, one['base'])}")
     if ended:
-        print("`land finish` runs what is no longer valid, and only that")
+        print("`land finish` runs what is no longer valid, and only that: once")
+    # The latest of each: after a second look an earlier one no longer matters.
+    before = list({row["what"]: row["base"] for row in work(copy.name, Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / LANDED) if row["what"] in ("series", "review")}.values())
+    if not before:
+        return
+    files = lambda one, other: set(git("diff", "--name-only", "--no-renames", one, other).splitlines())
+    both = sorted(files(base, change) & files(min(before, key=lambda one: int(git("rev-list", "--count", one))), base))
+    print("A series or a review from before the move: " + (f"look again, because these files of yours changed on the branch too: {', '.join(both[:4])}" if both else "still counts, nothing that landed touches your files. Do not repeat either"))
 
 
 def put_together(args):
@@ -2787,7 +2854,8 @@ def finish(args):
             together(steps, compiled=True)
     else:
         # The checks of a small change find the same as `lint` and take no longer than its pair.
-        together(steps if steps and small(base, change) else [*steps, lint])
+        # Checks that passed for these files, or for this edit on an older base, found the same too.
+        together(steps if steps and small(base, change) or (ROOT / "gates" / tree).exists() else [*steps, lint])
     print(f"Before the queue: {', '.join(took) or 'nothing left to do'}", flush=True)
     if args.no_submit:
         OUTCOME[:] = ["READY, not submitted"]
@@ -3159,6 +3227,7 @@ def publish_tip(_):
         if worker("publish", tip).returncode:
             if verify(tip, git("rev-parse", f"{tip}^")) or worker("publish", tip).returncode:
                 raise Refused(f"{tip[:10]} is not in the preview")
+        start_smoke(tip)
         print(f"Preview: {config()['preview']}")
 
 
@@ -3240,6 +3309,8 @@ def main():
     wide.add_argument("name", nargs="?")
     wide.add_argument("--off", action="store_true", help="end it")
     wide.set_defaults(run=hold)
+    commands.add_parser("review", help="what a reviewer reads: the edit of this copy, and after the fixes only what changed since. Twice at most").set_defaults(run=review, copy=None, delta=None)
+    commands.add_parser("smoke", help="internal: opens the newest landed page in Chrome").set_defaults(run=smoke)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
     commands.add_parser("warm", help="internal: compile the changes with new Rust that wait, started by a round").set_defaults(run=warm)
@@ -3282,15 +3353,54 @@ def finish_times():
 WHY = {}  # Why `finish` did not land, and whose the differences of its pair were.
 
 
+def work(copy, marker=None):
+    """What `loop pair`, `loop update` and `land review` wrote down for this copy since it was made and last landed. `marker` also knows a landing without `finish`."""
+    since = max((row["at"] for row in notes("finishes.jsonl") if row.get("copy") == copy and row["landed"]), default=0)
+    since = max(since, *(path.stat().st_mtime for path in (ROOT / "copies" / copy / ".git", marker) if path and path.exists()), 0)
+    return [row for row in notes("work.jsonl") if row["copy"] == copy and row["at"] > since]
+
+
+def worked(mine):
+    """Three plays of the same files and steps are a series too, also when nobody asked for one."""
+    plays, same = [row for row in mine if row["what"] == "pair"], {}
+    for row in plays:
+        if not row.get("series"):
+            same.setdefault((row["tree"], *row["arguments"]), []).append(row)
+    return {"pairs": len(plays), "series": sum(row["what"] == "series" for row in mine) + sum(len(group) > 2 for group in same.values()),
+            "pair seconds": [row["took"] for row in plays], "series seconds": [row["took"] for row in mine if row["what"] == "series"],
+            "reviews": sum(row["what"] == "review" for row in mine), "rebases": sum(row["what"] == "rebase" for row in mine)}
+
+
+def review(args):
+    """What a reviewer has to read: the whole edit once, then only what changed since. There is no third round."""
+    copy = Path(git("rev-parse", "--show-toplevel", cwd=Path.cwd()))
+    fetch()
+    base, change = read_change(args)
+    tree, rows = git("rev-parse", f"{change}^{{tree}}"), [row for row in work(copy.name, Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / LANDED) if row["what"] == "review"]
+    # What each round read, on today's base, so that nothing of the branch shows up as an edit.
+    read = [git("merge-tree", "--write-tree", "--no-messages", f"--merge-base={row['base']}", base, row["change"], check=False).stdout.decode().split("\n")[0] for row in rows]
+    number = read.index(tree) if tree in read else len(rows)
+    if number == 2:
+        raise Refused("This edit had its review and the look at the fixes. There is no third round. What you still disagree about the author decides and gives the reason in the landing note (`land finish -m`). Only a security finding that the author declines goes to the lead.")
+    if number == len(rows):
+        # Without a reference Git may delete it.
+        git("update-ref", f"refs/land/review/{copy.name}/{number + 1}", change)
+        with (ROOT / "work.jsonl").open("a") as log:
+            log.write(json.dumps({"what": "review", "at": time.time(), "copy": copy.name, "base": base, "change": change}) + "\n")
+    before = read[0] if number else base
+    print(f"Review {number + 1} of 2: {'only what changed since the first' if number else 'the whole edit'}. Read it with\n  git diff {before} {change}\n")
+    print(git("diff", "--stat", before, change))
+
+
 def to_the_end(args):
     """The last line always says how it ended, whatever came before it."""
     began = time.time()
     try:
         ended_well(args)
     finally:
-        if args.command == "finish" and not args.no_submit:
-            with contextlib.suppress(OSError), (ROOT / "finishes.jsonl").open("a") as log:
-                log.write(json.dumps({"at": time.time(), "took": time.time() - began, "copy": Path(LISTED[0].name).parent.name if LISTED else None, "landed": bool(OUTCOME) and OUTCOME[0].startswith("LANDED"),
+        if args.command == "finish":
+            with contextlib.suppress(OSError, ValueError, KeyError), (ROOT / "finishes.jsonl").open("a") as log:
+                log.write(json.dumps({"at": time.time(), "took": time.time() - began, "copy": (copy := Path(LISTED[0].name).parent.name if LISTED else None), "submitted": not args.no_submit, **worked(work(copy)), "landed": bool(OUTCOME) and OUTCOME[0].startswith("LANDED"),
                                       "steps": {name: round(seconds) for name, seconds in SPENT.items()}, **WHY}) + "\n")
 
 

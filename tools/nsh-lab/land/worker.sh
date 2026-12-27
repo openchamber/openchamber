@@ -2,6 +2,7 @@
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
 #   worker.sh verify <commit> <parent> [<gate base> [check|small]]   gate, package and smoke one commit; leaves builds/<commit>
 #   worker.sh warm <commit> <parent> [early]   compile the Rust of one commit beside the rounds, for the round that lands it
+#   worker.sh smoke <commit>             open a landed build in Chrome, beside the rounds. 1: the page is broken, 75: no answer
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
 #   worker.sh status                     what the preview shows, and free disk
@@ -259,17 +260,59 @@ forget_old_rust() {
 }
 size_gib() { du -scBG "$@" 2>/dev/null | tail -1 | tr -dc 0-9; }
 
+# The lines of a log without what differs from run to run.
+lines_of() { sed -E 's/[0-9]+(\.[0-9]+)?/N/g' "$1" | sort; }
+
+# Whether this log says nothing that the same step does not say on the branch.
+nothing_new() { [[ -s $2 ]] && ! comm -23 <(lines_of "$1") <(lines_of "$2") | grep -q .; }
+
 step() {
   local name=$1 start=$SECONDS rc=0
   shift
   "$@" > "$logs/$name.log" 2>&1 < /dev/null 9>&- || rc=$?
+  if ((rc)) && [[ -n ${parent:-} && ${mode:-} != check ]] && nothing_new "$logs/$name.log" "$L/known/$parent/$name.log"; then
+    printf 'known %s %ss: it fails the same way on the branch, so it does not stop this change\n' "$name" "$((SECONDS - start))"
+    return 0
+  fi
   if ((rc)); then
+    printf '%q ' cd "$PWD" > "$logs/$name.failed"
+    printf '&& '  >> "$logs/$name.failed"
+    printf '%q ' "$@" >> "$logs/$name.failed"
     printf 'FAILED %s (%ss). Full log on the worker: %s\n' "$name" "$((SECONDS - start))" "$logs/$name.log"
     if [[ $name == check-changed ]]; then python3 -B tools/nsh-lab/loop/findings.py "$logs/$name.log" && return "$rc"; fi
     grep -vE '^warn |Found [0-9]+ warnings and 0 errors|: reaches sync/.*hot path|is not in shared-modules\.json' "$logs/$name.log" | tail -60
     return "$rc"
   fi
   printf 'ok %s %ss\n' "$name" "$((SECONDS - start))"
+}
+
+# Whether all that failed here fails on the branch too. Then the round goes again (75), and `step` lets those pass. On 27 December 2929 old
+# findings on the branch refused every small change. Without a package there is nothing to publish, `check-changed` and the tests compare
+# with the branch themselves.
+fails_on_branch() {
+  local file name known=$L/known/$parent
+  [[ $mode != check && $gate == "$parent" ]] || return 1
+  compgen -G "$logs/*.failed" > /dev/null || return 1
+  for file in "$logs"/*.failed; do
+    name=$(basename "$file" .failed)
+    case $name in install | packages | package | check-changed | touched-tests) return 1 ;; esac
+    [[ ! -e $known/$name.log ]] || return 1  # Compared already: it says something new.
+  done
+  if [[ -n $tests ]]; then kill -TERM -- "-$tests" 2>/dev/null || true; wait "$tests" 2>/dev/null || true; tests=''; fi
+  echo "Trying the failed steps on the branch without this change"
+  git checkout -q -f --detach "$parent" && git clean -fdq || return 1
+  { bun install --frozen-lockfile --ignore-scripts && bun run --cwd packages/sdk build && bun run --cwd packages/account-core build; } > "$logs/branch.log" 2>&1 < /dev/null 9>&- || return 1
+  rm -rf "$known.new" && mkdir -p "$known.new" || return 1
+  for file in "$logs"/*.failed; do
+    name=$(basename "$file" .failed)
+    ! bash -c "$(cat "$file")" > "$known.new/$name.log" 2>&1 < /dev/null 9>&- || { rm -rf "$known.new"; return 1; }
+    nothing_new "$logs/$name.log" "$known.new/$name.log" || { rm -rf "$known.new"; return 1; }
+  done
+  mkdir -p "$known"
+  mv "$known.new"/*.log "$known"/
+  rmdir "$known.new"
+  find "$L/known" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} +
+  for file in "$logs"/*.failed; do echo "BROKEN ON THE BRANCH: $(basename "$file" .failed) fails on $parent too"; done
 }
 
 # Keep the per-file landing rule when tests change their assertions or move
@@ -391,6 +434,7 @@ clean_up() {
   rm -rf "$stage"
 }
 
+stand_at=$L/stand
 stop_stand() {
   local pid  # Signalled as well as its group, which is not there before `setsid` has run.
   for pid in ${stand_pid:-} ${proxy_pid:-}; do kill -TERM -- "-$pid" "$pid" 2>/dev/null || true; done
@@ -401,7 +445,7 @@ stop_stand() {
   done
   stand_pid=''
   proxy_pid=''
-  [[ ! -x $L/stop-stand ]] || "$L/stop-stand" "$L/stand"
+  [[ ! -x $L/stop-stand ]] || "$L/stop-stand" "$stand_at"
 }
 
 # The stand's own OpenCode answers. When the machine runs out of something, it starts and then hangs.
@@ -435,11 +479,11 @@ finish_tests() {
 
 # The stand is always the same, so it is copied and starts while the page is built. Only looking through the copy took 16 s.
 start_stand() {
-  mkdir -p "$L/stand"
+  mkdir -p "$stand_at"
   rm -f "$logs/stand.port"
   : > "$logs/stand.log"  # `await_stand` can look before the stand has opened it.
   # The process group is the stand's from the start, so `stop_stand` ends the copying too.
-  NSH_STAND_FROM="$FIXTURE" NSH_STAND_TO="$L/stand" NSH_STAND_REBASE="$FIXTURE_REBASE" NSH_STAND_CHROME="$CHROME_BINARY" STAND_PATH="$STAND_PATH" setsid bash -c '
+  NSH_STAND_FROM="$FIXTURE" NSH_STAND_TO="$stand_at" NSH_STAND_REBASE="$FIXTURE_REBASE" NSH_STAND_CHROME="$CHROME_BINARY" STAND_PATH="$STAND_PATH" setsid bash -c '
     set -e
     rm -rf "$NSH_STAND_TO/tmp"
     rsync -a --delete --exclude /tmp/ --exclude /.git "$NSH_STAND_FROM/" "$NSH_STAND_TO/"
@@ -454,7 +498,7 @@ start_stand() {
 }
 
 smoke() {
-  local site=$1 stand=$L/stand port proxy rc=0
+  local site=$1 stand=$stand_at port proxy rc=0
   wait "$ready_pid" || { cat "$logs/stand-ready.log"; return 75; }
   port=$(< "$logs/stand.port")
   proxy=$(PATH="$STAND_PATH" node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
@@ -521,7 +565,10 @@ verify() {
   trap 'exit 130' INT TERM HUP
   # A small change (`small` in land.py) was opened in Chrome by its own pair, next to React, and its tests ran on the author's tree.
   # It reaches neither the start of the app nor the Rust, so the round only lints, checks types and packages.
-  [[ $mode == small ]] || start_stand || exit 75
+  # The page of a landing opens in Chrome after the push (`smoke_landed`): in 858 rounds this step never found a broken one. A check
+  # has no after, and a merge of main changes everything at once.
+  [[ $mode == check || $gate != "$parent" ]] || seen=LATER
+  [[ $seen == LATER ]] || start_stand || exit 75
   step install bun install --frozen-lockfile --ignore-scripts || exit 1
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
   [[ ${3:-} == check ]] || rehearse "$parent"
@@ -561,7 +608,10 @@ verify() {
   checks=''
   wait "$lane" || failed=1
   lane=''
-  if ((failed)); then exit 1; fi
+  if ((failed)); then
+    if fails_on_branch; then exit 75; fi
+    exit 1
+  fi
   end_rust "$rust"
   # A merge of main can break a package that neither side changed.
   if [[ $gate != "$parent" ]]; then
@@ -576,7 +626,7 @@ verify() {
   # A page that is broken fails twice on a stand that answers. A stand that hangs says nothing about the change.
   for _ in 1 2 3 4; do
     rc=0
-    if [[ $mode == small ]]; then seen=PAIR; break; fi
+    if [[ $seen == LATER ]]; then break; fi
     step smoke smoke "$site" || rc=$?
     ((rc)) || break
     stop_stand
@@ -601,6 +651,8 @@ verify() {
     "$(sha256sum "$stage/web-files.sha256" | cut -d' ' -f1)" "$seen" "$(date -u +%FT%TZ)" > "$stage/receipt.json"
   rm -rf "$build"
   mv -T "$stage" "$build"
+  # What failed before this change still does, so the next round need not find out again.
+  if grep -qs . "$L/known/$parent"/*.log; then rm -rf "$L/known/$commit"; cp -R "$L/known/$parent" "$L/known/$commit"; fi
   find "$L/builds" -mindepth 1 -maxdepth 1 -name '[0-9a-f]*' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | xargs -r rm -rf --
   find "$L/logs" -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
   echo "verified $commit"
@@ -845,13 +897,44 @@ compress_later() {
     -p "StandardError=append:$L/compress.log" "$(PATH="$STAND_PATH" command -v node)" "$tool" "$1" 9>&-
 }
 
+# Beside the rounds, with a stand, a lock and files of its own: a round changes the checkout and drops old builds.
+smoke_landed() {
+  local build=$L/builds/$commit rc=0 broken=0
+  exec 9>"$L/smoke.lock"
+  flock 9
+  [[ -s $build/receipt.json ]] || { echo "The build of $commit is gone"; exit 75; }
+  stand_at=$L/stand-landed
+  logs=$L/logs/smoke-$commit
+  rm -rf "$logs"
+  # A round empties the usual one when it starts.
+  export TMPDIR=$L/tmp-smoke
+  rm -rf "$TMPDIR"
+  # Only Chrome says that a page is broken: 1 from anything before it would blame a landing.
+  mkdir -p "$logs/files/site" "$TMPDIR" || exit 75
+  trap 'stop_stand; rm -rf "$logs/files"' EXIT
+  trap 'exit 130' INT TERM HUP
+  cp -a --reflink=auto "$build/$app/." "$logs/files/site/" || exit 75
+  git -C "$L/repo" archive "$commit" scripts packages/nsh/scripts/test-build | tar x -C "$logs/files" || exit 75
+  cd "$logs/files"
+  for _ in 1 2 3 4; do
+    rc=0
+    start_stand || exit 75
+    step smoke smoke "$logs/files/site" || rc=$?
+    ((rc)) || { echo "opened $commit"; return 0; }
+    stop_stand
+    ((rc == 75)) || broken=$((broken + 1))
+    ((broken < 2)) || exit 1
+  done
+  exit 75
+}
+
 publish() {
   local build=$L/builds/$commit tree manifest target stage
   [[ -s $build/receipt.json ]] || { echo "No verified build for $commit"; exit 1; }
   read -r tree manifest < <(python3 - "$build/receipt.json" "$commit" <<'PY'
 import json, sys
 receipt = json.load(open(sys.argv[1]))
-if receipt["commit"] != sys.argv[2] or receipt["smoke"] not in ("PASS", "PAIR"):
+if receipt["commit"] != sys.argv[2] or receipt["smoke"] not in ("PASS", "PAIR", "LATER"):
     sys.exit("The receipt does not confirm this commit")
 print(receipt["tree"], receipt["manifest"])
 PY
@@ -910,6 +993,7 @@ case $verb in
   # Internal: these two run apart from the script that started them.
   compile) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then compile "$3"; else above "$L/warm/repo" compile "$commit" "$3"; fi ;;
   parent-tests) parent_tests "${@:3}" ;;
+  smoke) smoke_landed ;;
   publish) publish ;;
   delta) delta "${2:-}" ;;
   status)

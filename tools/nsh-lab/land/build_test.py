@@ -553,6 +553,56 @@ class Compressed(unittest.TestCase):
             (root / "scripts/nsh").write_text("other settings")
             self.assertEqual(run("remember_cargo; cargo_ahead web", "third").strip(), "The settings of the compile are others now")
 
+    def test_what_fails_on_the_branch_too_refuses_nobody(self):
+        source = Path(__file__).with_name("worker.sh").read_text()
+        functions = source[source.index("lines_of() {"):source.index("# Keep the per-file landing rule when tests")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "bin").mkdir()
+            (root / "bin/bun").write_text("#!/bin/sh\n")
+            (root / "bin/bun").chmod(0o755)
+            (root / "repo").mkdir()
+            env = {**os.environ, "PATH": f"{root}/bin:{os.environ['PATH']}", "L": str(root)}
+
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", *args], cwd=root / "repo", check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+            def commit(**files):
+                for name, text in files.items():
+                    (root / "repo" / name).write_text(text)
+                git("add", "-A")
+                git("commit", "-qm", "x", "--allow-empty")
+                return git("rev-parse", "HEAD")
+
+            def round(parent, head, mode="small"):
+                """One round whose steps say what stands in a file, and fail if anything does."""
+                shutil.rmtree(root / "logs", ignore_errors=True)
+                (root / "logs").mkdir()
+                git("checkout", "-qf", head)
+                return subprocess.run(["bash", "-c", f"""set -euo pipefail
+{functions}
+logs=$L/logs parent={parent} gate={parent} mode={mode} tests='' failed=0
+for name in types package; do step $name bash -c "cat $name; ! grep -q . $name" || failed=1; done
+((failed)) || exit 0
+if fails_on_branch; then exit 75; fi
+exit 1"""], cwd=root / "repo", env=env, stdout=subprocess.PIPE, text=True)
+            git("init", "-q")
+            broken = commit(types="old.ts(3,1): error\n", package="")
+            same, worse = commit(types="old.ts(9,1): error\n"), commit(types="old.ts(3,1): error\nnew.ts(1,1): error\n")
+            self.assertEqual(round(broken, worse).returncode, 1, "it adds an error")
+            self.assertEqual(round(broken, same, "check").returncode, 1, "a check says all there is")
+            first = round(broken, same)
+            self.assertEqual(first.returncode, 75, first.stdout)
+            self.assertIn("BROKEN ON THE BRANCH: types", first.stdout)
+            again = round(broken, same)
+            self.assertEqual(again.returncode, 0, again.stdout)
+            self.assertIn("known types", again.stdout)
+            self.assertEqual(round(broken, worse).returncode, 1, "also once the branch's own is known")
+            whole = commit(types="", package="")
+            self.assertEqual(round(whole, same).returncode, 1, "the branch is whole")
+            unpacked = commit(package="no\n")
+            self.assertEqual(round(unpacked, unpacked).returncode, 1, "nothing to publish")
+
     def test_only_a_compile_of_the_engines_own_crates_counts_as_heavy(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

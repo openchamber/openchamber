@@ -17,6 +17,7 @@ The lead fills the first block and pastes the whole file as the task. It replace
 4. Prove and land with one command, in the background:
    `~/.openchamber-nsh/land/land finish -m "fix(nsh): what a person sees" --pair FILE --only NAME --test TESTFILE`
    It runs the tests, types, lint, pair and submit. Don't run them separately before it. Several scenarios go in one `--only a,b`: a repeated flag keeps only the last.
+   One pair is the proof. For a race or a press that is sometimes lost, force the order (a delay, a held response, a paused timer) so that it always fails without the fix, then play `loop pair FILE --before HEAD` once. Only if you cannot: `loop pair FILE --chance "LINE"`, which works out how many plays it needs. Speed is timed after the landing. Repeat nothing after a rebase unless `loop update` says that your files changed on the branch.
 5. Report the commit, or the step that failed with its last lines.
 
 A new scenario: `export const scenarios = [{ name, run: async (side, { note, shot, wait }) => { ... } }]`. `side` has `click`, `hover`, `type`, `press`, `waitText`, `find`, `texts`; targets are `{ text }`, `{ label }`, `{ role }` or `{ sel }`. Start from the closest file in `tools/nsh-lab/loop/scenarios`.
@@ -35,4 +36,4 @@ Every request sends the whole conversation again, so output read early is paid f
 
 ## Review
 
-Ask for one `review-changes` review only if the diff changes stored data, sync or other shared state, permissions or security, the engine (Rust), the lab tools, code shared by three or more screens, or more than 150 lines outside tests. Then use `--no-submit` instead of `-m` and say `needs review` in the report. The reviewer gets the diff and the pair result, checks those and lands the change, without playing the pair again if nothing was edited. Looks, texts, sizes and one-screen behavior land without it: the pair and the test are the proof.
+Ask for one `review-changes` review only if the diff changes stored data, sync or other shared state, permissions or security, the engine (Rust), the lab tools, code shared by three or more screens, or more than 150 lines outside tests. Then use `--no-submit` instead of `-m` and say `needs review` in the report. The reviewer reads what `~/.openchamber-nsh/land/land review` names in the copy, after fixes only the lines changed since, and never a third time: what is still in dispute the author decides, with the reason in the landing note. Only a security finding that the author declines goes to the lead. Then the reviewer lands the change, without playing the pair again if nothing was edited. Looks, texts, sizes and one-screen behavior land without it: the pair and the test are the proof.

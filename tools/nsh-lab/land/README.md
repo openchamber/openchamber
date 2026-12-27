@@ -7,8 +7,8 @@
 `submit` requires a completed React and NSH comparison of the author's tree. Then `loop gate` checks the change by itself in the author's place: `types` and `check:changed` against its own base. A finding refuses it before it can cost others a round. If the checks break down, the change goes on and the round makes them. The round makes them in any case, because two changes can pass alone and exceed a limit together. It puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
 
 1. Fetches the branch and takes everything that waits. Each change is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
-2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed` against the tip (with the types and the lint of the other packages only when the batch changes more than `packages/nsh`, `tools/nsh-lab` and Markdown), `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server. The code checks, the build and the tests run side by side, and the fixture server starts at the beginning.
-3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build without a passed smoke has no receipt. Beside it, `engine.wasm.zst` is the engine as Cargo linked it, for the function names of `loop pair --profile`. It can be missing.
+2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed` against the tip (with the types and the lint of the other packages only when the batch changes more than `packages/nsh`, `tools/nsh-lab` and Markdown), `nsh check`, `tsc` for `packages/nsh`, the web package and the test files the batch touches. The code checks, the build and the tests run side by side. After the push `land smoke` opens the newest landed page with `web-smoke.mjs` in Chrome, against a fixture server of its own.
+3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build that failed a check has no receipt. `smoke` says `LATER` when the page opens after the push. Beside it, `engine.wasm.zst` is the engine as Cargo linked it, for the function names of `loop pair --profile`. It can be missing.
 4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
 5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
 
@@ -112,7 +112,7 @@ A long compile starts at 50 GiB of free disk. A layer with an engine patch took 
 
 ## Invariants
 
-- The preview shows only a commit that passed its smoke and is on the branch. `publish` refuses a commit without a receipt.
+- The preview shows only a commit that passed its round and is on the branch. `publish` refuses a commit without a receipt.
 - The commits inside a batch are proven together, as the last one. An earlier commit of a batch has no build of its own and is never published.
 - A ticket counts while its author's process holds a lock on it. A round that already took the change finishes and may land it.
 - One round at a time: a lock on the client, and a second one on the worker for a client that lost its connection.
@@ -194,9 +194,11 @@ Cargo locks a shared build folder for a whole build, so agents and landings woul
 
 The lab's `live_bundle` swaps a TypeScript bundle into one sealed site. It is faster per edit and belongs to the edit loop, but it knows only the sealed tree and cannot take Rust, patches or a moved base. With a warm cache `nsh package --target web` takes about 25 seconds for any tree, so a landing has one path and no kind of change it refuses. The edit loop uses that bundler.
 
-### Why the smoke runs before the push
+A round step that fails is tried on the branch without the change. If the branch says the same and the change adds nothing, the round goes again and prints `known` for that step (`fails_on_branch` in `worker.sh`). A package that cannot be built still stops the round, since there is nothing to publish.
 
-A build that does not open would otherwise be on the branch, and every other agent would merge onto it.
+### Why the smoke runs after the push
+
+It took 41 s of every round and never found a broken page. `smokes.jsonl` keeps every result. When a page does not open, `land news` names the landings since the last good one. Rounds go on, because the changes in them are not to blame. A `land check` and a merge of `main` always do.
 
 ### Why the cache is dropped by its own size
 

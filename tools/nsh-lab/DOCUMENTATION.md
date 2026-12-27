@@ -26,7 +26,7 @@ The worker tracks Rust, engine patch and opencode-kit inputs. A change triggers 
 
 [The queue](land/land.py) requires React and NSH evidence from the copy, including documentation changes. It is for the final tree, or for an earlier one when the edits after it [do not change what is drawn](land/README.md#an-earlier-pair). An observed difference needs a verified explanation via `--accept-diff`. The change lands on this evidence, also when others landed meanwhile. Its pair [plays again on the branch afterwards](land/README.md#replays-after-the-landing), and a difference that stays takes the commit at fault back.
 
-[The landing worker](land/worker.sh) checks the batch, packages it and runs a Chrome smoke test before the push to `port/nsh`. Its test gate runs touched test files. For NSH it compares active cases and failure counts per file with the parent baseline, running the parent files when the baseline is absent. Missing cases require evidence of a title change. Incomplete candidate files fail. New files and files with an unusable parent report must pass. UI tests run separately with Bun.
+[The landing worker](land/worker.sh) checks the batch, packages it and pushes to `port/nsh`. A Chrome smoke test of the page follows the push. Its test gate runs touched test files. For NSH it compares active cases and failure counts per file with the parent baseline, running the parent files when the baseline is absent. Missing cases require evidence of a title change. Incomplete candidate files fail. New files and files with an unusable parent report must pass. UI tests run separately with Bun.
 
 ## Affected tests and baselines
 

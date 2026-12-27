@@ -221,6 +221,7 @@ try {
         console.error(`Incomplete motion: ${label}`)
         broke.push({ scenario: scenario.name, side: sides.filter((kind) => !recorded[kind]).join(","), kind: "motion", text: label })
         errors++
+        for (const other of sides.slice(1)) moved.push([scenario.name, label, sides[0], other, "not measured", ["incomplete"], ""])
         continue
       }
       const [first, ...others] = sides
@@ -272,7 +273,7 @@ if (!answers && !profile && !errors && compared === picked.length && sides.inclu
   writeFileSync(join(out, "pair.json"), JSON.stringify({ tree, tip, sides, scenarios: picked.map((s) => s.name), differs, differences, motion: moved, arguments: [basename(file), ...argv.slice(1)] }))
 }
 if (errors || compared !== picked.length) {
-  // Why a pair gave no verdict. The client keeps it in broke/, to count what stops people.
-  writeFileSync(join(out, "broke.json"), JSON.stringify({ causes: broke, playSeconds: Math.round((Date.now() - began) / 1000) }))
+  // Why a pair gave no verdict. The client keeps it in broke/, to count what stops people and which side failed (`loop pair --chance`).
+  writeFileSync(join(out, "broke.json"), JSON.stringify({ sides, differences, motion: moved, causes: broke, playSeconds: Math.round((Date.now() - began) / 1000) }))
 }
 process.exit(errors || compared !== picked.length ? 11 : differs ? 10 : 0)

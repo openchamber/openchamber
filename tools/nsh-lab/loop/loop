@@ -16,6 +16,8 @@
   loop engine-test CRATE [...]  run an engine crate's own Rust tests with your engine patches; what follows goes to cargo test: loop engine-test nsh-base --test base menu
   loop try SCENARIO [--only STEP]  the same as pair in seconds, after an edit of NSH or of a scenario: only NSH plays; no landing receipt
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
+  loop pair SCENARIO --before HEAD  the same without your edit too: one play each way
+  loop pair SCENARIO --chance LINE  for a defect that comes only sometimes and cannot be forced: how often this line of the output differs without your edit, and as many plays with it as that needs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
   loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
@@ -35,8 +37,10 @@ import atexit
 import contextlib
 import fcntl
 import gzip
+import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -462,6 +466,87 @@ def land(*arguments):
         return subprocess.CompletedProcess(arguments, 127, "", str(error))
 
 
+def wrote(name, what, **more):
+    """Notes for `land finish` what this copy did."""
+    path = Path.home() / ".openchamber-nsh/land/work.jsonl"
+    with path.open("a") as log:
+        log.write(json.dumps({"at": time.time(), "what": what, "copy": name, **more}) + "\n")
+
+
+def needed(failed, plays):
+    """How many plays without a failure make it less than 5% likely that a defect of this rate only did not show up."""
+    return 1 if failed == plays else math.ceil(math.log(0.05) / math.log(1 - failed / plays))
+
+
+def failure(proof, side, key):
+    """What went wrong on this side in the line `key`, "" if nothing did, None if this play says nothing about it."""
+    react, other = proof["sides"].index("react"), proof["sides"].index(side)
+    lines = {line: (shown[react], shown[other]) for _, line, shown in proof["differences"]}
+    thrown = [lines[line] for line in ("ERROR", "page errors") if line in lines]
+    if any(wanted for wanted, _ in thrown):
+        return None
+    if key in lines and lines[key][0] and lines[key][1] and lines[key][0] != lines[key][1]:
+        return lines[key][1]
+    for text in (text for _, text in thrown if text):
+        # With the edit every error counts. Without it only the one that was asked about: another one would make a rate of its own.
+        return text if side == "nsh" or key in text.replace('\\"', '"') else None
+    if key in lines and lines[key][0] != lines[key][1]:
+        return lines[key][1] or "not there"
+    verdicts = [row[4] for row in proof["motion"] if row[1] == key and row[3] == side]
+    return "moved differently" if "DIFF" in verdicts else None if "not measured" in verdicts else ""
+
+
+def notes(path):
+    """Its lines. One that a full disk cut short is left out."""
+    for line in path.read_text().splitlines() if path.exists() else []:
+        with contextlib.suppress(ValueError):
+            yield json.loads(line)
+
+
+def chance(name, scenario, key, options, tree):
+    """Plays one by one: without the edit until the defect came three times, with it as often as `needed` says, and never past a failure."""
+    began, land, base = time.time(), Path.home() / ".openchamber-nsh/land", git("rev-parse", "HEAD")
+    receipt, broken = (land / kind / f"{tree}.json" for kind in ("pairs", "broke"))
+    text = hashlib.sha256(b"".join(path.read_bytes() for path in sorted(scenario.parent.glob("*.mjs")))).hexdigest()
+    of = {"scenario": scenario.name, "key": key, "options": options, "text": text, "base": base}
+    known, count, spent = None, 0, 0
+    for row in notes(land / "work.jsonl"):
+        if row["what"] == "rate" and row["copy"] == name and {part: row.get(part) for part in of} == of:
+            known = row["failed"], row["plays"]  # Measured before: only the edit changed since.
+    bad, plays, good = *(known or (0, 0)), 0
+
+    def end(result, said):
+        wrote(name, "series", tree=tree, **of, without=[bad, plays], good=good, result=result, took=round(time.time() - began), count=count)
+        print(f"{said}\n{count} plays in {time.time() - began:.0f} s, {spent / max(count, 1):.0f} s each.", flush=True)
+        return int(result != "pass")
+    while not known or good < needed(*known):
+        for _ in range(3):
+            start = time.time()
+            for old in (receipt, broken):
+                old.unlink(missing_ok=True)
+            code = subprocess.run([sys.executable, __file__, "pair", str(scenario), *options, *([] if known else ["--before", "HEAD"])], env={**os.environ, "NSH_LOOP_CHANCE": "1"}).returncode
+            proof = next((found for path in (receipt, broken) if path.exists() and (found := json.loads(path.read_text())).get("sides")), None)
+            without, found = [proof and failure(proof, side, key) for side in ("nsh" if known else "before", "nsh")]
+            if found or None not in (without, found):
+                break
+        else:
+            return end("unfinished", f"Three plays in a row said nothing about {key!r}, the last with exit {code}. Nothing is proven. If the defect shows as an error of the scenario, give a part of the text of that error as LINE.")
+        count, spent = count + 1, spent + time.time() - start
+        if not known:
+            bad, plays = bad + bool(without), plays + 1
+            print(f"Without the edit: {bad} of {plays} failed" + (f", now with {without[:200]}" if without else ""), flush=True)
+        if found:
+            return end("failed", f"FAILED with the edit, after {good} good plays: {found[:200]}. Stopped here.")
+        good += 1
+        if not known and bad == 3:
+            known = bad, plays
+            wrote(name, "rate", **of, failed=bad, plays=plays)
+            print(f"It fails in {bad / plays:.0%} of the plays without the edit, so {needed(*known)} good plays with it are needed. {good} are done.", flush=True)
+        elif not known and plays == 30:
+            return end("too rare", f"Without the edit {key!r} failed in only {bad} of 30 plays: too rare to prove by counting. Force the order in the scenario (a delay, a held response, a paused timer) so that it always fails without the edit, then play `loop pair {scenario.name} --before HEAD` once.")
+    return end("pass", f"PASSED: {good} of {good} with the edit. Without it {bad} of {plays} failed, so {needed(*known)} were needed.")
+
+
 def update(root, latest, marks=False):
     """Moves the local edits. Returns the base they are on now, or None if it is newer than every one that is ready."""
     if root.parent != Path.home() / ".openchamber-nsh/land/copies" or git("symbolic-ref", "-q", "HEAD", check=False):
@@ -514,6 +599,8 @@ def update(root, latest, marks=False):
     if overlaps:
         print("Put both edits together where these files have marks (<<<<<<<), then `git add` them:\n  " + "\n  ".join(overlaps), flush=True)
     print(f"Local copy moved to {tip[:9]}. Edits are unstaged. Backup: {saved}.")
+    if before != git("rev-parse", f"{head}^{{tree}}"):  # Without edits nothing was moved.
+        wrote(root.name, "rebase", to=tip)
     return tip
 
 
@@ -761,10 +848,10 @@ def main():
                 sys.exit(code)
     if verb in ("pair", "bisect"):
         # Before the last receipt goes: the player skips a word that it does not know, and the receipt would then not fit `land finish`.
-        given, takes = arguments[1 if verb == "pair" else 3:], {"--only": 1, "--sides": 1, "--theme": 1, "--before": 1, "--held": 0, "--profile": 0}
+        given, takes = arguments[1 if verb == "pair" else 3:], {"--only": 1, "--sides": 1, "--theme": 1, "--before": 1, "--held": 0, "--profile": 0, **({"--chance": 1} if verb == "pair" else {})}
         while given:
             if given[0] not in takes or len(given) <= takes[given[0]]:
-                sys.exit(f"loop {verb} does not take {given[0]!r} like this. After the scenario come --only PART, --sides react,nsh,tip, --theme light, --before NAME, --held or --profile.")
+                sys.exit(f"loop {verb} does not take {given[0]!r} like this. After the scenario come --only PART, --sides react,nsh,tip, --theme light, --before NAME, --held, --profile or --chance LINE.")
             del given[:1 + takes[given[0]]]
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
     if verb in ("test", "types", "pair") and not ASIDE and "NSH_LAND_FINISH" not in os.environ:
@@ -776,6 +863,15 @@ def main():
     if verb == "pair":
         os.chdir(root)
         tree = tree_now()
+    if verb == "pair" and "--chance" in arguments:
+        if own or held or profile or "--before" in arguments or "--sides" in arguments:
+            sys.exit("--chance plays React, your base and your edit by itself: leave the other options out")
+        index = arguments.index("--chance")
+        key = arguments[index + 1]
+        del arguments[index:index + 2]
+        if not index:
+            sys.exit("Name the scenario file")
+        sys.exit(chance(name, (caller / arguments[0]).resolve(strict=True), key, arguments[1:], tree))
     if verb == "pair" and not own and not profile:
         pairs = Path.home() / ".openchamber-nsh/land/pairs"
         pairs.mkdir(exist_ok=True)
@@ -1173,6 +1269,8 @@ def evidence(worker, arguments, code, name, tree, receipt):
             packed.with_suffix("").write_bytes(gzip.decompress(packed.read_bytes()))
             packed.unlink()
         print(f"Pictures: {out}")
+        if receipt:
+            wrote(name, "pair", tree=tree, arguments=arguments[:arguments.index("--receipt")], took=round(time.time() - STARTED), series="NSH_LOOP_CHANCE" in os.environ)
         if not receipt:
             if code == 11:
                 print("Incomplete comparison. Fix the scenario or your kit and run it again.")

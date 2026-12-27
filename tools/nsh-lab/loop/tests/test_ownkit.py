@@ -188,6 +188,7 @@ esac
             self.assertIn(f"does not take '{wrong[0]}'", done.stderr)
             self.assertFalse([words for words in asked if " pair " in f" {words} "])
         self.assertNotIn("does not take", self.loop("some-copy", "pair", "look.mjs", "--only", "a", "--sides", "react,nsh", "--held")[0].stderr)
+        self.assertIn("leave the other options out", self.loop("some-copy", "pair", "look.mjs", "--only", "a", "--held", "--chance", "x")[0].stderr)
 
     def test_stop_ends_only_the_commands_of_this_session_in_this_copy(self):
         self.copy("other-copy")

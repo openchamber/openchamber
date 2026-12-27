@@ -38,6 +38,7 @@ if [ "$1" = warm ]; then
   touch "$NSH_LAND_ROOT/engines/$(RUST_OF)"
 fi
 if [ "$1" = engine ]; then if [ -e "$NSH_LAND_ROOT/engines/$2" ]; then echo kept; else echo missing; fi; fi
+if [ "$1" = smoke ] && git -C "$NSH_LAND_ROOT/repo" grep -q SHUT "$2" -- packages; then echo "VERDICT FAIL"; exit 1; fi
 [ "$1" = verify ] || exit 0
 if [ -s "$NSH_LAND_ROOT/hung" ]; then sed -i.bak 1d "$NSH_LAND_ROOT/hung"; echo "The stand hangs"; exit 75; fi
 sleep "$delay"
@@ -1348,6 +1349,61 @@ if "sh" in sys.argv:
         if edited:
             self.git("stash", "pop", "-q", cwd=copy)
 
+    def test_a_review_shows_the_edit_once_and_then_only_the_fixes(self):
+        subprocess.run([str(self.home / "land"), "copy", "whole"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        copy = self.home / "copies/whole"
+
+        def review(**files):
+            for name, text in files.items():
+                (copy / f"packages/nsh/src/{name}.ts").write_text(text)
+            done = subprocess.run([str(self.home / "land"), "review"], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            shown = re.search("git diff ([0-9a-f]{40}) ([0-9a-f]{40})", done.stdout)
+            return done.returncode, self.git("diff", "--name-only", *shown.groups(), cwd=copy).split() if shown else done.stdout
+        path = "packages/nsh/src/{}.ts".format
+        self.assertEqual(review(a="new\n", b="new\n"), (0, [path("a"), path("b")]))
+        self.assertEqual(review(), (0, [path("a"), path("b")]), "the same files are the same round")
+        self.move("whole", {path("z"): "far away\n"})
+        self.assertEqual(review(), (0, [path("a"), path("b")]), "a new base alone is the same round")
+        self.assertEqual(review(b="fixed\n"), (0, [path("b")]), "neither what was read nor what landed elsewhere")
+        code, said = review(b="fixed again\n")
+        self.assertEqual(code, 1)
+        self.assertIn("There is no third round", said)
+
+    def test_every_finish_says_how_much_was_done_for_it(self):
+        self.pairs()
+        self.finish_with("whole", "new", "--no-submit", "--pair", "a.mjs", "--test", "a.test.ts")
+        play = {"at": time.time(), "copy": "whole", "what": "pair", "tree": "1", "arguments": ["a.mjs"], "took": 60}
+        rows = [*[play] * 3, {**play, "tree": "2"}, {**play, "series": True}, {**play, "what": "series", "took": 300}, {**play, "copy": "other"}, {**play, "what": "rebase"}, {**play, "what": "review"}, {**play, "what": "review", "tree": "2"}]
+        (self.home / "work.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows) + '{"cut short')
+        for _ in range(2):
+            self.finish_with("whole", None, "--pair", "a.mjs", "--test", "a.test.ts")
+        rows = [json.loads(line) for line in (self.home / "finishes.jsonl").read_text().splitlines()]
+        self.assertEqual([[row[name] for name in ("submitted", "pairs", "series", "reviews", "rebases")] for row in rows],
+                         [[False, 0, 0, 0, 0], [True, 5, 2, 2, 1], [True, 0, 0, 0, 0]], "what a landing took does not count for the next")
+
+    def test_a_page_that_does_not_open_is_named_after_the_landing_and_stops_nobody(self):
+        self.pairs()
+
+        def opened(count):
+            path = self.home / "smokes.jsonl"
+            for _ in range(300):
+                notes = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+                if len(notes) >= count:
+                    return [note["result"] for note in notes]
+                time.sleep(0.1)
+            self.fail(f"{notes} {(self.home / 'smoke.log').read_text()}")
+        news = lambda: subprocess.run([str(self.home / "land"), "news"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
+        for number, (name, text, result) in enumerate((("a", "new", "pass"), ("b", "SHUT", "broken"), ("c", "new", "broken"), ("b2", "new", "pass")), 1):
+            said, code = self.queue({name: (text, "b") if name == "b2" else text})[name]
+            self.assertEqual(code, 0, said)
+            self.assertEqual(opened(number)[-1], result)
+            said = news()
+            self.assertEqual("DOES NOT OPEN" in said, result == "broken", said)
+            if result == "broken":
+                self.assertIn("fix: b", said)
+                self.assertNotIn("fix: a", said)
+                self.assertNotIn("DOES NOT OPEN", news())
+
     def test_what_passed_moves_with_the_copy_unless_something_met_the_edit(self):
         self.pairs()
         (self.home / "gates").mkdir()
@@ -1364,7 +1420,8 @@ if "sh" in sys.argv:
             land = subprocess.run([str(self.home / "land"), "kept"], cwd=self.home / "copies/whole", env=self.env, text=True, stdout=subprocess.PIPE).stdout
             self.assertRegex(land, f"No longer valid: pair of a.mjs(?s:.*){path}, and {why} \\(\\w+ fix: elsewhere")
             code, said, taken = self.finish_with("whole", None, *steps)
-            self.assertEqual((code, taken), (0, everything), said)
+            # The round makes the checks again on the new tip.
+            self.assertEqual((code, taken), (0, everything[1:]), said)
             self.assertIn(why, said)
         # How a pair is played says nothing about types and tests.
         self.move("whole", {"tools/nsh-lab/loop/motion.mjs": "other"})
@@ -1465,7 +1522,7 @@ if "sh" in sys.argv:
         (self.home / "copies/whole" / theme).write_text("".join(["mine\n", *lines[1:]]))
         self.finish_with("whole", None, *steps)
         self.move("whole", {theme: "".join([*lines[:-1], "theirs\n"])})
-        self.assertEqual(self.finish_with("whole", None, *steps)[2], ["gate", "pair a.mjs", "test a.test.ts"])
+        self.assertEqual(self.finish_with("whole", None, *steps)[2], ["pair a.mjs", "test a.test.ts"])
 
     def test_what_passed_is_not_handed_on_to_another_edit(self):
         self.pairs()

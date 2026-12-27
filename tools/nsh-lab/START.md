@@ -55,7 +55,12 @@ How much proof it needs:
 | Change | Proof |
 |---|---|
 | Small: looks, spacing, wording, one component, without shared state, sync, security or engine code | One play of its own scenario and the tests of its files, both in one `land finish`. No second round, no `--wide`, no reviewer. |
-| Shared state, sync, security, engine patches or the landing tools | `loop test --wide`, a review of the finished diff and repeated plays where the result can vary |
+| Shared state, sync, security, engine patches or the landing tools | `loop test --wide`, one review of the finished diff and one pair on the change's own scenarios |
+
+- **A defect that comes only sometimes**, such as a lost press or a race: force the order in the scenario or the test with a delay, a held response or a paused timer, so that it fails every time without the fix. Then `loop pair FILE --before HEAD` once is the proof. Only if you cannot force it: `loop pair FILE --chance "LINE"`. LINE is the line of the output that shows the defect. It measures how often that comes without your edit and works out how many plays the fix needs.
+- **Speed is not proof for a landing.** It is timed after it.
+- **After a move to a newer base** `land finish` repeats your own tests and one pair, and only if something that landed meets your edit. A series or a review counts on, unless a landed commit touched the same files. `loop update` says which.
+- **One review.** The reviewer runs `~/.openchamber-nsh/land/land review` in the copy, which names the diff to read. After the fixes the same command names only the lines changed since, once. What is still in dispute the author decides, with the reason in the landing note (`-m`). Only a security finding that the author declines goes to the lead.
 
 Put several small fixes into one landing. If a landing is refused for a reason that is not your change, run nothing again: send the reason and the name of the copy to the session that the refusal names.
 
