@@ -2570,6 +2570,81 @@ process.exit(safe ? 0 : 1);
     expect(checkout.options.cwd).toBe(childDirectory);
   });
 
+  const deepSubmoduleFixture = async (failCheckouts = 0) => {
+    const { parent: temporaryParent, directory, env, git } = await createLocalRepository();
+    const parent = await fs.realpath(temporaryParent);
+    const source = await createLocalRepository();
+    const deepPath = [...Array.from({ length: 4 }, () => 'd'.repeat(60)), 'file.txt'].join('/');
+    const blob = await source.git('rev-parse', 'HEAD:README.md');
+    await source.git('update-index', '--add', '--cacheinfo', `100644,${blob},${deepPath}`);
+    await source.git('commit', '-m', 'deep path');
+    const gitlink = await source.git('rev-parse', 'HEAD');
+    const endpoint = 'https://example.com/owner/alpha.git';
+    await fs.writeFile(path.join(directory, '.gitmodules'), `[submodule "alpha"]\n\tpath = vendor/alpha\n\turl = ${endpoint}\n`);
+    await git('add', '.gitmodules');
+    await git('update-index', '--add', '--cacheinfo', `160000,${gitlink},vendor/alpha`);
+    await git('commit', '-m', 'pin submodule');
+    const target = path.join(parent, 'target');
+    await git('worktree', 'add', '--detach', target);
+    const child = path.join(target, 'vendor', 'alpha');
+    let checkouts = 0;
+    const operations = createNetworkOperations({
+      runtimeIdentity: { id: 'fixture', platform: 'web' },
+      inheritedEnv: env,
+      auditStore: { plan: vi.fn(async () => {}), start: vi.fn(async () => {}), finish: vi.fn(async () => {}) },
+      validateGitTransportContext: vi.fn(),
+      credentialResolver: { resolve: vi.fn() },
+      validateGitAuxiliaryContext: async ({ rawEndpoint }) => ({
+        endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+        transportMode: 'anonymous', transportRevision: 'transport_one',
+      }),
+      // Only the network is replaced: the submodule comes from a local repository.
+      spawnImpl: (binary, args, options) => {
+        if (args.includes('checkout') && ++checkouts <= failCheckouts) {
+          fsSync.writeFileSync(path.join(options.cwd, 'partial.txt'), 'left by a failed checkout');
+          return createSpawn([{ code: 128, stderr: 'fatal: cannot create directory: Filename too long' }]).spawnImpl(binary, args, options);
+        }
+        if (!args.includes('clone')) return spawn(binary, args, options);
+        return spawn(binary, args.map((arg) => arg === endpoint ? pathToFileURL(source.directory).href : arg), {
+          ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: 'file' },
+        });
+      },
+    });
+    const hydrate = () => operations.hydrateBoundCheckout({
+      directory: target, parentRemoteName: 'publish', parentEndpoint: ENDPOINT,
+      repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+    });
+    return { child, deepPath, git, hydrate };
+  };
+
+  it('checks out a submodule whose paths exceed the Windows path limit (#9675)', async () => {
+    const { child, deepPath, git, hydrate } = await deepSubmoduleFixture();
+
+    const result = await hydrate();
+    expect(result, JSON.stringify(result)).toMatchObject({
+      status: 'succeeded', submodules: [{ path: 'vendor/alpha', status: 'succeeded' }],
+    });
+    await expect(fs.readFile(path.join(child, ...deepPath.split('/')), 'utf8')).resolves.toMatch(/ordinary content/);
+    // Without the setting in the submodule itself, a later plain Git command there would report the deep file as deleted.
+    await expect(git('-C', child, 'config', '--local', 'core.longpaths')).resolves.toBe('true');
+    await expect(git('-C', child, 'status', '--porcelain')).resolves.toBe('');
+  });
+
+  it('empties the submodule directory after a failed checkout so a retry can clone again (#9675)', async () => {
+    const { child, hydrate } = await deepSubmoduleFixture(1);
+
+    expect(await hydrate()).toMatchObject({
+      status: 'failed', submodules: [{ path: 'vendor/alpha', status: 'failed', error: { code: 'PATH_LENGTH_LIMIT' } }],
+    });
+    expect(await fs.readdir(child)).toEqual([]);
+
+    const retry = await hydrate();
+    expect(retry, JSON.stringify(retry)).toMatchObject({
+      status: 'succeeded', submodules: [{ path: 'vendor/alpha', status: 'succeeded' }],
+    });
+    await expect(fs.stat(path.join(child, 'partial.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it.each(['shared', 'sibling', 'offline sibling', 'failed reference', 'timed-out reference'])('hydrates independently of a %s store', async (kind) => {
     const { parent: temporaryParent, directory, env, git } = await createLocalRepository();
     const parent = await fs.realpath(temporaryParent);
