@@ -40,7 +40,7 @@ export const CHAT_ASSISTANCE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     id: 'chat.session-suggestion',
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.sessionSuggestion',
-    keywords: ['suggestion', 'assist', 'small model', 'follow up'],
+    keywords: ['suggestion', 'assist', 'small model', 'follow up', 'reply', 'question', 'highlight'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {

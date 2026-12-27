@@ -256,6 +256,32 @@ const turnRows = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: read
     return rows;
 };
 
+type SettledRows = {
+    rows: TimelineRow[];
+    expandedTurns: ReadonlyMap<string, boolean>;
+    showReasoningTraces: boolean;
+    keepNotes: boolean;
+    sessionPrompt: boolean;
+    nextIsSessionPrompt: boolean;
+};
+
+const settledRows = new WeakMap<TurnEntry, SettledRows>();
+
+const turnRowsOnce = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: readonly string[]): TimelineRow[] => {
+    if (heldKeys.length > 0 || isWorkInView(entry)) return turnRows(entry, options, heldKeys);
+    const { expandedTurns, showReasoningTraces, keepNotes = false } = options;
+    const sessionPrompts = options.superseded?.plan.sessionPrompts;
+    const sessionPrompt = sessionPrompts?.has(entry.turn.turnId) === true;
+    const next = entry.nextEntryFirstMessage;
+    const nextIsSessionPrompt = next !== undefined && sessionPrompts?.has(next.info.id) === true;
+    const known = settledRows.get(entry);
+    if (known && known.expandedTurns === expandedTurns && known.showReasoningTraces === showReasoningTraces && known.keepNotes === keepNotes
+        && known.sessionPrompt === sessionPrompt && known.nextIsSessionPrompt === nextIsSessionPrompt) return known.rows;
+    const rows = turnRows(entry, options, heldKeys);
+    settledRows.set(entry, { rows, expandedTurns, showReasoningTraces, keepNotes, sessionPrompt, nextIsSessionPrompt });
+    return rows;
+};
+
 const isSameSlice = (previous: MessageSlice | null, next: MessageSlice | null): boolean => (
     previous?.from?.partId === next?.from?.partId && previous?.from?.offset === next?.from?.offset
     && previous?.to?.partId === next?.to?.partId && previous?.to?.offset === next?.to?.offset
@@ -355,11 +381,11 @@ export const buildTimelineRows = (
         return previous.flatMap((row) => (row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.kind !== 'turn-fold' && row.entry.turn.turnId === turnId ? [row.key] : []));
     };
     for (const entry of entries) {
-        let built: TimelineRow[] = entry.kind === 'turn' ? turnRows(entry, options, heldKeys(entry)) : [{ kind: 'ungrouped', key: entry.key, entry }];
+        let built: TimelineRow[] = entry.kind === 'turn' ? turnRowsOnce(entry, options, heldKeys(entry)) : [{ kind: 'ungrouped', key: entry.key, entry }];
         if (superseded && entry.kind === 'turn' && superseded.folded.has(entry.turn.turnId)) built = lineRows(entry, built, options, superseded, hidden, hiddenGroups);
         for (const row of built) {
             const reusable = previousByKey.get(row.key);
-            rows.push(reusable && isSameRow(reusable, row) ? reusable : row);
+            rows.push(reusable && (reusable === row || isSameRow(reusable, row)) ? reusable : row);
         }
     }
     const unchanged = rows.length === previous.length && rows.every((row, index) => row === previous[index]);

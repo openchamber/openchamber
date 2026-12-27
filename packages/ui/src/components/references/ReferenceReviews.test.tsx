@@ -321,6 +321,14 @@ describe('the merged reviews row', () => {
     expect(stateRows().map((row) => row.login)).toEqual(['mona']);
   });
 
+  test('review records alone give each person a state and the order', () => {
+    const pull = pullOf({
+      reviews: [review('R1', 'approved', 'mona'), review('R2', 'changes_requested', 'hubot')],
+    });
+    expect(mergeReviewerEntries(pull).map((entry) => [entry.person.login, entry.state]))
+      .toEqual([['hubot', 'changes_requested'], ['mona', 'approved']]);
+  });
+
   test('a review record outranks the pending state of a request', async () => {
     const pull = pullOf({
       reviewerStates: [{ ...person('mona'), state: 'pending' }],
@@ -470,50 +478,5 @@ describe('withdrawing the viewer\'s own approval', () => {
     expect('reviewId' in sent[0]).toBe(false);
     expect('message' in sent[0]).toBe(false);
     expect(changed()).toBe(1);
-  });
-});
-
-const listBackedPull = async (reviews?: RepositoryReferenceReview[]) => {
-  const { fetchListBackedReferenceDetail } = await import('./listBackedReferences');
-  const reads = {
-    issuesList: async () => ({ items: [], page: 1, hasMore: false }),
-    changeRequestsList: async () => ({ items: [], page: 1, hasMore: false }),
-    issueComments: async () => [],
-    issueGet: async () => null,
-    changeRequestContext: async () => {
-      const body = {
-        identity: { provider: 'gitlab' as const, instance: 'https://gitlab.com' },
-        project: null,
-        changeRequest: null,
-        issueComments: [],
-        reviewComments: [],
-        files: [],
-      };
-      return reviews ? { ...body, reviews } : body;
-    },
-  };
-  const detail = await fetchListBackedReferenceDetail(
-    reads,
-    { provider: 'gitlab', instance: 'https://gitlab.com', directory: '/repo', repositoryId: 'repo-1', accountId: 'gitlab.com#1', bindingRevision: 1, primaryRemote: 'origin' },
-    { ...reference, provider: 'gitlab', url: 'https://gitlab.com/acme/app/-/merge_requests/12' },
-  );
-  return detail.pull?.reviews;
-};
-
-describe('the reviews a list-backed preview carries', () => {
-  test('the reviews it read become entries with their states', async () => {
-    const carried = await listBackedPull([
-      review('R1', 'approved', 'mona'),
-      review('R2', 'changes_requested', 'hubot'),
-    ]);
-    expect(carried).toHaveLength(2);
-    expect(mergeReviewerEntries(pullOf({ reviews: carried })).map((entry) => [entry.person.login, entry.state]))
-      .toEqual([['hubot', 'changes_requested'], ['mona', 'approved']]);
-  });
-
-  test('a context without reviews carries none, so the row stays empty', async () => {
-    const carried = await listBackedPull();
-    expect(carried).toBeUndefined();
-    expect(mergeReviewerEntries(pullOf())).toEqual([]);
   });
 });

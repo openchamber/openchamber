@@ -61,7 +61,8 @@ test('roster order and additional subagents do not change primary assignments', 
     expect(withSubagent(name)).toEqual(first(name));
   }
   expect(first(undefined).color).toBe('var(--status-success)');
-  expect(first('removed-agent')).toEqual(first('removed-agent'));
+    expect(reordered('removed-agent')).toEqual(first('removed-agent'));
+    expect(withSubagent('removed-agent')).toEqual(first('removed-agent'));
 });
 
 test('sparse palettes reuse syntax colors without borrowing new status colors', () => {

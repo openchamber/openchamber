@@ -2,7 +2,10 @@
 
 One directory per Settings page. `shared/` holds the page chrome and controls
 every page is built from; see `.agents/skills/settings-ui-patterns/SKILL.md` for
-which primitive to reach for.
+which primitive to reach for. `SettingsInfoHint` opens on a click, a tap or
+keyboard focus, and its text is also its button's description, a hidden copy the
+button names with `aria-describedby`: the tooltip opens in a portal, which a
+screen reader on the button never reaches.
 
 ## Saved machine windows
 
@@ -209,7 +212,9 @@ registers integrations per location once that location's plugins activate,
 and only `integration.list` waits for it. An unscoped write landed in the home
 location, which nobody had read yet: it booted there and answered
 "Integration not found", so every first connect failed and the retry worked.
-`credential.*` routes are not location-bound and stay unscoped.
+`credential.*` routes are not location-bound, but the Providers page sends
+them through the same client, so a paired machine's accounts change on that
+machine and not on the hub.
 
 On the Providers page that location is the project selected in Settings
 (`useSettingsDirectory`), the same one `PUT /api/provider` writes a custom
@@ -289,10 +294,14 @@ connected provider's page, where they are always on screen. A card names its
 kind, says in one line how it works, and carries a pill: In use, Not in use,
 Sign in again or Not connected. Opened, it lists the stored accounts of its
 kind with their Use, Rename and Remove actions, then the field or button that
-adds another. An OAuth account also offers Check / renew (`POST /api/provider/accounts/:credentialId/renew`),
-which exchanges the stored refresh token when OpenChamber supports that method
-(OpenAI's ChatGPT and Codex methods) and reports the outcome in the row's status
-line; when the refresh credential is gone or the method cannot be renewed here,
+adds another. An OAuth account also offers Check / renew (`POST /api/provider/accounts/:credentialId/renew`,
+sent to the machine the page shows) when the integration lists a method the
+server can renew: OpenAI's ChatGPT and Codex methods, `canRenewSignIn` in
+`providerAuth.ts`, kept in step with `exchangeRequestOf` in the server's
+`login-exchange.ts`. Other sign-ins, such as an OpenCode account, are renewed by
+OpenCode, so their row offers Sign in again only once OpenCode reports the login
+refused. The renewal exchanges the stored refresh token and reports the outcome
+in the row's status line; when the refresh credential is gone or the method cannot be renewed here,
 the action switches to Sign in again, which runs the OAuth flow with the
 account's existing label and removes the old credential on completion (restoring
 the previously active account if an inactive one was replaced) so re-signing in
@@ -1065,8 +1074,8 @@ rule where it stands, removed rows drop theirs, rules the view cannot show (an
 `*` action with a resource pattern) pass through untouched, and only new rules
 are inserted (agent wildcard first, a tool's wildcard before its patterns, a
 pattern last), so decisions for tools the user did not touch never change. The
-arrow is computed from OpenCode's built-in defaults
-(`OPENCODE_DEFAULT_RULES`), the global `opencode.json` rules and the agent's
+arrow starts from OpenCode's built-in default, allow, then applies the global
+`opencode.json` rules and the agent's
 own wildcard, in that order. v1-only keys (`LEGACY_ACTIONS`) are neither shown
 nor written back.
 
@@ -1099,7 +1108,8 @@ Identity fields autosave through `useProjectIdentityAutoSave` after 450 ms.
 Unmounting flushes the pending valid name. Writes run serially and retain the
 latest committed edit during a write, including after unmount, with the captured
 project and save callback. Pending snapshots are retained per project when the
-mounted panel switches projects. A trailing edit reuses a completed icon operation.
+mounted panel switches projects, and switching to an unchanged project saves them
+at once. A trailing edit reuses a completed icon operation.
 Queues for the same project drain in order across editor remounts; other projects
 do not wait for them. Queue tails are released after success or failure.
 Empty names are never saved. Failed saves show an error toast.
@@ -1210,11 +1220,12 @@ The server treats `managedRemoteTunnelPresets` in a settings write as the comple
 set and deletes every saved tunnel and token it does not name. Only adding,
 removing and selecting a saved tunnel, and starting one, send the list. Until the
 page has read the saved tunnels once, it hides the saved-tunnel list and reads
-again after a tunnel type is picked, with Start off until that read lands so its
+again after a tunnel type is picked or Retry is pressed, with Start off until that read lands so its
 status snapshot cannot overwrite a tunnel started meanwhile. A type saved on the
 page stays selected
 when a later read completes: while a tunnel runs, status reports the running
-tunnel's type, which shows only in the active status.
+tunnel's type, which shows only in the active status. Retry repeats the operation
+that failed, so a failed read or stop never starts a tunnel.
 
 ### Why hide the list and not show it empty after a failed load
 
@@ -1291,9 +1302,10 @@ that deletes the tunnels the page never read.
 - Shortcut recording suspends the registry and cancels armed sequences because window capture dispatches before field handlers. Recorded Escape stays in the recorder rather than closing Settings.
 - Global shortcuts allow one chord with all 4 modifiers and a key. In-app shortcuts allow sequences with a smaller simultaneous-key limit. macOS Control and Command remain distinct; `mod` means Command there and Control elsewhere, while non-macOS Meta is `super`.
 - The reset dialog stays mounted when its trigger disappears after reset so it can finish closing.
+- Saving the OpenCode path, the shared-service switch and Restart block each other because each restarts OpenCode. A path counts as saved once it is on disk, whatever happens to the restart; a failed write keeps the edit open. The path's Save and Cancel are always laid out so the first typed character moves nothing. Saving from the keyboard returns focus to the field, or to Save after a failed write, unless the user moved on, because the pressed button was disabled and then hidden. If the shared-service switch cannot write its old value back, it keeps showing the new one, which the next start uses.
 - Binary selection owns OpenCode restart because other configuration is watched live. Process environment changes reach OpenCode on restart and Git, terminals and project actions on their next run.
 - Project environment never reaches shared managed OpenCode because it serves every project. A changed environment command runs immediately to expose its result.
-- Saved secrets (General and a project's Environment) list names only and add, replace or remove them with masked fields that need a value that isn't blank, as on the agent's card. The server's `canSaveSecrets` decides whether the value fields show: over plain HTTP from another computer a note takes their place and removal still works, because the server refuses a value there and the window cannot tell a proxy in front of it from a direct connection. That answer holds for one connection: `environmentApi.ts` captures the runtime URL resolver and relay tunnel with it (`secretRoute`), a PUT that carries a value passes it to `runtimeFetch` as `isCurrentVisit` so the value is never sent on a newer connection, and refuses redirects, so a proxy cannot send it on to another address, and both sections ask again on `subscribeRuntimeEndpointChanged` while the list closes any open value field at once. Until the server answers, neither the fields nor the note show, so nothing swaps under the cursor. The editor checks names and values against the server's limits in `variables.ts` (a secret follows the agent's card) and shows the server's reason when a save is refused. Add sends `onlyNewSecrets`, so a name that is already saved, also one saved since the list loaded, keeps its value: a toast points to Replace value and the list reads again, so the row is there to replace. A project's section is keyed by project, so a save or command run that answers after switching projects lands in an unmounted instance instead of the next project's list. Within a section, `useAnswerOrder` (`hooks/DOCUMENTATION.md`) drops an answer that may be older than what the list shows and reads again right after a save whose own answer it dropped, so the list never goes back to an older state, a request that never answers hides no later save, and every save and command run goes out when the user makes it; an answer from an earlier connection never shows, the save status returns to idle only when none of the section's saves is in flight, a read that fails while the list on screen came over the current connection keeps that list and its drafts and shows the load error as a toast, and nothing is read or run after the section closes; a re-read replaces the command field unless the user has edited it, so an empty field never offers a Save that would clear the saved command. The editor drops what was typed for Add and Replace whenever the window's endpoint changes, so a name or value typed for one server is never saved on another. It offers no Replace for a saved name Settings could not save itself (a secret name over 64 characters from before the card's rules); Remove stays. Until the first read answers, the list area keeps one row's height and shows nothing, so neither "No saved secrets yet." nor a jump appears before the list. A server that answers without `canSaveSecrets` is an OpenChamber from before this check: the value fields stay closed and a note asks to update it, instead of the plain-HTTP note.
+- Saved secrets (General and a project's Environment) list names only and add, replace or remove them with masked fields that need a value that isn't blank, as on the agent's card. The server's `canSaveSecrets` decides whether the value fields show: over plain HTTP from another computer a note takes their place and removal still works, because the server refuses a value there and the window cannot tell a proxy in front of it from a direct connection. A phone or desktop window whose saved connection has a relay keeps the fields there and saves the value over the relay alone (`sideRelay`, `lib/relay/DOCUMENTATION.md`, *Side relay*); the answer that comes back over the relay says `canSaveSecrets: true` for the relay, so `environmentApi.ts` keeps `false` for the list, whose own route still takes no value. That answer holds for one connection: `environmentApi.ts` captures the runtime URL resolver and relay tunnel with it (`secretRoute`), a PUT that carries a value passes it to `runtimeFetch` as `isCurrentVisit` so the value is never sent on a newer connection, and refuses redirects, so a proxy cannot send it on to another address, and both sections ask again on `subscribeRuntimeEndpointChanged` while the list closes any open value field at once. Until the server answers, neither the fields nor the note show, so nothing swaps under the cursor. The editor checks names and values against the server's limits in `variables.ts` (a secret follows the agent's card) and shows the server's reason when a save is refused. Add sends `onlyNewSecrets`, so a name that is already saved, also one saved since the list loaded, keeps its value: a toast points to Replace value and the list reads again, so the row is there to replace. A project's section is keyed by project, so a save or command run that answers after switching projects lands in an unmounted instance instead of the next project's list. Within a section, `useAnswerOrder` (`hooks/DOCUMENTATION.md`) drops an answer that may be older than what the list shows and reads again right after a save whose own answer it dropped, so the list never goes back to an older state, a request that never answers hides no later save, and every save and command run goes out when the user makes it; an answer from an earlier connection never shows, the save status returns to idle only when none of the section's saves is in flight, a read that fails while the list on screen came over the current connection keeps that list and its drafts and shows the load error as a toast, and nothing is read or run after the section closes; a re-read replaces the command field unless the user has edited it, so an empty field never offers a Save that would clear the saved command. The editor drops what was typed for Add and Replace whenever the window's endpoint changes, so a name or value typed for one server is never saved on another. It offers no Replace for a saved name Settings could not save itself (a secret name over 64 characters from before the card's rules); Remove stays. Until the first read answers, the list area keeps one row's height and shows nothing, so neither "No saved secrets yet." nor a jump appears before the list. A server that answers without `canSaveSecrets` is an OpenChamber from before this check: the value fields stay closed and a note asks to update it, instead of the plain-HTTP note.
 - Passkeys are web-only because the other shells do not display the login screen. Capacitor uses native notification permission, suppresses focused notifications and uses generic notification text.
 - The Notifications page offers two classified events beside Agent completion. Their controls and templates are absent in VS Code, which has no server classifier. The classifier setup note tells which provider reads a turn, and the organization policy can disable both events.
 - Classification, goal automation and per-session warming require an OpenChamber server. VS Code offers OpenCode's global warming and renders existing goal state.
@@ -1310,6 +1322,7 @@ that deletes the tunnels the page never read.
 - Retention fields remain editable with automatic cleanup off because manual cleanup uses them too. The In work block never includes archived sessions.
 - Message-search status reads continue beyond an initially settled answer after a switch because the debounced save can start indexing later.
 - Voice keys stay on the server. Dictation cleanup starts off because it sends text to the small-model provider, and without that model the server retains the transcription. Voice pickers share install state and list installed models plus the default; dictation displays the server's choice when no saved model is available.
+- A voice model's download percentage takes the place of its size so the row keeps its layout.
 - The local voice picker searches the full speaker bank and saves model and speaker IDs. Reopening settings preserves legacy speakers. Supertonic 3 requires accepting the linked OpenRAIL-M terms before each installation. Keep the acceptance control beside its download in Voice settings; playback never prompts for consent.
 - Voice input and Assistant voice share a single model status request. Each card opens its own provider settings and searchable model list. Mobile uses the settings header to return to the cards. Conversation speaks independently of message playback, so both pickers remain available when playback is off. Settings search and direct jumps open the matching screen before locating the control.
 - A custom speech server that lists its voices gets a voice dropdown ending in Custom…; a server without a list keeps the text field. The saved voice changes only when the user picks or types one, so a voice missing from the list shows as Custom… with its value. Typing in the field keeps it in Custom mode until a listed voice is picked, and a list that arrives while the cursor is in the field keeps the field, its text and the focus; the dropdown appears beside it. A failed read names its reason in the line reserved under the field, and a Retry that clears the line hands focus to the voice control. The list is read for a finished address only (on open, when the URL field loses focus, on Enter); whether the stored key goes along is the server's decision (`packages/web/server/lib/tts/DOCUMENTATION.md`). A list longer than 100 voices uses `LongVoicePicker`, with search and rows mounted as it scrolls; its Custom… item stays in view.
@@ -1324,6 +1337,9 @@ that deletes the tunnels the page never read.
 - Only local desktop extension installation hands the server a path. Web and remote desktop upload archives; file drops suppress browser navigation.
 - Extension updates serialize so failures leave completed updates intact. A runtime switch ends the batch, and increased capability requests wait for review.
 - Declining a new extension removes it; existing extensions may stay pending. Changed credential grants require approval again, and approval cannot override enterprise refusal.
+- Clearing a plugin's options sends an empty object, because the server keeps the stored options when the field is absent.
+- An MCP import reports `oauthEnabled: false` when the snippet has no `oauth` key, so only a snippet with client fields turns OAuth settings on.
+- An extension's sign-in poll stores a new status object each time. The card copies the settings only when their content changed, or typing is lost, and copies them after a save too, because a saved secret is absent from the public settings and its field has to clear.
 - Plugin pending state is per row so one response cannot enable another writing row. Control entries cannot acquire package options or file actions; discovered package directories remain OpenCode-owned.
 - Exact plugin pins update through npm; reinstallable names, ranges, tags and Git targets update through OpenCode. Runtime matching keeps package strings verbatim and resolves relative local paths against their declaring config file.
 - A failed plugin revision outranks a still-active older revision so its failed update remains visible.
@@ -1351,6 +1367,9 @@ that deletes the tunnels the page never read.
 
 ### Shared controls and project editing
 
+- One `busy` flag can lock several actions, but only the control that started the work shows progress. `BusyButton` owns this for page actions: a press owns the work when its handler sets `busy` before returning, a handler that asks or reads something first must return its promise, and a form's submit button passes `pending` (`usePendingWork` follows the form's promise). A press that started nothing, or work that has finished, passes no claim on to the next run. The claim is settled during render, because the press and the caller's `busy` arrive in one update; an effect would paint a frame of stale progress. A control that starts no work, such as Cancel, stays a plain disabled `Button`.
+- Source-control account actions and managed SSH keys follow the same rule by key, since their rows come and go. A runtime switch ends the locks and progress of work for the old server, whose answers no longer report back.
+- `SettingsCheckboxRow` is a switch for a setting that applies at once, and `control="checkbox"` for a value that waits for Save or for picking several items. The whole row is a pointer target for its control. A press on a nested link, hint or button belongs to that element, and so does one from a popup it opened, which React bubbles although it sits outside the row.
 - Card menus and switches are siblings of the navigation button to avoid nested interactive controls. Checkbox descriptions with links remain outside the clickable row.
 - Header actions wrap before starving the title. The first rendered section has no leading gap or rule even when earlier platform-specific sections render nothing.
 - Select caps use the scaled control font in `ch` because typography scaling leaves root `rem` unchanged. Number steppers also reserve button space and keep intrinsic width so increment buttons cannot stretch unevenly.

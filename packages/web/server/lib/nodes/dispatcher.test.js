@@ -511,6 +511,7 @@ describe('policy', () => {
       ['PATCH', '/api/credential/cred_123'],
       ['POST', '/api/credential/cred_123/activate'],
       ['DELETE', '/api/credential/cred_123'],
+      ['POST', '/api/provider/accounts/cred_123/renew'],
     ]) {
       const answer = await send(`${route}?${directory}`, { method });
       expect(answer.status).toBe(200);
@@ -523,6 +524,17 @@ describe('policy', () => {
     ]) {
       expect((await send(`${route}?${directory}`, { method })).status).toBe(403);
       expect(machine.seen).toHaveLength(0);
+    }
+  });
+
+  it('refuses to renew a machine\'s sign-in in enterprise mode', async () => {
+    process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
+    try {
+      const answer = await send(`/api/provider/accounts/cred_123/renew?${directory}`, { method: 'POST' });
+      expect([answer.status, answer.json().code]).toEqual([403, 'enterprise_mode']);
+      expect(machine.seen).toHaveLength(0);
+    } finally {
+      delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
     }
   });
 

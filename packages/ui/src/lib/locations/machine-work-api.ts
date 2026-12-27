@@ -1,29 +1,7 @@
 import { z } from 'zod';
 import { parseMetadata } from '@/lib/metadataParse';
 import type { Metadata } from '@/lib/opencode/model';
-import { runtimeFetch } from '@/lib/runtime-fetch';
-import { MachineRequestError } from './nodes-api';
-
-const nodesPath = '/api/openchamber/nodes';
-const serverError = z.object({ error: z.string(), code: z.string().optional() });
-
-async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
-  const response = await runtimeFetch(path, {
-    ...init,
-    headers: init?.body == null
-      ? { Accept: 'application/json' }
-      : { Accept: 'application/json', 'Content-Type': 'application/json' },
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const parsed = serverError.safeParse(payload);
-    if (parsed.success) throw new MachineRequestError(parsed.data.error, parsed.data.code);
-    throw new Error(`Machine request failed (${response.status})`);
-  }
-  return schema.parse(payload);
-}
-
-const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
+import { machinePath, nodesPath, request } from './nodes-api';
 
 const loginSchema = z.object({ provider: z.string(), account: z.string(), label: z.string(), instance: z.string().nullable() });
 const provisionJobSchema = z.object({
@@ -58,8 +36,8 @@ const consentRequestSchema = z.object({ id: z.string(), hub: z.string(), email: 
 
 export type AccountConsentRequest = z.infer<typeof consentRequestSchema>;
 
-export const readAccountConsentRequests = async (signal?: AbortSignal) => (
-  await request(consentPath, z.object({ requests: z.array(consentRequestSchema) }), { signal })
+export const readAccountConsentRequests = async () => (
+  await request(consentPath, z.object({ requests: z.array(consentRequestSchema) }))
 ).requests;
 export const answerAccountConsent = (id: string, allow: boolean) => (
   request(`${consentPath}/${encodeURIComponent(id)}`, z.object({ ok: z.literal(true) }), { method: 'POST', body: JSON.stringify({ allow }) })

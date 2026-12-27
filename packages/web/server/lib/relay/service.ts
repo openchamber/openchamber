@@ -13,7 +13,7 @@ import type { RelayHostLock } from './host-lock.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 
 export interface RelayServiceDependencies extends RelaySigningDependencies {
-  readSettingsFromDiskMigrated: () => Promise<RelayLegacySettings>;
+  readSettings: () => Promise<RelayLegacySettings>;
   updateSettingsFromDisk: UpdateSettingsFromDisk;
   getLocalPort: () => number;
   hasRelayDemand?: () => Promise<boolean>;
@@ -89,7 +89,7 @@ export const relayBlockedByEnterprise = () => isEnterpriseMode() && pinnedRelayU
 
 export const createRelayService = ({
   crypto,
-  readSettingsFromDiskMigrated,
+  readSettings,
   updateSettingsFromDisk,
   relayKeyStore,
   getLocalPort,
@@ -122,7 +122,7 @@ export const createRelayService = ({
   };
 
   const readConfig = async () => {
-    const settings = await readSettingsFromDiskMigrated();
+    const settings = await readSettings();
     const rawStored = settings?.privateRelay;
     const stored = hasRelayConfigFields(rawStored) ? rawStored : null;
     const override = pinnedRelayUrl();

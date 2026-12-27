@@ -49,7 +49,7 @@ export const MobileSessionRenameForm: React.FC<{
         onKeyDown={(event) => handleSessionRenameKeyDown(event, onCancel)}
         aria-label={t('sessions.sidebar.session.rename.save')}
         placeholder={placeholder ?? t('sessions.sidebar.session.menu.rename')}
-        className="min-w-0 flex-1 bg-transparent text-[16px] typography-ui-label text-foreground outline-none placeholder:text-muted-foreground"
+        className="min-w-0 flex-1 bg-transparent text-[16px] typography-ui-label text-foreground caret-[var(--primary-base)] outline-none placeholder:text-muted-foreground"
         style={{ minHeight: 0 }}
         enterKeyHint="done"
       />
@@ -60,7 +60,7 @@ export const MobileSessionRenameForm: React.FC<{
         aria-label={t('sessions.aiRename.action')}
         aria-description={aiRename.hint}
         title={aiRename.hint}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         style={{ touchAction: 'manipulation', minHeight: 0, minWidth: 0 }}
       >
         <Icon name="ai-generate-2" className="size-4" />
@@ -68,7 +68,7 @@ export const MobileSessionRenameForm: React.FC<{
       <button
         type="submit"
         aria-label={t('sessions.sidebar.session.rename.save')}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         style={{ touchAction: 'manipulation', minHeight: 0, minWidth: 0 }}
       >
         <Icon name="check" className="size-4" />
@@ -77,7 +77,7 @@ export const MobileSessionRenameForm: React.FC<{
         type="button"
         onClick={onCancel}
         aria-label={t('sessions.sidebar.session.rename.cancel')}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         style={{ touchAction: 'manipulation', minHeight: 0, minWidth: 0 }}
       >
         <Icon name="close" className="size-4" />

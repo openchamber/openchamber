@@ -1,5 +1,5 @@
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { useDeviceInfo } from '@/lib/device';
@@ -41,9 +41,8 @@ export function AccountMachineConnect({ machine, busy, onConnect }: AccountMachi
   const canConnect = (machine.state === 'not-connected' || machine.state === 'failed' || machine.state === 'offline' || machine.state === 'removed') && machine.serverId !== null;
   if (!canConnect || !onConnect) return null;
   return (
-    <Button size="xs" variant="outline" className="shrink-0 !font-normal" disabled={busy} onClick={onConnect}>
-      {busy ? <Spinner aria-hidden className="size-3" /> : null}
-      {t('machineWork.accountMachines.connect')}
+    <Button size="sm" variant="outline" className="shrink-0" disabled={busy} aria-busy={busy} onClick={onConnect}>
+      <ButtonFeedback state={busy ? 'pending' : null}>{t('machineWork.accountMachines.connect')}</ButtonFeedback>
     </Button>
   );
 }
@@ -57,7 +56,7 @@ export function AccountMachineRow({ accountWindow, account, ...link }: AccountMa
   const { machine } = link;
   if (machine.state === 'connected' || machine.state === 'not-a-server') return null;
   return (
-    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
+    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-[var(--oc-radius-tile)] p-3.5">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-7 min-w-0 items-center gap-1.5">

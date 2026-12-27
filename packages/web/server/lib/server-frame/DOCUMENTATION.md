@@ -156,12 +156,13 @@ The repository credential helper is compared with `originalUrl` without its quer
   - `setOpenCodePort(port)`
   - `waitForOpenCodePort(timeoutMs?)`
   - `buildAugmentedPath()`
-  - `parseSseDataPayload(block)`
   - `setupProxy(app)`
 
 ## Public exports (shutdown-runtime.js)
 - `createGracefulShutdownRuntime(dependencies)`: creates graceful shutdown runtime for managed OpenCode and web server teardown sequencing.
 - Daemon signals, `POST /api/system/shutdown`, and embedded `stop()` share one shutdown promise. Guest admission closes synchronously before any await. Cleanup first kills the process groups of running `/api/fs/exec` commands (`../fs/DOCUMENTATION.md`), which spawn detached and miss the server group's signal, then stops the relay reconciliation timer, guest viewers, realtime proxy, relay host, dictation worker and session runtimes before draining guest services, including pending starts. Each cleanup is best-effort and runs once per shutdown, including after partial startup. A hard kill skips all of this. Guest services it leaves running are stopped by the next host start through the guest service registry (`../guests/DOCUMENTATION.md`, Crash recovery); managed OpenCode has its own registry (`../opencode/DOCUMENTATION.md`).
+- Every step has a time limit: 5 seconds, 15 for extension services, and 22 for everything before OpenCode together. A step that runs over is named in the log and left behind, and OpenCode is stopped at once, because a frozen OpenCode is what such a step usually waits for. Terminals get a shorter grace when earlier steps were slow, so their jobs are still killed before the server leaves. The HTTP server gets what is left of 30 seconds, at least one. That stays below the CLI's 30 second wait and systemd's 90 in all but the worst case, where the last steps add a few seconds.
+- The foreground CLI ends on SIGTERM and SIGINT by the signal itself (`bin/lib/end-process.ts`). `process.exit()` can hang on Node below 26.15.1 (nodejs/node#67596). In a container the server may be PID 1, which ignores a signal to itself, so `process.exit()` follows.
 - Register TCP connection tracking before the HTTP server starts listening. After stopping owned runtimes and OpenCode, HTTP shutdown closes the listener and all remaining sockets, including WebSocket upgrades and unanswered upgrade requests accepted during cleanup. This prevents client reconnects from holding Desktop open until the HTTP close deadline. Each runtime still owns its protocol cleanup; socket teardown runs afterwards and preserves the existing terminal and process grace periods.
 - Returned API:
   - `gracefulShutdown(options?)`

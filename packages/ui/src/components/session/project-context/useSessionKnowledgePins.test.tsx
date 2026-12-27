@@ -1,11 +1,14 @@
 import React, { act } from 'react';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { z } from 'zod';
 
 import { installDom, type TestDom } from '@/components/chat/engine/native/testing/dom';
 import type { Session } from '@/lib/opencode/model';
+
+// The first case also loads the app's stores, which takes seconds on a busy machine.
+setDefaultTimeout(30_000);
 
 const directory = '/knowledge-pins';
 
@@ -62,8 +65,12 @@ const session = (id: string): Session => ({
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   time: { created: 1, updated: 1 },
 });
-const flush = async () => {
-  for (let round = 0; round < 40; round += 1) await act(async () => { await Promise.resolve(); });
+/** Lets answers arrive; with a condition, keeps going until it holds, because a busy machine reads a response body later. */
+const flush = async (reached: () => boolean = () => true) => {
+  const deadline = Date.now() + 5_000;
+  for (let round = 0; round < 20 || (!reached() && Date.now() < deadline); round += 1) {
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  }
 };
 const open = (sessionId: string) => act(async () => {
   modules.useSessionUIStore.setState({ currentSessionId: sessionId, currentSessionDirectory: directory });
@@ -91,7 +98,7 @@ beforeEach(async () => {
   await act(async () => root.render(<ParityProviders sessionId="A" directory={directory}><Probe /></ParityProviders>));
   await act(async () => modules.getSyncChildStores().ensureChild(directory, { bootstrap: false }).setState({ session: [session('A'), session('B')] }));
   await open('A');
-  await flush();
+  await flush(() => summaries.at(-1)?.sessionId === 'A');
 });
 
 afterEach(async () => {
@@ -105,47 +112,47 @@ test('a read that started before a pin does not undo it', async () => {
   const before = summaries.at(-1)!;
   let toggled: Promise<boolean> | undefined;
   act(() => { toggled = pins!.togglePin('plan', 'p1', true); });
-  await flush();
+  await flush(() => pinWrites.length > 0);
   pinWrites.at(-1)!.answer.resolve({ notes: [], plans: ['p1'] });
   await act(async () => { await toggled; });
   expect([...pins!.pinnedPlanIds]).toEqual(['p1']);
 
   // The read sent before the pin answers last, with the state before it.
   before.answer.resolve({ notes: [], plans: [] });
-  await flush();
+  await flush(() => pins!.pinnedPlanIds.has('p1'));
   expect([...pins!.pinnedPlanIds]).toEqual(['p1']);
 });
 
 test("a pin that finishes after a session switch leaves the new session's pins alone", async () => {
   summaries.at(-1)!.answer.resolve({ notes: [], plans: ['a1'] });
-  await flush();
+  await flush(() => pins!.pinnedPlanIds.has('a1'));
   let toggled: Promise<boolean> | undefined;
   act(() => { toggled = pins!.togglePin('plan', 'p2', true); });
-  await flush();
+  await flush(() => pinWrites.length > 0);
   const write = pinWrites.at(-1)!;
 
   await open('B');
-  await flush();
+  await flush(() => summaries.at(-1)?.sessionId === 'B');
   summaries.at(-1)!.answer.resolve({ notes: [], plans: ['b1'] });
-  await flush();
+  await flush(() => pins!.pinnedPlanIds.has('b1'));
   expect([...pins!.pinnedPlanIds]).toEqual(['b1']);
 
   write.answer.resolve({ notes: [], plans: ['a1', 'p2'] });
   await act(async () => { await toggled; });
-  await flush();
+  await flush(() => pins!.pinnedPlanIds.has('b1'));
   expect([...pins!.pinnedPlanIds]).toEqual(['b1']);
 
   // Back in the first session the pin made there is known without another read.
   const readsBefore = summaries.length;
   await open('A');
-  await flush();
+  await flush(() => pins!.pinnedPlanIds.size === 2);
   expect([...pins!.pinnedPlanIds].sort()).toEqual(['a1', 'p2']);
   expect(summaries.slice(readsBefore)).toHaveLength(0);
 });
 
 test('a write the server refuses changes nothing', async () => {
   summaries.at(-1)!.answer.resolve({ notes: ['n1'], plans: [] });
-  await flush();
+  await flush(() => pins!.pinnedNoteIds.has('n1'));
   pinRefused = true;
 
   let unpinned: boolean | undefined;

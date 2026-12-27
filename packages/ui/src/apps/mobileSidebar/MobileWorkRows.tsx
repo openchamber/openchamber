@@ -112,7 +112,7 @@ export const MobileWorktreeRow: React.FC<{
         selected
           ? MOBILE_ACTIVE_TITLE_CLASS
           : activityState === 'unread' || activityState === 'permission' || activityState === 'form'
-            ? 'font-semibold text-foreground'
+            ? 'font-medium text-foreground'
             : activityState === 'active' ? 'text-foreground' : 'oc-title-rest',
       )}
     >

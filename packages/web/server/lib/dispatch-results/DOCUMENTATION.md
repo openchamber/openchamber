@@ -256,6 +256,8 @@ sends the batch, and `describeTeam` words the first line from that answer.
 
 - `text`: `<openchamber-session sessionID="…" state="…" title="…">answer</openchamber-session>`,
   the answer cut at 50 000 characters with a pointer to `session.messages`.
+  An `openchamber-session` tag inside the answer gets a backslash after its
+  `<`, so the answer cannot close the block or open another one.
   A message delivered by a reported status also has `status="…"` after
   `state`, and its body opens with `Status: <state>` (*Delivery by status*).
   A failure or stop says so ("The session failed: …", "stopped before it
@@ -842,6 +844,32 @@ An entry stored without `afterIdleId` compares `time.created` with
 `dispatchedAt`, so its turn can miss a reply that began before its send while
 another entry of the same run holds it. The delivery uses the outcome in the
 group that has text, and the newest outcome otherwise.
+
+## Context in native subagent reports
+
+`subagent-context.ts` puts the same `Context:` line at the top of the reports
+OpenCode sends for its own subagents. The hook is part of the managed agent
+tool plugin and of the external bridge plugin, so the line also reaches an
+agent on the shared service. It asks the server's
+`/api/openchamber/agent-tool/subagent-context` for the reading.
+
+- Only the request copy changes. The stored message, and so the chat, never
+  contains the line.
+- Only a report the model has not answered yet gets a new reading. An answered
+  one gets its saved line or none, because a changed message in the history
+  would invalidate the provider's prompt cache.
+- The line is saved in OpenCode's plugin storage under the message id and
+  under a hash of the report text. The hash finds it in a fork, which copies
+  messages under new ids. Lines older than 30 days are removed at plugin start.
+- A failed or slow read leaves the report as it is.
+
+### Why a request hook and not a patch in the bundled server or a separate note
+
+A patch of OpenCode's delivery reached only the bundled server, stored the line
+in the report the user opens, and had to be ported on every OpenCode update.
+A note from the experimental `experimental.step` hook is a message of its own
+that has to name its subagent, and the plugin cannot see there which reports
+the step delivers.
 
 ## Runtime parity
 

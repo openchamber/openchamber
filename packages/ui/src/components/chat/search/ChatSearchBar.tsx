@@ -240,7 +240,7 @@ export const ChatSearchBar: React.FC<{
   return (
     <div
       role="search"
-      className="pointer-events-auto flex items-center gap-1 rounded-lg border border-border bg-[var(--surface-elevated)] py-1 ps-2.5 pe-1 shadow-md"
+      className="pointer-events-auto flex items-center gap-1 oc-surface-floating oc-glass-floating rounded-xl py-1 ps-2.5 pe-1"
     >
       <Icon name="search" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <input
@@ -258,7 +258,7 @@ export const ChatSearchBar: React.FC<{
         }}
         placeholder={t('chat.search.placeholder')}
         aria-label={t('chat.search.placeholder')}
-        className="h-7 w-48 min-w-0 bg-transparent typography-meta text-foreground outline-none placeholder:text-muted-foreground"
+        className="h-7 w-48 min-w-0 bg-transparent typography-meta text-foreground caret-[var(--primary-base)] outline-none placeholder:text-muted-foreground"
       />
       <span className="min-w-[4.5rem] shrink-0 text-end typography-micro text-muted-foreground" role="status" aria-live="polite">{status}</span>
       <SearchAction label={t('chat.search.previous')} icon="arrow-up-s" disabled={hits.length === 0} onClick={() => step(-1)} />

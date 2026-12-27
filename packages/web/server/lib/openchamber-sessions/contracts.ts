@@ -1,11 +1,9 @@
 import type fs from 'node:fs';
-import type path from 'node:path';
 import type { JsonValue } from '@opencode/client';
 
 export interface FileStoreOptions {
   dataDir: string;
   fsPromises?: typeof fs.promises;
-  path?: typeof path;
   now?: () => number;
 }
 

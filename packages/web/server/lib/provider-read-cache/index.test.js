@@ -120,7 +120,7 @@ describe('provider read cache', () => {
   });
 
   it.each([null, false, 7, 'ready', [], { item: 'ENG-12' }, { item: { identifier: 12 } }])('leaves an unrelated tracker answer cached on item refresh: %j', async (body) => {
-    const cache = createProviderReadCache({ trackerIds: ['linear'] });
+    const cache = createProviderReadCache({ trackers: { list: () => ['linear'] } });
     const app = express();
     app.use(cache.middleware);
     let reads = 0;
@@ -153,7 +153,7 @@ describe('provider read cache', () => {
   });
 
   it('starts a fresh provider read when a write made the shared one stale', async () => {
-    const cache = createProviderReadCache({ trackerIds: ['linear'], now: () => 1_000 });
+    const cache = createProviderReadCache({ trackers: { list: () => ['linear'] }, now: () => 1_000 });
     const app = express();
     app.use(cache.middleware);
     let reads = 0;
@@ -226,7 +226,7 @@ describe('provider read cache', () => {
 
   it('serves a tracker under its route and the legacy Linear alias as one provider', async () => {
     const changed = [];
-    const cache = createProviderReadCache({ trackerIds: ['linear'], now: () => 1_000, onChange: (provider) => changed.push(provider) });
+    const cache = createProviderReadCache({ trackers: { list: () => ['linear'] }, now: () => 1_000, onChange: (provider) => changed.push(provider) });
     const app = express();
     app.use(cache.middleware);
     const calls = { tracker: 0, legacy: 0 };
@@ -257,7 +257,7 @@ describe('provider read cache', () => {
   });
 
   it('keeps the account in a scoped tracker list key, so one account never answers another', async () => {
-    const cache = createProviderReadCache({ trackerIds: ['linear'], now: () => 1_000 });
+    const cache = createProviderReadCache({ trackers: { list: () => ['linear'] }, now: () => 1_000 });
     const app = express();
     app.use(cache.middleware);
     const calls = [];
@@ -276,7 +276,7 @@ describe('provider read cache', () => {
   it('forgets one tracker item by its identifier and reports it', async () => {
     const refreshed = [];
     const cache = createProviderReadCache({
-      trackerIds: ['linear'],
+      trackers: { list: () => ['linear'] },
       now: () => 1_000,
       onItemRefresh: (provider, item) => refreshed.push({ provider, ...item }),
     });
@@ -320,7 +320,7 @@ describe('provider read cache with trackers that attach while the server runs', 
   it('caches and clears a tracker\'s reads only while the registry lists it', async () => {
     const trackers = ['linear'];
     const changed = [];
-    const cache = createProviderReadCache({ now: () => 1_000, trackerIds: () => trackers, onChange: (provider) => changed.push(provider) });
+    const cache = createProviderReadCache({ now: () => 1_000, trackers: { list: () => trackers }, onChange: (provider) => changed.push(provider) });
     const app = express();
     app.use(cache.middleware);
     let reads = 0;
@@ -351,7 +351,7 @@ describe('provider read cache with trackers that attach while the server runs', 
   });
 
   it('never shares the reads of a tracker whose sign-in its own service holds', async () => {
-    const cache = createProviderReadCache({ now: () => 1_000, trackerIds: { list: () => ['ext-yt', 'ext-gh'], uncached: (provider) => provider === 'ext-yt' } });
+    const cache = createProviderReadCache({ now: () => 1_000, trackers: { list: () => ['ext-yt', 'ext-gh'], uncached: (provider) => provider === 'ext-yt' } });
     const app = express();
     app.use(cache.middleware);
     const reads = { 'ext-yt': 0, 'ext-gh': 0 };

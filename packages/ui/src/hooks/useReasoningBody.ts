@@ -1,5 +1,6 @@
 import React from 'react';
 import { animate } from 'motion';
+import { readLiveReasoning } from '@/lib/relay/held-deltas';
 
 export const REASONING_BODY_EXIT_MS = 200;
 
@@ -12,6 +13,9 @@ export function useReasoningBody(expanded: boolean, streaming: boolean, savedScr
     const [localScroll] = React.useState<ReasoningScroll>(() => ({ followEnd: true, top: 0 }));
     const scroll = savedScroll ?? localScroll;
     const touchStartY = React.useRef<number | null>(null);
+    const reading = expanded && streaming;
+
+    React.useEffect(() => (reading ? readLiveReasoning() : undefined), [reading]);
 
     React.useLayoutEffect(() => {
         const element = contentRef.current;

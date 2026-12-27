@@ -88,7 +88,6 @@ describe('walkthroughExportFile', () => {
       '`````diff',
       '### 2. Removed helper',
       '> walkthrough.stop.staleAll',
-      '> walkthrough.stop.noCode',
       '## التوثيق',
       '### 3. عنوان',
       '> walkthrough.stop.stalePartial(1)',
@@ -104,6 +103,19 @@ describe('walkthroughExportFile', () => {
       expect({ part, found: found >= 0 }).toEqual({ part, found: true });
       cursor = found + part.length;
     }
+  });
+
+  it('says once that every step is outdated, as the panel does', async () => {
+    const gone = result({ hunks: [], hunkCount: 0 });
+    for (const format of ['markdown', 'html'] as const) {
+      const text = await walkthroughExportFile(gone, format, t, true)!.text();
+      expect(text.split('walkthrough.outdated.title').length - 1).toBe(1);
+      expect(text).toContain('walkthrough.outdated.description(3)');
+      expect(text).not.toContain('walkthrough.stale.banner');
+      expect(text).not.toContain('walkthrough.stop.');
+      expect(text).toContain('Gone now.');
+    }
+    expect(await walkthroughExportFile(gone, 'markdown', t)!.text()).not.toContain('walkthrough.stop.noCode');
   });
 
   it('keeps model text from opening fences, HTML or links in Markdown', async () => {

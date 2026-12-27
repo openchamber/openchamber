@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -192,11 +192,11 @@ export const GitPage: React.FC = () => {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button size="sm" variant="ghost" onClick={() => setDeleteDialogProfile(null)} disabled={isDeletePending}>
+            <Button variant="ghost" onClick={() => setDeleteDialogProfile(null)} disabled={isDeletePending}>
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" variant="destructive" onClick={() => void handleConfirmDelete()} disabled={isDeletePending}>
-              {t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={() => void handleConfirmDelete()} aria-busy={isDeletePending} disabled={isDeletePending}>
+              <ButtonFeedback state={isDeletePending ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -248,7 +248,6 @@ const IdentityRow: React.FC<IdentityRowProps> = ({
     : profile.account && !identityAccountConnected(profile, connectedAccountIds)
       ? accountNoteKey(profile.account)
       : null;
-  const noteIsWarning = noteKey !== null;
   const iconColor = COLOR_MAP[profile.color || ''];
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -318,7 +317,7 @@ const IdentityRow: React.FC<IdentityRowProps> = ({
           </div>
           <div className="typography-micro text-muted-foreground oc-truncate leading-tight">
             {!isReadOnly && noteKey
-              ? <span className={noteIsWarning ? 'text-[var(--status-warning)]' : undefined}>{t(noteKey)}</span>
+              ? <span className="text-[var(--status-warning)]">{t(noteKey)}</span>
               : profile.userEmail}
           </div>
         </div>

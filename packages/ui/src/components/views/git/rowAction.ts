@@ -1,0 +1,1 @@
+export const ROW_ACTION_CLASS = 'oc-control-focus flex shrink-0 items-center justify-center rounded-[calc(5px*var(--oc-corners,1))] text-muted-foreground outline-none transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50';

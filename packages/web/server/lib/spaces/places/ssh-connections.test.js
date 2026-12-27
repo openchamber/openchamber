@@ -5,9 +5,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createSshConnections } from './ssh-connections.js';
+import { shortenTimer } from '../../../../test/short-deadlines.js';
 
 const FAKE_SSH = `#!/bin/sh
 echo "$$ $*" >> "$(dirname "$0")/log"
@@ -219,12 +220,15 @@ describe.skipIf(process.platform === 'win32')('the shared SSH connections of a p
   });
 
   it('leaves a connection that stopped answering, after a sleep of the laptop, and uses a new one', async () => {
+    const proof = shortenTimer(3_000, 300);
+    onTestFinished(() => proof.mockRestore());
     const { connections, masters, clock } = stand();
     const before = await sharedLease(connections);
     before.release();
     process.kill(masters()[0].pid, 'SIGSTOP');
     clock.time += 60_000;
     expect((await connections.lease(null)).path).toBeNull();
+    proof.mockRestore();
     const after = await sharedLease(connections);
     try { process.kill(masters()[0].pid, 'SIGCONT'); } catch { /* It ended while it was stopped. */ }
     expect(after.path).not.toBeNull();
@@ -292,6 +296,8 @@ describe.skipIf(process.platform === 'win32')('the shared SSH connections of a p
   });
 
   it('leaves no connection and no folder behind when the place closes, and opens none after', async () => {
+    const grace = shortenTimer(5_000, 500);
+    onTestFinished(() => grace.mockRestore());
     const { connections, masters, directory, exits } = stand();
     await sharedLeases(connections, 5);
     expect(masters()).toHaveLength(2);

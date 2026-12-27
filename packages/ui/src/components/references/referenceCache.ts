@@ -128,7 +128,6 @@ export type ListCache<T> = {
     read: (key: string) => CachedList<T> | null;
     subscribe: (key: string, listener: Listener) => () => void;
     forget: (picked: (key: string) => boolean) => void;
-    clear: () => void;
 };
 
 type ItemKey<T> = (item: T) => string;
@@ -275,7 +274,6 @@ export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => num
         read: (key) => store.get(key) ?? null,
         subscribe: (key, listener) => store.subscribe(key, listener),
         forget: (picked) => store.forget(picked),
-        clear: () => store.clear(),
     };
 }
 
@@ -388,6 +386,19 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
 
 const noSubscription = () => () => undefined;
 
+const UNREAD_LIST: CachedList<never> = {
+    status: 'loading',
+    unavailable: null,
+    items: [],
+    hasMore: false,
+    refreshing: false,
+    loadingMore: false,
+    error: null,
+    skipped: [],
+    pageReads: [],
+};
+const UNREAD_VALUE: CachedValue<never> = { status: 'idle' };
+
 let revalidation = 0;
 const revalidationListeners = new Set<Listener>();
 
@@ -432,7 +443,7 @@ export function useCachedList<T>(
     );
 
     return {
-        ...(snapshot ?? { status: 'loading', unavailable: null, items: [], hasMore: false, refreshing: false, loadingMore: false, error: null, skipped: [], pageReads: [] }),
+        ...(snapshot ?? UNREAD_LIST),
         loadMore,
         retry,
     };
@@ -455,5 +466,5 @@ export function useCachedValue<T>(
         if (key && fetchNow) cache.ensure(key, fetch).catch(() => undefined);
     }, [cache, fetch, fetchNow, key, revalidation]);
 
-    return snapshot ?? { status: 'idle' };
+    return snapshot ?? UNREAD_VALUE;
 }

@@ -76,13 +76,14 @@ export class Conversation {
     private busy = false;
     private blocked = false;
     private capturing = false;
+    private muted = false;
     private echo = '';
     private selection: ReturnType<typeof voiceSelection>;
 
     constructor(
         readonly target: ConversationTarget,
         private readonly mic: DictationAudioSource,
-        private readonly update: (phase: Phase | null) => void,
+        private readonly update: (phase: Phase | null, muted: boolean) => void,
     ) {
         this.selection = voiceSelection(target.sessionId);
         if (!target.sessionId) this.draft = useSessionUIStore.getState().newSessionDraft;
@@ -104,7 +105,7 @@ export class Conversation {
     private set(phase: Phase) {
         if (this.ended) return;
         this.phase = phase;
-        this.update(phase);
+        this.update(phase, this.muted);
     }
 
     subscribeLevel = (listener: DictationLevelListener) => {
@@ -167,8 +168,13 @@ export class Conversation {
         this.release();
         for (const dispose of this.subscriptions) dispose();
         if (useConversationOwner.getState().owner === this) useConversationOwner.setState({ owner: null });
-        this.update(null);
+        this.update(null, false);
     };
+
+    toggleMute() {
+        this.muted = !this.muted;
+        this.set(this.phase);
+    }
 
     pause = (failed = false) => {
         if (this.finishing) return;
@@ -176,7 +182,8 @@ export class Conversation {
         this.set(failed ? 'failed' : 'paused');
     };
 
-    start(takeRecording?: UseDictationResult['takeRecording'], paused = false) {
+    start(takeRecording?: UseDictationResult['takeRecording'], paused = false, muted = false) {
+        this.muted = muted;
         useConversationOwner.getState().owner?.end();
         useConversationOwner.setState({ owner: this });
         const visibility = () => {
@@ -290,6 +297,7 @@ export class Conversation {
     accept(frame: Int16Array) {
         if (!this.worker || this.finishing) return;
         if (this.backlog > 128) return this.pause(true);
+        if (this.muted) frame = new Int16Array(frame.length);
         let peak = 0;
         for (const value of frame) peak = Math.max(peak, Math.abs(value));
         for (const listener of this.levels) listener(peak / 32768);

@@ -173,6 +173,15 @@ for changes that invalidate a patch or make it redundant:
   once OpenCode stops waking a parent for such a note, or `subagent_join`
   becomes the default.
 
+- **Packed history** (`sqliteStatementsPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs` and
+  `packages/web/opencode-server/history-pack*.mjs`): rows of quiet sessions can
+  hold markers in place of long values, and the bundled SQLite driver puts the
+  values back. On a new tag check whether OpenCode reads another field of
+  `session_message.data` or `session_part.data` in SQL (`json_extract`, triggers in
+  `session/search-index.ts`): a long text it reads there must be added to
+  `searchedTexts` in `history-packer.mjs`.
+
 Local tests can verify the watcher logic. The staged server on Windows shows how it handles actual filesystem events. For the deleted-folder watcher, idle CPU should settle near zero after deleting a disposable worktree open in the test app. For the HEAD watcher, repeated access-time changes to `.git/HEAD` should trigger no Git commands and switching branches should still update `/api/vcs`. For other patches the staged server can reproduce the behavior that motivated the patch.
 
 ## Settled: ours stays, rejected

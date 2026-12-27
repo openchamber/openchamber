@@ -26,7 +26,6 @@ import { selectBlockingBadgeSessionScopes } from '@/components/session/sidebar/s
 import { useUIStore } from '@/stores/useUIStore';
 import { refreshGlobalSessions, refreshRecentGlobalSessions, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { formatSessionCompactDateLabel } from './sidebar/utils';
-import type { SessionNode } from './sidebar/types';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -41,7 +40,6 @@ type SessionSwitcherDropdownProps = {
   children: React.ReactNode;
   variant?: SwitcherVariant;
   scopeProjectId?: string | null;
-  align?: 'start' | 'center' | 'end';
   recentOnly?: boolean;
 };
 
@@ -49,7 +47,6 @@ export function SessionSwitcherDropdown({
   children,
   variant = 'default',
   scopeProjectId = null,
-  align = 'start',
   recentOnly = false,
 }: SessionSwitcherDropdownProps): React.ReactElement {
   const isOpen = useUIStore((state) => state.isSessionDropdownOpen);
@@ -59,7 +56,7 @@ export function SessionSwitcherDropdown({
     <DropdownMenu open={isOpen} onOpenChange={setOpen} modal={false} disableGlobalShortcuts>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
       <DropdownMenuContent
-        align={align}
+        align="start"
         sideOffset={6}
         className={cn(
           'overflow-hidden p-1 max-w-[calc(100vw-32px)]',
@@ -186,7 +183,7 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
 }
 
 type SwitcherNodeProps = {
-  item: { node: SessionNode; projectId: string | null; groupDirectory: string | null; secondaryMeta: SecondaryMeta };
+  item: Pick<SwitcherItem, 'node' | 'secondaryMeta'>;
   depth: number;
   variant: SwitcherVariant;
   expandedParents: Set<string>;
@@ -223,7 +220,7 @@ function SwitcherNode({ item, depth, variant, expandedParents, toggleParent, clo
         ? childNodes.map((childNode) => (
             <SwitcherNode
               key={childNode.session.id}
-              item={{ node: childNode, projectId: item.projectId, groupDirectory: item.groupDirectory, secondaryMeta }}
+              item={{ node: childNode, secondaryMeta }}
               depth={depth + 1}
               variant={variant}
               expandedParents={expandedParents}

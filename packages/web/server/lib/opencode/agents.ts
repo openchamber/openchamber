@@ -11,6 +11,7 @@ import {
   readConfigLayers,
   writeConfig,
   getJsonEntrySource,
+  throwIfLayerError,
 } from './config-files.js';
 import {
   parseMdFile,
@@ -50,7 +51,6 @@ import type { JsonValue } from '../shared/json-values.js';
 export type AgentScope = 'user' | 'project';
 export interface AgentLookupCache {
   userAgentIndexByName: Map<string, string>;
-  userAgentLookupByName: Map<string, string | null>;
   userAgentIndexReady: boolean;
 }
 interface AgentMutation {
@@ -107,7 +107,6 @@ function getProjectAgentPath(workingDirectory: string, agentName: string) {
 function createAgentLookupCache(): AgentLookupCache {
   return {
     userAgentIndexByName: new Map(),
-    userAgentLookupByName: new Map(),
     userAgentIndexReady: false,
   };
 }
@@ -122,55 +121,13 @@ function buildUserAgentIndex(cache: AgentLookupCache) {
 }
 
 function getIndexedUserAgentPath(agentName: string, cache: AgentLookupCache) {
-  if (cache.userAgentLookupByName.has(agentName)) {
-    return cache.userAgentLookupByName.get(agentName);
-  }
-
   buildUserAgentIndex(cache);
-  const found = cache.userAgentIndexByName.get(agentName) || null;
-  cache.userAgentLookupByName.set(agentName, found);
-  return found;
+  return cache.userAgentIndexByName.get(agentName) ?? null;
 }
 
 function getUserAgentPath(agentName: string, lookupCache: AgentLookupCache | null = null) {
   return getIndexedUserAgentPath(agentName, lookupCache || createAgentLookupCache())
     ?? path.join(AGENT_DIR, `${agentName}.md`);
-}
-
-function getAgentScope(agentName: string, workingDirectory: string | null, lookupCache: AgentLookupCache | null = null) {
-  if (workingDirectory) {
-    const projectPath = getProjectAgentPath(workingDirectory, agentName);
-    if (fileDefinesAgent(projectPath, agentName)) {
-      return { scope: AGENT_SCOPE.PROJECT, path: projectPath };
-    }
-  }
-
-  const userPath = getUserAgentPath(agentName, lookupCache);
-  if (fileDefinesAgent(userPath, agentName)) {
-    return { scope: AGENT_SCOPE.USER, path: userPath };
-  }
-
-  return { scope: null, path: null };
-}
-
-function getAgentWritePath(agentName: string, workingDirectory: string | null, requestedScope: AgentScope, lookupCache: AgentLookupCache | null = null) {
-  const existing = getAgentScope(agentName, workingDirectory, lookupCache);
-  if (existing.path) {
-    return existing;
-  }
-
-  const scope = requestedScope || AGENT_SCOPE.USER;
-  if (scope === AGENT_SCOPE.PROJECT && workingDirectory) {
-    return {
-      scope: AGENT_SCOPE.PROJECT,
-      path: getProjectAgentPath(workingDirectory, agentName),
-    };
-  }
-
-  return {
-    scope: AGENT_SCOPE.USER,
-    path: getUserAgentPath(agentName, lookupCache),
-  };
 }
 
 
@@ -297,6 +254,7 @@ function getAgentPermissions(agentName: string, workingDirectory: string | null,
   const layers = readConfigLayers(workingDirectory);
   const global = [
     ...readGlobalPermissionRules(layers.userConfig),
+    ...readGlobalPermissionRules(layers.userOverrideConfig),
     ...readGlobalPermissionRules(layers.projectConfig),
     ...readGlobalPermissionRules(layers.customConfig),
   ];
@@ -472,7 +430,8 @@ function updateAgent(agentName: string, updates: JsonValue, workingDirectory: st
 
   if (Object.keys(entity).length === 0) return removedOverride;
 
-  const { scope, path: targetPath } = getAgentWritePath(agentName, workingDirectory, AGENT_SCOPE.USER, lookupCache);
+  const scope = AGENT_SCOPE.USER;
+  const targetPath = getUserAgentPath(agentName, lookupCache);
   if (fs.existsSync(targetPath)) {
     throw new Error(`${targetPath} defines another agent: ${declaredAgentName(targetPath)}`);
   }
@@ -515,11 +474,17 @@ function deleteAgent(agentName: string, workingDirectory: string | null, scope?:
   }
 
   if (requestedScope === AGENT_SCOPE.USER) {
-    const userJsonPath = layers.paths.customPath || layers.paths.userPath;
-    const userJsonConfig = layers.paths.customPath ? layers.customConfig : layers.userConfig;
-    if (userJsonPath && deleteSectionEntry(userJsonConfig, 'agents', agentName)) {
-      writeConfig(userJsonConfig, userJsonPath);
-      console.log(`Removed user-level agent from opencode.json: ${agentName}`);
+    const userLayers = [
+      { filePath: layers.paths.customPath, config: layers.customConfig },
+      { filePath: layers.paths.userOverridePath, config: layers.userOverrideConfig },
+      { filePath: layers.paths.userPath, config: layers.userConfig },
+    ];
+    for (const { filePath, config } of userLayers) {
+      if (!filePath) continue;
+      throwIfLayerError(layers, filePath);
+      if (!deleteSectionEntry(config, 'agents', agentName)) continue;
+      writeConfig(config, filePath);
+      console.log(`Removed user-level agent from ${path.basename(filePath)}: ${agentName}`);
       return;
     }
     throw new Error(`User agent ${agentName} not found`);

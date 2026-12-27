@@ -38,7 +38,7 @@ export function SettingsMachineUnavailable({ area, machine, name, reason, onRetr
       <ContentState
         className="my-auto h-auto flex-none"
         icon={(
-          <span className="flex size-12 items-center justify-center rounded-xl bg-foreground/[0.04] text-muted-foreground">
+          <span className="flex size-12 items-center justify-center rounded-[var(--oc-radius-tile)] bg-foreground/[0.04] text-muted-foreground">
             <MachineIcon nodeId={machine} className="size-6" />
           </span>
         )}

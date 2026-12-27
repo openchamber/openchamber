@@ -7,6 +7,7 @@ import {
   GUEST_TRACKER_QUERY_MAX,
   GUEST_TRACKER_STATE_MAX,
 } from './contract.ts';
+import { httpUrlSchema } from './wire-schemas.ts';
 import type {
   GuestTrackerComment,
   GuestTrackerFilterOptions,
@@ -19,7 +20,6 @@ import type {
 } from './tracker-reads.ts';
 
 const trackerText = z.string().min(1).max(1_024);
-const trackerUrl = z.string().min(1).max(2_048).refine((value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' });
 const trackerCategory = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
 const trackerPriority = z.enum(['none', 'urgent', 'high', 'medium', 'low']);
 const trackerPerson = z.object({ name: z.string().max(256).nullable(), avatarUrl: z.string().max(2_048).nullable() }).strict();
@@ -35,7 +35,7 @@ const itemFields = {
   id: trackerText,
   identifier: z.string().min(1).max(128),
   title: z.string().max(4_096),
-  url: trackerUrl,
+  url: httpUrlSchema,
   state: trackerState.nullable(),
   priority: trackerPriority.nullable().optional(),
   labels: z.array(trackerLabel).max(TRACKER_PROVIDER_LIST_MAX).optional(),

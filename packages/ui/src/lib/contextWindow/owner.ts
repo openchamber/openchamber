@@ -22,11 +22,18 @@ import { readContextWindowRecord, writeContextWindowRecord } from './storage';
 import { setContextActionForwarder, type RoutedContextAction } from './routing';
 import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowFollowState, type ContextWindowMessage, type GuestSurfaceDestination } from './protocol';
 import { useContextWindowStore } from './store';
+import { setPanelCommentSaver } from './panelCommentEdits';
+import type { SavedCommentEdits } from '@/components/comments/openCommentEdits';
+import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import type { InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 import { contextWindowRuntimeArgs, contextWindowRuntimeKey } from './runtime';
 
 const WINDOW_ID_KEY = 'openchamber.window-id';
 const DETACHED_KEY = 'openchamber.context-window.detached';
 const PANEL_REPLY_MS = 8000;
+const COMMENT_EDITS_ANSWER_MS = 2000;
+const COMMENT_EDITS_START_MS = COMMENT_EDITS_ANSWER_MS - 500;
+const COMMENT_EDITS_SAVE_MS = 35_000;
 const PANEL_START_MS = 45_000;
 const PANEL_CLOSED_CHECK_MS = 300;
 const WEB_WINDOW_FEATURES = 'popup=yes,width=1280,height=860';
@@ -65,6 +72,7 @@ type Owner = {
   ready: boolean;
   queued: ContextWindowMessage[];
   guestOpenReplies: Map<string, (result: GuestOpenSurfaceResult) => void>;
+  commentEditReplies: Map<string, { started: () => void; finish: (result: SavedCommentEdits | null) => void }>;
   lastFollow: string;
   cancelWait: (() => void) | null;
   returnRequested: boolean;
@@ -180,6 +188,27 @@ export const openGuestSurfaceInContextWindow = (
       kind: 'guest-open-surface', ownerId: current.id, requestId, directory, runtimeKey: contextWindowRuntimeKey(),
       expiresAt: Date.now() + PANEL_REPLY_MS, destination,
     })) finish(GUEST_PANEL_UNAVAILABLE);
+  });
+};
+
+const savePanelCommentEdits = (target: InlineCommentDraftTarget, attachments: ChatDraftIdentity | null): Promise<SavedCommentEdits | null> | null => {
+  const current = owner;
+  if (!current?.ready || current.panel?.closed || !useContextWindowStore.getState().detached) return null;
+  const requestId = generateUuid();
+  return new Promise((resolve) => {
+    const finish = (result: SavedCommentEdits | null) => {
+      cancelTimeout();
+      current.commentEditReplies.delete(requestId);
+      resolve(result);
+    };
+    let cancelTimeout = afterDelay(COMMENT_EDITS_ANSWER_MS, () => finish(null));
+    const started = () => {
+      cancelTimeout();
+      cancelTimeout = afterDelay(COMMENT_EDITS_SAVE_MS, () => finish({ saved: [], refused: { reason: 'image', file: '' } }));
+    };
+    current.commentEditReplies.set(requestId, { started, finish });
+    const expiresAt = Date.now() + COMMENT_EDITS_START_MS;
+    if (!post({ kind: 'save-comment-edits', ownerId: current.id, requestId, expiresAt, target, attachments })) finish(null);
   });
 };
 
@@ -376,6 +405,7 @@ const focusComposerForPanel = (): void => {
 
 const onPanelGone = (current: Owner): void => {
   current.ready = false;
+  for (const { finish } of [...current.commentEditReplies.values()]) finish(null);
   waitForPanel(PANEL_REPLY_MS);
   afterDelay(PANEL_CLOSED_CHECK_MS, () => {
     if (current.panel?.closed) returnContextPanel();
@@ -414,6 +444,12 @@ const onMessage = (event: MessageEvent): void => {
         if (message.result.ok) revealPanelWindow();
         owner.guestOpenReplies.get(message.requestId)?.(message.result);
       }
+      return;
+    case 'comment-edits-saving':
+      owner.commentEditReplies.get(message.requestId)?.started();
+      return;
+    case 'comment-edits-saved':
+      owner.commentEditReplies.get(message.requestId)?.finish({ saved: message.saved, refused: message.refused });
       return;
     case 'attach':
       if (detached) void attachForPanel(message);
@@ -457,6 +493,7 @@ export const startContextWindowOwner = (): (() => void) => {
     ready: false,
     queued: [],
     guestOpenReplies: new Map(),
+    commentEditReplies: new Map(),
     lastFollow: '',
     cancelWait: null,
     returnRequested: false,
@@ -464,6 +501,7 @@ export const startContextWindowOwner = (): (() => void) => {
   owner = current;
   channel.onmessage = onMessage;
   setContextActionForwarder(forward);
+  setPanelCommentSaver(savePanelCommentEdits);
 
   if (getSafeSessionStorage().getItem(DETACHED_KEY) === '1') {
     useContextWindowStore.setState({ detached: true });
@@ -508,6 +546,8 @@ export const startContextWindowOwner = (): (() => void) => {
     stopWaiting();
     failGuestOpens(current);
     setContextActionForwarder(null);
+    setPanelCommentSaver(null);
+    for (const { finish } of [...current.commentEditReplies.values()]) finish(null);
     channel.close();
     if (owner === current) owner = null;
   };

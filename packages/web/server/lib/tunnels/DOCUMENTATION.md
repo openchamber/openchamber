@@ -29,8 +29,7 @@ In enterprise mode (`../enterprise-mode.js`) no tunnel starts at all: Cloudflare
 - An absent HTTPS port remains undefined for provider defaults. A noninteger
   becomes invalid and reaches the same capability validation as an explicitly
   unsupported port; saved defaults apply only to modes listing that port.
-- Request fields remain unchecked until normalization. An explicit own
-  `configPath` overrides defaults even when its value is undefined.
+- Request fields remain unchecked until normalization.
 - Tunnel-locality checks account for forwarded client addresses even when the Host header says localhost. Tailscale passes Host through, so a remote caller can choose it; forwarded non-loopback addresses can only reduce trust. The bootstrap-exchange budget keys on the client the same way as login (`../ui-auth/DOCUMENTATION.md`): `X-Forwarded-For` counts only through loopback or `OPENCHAMBER_TRUSTED_PROXIES` peers. `/connect` is outside the relay's HTTP allowlist, so the exchange never arrives through the relay.
 - Raw WebSocket upgrades have no Express hostname. While a tunnel is active, a forwarded public host can require tunnel authentication; a forwarded local name cannot lift it. An open host terminal is bound to its tunnel session until disconnect, revocation, replacement or expiry. Expiry timers recheck the deadline because the supported 30-day lifetime exceeds a single Node timer.
 - A public tunnel host also admits a valid `oc_client_` bearer whose client record is `clientKind: 'hub'`, at the HTTP gate and at the terminal upgrade, and no other bearer kind: a hub dials a machine's public address with its own token and has no tunnel cookie. A hub's open terminal is bound to its client record and closes when the machine revokes that record (`subscribeRevoked` of `../client-auth/remote-clients.ts`). Bearer sockets of phones and desktops are not bound to revocation today.
@@ -39,8 +38,7 @@ In enterprise mode (`../enterprise-mode.js`) no tunnel starts at all: Cloudflare
 
 The converted files import Node filesystem, path and home-directory APIs and
 folder-local normalization and install metadata. External inputs are environment
-variables, filesystem stat/access results, request/default fields and registered
-provider implementations. Providers own process output parsing; the service
+variables, filesystem stat/access results and request fields. Providers own process output parsing; the service
 owns the normalized start request and the controller returned by a provider.
 
 `routes.ts` and `tunnel-auth.ts` use the Express and HTTP contracts in
@@ -60,13 +58,10 @@ HTTP provider, mode, preset, hostname, token, path and TTL fields still need
 validation. Header text checks preserve handling of missing or array headers;
 cookie and connect-token text checks preserve malformed-input behavior.
 Host and IP normalization accept missing values and reject non-text inputs.
-The generic doctor checks retain their text predicate because provider-required
-field names index a dictionary, including inherited members such as
-`constructor`. A non-text truthy value still satisfies the original presence
-check.
+Every provider answers the doctor with its own `diagnose`.
 
 Internal cookie ages are always numbers, bootstrap expiry is number-or-null,
-provider diagnosis is an optional callable, capability keys are strings and
+capability keys are strings and
 managed-config tokens have already passed file validation. Their redundant
 type checks are removed. Bootstrap/session revocation and expiration state
 retain explicit nulls.
@@ -94,10 +89,8 @@ still come from unchecked settings or files.
 
 ### Why boundary guards remain
 
-Exported normalizers and path validation still accept calls from unconverted
-JavaScript. Their text/object guards preserve rejection and default behavior.
-Registry guards validate provider ids and required methods at registration,
-and ids at lookup. Environment lookup retains its text guard because environment
+Request normalization keeps its text guards because it reads unchecked HTTP
+fields. Environment lookup retains its text guard because environment
 values are external and an object lookup can also find an inherited member.
 These guards are type predicates; they do not assert unchecked domain shapes.
 

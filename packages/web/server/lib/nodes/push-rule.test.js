@@ -246,6 +246,7 @@ describe('createViaRecorder', () => {
 
   it('finds the prompt routes, not the queue', () => {
     expect(admittedSessionOf('POST', '/api/session/ses_1/prompt')).toBe('ses_1');
+    expect(admittedSessionOf('POST', '/api/session/ses_%zz/prompt')).toBeNull();
     expect(admittedSessionOf('POST', '/api/session/ses_1/command')).toBe('ses_1');
     expect(admittedSessionOf('POST', '/api/message-queue/sessions/ses_1/items')).toBeNull();
   });

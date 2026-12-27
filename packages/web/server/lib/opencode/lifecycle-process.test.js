@@ -120,8 +120,7 @@ const createRuntime = (waitForReady, state, overrides = {}) => createOpenCodeLif
   ensureLocalOpenCodeServerPassword: async () => 'fixture-only',
   resolveManagedOpenCodeLaunchSpec: (binary) => ({ binary, args: [] }),
   topUpV1SessionMigration: async () => ({ status: 'skipped', missing: 0, imported: 0, reason: 'no-database' }),
-  normalizeApiPrefix: (value) => value,
-  setOpenCodePort() {}, setDetectedOpenCodeApiPrefix() {},
+  setOpenCodePort() {},
   waitForReady,
   managedStartupTimeoutMs: 1500,
   ...overrides,
@@ -180,7 +179,7 @@ describe('managed process lifecycle with real children', () => {
         setInterval(() => {}, 1000);
       `);
       try {
-        const state = { openCodeWorkingDirectory: root, useWslForOpencode: false };
+        const state = { openCodeWorkingDirectory: root };
         const runtime = createRuntime(async () => {
           if (failure === 'health-error') throw new Error('fixture health failure');
           return true;

@@ -1,6 +1,6 @@
 import React from 'react';
 import type { FormValue, IntegrationKeyMethod } from '@/lib/opencode/model';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
@@ -87,12 +87,12 @@ export const ProviderApiKeyForm: React.FC<ProviderApiKeyFormProps> = ({
         />
         <div className="flex shrink-0 items-center gap-1.5">
           <Button
-            size="xs"
-            className="!font-normal"
+            size="sm"
             onClick={() => void save()}
             disabled={saving}
+            aria-busy={saving}
           >
-            {saving ? t('settings.providers.page.actions.saving') : t('settings.providers.page.actions.saveKey')}
+            <ButtonFeedback state={saving ? 'pending' : null}>{t('settings.providers.page.actions.saveKey')}</ButtonFeedback>
           </Button>
           <SettingsInfoHint>{t('settings.providers.page.auth.apiKeyTooltip')}</SettingsInfoHint>
         </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/components/ui';
 import { usePlanConflict } from '@/hooks/usePlanConflict';
@@ -19,8 +19,8 @@ const Version: React.FC<{ label: string; lines: string[]; chosen: boolean; onCho
       aria-pressed={chosen}
       onClick={onChoose}
       className={cn(
-        'min-w-0 flex-1 rounded-md border p-2 text-start transition-colors',
-        chosen ? 'border-[var(--primary-base)] bg-[var(--interactive-selection)]' : 'border-[var(--interactive-border)] hover:bg-[var(--interactive-hover)]',
+        'oc-control-focus min-w-0 flex-1 rounded-[var(--oc-radius-tile)] p-2 text-start outline-none transition-colors forced-colors:border',
+        chosen ? 'bg-[var(--interactive-selection)]' : 'oc-tile oc-tile-hover',
       )}
     >
       <span className="typography-meta text-muted-foreground">{label}</span>
@@ -91,19 +91,19 @@ export const PlanConflictDialog: React.FC<{
               <Version label={t('settings.account.storage.conflict.otherMachine')} lines={current.remote} chosen={choices[step] === 'remote'} onChoose={() => choose('remote')} />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="xs" variant={choices[step] === 'both' ? 'default' : 'outline'} onClick={() => choose('both')}>{t('settings.account.storage.conflict.both')}</Button>
+              <Button size="sm" variant="chip" aria-pressed={choices[step] === 'both'} onClick={() => choose('both')}>{t('settings.account.storage.conflict.both')}</Button>
               {conflicts.length > 1 ? (
                 <>
-                  <Button size="xs" variant="ghost" disabled={step === 0} onClick={() => setStep(step - 1)}>{t('settings.account.storage.conflict.previous')}</Button>
-                  <Button size="xs" variant="ghost" disabled={step >= conflicts.length - 1} onClick={() => setStep(step + 1)}>{t('settings.account.storage.conflict.next')}</Button>
+                  <Button size="sm" variant="ghost" disabled={step === 0} onClick={() => setStep(step - 1)}>{t('settings.account.storage.conflict.previous')}</Button>
+                  <Button size="sm" variant="ghost" disabled={step >= conflicts.length - 1} onClick={() => setStep(step + 1)}>{t('settings.account.storage.conflict.next')}</Button>
                 </>
               ) : null}
             </div>
           </div>
         ) : null}
         <DialogFooter>
-          <Button size="sm" variant="outline" onClick={close}>{t('dialog.common.actions.cancel')}</Button>
-          <Button size="sm" disabled={saving || merged === null} onClick={() => void resolve()}>{t('settings.account.storage.conflict.resolve')}</Button>
+          <Button variant="ghost" onClick={close}>{t('dialog.common.actions.cancel')}</Button>
+          <Button aria-busy={saving} disabled={saving || merged === null} onClick={() => void resolve()}><ButtonFeedback state={saving ? 'pending' : null}>{t('settings.account.storage.conflict.resolve')}</ButtonFeedback></Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

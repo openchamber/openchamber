@@ -13,11 +13,10 @@ export interface RefreshedTrackerItem {
 }
 
 type TrackerSource = { list: () => readonly string[]; uncached?: (provider: string) => boolean };
-type TrackerIds = readonly string[] | (() => readonly string[]) | TrackerSource;
 
 export interface ProviderReadCacheOptions {
   sourceControlProviderIds?: string[];
-  trackerIds?: TrackerIds;
+  trackers?: TrackerSource;
   now?: () => number;
   onChange?: (provider: string) => void;
   onItemRefresh?: (provider: string, item: RefreshedSourceControlItem | RefreshedTrackerItem) => void;
@@ -62,14 +61,6 @@ type CacheMatcher = (subpath: string, params: URLSearchParams, body: ProviderRea
 const hasResponseFields = (value: ProviderReadBody): value is { [key: string]: ProviderReadBody } => (
   value !== null && typeof value === 'object'
 );
-
-const isTrackerIdReader = (value: TrackerIds): value is () => readonly string[] => typeof value === 'function';
-const isTrackerSource = (value: TrackerIds): value is TrackerSource => !isTrackerIdReader(value) && 'list' in value;
-const trackerSourceOf = (value: TrackerIds): TrackerSource => {
-  if (isTrackerIdReader(value)) return { list: value };
-  if (isTrackerSource(value)) return value;
-  return { list: () => value };
-};
 
 const SECOND = 1000;
 const MAX_ENTRIES = 300;
@@ -163,13 +154,12 @@ const isConnectedAnswer = (body: ProviderReadBody) => !(Object.prototype.toStrin
 
 export function createProviderReadCache({
   sourceControlProviderIds = sourceControlProviderDescriptors.list().map((descriptor) => descriptor.id),
-  trackerIds = [],
+  trackers = { list: () => [] },
   now = Date.now,
   onChange = () => {},
   onItemRefresh = () => {},
 }: ProviderReadCacheOptions = {}) {
   const sourceControlRoutes = sourceControlProviderIds.map((provider) => ({ prefix: `/api/source-control/${provider}`, provider, tracker: false }));
-  const trackers = trackerSourceOf(trackerIds);
   const hasTracker = (provider: string) => trackers.list().includes(provider);
   const uncachedTracker = (provider: string) => trackers.uncached?.(provider) === true;
   const routeOf = (path: string) => routeOfPath(path, sourceControlRoutes, hasTracker);

@@ -1,4 +1,4 @@
-import { beforeEach, expect, spyOn, test } from 'bun:test';
+import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { OpenCode } from '@opencode/client';
 import { Window } from 'happy-dom';
 import { HostRequestError, type GuestWorkflowRunRequest, type GuestWorkflowRunsSnapshot } from '@openchamber/sdk';
@@ -46,7 +46,7 @@ const run = {
 const request = { sessionId, runId: run.id };
 const directories = () => ({ frame: '/repo', visible: '/repo' });
 const openRun = (target: GuestWorkflowRunRequest = request, getDirectories: () => { frame: string | null; visible: string | null } = directories) =>
-  openGuestWorkflowRun(target, getDirectories, () => {});
+  openGuestWorkflowRun(target, getDirectories, () => {}, async () => {});
 const rejectionCode = async (call: Promise<unknown>) => {
   try {
     await call;
@@ -89,57 +89,31 @@ beforeEach(() => {
   useWorkflowPanelStore.getState().reset();
 });
 
-test('a one-shot list reads fresh data, projects only run summaries, and retains data on failure', async () => {
-  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ runs: [] }));
-  try {
-    expect(await rejectionCode(listGuestWorkflowRuns('missing'))).toBe('NOT_FOUND');
-    expect(await rejectionCode(listGuestWorkflowRuns(''))).toBe('NOT_FOUND');
-    expect(network).not.toHaveBeenCalled();
-    useUIStore.setState({ agentWorkflowFeatureAvailable: false });
-    expect(await listGuestWorkflowRuns(sessionId)).toEqual({ kind: 'workflow-runs', sessionId, state: 'unavailable', runs: [], runsTotal: 0, complete: false });
-    expect(network).not.toHaveBeenCalled();
-    useUIStore.setState({ agentWorkflowFeatureAvailable: true });
-    expect(await listGuestWorkflowRuns(sessionId)).toMatchObject({ state: 'ready', runs: [], runsTotal: 0, complete: true });
-    const overlong = {
-      ...run, state: 'waiting', name: 'n'.repeat(65), description: 'd'.repeat(501), currentPhase: 'c'.repeat(121), phases: ['p'.repeat(121)],
-      agents: run.agents.map((agent) => ({ ...agent, phase: 'a'.repeat(121) })),
-    };
-    network.mockImplementation(async () => Response.json({ runs: [overlong, { ...run, id: 'child-run', parentSessionId: 'ses_worker' }, { ...run, id: 'panel-run', parentSessionId: null }] }));
-    const snapshot = await listGuestWorkflowRuns(sessionId);
-    expect(snapshot).toEqual({
-      kind: 'workflow-runs', sessionId, state: 'ready', runsTotal: 1, complete: false,
-      runs: [{
-        id: 'run', sessionId, name: 'n'.repeat(64), description: 'd'.repeat(500), state: 'waiting', attempt: 1, createdAt: 1, startedAt: 2,
-        endedAt: null, currentPhase: 'c'.repeat(120), phases: ['p'.repeat(120)], agentsTotal: 1, agents: [{
-          index: 0, phase: 'a'.repeat(120), state: 'running', sessionId: 'ses_worker', startedAt: 3, endedAt: null,
-        }],
-      }],
-    });
-    network.mockImplementation(async () => Response.json({ error: 'private error' }, { status: 500 }));
-    expect(await listGuestWorkflowRuns(sessionId)).toEqual({ ...snapshot, state: 'error', complete: false });
-  } finally {
-    network.mockRestore();
-  }
-});
+test('a list passes the page to the frame read and drops an answer that is no longer allowed', async () => {
+  const answer: GuestWorkflowRunsSnapshot = { kind: 'workflow-runs', sessionId, state: 'ready', runs: [], runsTotal: 101, complete: false };
+  const unavailable: GuestWorkflowRunsSnapshot = { kind: 'workflow-runs', sessionId, state: 'unavailable', runs: [], runsTotal: 0, complete: false };
+  let whileReading: () => void = () => {};
+  const pages: Array<[string, number | undefined]> = [];
+  const read = async (id: string, runsOffset?: number) => {
+    pages.push([id, runsOffset]);
+    whileReading();
+    return answer;
+  };
+  expect(await rejectionCode(listGuestWorkflowRuns('missing', 0, read))).toBe('NOT_FOUND');
+  expect(await rejectionCode(listGuestWorkflowRuns('', 0, read))).toBe('NOT_FOUND');
+  useUIStore.setState({ agentWorkflowFeatureAvailable: false });
+  expect(await listGuestWorkflowRuns(sessionId, 0, read)).toEqual(unavailable);
+  expect(pages).toEqual([]);
 
-test('a page reports omitted runs and agents and can read the older runs', async () => {
-  const runs = Array.from({ length: 101 }, (_, index) => ({ ...run, id: `run-${index}`, createdAt: index }));
-  const manyAgents = Array.from({ length: 101 }, (_, index) => ({ ...run.agents[0], key: `agent-${index}` }));
-  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ runs }));
-  try {
-    const first = await listGuestWorkflowRuns(sessionId);
-    expect(first).toMatchObject({ state: 'ready', runsTotal: 101, complete: false });
-    expect(first.runs.map(({ id }) => id)).toEqual(runs.slice(1).map(({ id }) => id));
-    expect(await listGuestWorkflowRuns(sessionId, 100)).toMatchObject({
-      state: 'ready', runsTotal: 101, complete: false, runs: [{ id: 'run-0' }],
-    });
-    network.mockImplementation(async () => Response.json({ runs: [{ ...run, agents: manyAgents }] }));
-    const agents = await listGuestWorkflowRuns(sessionId);
-    expect(agents).toMatchObject({ state: 'ready', runsTotal: 1, complete: false, runs: [{ agentsTotal: 101 }] });
-    expect(agents.runs[0]?.agents).toHaveLength(100);
-  } finally {
-    network.mockRestore();
-  }
+  useUIStore.setState({ agentWorkflowFeatureAvailable: true });
+  expect(await listGuestWorkflowRuns(sessionId, 100, read)).toBe(answer);
+  expect(pages).toEqual([[sessionId, 100]]);
+
+  whileReading = () => useUIStore.setState({ agentWorkflowToolEnabled: false });
+  expect(await listGuestWorkflowRuns(sessionId, 0, read)).toEqual(unavailable);
+  useUIStore.setState({ agentWorkflowToolEnabled: true });
+  whileReading = () => useGlobalSessionsStore.getState().applySnapshot([], []);
+  expect(await rejectionCode(listGuestWorkflowRuns(sessionId, 0, read))).toBe('NOT_FOUND');
 });
 
 test('two overlapping opens both wait for a successful current read', async () => {
@@ -161,136 +135,75 @@ test('two overlapping opens both wait for a successful current read', async () =
   }
 });
 
-test('a list started alongside a watch gets the loaded first page', async () => {
-  const { first, second, restore } = parallelReads();
-  const snapshots: GuestWorkflowRunsSnapshot[] = [];
-  const list = listGuestWorkflowRuns(sessionId);
-  const stop = observeGuestWorkflowRuns(sessionId, (snapshot) => { snapshots.push(snapshot); });
-  try {
-    await nextTurn();
-    first.respond(Response.json({ runs: [] }));
-    await nextTurn();
-    second.respond(Response.json({ runs: [run] }));
-    expect(await list).toMatchObject({ state: 'ready', complete: true, runs: [{ id: run.id }] });
-    expect(snapshots.at(-1)).toMatchObject({ state: 'ready', runs: [{ id: run.id }] });
-  } finally {
-    stop();
-    restore();
-  }
-});
-
-test('overlapping pages use the current read with independent offsets', async () => {
+test('a superseding error reaches both opens', async () => {
   const { first, second, restore } = parallelReads();
   try {
-    const pages = Promise.all([listGuestWorkflowRuns(sessionId), listGuestWorkflowRuns(sessionId, 100)]);
+    const opens = Promise.all([rejectionCode(openRun()), rejectionCode(openRun())]);
     await nextTurn();
-    first.respond(Response.json({ runs: [] }));
-    await nextTurn();
-    const runs = Array.from({ length: 101 }, (_, index) => ({ ...run, id: `run-${index}`, createdAt: index }));
-    second.respond(Response.json({ runs }));
-    const [latest, oldest] = await pages;
-    expect(latest).toMatchObject({ state: 'ready', runsTotal: 101 });
-    expect(latest.runs).toHaveLength(100);
-    expect(oldest).toMatchObject({ state: 'ready', runsTotal: 101, runs: [{ id: 'run-0' }] });
-  } finally {
-    restore();
-  }
-});
-
-test('a superseding error reaches both callers', async () => {
-  const { first, second, restore } = parallelReads();
-  try {
-    const lists = Promise.all([listGuestWorkflowRuns(sessionId), listGuestWorkflowRuns(sessionId)]);
-    await nextTurn();
-    first.respond(Response.json({ runs: [] }));
+    first.respond(Response.json({ runs: [run] }));
     await nextTurn();
     second.respond(new Response(null, { status: 500 }));
-    expect((await lists).map(({ state }) => state)).toEqual(['error', 'error']);
+    expect(await opens).toEqual(['HOST_UNAVAILABLE', 'HOST_UNAVAILABLE']);
   } finally {
     restore();
   }
 });
 
-test('reset settles a superseded read without publishing an empty ready snapshot', async () => {
+test('reset settles a superseded read without opening a run', async () => {
   const { first, second, restore } = parallelReads();
   try {
-    const list = listGuestWorkflowRuns(sessionId);
-    const newer = listGuestWorkflowRuns(sessionId);
+    const older = rejectionCode(openRun());
+    const newer = rejectionCode(openRun());
     let settled = false;
-    void list.then(() => { settled = true; });
+    void older.then(() => { settled = true; });
     await nextTurn();
     first.respond(Response.json({ runs: [run] }));
     await nextTurn();
     expect(settled).toBe(false);
     useWorkflowRunsStore.getState().reset();
-    expect(await list).toMatchObject({ state: 'loading', complete: false });
+    expect(await older).toBe('HOST_UNAVAILABLE');
     second.respond(Response.json({ runs: [run] }));
-    expect(await newer).toMatchObject({ state: 'loading', complete: false });
+    expect(await newer).toBe('HOST_UNAVAILABLE');
   } finally {
     second.respond(Response.json({ runs: [run] }));
     restore();
   }
 });
 
-test('subscribers share a load and follow updates, availability, and session removal', async () => {
+test('subscribers are told about run updates, availability, and session removal', async () => {
   const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ runs: [run] }));
-  const snapshots: GuestWorkflowRunsSnapshot[] = [];
-  const second: GuestWorkflowRunsSnapshot[] = [];
-  let resolveReady: () => void = () => {};
-  const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
-  const stop = observeGuestWorkflowRuns(sessionId, (snapshot) => {
-    snapshots.push(snapshot);
-    if (snapshot.state === 'ready') resolveReady();
-  });
-  const stopSecond = observeGuestWorkflowRuns(sessionId, (snapshot) => { second.push(snapshot); });
+  await useWorkflowRunsStore.getState().load(sessionId);
+  const fetched = useWorkflowRunsStore.getState().bySession[sessionId]?.runs[0];
+  if (!fetched) throw new Error('Expected a loaded run');
+  const signals: (true | undefined)[] = [];
+  const second: (true | undefined)[] = [];
+  const stop = observeGuestWorkflowRuns(sessionId, (terminal) => { signals.push(terminal); });
+  const stopSecond = observeGuestWorkflowRuns(sessionId, (terminal) => { second.push(terminal); });
   try {
-    await ready;
-    expect(network).toHaveBeenCalledTimes(1);
-    expect(snapshots.map(({ state }) => state)).toEqual(['loading', 'ready']);
-    expect(second).toEqual(snapshots);
-    const fetched = useWorkflowRunsStore.getState().bySession[sessionId]?.runs[0];
-    if (!fetched) throw new Error('Expected a loaded run');
-    useWorkflowRunsStore.getState().apply({ ...fetched, logs: [{ at: 2, message: 'new private log' }] });
-    await Promise.resolve();
-    expect(snapshots).toHaveLength(2);
+    expect([signals, second]).toEqual([[undefined], [undefined]]);
     useWorkflowRunsStore.getState().apply({ ...fetched, state: 'completed' });
     await Promise.resolve();
-    expect(snapshots.at(-1)?.runs[0]?.state).toBe('completed');
+    expect(signals).toHaveLength(2);
     applyControlStreamOnlyEvent({ type: 'openchamber.workflow-run-removed', properties: { parentSessionId: sessionId, runId: run.id } });
     await Promise.resolve();
-    expect(snapshots.at(-1)).toMatchObject({ state: 'ready', runs: [], runsTotal: 0, complete: true });
+    expect(signals).toHaveLength(3);
     useUIStore.setState({ agentWorkflowToolEnabled: false });
     await Promise.resolve();
-    expect(snapshots.at(-1)).toMatchObject({ state: 'unavailable', runs: [] });
+    expect(signals).toHaveLength(4);
     useUIStore.setState({ agentWorkflowToolEnabled: true });
-    await listGuestWorkflowRuns(sessionId);
-    expect(snapshots.at(-1)?.state).toBe('ready');
+    await Promise.resolve();
+    expect(signals).toEqual([undefined, undefined, undefined, undefined, undefined]);
     useGlobalSessionsStore.getState().applySnapshot([], []);
     await Promise.resolve();
-    expect(snapshots.at(-1)).toMatchObject({ state: 'unavailable', runs: [] });
+    expect(signals).toEqual([undefined, undefined, undefined, undefined, undefined, true]);
+    expect(second).toEqual(signals);
     useGlobalSessionsStore.getState().applySnapshot([session], []);
     useWorkflowRunsStore.getState().apply({ ...fetched, id: 'new' });
     await Promise.resolve();
-    expect(snapshots.at(-1)).toMatchObject({ state: 'unavailable', runs: [] });
+    expect(signals).toHaveLength(6);
   } finally {
     stop();
     stopSecond();
-    network.mockRestore();
-  }
-});
-
-test('a watch does not report a reset as an authoritative empty list', async () => {
-  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ runs: [run] }));
-  const seen: GuestWorkflowRunsSnapshot[] = [];
-  const stop = observeGuestWorkflowRuns(sessionId, (snapshot) => { seen.push(snapshot); });
-  try {
-    await nextTurn();
-    expect(seen.at(-1)).toMatchObject({ state: 'ready', runs: [{ id: run.id }] });
-    useWorkflowRunsStore.getState().reset();
-    await nextTurn();
-    expect(seen.at(-1)).toMatchObject({ state: 'loading', complete: false });
-  } finally {
-    stop();
     network.mockRestore();
   }
 });
@@ -322,7 +235,6 @@ test('a phone opens the run screen in the Workflows workspace tab', async () => 
   const disconnect = connectMobileWorkspaceOpener((request) => { requests.push(request); });
   const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ runs: [run] }));
   try {
-    expect(await listGuestWorkflowRuns(sessionId)).toMatchObject({ state: 'ready' });
     await openRun();
     expect(requests).toEqual([{ tab: 'workflows' }]);
     expect(useWorkflowPanelStore.getState().selectedBySession[shownSessionId]).toBe(run.id);
@@ -473,7 +385,9 @@ test('a local extension cannot list, watch, or open a paired machine’s runs', 
   useGlobalSessionsStore.getState().applySnapshot([{ ...session, directory }], []);
   const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ runs: [run] }));
   try {
-    expect(await rejectionCode(listGuestWorkflowRuns(sessionId))).toBe('UNSUPPORTED');
+    const read = mock(async () => { throw new Error('Unexpected workflow read'); });
+    expect(await rejectionCode(listGuestWorkflowRuns(sessionId, 0, read))).toBe('UNSUPPORTED');
+    expect(read).not.toHaveBeenCalled();
     expect(await rejectionCode(Promise.resolve().then(() => observeGuestWorkflowRuns(sessionId, () => {})))).toBe('UNSUPPORTED');
     expect(await rejectionCode(openRun(request, () => ({ frame: directory, visible: directory })))).toBe('UNSUPPORTED');
     expect(network).not.toHaveBeenCalled();
@@ -483,36 +397,31 @@ test('a local extension cannot list, watch, or open a paired machine’s runs', 
   }
 });
 
-test('a watch survives reconnecting to the same server without a loading update', async () => {
+test('a watch survives reconnecting to the same server and ends with another one', async () => {
   const dom = new Window({ url: 'http://test.local' });
   const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value: dom });
   const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ runs: [run] }));
-  const seen: string[] = [];
-  let ready: () => void = () => {};
-  const initial = new Promise<void>((resolve) => { ready = resolve; });
+  let signals = 0;
   const switchEndpoint = (runtimeKey: string) => dom.dispatchEvent(
     new dom.CustomEvent('openchamber:runtime-endpoint-changed', {
       detail: { apiBaseUrl: 'https://relay.test', previousApiBaseUrl: 'http://direct.test', runtimeKey, previousRuntimeKey: 'server', privateRelay: true },
     }));
-  const stop = observeGuestWorkflowRuns(sessionId, (snapshot) => {
-    seen.push(snapshot.state === 'ready' ? snapshot.runs[0]?.state ?? '' : snapshot.state);
-    if (snapshot.state === 'ready') ready();
-  });
+  await useWorkflowRunsStore.getState().load(sessionId);
+  const stop = observeGuestWorkflowRuns(sessionId, () => { signals += 1; });
   try {
-    await initial;
-    let respond: (response: Response) => void = () => {};
-    network.mockReturnValue(new Promise<Response>((resolve) => { respond = resolve; }));
+    expect(signals).toBe(1);
     switchEndpoint('server');
-    const reload = listGuestWorkflowRuns(sessionId);
+    network.mockImplementation(async () => Response.json({ runs: [{ ...run, state: 'waiting' }] }));
+    await useWorkflowRunsStore.getState().load(sessionId);
     await Promise.resolve();
-    respond(Response.json({ runs: [{ ...run, state: 'waiting' }] }));
-    await reload;
-    expect(seen).toEqual(['loading', 'running', 'waiting']);
+    expect(signals).toBeGreaterThan(1);
+    const beforeSwitch = signals;
     switchEndpoint('other-server');
     network.mockImplementation(async () => Response.json({ runs: [{ ...run, state: 'completed' }] }));
-    await listGuestWorkflowRuns(sessionId);
-    expect(seen).toEqual(['loading', 'running', 'waiting']);
+    await useWorkflowRunsStore.getState().load(sessionId);
+    await Promise.resolve();
+    expect(signals).toBe(beforeSwitch);
   } finally {
     stop();
     network.mockRestore();
@@ -531,7 +440,8 @@ test('Mini Chat refuses to open a run before loading it or changing panel select
     expect(network).not.toHaveBeenCalled();
     expect(useUIStore.getState().contextPanelByDirectory).toEqual({});
     expect(useWorkflowPanelStore.getState().selectedBySession).toEqual({});
-    expect(await listGuestWorkflowRuns(sessionId)).toMatchObject({ state: 'ready', runs: [{ id: run.id }] });
+    const answer: GuestWorkflowRunsSnapshot = { kind: 'workflow-runs', sessionId, state: 'ready', runs: [], runsTotal: 0, complete: true };
+    expect(await listGuestWorkflowRuns(sessionId, 0, async () => answer)).toBe(answer);
   } finally {
     network.mockRestore();
     mini.mockRestore();

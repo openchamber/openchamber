@@ -82,25 +82,6 @@ function getCommandScope(commandName: string, workingDirectory: string | null) {
   return { scope: null, path: null };
 }
 
-function getCommandWritePath(commandName: string, workingDirectory: string | null, requestedScope: string) {
-  const existing = getCommandScope(commandName, workingDirectory);
-  if (existing.path) {
-    return { ...existing, path: existing.path };
-  }
-
-  const scope = requestedScope || COMMAND_SCOPE.USER;
-  if (scope === COMMAND_SCOPE.PROJECT && workingDirectory) {
-    return {
-      scope: COMMAND_SCOPE.PROJECT,
-      path: getProjectCommandPath(workingDirectory, commandName),
-    };
-  }
-
-  return {
-    scope: COMMAND_SCOPE.USER,
-    path: getUserCommandPath(commandName),
-  };
-}
 
 
 function getCommandSources(commandName: string, workingDirectory: string | null) {
@@ -293,7 +274,8 @@ function updateCommand(commandName: string, updates: JsonObject | null | undefin
     return { source: 'json', scope: current.scope, path: targetPath };
   }
 
-  const { scope, path: targetPath } = getCommandWritePath(commandName, workingDirectory, COMMAND_SCOPE.USER);
+  const scope = COMMAND_SCOPE.USER;
+  const targetPath = getUserCommandPath(commandName);
   writeCommandMd(targetPath, entity);
   console.log(`Created command override: ${commandName} (scope: ${scope}, path: ${targetPath})`);
   return { source: 'md', scope, path: targetPath };

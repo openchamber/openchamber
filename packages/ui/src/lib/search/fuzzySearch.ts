@@ -1,23 +1,8 @@
 import Fuse from "fuse.js";
 
-export interface FuzzySearchOptions {
-  threshold?: number;
-  distance?: number;
-  ignoreLocation?: boolean;
-  preferSubstring?: boolean;
-}
-
-const DEFAULT_FUZZY_OPTIONS: Required<FuzzySearchOptions> = {
-  threshold: 0.4,
-  distance: 100,
-  ignoreLocation: true,
-  preferSubstring: true,
-};
-
 export function matchesFuzzyQuery(
   target: string,
   query: string,
-  options?: FuzzySearchOptions
 ): boolean {
   if (!query) {
     return true;
@@ -26,17 +11,11 @@ export function matchesFuzzyQuery(
     return false;
   }
 
-  const mergedOptions = { ...DEFAULT_FUZZY_OPTIONS, ...options };
-
-  if (mergedOptions.preferSubstring && target.toLowerCase().includes(query.toLowerCase())) {
+  if (target.toLowerCase().includes(query.toLowerCase())) {
     return true;
   }
 
-  const fuse = new Fuse([target], {
-    threshold: mergedOptions.threshold,
-    distance: mergedOptions.distance,
-    ignoreLocation: mergedOptions.ignoreLocation,
-  });
+  const fuse = new Fuse([target], { threshold: 0.4, distance: 100, ignoreLocation: true });
 
   return fuse.search(query).length > 0;
 }
@@ -87,7 +66,6 @@ const scoreRankToken = (token: string, { fields, compact }: RankFields): number 
 };
 
 export interface RankByQueryOptions {
-  limit?: number;
   fuzzy?: boolean;
 }
 
@@ -98,8 +76,7 @@ export function rankByQuery<T>(
   options?: RankByQueryOptions,
 ): T[] {
   const tokens = tokenizeRankQuery(query);
-  const limit = options?.limit ?? items.length;
-  if (tokens.length === 0) return items.slice(0, limit);
+  if (tokens.length === 0) return [...items];
 
   const scored: { item: T; score: number; order: number }[] = [];
   const missed: { item: T; joined: string; order: number }[] = [];
@@ -136,7 +113,7 @@ export function rankByQuery<T>(
   }
 
   scored.sort((a, b) => (a.score - b.score) || (a.order - b.order));
-  return scored.slice(0, limit).map((entry) => entry.item);
+  return scored.map((entry) => entry.item);
 }
 
 export function matchesRankQuery(

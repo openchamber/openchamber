@@ -23,10 +23,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { archiveSessions, deleteSessions, moveSessionToDirectory, unarchiveSessions } from '@/sync/session-actions';
 import type { WorktreeMetadata } from '@/types/worktree';
 
-type ProjectArchives =
-  | { status: 'loading'; archives: GitWorktreeArchive[] }
-  | { status: 'ready'; archives: GitWorktreeArchive[] }
-  | { status: 'error'; archives: GitWorktreeArchive[]; error: string };
+type ProjectArchives = { archives: GitWorktreeArchive[] };
 
 type WorktreeArchivesState = { byProject: ReadonlyMap<string, ProjectArchives> };
 
@@ -48,21 +45,12 @@ export async function loadWorktreeArchives(projectPath: string): Promise<GitWork
   const request = ++listingSequence;
   latestListing.set(key, request);
   const isLatest = () => getRuntimeKey() === runtime && latestListing.get(key) === request;
-  const previous = useWorktreeArchivesStore.getState().byProject.get(key)?.archives ?? [];
-  setProjectArchives(key, { status: 'loading', archives: previous });
-  try {
-    const archives = await git.worktree.listArchives(key);
-    if (isLatest()) setProjectArchives(key, { status: 'ready', archives });
-    return archives;
-  } catch (error) {
-    if (isLatest()) {
-      setProjectArchives(key, { status: 'error', archives: previous, error: error instanceof Error ? error.message : String(error) });
-    }
-    throw error;
-  }
+  const archives = await git.worktree.listArchives(key);
+  if (isLatest()) setProjectArchives(key, { archives });
+  return archives;
 }
 
-const EMPTY: ProjectArchives = { status: 'ready', archives: [] };
+const EMPTY: ProjectArchives = { archives: [] };
 
 export const useProjectWorktreeArchives = (projectPath: string | null | undefined): ProjectArchives => {
   const key = normalizePath(projectPath ?? null);

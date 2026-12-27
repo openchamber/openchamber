@@ -27,7 +27,7 @@ import type { OverlayHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 import { createNoticeDisclosure } from './noticeDisclosure';
 
-const ACTION_CLASS = 'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring';
+const ACTION_CLASS = 'h-6 w-6';
 const QUIET_CLASS = 'inline-flex h-6 items-center gap-1.5 whitespace-nowrap typography-meta text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:text-foreground';
 
 type NoticeInput = { message: ChatMessageEntry; isFirstRow?: boolean; origin?: PromptOrigin; inline?: boolean };

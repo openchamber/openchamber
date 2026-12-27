@@ -109,12 +109,11 @@ describe('VoiceSettings endpoint paths', () => {
     expect(host.querySelector('button[aria-expanded][aria-label="Kokoro 0.19"]')).toBeNull();
     expect(host.querySelector('button[aria-expanded][aria-label="Kokoro 1.1"]')).toBeNull();
     const details = host.querySelector<HTMLButtonElement>('button[aria-expanded][aria-label="Supertonic 3"]')!;
-    expect(details.querySelector('use')?.getAttribute('href')).toBe('#oc-arrow-right-s');
+    expect(details.getAttribute('aria-expanded')).toBe('false');
     await act(async () => details.click());
     expect(details.getAttribute('aria-expanded')).toBe('true');
     expect(host.textContent).toContain('Languages: English, Spanish, French');
     expect(host.textContent).not.toContain('F1');
-    expect(details.querySelector('use')?.getAttribute('href')).toBe('#oc-arrow-down-s');
     await act(async () => details.click());
     expect(details.getAttribute('aria-expanded')).toBe('false');
     const download = host.querySelector<HTMLButtonElement>('button[aria-label="Download: Supertonic 3"]');

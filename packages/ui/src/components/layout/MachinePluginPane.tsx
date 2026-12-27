@@ -132,7 +132,7 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
           offline ? 'bg-[var(--surface-background)]/70 opacity-100' : 'opacity-0',
         )}
       >
-        <span className="rounded-md border border-border bg-[var(--surface-elevated)] px-3 py-1.5 text-sm text-foreground">
+        <span className="rounded-md bg-[var(--surface-elevated)] px-3 py-1.5 text-sm text-foreground shadow-[var(--oc-elevation-tooltip)] forced-colors:border">
           {unreachable}
         </span>
       </div>}

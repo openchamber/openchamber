@@ -14,7 +14,7 @@ export const useHeldHeightRef = (
     if (held.element === element) return;
     held.observer?.disconnect();
     held.element = element;
-    held.last = element ? element.offsetHeight || null : null;
+    held.last = null;
     held.observer = element && typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(() => {
         if (!held.holding) held.last = element.offsetHeight || null;
@@ -25,7 +25,9 @@ export const useHeldHeightRef = (
   React.useEffect(() => () => attach(null), [attach]);
   React.useLayoutEffect(() => {
     const element = held.element;
-    if (!hold || !element || held.last === null) return;
+    if (!hold || !element) return;
+    held.last ??= element.offsetHeight || null;
+    if (held.last === null) return;
     held.holding = true;
     element.style.height = `${held.last}px`;
     element.style.overflow = 'clip';

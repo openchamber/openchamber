@@ -60,7 +60,7 @@ export const useContextPanelSpring = ({
   const prevSizeRef = React.useRef(size);
   const lastClosedSizeKeyRef = React.useRef<string | null>(null);
   const lastCardSizeCssRef = React.useRef<string | null>(null);
-  const lastCardOpacityRef = React.useRef<string | null>(null);
+  const lastOpacityRef = React.useRef<string | null>(null);
 
   const stopFlight = React.useCallback((releaseHold = true) => {
     stopFlightRef.current?.();
@@ -111,9 +111,9 @@ export const useContextPanelSpring = ({
     }
 
     const nextOpacity = panelOpacity(closed);
-    if (lastCardOpacityRef.current !== nextOpacity) {
-      lastCardOpacityRef.current = nextOpacity;
-      card.style.opacity = nextOpacity;
+    if (lastOpacityRef.current !== nextOpacity) {
+      lastOpacityRef.current = nextOpacity;
+      panel.style.opacity = nextOpacity;
     }
   }, [cardRef, closedSize, gutterSize, isVertical, panelRef]);
 
@@ -131,16 +131,16 @@ export const useContextPanelSpring = ({
       sizeSpringRef.current?.snap(finalSize);
       closedSpringRef.current?.snap(0);
       writeDragSize(finalSize);
-      if (card) card.style.opacity = '';
-      lastCardOpacityRef.current = '';
+      if (panel) panel.style.opacity = '';
+      lastOpacityRef.current = '';
     } else if (panel && card) {
       const property = isVertical ? 'height' : 'width';
       const nextCardSize = `calc(${finalSize}px - ${gutterSize})`;
       panel.style[property] = closedSize;
       card.style[property] = nextCardSize;
-      card.style.opacity = '0';
+      panel.style.opacity = '0';
       lastCardSizeCssRef.current = nextCardSize;
-      lastCardOpacityRef.current = '0';
+      lastOpacityRef.current = '0';
     }
   }, [cardRef, closedSize, gutterSize, isVertical, panelRef, writeDragSize]);
 
@@ -199,7 +199,7 @@ export const useContextPanelSpring = ({
       sizeSpring.snap(size);
       paintSpring();
       if (reduced && isOpen && !wasOpen && !coverChanged && layoutAnimationMs > 0) {
-        card.animate?.({ opacity: [0, 1] }, { duration: 150, easing: 'ease-out' });
+        panel.animate?.({ opacity: [0, 1] }, { duration: 150, easing: 'ease-out' });
       }
       return;
     }

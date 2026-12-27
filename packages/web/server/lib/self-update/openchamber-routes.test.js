@@ -109,9 +109,7 @@ const createApp = ({
     cliEntry: '/opt/openchamber/bin/cli.js',
     modelsDevApiUrl: 'https://models.example.test',
     modelsMetadataCacheTtl: 0,
-    readSettingsFromDiskMigrated: vi.fn(),
     fetchFreeZenModels: vi.fn(),
-    getCachedZenModels: vi.fn(),
     desktopUpdater,
     getOpenCodeCompatibility: vi.fn(async () => ({ version: openCodeVersion })),
     isHubCaller,
@@ -490,8 +488,11 @@ describe('OpenChamber foreground update route', () => {
     });
     vi.spyOn(console, 'log').mockImplementation(() => {});
 
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await request(app).post('/api/openchamber/update-install').expect(200);
+    await vi.advanceTimersByTimeAsync(500);
     await spawned;
+    vi.useRealTimers();
 
     expect(childProcess.spawn).toHaveBeenCalledWith('sh', expect.any(Array), expect.objectContaining({
       env: expect.objectContaining({ OPENCHAMBER_UI_PASSWORD: { value: 7 } }),
@@ -993,7 +994,8 @@ describe('OpenChamber update that fails to install', () => {
     vi.useRealTimers();
 
     const [shell, [flag, script]] = childProcess.spawn.mock.calls[0];
-    return { dependencies, run: () => runShell(shell, [flag, script], { encoding: 'utf8' }) };
+    realFs.writeFileSync(path.join(dataDir, 'sleep'), '#!/bin/sh\n', { mode: 0o755 });
+    return { dependencies, run: () => runShell(shell, [flag, script], { encoding: 'utf8', env: { PATH: `${dataDir}:/usr/bin:/bin` } }) };
   };
 
   const restartLine = "/opt/openchamber/bin/cli.js serve --port 7897";

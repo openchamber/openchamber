@@ -57,9 +57,9 @@ export const getModelDisplayName = (
 
 const EFFORT_TONE_CLASS = {
     default: 'text-muted-foreground',
-    info: 'text-[var(--status-info-text)] opacity-75',
-    warning: 'text-[var(--status-warning-text)] opacity-75',
-    error: 'text-[var(--status-error-text)] opacity-75',
+    info: 'text-[color-mix(in_oklab,var(--status-info-text)_78%,var(--surface-muted-foreground))]',
+    warning: 'text-[color-mix(in_oklab,var(--status-warning-text)_78%,var(--surface-muted-foreground))]',
+    error: 'text-[color-mix(in_oklab,var(--status-error-text)_78%,var(--surface-muted-foreground))]',
 } as const;
 
 type EffortTone = keyof typeof EFFORT_TONE_CLASS;

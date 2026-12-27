@@ -12,6 +12,7 @@ const WorkerEventTarget = globalThis.EventTarget;
 const WorkerMessageEvent = globalThis.MessageEvent;
 const workerThreads = new Set<NodeWorker>();
 const pendingHighlightRequests = new Set<string>();
+let heldHighlights: Array<() => void> | null = null;
 const workerFailures: Error[] = [];
 const workerEntry = import.meta.resolve('@pierre/diffs/worker/worker.js');
 
@@ -39,7 +40,9 @@ class FixtureHighlightWorker extends WorkerEventTarget {
 
   postMessage(request: WorkerRequest) {
     pendingHighlightRequests.add(request.id);
-    this.worker.postMessage(request);
+    const send = () => this.worker.postMessage(request);
+    if (heldHighlights) heldHighlights.push(send);
+    else send();
   }
 
   terminate() { return this.worker.terminate(); }
@@ -650,6 +653,98 @@ export async function exerciseHiddenWhitespace() {
     await render('whitespace-only', true);
     await waitFor('the whitespace note', () => container.textContent?.includes('Only whitespace changed in this file.') === true);
     expect(container.querySelector('diffs-container')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    await restore();
+  }
+}
+
+const PYTHON_LINES = [
+  'def calculate(value: int) -> int:', '    """Calculate a value.', '', '    Args:', '        value: Input value.', '',
+  '    Returns:', '        The calculated value.', '    """', '    result = value * 2', '    return result',
+];
+
+/** The report's file, a separate blob per length as Git names it: its patch starts inside the docstring, whose opening marker is hidden. */
+const pythonPatch = (contextLines: number, trailing: number) => {
+  const lines = [...PYTHON_LINES, ...Array.from({ length: trailing }, (_, index) => `value_${index} = ${index}`)];
+  const start = Math.max(0, 9 - contextLines);
+  const end = Math.min(lines.length, 10 + contextLines);
+  const body = lines.slice(start, end).flatMap((line, offset) => (
+    start + offset === 9 ? [`-${line}`, `+${line.replace('* 2', '* 3')}`] : [` ${line}`]
+  ));
+  return `diff --git a/calc.py b/calc.py\nindex ${'a'.repeat(40)}..${String(trailing).padStart(40, 'c')} 100644\n--- a/calc.py\n+++ b/calc.py\n`
+    + `@@ -${start + 1},${end - start} +${start + 1},${end - start} @@\n${body.join('\n')}\n`;
+};
+
+export async function exerciseDocstringColors(trailing = 0, expandDuringSwap = false) {
+  const { dom, restore } = installFixtureDom();
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { MultiFileDiffEntry } = await import('@/components/views/DiffView');
+  const { SyncProvider } = await import('@/sync/sync-context');
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const reads: number[] = [];
+  let openWholeFile = () => {};
+  const wholeFileGate = new Promise<void>((resolve) => { openWholeFile = resolve; });
+  const base = createWebAPIs();
+  const apis = { ...base, git: { ...base.git, getGitDiff: async (_directory: string, options: { contextLines?: number }) => {
+    const contextLines = options.contextLines ?? 3;
+    reads.push(contextLines);
+    if (expandDuringSwap && contextLines === 5000) await wholeFileGate;
+    return { diff: pythonPatch(contextLines, trailing), submodule: null };
+  } } };
+  const directory = `/docstring-${trailing}-${expandDuringSwap}`;
+  const container = document.createElement('div');
+  container.dataset.diffVirtualRoot = '';
+  container.getBoundingClientRect = () => new dom.DOMRect(0, 0, 1280, 2000);
+  Object.defineProperty(container, 'clientHeight', { value: 2000 });
+  document.body.append(container);
+  let root = createRoot(container);
+  const render = (visible: boolean) => act(async () => root.render(<I18nProvider><SyncProvider sdk={opencodeClient.getSdkClient()} directory=""><RuntimeAPIContext.Provider value={apis}>
+    <MultiFileDiffEntry directory={directory} file={{ path: 'calc.py', index: ' ', working_dir: 'M', insertions: 1, deletions: 1, isNew: false }}
+      visible={visible} layout="inline" wrapLines={false} isSelected={false} isExpanded isMounted
+      onSelect={() => {}} onExpandedChange={() => {}} registerSectionRef={() => {}} />
+  </RuntimeAPIContext.Provider></SyncProvider></I18nProvider>));
+  const rows = () => [...container.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-content] [data-line]') ?? []];
+  /** Whether `return result` reads as a keyword and a name, not as one string. */
+  const returnIsCode = () => {
+    const row = rows().find((candidate) => candidate.textContent?.trim() === 'return result');
+    const styles = [...row?.querySelectorAll('span[style]') ?? []].filter((span) => span.textContent?.trim()).map((span) => span.getAttribute('style'));
+    return styles.length === 0 ? null : new Set(styles).size > 1;
+  };
+  const settle = async (ready: () => boolean, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!ready() && Date.now() < deadline) {
+      if (workerFailures.length > 0) throw workerFailures[0];
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    }
+  };
+  try {
+    await render(true);
+    if (expandDuringSwap) {
+      const row = () => container.querySelector<HTMLElement>('[data-oc-trailing-expand]');
+      await settle(() => row() !== null && pendingHighlightRequests.size === 0);
+      heldHighlights = [];
+      openWholeFile();
+      await settle(() => (heldHighlights?.length ?? 0) > 0);
+      await act(async () => row()?.click());
+      const held = heldHighlights ?? [];
+      heldHighlights = null;
+      for (const send of held) send();
+      await settle(() => rows().length > 8);
+    }
+    await settle(() => returnIsCode() === true, trailing > 0 ? 500 : 5000);
+    const colored = returnIsCode();
+    const shownLines = rows().length;
+    await render(false);
+    await render(true);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(true);
+    await settle(() => returnIsCode() === colored);
+    return { colored, coloredAgain: returnIsCode(), shownLines, reads };
   } finally {
     await act(async () => root.unmount());
     await restore();

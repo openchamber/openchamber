@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
@@ -23,12 +23,12 @@ export const FolderGoneMoveButton: React.FC<{ sessionId: string | null; director
                             variant="ghost"
                             size="sm"
                             disabled={move.moving || busy}
+                            aria-busy={move.moving}
                             onClick={move.run}
                             onMouseDown={(event) => event.preventDefault()}
-                            className="typography-meta -my-1.5 shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
+                            className="typography-meta -my-1.5 shrink-0 text-[var(--primary-text)]"
                         >
-                            {move.moving ? <Icon name="loader-4" className="size-3 animate-spin" aria-hidden="true" /> : null}
-                            {move.label}
+                            <ButtonFeedback state={move.moving ? 'pending' : null}>{move.label}</ButtonFeedback>
                         </Button>
                     </span>
                 </TooltipTrigger>

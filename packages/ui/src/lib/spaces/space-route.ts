@@ -12,7 +12,7 @@ export const spaceIdOfDirectory = (directory: string | null | undefined): string
 
 export const isSpaceDirectory = (directory: string | null | undefined): boolean => spaceIdOfDirectory(directory) !== null;
 
-const isVSCodeRuntime = (): boolean => isVSCodeBootstrapPresent() || getRegisteredRuntimeAPIs()?.runtime?.isVSCode === true;
+export const isVSCodeRuntime = (): boolean => isVSCodeBootstrapPresent() || getRegisteredRuntimeAPIs()?.runtime?.isVSCode === true;
 
 export const spaceDirectoryHeaders = (directory: string | null | undefined): Record<string, string> | null => {
   if (!directory || isVSCodeRuntime() || !isSpaceDirectory(directory)) return null;

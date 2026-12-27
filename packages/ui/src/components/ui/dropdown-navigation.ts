@@ -37,6 +37,12 @@ export function handleDropdownNavigationKey(
   return true;
 }
 
+export function redispatchDropdownNavigationKey(event: React.KeyboardEvent<HTMLElement>): boolean {
+  return handleDropdownNavigationKey(event, (key) => {
+    event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+}
+
 export function shouldDismissDropdown(
   event: KeyboardEvent | React.KeyboardEvent,
 ): boolean {

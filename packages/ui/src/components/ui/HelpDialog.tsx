@@ -22,9 +22,9 @@ import { ScrollableOverlay } from "@/components/ui/ScrollableOverlay";
 
 type ShortcutItem = {
   id?: ShortcutActionId;
-  keys: string | string[];
+  keys?: string;
   descriptionKey?: I18nKey;
-  icon: IconName | null;
+  icon: IconName;
 };
 
 type ShortcutSection = {
@@ -57,41 +57,34 @@ export const HelpDialog: React.FC = () => {
           id: 'open_command_palette',
           descriptionKey: "helpDialog.item.openCommandPalette",
           icon: "command",
-          keys: '',
         },
         {
           id: 'open_help',
           descriptionKey: "helpDialog.item.showKeyboardShortcuts",
           icon: "question",
-          keys: '',
         },
         {
           id: 'toggle_sidebar',
           descriptionKey: "helpDialog.item.toggleSessionSidebar",
           icon: "layout-left",
-          keys: '',
         },
         {
           id: 'toggle_work_status',
           descriptionKey: "header.workStatusPanel.toggleAria",
           icon: "panel-card",
-          keys: '',
         },
         {
           id: 'add_selection_to_chat',
           descriptionKey: "helpDialog.item.addSelectionToChat",
           icon: "add",
-          keys: '',
         },
         {
           id: 'cycle_agent',
-          keys: '',
           descriptionKey: "helpDialog.item.cycleAgent",
           icon: "ai-agent",
         },
         {
           id: 'search_prompt_history',
-          keys: '',
           descriptionKey: 'helpDialog.item.searchPromptHistory',
           icon: 'history',
         },
@@ -99,15 +92,14 @@ export const HelpDialog: React.FC = () => {
           id: 'open_model_selector',
           descriptionKey: "helpDialog.item.openModelSelector",
           icon: "ai-generate-2",
-          keys: '',
         },
         {
-          keys: ["↑↓"],
+          keys: "↑↓",
           descriptionKey: "helpDialog.item.navigateModels",
           icon: "ai-generate-2",
         },
         {
-          keys: ["←→"],
+          keys: "←→",
           descriptionKey: "helpDialog.item.adjustThinkingMode",
           icon: "brain-ai-3",
         },
@@ -115,13 +107,11 @@ export const HelpDialog: React.FC = () => {
           id: 'cycle_thinking_variant',
           descriptionKey: "helpDialog.item.cycleThinkingVariant",
           icon: "brain-ai-3",
-          keys: '',
         },
         {
           id: 'new_window',
           descriptionKey: "helpDialog.item.newWindow",
           icon: "window",
-          keys: '',
         },
       ],
     },
@@ -133,112 +123,91 @@ export const HelpDialog: React.FC = () => {
           id: 'new_chat',
           descriptionKey: "helpDialog.item.createNewSession",
           icon: "add",
-          keys: '',
         },
         {
           id: 'new_chat_worktree',
           descriptionKey: "helpDialog.item.createNewWorktreeDraft",
           icon: "git-branch",
-          keys: '',
         },
         {
           id: 'new_lead',
           descriptionKey: "helpDialog.item.createNewLead",
           icon: "lead",
-          keys: '',
         },
         {
           id: 'open_draft_project_picker',
           icon: 'folder',
-          keys: '',
         },
         {
           id: 'open_draft_worktree_picker',
           icon: 'git-branch',
-          keys: '',
         },
         {
           id: 'open_session_list',
           icon: 'list-unordered',
-          keys: '',
         },
         {
           id: 'open_new_worktree_dialog',
           icon: 'git-branch',
-          keys: '',
         },
         {
           id: 'add_project',
           icon: 'folder-add',
-          keys: '',
         },
-        { id: 'focus_input', descriptionKey: "helpDialog.item.focusChatInput", icon: "text", keys: '' },
+        { id: 'focus_input', descriptionKey: "helpDialog.item.focusChatInput", icon: "text", },
         {
           id: 'toggle_prompt_navigator',
           descriptionKey: "helpDialog.item.togglePromptNavigator",
           icon: "list-unordered",
-          keys: '',
         },
         {
           id: 'abort_run',
           descriptionKey: "helpDialog.item.abortActiveRun",
           icon: "close-circle",
-          keys: '',
         },
         {
           id: 'background_session_work',
           icon: 'arrow-up-double',
-          keys: '',
         },
         {
           id: 'toggle_selection_mode',
           icon: 'checkbox-multiple',
-          keys: '',
         },
         {
           id: 'toggle_chats_section',
           icon: 'text',
-          keys: '',
         },
         {
           id: 'toggle_pinned_section',
           icon: 'pushpin',
-          keys: '',
         },
         {
           id: 'toggle_work_section',
           icon: 'eye',
-          keys: '',
         },
         {
           id: 'toggle_detailed_rows',
           icon: 'list-unordered',
-          keys: '',
         },
         {
           id: 'pin_current_session',
           icon: 'pushpin',
-          keys: '',
         },
         {
           id: 'copy_current_session_id',
           icon: 'file-copy',
-          keys: '',
         },
         {
           id: 'toggle_work_current_session',
           icon: 'checkbox-circle',
-          keys: '',
         },
         {
           id: 'toggle_session_goal',
           icon: 'target',
-          keys: '',
         },
         {
           id: 'open_multi_run',
           icon: 'git-merge',
-          keys: '',
         },
       ],
     },
@@ -250,46 +219,39 @@ export const HelpDialog: React.FC = () => {
           id: 'toggle_terminal',
           descriptionKey: 'helpDialog.item.toggleTerminalDock',
           icon: "window",
-          keys: '',
         },
         {
           id: 'toggle_context_panel_expanded',
           descriptionKey: 'helpDialog.item.toggleContextPanelExpanded',
           icon: "layout-right",
-          keys: '',
         },
         {
           id: 'collapse_sessions_all',
           icon: 'contract-up-down',
-          keys: '',
         },
         {
           id: 'expand_sessions_all',
           icon: 'expand-up-down',
-          keys: '',
         },
         {
           id: 'open_notes',
           icon: 'sticky-note',
-          keys: '',
         },
         {
           id: 'open_todos',
           icon: 'checkbox-circle',
-          keys: '',
         },
         {
           id: 'show_context_usage',
           icon: 'pie-chart',
-          keys: '',
         },
         {
-          keys: [`${formatShortcutForDisplay(getEffectiveShortcutPrefix('switch_context_surface', shortcutOverrides))} + 1...0`],
+          keys: `${formatShortcutForDisplay(getEffectiveShortcutPrefix('switch_context_surface', shortcutOverrides))} + 1...0`,
           descriptionKey: "helpDialog.item.switchContextSurface",
           icon: "layout-right",
         },
         {
-          keys: [`${formatShortcutForDisplay(getEffectiveShortcutPrefix('switch_session_tab', shortcutOverrides))} + 1...9`],
+          keys: `${formatShortcutForDisplay(getEffectiveShortcutPrefix('switch_session_tab', shortcutOverrides))} + 1...9`,
           descriptionKey: "helpDialog.item.switchSessionTab",
           icon: "layout-right",
         },
@@ -303,76 +265,62 @@ export const HelpDialog: React.FC = () => {
           id: 'cycle_theme',
           descriptionKey: "helpDialog.item.cycleTheme",
           icon: "palette",
-          keys: '',
         },
         {
           id: 'toggle_reasoning_traces',
           icon: 'brain-ai-3',
-          keys: '',
         },
         {
           id: 'toggle_services_menu',
           descriptionKey: 'helpDialog.item.toggleServicesMenu',
           icon: "stack",
-          keys: '',
         },
         {
           id: 'toggle_source_board',
           descriptionKey: 'helpDialog.item.toggleSourceBoard',
           icon: "git-pull-request",
-          keys: '',
         },
         {
           id: 'open_project_actions',
           descriptionKey: 'helpDialog.item.openProjectActions',
           icon: "play",
-          keys: '',
         },
         {
           id: 'open_settings',
           descriptionKey: "helpDialog.item.openSettings",
           icon: "settings-3",
-          keys: '',
         },
         {
           id: 'open_archive',
           icon: 'archive',
-          keys: '',
         },
         {
           id: 'open_overview',
           icon: 'compass-3',
-          keys: '',
         },
         {
           id: 'show_opencode_status',
           icon: 'pulse',
-          keys: '',
         },
         {
           id: 'reload_ui',
           icon: 'refresh',
-          keys: '',
         },
         {
           id: 'restart_opencode',
           icon: 'restart',
-          keys: '',
         },
         {
           id: 'toggle_list_grouping',
           icon: 'layout-right',
-          keys: '',
         },
         {
           id: 'toggle_project_display',
           icon: 'folder',
-          keys: '',
         },
         {
           id: 'cycle_project_sort',
           icon: 'list-unordered',
-          keys: '',
         },
       ],
     },
@@ -399,7 +347,7 @@ export const HelpDialog: React.FC = () => {
                   shortcutOverrides,
                   t('settings.openchamber.keyboardShortcuts.unassigned'),
                 )
-              : (Array.isArray(shortcut.keys) ? shortcut.keys : shortcut.keys.split(" / "));
+              : shortcut.keys;
 
             return (
               <div
@@ -407,27 +355,16 @@ export const HelpDialog: React.FC = () => {
                 className="flex items-center gap-3 py-1 px-2"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  {shortcut.icon && (
-                    <Icon name={shortcut.icon} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  )}
+                  <Icon name={shortcut.icon} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <span className="typography-meta">
                     {t(descriptionKey)}
                   </span>
                 </div>
                 <div aria-hidden className="min-w-4 flex-1 border-b border-dotted border-border opacity-35" />
                 <div className="flex shrink-0 items-center gap-1">
-                  {(Array.isArray(displayKeys) ? displayKeys : [displayKeys]).map((keyCombo: string, i: number) => (
-                    <React.Fragment key={`${keyCombo}-${i}`}>
-                      {i > 0 && (
-                        <span className="typography-meta text-muted-foreground mx-1">
-                          {t('helpDialog.keyCombiner.or')}
-                        </span>
-                      )}
-                      <kbd className="oc-tile-inset inline-flex items-center gap-1 rounded px-1.5 py-0.5 typography-meta text-foreground">
-                        {keyCombo}
-                      </kbd>
-                    </React.Fragment>
-                  ))}
+                  <kbd className="oc-tile-inset inline-flex items-center gap-1 rounded px-1.5 py-0.5 typography-meta text-foreground">
+                    {displayKeys}
+                  </kbd>
                 </div>
               </div>
             );

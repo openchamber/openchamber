@@ -18,14 +18,14 @@ export const SidebarPageRow: React.FC<{ page: SidebarPage }> = React.memo(({ pag
       aria-pressed={page.open}
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(0) }}
       className={cn(
-        'my-px flex w-full items-center gap-1.5 rounded-md py-[5px] pe-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'my-px flex w-full items-center gap-1.5 rounded-md py-[5px] pe-2.5 text-start oc-control-focus outline-none',
         page.open ? 'oc-selected text-interactive-selection-foreground' : 'hover:bg-interactive-hover/60',
       )}
     >
       <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-muted-foreground">
         <GuestIcon icon={page.icon} iconSrc={page.iconSrc ?? undefined} className="size-3.5" />
       </span>
-      <span className={cn('min-w-0 flex-1 truncate typography-ui-label', page.open ? 'text-interactive-selection-foreground' : 'oc-title-rest')} dir="auto">
+      <span className={cn('min-w-0 flex-1 truncate typography-ui-label', page.open ? 'font-medium text-interactive-selection-foreground' : 'oc-title-rest')} dir="auto">
         {page.label}
       </span>
     </button>

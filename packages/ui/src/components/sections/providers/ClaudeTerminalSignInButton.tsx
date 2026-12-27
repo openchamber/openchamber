@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useClaudeSignInCommand } from '@/hooks/useClaudeSignInCommand';
 import { useRunInTerminal } from '@/hooks/useRunInTerminal';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -53,13 +53,14 @@ export const ClaudeTerminalSignInButton: React.FC<{ signIn: ClaudeTerminalSignIn
   return (
     <Button
       variant="outline"
-      size="xs"
+      size="sm"
+      aria-busy={starting}
       disabled={disabled || starting}
-      className="!font-normal shrink-0 max-sm:order-last max-sm:ms-11"
+      className="shrink-0 max-sm:order-last max-sm:ms-11"
       onClick={() => { void start(); }}
       aria-label={t('settings.providers.accounts.signInAria', { account: account.label })}
     >
-      {t('settings.providers.accounts.signInAgain')}
+      <ButtonFeedback state={starting ? 'pending' : null}>{t('settings.providers.accounts.signInAgain')}</ButtonFeedback>
     </Button>
   );
 };

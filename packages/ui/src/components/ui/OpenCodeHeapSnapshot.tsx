@@ -1,7 +1,7 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { isDesktopLocalOriginActive, revealDesktopPath } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
@@ -16,6 +16,8 @@ type SnapshotState =
 export const OpenCodeHeapSnapshot: React.FC = () => {
   const { t } = useI18n();
   const [state, setState] = React.useState<SnapshotState>({ kind: 'idle' });
+
+  const [pathCopied, confirmPathCopied] = useTransientFlag();
 
   const handleWrite = React.useCallback(async () => {
     setState({ kind: 'writing' });
@@ -33,9 +35,9 @@ export const OpenCodeHeapSnapshot: React.FC = () => {
 
   const handleCopyPath = React.useCallback(async (path: string) => {
     const result = await copyTextToClipboard(path);
-    if (result.ok) toast.success(t('openCodeStatusDialog.heapSnapshot.pathCopied'));
+    if (result.ok) confirmPathCopied();
     else toast.error(t('openCodeStatusDialog.heapSnapshot.copyFailed'));
-  }, [t]);
+  }, [confirmPathCopied, t]);
 
   const status = (() => {
     switch (state.kind) {
@@ -48,9 +50,8 @@ export const OpenCodeHeapSnapshot: React.FC = () => {
 
   return (
     <div className="flex items-center gap-2">
-      {state.kind === 'writing' && <Spinner className="text-muted-foreground" aria-hidden />}
       <p
-        className={state.kind === 'failed' ? 'min-w-0 flex-1 truncate typography-meta text-destructive' : 'min-w-0 flex-1 truncate typography-meta text-muted-foreground'}
+        className={state.kind === 'failed' ? 'min-w-0 flex-1 truncate typography-meta text-[var(--error-text)]' : 'min-w-0 flex-1 truncate typography-meta text-muted-foreground'}
         title={status}
       >
         {status}
@@ -62,13 +63,14 @@ export const OpenCodeHeapSnapshot: React.FC = () => {
           </Button>
         ) : (
           <Button type="button" variant="ghost" size="sm" onClick={() => void handleCopyPath(state.path)}>
-            {t('openCodeStatusDialog.heapSnapshot.copyPath')}
+            <ButtonFeedback state={pathCopied ? 'success' : null}>{t('openCodeStatusDialog.heapSnapshot.copyPath')}</ButtonFeedback>
           </Button>
         )
       )}
-      <Button type="button" variant="outline" size="sm" onClick={() => void handleWrite()} disabled={state.kind === 'writing'}>
-        {t('openCodeStatusDialog.heapSnapshot.action')}
+      <Button type="button" variant="outline" size="sm" onClick={() => void handleWrite()} disabled={state.kind === 'writing'} aria-busy={state.kind === 'writing'}>
+        <ButtonFeedback state={state.kind === 'writing' ? 'pending' : null}>{t('openCodeStatusDialog.heapSnapshot.action')}</ButtonFeedback>
       </Button>
+      <span role="status" className="sr-only">{pathCopied ? t('openCodeStatusDialog.heapSnapshot.pathCopied') : null}</span>
     </div>
   );
 };

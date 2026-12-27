@@ -1,5 +1,8 @@
 import { createUpstreamReadSignal } from './upstream-read-signal.js';
+import { decodeDirectoryHeader } from '../shared/directory-header.js';
 export { createUpstreamReadSignal, type UpstreamReadOptions } from './upstream-read-signal.js';
+import { createSseOutput, takeDeltaHold } from '../event-stream/sse-output.js';
+export { createSseBoundaryTracker } from '../event-stream/sse-output.js';
 import http from 'node:http';
 import https from 'node:https';
 
@@ -21,17 +24,17 @@ import { markRefusedPrompt } from './prompt-delivery.js';
 import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
 import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
-import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
+import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords, withoutCursorPastTheEnd } from './session-list-records.js';
 import { OPENCODE_TRUST_ROUTE, isGlobalRead, readMoveDestination, sessionMoveOf } from '../opencode-trust/index.js';
 import { createSessionDirectoryResolver } from '../opencode-trust/session-directory.js';
+import { withoutBodyTimeout } from '../shared/request-timeout.js';
 import type { Application, Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
 import type { OpenCodeLifecycleState } from './lifecycle.js';
 import type { OpenCodeTrust, OpenCodeTrustAnswer } from '../opencode-trust/index.js';
 import type { createHiddenSessionRegistry } from './hidden-sessions.js';
 import type { createMcpOAuthSignIn } from './mcp-oauth.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
-import { readStoredSessionState, withoutRetiredMetadataKeys, withStoredSessionState } from './stored-session-state.js';
-import type { StoredSessionState } from './stored-session-state.js';
+import { readStoredSessionState, withoutRetiredMetadataKeys, withStoredSessionState, type StoredSessionState } from './stored-session-state.js';
 import type { UnreadBaselineOverlay } from '../openchamber-sessions/unread-baseline.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import { isOwnOriginRequest, withoutOwnOriginQuery } from '../upstreams/own-origin.js';
@@ -46,7 +49,6 @@ export interface OpenCodeProxyDependencies {
   getRuntime: () => Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl' | 'isOpenCodeReady' | 'openCodeNotReadySince' | 'isRestartingOpenCode'>;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   buildOpenCodeUrl: (route: string, prefix: string) => string;
-  ensureOpenCodeApiPrefix: () => void;
   SSE_HEARTBEAT_INTERVAL_MS?: number;
   SSE_UPSTREAM_STALL_TIMEOUT_MS?: number;
   SESSION_UPSTREAM_TIMEOUT_MS?: number;
@@ -193,22 +195,11 @@ const createOpenCodeProxyAgentResolver = (resolveTarget: () => string) => {
   };
 };
 
-const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
 
 const directoriesAsOpenCodeReadsThem = (req: Request, url: URL) => {
   const directories = [...url.searchParams.getAll('directory'), ...url.searchParams.getAll('location[directory]')];
   const header = req.get('x-opencode-directory');
-  if (header) {
-    let directory = header;
-    if (req.get('x-opencode-directory-encoding') === 'uri' || PERCENT_ESCAPE.test(header)) {
-      try {
-        directory = decodeURIComponent(header);
-      } catch {
-        void 0;
-      }
-    }
-    directories.push(directory);
-  }
+  if (header) directories.push(decodeDirectoryHeader(header, req.get('x-opencode-directory-encoding')));
   return directories;
 };
 
@@ -273,31 +264,6 @@ export const writeSseChunkWithBackpressure = async (res: Response, value: string
 
   await waitForSseDrain(res, signal);
   return !signal?.aborted && !res.writableEnded && !res.destroyed;
-};
-
-export const createSseBoundaryTracker = () => {
-  const decoder = new TextDecoder();
-  let tail = '';
-
-  const normalize = (value: string) => value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-
-  return {
-    observe(value: string | Uint8Array) {
-      const text = isString(value)
-        ? value
-        : decoder.decode(value, { stream: true });
-      if (text.length > 0) {
-        tail = `${tail}${normalize(text)}`;
-        if (tail.length > 4096) {
-          tail = tail.slice(-4096);
-        }
-      }
-      return this.isAtBoundary();
-    },
-    isAtBoundary() {
-      return tail.length === 0 || tail.endsWith('\n\n');
-    },
-  };
 };
 
 const SESSION_LIST_ALLOWED_FIELDS = [
@@ -368,7 +334,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     getRuntime,
     getOpenCodeAuthHeaders,
     buildOpenCodeUrl,
-    ensureOpenCodeApiPrefix,
     SSE_HEARTBEAT_INTERVAL_MS = DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
     SSE_UPSTREAM_STALL_TIMEOUT_MS = DEFAULT_UPSTREAM_STALL_TIMEOUT_MS,
     SESSION_UPSTREAM_TIMEOUT_MS: sessionUpstreamTimeoutOverrideMs,
@@ -478,6 +443,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   });
 
   const consumedBodies = new WeakSet<Request>();
+  const clientEncodings = new WeakMap<Request, string | string[]>();
   const hasParsedBodyValue = <Body>(body: Body) => {
     if (body === undefined || body === null) return false;
     if (Buffer.isBuffer(body)) return body.length > 0;
@@ -634,7 +600,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     let didUpstreamStall = false;
     let unsubscribeSpaceEvents: (() => void) | null = null;
     let writeQueue = Promise.resolve(true);
-    const sseBoundary = createSseBoundaryTracker();
+    let output: ReturnType<typeof createSseOutput> | null = null;
 
     req.on('close', closeUpstream);
 
@@ -646,14 +612,15 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const headers = normalizeForwardedDirectoryHeaders(
         collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())
       );
+      const holdsDeltas = takeDeltaHold(headers);
       headers.accept ??= 'text/event-stream';
       headers['cache-control'] ??= 'no-cache';
 
-      upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), {
+      upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), withoutBodyTimeout({
         method: 'GET',
         headers,
         signal: abortController.signal,
-      });
+      }));
 
       res.status(upstream.status);
       applyForwardProxyResponseHeaders(upstream.headers, res);
@@ -661,12 +628,27 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const contentType = upstream.headers.get('content-type') || 'text/event-stream';
       const isEventStream = contentType.toLowerCase().includes('text/event-stream');
 
+      const clearUpstreamStallTimer = () => {
+        clearTimeout(upstreamStallTimer ?? undefined);
+        upstreamStallTimer = null;
+      };
+
+      const resetUpstreamStallTimer = () => {
+        clearUpstreamStallTimer();
+        upstreamStallTimer = setTimeout(() => {
+          didUpstreamStall = true;
+          abortController.abort();
+        }, getSseUpstreamStallTimeoutMs());
+        upstreamStallTimer.unref?.();
+      };
+
       if (!upstream.body) {
         res.end(await upstream.text().catch(() => ''));
         return;
       }
 
       if (!isEventStream) {
+        resetUpstreamStallTimer();
         res.end(await upstream.text());
         return;
       }
@@ -686,7 +668,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
           if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
             return;
           }
-          if (!sseBoundary.isAtBoundary()) {
+          if (!sse.isAtBoundary()) {
             scheduleHeartbeat();
             return;
           }
@@ -695,20 +677,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
             scheduleHeartbeat();
           }
         }, SSE_HEARTBEAT_INTERVAL_MS);
-      };
-
-      const clearUpstreamStallTimer = () => {
-        clearTimeout(upstreamStallTimer ?? undefined);
-        upstreamStallTimer = null;
-      };
-
-      const resetUpstreamStallTimer = () => {
-        clearUpstreamStallTimer();
-        upstreamStallTimer = setTimeout(() => {
-          didUpstreamStall = true;
-          abortController.abort();
-        }, getSseUpstreamStallTimeoutMs());
-        upstreamStallTimer.unref?.();
       };
 
       const enqueueSseWrite = (value: string | Uint8Array | undefined) => {
@@ -723,11 +691,13 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         return writeQueue;
       };
 
+      const sse = createSseOutput(enqueueSseWrite, holdsDeltas);
+      output = sse;
       const isGlobalStream = !new URL(requestUrl, 'http://localhost').searchParams.get('directory') && !req.get('x-opencode-directory');
       const pendingSpaceBlocks: string[] = [];
       const flushSpaceBlocks = async () => {
-        while (pendingSpaceBlocks.length > 0 && sseBoundary.isAtBoundary() && !abortController.signal.aborted) {
-          const canContinue = await enqueueSseWrite(pendingSpaceBlocks.shift());
+        while (pendingSpaceBlocks.length > 0 && sse.isAtBoundary() && !abortController.signal.aborted) {
+          const canContinue = await sse.pushBlock(pendingSpaceBlocks.shift() ?? '');
           if (!canContinue) return false;
         }
         return true;
@@ -751,8 +721,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         }
         if (value && value.length > 0) {
           resetUpstreamStallTimer();
-          sseBoundary.observe(value);
-          const canContinue = await enqueueSseWrite(value);
+          const canContinue = await sse.push(value);
           if (!canContinue) {
             break;
           }
@@ -762,21 +731,19 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         }
       }
 
+      await sse.end();
       res.end();
     } catch (error) {
+      void output?.end();
       if (isAbortError(error)) {
         if (didUpstreamStall && !res.writableEnded && !res.destroyed) {
           await writeQueue.catch(() => false);
-          res.end();
+          if (!sendProxyErrorResponse(res, 503)) res.end();
         }
         return;
       }
       console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, 'forwardSseRequest', error)}`);
-      if (!res.headersSent) {
-        res.status(503).json({ error: 'OpenCode service unavailable' });
-      } else {
-        res.end();
-      }
+      if (!sendProxyErrorResponse(res, 503)) res.end();
     } finally {
       unsubscribeSpaceEvents?.();
       if (heartbeatTimer) {
@@ -801,22 +768,16 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  const fetchSessionListPayload = async (upstreamPath: string, { req = null, signal = null, timeoutMs = SESSION_UPSTREAM_TIMEOUT_MS }: { req?: Request | null; signal?: AbortSignal | null; timeoutMs?: number } = {}) => {
-    const headers = req
-      ? {
-          ...normalizeForwardedDirectoryHeaders(collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())),
-          accept: 'application/json',
-          'accept-encoding': 'identity',
-        }
-      : {
-          Accept: 'application/json',
-          ...getOpenCodeAuthHeaders(),
-          'accept-encoding': 'identity',
-        };
+  const fetchSessionListPayload = async (upstreamPath: string, { req, signal = null }: { req: Request; signal?: AbortSignal | null }) => {
+    const headers = {
+      ...normalizeForwardedDirectoryHeaders(collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())),
+      accept: 'application/json',
+      'accept-encoding': 'identity',
+    };
     const upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), {
       method: 'GET',
       headers,
-      signal: signal ?? createUpstreamReadSignal({ timeoutMs }),
+      signal: signal ?? createUpstreamReadSignal({ timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS }),
     });
     const contentType = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
     const bodyText = await upstream.text();
@@ -862,7 +823,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       }
 
       res.setHeader('content-type', result.contentType);
-      const visible = hiddenSessions ? hiddenSessions.filterSessionList(result.payload) : result.payload;
+      const ended = withoutCursorPastTheEnd(result.payload, page.path);
+      const visible = hiddenSessions ? hiddenSessions.filterSessionList(ended) : ended;
       const hostList = rootsOnlyWhenAsked(req.get('x-openchamber-roots-only'), await overlayOwnedStateOnList(sanitizeSessionListPayload(visible)));
       res.json(page.merge && mergeSpaceSessionList ? await mergeSpaceSessionList(hostList, page.limit, page.machineId) : hostList);
     } catch (error) {
@@ -880,10 +842,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   };
 
   app.use(applySettingsSdkScope);
-  app.use('/api', (_req, _res, next) => {
-    ensureOpenCodeApiPrefix();
-    next();
-  });
 
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
   app.use('/api', createReadinessHold({ getRuntime, readyGraceMs: OPEN_CODE_READY_GRACE_MS }));
@@ -993,9 +951,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     });
   }
 
-  app.get('/api/session', (req, res, next) => {
-    return forwardSanitizedSessionListRequest(req, res, next);
-  });
+  app.get('/api/session', forwardSanitizedSessionListRequest);
 
   app.get('/api/session/active', async (req, res, next) => {
     if (!hiddenSessions) return next();
@@ -1108,6 +1064,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         proxyReq.once('close', () => res.off('close', onClientClose));
         if (res.destroyed) onClientClose();
 
+        const clientEncoding = clientEncodings.get(req);
+        if (clientEncoding !== undefined) req.headers['accept-encoding'] = String(clientEncoding);
         replayParsedBody(proxyReq, req);
       },
       proxyRes: (proxyRes) => {
@@ -1157,6 +1115,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     for (const name of PROXY_REQUEST_HEADERS_TO_STRIP) delete req.headers[name];
     const { Authorization } = getOpenCodeAuthHeaders();
     if (Authorization) req.headers.authorization = Authorization;
+    if (req.headers['accept-encoding'] !== undefined) clientEncodings.set(req, req.headers['accept-encoding']);
     req.headers['accept-encoding'] = 'identity';
     next();
   });

@@ -35,6 +35,7 @@ export const createSyncChannel = (options: SyncChannelOptions) => {
       scheduleReconnect();
       return;
     }
+    if (stopped) return;
     const current = new WebSocket(options.url, { headers: { authorization: `Bearer ${token}` } });
     socket = current;
     current.on('open', () => {

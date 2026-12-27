@@ -99,6 +99,12 @@ describe('getBlame', () => {
     expect(blame.lines).toEqual([0, 0]);
   });
 
+  it('reads a file in a folder whose name starts with two dots', async () => {
+    const root = await repository();
+    await commitFile(root, '..config/settings.txt', 'one\n', 'first');
+    expect((await getBlame(root, '..config/settings.txt')).lines).toHaveLength(1);
+  });
+
   it('refuses a file reached through a folder link that leaves the repository', async () => {
     const root = await repository();
     await commitFile(root, 'src/a.txt', 'one\n', 'first');

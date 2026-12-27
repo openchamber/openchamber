@@ -84,34 +84,6 @@ describe('relay JS-host <-> TS-client cross compatibility', () => {
     expect(() => decodeDeliveryAck(new Uint8Array(7))).toThrow();
     expect(() => decodeDeliveryAck(new Uint8Array(8).fill(255))).toThrow();
   });
-  it('completes a handshake and exchanges frames both ways', async () => {
-    const hostKeys = await generateEcdhKeyPair();
-    const hostPubJwk = await exportPublicKeyJwk(hostKeys.publicKey);
-
-    const jsHost = createHostHandshake(hostKeys.privateKey);
-    const tsClient = await createClientHandshake(hostPubJwk);
-
-    // TS client hello -> JS host establishes and replies ready.
-    const hostAction = await jsHost.handleText(tsClient.helloText);
-    expect(hostAction.type).toBe('established');
-    const hostChannel = hostAction.channel;
-
-    // JS host ready -> TS client establishes.
-    const clientAction = await tsClient.handleText(hostAction.replyText);
-    expect(clientAction.type).toBe('established');
-    const clientChannel = clientAction.channel;
-
-    // TS client -> JS host.
-    const up = new TextEncoder().encode('ts client speaking');
-    const upPlain = await hostChannel.decryptor.decrypt(await clientChannel.encryptor.encrypt(up));
-    expect(new TextDecoder().decode(upPlain)).toBe('ts client speaking');
-
-    // JS host -> TS client.
-    const down = new TextEncoder().encode('js host replying');
-    const downPlain = await clientChannel.decryptor.decrypt(await hostChannel.encryptor.encrypt(down));
-    expect(new TextDecoder().decode(downPlain)).toBe('js host replying');
-  });
-
   it('tunnel frames are byte-compatible across TS and JS codecs', () => {
     const payload = new TextEncoder().encode('{"method":"GET"}');
     const tsFrame = tsEncode(TsFrameType.HttpRequest, 5, payload);

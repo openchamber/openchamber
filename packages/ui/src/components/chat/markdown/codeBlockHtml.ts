@@ -1,6 +1,6 @@
 import type { HighlightToken } from 'streamdown';
 
-export const CODE_LINE_CLASS = 'block before:content-[counter(line)] before:[counter-increment:line]';
+export const CODE_LINE_CLASS = 'block w-max max-w-full before:content-[counter(line)] before:[counter-increment:line]';
 
 const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
 const escapeAttribute = (text: string): string => escapeHtml(text).replace(/"/g, '&quot;');

@@ -26,6 +26,7 @@ import { loadColumnWidths, saveColumnWidths, type ColumnWidths } from '@/lib/col
 import { isRightToLeft, useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
+import { ColumnValueItems } from './ColumnValueItems';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactSize } from './artifactMeta';
 import { parseDelimitedText, setDelimitedFields, type TableDelimiter } from './delimitedText';
@@ -40,7 +41,6 @@ const MIN_COLUMN_CHARS = 4;
 const MAX_COLUMN_CHARS = 64;
 const MAX_UNDO = 100;
 const MAX_PASTE_COLUMN = 256;
-const MAX_FILTER_VALUES = 500;
 const COLUMN_WINDOW_MIN = 32;
 const COLUMN_OVERSCAN = 4;
 const COMMENT_DELAY_MS = 220;
@@ -56,28 +56,6 @@ const measureColumnChars = (header: string[], rows: string[][], columnCount: num
     }
   }
   return widths.map((width) => Math.min(MAX_COLUMN_CHARS, Math.max(MIN_COLUMN_CHARS, width)));
-};
-
-const ColumnValueItems: React.FC<{
-  rows: string[][];
-  pinnedRows: number;
-  column: number;
-  hidden: ReadonlySet<string> | undefined;
-  onToggle: (value: string) => void;
-}> = ({ rows, pinnedRows, column, hidden, onToggle }) => {
-  const { t } = useI18n();
-  const values = React.useMemo(() => {
-    const unique = new Set<string>();
-    for (let index = pinnedRows; index < rows.length; index += 1) unique.add(rows[index]?.[column] ?? '');
-    const collator = new Intl.Collator(undefined, { numeric: true });
-    return Array.from(unique).sort(collator.compare).slice(0, MAX_FILTER_VALUES);
-  }, [rows, pinnedRows, column]);
-  return values.map((value) => (
-    <ContextMenuItem key={value} closeOnClick={false} onClick={() => onToggle(value)}>
-      <Icon name="check" className={cn('me-2 size-4', hidden?.has(value) && 'invisible')} />
-      <span className="truncate">{value || t('filesView.artifact.table.emptyValue')}</span>
-    </ContextMenuItem>
-  ));
 };
 
 type CellText = { row: number; column: number; input: string };
@@ -108,7 +86,7 @@ const CellText: React.FC<{ text: string; href?: string }> = ({ text, href }) => 
     <a
       key={index}
       href={part.href}
-      className="text-[var(--primary-base)] underline underline-offset-2"
+      className="text-[var(--primary-text)] underline underline-offset-2"
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -141,7 +119,7 @@ const CellEditor: React.FC<{
       aria-label={label}
       dir="auto"
       value={value}
-      className="block w-full resize-none overflow-hidden bg-transparent font-mono text-foreground outline-none"
+      className="block w-full resize-none overflow-hidden bg-transparent font-mono text-foreground caret-[var(--primary-base)] outline-none"
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
@@ -660,7 +638,7 @@ export const TableGrid: React.FC<{
     ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1].end
     : 0;
   const selectedPlace = !isMultiCell && active && active.row >= 0 && describeCell ? describeCell(active.row, active.column) : rangeName;
-  const activeClass = 'shadow-[inset_0_0_0_1px_var(--primary-base)]';
+  const activeClass = 'shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_60%,transparent)]';
   const cellLabel = (position: CellPosition) => `${header[position.column] ?? ''}${position.row < 0 ? '' : ` ${rowLabels?.[position.row] ?? position.row + 2}`}`;
 
   return (
@@ -751,7 +729,10 @@ export const TableGrid: React.FC<{
       {columnCount === 0 ? (
         <div className="p-3 typography-ui text-muted-foreground">{t('filesView.artifact.table.empty')}</div>
       ) : (
-        <div ref={gridRef} tabIndex={0} role="grid" onMouseDownCapture={(event) => { if (event.button === 0) setPressing(true); }} aria-rowcount={rows.length} className="flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onGridKey} onPaste={pasteAt}>
+        <div ref={gridRef} tabIndex={0} role="grid" onMouseDownCapture={(event) => { if (event.button === 0) setPressing(true); }} aria-rowcount={rows.length} className={cn(
+          'relative flex min-h-0 flex-1 flex-col outline-none',
+          !active && 'after:pointer-events-none after:absolute after:inset-0 after:z-30 focus-visible:after:outline-[1.5px] focus-visible:after:-outline-offset-[1.5px] focus-visible:after:outline-foreground/60',
+        )} onKeyDown={onGridKey} onPaste={pasteAt}>
           <ScrollableOverlay ref={scrollRef} outerClassName="min-h-0 flex-1">
             <table
               className="min-w-full table-fixed select-none border-separate border-spacing-0 font-mono typography-meta"
@@ -803,7 +784,7 @@ export const TableGrid: React.FC<{
                           <button
                             type="button"
                             aria-label={t('filesView.artifact.table.sortBy', { column: name || String(column + 1) })}
-                            className="flex w-full min-w-0 items-center gap-1 px-2 py-1 text-start"
+                            className="flex w-full min-w-0 items-center gap-1 px-2 py-1 text-start oc-control-focus outline-none"
                             onClick={(event) => {
                               if (event.detail > 1) return;
                               if (event.shiftKey) selectColumn(column);

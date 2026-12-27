@@ -39,7 +39,7 @@ const LabelPlaceholder: React.FC = () => {
   return <span aria-hidden="true" className={cn('inline-block h-2 w-28 max-w-[40%] rounded-full bg-accent align-middle', blink)} />;
 };
 
-const CONTROL_CLASS = 'flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md px-2 typography-meta text-muted-foreground touch-manipulation focus:outline-none active:bg-interactive-hover disabled:opacity-50';
+const CONTROL_CLASS = 'flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md px-2 typography-meta text-muted-foreground touch-manipulation transition-colors hover:text-foreground focus-visible:text-foreground active:text-foreground disabled:opacity-50';
 
 type SheetProps = {
   items: readonly PinnedRowItem[];

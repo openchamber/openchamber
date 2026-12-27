@@ -3,7 +3,9 @@ import { type GitStatus, type GitSubmoduleState } from '@/lib/api/types';
 import { type GitPathUnavailableReason } from '@/lib/api/git-path-diff';
 import { type FileDiffMetadata } from '@pierre/diffs';
 
-export type FileEntry = GitStatus['files'][number] & {
+export type ChangedFile = GitStatus['files'][number] & { keptDiff?: DiffData; insertions?: number; deletions?: number };
+
+export type FileEntry = ChangedFile & {
     insertions: number;
     deletions: number;
     isNew: boolean;

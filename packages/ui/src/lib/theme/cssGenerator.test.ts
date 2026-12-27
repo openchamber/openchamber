@@ -60,8 +60,8 @@ test('the composer keeps an opaque fill that its action disc follows in light an
   expect(lightBlock).toContain('#root .oc-composer-surface {\n  --oc-composer-background: #f8f4ec;\n  background-color: #f8f4ec;');
 
   const darkBlock = translucentBlock(applied(withSurface(dark, { background: '#10141880', elevated: '#30343880' }), true));
-  expect(darkBlock).toContain('--oc-composer-background: color-mix(in oklab, #303438 40%, #101418);');
-  expect(darkBlock).toContain('background-color: color-mix(in oklab, #303438 40%, #101418);');
+  expect(darkBlock).toContain('--oc-composer-background: color-mix(in oklab, #303438 62%, #101418);');
+  expect(darkBlock).toContain('background-color: color-mix(in oklab, #303438 62%, #101418);');
 });
 
 test('a composer surface resolves the opaque fill over the transparent page variables', () => {
@@ -141,4 +141,16 @@ test('colour alpha is resolved, and unknown alpha is not treated as translucent'
   expect(hasWindowSurfaceAlpha(opaque('hsl(210 50% 20% / 0.4)'))).toBe(true);
   expect(hasWindowSurfaceAlpha(opaque('#10141880'))).toBe(true);
   expect(opaqueColor('hsl(210 50% 20% / 0.4)')).toBe('rgb(from hsl(210 50% 20% / 0.4) r g b / 1)');
+});
+
+test('glass and window fills stay opaque and pair with the popup text', () => {
+  const generate = (theme: Theme) => new CSSVariableGenerator().generate(theme);
+  const translucent = { background: '#10141880', elevated: '#30343880' };
+  expect(generate(withSurface(dark, translucent))).toContain('--oc-glass-surface: #303438;');
+  expect(generate(withSurface(dark, translucent))).toContain('--oc-chrome-fill: color-mix(in oklab, #303438 62%, #101418);');
+
+  const pale = { background: '#fdfcfa', elevated: '#e0dcd4', elevatedForeground: '#262521' };
+  expect(generate(withSurface(light, pale))).toContain('--oc-glass-surface: #fdfcfa;');
+  const darkPopups = { ...pale, elevated: '#202020', elevatedForeground: '#ffffff' };
+  expect(generate(withSurface(light, darkPopups))).toContain('--oc-glass-surface: #202020;');
 });

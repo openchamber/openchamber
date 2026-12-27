@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 type VoiceKeyKind = 'openai' | 'openaiCompatible' | 'stt';
 
@@ -38,11 +38,7 @@ export const voiceKeysPatchSchema = z.object({
 
 export type VoiceKeysPatch = z.input<typeof voiceKeysPatchSchema>;
 
-const resolveDataDir = () => (process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber'));
-
-const voiceKeysPath = () => path.join(resolveDataDir(), 'voice-keys.json');
+const voiceKeysPath = () => path.join(openChamberDataDir(), 'voice-keys.json');
 
 const errorDetails = z.object({ code: z.unknown().optional(), message: z.unknown().optional() });
 

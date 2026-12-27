@@ -14,7 +14,6 @@ export type GitCommand = (directory: string, args: string[], options?: GitComman
 const CHANGE_ID_RE = /^I[0-9a-f]{40}$/;
 const CHANGE_ID_TRAILER_RE = /^change-id:\s*(\S+)\s*$/i;
 const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-export const CHANGE_STACK_LIMIT = 50;
 
 const invalidInput = (message: string) => Object.assign(new Error(message), { code: 'INVALID_GIT_REF', status: 400 });
 
@@ -66,37 +65,15 @@ export async function readBranchTip(directory: string, branch: string, { git = r
   }
 }
 
-export async function readBranchChangeIds(directory: string, branch: string, base: string | null = null, { git = runGit } = {}) {
+export async function readBranchChangeIds(directory: string, branch: string, { git = runGit } = {}) {
   const branchRef = `refs/heads/${refArgument(branch, 'branch')}`;
-  const baseRef = base === null ? null : refArgument(base, 'base');
   if (!(await refExists(directory, `${branchRef}^{commit}`, git))) {
     throw Object.assign(new Error(`Branch ${branch} does not exist`), { code: 'GIT_BRANCH_NOT_FOUND', status: 404 });
   }
   const sha = (await git(directory, ['rev-parse', '--verify', '--end-of-options', `${branchRef}^{commit}`])).trim();
   if (!SHA_RE.test(sha)) throw invalidInput('branch does not name a commit');
 
-  let commits: { sha: string; message: string }[] = [];
-  let truncated = false;
-  if (baseRef) {
-    const listed = await git(directory, [
-      'log', '-z', `--max-count=${CHANGE_STACK_LIMIT + 1}`, '--format=%H%n%B', '--end-of-options', `${baseRef}..${sha}`,
-    ]);
-    commits = listed.split('\0').filter((record) => record.trim()).map((record) => {
-      const newline = record.indexOf('\n');
-      return { sha: record.slice(0, newline < 0 ? record.length : newline).trim(), message: newline < 0 ? '' : record.slice(newline + 1) };
-    });
-    truncated = commits.length > CHANGE_STACK_LIMIT;
-    commits = commits.slice(0, CHANGE_STACK_LIMIT).reverse();
-  }
-  const stack = await Promise.all(commits.map(async (commit) => ({
-    sha: commit.sha,
-    changeId: await changeIdOfMessage(directory, commit.message, git),
-  })));
-  const tip = stack.at(-1);
-  const head = tip?.sha === sha
-    ? tip
-    : { sha, changeId: await changeIdOfMessage(directory, await git(directory, ['log', '-1', '--format=%B', sha]), git) };
-  return { head, stack, truncated };
+  return { head: { sha, changeId: await changeIdOfMessage(directory, await git(directory, ['log', '-1', '--format=%B', sha]), git) } };
 }
 
 const refused = (message: string, code: string, status = 409) => Object.assign(new Error(message), { code, status });

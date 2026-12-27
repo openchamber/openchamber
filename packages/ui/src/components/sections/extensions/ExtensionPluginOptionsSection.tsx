@@ -11,7 +11,7 @@ import {
   SettingsFieldRow,
   SettingsSection,
 } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -206,16 +206,17 @@ export const ExtensionPluginOptionsSection: React.FC<ExtensionPluginOptionsSecti
             }}
           />
           {(hasSecret || unreadable) && value.length === 0 ? (
-            <Button
+            <BusyButton
               type="button"
               size="sm"
               variant="ghost"
-              disabled={controlsDisabled}
+              busy={status !== 'ready'}
+              disabled={disabled}
               aria-label={t('settings.extensions.opencodePlugin.options.secretClear.aria', { label: field.label })}
-              onClick={() => void saveUpdate({ unset: [field.id] })}
+              onClick={() => saveUpdate({ unset: [field.id] })}
             >
               {t('settings.extensions.opencodePlugin.options.secretClear')}
-            </Button>
+            </BusyButton>
           ) : null}
         </SettingsFieldRow>
       );

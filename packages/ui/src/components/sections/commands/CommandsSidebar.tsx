@@ -1,6 +1,6 @@
 import React from 'react';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { isMobileDeviceViaCSS } from '@/lib/device';
@@ -103,21 +103,12 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
 
   };
 
-  const handleDeleteCommand = async (command: Command) => {
-    if (isCommandBuiltIn(command)) {
-      toast.error(t('settings.commands.sidebar.toast.builtInCannotDelete'));
-      return;
-    }
-
+  const handleDeleteCommand = (command: Command) => {
     setConfirmActionCommand(command);
     setConfirmActionType('delete');
   };
 
-  const handleResetCommand = async (command: Command) => {
-    if (!isCommandBuiltIn(command)) {
-      return;
-    }
-
+  const handleResetCommand = (command: Command) => {
     setConfirmActionCommand(command);
     setConfirmActionType('reset');
   };
@@ -171,7 +162,7 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
       subagent: command.subagent,
     });
     setSelectedCommand(newName);
-
+    onItemSelect?.();
   };
 
   const handleOpenRenameDialog = (command: Command) => {
@@ -212,7 +203,7 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
     if (success) {
       const deleteSuccess = await deleteCommand(renameDialogCommand.name, settingsDirectory);
       if (deleteSuccess) {
-        toast.success(`Command renamed to "${sanitizedName}"`);
+        toast.success(t('settings.commands.sidebar.toast.commandRenamed', { name: sanitizedName }));
         setSelectedCommand(sanitizedName);
       } else {
         toast.error(t('settings.commands.sidebar.toast.removeOldAfterRenameFailed'));
@@ -235,10 +226,10 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
         <SettingsProjectSelector className="mb-3" />
         <div className="flex items-center justify-between gap-2">
           <span className="typography-meta text-muted-foreground">{t('settings.commands.sidebar.total', { count: commandOnlyItems.length })}</span>
-          <Button size="sm"
+          <Button size="icon"
             data-settings-item="commands.create"
             variant="ghost"
-            className="h-7 w-7 px-0 -my-1 text-muted-foreground"
+            className="size-7 -my-1"
             onClick={handleCreateNew}
           >
             <Icon name="add" className="h-3.5 w-3.5" />
@@ -329,15 +320,14 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
           </DialogHeader>
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={closeConfirmActionDialog}
               disabled={isConfirmActionPending}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleConfirmAction} disabled={isConfirmActionPending}>
-              {confirmActionType === 'delete' ? t('settings.common.actions.delete') : t('settings.common.actions.reset')}
+            <Button variant="destructive-confirm" onClick={handleConfirmAction} aria-busy={isConfirmActionPending} disabled={isConfirmActionPending}>
+              <ButtonFeedback state={isConfirmActionPending ? 'pending' : null}>{confirmActionType === 'delete' ? t('settings.common.actions.delete') : t('settings.common.actions.reset')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -355,7 +345,6 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
             value={renameNewName}
             onChange={(e) => setRenameNewName(e.target.value)}
             placeholder={t('settings.commands.sidebar.renameDialog.placeholder')}
-            className="text-foreground placeholder:text-muted-foreground"
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 handleRenameCommand();
@@ -364,13 +353,12 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
           />
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={() => setRenameDialogCommand(null)}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleRenameCommand}>
+            <Button onClick={handleRenameCommand}>
               {t('settings.common.actions.rename')}
             </Button>
           </DialogFooter>
@@ -438,7 +426,7 @@ const CommandListItem: React.FC<CommandListItemProps> = ({
       <div className="flex min-w-0 flex-1 items-center">
         <button
           onClick={onSelect}
-          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start oc-control-focus outline-none"
           tabIndex={0}
         >
           <div className="flex items-center gap-2">
@@ -461,9 +449,9 @@ const CommandListItem: React.FC<CommandListItemProps> = ({
 
         <DropdownMenu open={isMenuOpen} onOpenChange={(open) => { if (open) setIsContextMenuOpen(false); onMenuOpenChange(open); }}>
           <DropdownMenuTrigger asChild>
-            <Button size="sm"
+            <Button size="icon"
               variant="ghost"
-              className="h-6 w-6 px-0 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 pointer-fine:hidden"
+              className="size-6 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 pointer-fine:hidden"
             >
               <Icon name="more" className="h-3.5 w-3.5" />
             </Button>

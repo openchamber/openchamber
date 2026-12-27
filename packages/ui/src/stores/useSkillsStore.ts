@@ -143,7 +143,6 @@ interface SkillDraft {
   source?: SkillSource;
   description: string;
   instructions?: string;
-  pendingFiles?: PendingFile[];
 }
 
 interface SkillDetail {

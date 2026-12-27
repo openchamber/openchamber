@@ -3,7 +3,6 @@ import React from 'react';
 import type { FormField } from '@/lib/opencode/model';
 import { Icon } from '@/components/icon/Icon';
 
-import { cn } from '@/lib/utils';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { toast } from '@/components/ui';
 import type { FormRequest } from '@/lib/opencode/model';
@@ -13,11 +12,11 @@ import { readWebSearchConsent } from '@/lib/opencode/websearch';
 import { useUIStore } from '@/stores/useUIStore';
 import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
-import { HoverTooltip } from '@/components/ui/row-tooltip';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
-import { copyTextToClipboard } from '@/lib/clipboard';
-import { serializeFormAnswerAsMarkdown, serializeFormAsJson, serializeFormAsMarkdown } from './formSerializers';
+import { serializeFormAnswerAsMarkdown } from './formSerializers';
 import { dropFormDraft, formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, subscribeFormDraft } from './formDrafts';
+import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
 import { WebSearchConsentCard } from './WebSearchConsent';
 import {
@@ -65,7 +64,8 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
     const [values, setValues] = React.useState<FormValues>(() => (
         restored ? acknowledgeLinks(fields, restored.values) : initialFormValues(fields, { acknowledgeExternal: true })
     ));
-    const [isResponding, setIsResponding] = React.useState(false);
+    const [responding, setResponding] = React.useState<'submit' | 'cancel' | null>(null);
+    const isResponding = responding !== null;
     const respondingRef = React.useRef(false);
     const [hasResponded, setHasResponded] = React.useState(false);
     const [showErrors, setShowErrors] = React.useState(false);
@@ -129,7 +129,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
         }
         if (inChat && !allAnswered) return;
         respondingRef.current = true;
-        setIsResponding(true);
+        setResponding('submit');
         try {
             const answer = buildFormAnswer(fields, values);
             if (recovered) {
@@ -156,14 +156,14 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             toast.error(t('chat.formCard.submitFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             respondingRef.current = false;
-            setIsResponding(false);
+            setResponding(null);
         }
     }, [allAnswered, canSubmit, fields, finish, form, inChat, recovered, t, values]);
 
     const handleCancel = React.useCallback(async () => {
         if (respondingRef.current || (!recovered && isChatActionUnavailable())) return;
         respondingRef.current = true;
-        setIsResponding(true);
+        setResponding('cancel');
         try {
             if (recovered) {
                 noteLocalFormCancelled(recovered.sessionID, recovered.form.id);
@@ -184,7 +184,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             toast.error(t('chat.formCard.cancelFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             respondingRef.current = false;
-            setIsResponding(false);
+            setResponding(null);
         }
     }, [finish, form.id, form.sessionID, recovered, t]);
 
@@ -212,16 +212,6 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
         />
     );
 
-    const handleCopy = React.useCallback(async (format: 'markdown' | 'json') => {
-        const text = format === 'markdown' ? serializeFormAsMarkdown(form) : serializeFormAsJson(form);
-        const result = await copyTextToClipboard(text);
-        if (result.ok) {
-            toast.success(t(format === 'markdown' ? 'chat.questionCard.copiedMarkdown' : 'chat.questionCard.copiedJson'));
-            return;
-        }
-        toast.error(t('chat.questionCard.copyFailed'));
-    }, [form, t]);
-
     if (hasResponded || fields.length === 0) return null;
 
     return (
@@ -239,28 +229,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
                                     {t('chat.formCard.fromSubagent')}
                                 </span>
                             ) : null}
-                            <div className="ms-auto flex items-center gap-0.5">
-                                <HoverTooltip label={t('chat.questionCard.copyMarkdown')}>
-                                    <button
-                                        type="button"
-                                        onClick={() => void handleCopy('markdown')}
-                                        aria-label={t('chat.questionCard.copyMarkdown')}
-                                        className="rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/30 hover:text-foreground"
-                                    >
-                                        <Icon name="file-text" className="h-3 w-3" />
-                                    </button>
-                                </HoverTooltip>
-                                <HoverTooltip label={t('chat.questionCard.copyJson')}>
-                                    <button
-                                        type="button"
-                                        onClick={() => void handleCopy('json')}
-                                        aria-label={t('chat.questionCard.copyJson')}
-                                        className="rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/30 hover:text-foreground"
-                                    >
-                                        <Icon name="code" className="h-3 w-3" />
-                                    </button>
-                                </HoverTooltip>
-                            </div>
+                            <div className="ms-auto"><FormCopyButtons form={form} /></div>
                         </div>
                     </div>
 
@@ -273,33 +242,24 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
                     <div className="px-2 py-2 space-y-1">{shown.map(renderField)}</div>
 
                     <div className="px-2 pb-1.5 pt-1 flex flex-wrap items-center gap-1.5 border-t border-edge-muted">
-                        <button
-                            type="button"
+                        <Button
+                            size="sm"
                             onClick={() => void handleSubmit()}
                             disabled={offline || isResponding || (inChat && !allAnswered)}
-                            className={cn(
-                                'flex items-center gap-1 px-2 py-1 typography-meta font-medium rounded transition-colors',
-                                'bg-[var(--status-success)]/10 text-[var(--status-success)] hover:bg-[var(--status-success)]/20',
-                                'disabled:opacity-50 disabled:cursor-not-allowed',
-                            )}
+                            aria-busy={responding === 'submit'}
                         >
-                            <Icon name="check" className="h-3 w-3" />
-                            {t('chat.formCard.submit')}
-                        </button>
+                            <ButtonFeedback state={responding === 'submit' ? 'pending' : null}>{t('chat.formCard.submit')}</ButtonFeedback>
+                        </Button>
 
-                        <button
-                            type="button"
+                        <Button
+                            variant="ghost"
+                            size="sm"
                             onClick={() => void handleCancel()}
                             disabled={isResponding || (offline && !recovered)}
-                            className={cn(
-                                'flex items-center gap-1 px-2 py-1 typography-meta font-medium rounded transition-colors',
-                                'bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20',
-                                'disabled:opacity-50 disabled:cursor-not-allowed',
-                            )}
+                            aria-busy={responding === 'cancel'}
                         >
-                            <Icon name="close" className="h-3 w-3" />
-                            {t('chat.formCard.cancel')}
-                        </button>
+                            <ButtonFeedback state={responding === 'cancel' ? 'pending' : null}>{t('chat.formCard.cancel')}</ButtonFeedback>
+                        </Button>
 
                         {showErrors && !canSubmit ? (
                             <span className="typography-micro text-[var(--status-error)]">
@@ -308,11 +268,6 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
                         ) : null}
                         {offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null}
 
-                        {isResponding ? (
-                            <div className="ms-auto">
-                                <div className="animate-spin h-3 w-3 border border-primary border-t-transparent rounded-full" />
-                            </div>
-                        ) : null}
                     </div>
                 </div>
             </div>

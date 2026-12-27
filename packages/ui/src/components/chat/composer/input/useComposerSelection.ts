@@ -10,7 +10,8 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionSelector } from '@/sync/sync-context';
 import { btwModelAvailability, resolveBtwSelection } from '@/stores/useBtwStore';
 import { usePinnedComposerSelection } from '../../pinnedComposerSelection';
-import { findCatalogModel, type Session } from '@/lib/opencode/model';
+import { findCatalogModel } from '@/lib/opencode/model';
+import { selectRecordedAgent } from '@/lib/sessionIdentity';
 import { selectAutoReady, useRoutingStore } from '@/stores/useRoutingStore';
 import { providersOfSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { useComposerFollowsSpace } from '@/lib/spaces/useComposerFollowsSpace';
@@ -19,7 +20,6 @@ import { useKeybinds } from '@/hooks/useKeybind';
 import { getNextFavoriteModel } from '@/lib/modelRefs';
 import { modelVariantNames, nextThinkingVariant } from '@/lib/modelVariants';
 
-const selectRecordedAgent = (session: Session | undefined) => session?.agent?.trim() || undefined;
 
 type Dependencies = {
     column: Pick<ReturnType<typeof useComposerColumn>, 'columnPinned' | 'chatColumnSession'>;

@@ -301,7 +301,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
           <p className="typography-meta text-[var(--status-error)]">
             {t('settings.agents.page.permissionsEditor.state.loadFailed')}
           </p>
-          <Button variant="outline" size="xs" onClick={() => setReloadToken((token) => token + 1)}>
+          <Button variant="outline" size="sm" onClick={() => setReloadToken((token) => token + 1)}>
             {t('settings.agents.page.permissionsEditor.actions.retry')}
           </Button>
         </div>
@@ -320,12 +320,12 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
           <button
             type="button"
             onClick={supportsPatterns ? () => setExpandedKeys((current) => ({ ...current, [key]: !isExpanded })) : undefined}
-            className={cn('flex min-w-0 items-center gap-1.5 text-start', !supportsPatterns && 'cursor-default')}
+            className={cn('oc-control-focus flex min-w-0 items-center gap-1.5 rounded text-start outline-none', !supportsPatterns && 'cursor-default')}
             aria-expanded={supportsPatterns ? isExpanded : undefined}
           >
             <Icon
-              name={isExpanded && supportsPatterns ? 'arrow-down-s' : 'arrow-right-s'}
-              className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', !supportsPatterns && 'opacity-0')}
+              name="arrow-down-s"
+              className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !isExpanded && '-rotate-90 rtl:rotate-90', !supportsPatterns && 'opacity-0')}
             />
             <span className={SETTINGS_FIELD_LABEL_CLASS}>{label}</span>
             <span className="typography-micro font-mono text-muted-foreground">{key}</span>
@@ -359,7 +359,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
                   onChange={(event) => setPattern(key, index, event.target.value, rule.effect, false)}
                   placeholder={t('settings.agents.page.permissionsEditor.patternPlaceholder')}
                   aria-label={t('settings.agents.page.permissionsEditor.patternActionAria', { key })}
-                  className="h-8 w-full max-w-[24rem] min-w-0 flex-1 font-mono text-xs"
+                  className="w-full max-w-[24rem] min-w-0 flex-1 font-mono text-xs"
                 />
                 <SettingsChipGroup
                   value={rule.effect}
@@ -370,9 +370,9 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
                   aria-label={t('settings.agents.page.permissionsEditor.patternActionAria', { key })}
                 />
                 <Button
-                  variant="ghost"
+                  variant="destructive"
                   size="icon"
-                  className="h-7 w-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  className="size-7 shrink-0"
                   onClick={() => removePattern(key, index)}
                   aria-label={t('settings.agents.page.permissionsEditor.actions.removeRuleAria')}
                 >
@@ -380,7 +380,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
                 </Button>
               </div>
             ))}
-            <Button variant="outline" size="xs" className="!font-normal" onClick={() => addPattern(key)}>
+            <Button variant="outline" size="sm" onClick={() => addPattern(key)}>
               <Icon name="add" className="me-1 h-3.5 w-3.5" />
               {t('settings.agents.page.permissionsEditor.actions.addRule')}
             </Button>
@@ -436,9 +436,9 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
             }
           }}
           placeholder={t('settings.agents.page.permissionsEditor.customKeyPlaceholder')}
-          className="h-8 w-full max-w-[16rem] font-mono text-xs"
+          className="w-full max-w-[16rem] font-mono text-xs"
         />
-        <Button variant="outline" size="xs" className="!font-normal" onClick={addCustomKey} disabled={!customKeyDraft.trim()}>
+        <Button variant="outline" size="sm" onClick={addCustomKey} disabled={!customKeyDraft.trim()}>
           <Icon name="add" className="me-1 h-3.5 w-3.5" />
           {t('settings.agents.page.permissionsEditor.actions.addKey')}
         </Button>

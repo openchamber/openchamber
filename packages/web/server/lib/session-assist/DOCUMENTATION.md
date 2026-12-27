@@ -1,9 +1,12 @@
 # Session assist
 
-The server generates a short reminder of recent work and an optional next user
-message with Small Model. Results live in `metadata.openchamber.assist` with
-`recap`, `suggestion`, `forMessageID`, and `generatedAt`. The payload shape is
-unchanged; an empty suggestion is a successful outcome.
+The server generates a short reminder of recent work and ready replies to the
+last answer with Small Model. Results live in `metadata.openchamber.assist` with
+`recap`, `replies` (up to three messages), `quote` (the sentence of the answer
+that asks or offers, verbatim), `asked` (the replies answer a question or an
+offer, even when its quote could not be found), `suggestion`, `forMessageID`, and `generatedAt`.
+`suggestion` repeats the first reply for clients older than `replies`, which put
+it in the composer. No replies and no quote is a successful outcome.
 
 ## Ownership
 
@@ -14,6 +17,7 @@ unchanged; an empty suggestion is a successful outcome.
 - `activity.ts` reduces tool parts to the short record of what ran in a turn:
   names and outcomes, never outputs.
 - `prompt.ts` owns the generation instructions and total input budget.
+- `replies.ts` decides which generated replies and quote are safe to show.
 - `../small-model/DOCUMENTATION.md` owns provider/auth resolution, generation,
   output limits, and overflow behavior.
 
@@ -132,8 +136,12 @@ model context is small. Page/count bounds are not a network-byte quota.
 1. The server's existing global event fan-out calls `processPayload`. At an
    idle event the runtime first asks the injected `evaluateTurn` (the
    session-work runtime, `../session-work/DOCUMENTATION.md`): one Jev call says
-   which enabled fields are worth the Small Model. It then arms the 60-second
-   quiet window for those fields only, and arms nothing when Jev ruled both out.
+   which enabled fields are worth the Small Model. With the replies among them it
+   starts one second after the turn end, recap included, because the replies are
+   there for a user who is reading the answer now. A recap alone waits out the
+   60-second quiet window. Nothing is armed when Jev ruled both out. A second
+   idle within five seconds of the one that started a run is the same turn and
+   starts nothing, so the replies do not change under the pointer.
    An unknown answer (no Jev, a failure) keeps every enabled field, so without
    Jev nothing changes. A newer event drops a pending answer. A session that
    `../session-lineage.js` knows to be a subsession arms nothing at all: no
@@ -160,11 +168,12 @@ model context is small. Page/count bounds are not a network-byte quota.
    a local inference server by hostname alone, and the log line is the only
    thing that tells an operator why an enabled toggle produced nothing (#6173).
 5. Recap describes the substantive work and its current result, including the
-   work behind a closing commit or acknowledgment. Suggestion is independent:
-   only unfinished requested agent work should produce a sendable user message.
-   Completed work, optional offers, or a decision/action belonging to the user
-   should return an empty suggestion. This is model judgment, not authorization
-   enforcement or a guarantee that every generated field is factually correct.
+   work behind a closing commit or acknowledgment. The replies are independent:
+   they answer a question, a choice, a request for approval or an offer in the
+   last answer, whether or not it ends in a question mark. A question only the
+   user can answer keeps its quote and gets no replies. With nothing asked, one
+   reply may continue unfinished requested work. This is model judgment, not
+   authorization enforcement or a guarantee that every field is correct.
 6. Re-read the latest message and fresh session before writing. A moved tail,
    canceled run, changed endpoint/directory, archive, revert, or failed fresh
    read discards the result. Never merge from the old pre-generation metadata.
@@ -198,6 +207,15 @@ makes one attempt, and the small-model service owns the bounded backoff it
 runs while a cold catalog has not published the model yet.
 
 ## Decisions
+
+### Why `replies.ts` drops what the prompt already forbids
+
+A click sends a reply as it stands, so the rules that keep a click safe are code.
+A reply starting with `/` would run a command, and a cut one would send half a
+sentence, so both are dropped whole. The quote must stand in the answer, compared
+without emphasis marks because models drop them; otherwise the replies show and
+nothing is marked. A question found only inside a fenced block belongs to a draft
+for someone else and gets neither.
 
 ### Why a record of what ran and not the tool output
 
@@ -271,9 +289,9 @@ before work and before writing. The Jev gate is a cost filter under these same
 switches, not a setting of its own: it reads the same three turns as the recap,
 so a recap still follows a closing "thanks" after real work. With both off there are no reads, model calls,
 or writes. With one on, the shared recent context is still available, but only
-that field is requested. An empty suggestion does not erase a valid recap.
+that field is requested. Empty replies do not erase a valid recap.
 
-Freshness has one rule, `getCurrentSessionAssist` in
+Turn-specific replies and sidebar previews use `getCurrentSessionAssist` in
 `packages/ui/src/lib/sessionAssistMetadata.ts`, computed from the session
 record alone so the chat and the sidebar row always agree: the payload is
 current while `generatedAt >= session.time.idle` and the session is not
@@ -286,8 +304,15 @@ payloads written by an earlier process; the `time.idle` rule retires those.
 
 - `packages/ui/src/lib/sessionAssistMetadata.ts` parses the payload and owns freshness.
 - `packages/ui/src/hooks/useSessionAssist.ts` adds live-status and settings gating.
-- `SessionRecapSpacer` shows the reminder in the reserved gap under the reply.
-- `SessionSuggestionChip` fills the composer; it never sends automatically.
+- `WorkStatusRecapSection` shows the latest summary in the status panel even
+  during a new turn. When a write clears the assist or supplies only replies,
+  `sessionAssistPatch` moves the previous nonempty recap to `openchamber.lastRecap`
+  in the same metadata update. A new recap clears that fallback. The UI reads
+  both from the session and excludes both from the local bootstrap cache.
+  Keep the generation time so forks can ignore inherited summaries older than
+  the fork. A committed revert clears both fields and cancels generation.
+- `SessionReplyOptions` shows the replies above the composer, sends one on a click
+  and marks the quote through the chat quote highlights.
 - Sidebar rows (`SessionNodeItem`, Projects view) show the current recap in
   the whole-row tooltip under the same freshness rule, hidden while a turn runs
   and when `sessionRecapEnabled` is off. The sidebar no longer marks open

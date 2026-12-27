@@ -296,9 +296,14 @@ so one wait shows one line, and appears only once the creation has taken
 300 ms, `useShownAfter`, so a fast server never flashes it), the goal (`SessionGoalRow`), a
 review loop and, once it ends, its result until dismissed, a dispute unfolding in place (`AutoReviewStrip`), the pull requests the agent waits on with Stop watching, several collapsed into a count (`PullRequestWatchStrip`), background commands, a staged revert
 (`RevertedMessagesStrip`), the queue (`QueuedMessagesStrip`),
-the "looks done" hint or the review offer, the suggestion
-(`SessionSuggestionChip`), and the agent notice. BTW hides the other top rows.
-A pending form, a nonempty queue, composer content and a new-session draft hide the suggestion; a
+the "looks done" hint or the review offer, the ready replies
+(`SessionReplyOptions`), and the agent notice. BTW hides the other top rows.
+A click on a reply sends it at once, so its text wraps and is never cut.
+The replies stay disabled until that send settles, since a goal is saved before the
+message leaves and a second reply could contradict the first. `replySends.ts` keeps
+that per session, so it holds through a switch away and back. A pending
+form, a nonempty queue, composer content, attached files, shell mode (the reply would
+run as a command) and a new-session draft hide the replies; a
 new-session draft also hides the queue.
 
 The agent notice compares the prompt agent with the recorded agent for this
@@ -622,12 +627,11 @@ The shared frame measures its height and gap as
 `--chat-floating-panel-clearance`, published through
 `state/composerInsetReaders.ts` onto the elements that read it, never on the
 chat column (inherited from the column, every resize of the frame restyled
-the whole transcript). The floating status row, the recap hint and
+the whole transcript). The floating status row and
 `ScrollToBottomButton` translate upward by that amount, the end fade band
 grows by it and the transcript's tail spacer by its reserve twin
 `--chat-floating-panel-reserve` (equal to it except while a panel holds its
-room, see the question dock above; so the frame never covers the last rows), and the column carries `data-floating-panel` while any frame is
-mounted so the recap hint hides instead of landing over the transcript.
+room, see the question dock above; so the frame never covers the last rows).
 Only the newest mounted frame publishes the offset and reserve: an older
 frame still fading out may resize, but keeps its measurement without
 overwriting the replacement, and unmounting the newest republishes the newest
@@ -684,9 +688,8 @@ after 600 ms (`WORKING_RESERVE_SETTLE_MS` in `hooks/useComposerWorkingReserve.ts
 still grown (work started by something else) gets the full gap. The rule and the resting
 height per column live in `state/composerTailInset.ts`; the mobile morph uses
 the same rule to announce how far the transcript's end moves, which is less
-than the slot's height change whenever part of it is taken from the gap. While the slot is taller than at rest
-the column carries `data-composer-grown`, and the recap hint hides until the
-composer is back at rest. Only the composer itself at its natural height sets
+than the slot's height change whenever part of it is taken from the gap.
+Only the composer itself at its natural height sets
 the resting height: what stands in for it in the slot (a subagent's read-only
 banner, the mobile comment composer) carries `data-composer-transient`, and a
 slot the pill morph pins carries an inline height; both are shorter than the
@@ -753,6 +756,31 @@ it renders only when what it shows changes.
 `__tests__/ChatInput.keystroke.test.tsx` counts the renders per keystroke and
 per streamed session update, and sends a text whose Enter lands before any
 render.
+
+### Why the rows above the input follow the chat on screen
+
+A desktop switch shows a retained transcript before its column opens. The rows
+above the input (`ComposerSessionRows`), the context rows, the status row and
+the docks (`column/SessionDocks`) read their session through `useShownSession`,
+so they change in the same commit as the chat and their actions address the
+session on screen. Rows that write into the input (edit or send a queued
+message, a suggestion, the review offer, context rows) are inert until the
+input belongs to that session. A new row above the input takes its session
+from the same place.
+
+The docks are keyed by session. A request card therefore leaves with its chat
+and shows with it without motion. Before that, a card fading out in the next
+chat kept its height there and moved the text by up to 246 px. A request that
+arrives or is answered in the open chat still animates.
+
+Live stores supply the content, so a finished row stays gone. Two rows depend
+on a request: a missing folder shows the last answer until a new one arrives,
+and the next agent line is kept per session only while the recorded and the
+picked agent are the same.
+
+The transcript shown early also follows the composer's height
+(`useTranscriptUpkeep`). A transcript that is not shown keeps the tail space it
+had, which is wrong once the strips above the input differ.
 
 ### Why a share waits for the draft to be the one on screen
 
@@ -2716,7 +2744,7 @@ second half. The floating composer slot (`data-composer-slot="floating"`, in
 `ChatContainer`) is pinned for the tween at the height the transcript should
 see — the new one on expand, the old one on collapse — so its
 `ResizeObserver` publishes one final inset instead of chasing frames. The
-status row, recap hint and scroll-to-end button share one zero-height anchor
+status row and scroll-to-end button share one zero-height anchor
 on the slot's top edge (`data-composer-riders`, class `oc-composer-riders`):
 the keyboard choreography slides it as a mover and the morph moves it with the
 box's top edge through the individual `translate` property, so nothing above
@@ -2910,7 +2938,7 @@ and context whenever the marked message re-renders or remounts. Offsets only
 break ties. Quotes sent before anchors existed are found only when their text
 appears once in the message.
 
-Two publishers feed the store:
+Three publishers feed the store:
 
 - **Drafts** (`ComposerContextRows`). Quotes waiting in the composer are
   numbered 1..N in row order, and the same number stands on the row, next to
@@ -2921,6 +2949,17 @@ Two publishers feed the store:
   no number. The marks come from the prompts of the rows the list already
   shows, so quotes stored in `synthetic` records count and a streaming reply
   does not read the transcript again. A side question's list publishes nothing.
+
+- **The agent's question** (`SessionReplyOptions`). The sentence the ready replies
+  answer, with `tone: 'question'`: an info-colored fill without an underline or a popover,
+  because there is no comment to open. It stays while the replies are hidden and
+  goes with the next turn or a dismissal.
+  In a chat shown before its column opens, `column/EarlyQuestionHighlight.tsx`
+  paints it until the column's layer does.
+  Its fill is stronger in a dark theme through the `--oc-chat-question-tint` variable.
+  A `::highlight()` rule must stay without a scope such as `.dark`: with one scoped rule
+  Chrome computes that highlight for every element it restyles on the page, which
+  multiplied the restyling in the first open of Changes (`styles/highlightRules.test.ts`).
 
 Resting the mouse on a mark or a number opens `message/ChatQuoteMarkPopover.tsx`;
 a click or tap on a number or on a sent quote does it at once, as a tap on a

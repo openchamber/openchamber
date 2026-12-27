@@ -93,7 +93,7 @@ export const MobileAgentButton: React.FC<MobileAgentButtonProps> = ({ onCycleAge
                 'inline-flex h-9 -my-[5px] min-h-0 min-w-0 items-stretch select-none',
                 'rounded-lg',
                 'typography-micro font-medium',
-                'focus:outline-none hover:bg-[var(--interactive-hover)]',
+                'transition-[color,filter] hover:brightness-110',
                 'touch-none',
                 className
             )}

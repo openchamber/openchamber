@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import {
   SettingsChipGroup,
@@ -14,7 +14,7 @@ import { useClassificationStore as useRoutingStore } from './classification-targ
 import { ClassifierTestButton } from './ClassifierTestButton';
 
 const ROW_CLASS = 'flex w-full min-w-0 items-center gap-2';
-const INPUT_CLASS = 'h-8 rounded-md px-3 min-w-0 flex-1';
+const INPUT_CLASS = 'min-w-0 flex-1';
 
 export const CustomEndpointFields: React.FC = () => {
   const { t } = useI18n();
@@ -63,8 +63,9 @@ export const CustomEndpointFields: React.FC = () => {
     if (!endpoint) return;
     void run(() => setCustomEndpoint(endpoint));
   };
+  const saveRef = React.useRef<HTMLButtonElement>(null);
   const saveOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') handleSave();
+    if (event.key === 'Enter') saveRef.current?.click();
   };
 
   if (saved?.pinned) {
@@ -163,13 +164,13 @@ export const CustomEndpointFields: React.FC = () => {
           </div>
         </SettingsFieldRow>
         <SettingsFieldRow label={null}>
-          <Button size="sm" variant="outline" onClick={handleSave} disabled={busy || !canSave}>
+          <BusyButton ref={saveRef} size="sm" variant="outline" onClick={handleSave} busy={busy} disabled={!canSave}>
             {t('settings.classification.custom.save')}
-          </Button>
+          </BusyButton>
           {saved ? (
-            <Button size="sm" variant="ghost" onClick={() => void run(clearCustomEndpoint)} disabled={busy}>
+            <BusyButton size="sm" variant="ghost" onClick={() => void run(clearCustomEndpoint)} busy={busy}>
               {t('settings.classification.custom.remove')}
-            </Button>
+            </BusyButton>
           ) : null}
         </SettingsFieldRow>
         {error ? <p className={SETTINGS_DESCRIPTION_CLASS}>{error}</p> : null}

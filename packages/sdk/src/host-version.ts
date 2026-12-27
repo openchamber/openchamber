@@ -36,8 +36,7 @@ export const openChamberEngineMinimum = (engine: string): string | null => {
   if (!OPENCHAMBER_ENGINE_PATTERN.test(trimmed)) {
     return null;
   }
-  const floor = trimmed.startsWith('>=') ? trimmed.slice(2) : trimmed;
-  return parseOpenChamberVersion(floor) ? floor : null;
+  return trimmed.startsWith('>=') ? trimmed.slice(2) : trimmed;
 };
 
 export const hostMeetsOpenChamberEngine = (

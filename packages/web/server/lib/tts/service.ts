@@ -178,38 +178,6 @@ export class TTSService {
       throw new Error(`Failed to generate speech: ${(isRecord(error) ? error.message : undefined) || 'Unknown error'}`);
     }
   }
-
-  async generateSpeechBuffer(options: SpeechOptions) {
-    const client = await this._getClient();
-    if (!client) {
-      throw new Error('OpenAI API key not configured. Set OPENAI_API_KEY environment variable or configure OpenAI in OpenCode.');
-    }
-
-    const {
-      text,
-      voice = 'coral',
-      model = 'gpt-4o-mini-tts',
-      speed = 1.0,
-      instructions
-    } = options;
-
-    try {
-      const response = await client.audio.speech.create({
-        model,
-        voice,
-        input: text,
-        speed,
-        ...(instructions && { instructions }),
-        response_format: 'mp3',
-      });
-
-      const arrayBuffer = await response.arrayBuffer();
-      return Buffer.from(arrayBuffer);
-    } catch (error) {
-      console.error('[TTSService] Error generating speech buffer:', error);
-      throw error;
-    }
-  }
 }
 
 export const ttsService = new TTSService();

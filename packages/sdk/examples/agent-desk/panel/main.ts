@@ -18,12 +18,14 @@ host.onReady((context) => {
   if (mounted) return;
   mounted = true;
   mountText(root, { text: 'Agent Desk' });
-  mountButton(root, {
+  const start = mountButton(root, {
     label: 'Start a session',
     onClick: () => {
+      start.update({ loading: true });
       void host.serviceRequest({ method: 'POST', path: '/start', body: JSON.stringify({ directory: context.directory }) })
         .then((answer) => write(answer.body))
-        .catch(() => write('The service did not answer.'));
+        .catch(() => write('The service did not answer.'))
+        .finally(() => start.update({ loading: false }));
     },
   });
   root.append(log);

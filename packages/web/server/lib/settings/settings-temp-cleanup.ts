@@ -11,14 +11,12 @@ export const cleanupOrphanedSettingsTempFiles = async ({
   settingsFilePath,
   preferencesFilePath,
   now = Date.now(),
-  isProcessAlive,
 }: {
   fsPromises: TempCleanupFs;
   path: Pick<typeof pathModule, 'dirname' | 'join' | 'basename'>;
   settingsFilePath: string;
   preferencesFilePath: string;
   now?: number;
-  isProcessAlive?: (pid: number) => boolean;
 }) => {
   const pairs = new Map<string, Set<string>>();
   const addPair = (directory: string, basename: string) => {
@@ -40,7 +38,7 @@ export const cleanupOrphanedSettingsTempFiles = async ({
       const entries = await fsPromises.readdir(directory, { withFileTypes: true });
       await Promise.all(entries.map(async (entry) => {
         if (!entry.isFile() || entry.isSymbolicLink()) return;
-        if (!isAbandonedSettingsTempFile(entry.name, now, [...basenames], isProcessAlive)) return;
+        if (!isAbandonedSettingsTempFile(entry.name, now, [...basenames])) return;
         const filePath = path.join(directory, entry.name);
         let stat;
         try {

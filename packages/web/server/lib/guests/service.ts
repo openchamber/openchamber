@@ -450,9 +450,6 @@ const startGuestService = async ({
   if (previousStop) await previousStop;
   assertGuestHostActive(lifecycle);
   const existing = runtimes.get(guestId);
-  if (existing?.status === 'ready' && existing.child.exitCode === null && !existing.child.signalCode) {
-    return existing;
-  }
   if (existing) {
     await discardRuntime(guestId);
   }

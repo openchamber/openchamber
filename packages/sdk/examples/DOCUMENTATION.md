@@ -38,6 +38,14 @@ The Manual range sends ref names. `revisions` keeps only names present in `git f
 
 A detail read started before a refresh can describe a commit whose hash stayed but whose content a rewrite replaced; `load` drops the cache and reloads only the open row. The host retires header callbacks when the directory changes, even when the next mode is identical, so a project switch clears the published signature before republishing. An agent turn that ends may have committed, so the section reloads on the `started` to `completed` transition and on no other status event.
 
+### Why the manual ref picker keeps its checkboxes
+
+Choosing a branch reloads the graph. `renderPicker` updates the existing checkboxes while the set of refs is the same, so the one just toggled keeps keyboard focus through the reload it started.
+
+### Why a panel confirms on the button
+
+`confirmOn` in `shared.ts` shows the outcome on the button that caused it and restores its label after 1.5 seconds. Callers with a `feedback` banner clear it first, so an error from a failed attempt does not stay beside the check mark of the retry.
+
 ### Why storage preferences are keyed by a hash of the path
 
 Storage keys are capped at 128 characters and a project path can exceed that. `prefsKey` uses an FNV-1a hash of the directory under a `prefs:` prefix.

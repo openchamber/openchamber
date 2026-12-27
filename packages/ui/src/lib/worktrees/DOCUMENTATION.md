@@ -80,10 +80,6 @@ Sync and multi-run code reached by the manager also need containment helpers. Ke
 
 Match quality determines the shared order so exact and prefix matches appear before weaker matches regardless of branch source or alphabetic grouping. Pinned remote defaults lead only the untyped list for the same reason: a query never shows a default branch it does not match.
 
-### Why benchmark imports happen before measurement
-
-The benchmark dynamically loads the manager once before measuring calls so subscriber registration and other module-level side effects stay outside the measurements. Warmup lets the runtime optimize the measured code, and the stringify comparison consumes both results to prevent dead-code elimination.
-
 ### Why merged cleanup checks work in progress apart from `readWorktreeUse`
 
 `readWorktreeUse` also gates the manual Finish-and-archive and the overview delete. Putting leads and running children there would refuse those after the user already chose to let ownWork children run or to archive a lead. The extra check lives only in the automatic path, where nobody chose.

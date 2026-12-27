@@ -55,7 +55,7 @@ const SignInForm: React.FC<SignInFormProps> = ({ request, onAnswer }) => {
             {t('contextPanel.browser.auth.title', { site: siteOf(request.url) })}
           </h2>
           {request.retry ? (
-            <p role="alert" className="typography-meta text-[var(--status-error)]">{t('contextPanel.browser.auth.retry')}</p>
+            <p role="alert" className="typography-meta text-[var(--error-text)]">{t('contextPanel.browser.auth.retry')}</p>
           ) : null}
         </div>
         <label className="flex flex-col gap-1 typography-ui-label text-foreground">
@@ -67,8 +67,8 @@ const SignInForm: React.FC<SignInFormProps> = ({ request, onAnswer }) => {
           <Input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
         </label>
         <div className="flex justify-end gap-2">
-          <Button size="sm" variant="outline" onClick={() => onAnswer(null)}>{t('dialog.common.actions.cancel')}</Button>
-          <Button size="sm" type="submit">{t('contextPanel.browser.auth.signIn')}</Button>
+          <Button variant="ghost" onClick={() => onAnswer(null)}>{t('dialog.common.actions.cancel')}</Button>
+          <Button type="submit">{t('contextPanel.browser.auth.signIn')}</Button>
         </div>
       </form>
     </div>
@@ -144,8 +144,8 @@ const CertificatePrompt: React.FC<{
           ))}
         </dl>
         <div className="flex flex-wrap justify-end gap-2">
-          <Button ref={focusCancel} size="sm" onClick={() => onAnswer(false)}>{t('dialog.common.actions.cancel')}</Button>
-          <Button disabled={!canTrust} size="sm" variant="outline" className="h-auto min-h-7 min-w-0 max-w-full whitespace-normal" onClick={() => onAnswer(true)}>
+          <Button ref={focusCancel} onClick={() => onAnswer(false)}>{t('dialog.common.actions.cancel')}</Button>
+          <Button disabled={!canTrust} variant="outline" className="h-auto min-h-8 min-w-0 max-w-full whitespace-normal" onClick={() => onAnswer(true)}>
             {t('contextPanel.browser.certificate.trust')}
           </Button>
         </div>

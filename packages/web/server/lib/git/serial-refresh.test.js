@@ -14,7 +14,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('createSerialRefresh', () => {
   it('runs one refresh per key and answers later callers with one follow-up run', async () => {
     const refresh = createSerialRefresh();
-    const gates = [createGate(), createGate()];
+    const gates = [createGate(), createGate(), createGate()];
     const executions = [];
     const execute = async (requests) => {
       const index = executions.length;
@@ -40,7 +40,11 @@ describe('createSerialRefresh', () => {
     await expect(second).resolves.toBe('run-1');
     await expect(third).resolves.toBe('run-1');
     await flush();
-    expect(refresh.activeKeys).toEqual([]);
+    // A finished run leaves its key free: the next one starts instead of waiting.
+    const later = refresh.run('repo', 'd', execute);
+    await flush();
+    gates[2].release();
+    await expect(later).resolves.toBe('run-2');
   });
 
   it('never serves a caller from a run that started before it asked', async () => {

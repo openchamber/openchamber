@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { declinePhoneNotificationsAsk, setNotificationsAsk, turnOnPhoneNotifications, useNotificationsAsk } from '@/lib/account/phoneNotifications';
 import { useI18n } from '@/lib/i18n';
@@ -38,7 +38,11 @@ export const MobileNotificationsAsk: React.FC = () => {
       footer={(
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" onClick={notNow}>{t('mobile.account.notificationsAsk.notNow')}</Button>
-          {blocked ? null : <Button onClick={() => void turnOn()} disabled={busy}>{t('mobile.account.notificationsAsk.turnOn')}</Button>}
+          {blocked ? null : (
+            <Button onClick={() => void turnOn()} disabled={busy} aria-busy={busy}>
+              <ButtonFeedback state={busy ? 'pending' : null}>{t('mobile.account.notificationsAsk.turnOn')}</ButtonFeedback>
+            </Button>
+          )}
         </div>
       )}
     >

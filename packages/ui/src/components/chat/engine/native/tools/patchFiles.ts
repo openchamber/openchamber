@@ -18,7 +18,7 @@ function patchFile() {
         size: 'xs',
         className: cn(
             'min-w-0 max-w-full gap-1 normal-case font-normal tracking-normal',
-            'text-[var(--tools-description)] hover:bg-transparent hover:text-foreground focus-visible:text-foreground',
+            'text-[var(--tools-description)]',
             TOOL_ROW_DESCRIPTION_CLASS,
         ),
     })), { 'data-slot': 'button', 'data-size': 'xs', type: 'button' });

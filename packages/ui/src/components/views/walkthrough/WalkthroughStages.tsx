@@ -33,13 +33,13 @@ export const WalkthroughStages = ({ progress }: WalkthroughStagesProps) => {
               ) : isActive ? (
                 <Spinner className="size-3.5 text-[var(--status-info)]" />
               ) : (
-                <span className="size-1.5 rounded-full bg-surface-muted" />
+                <span className="size-1.5 rounded-full bg-[color-mix(in_srgb,var(--foreground)_25%,transparent)]" />
               )}
             </span>
             <span
               className={cn(
                 'typography-meta',
-                isActive ? 'text-foreground' : isDone ? 'text-muted-foreground' : 'text-muted-foreground/60'
+                isActive ? 'text-foreground' : 'text-muted-foreground'
               )}
             >
               {t(entry.labelKey)}

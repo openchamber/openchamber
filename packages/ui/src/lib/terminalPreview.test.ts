@@ -38,10 +38,6 @@ describe('announced preview url', () => {
     expect(extractTerminalPreviewUrl(ANALYTICS_LOG)).toBe('http://localhost:4323/__analytics');
   });
 
-  test('prefers the LAN-independent local address over the network one', () => {
-    expect(extractTerminalPreviewUrl(ANALYTICS_LOG)).not.toContain('192.168');
-  });
-
   test('ignores a routing-table line, which announces nothing', () => {
     expect(extractTerminalPreviewUrl('[gateway] - analytics -> http://127.0.0.1:4323')).toBeNull();
   });
@@ -75,6 +71,10 @@ describe('project action url', () => {
   test('normalizes a wildcard bind to an address the browser can reach', () => {
     expect(extractProjectActionUrl('server listening on http://0.0.0.0:4000/app'))
       .toBe('http://127.0.0.1:4000/app');
+  });
+
+  test('prefers an IPv6 loopback address over a network one', () => {
+    expect(extractProjectActionUrl('see http://192.168.1.20:5173/ or http://[::1]:5173/')).toBe('http://127.0.0.1:5173/');
   });
 
   test('guesses only addresses on this machine or the local network', () => {

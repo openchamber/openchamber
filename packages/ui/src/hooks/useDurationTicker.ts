@@ -76,6 +76,15 @@ export const useDurationTickerNow = (active: boolean): number => {
     return now;
 };
 
+export const useOnDurationTick = (active: boolean, onTick: (now: number) => void): void => {
+    const paused = React.useContext(ClockPausedContext);
+    const running = active && !paused;
+    React.useLayoutEffect(() => {
+        if (!running) return;
+        return subscribeDurationTicker(onTick);
+    }, [running, onTick]);
+};
+
 const MINUTE_MS = 60_000;
 
 export const useMinuteTickerNow = (active: boolean): number => {

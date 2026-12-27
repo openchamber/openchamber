@@ -71,6 +71,7 @@ import type { GuestServiceProxyResult } from '@/lib/guests/service';
 import type { GuestTrackerProxyResult } from '@/lib/guests/tracker-reads';
 
 import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes';
+import { parseUrlSafely } from '@/lib/url';
 
 type HostBridgeEffects = {
   workspaceRead: (query: GuestWorkspaceQuery) => GuestWorkspaceSnapshot;
@@ -313,24 +314,11 @@ const fileResult = (id: string, result: GuestFileProxyResult): HostMessage => (
   result.ok ? okResult(id, result.result) : errorResult(id, result.message, result.code)
 );
 
-const isHttpUrl = (url: string): boolean => {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+export const isLinkableUrl = (url: string): boolean => {
+  const parsed = parseUrlSafely(url);
+  return parsed !== null
+    && (parsed.protocol === 'http:' || parsed.protocol === 'https:' || isAppUrlScheme(parsed.protocol.slice(0, -1)));
 };
-
-const isAppSchemeUrl = (url: string): boolean => {
-  try {
-    return isAppUrlScheme(new URL(url).protocol.slice(0, -1));
-  } catch {
-    return false;
-  }
-};
-
-export const isLinkableUrl = (url: string): boolean => isHttpUrl(url) || isAppSchemeUrl(url);
 const LINK_URL_ERROR = 'URL must be http, https or an app link.';
 
 export const answerGuestMessage = async (
@@ -385,7 +373,7 @@ export const answerGuestMessage = async (
         : errorResult(message.id, outcome.message, outcome.code);
     }
     case 'open-url': {
-      if (!isHttpUrl(message.payload.url) && !isAppSchemeUrl(message.payload.url)) {
+      if (!isLinkableUrl(message.payload.url)) {
         return errorResult(message.id, 'URL must be http, https or use a scheme from contributes.urlSchemes.');
       }
       const opened = await effects.openUrl(message.payload.url);

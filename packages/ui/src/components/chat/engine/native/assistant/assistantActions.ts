@@ -20,23 +20,21 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { assistantImageActions } from '../../../message/body/useAssistantImageShare';
 import { reviewTransferAction } from '../../../message/body/useReviewTransferAction';
 import { imageExportActionKey } from '../../../message/imageExportTarget';
-import { copyMessageLinkAction } from '../../../message/useCopyMessageLink';
-import { el, iconElement, syncAttribute, syncChildren, syncClass } from '../dom';
+import { copyMessageLinkAction, messageLinkCopier } from '../../../message/useCopyMessageLink';
+import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { OverlayHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 import { assistantActionDialog, assistantActionOverlay, type MenuOpenKey } from './assistantActionOverlays';
 import type { AssistantMessageInput } from './assistantMessage';
 import type { Part } from '@/lib/opencode/model';
 
-const focusClass = 'bg-transparent hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring';
-const muted = 'text-muted-foreground';
 const smallIcon = 'h-3 w-3';
 const playingClass = 'text-[var(--primary-text)]';
 type MenuKind = Parameters<typeof assistantActionOverlay>[0];
 type DialogKind = Parameters<typeof assistantActionDialog>[0];
 type Button = {
     id: string; icon: IconName; iconClass?: string; className?: string; label?: string; tooltip?: string;
-    disabled?: boolean; hidden?: boolean; pressed?: boolean; menu?: MenuKind; click?: (button: HTMLButtonElement) => void;
+    disabled?: boolean; hidden?: boolean; pressed?: boolean; visible?: boolean; status?: string; menu?: MenuKind; click?: (button: HTMLButtonElement) => void;
 };
 type ActionInput = {
     row: AssistantMessageInput; context: NativeContext; parent: HTMLElement; footer: boolean; sheet: boolean;
@@ -54,20 +52,27 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
     let imagePending = false;
     let reviewPending = false;
     let copied = false;
+    let linkCopied = false;
     let copyHint = false;
     let readingToken: symbol | undefined;
     let cancelCopy: (() => void) | undefined;
+    let cancelLinkCopy: (() => void) | undefined;
     let cancelHint: (() => void) | undefined;
     let cancelFocus: (() => void) | undefined;
     let generation = 0;
-    const buttons = new Map<string, { node: HTMLButtonElement; props: Button; listeners: AbortController; iconKey?: string }>();
+    const buttons = new Map<string, { node: HTMLButtonElement; root: HTMLElement; status?: HTMLElement; props: Button; listeners: AbortController; iconKey?: string }>();
 
     function paintButton(props: Button) {
         let entry = buttons.get(props.id);
         if (!entry) {
             const node = el('button', undefined, { type: 'button', 'data-slot': props.menu === 'sheet' ? 'button' : 'tooltip-trigger', 'data-size': 'icon' });
             const listeners = new AbortController();
-            entry = { node, props, listeners };
+            entry = { node, root: node, props, listeners };
+            if (props.status !== undefined) {
+                entry.root = el('span', 'relative inline-flex');
+                entry.status = el('span', 'sr-only', { role: 'status' });
+                entry.root.append(node, entry.status);
+            }
             const button = entry;
             const options = { signal: listeners.signal };
             const click = (fromKeyboard: boolean) => {
@@ -98,7 +103,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const node = entry.node;
         const menu = props.menu && props.menu !== 'sheet';
         const base = props.menu === 'sheet' ? 'h-7 w-7 shrink-0' : 'h-6 w-6';
-        syncClass(node, cn(buttonVariants({ variant: 'ghost', size: 'icon', className: props.className ?? `${base} ${muted} bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring` })));
+        syncClass(node, cn(buttonVariants({ variant: 'ghost', size: 'icon', className: props.className ?? base })));
         syncAttribute(node, 'aria-label', props.label);
         syncAttribute(node, 'aria-hidden', props.hidden === undefined ? undefined : String(props.hidden));
         syncAttribute(node, 'aria-pressed', props.pressed === undefined ? undefined : String(props.pressed));
@@ -106,7 +111,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         syncAttribute(node, 'aria-expanded', menu ? String(overlay?.anchor === node) : undefined);
         syncAttribute(node, 'tabindex', menu ? '0' : undefined);
         syncAttribute(node, 'data-message-action-group', props.menu === 'sheet' ? 'true' : undefined);
-        syncAttribute(node, 'data-visible', props.id === 'copy' && (copied || copyHint) ? 'true' : undefined);
+        syncAttribute(node, 'data-visible', props.visible ? 'true' : undefined);
         syncAttribute(node, 'data-row-tooltip', props.tooltip);
         if (node.disabled !== Boolean(props.disabled)) node.disabled = Boolean(props.disabled);
         const iconClass = props.iconClass ?? smallIcon;
@@ -115,7 +120,8 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             entry.iconKey = iconKey;
             node.replaceChildren(iconElement(props.icon, iconClass));
         }
-        return node;
+        if (entry.status) syncText(entry.status, props.status ?? '');
+        return entry.root;
     }
 
     function open(anchor: HTMLButtonElement, render: (close: () => void) => ReturnType<typeof assistantActionOverlay>,
@@ -181,6 +187,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             earlierAssistantText: row.turnGroupingContext?.earlierAssistantText }, { t, theme: context.assistant?.theme, vscode: env.vscode, sliced: Boolean(row.slice),
             imageExportTarget: env.imageExportTarget, inlineWidgets: context.assistant?.inlineWidgets });
         const onCopyLink = copyMessageLinkAction(sessionId, messageId, t);
+        const copyLinkInPlace = messageLinkCopier(sessionId, messageId, t);
         const onCopyFooter = row.turnGroupingContext?.earlierAssistantText ? copyTurn : copyMessage;
         const turnId = row.turnGroupingContext?.turnId;
         const onSelectMessages = turnId && env.columnSessionId === sessionId && !isMiniChatSurface
@@ -205,7 +212,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         } : undefined;
         const guests = sessionId && !isMiniChatSurface ? env.guestActions : [];
         return { env, t, row, messageId, sessionId, turnId, copyable, footer, isMiniChatSurface, isReviewSessionView, canUseProjectPlanActions,
-            isFooterTTSPlaying, assistantPlanText, transfer, image, onCopyLink, onCopyFooter, onSelectMessages, contextPinned, onToggleContextPin, guests };
+            isFooterTTSPlaying, assistantPlanText, transfer, image, onCopyLink, copyLinkInPlace, onCopyFooter, onSelectMessages, contextPinned, onToggleContextPin, guests };
     }
 
     function menuElement(kind: MenuKind, anchor: HTMLButtonElement, close: (restore?: boolean) => void, values: NonNullable<ReturnType<typeof state>>, key?: MenuOpenKey) {
@@ -266,11 +273,20 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         paint();
     }
 
+    async function copyLink(run: () => Promise<boolean>) {
+        const version = generation;
+        if (!await run() || version !== generation) return;
+        cancelLinkCopy?.();
+        linkCopied = true;
+        cancelLinkCopy = afterDelay(2000, () => { linkCopied = false; paint(); });
+        paint();
+    }
+
     function paint() {
         const values = state();
         if (!input || !values) return;
         const { t, env, copyable, footer, isMiniChatSurface, isReviewSessionView, isFooterTTSPlaying, onCopyFooter,
-            onCopyLink, onSelectMessages, onToggleContextPin, contextPinned, transfer, image, guests } = values;
+            onCopyLink, copyLinkInPlace, onSelectMessages, onToggleContextPin, contextPinned, transfer, image, guests } = values;
         const more = t('chat.messageBody.actions.moreActions');
         const link = t('chat.messageBody.actions.copyLink');
         const branch = t('chat.messageBody.actions.branchMenu');
@@ -278,37 +294,40 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const stop = t('chat.messageBody.tts.stopSpeaking');
         const provider = t(VOICE_PROVIDER_LABEL_KEYS[env.voiceProvider]);
         const controls: Button[] = [];
-        const lower = !copyable ? ' opacity-50' : '';
         if (input.sheet) controls.push({ id: 'sheet', icon: 'more', iconClass: 'h-3.5 w-3.5', label: more, menu: 'sheet' });
         else {
-            if (!footer && onCopyLink) controls.push({ id: 'link', icon: 'link', label: link, tooltip: link, click: onCopyLink });
+            if (!footer && copyLinkInPlace) {
+                const confirmation = linkCopied ? t('chat.messageBody.toast.linkCopied') : '';
+                controls.push({ id: 'link', icon: linkCopied ? 'check' : 'link', label: link, tooltip: confirmation || link,
+                    visible: linkCopied, status: confirmation, click: () => { void copyLink(copyLinkInPlace); } });
+            }
             controls.push({ id: 'copy', icon: copied ? 'check' : 'file-copy', iconClass: copied ? `${smallIcon} text-[color:var(--status-success)]` : smallIcon,
-                className: lower ? `h-6 w-6 ${muted} bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring${lower}` : undefined,
-                label: t('chat.messageBody.actions.copyMessageAria'), tooltip: t('chat.messageBody.actions.copyAnswer'), disabled: !copyable, hidden: !copyable,
+                className: copyable ? undefined : 'h-6 w-6 opacity-50',
+                label: t('chat.messageBody.actions.copyMessageAria'), tooltip: t('chat.messageBody.actions.copyAnswer'), disabled: !copyable, hidden: !copyable, visible: copied || copyHint,
                 click: () => { void copy(footer ? onCopyFooter : copyMessage); } });
             if (footer) {
                 if (isFooterTTSPlaying) controls.push({ id: 'tts', icon: 'volume-up', iconClass: `${smallIcon} ${playingClass}`,
-                    className: `h-6 w-6 ${playingClass} ${focusClass}`, label: stop, tooltip: stop, click: toggleReading });
+                    className: `h-6 w-6 ${playingClass}`, label: stop, tooltip: stop, click: toggleReading });
                 if (!isMiniChatSurface && !isReviewSessionView) controls.push({ id: 'branch', icon: 'chat-forward', label: branch, tooltip: branch, menu: 'branch' });
                 if (onToggleContextPin && copyable) controls.push({ id: 'pin', icon: contextPinned ? 'pushpin-2-fill' : 'pushpin-2', label: pin,
-                    className: `h-6 w-6 bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring ${contextPinned ? 'text-[color:var(--status-info)]' : muted}`,
+                    className: contextPinned ? 'h-6 w-6 text-[color:var(--status-info)]' : undefined,
                     tooltip: pin, disabled: pinPending, pressed: contextPinned, click: () => { void onToggleContextPin(); } });
                 if (onCopyLink || onSelectMessages || !isMiniChatSurface) {
                     controls.push({ id: 'more', icon: 'more', label: more, tooltip: more, menu: 'more' });
                 }
             } else if (!isMiniChatSurface) {
                 if (transfer) controls.push({ id: 'review', icon: reviewPending ? 'loader-4' : 'arrow-left-right', iconClass: reviewPending ? `${smallIcon} animate-spin` : smallIcon,
-                    className: reviewPending ? `h-6 w-6 ${muted} bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring opacity-50` : undefined,
+                    className: reviewPending ? 'h-6 w-6 opacity-50' : undefined,
                     label: transfer.ariaLabel, tooltip: transfer.tooltip, disabled: reviewPending,
                     click: () => { void runPending('review', transfer.onClick); } });
                 const imageLabel = t(imageExportActionKey(env.imageExportTarget));
                 const imageIcon = env.imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download';
                 controls.push({ id: 'image', icon: imagePending ? 'loader-4' : imageIcon, iconClass: imagePending ? `${smallIcon} animate-spin` : smallIcon,
-                    className: imagePending ? `h-6 w-6 ${muted} bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring opacity-50` : undefined,
+                    className: imagePending ? 'h-6 w-6 opacity-50' : undefined,
                     label: imageLabel, tooltip: imagePending && env.imageExportTarget === 'file' ? t('chat.messageBody.actions.savingImage') : imageLabel, disabled: imagePending,
                     click: (button) => { void runPending('image', () => image.shareShownMessageAsImage(button.closest('[data-message-text-export-root]')?.querySelector<HTMLElement>('[data-message-text-export-source]'))); } });
                 if (env.showTTS && copyable) controls.push({ id: 'tts', icon: 'volume-up', iconClass: isFooterTTSPlaying ? `${smallIcon} ${playingClass}` : smallIcon,
-                    className: `h-6 w-6 ${focusClass} ${isFooterTTSPlaying ? playingClass : `${muted} hover:text-foreground`}`,
+                    className: isFooterTTSPlaying ? `h-6 w-6 ${playingClass}` : undefined,
                     label: isFooterTTSPlaying ? stop : t('chat.messageBody.tts.readAloud'),
                     tooltip: isFooterTTSPlaying ? stop : t('chat.messageBody.tts.readAloudWithProvider', { provider }), click: toggleReading });
                 if (guests.length) controls.push({ id: 'guests', icon: 'apps', iconClass: 'h-3.5 w-3.5', label: more, tooltip: more, menu: 'guests' });
@@ -318,7 +337,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         for (const [id, entry] of buttons) if (!wanted.has(id)) {
             if (overlay?.anchor === entry.node) overlay.close(false);
             entry.listeners.abort();
-            entry.node.remove();
+            entry.root.remove();
             buttons.delete(id);
         }
         const nodes = controls.map(paintButton);
@@ -346,12 +365,13 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         generation++;
         overlay?.close(false);
         cancelCopy?.();
+        cancelLinkCopy?.();
         cancelHint?.();
         cancelFocus?.();
         if (readingToken && isCurrentReading(readingToken) && input) stopReadingUnderKey(input.row.message.info.id);
         readingToken = undefined;
-        pinPending = imagePending = reviewPending = copied = copyHint = false;
-        for (const { node, listeners } of buttons.values()) { listeners.abort(); node.remove(); }
+        pinPending = imagePending = reviewPending = copied = linkCopied = copyHint = false;
+        for (const { root, listeners } of buttons.values()) { listeners.abort(); root.remove(); }
         buttons.clear();
         input = undefined;
     }

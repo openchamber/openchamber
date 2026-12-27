@@ -4,13 +4,15 @@ import * as React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
 import { trackerPresentation } from '@/lib/trackers/presentation';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { useUIStore } from '@/stores/useUIStore';
 
 import { itemDirectory } from './acrossRepositories';
@@ -114,6 +116,7 @@ function ReferencePickerSurface({
     }, [checked, confirming, onConfirm, onOpenChange, selection, toSelection]);
 
     const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (isIMECompositionEvent(event)) return;
         if (browser.handleNavigationKey(event)) return;
         if (event.key !== 'Enter' || !highlightedItem) return;
         event.preventDefault();
@@ -192,9 +195,8 @@ function ReferencePickerSurface({
     );
 
     const confirmButton = (
-        <Button size="sm" onClick={runConfirm} disabled={!canConfirm} className={cn(isMobile && 'flex-1')}>
-            {confirming ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-            {confirmLabel}
+        <Button onClick={runConfirm} disabled={!canConfirm} aria-busy={confirming} className={cn(isMobile && 'flex-1')}>
+            <ButtonFeedback state={confirming ? 'pending' : null}>{confirmLabel}</ButtonFeedback>
         </Button>
     );
 
@@ -232,10 +234,11 @@ function ReferencePickerSurface({
                         {confirmError || checkedCount > 0 ? footerStatus : null}
                         <div className="flex items-center gap-2">
                             {inPreview && selection === 'multiple' && previewItem ? (
-                                <Button variant="outline" size="sm" className="flex-1" onClick={() => toggleChecked(previewItem)}>
-                                    {checked.has(referencePickerItemKey(previewItem))
-                                        ? t('references.picker.actions.unselect')
-                                        : t('references.picker.actions.select')}
+                                <Button variant="outline" className="flex-1" onClick={() => toggleChecked(previewItem)}>
+                                    <StableLabel
+                                        value={t(checked.has(referencePickerItemKey(previewItem)) ? 'references.picker.actions.unselect' : 'references.picker.actions.select')}
+                                        variants={[t('references.picker.actions.unselect'), t('references.picker.actions.select')]}
+                                    />
                                 </Button>
                             ) : null}
                             {confirmButton}
@@ -274,7 +277,7 @@ function ReferencePickerSurface({
                 </div>
                 <div className="flex shrink-0 items-center gap-3 border-t border-edge px-5 py-3">
                     <div className="min-w-0 flex-1">{footerStatus}</div>
-                    <Button size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+                    <Button variant="ghost" onClick={() => onOpenChange(false)}>
                         {t('references.picker.actions.cancel')}
                     </Button>
                     {confirmButton}

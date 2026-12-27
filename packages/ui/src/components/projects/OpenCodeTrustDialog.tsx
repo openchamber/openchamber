@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import {
   Dialog,
@@ -41,11 +41,13 @@ export const OpenCodeTrustDialog = () => {
   const { t } = useI18n();
   const request = React.useSyncExternalStore(subscribeOpenCodeTrust, getOpenCodeTrustSnapshot, getOpenCodeTrustSnapshot);
   const [savingRequest, setSavingRequest] = React.useState<typeof request>(null);
+  const [savingChoice, setSavingChoice] = React.useState<OpenCodeTrustChoice | null>(null);
   const saving = request !== null && savingRequest === request;
 
   const settle = React.useCallback(async (choice: OpenCodeTrustChoice) => {
     const answered = getOpenCodeTrustSnapshot();
     setSavingRequest(answered);
+    setSavingChoice(choice);
     try {
       if (await settleOpenCodeTrust(choice) === 'failed') {
         toast.error(t('projects.opencodeTrust.saveFailed'));
@@ -150,11 +152,11 @@ export const OpenCodeTrustDialog = () => {
           <p className="typography-meta text-muted-foreground">{t('projects.opencodeTrust.paused')}</p>
         </ScrollableOverlay>
         <DialogFooter>
-          <Button variant="ghost" autoFocus disabled={saving} onClick={() => void settle('skip')}>
-            {t('projects.opencodeTrust.skip')}
+          <Button variant="ghost" autoFocus disabled={saving} aria-busy={(saving && savingChoice === 'skip') || undefined} onClick={() => void settle('skip')}>
+            <ButtonFeedback state={saving && savingChoice === 'skip' ? 'pending' : null}>{t('projects.opencodeTrust.skip')}</ButtonFeedback>
           </Button>
-          <Button variant="default" disabled={saving} onClick={() => void settle('trust')}>
-            {t('projects.opencodeTrust.trust')}
+          <Button variant="default" disabled={saving} aria-busy={(saving && savingChoice === 'trust') || undefined} onClick={() => void settle('trust')}>
+            <ButtonFeedback state={saving && savingChoice === 'trust' ? 'pending' : null}>{t('projects.opencodeTrust.trust')}</ButtonFeedback>
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -7,7 +7,7 @@ export const AgentConfigLoadFailed: React.FC<{ onRetry: () => void }> = ({ onRet
   return (
     <div className="mb-4 flex items-center gap-3">
       <p className="typography-meta text-[var(--status-error)]">{t('settings.agents.page.state.loadFailed')}</p>
-      <Button variant="outline" size="xs" onClick={onRetry}>
+      <Button variant="outline" size="sm" onClick={onRetry}>
         {t('settings.agents.page.permissionsEditor.actions.retry')}
       </Button>
     </div>

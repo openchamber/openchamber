@@ -41,7 +41,7 @@ const credential = { token: 'secret-token', header: 'authorization', scheme: 'to
 describe('outbound handles', () => {
   it('relays a request on the bound origin with the token, allowed headers only, and records it', async () => {
     const handles = createOutboundHandles();
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: Date.now() + 5_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: Date.now() + 5_000 });
     const answer = await handles.serve({ bearer: grant.handle, body: {
       method: 'POST', path: '/api/v1/repos', query: { page: '2' }, headers: { accept: 'application/json', 'content-type': 'application/json' }, body: '{"a":1}',
     } });
@@ -59,7 +59,7 @@ describe('outbound handles', () => {
     [{ header: 'private-token', scheme: 'none' }, 'private-token', 'secret-token'],
   ])('sends the token as the extension declared (%o)', async (format, header, value) => {
     const handles = createOutboundHandles();
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential: { token: 'secret-token', ...format }, deadline: Date.now() + 5_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential: { token: 'secret-token', ...format }, deadline: Date.now() + 5_000 });
     await handles.serve({ bearer: grant.handle, body: { method: 'GET', path: '/x' } });
     expect(seen.at(-1).headers[header]).toBe(value);
   });
@@ -67,7 +67,7 @@ describe('outbound handles', () => {
   it('sends a basic token as Basic base64(login:token)', async () => {
     const handles = createOutboundHandles();
     const grant = handles.mint({
-      guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin,
+      guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin,
       credential: { token: 'http-pass/word', header: 'authorization', scheme: 'basic', login: 'mona' }, deadline: Date.now() + 5_000,
     });
     await handles.serve({ bearer: grant.handle, body: { method: 'GET', path: '/a/accounts/self' } });
@@ -77,14 +77,14 @@ describe('outbound handles', () => {
   it.each([undefined, '', 'mo:na', 'mo\nna'])('refuses a basic credential without a login it can send (%j)', (login) => {
     const handles = createOutboundHandles();
     expect(() => handles.mint({
-      guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin,
+      guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin,
       credential: { token: 't', header: 'authorization', scheme: 'basic', login }, deadline: Date.now() + 5_000,
     })).toThrow(expect.objectContaining({ status: 400, code: 'SOURCE_CONTROL_USERNAME_REQUIRED' }));
   });
 
   it('sends no token for a handle without one, and records a 401 the forge gave', async () => {
     const handles = createOutboundHandles();
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential: null, deadline: Date.now() + 5_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential: null, deadline: Date.now() + 5_000 });
     const answer = await handles.serve({ bearer: grant.handle, body: { method: 'GET', path: '/refused' } });
     expect(answer.body.status).toBe(401);
     expect(seen.at(-1).headers.authorization).toBeUndefined();
@@ -94,7 +94,7 @@ describe('outbound handles', () => {
   it('refuses unknown, revoked and expired handles, foreign origins, bad methods and headers', async () => {
     let now = 1_000;
     const handles = createOutboundHandles({ now: () => now });
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: 2_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: 2_000 });
     const count = seen.length;
     const serve = (body, bearer = grant.handle) => handles.serve({ bearer, body });
     expect(await serve({ method: 'GET', path: '/x' }, 'unknown')).toMatchObject({ status: 403, body: { error: { code: 'HANDLE_UNKNOWN' } } });
@@ -109,17 +109,17 @@ describe('outbound handles', () => {
     expect(seen.length).toBe(count);
     expect(grant.outbound).toEqual([]);
 
-    const live = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: now + 5_000 });
+    const live = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: now + 5_000 });
     live.revoke();
     expect(await serve({ method: 'GET', path: '/x' }, live.handle)).toMatchObject({ body: { error: { code: 'HANDLE_UNKNOWN' } } });
-    const other = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: now + 5_000 });
+    const other = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: now + 5_000 });
     handles.revokeGuest('forge');
     expect(await serve({ method: 'GET', path: '/x' }, other.handle)).toMatchObject({ body: { error: { code: 'HANDLE_UNKNOWN' } } });
   });
 
   it('a read-only handle refuses a write before it is sent or recorded', async () => {
     const handles = createOutboundHandles();
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: ['GET'], origin, credential, deadline: Date.now() + 5_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: ['GET'], origin, credential, deadline: Date.now() + 5_000 });
     const count = seen.length;
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
       expect(await handles.serve({ bearer: grant.handle, body: { method, path: '/x', body: '{}' } }))
@@ -134,19 +134,19 @@ describe('outbound handles', () => {
   it('admits only live handles, before any body is read', () => {
     let now = 1_000;
     const handles = createOutboundHandles({ now: () => now });
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: ['GET'], origin, credential, deadline: 2_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: ['GET'], origin, credential, deadline: 2_000 });
     expect(handles.refusal(grant.handle)).toBeNull();
     expect(handles.refusal('unknown')).toMatchObject({ status: 403, body: { error: { code: 'HANDLE_UNKNOWN' } } });
     now = 2_001;
     expect(handles.refusal(grant.handle)).toMatchObject({ status: 403, body: { error: { code: 'HANDLE_EXPIRED' } } });
-    const other = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: ['GET'], origin, credential, deadline: 5_000 });
+    const other = handles.mint({ guestId: 'forge', methods: ['GET'], origin, credential, deadline: 5_000 });
     other.revoke();
     expect(handles.refusal(other.handle)).toMatchObject({ body: { error: { code: 'HANDLE_UNKNOWN' } } });
   });
 
   it('does not follow redirects and refuses an answer over the cap', async () => {
     const handles = createOutboundHandles();
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: Date.now() + 10_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: Date.now() + 10_000 });
     expect((await handles.serve({ bearer: grant.handle, body: { method: 'GET', path: '/redirect' } })).body.status).toBe(302);
     expect(await handles.serve({ bearer: grant.handle, body: { method: 'GET', path: '/big' } }))
       .toMatchObject({ status: 502, body: { error: { code: 'RESPONSE_TOO_LARGE' } } });
@@ -154,7 +154,7 @@ describe('outbound handles', () => {
 
   it('records a write it could not deliver as sent with no answer', async () => {
     const handles = createOutboundHandles({ fetch: async () => { throw new Error('reset'); } });
-    const grant = handles.mint({ guestId: 'forge', providerId: 'ext-forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: Date.now() + 5_000 });
+    const grant = handles.mint({ guestId: 'forge', methods: SOURCE_CONTROL_OUTBOUND_METHODS, origin, credential, deadline: Date.now() + 5_000 });
     expect(await handles.serve({ bearer: grant.handle, body: { method: 'POST', path: '/x', body: '{}' } }))
       .toMatchObject({ status: 502, body: { error: { code: 'FORGE_UNREACHABLE' } } });
     expect(grant.outbound).toEqual([{ method: 'POST', status: 0 }]);

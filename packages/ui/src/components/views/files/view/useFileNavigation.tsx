@@ -269,7 +269,7 @@ export function useFileNavigationMask({ fileDocument, fileKinds, navigationReque
   return { shouldMaskEditorForPendingNavigation };
 }
 
-export function useFileNavigationRequests() {
+export function useFileNavigationRequests({ parked }: { parked: boolean }) {
   const pendingNavigationRafRef = React.useRef<number | null>(null);
   const pendingNavigationCycleRef = React.useRef<{ key: string; attempts: number; targetShown: boolean }>({ key: '', attempts: 0, targetShown: false });
 
@@ -281,9 +281,9 @@ export function useFileNavigationRequests() {
       }
     };
   }, []);
-  const pendingFileNavigation = useUIStore((state) => state.pendingFileNavigation);
+  const pendingFileNavigation = useUIStore((state) => (parked ? null : state.pendingFileNavigation));
   const setPendingFileNavigation = useUIStore((state) => state.setPendingFileNavigation);
-  const pendingFileFocusPath = useUIStore((state) => state.pendingFileFocusPath);
+  const pendingFileFocusPath = useUIStore((state) => (parked ? null : state.pendingFileFocusPath));
   const setPendingFileFocusPath = useUIStore((state) => state.setPendingFileFocusPath);
 
   return { pendingNavigationRafRef, pendingNavigationCycleRef, pendingFileNavigation, setPendingFileNavigation, pendingFileFocusPath, setPendingFileFocusPath };

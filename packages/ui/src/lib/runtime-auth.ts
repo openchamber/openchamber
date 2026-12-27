@@ -9,7 +9,6 @@ type RuntimeAuthCredential =
 type RuntimeAuthCredentialProvider = () => RuntimeAuthCredential | Promise<RuntimeAuthCredential>;
 
 type RuntimeUrlAuthFlight = {
-  id: number;
   abort: AbortController;
   waiting: number;
   abandoned: boolean;
@@ -129,8 +128,6 @@ export const readInjectedRuntimeApiBaseUrl = (): string => readInjectedRuntimeSn
 const readInjectedBearerToken = (): string => readInjectedRuntimeSnapshot()?.clientToken ?? '';
 
 const readInjectedExtraHeaders = (): Record<string, string> => readInjectedRuntimeSnapshot()?.requestHeaders ?? {};
-
-const readInjectedApiBaseUrl = (): string => readInjectedRuntimeApiBaseUrl();
 
 export const isRuntimeRelayPending = (): boolean => {
   if (getActiveRelayTunnel()) return false;
@@ -443,7 +440,7 @@ const postUrlAuthTokenMint = async (
       throw new Error('Relay runtime is not connected');
     }
     const suppliedBase = typeof apiBaseUrl === 'string' ? apiBaseUrl.trim() : '';
-    const base = switchedApiBaseUrl ?? (suppliedBase || readInjectedApiBaseUrl());
+    const base = switchedApiBaseUrl ?? (suppliedBase || readInjectedRuntimeApiBaseUrl());
     const response = relay
       ? await awaitWithAbortSignal(
           relay.fetch(route, { method: 'POST', headers, signal: deadline.signal }),
@@ -497,7 +494,6 @@ const startRuntimeUrlAuthFlight = (apiBaseUrl?: string | null): RuntimeUrlAuthFl
   const flightId = ++runtimeUrlAuthFlightId;
   const flightAbort = new AbortController();
   const flight: RuntimeUrlAuthFlight = {
-    id: flightId,
     abort: flightAbort,
     waiting: 0,
     abandoned: false,

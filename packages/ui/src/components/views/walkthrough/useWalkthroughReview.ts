@@ -6,6 +6,7 @@ import { useCallableModelProviders } from '@/hooks/useCallableModelProviders';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useGitStore } from '@/stores/useGitStore';
 import { type WalkthroughEntry, useWalkthroughStore } from '@/stores/useWalkthroughStore';
+import { withFullyOutdated } from './fullyOutdatedView';
 import { useWalkthroughStageProgress } from './useWalkthroughStageProgress';
 
 interface WalkthroughReviewOptions {
@@ -50,7 +51,9 @@ export const useWalkthroughReview = ({ directory, target, visible, needsSourceSe
     void load(directory, target, { language: activeLanguage, providerID: composerProviderId, modelID: composerModelId });
   }, [activeLanguage, composerProviderId, composerModelId, needsSourceSelection, directory, load, target, selectedModel, revision, visible, runtimeKey]);
 
-  const view = useMemo(() => needsSourceSelection ? null : buildWalkthroughView(entry.result), [needsSourceSelection, entry.result]);
+  const readinessReason = entry.readiness && !entry.readiness.ready ? entry.readiness.reason : undefined;
+  const builtView = useMemo(() => needsSourceSelection ? null : buildWalkthroughView(entry.result), [needsSourceSelection, entry.result]);
+  const view = useMemo(() => withFullyOutdated(builtView, readinessReason), [builtView, readinessReason]);
 
   const [activeStopId, setActiveStopId] = useState<string | null>(null);
   const [scrollToStopId, setScrollToStopId] = useState<string | null>(null);

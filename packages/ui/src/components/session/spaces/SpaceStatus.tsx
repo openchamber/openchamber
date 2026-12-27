@@ -203,16 +203,16 @@ export const SpaceStatusLines: React.FC<{
   );
 };
 
-export const SpaceStatusMark: React.FC<{ spaceId: string; className?: string }> = ({ spaceId, className }) => {
+export const SpaceStatusMark: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   const { t } = useI18n();
   const lines = useSpaceStatusLines(spaceId);
   if (lines.length === 0) return null;
   const tone = lines.reduce<StatusTone>((top, line) => (TONE_RANK[line.tone] > TONE_RANK[top] ? line.tone : top), 'note');
   if (tone === 'stopped') {
-    return <span className={cn('flex-shrink-0 typography-micro text-muted-foreground', className)}>{t('spaces.row.state.stopped')}</span>;
+    return <span className="flex-shrink-0 typography-micro text-muted-foreground">{t('spaces.row.state.stopped')}</span>;
   }
   return (
-    <span role="img" aria-label={lines[0]?.text} className={cn('inline-flex flex-shrink-0 items-center', TONE_CLASS[tone], className)}>
+    <span role="img" aria-label={lines[0]?.text} className={cn('inline-flex flex-shrink-0 items-center', TONE_CLASS[tone])}>
       <LineIcon tone={tone} className="size-3" />
     </span>
   );

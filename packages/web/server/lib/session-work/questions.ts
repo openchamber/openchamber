@@ -32,7 +32,7 @@ const SIGNS = {
   offers_agent: 'Does `answer` offer optional extra work the agent could do?',
 };
 const LOOKS_DONE_SIGNS: (keyof typeof SIGNS)[] = ['report', 'agent_continues', 'waits_reader', 'offers_agent'];
-const NEXT_STEP_SIGNS: (keyof typeof SIGNS)[] = ['agent_continues', 'waits_reader'];
+const NEXT_STEP_SIGNS: (keyof typeof SIGNS)[] = ['agent_continues', 'waits_reader', 'offers_agent'];
 const SIGN_THRESHOLD = 0.5;
 
 const REVIEW_READY = {
@@ -92,10 +92,8 @@ export const decideReviewReady = (answers: TurnEndAnswers | null | undefined) =>
 
 export const decideAssist = (answers: TurnEndAnswers | null | undefined) => {
   const recap = answerOf(answers, 'recap');
-  const continues = signOf(answers, 'agent_continues');
-  const waits = signOf(answers, 'waits_reader');
   return {
     recap: recap === null || recap >= RECAP_SKIP_BELOW,
-    suggestion: continues === null || waits === null || (continues && !waits),
+    suggestion: NEXT_STEP_SIGNS.some((id) => signOf(answers, id) !== false),
   };
 };

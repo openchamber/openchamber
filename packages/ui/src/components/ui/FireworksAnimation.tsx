@@ -189,7 +189,7 @@ export const FireworksAnimation: React.FC<{ isActive: boolean; burstKey: number;
   }
 
   return (
-    <div className="fireworks-overlay pointer-events-none" aria-hidden="true" data-burst-key={burstKey} data-particle={show.particle}>
+    <div className="fireworks-overlay pointer-events-none" aria-hidden="true" data-particle={show.particle}>
       {show.bursts.map((burst, burstIndex) => {
         const burstStyle: BurstStyle = {
           '--burst-delay': `${burst.delay}ms`,
