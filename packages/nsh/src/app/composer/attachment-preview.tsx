@@ -1,14 +1,14 @@
 import { signal } from "nsh";
 
 import { imageSaveModeForModel } from "@/components/chat/attachmentCitations";
-import { imageLoader, type GalleryItem } from "@/components/chat/message/imagePreviewSource";
+import type { GalleryItem } from "@/components/chat/message/imagePreviewSource";
 import type { ToolPopupContent } from "@/components/chat/message/types";
 import { findAttachmentPart, resolveAttachmentOpenTarget } from "@/lib/messages/attachmentPreview";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { openExternal } from "../../host/open";
-import { canSaveImages, saveImageFile } from "../../host/save-image";
+import { canSaveImages, pictureLoader, saveImageFile } from "../../host/save-image";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { dataUrlOf, type Attachment } from "../../ui/composer/attachments";
 import { ToolOutputDialog } from "../../ui/tool-output-dialog";
@@ -33,7 +33,7 @@ async function partOf(attachment: Attachment): Promise<{ filename: string; mime:
 }
 
 export const downloadImage = (item: GalleryItem) => {
-  const load = imageLoader(item);
+  const load = pictureLoader(item);
   if (!load || !canSaveImages) return null;
   return async () => saveImageFile(item.filename ?? "image.png", await load());
 };

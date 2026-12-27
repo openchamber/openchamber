@@ -15,6 +15,7 @@ import type { JsonValue } from "@/lib/opencode/model";
 import { useGuestToolPresentation } from "@/lib/guests/tool-presentation";
 import { isShellTool, isSubagentTool, isWriteTool } from "@/lib/opencode/tools";
 import { registerBackLayer } from "@/lib/mobileBackLayers";
+import { TABLET_LAYOUT_MIN_SHORT_SIDE_PX } from "@/lib/runtimeSurface";
 import { getLanguageFromExtension } from "@/lib/toolHelpers";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -27,6 +28,8 @@ import { FileTypeIcon } from "./file-type-icon";
 import { HighlightedCode } from "./highlighted-code";
 import { Icon } from "./icon";
 import { ImagePreviewCard } from "./image-preview-card";
+import { createGalleryPlace } from "./image-preview-gallery";
+import { ImagePreviewPhone } from "./image-preview-phone";
 import { JsonTreeView } from "./json-tree/json-tree-view";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { MermaidDiagram } from "./mermaid-diagram";
@@ -415,14 +418,33 @@ export function ToolOutputDialog(props: ToolOutputDialogProps) {
   });
   const shown = computed(() => props.popup.open);
   const picture = computed(() => Boolean(props.popup.image));
+  const phoneLayout = computed(() => {
+    const { width, height } = windowSize();
+    return props.isMobile && !(platform.os === "ios" && platform.idiom === "pad") && Math.min(width, height) < TABLET_LAYOUT_MIN_SHORT_SIDE_PX;
+  });
+  const place = createGalleryPlace();
+  effect(() => {
+    if (!shown()) place.opens(undefined);
+  });
   effect(() => {
     if (shown() && !picture()) return registerBackLayer(() => props.onOpenChange(false));
   });
 
   return () => {
+    if (picture() && phoneLayout()) return untracked(() => (
+      <ImagePreviewPhone
+        popup={props.popup}
+        place={place}
+        onOpenChange={props.onOpenChange}
+        onOpenChangeComplete={props.onOpenChangeComplete}
+        downloadImage={props.downloadImage}
+        testID={props.testID}
+      />
+    ));
     if (picture()) return untracked(() => (
       <ImagePreviewCard
         popup={props.popup}
+        place={place}
         onOpenChange={props.onOpenChange}
         onOpenChangeComplete={props.onOpenChangeComplete}
         downloadImage={props.downloadImage}

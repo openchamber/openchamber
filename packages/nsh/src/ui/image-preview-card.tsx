@@ -2,7 +2,7 @@ import { announce, cleanup, computed, effect, Image, keymap, PanResponder, platf
 import type { GestureResponderEvent, PinchEvent, PressEvent, WheelEvent } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { getCardLayout, stripHeight, titleRowFitsScaleControls } from "@/components/chat/message/imagePreviewLayout";
-import { exceedsPreviewLimits, imageLoader, type GalleryItem } from "@/components/chat/message/imagePreviewSource";
+import { exceedsPreviewLimits } from "@/components/chat/message/imagePreviewSource";
 import {
   clampOffset,
   clampScale,
@@ -25,16 +25,14 @@ import {
   type Rect,
   type Size,
 } from "@/components/chat/message/imageViewerMath";
-import type { ToolPopupContent } from "@/components/chat/message/types";
 import { registerBackLayer } from "@/lib/mobileBackLayers";
 import { springEase } from "@/lib/motion/springs";
-import { pictureDisplayName, savedPictureName } from "@/lib/pictureActions";
+import { pictureDisplayName } from "@/lib/pictureActions";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts";
 import { claimZoomCommands, type ZoomCommand } from "@/lib/zoomCommands";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { registerCloseTab } from "../host/close-tab-place";
-import { canSaveImages, saveImageFile } from "../host/save-image";
 import { direction, t } from "../lib/i18n";
 import { shortcutKeystroke } from "../ported/components/chat/column/useChatSearch";
 import { select } from "../state/bind";
@@ -46,6 +44,7 @@ import { ContentLoadingState, ContentState } from "./content-state";
 import { DIALOG_BACKDROP } from "./dialog/dialog";
 import { holdDialogOpen } from "./dialog/open-dialogs";
 import { Icon } from "./icon";
+import { downloadOf, galleryOf, openedIndex, type ImagePreviewProps } from "./image-preview-gallery";
 import { ImagePreviewStrip, type StripFocus } from "./image-preview-strip";
 import { createPictureBytes, drawsFromBytes } from "./picture-bytes";
 import { toast } from "./toast";
@@ -70,41 +69,14 @@ const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 const settleEase = springEase({ duration: 0.32, bounce: 0 });
 const percentLabel = (scale: number) => `${Math.round(scale * 100)}%`;
 
-export type ImagePreviewCardProps = {
-  popup: ToolPopupContent;
-  onOpenChange: (open: boolean) => void;
-  onOpenChangeComplete?: (open: boolean) => void;
-  downloadImage?: (item: GalleryItem) => (() => Promise<void>) | null;
-  isMobile: boolean;
-  testID?: string;
-};
+export type ImagePreviewCardProps = ImagePreviewProps & { isMobile: boolean };
 
-const galleryOf = (image: ToolPopupContent["image"]): GalleryItem[] => {
-  if (!image) return [];
-  const listed = Array.isArray(image.gallery) ? image.gallery.filter((item) => Boolean(item?.url)) : [];
-  if (listed.length > 0) return listed;
-  return [{ url: image.url, blob: image.blob, mimeType: image.mimeType, filename: image.filename, size: image.size, load: image.load }];
-};
-
-const openedIndex = (image: NonNullable<ToolPopupContent["image"]>, items: readonly GalleryItem[]): number => {
-  if (image.index !== undefined && image.index >= 0 && image.index < items.length) return image.index;
-  return Math.max(0, items.findIndex((item) => item.url === image.url));
-};
-
-const saveLoaded = (item: GalleryItem) => {
-  const load = canSaveImages ? imageLoader(item) : null;
-  if (!load) return null;
-  return async () => {
-    const blob = await load();
-    await saveImageFile(savedPictureName(item.filename, blob.type || item.mimeType || ""), blob);
-  };
-};
 export function ImagePreviewCard(props: ImagePreviewCardProps) {
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
   const open = computed(() => props.popup.open);
   const image = computed(() => props.popup.image);
   const items = computed(() => galleryOf(image()));
-  const chosen = signal(0);
+  const { index: chosen, view, opens } = untracked(() => props.place);
   const index = () => Math.min(chosen(), Math.max(0, items().length - 1));
   const current = computed(() => items()[index()]);
   const count = () => items().length;
@@ -124,7 +96,6 @@ export function ImagePreviewCard(props: ImagePreviewCardProps) {
   const failed = () => failedKey() === loadKey() || bytes.failed(current()?.url);
   const tooLarge = () => tooLargeKey() === loadKey() || exceedsPreviewLimits(current()?.blob);
   const natural = computed(() => sizes().get(current()?.url ?? "") ?? null);
-  const view = signal<ImageView | null>(null);
   const live = signal<ImageView | null>(null);
   const pageShift = signal(0);
   const dragging = signal(false);
@@ -224,8 +195,9 @@ export function ImagePreviewCard(props: ImagePreviewCardProps) {
     const source = image();
     if (!source) return;
     untracked(() => {
-      reset();
       failedKey.set(null);
+      if (!opens(source)) return;
+      reset();
       chosen.set(openedIndex(source, galleryOf(source)));
     });
   });
@@ -503,11 +475,7 @@ export function ImagePreviewCard(props: ImagePreviewCardProps) {
     commit(space, doubleTapView(from, space.picture, space.frame, focalOf(space, at), space.insets));
   });
 
-  const download = computed(() => {
-    const item = current();
-    if (!item) return null;
-    return props.downloadImage ? props.downloadImage(item) : saveLoaded(item);
-  });
+  const download = computed(() => downloadOf(current(), props.downloadImage));
   const save = () => {
     void download()?.().catch(() => toast.error(t("chat.image.downloadFailed")));
   };
