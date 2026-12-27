@@ -283,15 +283,15 @@ export function ContextPanel(props: ContextPanelProps) {
     else props.onResizeEnd?.(size, "zone");
   };
   let focusSink: ViewRef | undefined;
-  const sinkTakesFocus = signal(false);
+  const sinkFocused = signal(false);
+  const sinkLeft = signal(false);
+  const sinkTakesFocus = () => sinkFocused() || (open() && !sinkLeft());
   let previouslyOpen = false;
   effect(() => {
     const now = open();
-    if (now && !previouslyOpen) {
-      sinkTakesFocus.set(true);
-      focusSink?.focus();
-    }
+    if (now && !previouslyOpen) focusSink?.focus();
     if (!now) {
+      sinkLeft.set(false);
       stopFollowing();
       liveSize.set(null);
     }
@@ -365,7 +365,7 @@ export function ContextPanel(props: ContextPanelProps) {
         : { width: open() ? size() : closedSize(), maxWidth: "100%" }}
     >
       <PageRoot surface="context">{() => <>
-      <View class="absolute size-px opacity-0" ref={(ref) => { focusSink = ref; }} focusable={sinkTakesFocus()} onBlur={() => sinkTakesFocus.set(false)} />
+      <View class="absolute size-px opacity-0" ref={(ref) => { focusSink = ref; }} focusable={sinkTakesFocus()} onFocus={() => sinkFocused.set(true)} onBlur={() => { sinkFocused.set(false); sinkLeft.set(untracked(open)); }} />
       {open() && !center() ? (
         <View
           testID={id("resize")}
