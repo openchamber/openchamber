@@ -229,7 +229,7 @@ impl StreamedText {
 
 /// React's `projectAssistantContent`: in a page, a text with anything after it in its step has ended.
 /// React reads no page while the stream tells the step whole (`followed_live`), so there the stream ends its text.
-fn seal_followed(transcript: &KitTranscript, message: &mut Message, followed_live: bool) {
+pub(super) fn seal_followed(transcript: &KitTranscript, message: &mut Message, followed_live: bool) {
     if open_step(message).is_none() { return; }
     let Message::Assistant(step) = message else { return };
     let at = find(transcript, &step.id);

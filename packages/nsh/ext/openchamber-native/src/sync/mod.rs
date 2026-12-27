@@ -2610,6 +2610,24 @@ mod tests {
     }
 
     #[test]
+    fn a_text_before_a_running_tool_has_ended_in_a_chat_read_ahead() {
+        let running = json!({"type": "tool", "id": "call_quiet", "name": "read", "time": {"created": 1}, "state": {"status": "running", "input": {}}});
+        for (id, tool, ends) in [("working", Some(running), true), ("writing", None, false)] {
+            let mut store = store_with_open("open");
+            store.reading_ahead.insert(id.into(), false);
+            let content: Vec<_> = [json!({"type": "text", "text": "Reading the notes."})].into_iter().chain(tool).collect();
+            let step = json!({"id": "msg_running", "type": "assistant", "time": {"created": 1}, "content": content});
+            let page = WireMessagePage { messages: vec![super::model::parse_message(&step).unwrap()], ..WireMessagePage::default() };
+            assert!(!store.finish_read_ahead(id, super::read_ahead::plan(id), Ok(super::Window::from_tail(page)), Ok(false)));
+            assert!(store.select_main_history(id.into()));
+            assert!(!super::needs_read(store.chat.history_ready, &store.chat.paging.coverage), "nothing reads it again");
+            let Message::Assistant(step) = &store.chat.transcript.as_ref().unwrap().messages[0] else { panic!("no step") };
+            let super::model::Part::Text { text, completed } = &step.parts[0] else { panic!("no text") };
+            assert_eq!((text.as_str(), completed.get().is_some()), ("Reading the notes.", ends), "{id}");
+        }
+    }
+
+    #[test]
     fn a_history_read_ahead_shows_in_a_session_opened_meanwhile_but_never_replaces_what_it_read() {
         let mut store = store_with_open("before");
         store.reading_ahead.insert("open".into(), false);

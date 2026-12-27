@@ -7,6 +7,7 @@ use std::task::Poll;
 
 use super::history_page::PageError;
 use super::history_tail::{Coverage, CursorUpdate, ReadPlan, Window, read_window};
+use super::streamed_text::seal_followed;
 use super::{Drain, KitTranscript, Store, encode, history_cache, hub_get, model, remember_history_directory, reread_open_session, with_store};
 
 pub(super) async fn read(id: String) {
@@ -57,7 +58,7 @@ impl Store {
     /// read again, which settles whatever passed in between.
     pub(super) fn finish_read_ahead(&mut self, id: &str, plan: ReadPlan, window: Result<Window, PageError>, reverted: Result<bool, String>) -> bool {
         let stale = self.reading_ahead.remove(id);
-        let Ok(window) = window else { return false };
+        let Ok(mut window) = window else { return false };
         // A staged revert hides messages, which only opening the session works out.
         let (Some(stale), Ok(false)) = (stale, reverted) else {
             self.release_detached_messages(id, Some(&window.messages));
@@ -75,6 +76,9 @@ impl Store {
             return true;
         }
         let mut transcript = KitTranscript { session: id.to_owned(), ..KitTranscript::default() };
+        for message in &mut window.messages {
+            seal_followed(&transcript, message, false);
+        }
         let (cursor, _) = plan.commit(&mut transcript, &mut None, &HashSet::new(), window);
         let CursorUpdate::Replace(cursor) = cursor else { return false };
         self.park_ahead(id.to_owned(), transcript, cursor, stale);
