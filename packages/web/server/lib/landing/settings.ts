@@ -28,7 +28,7 @@ export function describeSettings(project: string, { branch, proof, command, minu
     `When an agent finishes, OpenChamber puts its changes on branch "${branch}" by itself, without asking you each time.`,
     proof ? `First it checks them with "${proof}" ${limit}; if that fails, the agent gets them back to fix.` : null,
     !proof && !command ? 'Nothing is run to check them: the lead agent looks at each change first.' : null,
-    command ? `It uses the project's own command "${command}" ${limit}, which may also send them to a server.` : 'They stay on this computer: nothing is pushed.',
+    command ? `It uses the project's own command "${command}" ${limit}, which can also push them, for example to GitHub.` : 'They stay on this computer: nothing is pushed.',
     parallel > 1 ? `Up to ${parallel} at a time.` : null,
     `Project: ${project}.`,
     copies ? `Agents work in: ${copies}.` : null,

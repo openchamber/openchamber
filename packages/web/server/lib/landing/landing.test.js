@@ -160,7 +160,7 @@ describe('turning landing on', () => {
   it('says on the card that the own command of a project may push', async () => {
     const runtime = server();
     const { runId } = await runtime.execute(LEAD, { landing: { branch: 'work', command: 'sh land.sh', minutes: 1 } });
-    expect(runs.get(runId).script).toContain('may also send them to a server');
+    expect(runs.get(runId).script).toContain('can also push them, for example to GitHub');
     expect(runs.get(runId).script).not.toContain('nothing is pushed');
   });
 
