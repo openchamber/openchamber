@@ -108,7 +108,7 @@ export function filePreviewStyles(text: number): TextViewStyles {
   const [heading1, heading2, heading3, heading4, heading5, heading6] = FILE_HEADING_SCALE.map((scale) => ({ fontSize: text * scale, lineHeight: text * scale * 1.3 }));
   const code = text - 2;
   const inlineCode = { fontSize: code, lineHeight: code * 1.25 };
-  return {
+  const styles = {
     root: body,
     heading1, heading2, heading3, heading4, heading5, heading6,
     orderedList: inPage() ? { paddingStart: text * 2 - 20 } : undefined,
@@ -117,6 +117,19 @@ export function filePreviewStyles(text: number): TextViewStyles {
     codeBlockCode: { fontSize: code, lineHeight },
     tableCell: body,
     tableHeaderCell: body,
+  };
+  if (inPage()) return styles;
+  const script = { fontSize: rem(0.875) };
+  return {
+    ...styles,
+    superscript: script,
+    subscript: script,
+    footnoteReference: script,
+    small: { fontSize: "1em" },
+    keyboard: { fontSize: "1em" },
+    footnotes: body,
+    footnote: body,
+    footnoteLabel: body,
   };
 }
 

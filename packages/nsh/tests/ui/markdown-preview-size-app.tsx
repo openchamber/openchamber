@@ -8,7 +8,7 @@ import { followInterfaceScale } from "../../src/app/interface-scale";
 import { t } from "../../src/lib/i18n";
 import { FileMarkdownPreview } from "../../src/ui/render-file-markdown-preview";
 
-const CONTENT = "# Title\n\nBody text\n\n## Part\n\n| Head |\n| --- |\n| Cell |\n\n```text\nfirst\nsecond\n```\n";
+const CONTENT = "# Title\n\nBody text\n\n## Part\n\n| Head |\n| --- |\n| Cell |\n\nWords<sup>upper</sup> and<sub>lower</sub> with <small>smalltext</small> and <kbd>keycap</kbd> noted[^1]\n\n# Large<sup>raised</sup>\n\n[^1]: Notetext\n\n```text\nfirst\nsecond\n```\n";
 const editor = signal(12);
 followInterfaceScale();
 
