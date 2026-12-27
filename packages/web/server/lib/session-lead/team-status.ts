@@ -1,7 +1,7 @@
 import { describeItem } from '../dispatch-results/bound-wait.js';
 import type { WaitNote } from '../dispatch-results/report.js';
 import type { DispatchEntry } from '../dispatch-results/runtime.js';
-import { currentWait, firstEstimate, isOverEstimate } from '../dispatch-results/status-delivery.js';
+import { currentWait, firstEstimate, isHung, isOverEstimate } from '../dispatch-results/status-delivery.js';
 import type { poolStatus } from '../pools/status.js';
 import { isString } from '../shared/guards.js';
 import type { createDirections } from './directions.js';
@@ -145,6 +145,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
         lastProgressAt: steps.get(key) ?? (Math.max(worker.idle ?? 0, report?.at ?? 0) || null),
         lastReport: report ? { state: report.state, at: report.at, summary: shorten(report.text) } : null,
         wait, idle: state === 'idle', stalled: measured ? isOverEstimate(measured, now) : wait ? null : false,
+        hung: state === 'waiting' && measured !== undefined && isHung(measured, now),
         assignmentId: assignment?.id ?? null, assignedAt, assignments: assignment?.total ?? (assignedAt === null ? 0 : 1),
         trackId: assignment ? assignment.direction ?? tracks.find(({ assignmentIds }) => assignmentIds?.includes(assignment.id))?.id ?? null : null,
         tokens: worker.tokens ?? null, cost: worker.cost ?? null,

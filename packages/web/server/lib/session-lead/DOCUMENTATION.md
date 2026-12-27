@@ -128,6 +128,8 @@ Squads. It writes nothing and calls no model.
 - `stalled` is the dispatch rule (`isOverEstimate`): a wait at least twice its
   first estimate old. It is null for a wait without an estimate, which a held
   answer and a note from an older machine are. It overlaps the states.
+- `hung` is the rule that wakes the lead (`isHung`), for a member in state
+  `waiting` only. The board lists these as stuck.
 - `wait` shows the episode as `../dispatch-results/` measures it: the age from
   its first report and its first estimate, also for a local child whose turn
   is still open, which stays `working`. A machine's child in an open turn

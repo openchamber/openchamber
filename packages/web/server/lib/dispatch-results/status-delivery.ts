@@ -148,6 +148,10 @@ export const firstEstimate = (wait: Pick<Waiting, 'first' | 'minutes'>) => wait.
 
 const overEstimateAt = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>) => wait.since + OVER_ESTIMATE_FACTOR * firstEstimate(wait) * MINUTE_MS;
 
+const hungAfter = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>) => wait.since + Math.max(HUNG_AFTER_MIN, HUNG_FACTOR * firstEstimate(wait)) * MINUTE_MS;
+
+export const isHung = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>, now: number) => now >= hungAfter(wait);
+
 export const isOverEstimate = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>, now: number) => now >= overEstimateAt(wait);
 
 const toldAll = (wait: Waiting) => Boolean(wait.escalated || (wait.overTold && wait.stopAsked));
@@ -593,8 +597,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       reason = 'nothing-runs';
     }
     const runs = work === null || work.running.length > 0;
-    const hungAt = wait.since + Math.max(HUNG_AFTER_MIN, HUNG_FACTOR * firstEstimate(wait)) * MINUTE_MS;
-    if (wait.checkIns >= CHECK_INS_BEFORE_PARENT && runs && (wait.hungTold || now() < hungAt)) {
+    if (wait.checkIns >= CHECK_INS_BEFORE_PARENT && runs && (wait.hungTold || !isHung(wait, now()))) {
       nothingRunsSince.delete(entry.id);
       return { hold: waitCheckMs, newTurn: false };
     }

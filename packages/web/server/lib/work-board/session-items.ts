@@ -32,7 +32,7 @@ const place = (member: Member, now: number): Placed => {
   switch (state) {
     case 'blocked': return { state: 'needs decision', since, why: 'waits for an answer or an approval in its session' };
     case 'needs-decision': return { state: 'needs decision', since, why: report };
-    case 'working': case 'waiting': return { state: 'working', since, stuck: member.stalled === true, why: waitText(member) };
+    case 'working': case 'waiting': return { state: 'working', since, stuck: member.hung, why: waitText(member) };
     case 'done': return { state: 'submitted', since, why: report };
     case 'failed': return { state: 'stopped', since, why: `failed: ${report ?? 'no reason given'}` };
     case 'unknown': return { state: 'working', since: lastReport?.at ?? null, why: 'state not confirmed yet, its machine has not answered' };

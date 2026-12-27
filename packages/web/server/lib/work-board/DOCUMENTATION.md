@@ -13,7 +13,9 @@ projection over what other modules store. The only thing it owns is the
   lock or a pause), `working` (also while it waits on its own build or timer),
   `submitted`, `needs decision`, `stopped` (ended without a result or failed),
   `landed`, `dropped`. A stuck item is `working` with `stuck: true`, listed
-  with the stopped ones.
+  with the stopped ones. A session is stuck by the rule that wakes its lead
+  (`isHung`): it waits, and for at least 2 hours and 4 times its first estimate.
+  A session in a turn is never stuck by the age of its wait.
 - Sessions come from `lead.team`'s projection
   (`../session-lead/team-status.ts`). A session that is not a lead has no
   roster or recorded reports, so `observe.ts` feeds the same projection from

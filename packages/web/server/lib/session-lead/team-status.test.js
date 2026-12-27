@@ -92,7 +92,7 @@ it('places every member in one state and counts them', async () => {
     model: 'p/m', stateSince: NOW - 39 * MINUTE, stalled: false, idle: false,
     wait: { for: 'the build', ageMinutes: 39, firstEstimate: 20, estimate: 60, reports: 3, running: ['shell sh_1 (bun run build)'] },
   });
-  expect((await member('over')).stalled).toBe(true);
+  expect(await member('over')).toMatchObject({ stalled: true, hung: false });
   expect(await member('held')).toMatchObject({ stalled: null, wait: { firstEstimate: null, ageMinutes: 1 } });
   expect(await member('free')).toMatchObject({ idle: true, stateSince: 5, wait: undefined });
   expect((await member('done')).lastReport.summary.length).toBeLessThanOrEqual(240);
@@ -193,4 +193,13 @@ it('says its answer is incomplete before the index is ready and refuses a sessio
   expect(await read()).toMatchObject({ complete: false, totals: { unknown: 1, idle: 0 } });
   await expect(server.actions.execute('lead.team', {}, 'ses_a')).rejects.toMatchObject({ status: 409 });
   await expect(server.actions.execute('lead.team', { sessionId: owner }, null)).rejects.toMatchObject({ status: 400 });
+});
+
+it('calls a wait hung by the rule that wakes the lead, and never while the child works', async () => {
+  const wait = (id, minutes) => ({ ...waitingEntry(id, minutes), waiting: { ...waitingEntry(id, minutes).waiting, first: 45, minutes: 45 } });
+  const { member } = await start({ rows: [child('ses_late'), child('ses_hung'), child('ses_busy')], waits: [wait('ses_late', 110), wait('ses_hung', 181), wait('ses_busy', 181)] });
+  busy('ses_busy');
+  expect(await member('ses_late')).toMatchObject({ state: 'waiting', stalled: true, hung: false });
+  expect(await member('ses_hung')).toMatchObject({ state: 'waiting', hung: true });
+  expect(await member('ses_busy')).toMatchObject({ state: 'working', hung: false });
 });

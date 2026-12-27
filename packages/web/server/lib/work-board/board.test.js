@@ -251,3 +251,17 @@ it('takes a session off the list to judge when the lead sends it new work', asyn
   expect(judge).toBeUndefined();
   expect(working).toContain('ses_done');
 });
+
+it('lists a session past its estimate as working until its wait counts as hung', async () => {
+  const member = (sessionId, hung) => ({
+    sessionId, title: sessionId, machine: null, model: 'p/m', state: 'waiting', stateSince: NOW - 110 * MINUTE, lastProgressAt: null, lastReport: null,
+    wait: { for: 'the landing', since: NOW - 110 * MINUTE, ageMinutes: 110, firstEstimate: 45, estimate: 45, reports: 2, running: [] },
+    idle: false, stalled: true, hung, assignmentId: null, assignedAt: null, assignments: 1, trackId: null, tokens: 1, cost: 0,
+    subtree: { agents: 0, active: 0, tokens: null, cost: null },
+  });
+  const readTeam = async () => ({ at: NOW, complete: true, members: [member('ses_late', false), member('ses_hung', true)], squads: [], totals: { tokens: 1, cost: 0, missingTokens: 0, lead: { tokens: 0 } } });
+  const { 'Stopped or stuck': stuck, Working: working } = sections((await board({ readTeam }).execute(owner, {})).board);
+  expect(stuck).toContain('ses_hung');
+  expect(stuck).not.toContain('ses_late');
+  expect(working).toContain('waits for the landing, 110 min so far, first estimate 45 min');
+});
