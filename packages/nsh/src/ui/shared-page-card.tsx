@@ -42,6 +42,7 @@ export type SharedPageCardProps = {
   sendSharePageMessage?: (sessionId: string, callId: string, text: string) => Promise<SharePageGroup>;
   fetchSharePagePreview?: (sessionId: string, callId: string) => Promise<string>;
   isSharingTurnedOff?: (error: Error) => boolean;
+  pageBelow?: "page" | "block" | undefined;
   testID?: string;
 };
 
@@ -347,7 +348,7 @@ export function SharedPageCard(props: SharedPageCardProps) {
     if (current.turnedOff) {
       return [
         props.plainPage,
-        <Text testID={props.testID} class="mb-2 text-[13px] leading-[19.5px] text-muted-foreground">
+        <Text testID={props.testID} class={cx("text-[13px] leading-[19.5px] text-muted-foreground", !props.pageBelow && "mb-2")}>
           {current.sentBeforeTurnedOff ? t("chat.sharePage.turnedOffAfterSend") : t("chat.sharePage.turnedOff")}
         </Text>,
       ];
@@ -361,7 +362,7 @@ export function SharedPageCard(props: SharedPageCardProps) {
     ) : null;
 
     return (
-      <View testID={props.testID} class="my-2 rounded-xl bg-oc-tile px-3 py-2.5">
+      <View testID={props.testID} class={cx("mt-2 rounded-xl bg-oc-tile px-3 py-2.5", !props.pageBelow && "mb-2")}>
         <View class="min-w-0 flex-row items-center gap-2">
           <Icon name="send-plane" class="size-4 shrink-0 text-muted-foreground" />
           <Text testID={shared.id("title")} class="min-w-0 shrink truncate text-[13.5px] leading-[20px] text-foreground">{title}</Text>

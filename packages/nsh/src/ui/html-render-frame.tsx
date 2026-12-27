@@ -59,6 +59,7 @@ export type ShownPageProps = {
   toggleAnnotation?: (partId: string, title: string) => void;
   selectionMenuProps?: (messageId: string, contained: boolean) => SelectionMenuProps;
   isMobile?: boolean;
+  pageBelow?: "page" | "block" | undefined;
   isVSCodeRuntime?: boolean;
   dispatchPageWaiting?: (partId: string) => void;
   revealNote?: (page: ViewRef) => void;
@@ -82,21 +83,21 @@ export function ShownPage(props: ShownPageProps) {
     const current = page();
     return current?.share && ask() ? { ...current, share: current.share } : null;
   });
-  const PlainPage = () => (
+  const PlainPage = (plain: { pageBelow?: "page" | "block" | undefined }) => (
     <>
       <If when={ask() ? page()?.ui : undefined}>
-        {(source) => <UiPageFrame part={props.part} source={source()} ask={ask() ?? { kind: "show" }} directory={props.directory} answerRenderedPage={props.answerRenderedPage} dispatchPageWaiting={props.dispatchPageWaiting} chatActionUnavailable={props.chatActionUnavailable} testID={props.testID} />}
+        {(source) => <UiPageFrame part={props.part} source={source()} ask={ask() ?? { kind: "show" }} directory={props.directory} answerRenderedPage={props.answerRenderedPage} dispatchPageWaiting={props.dispatchPageWaiting} chatActionUnavailable={props.chatActionUnavailable} pageBelow={plain.pageBelow} testID={props.testID} />}
       </If>
       <If when={ask() && !page()?.ui ? page()?.html : undefined}>
-        {(html) => <HtmlPage {...props} html={html()} title={page()?.title || t("chat.htmlRender.untitled")} ask={ask() ?? { kind: "show" }} />}
+        {(html) => <HtmlPage {...props} pageBelow={plain.pageBelow} html={html()} title={page()?.title || t("chat.htmlRender.untitled")} ask={ask() ?? { kind: "show" }} />}
       </If>
     </>
   );
   return (
     <>
-      <If when={!share()}><PlainPage /></If>
+      <If when={!share()}><PlainPage pageBelow={props.pageBelow} /></If>
       <If when={share()}>
-        {(shared) => <SharedPageCard available={!props.isVSCodeRuntime} {...props.sharedPageProps} part={props.part} page={shared()} plainPage={<PlainPage />} testID={props.testID} />}
+        {(shared) => <SharedPageCard available={!props.isVSCodeRuntime} {...props.sharedPageProps} part={props.part} page={shared()} plainPage={<PlainPage />} pageBelow={props.pageBelow} testID={props.testID} />}
       </If>
     </>
   );
@@ -276,7 +277,7 @@ function HtmlPage(props: ShownPageProps & { html: string; title: string; ask: Re
   return () => {
     const html = loaded();
     return (
-      <View ref={(node) => { pageView = node; }} testID={props.testID} class="group my-2">
+      <View ref={(node) => { pageView = node; }} testID={props.testID} class={`group mt-2 ${props.pageBelow ? "" : "mb-2"}`}>
         {waiting() && offline() ? <Text class={`${META} text-muted-foreground`}>{t("connection.unavailable.reconnectToSubmit")}</Text> : null}
         {!props.isMobile ? (
           <View class={`h-6 flex-row items-center justify-end gap-0.5 ${props.isAnnotating ? "opacity-100" : "opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-has-focus-visible:opacity-100 pointer-coarse:opacity-100"}`}>

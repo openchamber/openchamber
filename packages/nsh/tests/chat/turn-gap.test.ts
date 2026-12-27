@@ -77,3 +77,15 @@ test("a report the server still holds is not the turn the session works in", () 
     expect(lastTurn(turns)?.id).toBe("u1");
   }
 });
+
+const pageCall: PartShell = { ...part("a1", "tool"), tool: "openchamber_render" };
+const pageState = () => JSON.stringify({ status: "completed", input: { action: "render.page", parameters: { title: "Header", ui: "root = Bogus()" } }, content: [], metadata: { openchamber: { ok: true } } });
+const flush = (parts: PartShell[]) => turnRows(splitTurns([prompt("u1"), reply("a1", "stop", parts)])[0], { open: new Set() }, false, pageState)
+  .filter((row) => row.kind === "text" || row.kind === "page")
+  .map((row) => `${row.kind}${row.flushAbove ? " above" : ""}${row.flushBelow ? ` ${row.flushBelow} below` : ""}`);
+
+test("a page holds the gap to the texts and pages beside it, and texts apart from it keep their own", () => {
+  expect(flush([part("a1", "text"), pageCall, part("a1", "text", 1)])).toEqual(["text block below", "page", "text above"]);
+  expect(flush([{ ...pageCall, id: "p1" }, { ...pageCall, id: "p2" }])).toEqual(["page block below", "page"]);
+  expect(flush([part("a1", "text"), part("a1", "text", 1)])).toEqual(["text", "text"]);
+});

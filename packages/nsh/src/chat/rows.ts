@@ -81,7 +81,9 @@ type RowContent =
       changedFiles: TurnChangedFile[];
     };
 
-export type Row = RowContent & { gapBelow?: true };
+export type PageBelow = "page" | "block";
+
+export type Row = RowContent & { gapBelow?: true; flushAbove?: boolean; flushBelow?: PageBelow | undefined };
 
 export type Summary = ActivityCounts;
 
@@ -293,6 +295,15 @@ function withGapBelow(turn: Turn, rows: Row[], lineFollows: boolean, showReasoni
   return rows.with(-1, { ...last, gapBelow: true });
 }
 
+function collapseAroundPages(rows: readonly Row[]): Row[] {
+  return rows.map((row, index) => {
+    const next = rows[index + 1];
+    const flushAbove = row.kind === "text" && rows[index - 1]?.kind === "page";
+    const flushBelow = (row.kind === "text" || row.kind === "page") && next?.kind === "page" ? (next.block ? "block" : "page") : undefined;
+    return flushAbove || flushBelow ? { ...row, flushAbove, flushBelow } : row;
+  });
+}
+
 function noticeRow(turnId: string, notice: MessageShell, depth = 0, underPrompt = false): Row {
   return { kind: "notice", key: `n:${notice.id}`, turnId, depth, messageId: notice.id, notice, underPrompt };
 }
@@ -394,6 +405,7 @@ export function turnRows(
       } else blocks.push({ rows: [row], messageId: run.phase === null ? item.messageId : undefined, pinned, note, group: false });
     }
   });
+  for (const block of blocks) if (!block.group) block.rows = collapseAroundPages(block.rows);
   rows.push(...foldedRows(turn, blocks, expansion, { live: live && isLastTurn, inWorkView, final, reasoning, items, states, shownIds }));
   const last = turn.assistant.at(-1);
   const retrying = last && live ? retryNotice(last) : null;

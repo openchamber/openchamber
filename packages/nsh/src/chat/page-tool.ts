@@ -46,5 +46,6 @@ export function readShownPage(part: PartShell, readToolState: (id: string) => st
   return {
     part: { type: "tool", id: part.id, messageID: part.messageId, tool: part.tool, callID, state } satisfies Omit<ToolPart, "sessionID">,
     waits: page.ask.kind === "waiting",
+    block: page.ui !== undefined,
   };
 }

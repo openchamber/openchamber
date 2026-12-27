@@ -470,8 +470,13 @@ export function TextRow(props: {
     const source = row.live ? null : NativeTranscript.finalizedResultSource(row.partId);
     return source ? parseGeneratedJsonResult(source) : null;
   });
+  const margins = () => {
+    if (result()) return "my-4";
+    const { flushAbove, flushBelow } = props.row();
+    return `${flushAbove ? "" : "mt-1"} ${flushBelow ? "" : "mb-1"}`;
+  };
   return (
-    <View ref={(node: ViewRef) => view.set(node)} class={`group/answer-unit relative ${result() ? "my-4" : "my-1"}`} style={indent(props.row().depth)}>
+    <View ref={(node: ViewRef) => view.set(node)} class={`group/answer-unit relative ${margins()}`} style={indent(props.row().depth)}>
       <SelectionTint group="answer" class="-inset-x-2.5 -bottom-1.5 -top-1 rounded-xl" selection={props.selection} />
       <SelectionMark kind="answer" selection={props.selection} showCheckbox={() => props.row().opensAnswer === true} />
       <If when={result()} else={

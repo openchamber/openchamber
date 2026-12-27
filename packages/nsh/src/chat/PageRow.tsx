@@ -135,6 +135,7 @@ export function PageRow(props: {
       mergePageNote={withPageNote}
       revealNote={props.revealNote}
       isMobile={mobile}
+      pageBelow={props.row().flushBelow}
       testID={`shown-page-${props.row().partId}`}
     />
   );

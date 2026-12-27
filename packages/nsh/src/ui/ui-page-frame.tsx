@@ -26,6 +26,7 @@ export type UiPageFrameProps = {
   answerRenderedPage?: (answer: RenderedPageAnswer) => Promise<void>;
   dispatchPageWaiting?: (pageId: string) => void;
   chatActionUnavailable?: () => boolean;
+  pageBelow?: "page" | "block" | undefined;
   testID?: string;
 };
 
@@ -111,8 +112,14 @@ export function UiPageFrame(props: UiPageFrameProps) {
   const drawn = computed(() => parseUiBlock(props.source, true, false, extensions().blocks).kind === "ready");
   const saysStatus = computed(() => answeredSummary() !== undefined || !["show", "later"].includes(shownAsk().kind));
 
+  const marginBelow = () => {
+    const wide = drawn() && !saysStatus();
+    if (props.pageBelow) return wide && props.pageBelow === "page" ? "mb-1" : "";
+    return wide ? "mb-3" : "mb-2";
+  };
+
   return (
-    <View testID={props.testID} class={drawn() ? (saysStatus() ? "mt-3 mb-2" : "my-3") : "my-2"}>
+    <View testID={props.testID} class={`${drawn() ? "mt-3" : "mt-2"} ${marginBelow()}`}>
       <UiBlock
         testID={id("block")}
         source={props.source}
