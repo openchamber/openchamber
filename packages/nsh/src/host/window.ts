@@ -495,7 +495,7 @@ export function installDesktopShell<Bridge extends object>(bridge: Bridge, ident
 }
 
 export function emitToPackagesUi<Detail>(event: string, detail?: Detail): void {
-  windowEvents.dispatchEvent(detail === undefined ? new Event(event) : new CustomEvent(event, { detail }));
+  globalThis.dispatchEvent(detail === undefined ? new Event(event) : new CustomEvent(event, { detail }));
 }
 
 type HostWindowEvents = Pick<EventTarget, "addEventListener" | "removeEventListener" | "dispatchEvent">;

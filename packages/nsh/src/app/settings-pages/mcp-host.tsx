@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { cleanup, computed, signal } from "nsh";
 
 import { applyImportedMcpToDraft, parseImportedMcpSnippet } from "@/components/sections/mcp/mcpImport";
 import { MCP_DRAFT_OAUTH_UNSET, readCarriedOAuth } from "@/components/sections/mcp/mcpDraft";
@@ -9,6 +9,7 @@ import { useMcpSavedOAuthReconnect } from "@/hooks/useMcpSavedOAuthReconnect";
 import { locationOf } from "@/lib/locations/location";
 import type { McpServerStatus } from "@/lib/opencode/model";
 import { getRuntimeKey } from "@/lib/runtime-switch";
+import { captureDraftGuard } from "@/lib/settings/draft-guard";
 import {
   codemodeChoiceOf,
   envRecordToArray,
@@ -127,14 +128,6 @@ export function McpPageHost(props: { testID?: string }) {
   const configsLoaded = select(useMcpConfigStore, (state) => hasLoadedMcpConfigsForDirectory(state, directory()));
   const mcpStatus = select(useMcpStore, (state) => state.getStatusForDirectory(directory()));
   const diagnostics = select(useMcpStore, (state) => state.getDiagnosticForDirectory(directory()));
-  effect(() => {
-    const current = directory();
-    const selected = selectedName();
-    untracked(() => {
-      if (selected) return;
-      void useMcpStore.getState().ensureFresh({ directory: current, silent: true, maxAgeMs: 60_000 });
-    });
-  });
   const policy = useHook(() => useIntegrationPolicyState(directory()));
   const mcpApps = useHook(() => useExperimentalFlagSetting(MCP_APPS_SETTING, () => undefined), [provide(SettingsDirectoryContext, () => directory())]);
 
@@ -204,8 +197,25 @@ export function McpPageHost(props: { testID?: string }) {
   });
 
   const config = useMcpConfigStore.getState();
-  const hasServer = computed(() => server() !== null);
-  const Editor = () => (
+  const Grid = () => (
+    <McpGrid
+      testID={props.testID}
+      settingsDirectory={directory()}
+      servers={servers()}
+      configsLoaded={configsLoaded()}
+      mcpStatus={mcpStatus()}
+      mcpApps={mcpApps()}
+      isBlocked={(resource) => policy().isBlocked(resource)}
+      refreshStatus={(options) => useMcpStore.getState().refresh(options)}
+      getErrorForDirectory={(current) => useMcpStore.getState().getErrorForDirectory(current)}
+      setSelectedMcp={config.setSelectedMcp}
+      setMcpDraft={config.setMcpDraft}
+      loadMcpConfigs={config.loadMcpConfigs}
+      deleteMcp={config.deleteMcp}
+      projectSelector={target.projectSelector()}
+    />
+  );
+  return (
     <McpPage
       testID={props.testID}
       server={server()}
@@ -226,30 +236,13 @@ export function McpPageHost(props: { testID?: string }) {
         store.setMcpDraft(null);
         store.setSelectedMcp(name);
       }}
+      captureDraft={() => captureDraftGuard(useMcpConfigStore.getState().mcpDraft, () => useMcpConfigStore.getState().mcpDraft)}
       refreshStatus={refreshStatus}
       changeConnection={changeConnection}
       automaticReconnectAllowed={(allowed) => reconnectAllowed.set(allowed)}
       skipReconnect={() => reconnect().skipReconnect()}
       importDraft={importDraft}
+      grid={<Grid />}
     />
   );
-  const Grid = () => (
-    <McpGrid
-      testID={props.testID}
-      settingsDirectory={directory()}
-      servers={servers()}
-      configsLoaded={configsLoaded()}
-      mcpStatus={mcpStatus()}
-      mcpApps={mcpApps()}
-      isBlocked={(resource) => policy().isBlocked(resource)}
-      refreshStatus={(options) => useMcpStore.getState().refresh(options)}
-      getErrorForDirectory={(current) => useMcpStore.getState().getErrorForDirectory(current)}
-      setSelectedMcp={config.setSelectedMcp}
-      setMcpDraft={config.setMcpDraft}
-      loadMcpConfigs={config.loadMcpConfigs}
-      deleteMcp={config.deleteMcp}
-      projectSelector={target.projectSelector()}
-    />
-  );
-  return () => (hasServer() ? <Editor /> : <Grid />);
 }

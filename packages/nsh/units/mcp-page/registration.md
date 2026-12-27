@@ -56,6 +56,7 @@ import icon_user_3 from "./user-3.svg";
 - `server`, `directory`, `runtimeKey`, `hasCheckout`, `isRemoteDirectory`, and `names` are the selection, target and catalog values read by the React page.
 - `mutations`, `onBack` and `onCreated` correspond to the MCP config store writes and selection changes.
 - `runtime`, `refreshStatus` and `changeConnection` carry the policy and runtime store results and actions.
+- `captureDraft` is React's `captureDraftGuard` for the draft being created. `grid` is the list the page shows while no server is selected.
 - `automaticReconnectAllowed` and `skipReconnect` are the host's inputs for the saved OAuth reconnect hook.
 - `importDraft` wraps the React import parser and draft merger; `readClipboard` optionally overrides the native clipboard.
 

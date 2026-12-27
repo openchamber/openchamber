@@ -1,5 +1,7 @@
 import { effect, Image, Scroll, signal, Text, View } from "nsh";
 
+import { parseShellCommand } from "@/components/sections/mcp/parseShellCommand";
+
 import { t } from "../lib/i18n";
 import marker from "./mcp-command-textarea-marker.svg";
 import { ScrollableOverlay } from "./scrollable-overlay";
@@ -98,30 +100,52 @@ export function CommandTextarea(props: CommandTextareaProps) {
     text.set(value.join("\n"));
   });
 
+  let becameLink = false;
   const commit = (raw: string) => {
     text.set(raw);
     const lines = raw.split("\n").filter((line) => line.trim().length > 0);
     const candidate = lines.length === 1 ? lines[0].trim() : "";
-    if (props.onDetectUrl && /^https?:\/\/\S+$/i.test(candidate)) props.onDetectUrl(candidate);
-    else props.onChange(lines);
+    if (props.onDetectUrl && /^https?:\/\/\S+$/i.test(candidate)) {
+      becameLink = true;
+      props.onDetectUrl(candidate);
+    } else props.onChange(lines);
+  };
+
+  let pastedCommand: string | null = null;
+  const change = (raw: string) => {
+    const replacedByPaste = raw === pastedCommand;
+    pastedCommand = null;
+    if (!replacedByPaste) {
+      commit(raw);
+      return;
+    }
+    const lines = parseShellCommand(raw.trim());
+    text.set(lines.join("\n"));
+    props.onChange(lines);
   };
 
   return (
     <View testID={props.testID} class="gap-2">
-      <View>
-        <Textarea
-          onBlur={() => { commit(text().split("\n").map((line) => line.trimEnd()).join("\n")); props.onCommit?.(); }}
-          testID={partID(props.testID, "input")}
-          value={text()}
-          onChange={commit}
-          placeholder={EXAMPLE}
-          accessibilityLabel={EXAMPLE}
-          resizeLabel={t("textarea.resizeHandleAria")}
-          class={`font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] min-h-[${minFieldHeight()}px]`}
-          resizedHeight={resizedHeight()}
-          onResizeHeightChange={resizedHeight.set}
-        />
-      </View>
+      <Textarea
+        testID={partID(props.testID, "input")}
+        value={text()}
+        onChange={change}
+        onPaste={({ text: pasted }) => {
+          const command = pasted.trim();
+          pastedCommand = !command.includes("\n") && /\s/.test(command) ? pasted : null;
+        }}
+        onBlur={() => {
+          if (becameLink) return;
+          commit(text().split("\n").map((line) => line.trimEnd()).join("\n"));
+          props.onCommit?.();
+        }}
+        placeholder={EXAMPLE}
+        accessibilityLabel={EXAMPLE}
+        resizeLabel={t("textarea.resizeHandleAria")}
+        class={`font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] min-h-[${minFieldHeight()}px]`}
+        resizedHeight={resizedHeight()}
+        onResizeHeightChange={resizedHeight.set}
+      />
       <If when={props.value.length > 0}><CommandPreview {...props} /></If>
     </View>
   );

@@ -103,6 +103,15 @@ describe("CommandTextarea", () => {
     expect(probeCount(app, `${EMPTY}:change:["node","server.js"]`)).toBe(1);
   });
 
+  test("a command line pasted over the whole field is split into arguments, one pasted inside it is not", async () => {
+    const app = await openUnit("mcp-command-textarea");
+    await app.paste(FIELD, { text: 'npx -y "my server" --port 1' });
+    expect(app.value(FIELD)).toBe("npx\n-y\nmy server\n--port\n1");
+    expect(probeCount(app, `${EMPTY}:change:["npx","-y","my server","--port","1"]`)).toBe(1);
+    await app.paste(FIELD, { text: " --log all" });
+    expect(app.value(FIELD)).toBe("npx\n-y\nmy server\n--port\n1 --log all");
+  });
+
   test("a lone HTTP URL goes to the URL handler only when supplied", async () => {
     const app = await openUnit("mcp-command-textarea");
     const url = "https://example.test/mcp";

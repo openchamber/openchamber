@@ -1,5 +1,5 @@
 import { Image, PanResponder, signal, View } from "nsh";
-import type { Bounds, InputRef, JSX } from "nsh";
+import type { Bounds, InputRef, JSX, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
 
 import { onFieldLeave, reportFocus } from "../host/focus";
@@ -20,6 +20,7 @@ export type TextareaProps = {
   defaultValue?: string;
   onChange?: (value: string) => void;
   onBlur?: () => void;
+  onPaste?: (event: PasteEvent) => void;
   placeholder?: string;
   accessibilityLabel?: string;
   disabled?: boolean;
@@ -115,6 +116,7 @@ export function Textarea(props: TextareaProps) {
           onCaretMove={({ pageBounds }) => props.onCaretMove?.(pageBounds)}
           onFocus={focused}
           onBlur={visit.onBlur}
+          onPaste={props.onPaste}
           placeholder={props.placeholder}
           maxLength={props.maxLength}
           accessibilityLabel={props.accessibilityLabel}
@@ -159,6 +161,7 @@ export function Textarea(props: TextareaProps) {
           ref={fieldRef}
           onFocus={focused}
           onBlur={visit.onBlur}
+          onPaste={props.onPaste}
           onCompositionChange={escape.onCompositionChange}
           placeholder={props.placeholder}
           maxLength={props.maxLength}

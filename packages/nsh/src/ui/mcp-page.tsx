@@ -1,12 +1,21 @@
 import { Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
 import { onFieldLeave } from "../host/focus";
 import { touchType } from "../host/touch-type";
+import type { JSX } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
 import { MCP_DRAFT_OAUTH_UNSET, normalizeMcpServerName } from "@/components/sections/mcp/mcpDraft";
 import { parseShellCommand } from "@/components/sections/mcp/parseShellCommand";
 import type { McpDraft, McpProtocol, useMcpConfigStore } from "@/stores/useMcpConfigStore";
 
+import {
+  AUTOSAVE_SAVED,
+  AUTOSAVE_UNCHANGED,
+  autosaveFailed,
+  useAutosave,
+  type AutosaveResult,
+} from "../ported/components/sections/shared/SettingsAutosave";
+import { useHook } from "../state/hooks/use-hook";
 import { Button } from "./button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
@@ -56,6 +65,8 @@ export type McpPageProps = {
   changeConnection?: (name: string, directory: string | null, mode: "connect" | "disconnect" | "test") => Promise<{ status?: string; error?: string; warning?: string }>;
   automaticReconnectAllowed?: (allowed: boolean) => void;
   skipReconnect?: () => void;
+  captureDraft?: () => { draftActive: () => boolean; runtimeActive: () => boolean };
+  grid?: JSX.Element;
   importDraft?: (source: string, current: McpDraft, isNew: boolean) => ImportResult;
   readClipboard?: () => Promise<string>;
   testID?: string;
@@ -78,7 +89,13 @@ function validate(draft: McpDraft, remote: boolean) {
   return metadataError(draft);
 }
 const cleaned = (draft: McpDraft): McpDraft => ({ ...draft, cwd: draft.type === "local" ? draft.cwd ?? "" : "", oauthAuthServerMetadataUrl: draft.type === "remote" ? draft.oauthAuthServerMetadataUrl : "" });
-const snapshot = (draft: McpDraft) => JSON.stringify(cleaned(draft));
+const snapshot = (draft: McpDraft) => {
+  const { type, command, cwd, url, environment, headers, timeoutStartup, timeoutCatalog, timeoutExecution, codemode, pool, protocol, oauthAuthServerMetadataUrl, disabled } = cleaned(draft);
+  return JSON.stringify([type, command, cwd, url, environment, headers, timeoutStartup, timeoutCatalog, timeoutExecution, codemode, pool ?? "default", protocol, oauthAuthServerMetadataUrl, disabled]);
+};
+const carriedOAuth = ({ oauthEnabled, oauthClientId, oauthClientSecret, oauthScope, oauthRedirectUri, oauthCallbackPort }: McpDraft) =>
+  ({ oauthEnabled, oauthClientId, oauthClientSecret, oauthScope, oauthRedirectUri, oauthCallbackPort });
+const numeric = (value: string) => value.replace(/[^0-9.eE+-]/g, "");
 const duration = (value: string) => {
   const ms = Number(value);
   return !Number.isFinite(ms) || ms <= 0 ? null : ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`;
@@ -205,21 +222,21 @@ export function McpPage(props: McpPageProps) {
   const identity = () => JSON.stringify([props.runtimeKey, dir(), props.server?.draft.name, props.server?.isNew]);
   const clipboard = () => props.readClipboard?.() ?? Clipboard.readText();
   let key = "";
-  let saved = "";
-  let saveInFlight = false;
-  let savePending = false;
+  let record = { saved: "" };
   effect(() => {
     const next = props.server?.draft;
     const selected = identity();
     untracked(() => {
       if (selected !== key) {
-        key = selected; saved = ""; savePending = false;
+        key = selected;
+        record = { saved: "" };
         oauthRun.set(0); oauthActive.set(false); advanced.set(false); activity.set(null); deleteOpen.set(false); importing.set(false);
-      } else if (saved && snapshot(form()) !== saved) {
+      } else if (next && record.saved && snapshot(form()) !== record.saved) {
+        form.set({ ...form(), ...carriedOAuth(next) });
         return;
       }
       form.set(next ?? EMPTY);
-      saved = next ? snapshot(next) : "";
+      record.saved = next ? snapshot(next) : "";
     });
   });
   effect(() => {
@@ -229,59 +246,77 @@ export function McpPage(props: McpPageProps) {
     props.automaticReconnectAllowed?.(allowed);
     return () => props.automaticReconnectAllowed?.(false);
   });
-  effect(() => { void props.refreshStatus?.(dir(), true); });
+  effect(() => {
+    const directory = dir();
+    untracked(() => { void props.refreshStatus?.(directory, true); });
+  });
 
-  const save = async () => {
-    if (saveInFlight) { savePending = true; return; }
-    const server = props.server;
-    const draft = cleaned(untracked(form));
+  const prepareSave = () => {
+    const { server, mutations } = props;
+    const directory = dir();
+    const draft = cleaned(form());
     const value = snapshot(draft);
-    if (!server || server.isNew || !saved || value === saved || !props.mutations) return;
-    const error = validate(draft, props.isRemoteDirectory === true);
-    if (error) { toast.error(error); return; }
     const selected = identity();
-    saveInFlight = true;
-    try {
-      const result = await props.mutations.updateMcp(server.draft.name, draft, dir());
-      if (selected !== identity()) return;
-      if (!result.ok) { toast.error(t("settings.mcp.page.toast.saveFailed")); return; }
-      saved = value;
-      await props.refreshStatus?.(dir(), true);
-      if (result.reloadFailed) toast.error(result.warning || result.message || t("settings.mcp.page.toast.savedReloadFailed"));
-    } catch { if (selected === identity()) toast.error(t("settings.mcp.page.toast.saveFailed")); }
-    finally {
-      saveInFlight = false;
-      if (savePending) { savePending = false; void save(); }
-    }
+    const invalid = validate(draft, props.isRemoteDirectory === true);
+    const item = record;
+    return async (): Promise<AutosaveResult> => {
+      if (!server || server.isNew || !item.saved || value === item.saved || !mutations) return AUTOSAVE_UNCHANGED;
+      if (invalid) return autosaveFailed(invalid);
+      const result = await mutations.updateMcp(server.draft.name, draft, directory);
+      if (!result.ok) return autosaveFailed(t("settings.mcp.page.toast.saveFailed"));
+      item.saved = value;
+      if (untracked(identity) !== selected) return AUTOSAVE_SAVED;
+      await props.refreshStatus?.(directory, true);
+      return result.reloadFailed
+        ? autosaveFailed(result.warning || result.message || t("settings.mcp.page.toast.savedReloadFailed"))
+        : AUTOSAVE_SAVED;
+    };
   };
-  const commit = () => { void save(); };
+  const autosave = useHook(() => useAutosave(prepareSave(), identity()));
+  const commit = () => autosave().requestSave();
   const patch = (values: Partial<McpDraft>) => form.set({ ...untracked(form), ...values });
   const setting = (values: Partial<McpDraft>) => { patch(values); commit(); };
-  const back = () => { void save(); props.onBack?.(); };
-  const mutate = async (type: "create" | "delete") => {
+  const back = () => { commit(); props.onBack?.(); };
+  const create = async () => {
     const draft = cleaned(untracked(form));
-    const selected = identity();
     const name = draft.name.trim();
+    const directory = dir();
     if (!props.mutations || untracked(activity)) return;
-    if (type === "create") {
-      const error = !name ? t("settings.mcp.page.toast.nameRequired") : props.names?.includes(name) ? t("settings.mcp.page.toast.serverNameExists") : validate(draft, false);
-      if (error) { toast.error(error); return; }
-    }
-    activity.set(type);
+    const invalid = !name ? t("settings.mcp.page.toast.nameRequired") : props.names?.includes(name) ? t("settings.mcp.page.toast.serverNameExists") : validate(draft, false);
+    if (invalid) { toast.error(invalid); return; }
+    const selected = identity();
+    const guard = props.captureDraft?.() ?? { draftActive: () => true, runtimeActive: () => true };
+    activity.set("create");
     try {
-      const result = type === "create" ? await props.mutations.createMcp({ ...draft, name }, dir()) : await props.mutations.deleteMcp(name, dir());
-      if (selected !== identity()) return;
-      if (!result.ok) { toast.error(t(type === "create" ? "settings.mcp.page.toast.unexpectedError" : "settings.mcp.page.toast.deleteFailed")); return; }
-      if (type === "create") { props.onCreated?.(name); await props.refreshStatus?.(dir(), true); }
-      else { deleteOpen.set(false); props.onBack?.(); }
+      const result = await props.mutations.createMcp({ ...draft, name }, directory);
+      if (!guard.draftActive()) return;
+      if (!result.ok) { toast.error(t("settings.mcp.page.toast.unexpectedError")); return; }
+      props.onCreated?.(name);
+      await props.refreshStatus?.(directory, true);
+      if (!guard.runtimeActive()) return;
       if (result.reloadFailed) {
-        toast.warning(result.message || (type === "create" ? t("settings.mcp.page.toast.serverCreatedReloadFailed") : t("settings.mcp.page.toast.serverDeletedReloadFailed", { name })), {
-          description: result.warning || t(type === "create" ? "settings.mcp.page.toast.retryRefreshHint" : "settings.mcp.page.toast.refreshListIfStale"),
-        });
-      }
-      else toast.success(result.message || (type === "create" ? t("settings.mcp.page.toast.serverCreatedReloading") : t("settings.mcp.page.toast.serverDeleted", { name })));
+        toast.warning(result.message || t("settings.mcp.page.toast.serverCreatedReloadFailed"), { description: result.warning || t("settings.mcp.page.toast.retryRefreshHint") });
+      } else toast.success(result.message || t("settings.mcp.page.toast.serverCreatedReloading"));
     } catch (error) {
-      if (selected === identity()) toast.error(error instanceof Error ? error.message : t("settings.mcp.page.toast.unexpectedError"));
+      if (guard.runtimeActive()) toast.error(error instanceof Error ? error.message : t("settings.mcp.page.toast.unexpectedError"));
+    } finally { if (selected === identity()) activity.set(null); }
+  };
+  const remove = async () => {
+    const name = props.server?.draft.name;
+    if (!props.mutations || !name || untracked(activity)) return;
+    const selected = identity();
+    const runtime = props.runtimeKey;
+    activity.set("delete");
+    try {
+      const result = await props.mutations.deleteMcp(name, dir());
+      if (props.runtimeKey !== runtime) return;
+      if (!result.ok) { toast.error(t("settings.mcp.page.toast.deleteFailed")); return; }
+      if (selected === identity()) { deleteOpen.set(false); props.onBack?.(); }
+      if (result.reloadFailed) {
+        toast.warning(result.message || t("settings.mcp.page.toast.serverDeletedReloadFailed", { name }), { description: result.warning || t("settings.mcp.page.toast.refreshListIfStale") });
+      } else toast.success(result.message || t("settings.mcp.page.toast.serverDeleted", { name }));
+    } catch (error) {
+      if (props.runtimeKey === runtime) toast.error(error instanceof Error ? error.message : t("settings.mcp.page.toast.unexpectedError"));
     } finally { if (selected === identity()) activity.set(null); }
   };
   const connect = async (action: "connect" | "disconnect" | "test") => {
@@ -318,7 +353,7 @@ export function McpPage(props: McpPageProps) {
 
   const shown = computed(() => props.server != null);
   const server = computed<McpPageServer | null>((previous) => props.server ?? previous ?? null);
-  const serverName = () => server()?.draft.name ?? "";
+  const serverName = computed(() => server()?.draft.name ?? "");
   const fresh = computed(() => server()?.isNew === true);
   const status = computed(() => props.runtime?.blocked ? "blocked" : props.runtime?.status ?? props.runtime?.rawStatus);
   const connected = computed(() => props.runtime?.rawStatus === "connected");
@@ -335,7 +370,7 @@ export function McpPage(props: McpPageProps) {
 
   const page = () => {
     const timeoutRow = (field: "timeoutStartup" | "timeoutCatalog" | "timeoutExecution", label: string, hint: string, placeholder: string) => <SettingsFieldRow label={label} info={hint} alignEnd={false}>
-      <Input testID={part(field)} value={form()[field]} label={label} placeholder={placeholder} onChange={(value) => patch({ [field]: value })} onBlur={commit} size="compact" class="w-32" inputClass="font-mono" />
+      <Input testID={part(field)} value={form()[field]} label={label} placeholder={placeholder} onChange={(value) => patch({ [field]: numeric(value) })} onBlur={commit} size="compact" class="w-32" inputClass="font-mono" />
     </SettingsFieldRow>;
     const testButton = (full: boolean) => <Button testID={part("test")} variant={full ? "outline" : "ghost"} size="xs" class={full ? "ms-auto font-normal" : "font-normal text-muted-foreground"}
       disabled={disabled() || activity() === "test" || !!props.runtime?.blocked} onPress={() => void connect("test")} label={t(activity() === "test" ? "settings.mcp.page.actions.testing" : full ? "settings.mcp.page.actions.testConnection" : "settings.mcp.page.actions.test")} />;
@@ -381,7 +416,7 @@ export function McpPage(props: McpPageProps) {
             if (text && !/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && /\s/.test(text)) patch({ url: "", type: "local", command: parseShellCommand(text) });
             else patch({ url: value });
           }} /> : <CommandTextarea testID={part("command")} value={form().command} onChange={(command: string[]) => patch({ command })} onCommit={commit} preview={(count: number) => t("settings.mcp.page.connection.previewArgs", { count })}
-            onDetectUrl={(url: string) => setting({ url, type: "remote", command: [] })} />}
+            onDetectUrl={(url: string) => patch({ url, type: "remote", command: [] })} />}
           <Text class={`${MICRO} text-muted-foreground`}>{t(remote() ? "settings.mcp.page.connection.hintLink" : "settings.mcp.page.connection.hintCommand")}</Text>
         </SettingsSection>
         <SettingsSection title={t("settings.mcp.page.advanced.title")} settingsItem="mcp.advanced">
@@ -423,7 +458,7 @@ export function McpPage(props: McpPageProps) {
             : <Button testID={part("add-env")} size="xs" variant="outline" class="self-start" onPress={() => patch({ environment: [{ key: "", value: "" }] })}><Icon name="add" class="size-4" /><Text>{t("settings.mcp.page.env.addEnvironmentVariable")}</Text></Button>}
         </SettingsSection> : null}
         <View class="flex-row items-center gap-2 border-t border-border/40 pb-8 pt-5">
-          {fresh() ? <><Button testID={part("create")} size="xs" disabled={activity() === "create" || !form().name.trim()} onPress={() => void mutate("create")} label={t(activity() === "create" ? "settings.common.actions.saving" : "settings.common.actions.create")} />
+          {fresh() ? <><Button testID={part("create")} size="xs" disabled={activity() === "create" || !form().name.trim()} onPress={() => void create()} label={t(activity() === "create" ? "settings.common.actions.saving" : "settings.common.actions.create")} />
             <Button size="xs" variant="ghost" disabled={activity() === "create"} onPress={back} label={t("settings.common.actions.cancel")} /></>
             : <Button testID={part("delete")} size="xs" variant="destructive" onPress={() => deleteOpen.set(true)} label={t("settings.common.actions.delete")} />}
         </View>
@@ -445,10 +480,10 @@ export function McpPage(props: McpPageProps) {
         <DialogContent class="max-w-[28rem]" accessibilityLabel={deleteTitle()} accessibilityDescription={deleteDescription()}>
           <DialogHeader><DialogTitle>{deleteTitle()}</DialogTitle><DialogDescription>{deleteDescription()}</DialogDescription></DialogHeader>
           <DialogFooter><Button variant="outline" onPress={() => deleteOpen.set(false)} disabled={activity() === "delete"} label={t("settings.common.actions.cancel")} />
-            <Button testID={part("delete-confirm")} variant="destructive" size="sm" onPress={() => void mutate("delete")} disabled={activity() === "delete"} label={t(activity() === "delete" ? "settings.mcp.page.actions.deleting" : "settings.common.actions.delete")} /></DialogFooter>
+            <Button testID={part("delete-confirm")} variant="destructive" size="sm" onPress={() => void remove()} disabled={activity() === "delete"} label={t(activity() === "delete" ? "settings.mcp.page.actions.deleting" : "settings.common.actions.delete")} /></DialogFooter>
         </DialogContent>
       </Dialog>
     </View>;
   };
-  return () => shown() ? page() : <McpGrid />;
+  return () => shown() ? page() : props.grid ?? <McpGrid />;
 }

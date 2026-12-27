@@ -4,7 +4,6 @@ import { z } from "zod";
 import { configEntryRuntimeTarget, findRuntimeMatches, pluginFileRuntimeTarget, resolveLoadState, resolveUpdateFlag } from "@/components/sections/plugins/pluginLoadState";
 import type { PluginRuntimeTarget } from "@/components/sections/plugins/pluginLoadState";
 import { useIntegrationPolicyState } from "@/components/sections/shared/useIntegrationPolicyBlock";
-import { reportSettingsSaveState } from "@/lib/persistence";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import {
   createPluginsStore,
@@ -18,6 +17,13 @@ import type { PluginDraft, PluginEntry, PluginFile } from "@/stores/usePluginsSt
 import { useProjectsStore } from "@/stores/useProjectsStore";
 
 import { t } from "../../lib/i18n";
+import {
+  AUTOSAVE_SAVED,
+  AUTOSAVE_UNCHANGED,
+  autosaveFailed,
+  useAutosave,
+  type AutosaveResult,
+} from "../../ported/components/sections/shared/SettingsAutosave";
 import { select, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { PluginsPage } from "../../ui/plugins-page";
@@ -29,13 +35,13 @@ import { settingsTargetHost } from "./settings-target";
 type PluginsStore = typeof usePluginsStore;
 type PluginPageScope = { store: PluginsStore; directory: () => string | null };
 type Editor = NonNullable<PluginsPageProps["editor"]>;
-type SaveResult = { ok: true } | { ok: false; reason: string };
 
-const openAddListeners = new Set<() => void>();
+const OPEN_ADD_EVENT = "openchamber:settings-open-plugin-add";
 
-export function openPluginAdd(): void {
-  for (const open of openAddListeners) open();
-}
+const subscribeOpenAdd = (open: () => void) => {
+  window.addEventListener(OPEN_ADD_EVENT, open);
+  return () => window.removeEventListener(OPEN_ADD_EVENT, open);
+};
 
 type PluginOptions = NonNullable<PluginEntry["options"]>;
 type OptionsParse = { ok: true; value?: PluginOptions } | { ok: false };
@@ -174,63 +180,43 @@ export function PluginsPageHost(props: { testID?: string }) {
     return () => { cancelled = true; };
   });
 
-  const save = async (): Promise<SaveResult | null> => {
-    const store = page().store;
-    const { draft } = store.getState();
+  const prepareSave = () => {
+    const { store, directory: readDirectory } = page();
+    const { draft } = state();
+    const current = catalogIsCurrent();
     const directory = configDirectory();
-    if (!draft || !catalogIsCurrent() || page().directory() !== directory) return null;
     const entry = selectedEntry();
     const file = selectedFile();
-    if (entry && draft.mode === "entry") {
-      const spec = draft.spec.trim();
-      if (spec === entry.spec && optionsEqual(draft.optionsJson, stringifyOptions(entry.options))) return null;
-      if (!spec) return { ok: false, reason: t("settings.plugins.validation.specRequired") };
-      const options = parseOptionsJson(draft.optionsJson);
-      if (!options.ok) return { ok: false, reason: t("settings.plugins.page.field.options.invalidJson") };
-      const result = await store.getState().updateEntry(entry.id, { spec, options: options.value });
-      if (result.invalidSpec) return { ok: false, reason: t("settings.plugins.validation.specUnloadable") };
-      if (!result.ok) return { ok: false, reason: result.message || t("settings.plugins.toast.reloadFailed") };
-      if (result.reloadFailed) return { ok: false, reason: result.warning || result.message || t("settings.plugins.toast.reloadFailed") };
-      return { ok: true };
-    }
-    if (file && draft.mode === "file") {
-      if (hydrated?.id !== file.id || hydrated.directory !== directory) return null;
-      const key = fileKey();
-      const original = originalFileContent.get(key);
-      if (original === undefined || draft.content === original) return null;
-      const result = await store.getState().updateFile(file.id, { content: draft.content });
-      if (!result.ok) return { ok: false, reason: result.message || t("settings.plugins.toast.reloadFailed") };
-      originalFileContent.set(key, draft.content);
-      if (result.reloadFailed) return { ok: false, reason: result.warning || result.message || t("settings.plugins.toast.reloadFailed") };
-      return { ok: true };
-    }
-    return null;
+    const key = fileKey();
+    const loaded = hydrated?.id === file?.id && hydrated?.directory === directory;
+    return async (): Promise<AutosaveResult> => {
+      if (!draft || !current || readDirectory() !== directory) return AUTOSAVE_UNCHANGED;
+      if (entry && draft.mode === "entry") {
+        const written = store.getState().entries.find((item) => item.id === entry.id) ?? entry;
+        const spec = draft.spec.trim();
+        if (spec === written.spec && optionsEqual(draft.optionsJson, stringifyOptions(written.options))) return AUTOSAVE_UNCHANGED;
+        if (!spec) return autosaveFailed(t("settings.plugins.validation.specRequired"));
+        const options = parseOptionsJson(draft.optionsJson);
+        if (!options.ok) return autosaveFailed(t("settings.plugins.page.field.options.invalidJson"));
+        const result = await store.getState().updateEntry(entry.id, { spec, options: options.value });
+        if (result.invalidSpec) return autosaveFailed(t("settings.plugins.validation.specUnloadable"));
+        if (!result.ok) return autosaveFailed(result.message || t("settings.plugins.toast.reloadFailed"));
+        if (result.reloadFailed) return autosaveFailed(result.warning || result.message || t("settings.plugins.toast.reloadFailed"));
+        return AUTOSAVE_SAVED;
+      }
+      if (file && draft.mode === "file") {
+        const original = originalFileContent.get(key);
+        if (!loaded || original === undefined || draft.content === original) return AUTOSAVE_UNCHANGED;
+        const result = await store.getState().updateFile(file.id, { content: draft.content });
+        if (!result.ok) return autosaveFailed(result.message || t("settings.plugins.toast.reloadFailed"));
+        originalFileContent.set(key, draft.content);
+        if (result.reloadFailed) return autosaveFailed(result.warning || result.message || t("settings.plugins.toast.reloadFailed"));
+        return AUTOSAVE_SAVED;
+      }
+      return AUTOSAVE_UNCHANGED;
+    };
   };
-
-  let saving: Promise<void> | null = null;
-  let again = false;
-  let mounted = true;
-  cleanup(() => { mounted = false; });
-  const requestSave = () => {
-    if (saving) {
-      again = true;
-      return;
-    }
-    saving = (async () => {
-      do {
-        again = false;
-        let result: SaveResult | null;
-        try {
-          result = await save();
-        } catch (error) {
-          result = { ok: false, reason: error instanceof Error ? error.message : String(error) };
-        }
-        if (!mounted) return;
-        if (result) reportSettingsSaveState(result.ok ? "saved" : "error");
-        if (result && !result.ok && !again) toast.error(t("settings.common.status.saveFailedReason", { reason: result.reason }));
-      } while (again && mounted);
-    })().finally(() => { saving = null; });
-  };
+  const autosave = useHook(() => useAutosave(prepareSave(), fileKey()));
 
   const runtimeScope = computed(() => getPluginsScopeKey(configDirectory()));
   const runtimeStatus = (target: PluginRuntimeTarget | null) => {
@@ -278,18 +264,13 @@ export function PluginsPageHost(props: { testID?: string }) {
     return item.kind === "entry" ? store.deleteEntry(item.id) : store.deleteFile(item.id);
   };
 
-  const subscribeOpenAdd = (open: () => void) => {
-    openAddListeners.add(open);
-    return () => { openAddListeners.delete(open); };
-  };
-
   return (
     <PluginsPage
       testID={props.testID}
       editor={editor()}
       onSelect={(id) => page().store.getState().setSelected(id)}
       setDraft={(draft) => page().store.getState().setDraft(draft)}
-      requestSave={requestSave}
+      requestSave={() => autosave().requestSave()}
       deletePlugin={deletePlugin}
       notify={(tone, message) => (tone === "success" ? toast.success(message) : toast.error(message))}
       subscribeOpenAdd={subscribeOpenAdd}

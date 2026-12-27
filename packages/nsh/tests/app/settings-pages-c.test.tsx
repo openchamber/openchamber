@@ -34,4 +34,41 @@ describe("settings pages on real stores: plugins, settings target, snippet repla
     await app.waitUntil(() => !app.shows("text:Discard unsaved changes?"));
     expect(app.accessibility("id:library-target")?.name).toBe("/work/b");
   });
+
+  for (const [kind, first, second, field] of [
+    ["plugin file", "one.ts", "two.ts", "id:plugins-page-content-field"],
+    ["plugin's options", "left.js", "right.js", "id:plugins-page-options-field"],
+  ] as const) {
+    test(`a ${kind} edited during a slow save is written to its own item after another one opens`, async () => {
+      const app = await openApp("saves");
+      const writes = (): string[] => JSON.parse(app.storage()["plugin-writes"] ?? "[]");
+      const text = (word: string) => kind === "plugin file" ? word : `{"${word}":1}`;
+      await app.waitFor(`text:${first}`);
+      await app.press(`text:${first}`);
+      await app.waitFor(field);
+      for (const word of ["early", "late"]) {
+        await app.clear(field);
+        await app.type(field, text(word));
+        await app.keyboard.press("tab");
+      }
+      await app.waitUntil(() => writes().length === 1);
+      await app.press("id:plugins-page-back");
+      await app.press(`text:${second}`);
+      await app.waitFor(field);
+      const other = app.value(field);
+      await app.press("id:finish-first");
+      await app.waitUntil(() => writes().length === 2);
+      const id = kind === "plugin file" ? "file-one" : "entry-left";
+      expect(writes()).toEqual([`${id} ${text("early")}`, `${id} ${text("late")}`]);
+      expect(app.value(field)).toBe(other);
+    });
+  }
+
+  test("the settings search command opens the Add plugin dialog", async () => {
+    const app = await openApp("saves");
+    await app.waitFor("text:one.ts");
+    expect(app.shows("text:From local path")).toBe(false);
+    await app.press("id:ask-to-add");
+    await app.waitFor("text:From local path");
+  });
 });
