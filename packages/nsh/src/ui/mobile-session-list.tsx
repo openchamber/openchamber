@@ -26,13 +26,14 @@ import { selectBlockingBadgeSessions } from "@/components/session/sidebar/sessio
 import { useFolderGoneLabel } from "@/components/session/sidebar/sessions/useFolderGoneLabel";
 import { useProjectLeads } from "@/components/session/sidebar/sessions/useProjectLeads";
 import { useWorkRowGuestMarks } from "@/components/session/sidebar/sessions/useRowGuestMarks";
+import { useShowsOpenHiddenSession } from "@/components/session/sidebar/sessions/useShowsOpenHiddenSession";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
 import { useSpacesStore } from "@/lib/spaces/spaces-store";
 import { sectionSpacingAfter } from "@/components/session/sidebar/sessionSidebarVirtualization";
 import { isGroupWork } from "@/components/session/sidebar/works/sidebarWorks";
 import { useWorktreeWork } from "@/components/session/sidebar/works/useWorktreeWork";
 import { useProjectsStore } from "@/stores/useProjectsStore";
-import { useUIStore } from "@/stores/useUIStore";
+import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
 import { handSessionToLead, setSessionLead } from "@/sync/session-lead";
 import { findBlockingRequestTarget, openBlockingRequestTarget, type BlockingRequestKind } from "@/sync/session-request-hooks";
 import { takeOverSession } from "@/sync/session-take-over";
@@ -122,6 +123,8 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
     get directory() { return directory(); },
     get projectPath() { return projectPath(); },
   });
+  const chatCovered = select(useUIStore, isChatCoveredByPage);
+  const showsOpenHiddenSession = useHook(() => useShowsOpenHiddenSession(props.row.node, props.row.expanded === true, showSubagentSessions(), chatCovered()));
   const openPendingRequest = (kind: BlockingRequestKind) => {
     const { node, projectId, expanded } = props.row;
     const target = findBlockingRequestTarget(selectBlockingBadgeSessions(node, expanded === true, badgeDirectory(), showSubagentSessions()), kind);
@@ -131,7 +134,7 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
     sessionActions={SESSION_ACTIONS} leadActions={LEAD_ACTIONS} projectLeads={projectLeads()} rowStore={ROW_STORE} swipe={rowSwipe(props.row.key)} aiRename={aiRename()}
     pinned={pinned()} pinnedInWork={pinnedInWork()} sessionsInWork={sessionsInWork()} isChatDirectory={isChatDirectoryPath(directory())} folderGoneLabel={folderGoneLabel()}
     unread={unread()} markedUnread={markedUnread()} turnActivity={turnActivity()} hasTurnDuration={hasTurnDuration()}
-    pendingRequests={pendingRequests()} openPendingRequest={openPendingRequest} guestActions={guests.entries()} runGuestAction={guests.run} />;
+    pendingRequests={pendingRequests()} openPendingRequest={openPendingRequest} guestActions={guests.entries()} runGuestAction={guests.run} showsOpenHiddenSession={showsOpenHiddenSession()} />;
 }
 
 type WorktreeDeleteRequest = NonNullable<Parameters<typeof MobileWorktreeRow>[0]["requestWorktreeDelete"]>;

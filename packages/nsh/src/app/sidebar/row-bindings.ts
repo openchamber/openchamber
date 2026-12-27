@@ -9,6 +9,7 @@ import { useFolderGoneLabel } from "@/components/session/sidebar/sessions/useFol
 import { useSessionRowContext } from "@/components/session/sidebar/sessions/useSessionRowContext";
 import { useSessionRowLiveState } from "@/components/session/sidebar/sessions/useSessionRowLiveState";
 import { useSessionRowPlace } from "@/components/session/sidebar/sessions/useSessionRowPlace";
+import { useShowsOpenHiddenSession } from "@/components/session/sidebar/sessions/useShowsOpenHiddenSession";
 import { useSessionRowWork } from "@/components/session/sidebar/sessions/useSessionRowWork";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
@@ -64,6 +65,7 @@ export function sidebarRowBindings(nativeActivity: NativeTurnActivity, getRowOrd
       });
       const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
       const isExpanded = row.expandedParents.has(sessionExpansionKey(row.renderContext ?? "project", archivedBucket, sessionId));
+      const showsOpenHiddenSession = useShowsOpenHiddenSession(node, isExpanded, showSubagentSessions, place.chatCovered);
       const stored = useSessionRowLiveState({
         node,
         sessionDirectory: place.sessionDirectory,
@@ -107,11 +109,12 @@ export function sidebarRowBindings(nativeActivity: NativeTurnActivity, getRowOrd
         openSessionInSidePanel,
       });
       const folderGoneLabel = useFolderGoneLabel(archivedBucket ? null : node.session.directory);
-      return { place, rowContext, liveState, work, selection, folderGoneLabel, turnDuration: { startedAt, settledMs } };
+      return { place, rowContext, showsOpenHiddenSession, liveState, work, selection, folderGoneLabel, turnDuration: { startedAt, settledMs } };
     });
     return {
       get place() { return hooked().place; },
       get rowContext() { return hooked().rowContext; },
+      get showsOpenHiddenSession() { return hooked().showsOpenHiddenSession; },
       get liveState() { return hooked().liveState; },
       get work() { return hooked().work; },
       get folderGoneLabel() { return hooked().folderGoneLabel; },

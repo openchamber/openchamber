@@ -37,6 +37,7 @@ import { draftPanelDirectory } from "../draft/panel-directory";
 import { BoundEditor } from "../files";
 import { installPluginPaneHost } from "../guests";
 import { lastSessionRestore } from "../last-session-restore";
+import { followSubchatDirectory, openSessionDirectory } from "../open-session-directory";
 import { followIntegrationProviders, refreshIntegrationRegistries } from "../settings-pages/integration-registries";
 import { MobileUpdatePage, SETTINGS_PAGE_REGISTRY } from "../settings-pages/pages";
 import { AppQuestions } from "../shell/app-questions";
@@ -99,7 +100,9 @@ export function MobileShell(props: MobileShellProps) {
   const sessionRow = () => listed().items.find((item) => item.id === live().session);
   const routeDirectory = select(useSessionUIStore, (state) => state.currentSessionId === null ? null : state.currentSessionDirectory);
   const heldDirectories = select(useGlobalSessionsStore, (state) => state.entityById);
-  const sessionDirectory = computed(() => sessionRow()?.directory ?? heldDirectories().get(live().session)?.directory ?? routeDirectory() ?? status().project);
+  const ownDirectory = computed(() => sessionRow()?.directory ?? heldDirectories().get(live().session)?.directory ?? routeDirectory() ?? status().project);
+  const sessionDirectory = openSessionDirectory({ sessionId, ownDirectory });
+  followSubchatDirectory({ sessionId, directory: sessionDirectory });
   const draftDir = () => draftState()?.directoryOverride || sessionDirectory() || status().project;
   const effectiveDirectory = useHook(() => useEffectiveDirectory() ?? null);
   const directory = computed(() => (draft() ? draftPanelDirectory(draftState(), effectiveDirectory(), draftDir()) : sessionDirectory()) || null);

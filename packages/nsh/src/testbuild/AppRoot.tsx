@@ -9,6 +9,7 @@ import { followOwnerOpenchamberControlStream } from "@/lib/ownerControlStream";
 import { loadSurface } from "../app/load-surface";
 import { lastSessionRestore } from "../app/last-session-restore";
 import { memoryDebugOpen } from "../app/memory-debug/toggle";
+import { followSubchatDirectory, openSessionDirectory } from "../app/open-session-directory";
 import { reselectSession } from "../app/mobile-shell/session-sync";
 import { CommentsProvider } from "../app/comments/CommentsProvider";
 import { ComposerHost } from "../app/composer/ComposerHost";
@@ -150,7 +151,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   // opened session's record; take it from the held sessions, then from the route, before that fallback.
   const heldDirectories = select(useGlobalSessionsStore, (state) => state.entityById);
   const routeDirectory = select(useSessionUIStore, (state) => state.currentSessionDirectory);
-  const sessionDirectory = computed(() => {
+  const ownDirectory = computed(() => {
     const id = sessionId();
     if (!id) return status().project;
     return listed().items.find((item) => item.id === id)?.directory
@@ -158,6 +159,8 @@ export function AppRoot(props: { onShowWired: () => void }) {
       ?? routeDirectory()
       ?? status().project;
   });
+  const sessionDirectory = openSessionDirectory({ sessionId, ownDirectory });
+  if (!panelPage) followSubchatDirectory({ sessionId, directory: sessionDirectory });
   const sidebarFirst = untracked(chromeReady) || inPage();
   const sidebarReady = signal(sidebarFirst);
   const sidebarNative = sidebarFirst ? undefined : workspaceNative();
