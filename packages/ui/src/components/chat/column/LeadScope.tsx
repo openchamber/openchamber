@@ -20,6 +20,7 @@ import { LeadBoard, LeadTotal, type BoardNeeds } from './LeadBoard';
 import { LeadBrief } from './LeadBrief';
 import type { SquadPage } from './LeadPool';
 import { LeadResults } from './LeadResults';
+import { openLeadLink } from './openLeadSession';
 import { LeadSidebar } from './LeadSidebar';
 import { useLeadDate } from './useLeadDate';
 import { leadPresentation } from './leadPresentation';
@@ -103,7 +104,7 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   </section> : null;
   const shown = overall && board.failed ? { ...overview, failed: false, data: data && { ...data, stale: false } } : overview;
   return (
-    <div ref={measure} className="flex min-h-0 min-w-0 flex-1">
+    <div ref={measure} onClickCapture={(event) => openLeadLink(event, onNavigate)} className="flex min-h-0 min-w-0 flex-1">
       {wide ? <ResizableSidebarColumn width={width} onWidthChange={setWidth} clamp={clampSidebar} defaultWidth={SIDEBAR_PX}
         minWidth={200} minContentWidth={400} label={t('walkthrough.toc.resize')}
         className="shadow-[inset_-0.5px_0_0_0_var(--oc-edge-strong)] rtl:shadow-[inset_0.5px_0_0_0_var(--oc-edge-strong)]">

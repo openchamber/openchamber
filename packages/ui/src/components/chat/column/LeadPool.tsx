@@ -119,13 +119,15 @@ type Rows = { tasks: SquadRow[]; checks: ReadonlyMap<string, SquadRow>; status: 
 function TaskLine({ task, tasks, checks, status, select, now }: Rows & { task: SquadRow; now: number }) {
   const { t, locale } = useI18n();
   const { key, state, question, reason, waiting, outcome, intervals } = task;
-  const { startedAt = intervals?.at(-1)?.startedAt, finishedAt = intervals?.at(-1)?.finishedAt } = task;
+  const run = intervals?.at(-1);
+  const startedAt = run?.startedAt ?? task.startedAt;
+  const finishedAt = task.finishedAt ?? run?.finishedAt;
   const check = checks.get(key);
   const next = tasks.find((item) => item.key === waiting[0]);
   const note = state === 'blocked' ? question || reason
     : state === 'queued' ? next && `${t('lead.poolWaiting')}: ${squadTaskTitle(next, tasks, t)}`
     : state === 'done' && outcome && outcome !== 'pass' ? squadOutcome(outcome, t) : '';
-  const checked = check && state === 'done' ? `${t('lead.squad.verification')}: ${squadStatusText(check, t, status)}` : '';
+  const checked = check ? `${t('lead.squad.verification')}: ${squadStatusText(check, t, status)}` : '';
   const at = state === 'running' ? startedAt : finishedAt;
   const time = at === undefined ? undefined : state === 'running' ? boardAge(now - at, locale) : state === 'done' ? boardAgo(t, at, now) : undefined;
   const { icon, color } = squadLook(task);
@@ -138,16 +140,17 @@ function TaskLine({ task, tasks, checks, status, select, now }: Rows & { task: S
 function Group({ group, folds, now, ...rows }: Rows & { group: SquadGroup; folds: boolean; now: number }) {
   const { t, locale } = useI18n();
   const { state, tasks } = group;
-  const [open, setOpen] = usePageValue(`${state}:open`, folds ? 0 : 1);
+  const [open, setOpen] = usePageValue(`${state}:open`, 0);
+  const shown = !folds || !!open;
   const [limit, setLimit] = usePageValue(state, TASKS_SHOWN);
   const heading = 'flex min-h-8 w-full items-center gap-1.5 px-2 text-start typography-meta font-medium text-[var(--oc-text-intermediate)]';
   const title = <>{rows.status(state)}<bdi className="oc-tile-inset rounded-full px-1.5 py-0.5 typography-micro tabular-nums text-muted-foreground">{tasks.length.toLocaleString(locale)}</bdi></>;
   return <section data-squad-group={state}>
-    <h4>{folds ? <button type="button" aria-expanded={!!open} onClick={() => setOpen(open ? 0 : 1)}
+    <h4>{folds ? <button type="button" aria-expanded={shown} onClick={() => setOpen(open ? 0 : 1)}
       className={cn(heading, 'rounded-md transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11')}>
       {title}<Icon name={open ? 'arrow-down-s' : 'arrow-right-s'} className="ms-auto size-4 shrink-0 text-muted-foreground" />
     </button> : <span className={heading}>{title}</span>}</h4>
-    {open ? <>
+    {shown ? <>
       <ul>{tasks.slice(0, limit).map((task) => <TaskLine key={task.key} {...rows} task={task} now={now} />)}</ul>
       {tasks.length > limit ? <Button variant="ghost" size="sm" className="ms-6 pointer-coarse:min-h-9" onClick={() => setLimit(limit + TASKS_SHOWN)}>
         {t('inlineComment.actions.showMore')}

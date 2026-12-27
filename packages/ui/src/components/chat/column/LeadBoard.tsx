@@ -33,7 +33,7 @@ function openerOf({ kind, id, task, sessionId, nodeId }: BoardRow, place: Place)
       void openWorkflowRunInPanel(place.directory, place.sessionId, id);
     };
   }
-  return sessionId ? () => void openLeadSession(sessionId, nodeId, place.onNavigate) : undefined;
+  return sessionId ? () => void openLeadSession({ sessionId, nodeId }, place.onNavigate) : undefined;
 }
 
 export function Line({ icon, color, title, quiet, time, note, warning, open, ...rest }: {
@@ -204,7 +204,7 @@ export function LeadBoard({ state, needs, needsYou, summary, squads, openSquad, 
     {summary}
     {failed ? <Notice retry={reload}>{t('lead.board.old', { time: date(data.at) })}</Notice> : null}
     {hiddenRuns ? <Notice>{t('lead.board.runsOff')}</Notice> : null}
-    {missed.map((ask) => <Notice key={ask.sessionId} open={() => void openLeadSession(ask.sessionId, ask.nodeId, onNavigate)}>{t('lead.board.asksUnseen', { name: ask.title })}</Notice>)}
+    {missed.map((ask) => <Notice key={ask.sessionId} open={() => void openLeadSession(ask, onNavigate)}>{t('lead.board.asksUnseen', { name: ask.title })}</Notice>)}
     {unread.length ? <Notice retry={needs.runsFailed ? readAgain : undefined}>{t('lead.board.unread', { sources: boardUnread(unread, t) })}</Notice>
       : data.complete ? null : <Notice>{t('lead.board.incomplete')}</Notice>}
     {needsYou}

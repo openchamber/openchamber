@@ -116,6 +116,20 @@ function TaskReport({ report, id, ...scope }: Scope & { report: Report; id: stri
 
 type Entry = NonNullable<SquadDetail['history']>[number];
 
+function attemptReport({ report, artifacts }: Entry): Report {
+  return { ...report, artifacts: report?.artifacts ?? artifacts };
+}
+
+const repeats = (report: Report, shown: Report) => (['summary', 'findings', 'evidence', 'artifacts'] as const)
+  .every((field) => !report[field]?.length || JSON.stringify(report[field]) === JSON.stringify(shown[field]));
+
+const withReport = (details: SquadDetail, entry: Entry | undefined): SquadDetail => {
+  if (!entry) return details;
+  const { summary, findings, evidence, artifacts } = attemptReport(entry);
+  return { ...details, summary: details.summary || summary, findings: details.findings?.length ? details.findings : findings,
+    evidence: details.evidence?.length ? details.evidence : evidence, artifacts: details.artifacts?.length ? details.artifacts : artifacts };
+};
+
 function taskAttempts({ history, intervals }: SquadDetail) {
   const attempts = new Map<number, Entry>();
   for (const entry of history ?? []) attempts.set(entry.attempt, entry);
@@ -173,15 +187,15 @@ function Attempt({ entry, updates, last, details, directory, open, status }: Sco
   const date = useLeadDate();
   const metrics = useMetrics();
   const model = useModelName(entry.model);
-  const { attempt, startedAt, finishedAt, phase, reason, report, artifacts } = entry;
-  const outcome = entry.outcome ?? report?.outcome;
+  const { attempt, startedAt, finishedAt, phase, reason } = entry;
+  const report = attemptReport(entry);
+  const outcome = entry.outcome ?? entry.report?.outcome;
   const facts = [startedAt === undefined ? '' : date(startedAt), ...metrics([entry]), model].filter(Boolean).join(' · ');
   const title = [t('lead.squad.attempt', { number: attempt }), phase, outcome ? squadOutcome(outcome, t) : finishedAt === undefined ? status('running') : ''].filter(Boolean).join(' · ');
   return <LeadDisclosure strong id={`attempt:${attempt}`} title={<bdi>{title}</bdi>} detail={<bdi className="tabular-nums">{facts}</bdi>}>
     <div className="space-y-3">
       {reason ? <Prose>{reason}</Prose> : null}
-      {report && !(last && report.summary === details.summary) ? <TaskReport report={report} id={`attempt:${attempt}`} details={details} directory={directory} />
-        : artifacts?.length ? <TaskReport report={{ artifacts }} id={`attempt:${attempt}`} details={details} directory={directory} /> : null}
+      {last && repeats(report, details) ? null : <TaskReport report={report} id={`attempt:${attempt}`} details={details} directory={directory} />}
       {updates?.length ? <Updates updates={updates} id={String(attempt)} details={details} directory={directory} /> : null}
       {last ? null : <OpenSession sessionId={entry.sessionId} machineId={entry.machineId} open={open} />}
     </div>
@@ -316,8 +330,9 @@ export function SquadTask({ task, details, tasks, pools, open, select, directory
   const related = <RelatedTasks items={useRelated({ details, tasks, pools, select })} status={status} />;
   const queued = task.state === 'queued';
   const asked = task.state === 'blocked' || answer ? question : undefined;
-  const result = details.summary && asked?.includes(details.summary) ? { ...details, summary: undefined } : details;
-  const notes = [reason, only?.reason].filter((text, index, all) => text && text !== question && text !== answer && text !== details.summary && all.indexOf(text) === index);
+  const reported = withReport(details, only);
+  const result = reported.summary && asked?.includes(reported.summary) ? { ...reported, summary: undefined } : reported;
+  const notes = [reason, only?.reason].filter((text, index, all) => text && text !== question && text !== answer && text !== reported.summary && all.indexOf(text) === index);
   const scope = { details, directory };
   return <div key={JSON.stringify([directory, details.sessionId, poolId, key])}
     className="min-w-0 space-y-4 px-2 typography-meta text-foreground [overflow-wrap:anywhere]">

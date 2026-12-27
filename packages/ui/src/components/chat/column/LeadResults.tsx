@@ -9,7 +9,6 @@ import { Switch } from '@/components/ui/switch';
 import type { SquadQueue } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import type { OverviewState } from './useOverview';
 import type { leadPresentation } from './leadPresentation';
 import { LeadSources } from './LeadSources';
@@ -78,14 +77,8 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
       default: return state;
     }
   };
-  const open = (sessionId: string, messageId?: string, machineId?: string | null) => {
-    if (sessionId === props.sessionId) {
-      props.onNavigate?.();
-      void openSessionLink(sessionId, messageId ?? null);
-      return;
-    }
-    void openLeadSession(sessionId, machineId, props.onNavigate);
-  };
+  const open = (sessionId: string, messageId?: string, machineId?: string | null) =>
+    void openLeadSession({ sessionId, messageId, nodeId: machineId }, props.onNavigate);
   const { updates } = props.presentation;
   const before = data?.nextBefore;
   const stale = failed || data?.stale;
