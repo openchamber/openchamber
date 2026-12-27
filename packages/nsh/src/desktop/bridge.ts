@@ -215,9 +215,8 @@ export function shellCommands(shell: DesktopShell, windowId: string): Map<string
       return { supported: true, enabled: await shell.server.setLaunchAtLogin(enabled) };
     })],
   ]);
-  if (DesktopNative.unproven()) {
-    for (const [name, run] of tunnelCommands(windowId)) handlers.set(name, run);
-  } else handlers.delete("desktop_open_in_app_over_ssh");
+  for (const [name, run] of tunnelCommands(windowId)) handlers.set(name, run);
+  if (!DesktopNative.unproven()) handlers.delete("desktop_open_in_app_over_ssh");
   const openMiniChat = shell.openMiniChat;
   if (openMiniChat) {
     handlers.set("desktop_open_session_mini_chat_window", command(z.object({ sessionId: text, directory: text }), ({ sessionId, directory }) => {
@@ -489,7 +488,7 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
         writeSelection: async (selection: string) => (await invoke("desktop_clipboard_write_selection", { text: selection })) === true,
       },
     } : {}),
-    ...(DesktopNative.unproven() ? relayTunnelBridge(window.id) : {}),
+    ...relayTunnelBridge(window.id),
   };
   if (native.pickPaths) {
     bridge.saveFileDownload = (filename, read, transfer) => shell.trackDownload(

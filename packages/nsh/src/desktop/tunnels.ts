@@ -28,9 +28,10 @@ const closeRequest = z.object({
 });
 const openedSchema = z.object({ localPort: remotePort, reused: z.boolean() });
 
-export type RelayMessage = { type: "connect" | "ready" | "data" | "close"; data?: Uint8Array };
+export type RelayMessage = { type: "connect" | "ready" | "data" | "close"; data?: Uint8Array | ArrayBuffer };
 export type RelayTunnelEvent = { connectionId: string; remotePort: number; upstream: string; message: RelayMessage };
-const relayMessageSchema = z.object({ type: z.enum(["ready", "data", "close"]), data: z.instanceof(Uint8Array).optional() });
+const relayBytes = z.union([z.instanceof(Uint8Array), z.instanceof(ArrayBuffer).transform((bytes) => new Uint8Array(bytes))]);
+const relayMessageSchema = z.object({ type: z.enum(["ready", "data", "close"]), data: relayBytes.optional() });
 
 type TunnelTarget = { upstream: string; spaceId: string | null };
 

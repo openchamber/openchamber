@@ -32,9 +32,9 @@ desktop-sidecar-bearer = []
 # patches/nsh/pending patches in patches/nsh/series (DESKTOP.md, step 3).
 nsh-engine-drafts = []
 # Commands marked for security review that have not had their headed proof
-# (DESKTOP.md, "Held until proven"): dev tunnels and the relay bridge,
-# openchamber://connect and host links, open in an editor over SSH, the
-# favicon fetch. Off: the bridge does not offer them.
+# (DESKTOP.md, "Held until proven"): openchamber://connect and host links,
+# open in an editor over SSH, the favicon fetch. Off: the bridge does not
+# offer them.
 desktop-unproven = []
 
 [dependencies]

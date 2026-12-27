@@ -395,6 +395,46 @@ describe("desktop bridge: selection and theme files", () => {
     expect(written).toEqual(["new selection"]);
   });
 
+  test("a space preview reaches only the ports its open tunnels listen on", async () => {
+    const space = "0123456789ab";
+    const partition = `openchamber-space-preview:${space}`;
+    const rules: { partition: string; allowed: string }[] = [];
+    const app = await open({
+      modules: {
+        "openchamber-native": {
+          "BrowserNative.engineDrafts": () => true,
+          "BrowserNative.restrictSpacePreviews": async () => null,
+          "BrowserNative.restrictPartition": async (name: string, allowed: string) => {
+            rules.push({ partition: name, allowed });
+            return null;
+          },
+        },
+      },
+    });
+    await app.waitFor("id:desktop-main");
+    const target = { baseUrl: "https://forge.example", port: 5173 };
+    expect(await invoke(app, "desktop_space_preview_prepare", { spaceId: space })).toMatchObject({ ok: true, value: { ready: true } });
+    expect(rules).toEqual([{ partition, allowed: "[]" }]);
+
+    const opened = await invoke(app, "desktop_dev_tunnel_open", { ...target, spaceId: space });
+    expect(opened).toMatchObject({ ok: true, value: { reused: false } });
+    const port = /"localPort":(\d+)/.exec(JSON.stringify(opened))?.[1];
+    expect(opened).toMatchObject({ value: { url: `http://openchamber-preview.localhost:${port}/` } });
+    expect(rules.at(-1)).toEqual({ partition, allowed: JSON.stringify([`http://openchamber-preview.localhost:${port}/`, `ws://openchamber-preview.localhost:${port}/`]) });
+    expect(await invoke(app, "desktop_dev_tunnel_open", { ...target, spaceId: space })).toMatchObject({ ok: true, value: { reused: true } });
+
+    expect(await invoke(app, "desktop_dev_tunnel_close", target)).toMatchObject({ ok: true, value: { closed: false } });
+    expect(await invoke(app, "desktop_dev_tunnel_close", { ...target, spaceId: space })).toMatchObject({ ok: true, value: { closed: true } });
+    expect(rules.at(-1)).toEqual({ partition, allowed: "[]" });
+
+    const before = rules.length;
+    expect(await invoke(app, "desktop_dev_tunnel_open", target)).toMatchObject({ ok: true, value: { reused: false } });
+    expect(await invoke(app, "desktop_dev_tunnel_open", { ...target, spaceId: "../host" })).toMatchObject({ ok: false });
+    expect(await invoke(app, "desktop_space_preview_prepare", { spaceId: "../host" })).toMatchObject({ ok: false });
+    expect(rules).toHaveLength(before);
+    await invoke(app, "desktop_dev_tunnel_close", target);
+  });
+
   test("other desktops carry no selection command", async () => {
     const app = await open();
     await app.waitFor("id:desktop-main");

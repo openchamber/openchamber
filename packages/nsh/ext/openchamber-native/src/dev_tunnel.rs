@@ -32,7 +32,11 @@ const RELAY_READY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEALTH_BYTES: usize = 64 * 1024;
 const MAX_FRAME: u64 = 16 * 1024 * 1024;
+/// How much of what browsers send may wait for the UI; past it their sockets are read later.
 const RELAY_QUEUE_LIMIT: usize = 8 * 1024 * 1024;
+/// How much of an answer may wait for a browser that reads slowly. The relay cannot be told to
+/// slow down, so past it the connection ends.
+const RELAY_ANSWER_LIMIT: usize = 256 * 1024 * 1024;
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC11B65";
 
 type Sockets = Arc<Mutex<HashMap<u64, TcpStream>>>;
@@ -219,12 +223,12 @@ impl DevTunnel {
             "ready" => ready.store(true, Ordering::Release),
             "data" => {
                 let len = data.len();
-                if queued.fetch_add(len, Ordering::AcqRel) + len > RELAY_QUEUE_LIMIT || writer.send(data).is_err() {
+                if queued.fetch_add(len, Ordering::AcqRel) + len > RELAY_ANSWER_LIMIT || writer.send(data).is_err() {
                     let _ = socket.shutdown(Shutdown::Both);
                 }
             }
+            // The writer shuts the socket down once the bytes that came before are out.
             "close" => {
-                let _ = socket.shutdown(Shutdown::Both);
                 if let Ok(mut tunnels) = tunnels().lock() {
                     tunnels.relay.remove(&connection_id);
                 }
@@ -412,15 +416,14 @@ fn relay_accept(socket: TcpStream, registered: Registered, window: &str, remote_
     {
         let queued = queued.clone();
         std::thread::spawn(move || {
-            let _ = browser.set_write_timeout(Some(Duration::from_secs(30)));
             for chunk in chunks {
                 let failed = browser.write_all(&chunk).is_err();
                 queued.fetch_sub(chunk.len(), Ordering::AcqRel);
                 if failed {
-                    let _ = browser.shutdown(Shutdown::Both);
                     break;
                 }
             }
+            let _ = browser.shutdown(Shutdown::Both);
         });
     }
     if let Ok(mut tunnels) = tunnels().lock() {
@@ -450,20 +453,35 @@ fn relay_accept(socket: TcpStream, registered: Registered, window: &str, remote_
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
-                    let Ok(mut tunnels) = tunnels().lock() else { break };
-                    if tunnels.queued_bytes + read > RELAY_QUEUE_LIMIT {
+                    if !relay_queue(&close_event.connection_id, data_event(buffer[..read].to_vec())) {
                         break;
                     }
-                    tunnels.queued_bytes += read;
-                    tunnels.events.push_back(data_event(buffer[..read].to_vec()));
-                    drop(tunnels);
-                    relay_notify().notify_waiters();
                 }
             }
         }
         relay_closed(close_event);
         drop(registered);
     });
+}
+
+/// Hands `event` to the UI, waiting while it has too much to take. False when the tunnels are gone.
+fn relay_queue(connection_id: &str, event: RelayEvent) -> bool {
+    loop {
+        let Ok(mut tunnels) = tunnels().lock() else { return false };
+        // The runtime closed it; the socket ends when its last bytes are out.
+        if !tunnels.relay.contains_key(connection_id) {
+            return true;
+        }
+        if tunnels.queued_bytes + event.data.len() <= RELAY_QUEUE_LIMIT {
+            tunnels.queued_bytes += event.data.len();
+            tunnels.events.push_back(event);
+            drop(tunnels);
+            relay_notify().notify_waiters();
+            return true;
+        }
+        drop(tunnels);
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn relay_open(connection_id: &str) -> bool {
@@ -480,8 +498,103 @@ fn relay_closed(event: RelayEvent) {
     relay_notify().notify_waiters();
 }
 
-trait Duplex: Read + Write + Send {}
-impl<T: Read + Write + Send> Duplex for T {}
+/// A connection to the runtime while its first requests go one after another.
+#[cfg(not(target_arch = "wasm32"))]
+enum Stream {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Read for Stream {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Stream::Plain(tcp) => tcp.read(buffer),
+            Stream::Tls(tls) => tls.read(buffer),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Write for Stream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Stream::Plain(tcp) => tcp.write(bytes),
+            Stream::Tls(tls) => tls.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Stream::Plain(tcp) => tcp.flush(),
+            Stream::Tls(tls) => tls.flush(),
+        }
+    }
+}
+
+/// The same connection once bytes go both ways: waiting for the runtime's bytes holds no lock, so
+/// what the page sends leaves at once.
+#[cfg(not(target_arch = "wasm32"))]
+struct Wire {
+    out: Mutex<TcpStream>,
+    tls: Option<Mutex<rustls::ClientConnection>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Wire {
+    /// The wire, the socket its bytes are read from, and what already came.
+    fn of(stream: Stream) -> Result<(Self, TcpStream, Vec<u8>), String> {
+        let (tcp, tls) = match stream {
+            Stream::Plain(tcp) => (tcp, None),
+            Stream::Tls(tls) => (tls.sock, Some(tls.conn)),
+        };
+        tcp.set_read_timeout(None).map_err(|e| e.to_string())?;
+        let input = tcp.try_clone().map_err(|e| e.to_string())?;
+        let wire = Wire { out: Mutex::new(tcp), tls: tls.map(Mutex::new) };
+        let come = wire.opened(&[])?;
+        Ok((wire, input, come))
+    }
+
+    fn send(&self, mut bytes: &[u8]) -> Result<(), String> {
+        let mut out = self.out.lock().map_err(|_| "tunnel: lock poisoned")?;
+        let Some(tls) = &self.tls else { return out.write_all(bytes).map_err(|e| e.to_string()) };
+        while !bytes.is_empty() {
+            let mut sealed = Vec::new();
+            {
+                let mut tls = tls.lock().map_err(|_| "tunnel: lock poisoned")?;
+                let taken = tls.writer().write(bytes).map_err(|e| e.to_string())?;
+                bytes = &bytes[taken..];
+                while tls.wants_write() {
+                    tls.write_tls(&mut sealed).map_err(|e| e.to_string())?;
+                }
+            }
+            if sealed.is_empty() {
+                return Err("The tunnel takes no more bytes".into());
+            }
+            out.write_all(&sealed).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The page's bytes in what the socket gave.
+    fn opened(&self, mut raw: &[u8]) -> Result<Vec<u8>, String> {
+        let Some(tls) = &self.tls else { return Ok(raw.to_vec()) };
+        let mut plain = Vec::new();
+        let mut tls = tls.lock().map_err(|_| "tunnel: lock poisoned")?;
+        loop {
+            let state = tls.process_new_packets().map_err(|e| e.to_string())?;
+            let from = plain.len();
+            plain.resize(from + state.plaintext_bytes_to_read(), 0);
+            tls.reader().read_exact(&mut plain[from..]).map_err(|e| e.to_string())?;
+            if raw.is_empty() {
+                return Ok(plain);
+            }
+            if tls.read_tls(&mut raw).map_err(|e| e.to_string())? == 0 {
+                return Ok(plain);
+            }
+        }
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 fn pipe(_: TcpStream, _: &Target, _: &[(String, String)], _: &str) -> Result<(), String> {
@@ -496,109 +609,81 @@ fn random16() -> [u8; 16] {
 /// One local connection piped through one WebSocket until either end ends.
 #[cfg(not(target_arch = "wasm32"))]
 fn pipe(local: TcpStream, target: &Target, headers: &[(String, String)], server_id: &str) -> Result<(), String> {
-    let (control, mut stream) = identified(target, headers, server_id)?;
-    let leftover = handshake(&mut stream, target, headers)?;
-    control.set_read_timeout(Some(Duration::from_millis(50))).map_err(|e| e.to_string())?;
-    let ws = Arc::new(Mutex::new(stream));
-    let done = Arc::new(AtomicBool::new(false));
-
+    let mut stream = identified(target, headers, server_id)?;
+    let mut pending = handshake(&mut stream, target, headers)?;
+    let (wire, input, come) = Wire::of(stream)?;
+    pending.extend(come);
+    let wire = Arc::new(wire);
+    let control = input.try_clone().map_err(|e| e.to_string())?;
     {
-        let (ws, done) = (ws.clone(), done.clone());
+        let (wire, control) = (wire.clone(), control.try_clone().map_err(|e| e.to_string())?);
         let mut local = local.try_clone().map_err(|e| e.to_string())?;
         std::thread::spawn(move || {
             let mut buffer = vec![0u8; 64 * 1024];
-            while !done.load(Ordering::Acquire) {
-                match local.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => {
-                        let frame = frame(0x2, &buffer[..read]);
-                        let Ok(mut ws) = ws.lock() else { break };
-                        if ws.write_all(&frame).and_then(|()| ws.flush()).is_err() {
-                            break;
-                        }
-                    }
+            while let Ok(read @ 1..) = local.read(&mut buffer) {
+                if wire.send(&frame(0x2, &buffer[..read])).is_err() {
+                    break;
                 }
             }
-            done.store(true, Ordering::Release);
-            if let Ok(mut ws) = ws.lock() {
-                let _ = ws.write_all(&frame(0x8, &1000u16.to_be_bytes()));
-                let _ = ws.flush();
-            }
+            let _ = wire.send(&frame(0x8, &1000u16.to_be_bytes()));
+            // Ends the wait for the runtime's next bytes below.
+            let _ = control.shutdown(Shutdown::Both);
         });
     }
 
     let mut local_out = local;
-    let result = forward(&ws, &done, &mut local_out, leftover);
-    done.store(true, Ordering::Release);
+    let result = forward(&wire, input, &mut local_out, pending);
     let _ = local_out.shutdown(if result.is_ok() { Shutdown::Write } else { Shutdown::Both });
     let _ = control.shutdown(Shutdown::Both);
     result
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn dial(target: &Target) -> Result<(TcpStream, Box<dyn Duplex>), String> {
-    let address = (target.host.as_str(), target.port)
-        .to_socket_addrs()
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("The runtime's host has no address")?;
-    let tcp = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+fn dial(target: &Target) -> Result<Stream, String> {
+    let mut failed = "The runtime's host has no address".to_owned();
+    let mut connected = None;
+    for address in (target.host.as_str(), target.port).to_socket_addrs().map_err(|e| e.to_string())? {
+        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            Ok(tcp) => {
+                connected = Some(tcp);
+                break;
+            }
+            Err(error) => failed = error.to_string(),
+        }
+    }
+    let tcp = connected.ok_or(failed)?;
     tcp.set_nodelay(true).map_err(|e| e.to_string())?;
     tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT)).map_err(|e| e.to_string())?;
-    let control = tcp.try_clone().map_err(|e| e.to_string())?;
-    let stream: Box<dyn Duplex> = if target.tls {
-        let config = net_trust::rustls_client_config().ok_or("No TLS roots")?;
-        let name = rustls::pki_types::ServerName::try_from(target.host.clone()).map_err(|_| "Invalid TLS host name")?;
-        let connection = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
-        Box::new(rustls::StreamOwned::new(connection, tcp))
-    } else {
-        Box::new(tcp)
-    };
-    Ok((control, stream))
+    if !target.tls {
+        return Ok(Stream::Plain(tcp));
+    }
+    let config = net_trust::rustls_client_config().ok_or("No TLS roots")?;
+    let name = rustls::pki_types::ServerName::try_from(target.host.clone()).map_err(|_| "Invalid TLS host name")?;
+    let connection = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
+    Ok(Stream::Tls(Box::new(rustls::StreamOwned::new(connection, tcp))))
 }
 
 /// The runtime's frames to the local socket until either end ends.
 #[cfg(not(target_arch = "wasm32"))]
-fn forward(
-    ws: &Mutex<Box<dyn Duplex>>,
-    done: &AtomicBool,
-    local_out: &mut TcpStream,
-    leftover: Vec<u8>,
-) -> Result<(), String> {
-    let mut pending = leftover;
+fn forward(wire: &Wire, mut input: TcpStream, local_out: &mut TcpStream, mut pending: Vec<u8>) -> Result<(), String> {
     let mut buffer = vec![0u8; 64 * 1024];
-    while !done.load(Ordering::Acquire) {
+    loop {
         while let Some((opcode, payload, used)) = parse_frame(&pending)? {
             pending.drain(..used);
             match opcode {
-                0x0 | 0x1 | 0x2 => local_out.write_all(&payload).map_err(|e| e.to_string())?,
-                0x8 => {
-                    done.store(true, Ordering::Release);
-                    break;
-                }
-                0x9 => {
-                    let pong = frame(0xA, &payload);
-                    let mut ws = ws.lock().map_err(|_| "tunnel: lock poisoned")?;
-                    ws.write_all(&pong).and_then(|()| ws.flush()).map_err(|e| e.to_string())?;
-                }
+                0x0..=0x2 => local_out.write_all(&payload).map_err(|e| e.to_string())?,
+                0x8 => return Ok(()),
+                0x9 => wire.send(&frame(0xA, &payload))?,
                 _ => {}
             }
         }
-        if done.load(Ordering::Acquire) {
-            break;
-        }
-        let read = {
-            let mut ws = ws.lock().map_err(|_| "tunnel: lock poisoned")?;
-            ws.read(&mut buffer)
-        };
-        match read {
-            Ok(0) => break,
-            Ok(read) => pending.extend_from_slice(&buffer[..read]),
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        match input.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => pending.extend(wire.opened(&buffer[..read])?),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) => return Err(error.to_string()),
         }
     }
-    Ok(())
 }
 
 /// `target`'s address as a `Host` header names it.
@@ -611,7 +696,7 @@ fn authority(target: &Target) -> String {
 
 /// Reads an answer's head into `response` and returns where its body begins.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_head(stream: &mut Box<dyn Duplex>, response: &mut Vec<u8>) -> Result<usize, String> {
+fn read_head(stream: &mut Stream, response: &mut Vec<u8>) -> Result<usize, String> {
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     let mut buffer = [0u8; 4096];
     loop {
@@ -634,18 +719,18 @@ fn read_head(stream: &mut Box<dyn Duplex>, response: &mut Vec<u8>) -> Result<usi
 /// lets nobody ask without the machine's own headers gets those, never the token. A server that
 /// closes after each answer is dialled once more, right away. Empty `server_id`: it gave none.
 #[cfg(not(target_arch = "wasm32"))]
-fn identified(target: &Target, headers: &[(String, String)], server_id: &str) -> Result<(TcpStream, Box<dyn Duplex>), String> {
+fn identified(target: &Target, headers: &[(String, String)], server_id: &str) -> Result<Stream, String> {
     let mut way = dial(target)?;
     if server_id.is_empty() {
         return Ok(way);
     }
     let door: Vec<_> = headers.iter().filter(|(name, _)| !["authorization", "cookie"].contains(&name.to_ascii_lowercase().as_str())).cloned().collect();
-    let (mut named, mut kept) = ask_id(&mut way.1, target, &[]).unwrap_or((None, false));
+    let (mut named, mut kept) = ask_id(&mut way, target, &[]).unwrap_or((None, false));
     if named.is_none() && !door.is_empty() {
         if !kept {
             way = dial(target)?;
         }
-        (named, kept) = ask_id(&mut way.1, target, &door)?;
+        (named, kept) = ask_id(&mut way, target, &door)?;
     }
     if named.as_deref() != Some(server_id) {
         return Err("Another server answers at this address now".into());
@@ -655,7 +740,7 @@ fn identified(target: &Target, headers: &[(String, String)], server_id: &str) ->
 
 /// The id the server on `stream` gives itself, and whether the connection can carry another request.
 #[cfg(not(target_arch = "wasm32"))]
-fn ask_id(stream: &mut Box<dyn Duplex>, target: &Target, headers: &[(String, String)]) -> Result<(Option<String>, bool), String> {
+fn ask_id(stream: &mut Stream, target: &Target, headers: &[(String, String)]) -> Result<(Option<String>, bool), String> {
     let mut request = format!("GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n", target.health, authority(target));
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
@@ -719,7 +804,7 @@ fn unchunked(raw: &[u8]) -> Result<Option<(Vec<u8>, usize)>, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn handshake(stream: &mut Box<dyn Duplex>, target: &Target, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
+fn handshake(stream: &mut Stream, target: &Target, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
     let key = crate::open_in::base64(&random16());
     let host = authority(target);
     let mut request = format!(
@@ -888,6 +973,131 @@ mod tests {
         };
         assert_eq!(requests_of_a_tunnel("mine", gated), [ask("", ""), ask("", "key"), tunnel.clone()]);
         assert_eq!(requests_of_a_tunnel("", other), [tunnel], "a server that never named itself is not asked");
+    }
+
+    /// A runtime whose tunnel answers every message with the same bytes, and closes on `bye`.
+    fn echoing_runtime() -> std::net::SocketAddr {
+        use std::{io::{Read, Write}, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut socket in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let (mut request, mut byte) = (Vec::new(), [0u8; 1]);
+                    while !request.ends_with(b"\r\n\r\n") {
+                        socket.read_exact(&mut byte).unwrap();
+                        request.push(byte[0]);
+                    }
+                    let text = String::from_utf8(request).unwrap();
+                    let key = text.lines().find_map(|line| line.strip_prefix("Sec-WebSocket-Key: ")).unwrap();
+                    let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}{}", super::GUID).as_bytes());
+                    let accept = crate::open_in::base64(digest.as_ref());
+                    write!(socket, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").unwrap();
+                    let (mut pending, mut buffer) = (Vec::new(), vec![0u8; 64 * 1024]);
+                    loop {
+                        while let Some((opcode, payload, used)) = parse_frame(&pending).unwrap() {
+                            pending.drain(..used);
+                            let end = opcode == 0x8 || payload == b"bye";
+                            socket.write_all(&frame(if end { 0x8 } else { opcode }, &payload)).unwrap();
+                            if end { return }
+                        }
+                        match socket.read(&mut buffer) {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => pending.extend_from_slice(&buffer[..read]),
+                        }
+                    }
+                });
+            }
+        });
+        address
+    }
+
+    /// The browser's end of a tunnel to [`echoing_runtime`].
+    fn echoing_tunnel() -> std::net::TcpStream {
+        let target = websocket_target(&format!("http://{}", echoing_runtime()), 5173, None).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let browser = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (local, _) = listener.accept().unwrap();
+        std::thread::spawn(move || super::pipe(local, &target, &[], ""));
+        browser.set_nodelay(true).unwrap();
+        browser.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+        browser
+    }
+
+    #[test]
+    fn a_page_that_keeps_its_connection_waits_for_nothing_but_the_network() {
+        use std::io::{Read, Write};
+        let mut browser = echoing_tunnel();
+        let mut answer = [0u8; 4];
+        browser.write_all(b"warm").unwrap();
+        browser.read_exact(&mut answer).unwrap();
+        let mut waits: Vec<_> = (0..40).map(|_| {
+            // The page is quiet between two requests, as with a dev server's update socket.
+            std::thread::sleep(std::time::Duration::from_millis(7));
+            let asked = std::time::Instant::now();
+            browser.write_all(b"ping").unwrap();
+            browser.read_exact(&mut answer).unwrap();
+            assert_eq!(&answer, b"ping");
+            asked.elapsed()
+        }).collect();
+        waits.sort();
+        assert!(waits[20] < std::time::Duration::from_millis(10), "half of the requests waited longer than {:?}, the slowest {:?}", waits[20], waits[39]);
+    }
+
+    #[test]
+    fn a_tunnel_carries_much_both_ways_at_once_and_ends_with_the_runtime() {
+        use std::io::{Read, Write};
+        let mut browser = echoing_tunnel();
+        let sent: Vec<u8> = (0..6_000_000u32).map(|at| (at % 251) as u8).collect();
+        let mut upload = browser.try_clone().unwrap();
+        let given = sent.clone();
+        let sending = std::thread::spawn(move || upload.write_all(&given).unwrap());
+        let mut received = vec![0u8; sent.len()];
+        browser.read_exact(&mut received).unwrap();
+        sending.join().unwrap();
+        assert!(received == sent, "the bytes changed on the way");
+        browser.write_all(b"bye").unwrap();
+        assert_eq!(browser.read(&mut [0u8; 8]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_relay_tunnel_keeps_a_large_upload_and_the_end_of_an_answer() {
+        use std::io::{Read, Write};
+        let window = "relay-test".to_owned();
+        let opened = super::DevTunnel::open_relay(window.clone(), "box".into(), 5173, "host".into()).unwrap();
+        let port = serde_json::from_str::<serde_json::Value>(&opened).unwrap()["localPort"].as_u64().unwrap() as u16;
+        let mut browser = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        browser.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let next = || runtime.block_on(super::DevTunnel::next_relay_event(window.clone()));
+        let connected = next();
+        assert_eq!(connected.kind, "connect");
+        let post = |kind: &str, data: Vec<u8>| super::DevTunnel::relay_post(window.clone(), connected.connection_id.clone(), kind.into(), data);
+        post("ready", Vec::new());
+
+        let sent: Vec<u8> = (0..20_000_000u32).map(|at| (at % 251) as u8).collect();
+        let (mut upload, given) = (browser.try_clone().unwrap(), sent.clone());
+        let sending = std::thread::spawn(move || upload.write_all(&given).unwrap());
+        // The UI is busy while the page sends more than may wait for it.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut received = Vec::new();
+        while received.len() < sent.len() {
+            let event = next();
+            assert_eq!(event.kind, "data", "closed after {} bytes", received.len());
+            received.extend(event.data);
+        }
+        sending.join().unwrap();
+        assert!(received == sent, "the upload changed on the way");
+
+        for chunk in sent.chunks(64 * 1024) {
+            post("data", chunk.to_vec());
+        }
+        post("close", Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut answer = Vec::new();
+        browser.read_to_end(&mut answer).unwrap();
+        assert!(answer == sent, "{} of {} bytes came", answer.len(), sent.len());
+        assert_eq!(super::DevTunnel::close_relay_for_window(window.clone()), format!("[{port}]"));
     }
 
     #[test]
