@@ -9,7 +9,7 @@ import { createChatSearch } from "../chat/chat-search";
 import { createMessageLoad, loadOlderUntil } from "../chat/load-until";
 import { createSearchScrollNode } from "../chat/search-scroll-node";
 
-const sideHistory = await Data.sideHistory();
+const sideHistory = await Data.sideHistory(true);
 
 export function createSideSearch(store: TranscriptStore, sessionId: string, directory: string, testID?: string) {
   let view: TranscriptView | null = null;
@@ -22,7 +22,7 @@ export function createSideSearch(store: TranscriptStore, sessionId: string, dire
     sessionId: () => sessionId,
     waiting: () => followed() && (!sideHistory().loaded || sideHistory().loadingOlder),
     hasOlder,
-    loadOlder: (id: string) => Data.loadOlderSide(id),
+    loadOlder: (id: string) => Data.loadOlderSide(true, id),
     firstMessageId: store.firstMessageId,
   };
   const search = createChatSearch({
@@ -53,7 +53,7 @@ export function createSideSearch(store: TranscriptStore, sessionId: string, dire
       loadOlder: () => {
         if (!hasOlder() || loading()) return;
         load.interrupt();
-        void Data.loadOlderSide(sessionId).catch((error) => console.warn("[history] Could not load older messages:", error));
+        void Data.loadOlderSide(true, sessionId).catch((error) => console.warn("[history] Could not load older messages:", error));
       },
       testID: testID ? `${testID}-load-older` : undefined,
     },

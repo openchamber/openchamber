@@ -73,15 +73,15 @@ impl TranscriptSource for LiveSource {
     }
 }
 
-/// The side session the data layer follows beside the open one
-/// (`Data.followSide`), mirrored into the side store by the engine.
-pub struct SideSource;
+/// The side session the data layer follows in a place beside the open one
+/// (`Data.followSide`), mirrored into the place's store by the engine.
+pub struct SideSource(pub(crate) crate::sync::Place);
 
 impl TranscriptSource for SideSource {
     fn mirrors_live_session(&self) -> bool { true }
 
     fn load(&self) -> Result<Snapshot, String> {
-        crate::sync::live::side_snapshot()
+        crate::sync::live::side_snapshot(self.0)
     }
 
     fn follow(&self, _sink: Rc<dyn Fn(Vec<Event>)>) -> Following {

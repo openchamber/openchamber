@@ -13,19 +13,19 @@ const loadedFrom = messages.findLastIndex((message) => message.role === "user");
 
 let shown = messages.slice(loadedFrom);
 let deliver: ((changes: TranscriptChange[]) => void) | null = null;
-const history = signal({ ...(await Data.sideHistory())(), session: shell.id, loaded: true, hasOlder: true } satisfies OpenTranscript);
+const history = signal({ ...(await Data.sideHistory(true))(), session: shell.id, loaded: true, hasOlder: true } satisfies OpenTranscript);
 
 Object.assign(Transcript, {
   openSide: () => shell,
   sideMessages: () => shown,
-  subscribeSide: (listener: (changes: TranscriptChange[]) => void) => {
+  subscribeSide: (_inPanel: boolean, listener: (changes: TranscriptChange[]) => void) => {
     deliver = listener;
     return () => undefined;
   },
 });
 Object.assign(Data, {
   sideHistory: async () => history,
-  loadOlderSide: async (session: string) => {
+  loadOlderSide: async (_inPanel: boolean, session: string) => {
     probe(`older:${session}`)();
     history.set({ ...history(), loadingOlder: true });
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));

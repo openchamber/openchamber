@@ -5,11 +5,11 @@ use std::collections::{HashMap, HashSet};
 use nsh_core::time::Instant;
 use serde_json::Value;
 
-use super::{KitTranscript, Message, Side, Store, model, now_ms};
+use super::{KitTranscript, Message, Place, Side, Store, model, now_ms};
 
 type PartKey = (String, usize);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct StreamedText {
     epoch: u64,
     parts: HashMap<PartKey, Heard>,
@@ -20,7 +20,7 @@ pub(super) struct StreamedText {
     reread: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Heard {
     text: String,
     ends: Vec<usize>,
@@ -274,16 +274,16 @@ impl Store {
         self.chat.paging.streamed.restart();
     }
 
-    pub(super) fn stream_opened(&mut self) -> (bool, bool) {
+    pub(super) fn stream_opened(&mut self) -> (bool, [bool; Place::ALL.len()]) {
         let running = |ready: bool, transcript: &KitTranscript| ready && transcript.messages.iter().any(|message| open_step(message).is_some());
         let open = self.chat.transcript.as_ref().is_some_and(|transcript| running(self.chat.history_ready, transcript));
         if open { self.mark_main_gap(); } else { self.chat.paging.streamed.restart(); }
-        let side = self.chat.side.as_mut().is_some_and(|side| {
+        let sides = Place::ALL.map(|place| self.chat.side_mut(place).is_some_and(|side| {
             let open = running(side.history_ready, &side.transcript);
             if open { side.mark_gap(); } else { side.streamed.restart(); }
             open
-        });
-        (open, side)
+        }));
+        (open, sides)
     }
 }
 

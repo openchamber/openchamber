@@ -1,36 +1,35 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { Data } from "openchamber-native";
 
-import { sideForms as sideRevision } from "../../sources/native-signals";
+import { btwForms, panelForms } from "../../sources/native-signals";
 import { createTranscriptStore, type TranscriptStore } from "../../stores/transcript";
 import { btwTranscriptSource } from "./btw-state";
 
 type Claim = { sessionId: string };
-const claims = signal<readonly Claim[]>([]);
+const claimsOf = { btw: signal<readonly Claim[]>([]), panel: signal<readonly Claim[]>([]) };
 
-const closeUnclaimed = () => {
-  if (untracked(claims).length === 0) Data.closeSide();
-};
-
-export function claimSideSession(sessionId: string): () => boolean {
+export function claimSideSession(inPanel: boolean, sessionId: string): () => boolean {
+  const claims = inPanel ? claimsOf.panel : claimsOf.btw;
   const claim: Claim = { sessionId };
   claims.update((held) => [...held, claim]);
-  Data.followSide(sessionId);
+  Data.followSide(inPanel, sessionId);
   cleanup(() => {
     const held = untracked(claims);
     const rest = held.filter((entry) => entry !== claim);
     if (held.at(-1) === claim) {
       const next = rest.at(-1);
-      if (next) Data.followSide(next.sessionId);
-      else queueMicrotask(closeUnclaimed);
+      if (next) Data.followSide(inPanel, next.sessionId);
+      else queueMicrotask(() => {
+        if (untracked(claims).length === 0) Data.closeSide(inPanel);
+      });
     }
     claims.set(rest);
   });
   return computed(() => claims().at(-1) === claim);
 }
 
-export function createSideTranscript(sessionId: string, boundaryMessageID: string | null, dropNotices: boolean): TranscriptStore {
-  const source = btwTranscriptSource(boundaryMessageID, dropNotices);
+export function createSideTranscript(inPanel: boolean, sessionId: string, boundaryMessageID: string | null, dropNotices: boolean): TranscriptStore {
+  const source = btwTranscriptSource(inPanel, boundaryMessageID, dropNotices);
   const store = createTranscriptStore({
     ...source,
     open: () => {
@@ -39,9 +38,10 @@ export function createSideTranscript(sessionId: string, boundaryMessageID: strin
       return shell;
     },
   });
+  const revisions = inPanel ? panelForms : btwForms;
   let openedAt: number | null = null;
   const attempt = computed(() => {
-    const revision = sideRevision();
+    const revision = revisions();
     return openedAt ?? revision;
   });
   effect(() => {

@@ -5,20 +5,24 @@ use nsh_core::prelude::*;
 
 use crate::app_window::window_global;
 
-use super::{Store, history_tail::needs_read, with_store};
+use super::{Place, Store, history_tail::needs_read, with_store};
 
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct UnreadHistory {
     /// The open session's.
     pub open: bool,
-    /// The followed side session's.
-    pub side: bool,
+    /// The /btw fork's.
+    pub btw: bool,
+    /// The side panel chat's.
+    pub side_panel: bool,
 }
 
 pub(super) fn of(store: &Store) -> UnreadHistory {
+    let side = |place| store.chat.side(place).is_some_and(|side| needs_read(side.history_ready, &side.coverage));
     UnreadHistory {
         open: needs_read(store.chat.history_ready && store.chat.revert_checked, &store.chat.paging.coverage),
-        side: store.chat.side.as_ref().is_some_and(|side| needs_read(side.history_ready, &side.coverage)),
+        btw: side(Place::Btw),
+        side_panel: side(Place::Panel),
     }
 }
 

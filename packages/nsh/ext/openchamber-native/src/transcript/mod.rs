@@ -33,6 +33,7 @@ pub use shown_text::PartTextQuery;
 pub use ui_blocks::PartUiBlock;
 pub use view::{PartImage, PartText, ToolOutput};
 
+use crate::sync::Place;
 use source::{FixtureSource, LiveSource, SideSource};
 use store::{Slot, store, store_of};
 
@@ -63,11 +64,12 @@ impl Transcript {
         store::open_in(Slot::Main, &LiveSource)
     }
 
-    /// Opens the side session the data layer follows (`Data.followSide`)
-    /// in the side store, with its history; later changes arrive from the
-    /// engine. The open session's store is untouched.
-    pub fn open_side() -> Result<SessionShell, String> {
-        store::open_in(Slot::Side, &SideSource)
+    /// Opens the side session the data layer follows (`Data.followSide`) in the
+    /// side panel or, without `in_panel`, in the /btw panel, with its history;
+    /// later changes arrive from the engine. The other stores are untouched.
+    pub fn open_side(in_panel: bool) -> Result<SessionShell, String> {
+        let place = Place::of(in_panel);
+        store::open_in(Slot::Side(place), &SideSource(place))
     }
 
     /// Brings the text of the parts that views kept from an earlier visit still
@@ -77,25 +79,25 @@ impl Transcript {
     }
 
     /// Every message of the side session, in order, without part bodies.
-    pub fn side_messages() -> Vec<MessageShell> {
-        store_of(Slot::Side).borrow().messages()
+    pub fn side_messages(in_panel: bool) -> Vec<MessageShell> {
+        store_of(Slot::Side(Place::of(in_panel))).borrow().messages()
     }
 
     /// Whether the side session is working.
-    pub fn side_busy() -> bool {
-        store_of(Slot::Side).borrow().busy()
+    pub fn side_busy(in_panel: bool) -> bool {
+        store_of(Slot::Side(Place::of(in_panel))).borrow().busy()
     }
 
     /// `subscribe` for the side session's store.
-    pub fn subscribe_side(#[args(changes)] listener: Callback<Vec<TranscriptChange>>) -> Stop {
-        let store = store_of(Slot::Side);
+    pub fn subscribe_side(in_panel: bool, #[args(changes)] listener: Callback<Vec<TranscriptChange>>) -> Stop {
+        let store = store_of(Slot::Side(Place::of(in_panel)));
         let id = store.borrow_mut().listen(listener);
         Stop::new(move || store.borrow_mut().unlisten(id))
     }
 
-    /// Empties the side store.
-    pub fn close_side() {
-        store_of(Slot::Side).borrow_mut().close();
+    /// Empties a side session's store.
+    pub fn close_side(in_panel: bool) {
+        store::close_in(Slot::Side(Place::of(in_panel)));
     }
 
     /// Opens the recorded fixtures in `dir` (the default fixtures when left
@@ -169,7 +171,7 @@ impl Transcript {
     /// naming it, its shell row and completion, and whether the agent
     /// already continued from it. None while no shell row exists.
     pub fn reply_command_run(session_id: SharedString, reply_message_id: SharedString, command: SharedString, extras: SharedString) -> Option<PartReplyCommandRun> {
-        [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
+        Slot::ALL.into_iter().find_map(|slot| {
             let store = store_of(slot);
             let store = store.borrow();
             store.shows(&session_id).then(|| reply_command::find(&store, &reply_message_id, &command, &extras)).flatten()

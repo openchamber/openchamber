@@ -156,11 +156,11 @@ fn every_request_about_a_session_names_its_folder() {
         Data::abort("inside".into()).await.unwrap();
         permissions::respond("inside".into(), "per_1".into(), "once".into(), None).await.unwrap();
 
-        follow_side("beside".into());
-        until("the side chat did not load", &log, || with_store(|store| store.chat.side.as_ref().is_some_and(|side| side.history_ready)) == Some(true)).await;
-        with_store(|store| store.chat.side.as_mut().unwrap().older_cursor = Some("older".into()));
-        load_older_side_history("beside".into()).await.unwrap();
-        refresh_side_revert();
+        follow_side(Place::Panel, "beside".into());
+        until("the side chat did not load", &log, || with_store(|store| store.chat.side(Place::Panel).is_some_and(|side| side.history_ready)) == Some(true)).await;
+        with_store(|store| store.chat.side_mut(Place::Panel).unwrap().older_cursor = Some("older".into()));
+        load_older_side_history(Place::Panel, "beside".into()).await.unwrap();
+        refresh_side_revert(Place::Panel);
         until("the side revert was not read", &log, || asked(&log, "GET /api/session/beside")).await;
         read_ahead::read("ahead".into()).await;
         Workspace::load_children(vec!["inside".into()]).await.unwrap();
@@ -202,15 +202,15 @@ fn a_chat_whose_folder_comes_late_loads_then_and_names_no_other_before() {
 #[test]
 fn a_side_chat_whose_folder_comes_late_loads_then() {
     play(|log| async move {
-        let side = |ready: fn(&Side) -> bool| with_store(|store| store.chat.side.as_ref().is_some_and(ready)) == Some(true);
-        follow_side("inside".into());
+        let side = |ready: fn(&Side) -> bool| with_store(|store| store.chat.side(Place::Panel).is_some_and(ready)) == Some(true);
+        follow_side(Place::Panel, "inside".into());
         until("the side chat was not found missing", &log, || side(|side| side.missing)).await;
         assert!(log.lock().unwrap().iter().all(|asked| asked.folder.is_none()), "{:#?}", log.lock().unwrap());
 
         list_inside();
         session_folders_listed();
         until("the side chat did not load", &log, || side(|side| side.history_ready && !side.missing)).await;
-        until("no permission came", &log, || permissions::asks(permissions::Slot::Side).get_untracked().items.len() == 1).await;
+        until("no permission came", &log, || permissions::asks(permissions::Slot::Side(Place::Panel)).get_untracked().items.len() == 1).await;
     });
 }
 

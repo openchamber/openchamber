@@ -166,7 +166,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     transcript: () => {
       if (props.draft) return null;
       const id = btwActive() ? btwPanel().btwSessionId : props.sessionId ?? null;
-      return id && !isSessionBeingCreated(id) ? { sessionId: id, side: PINNED || btwActive(), directory: (btwActive() ? btwPanel().btwDirectory : null) ?? (targetDirectory() || null) } : null;
+      return id && !isSessionBeingCreated(id) ? { sessionId: id, side: btwActive() ? "btw" : PINNED ? "panel" : undefined, directory: (btwActive() ? btwPanel().btwDirectory : null) ?? (targetDirectory() || null) } : null;
     },
     directory: () => targetDirectory() || null, inputMode: () => btwActive() ? "normal" : composerMode(),
     composer: () => api(), onClearanceChange: (value) => publishClearance("history", value) });

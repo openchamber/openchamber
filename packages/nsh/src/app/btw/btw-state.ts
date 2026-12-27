@@ -106,17 +106,17 @@ function readPanel(
 }
 
 /** The side session's transcript, without what `createBtwTail` leaves out. */
-export function btwTranscriptSource(boundaryMessageID: string | null, dropNotices: boolean): TranscriptSource {
+export function btwTranscriptSource(inPanel: boolean, boundaryMessageID: string | null, dropNotices: boolean): TranscriptSource {
   const { tail, keep } = createBtwTail(boundaryMessageID, dropNotices);
   return {
     open: () => {
-      const shell = NativeTranscript.openSide();
+      const shell = NativeTranscript.openSide(inPanel);
       NativeTranscript.refreshKept();
       return shell;
     },
-    messages: () => tail(NativeTranscript.sideMessages()),
-    busy: () => NativeTranscript.sideBusy(),
-    subscribe: (listener) => NativeTranscript.subscribeSide((changes) => {
+    messages: () => tail(NativeTranscript.sideMessages(inPanel)),
+    busy: () => NativeTranscript.sideBusy(inPanel),
+    subscribe: (listener) => NativeTranscript.subscribeSide(inPanel, (changes) => {
       const kept = changes.flatMap((change) => {
         const next = keep(change);
         return next ? [next] : [];

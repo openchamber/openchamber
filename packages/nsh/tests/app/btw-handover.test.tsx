@@ -6,8 +6,8 @@ const openPanel = async () => {
     platform: "macos", width: 1280, height: 800,
     modules: {
       "openchamber-native": {
-        "Data.followSide": (id: string) => { calls.push(`follow:${id}`); },
-        "Data.closeSide": () => { calls.push("close"); },
+        "Data.followSide": (inPanel: boolean, id: string) => { calls.push(`follow:${inPanel ? "panel" : "btw"}:${id}`); },
+        "Data.closeSide": (inPanel: boolean) => { calls.push(`close:${inPanel ? "panel" : "btw"}`); },
       },
     },
   });
@@ -22,7 +22,7 @@ test("a fork shown while its question is still being sent keeps its transcript w
   await app.press("id:sent");
   await app.waitUntil(() => app.texts().includes("creating=false pending=false boundary=msg_a"));
   await app.wait(100);
-  expect(calls).toEqual(["follow:ses_fork"]);
+  expect(calls).toEqual(["follow:btw:ses_fork"]);
 });
 
 test("a body made again takes the side session over without closing it", async () => {
@@ -30,13 +30,13 @@ test("a body made again takes the side session over without closing it", async (
   await app.press("id:boundary");
   await app.waitUntil(() => calls.length > 1);
   await app.wait(100);
-  expect(calls).toEqual(["follow:ses_fork", "follow:ses_fork"]);
+  expect(calls).toEqual(["follow:btw:ses_fork", "follow:btw:ses_fork"]);
   expect(app.texts()).toContain("body holds");
 });
 
 test("the side session closes once its panel is gone", async () => {
   const { app, calls } = await openPanel();
   await app.press("id:gone");
-  await app.waitUntil(() => calls.includes("close"));
-  expect(calls).toEqual(["follow:ses_fork", "close"]);
+  await app.waitUntil(() => calls.includes("close:btw"));
+  expect(calls).toEqual(["follow:btw:ses_fork", "close:btw"]);
 });

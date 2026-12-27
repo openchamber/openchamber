@@ -47,7 +47,7 @@ function MainChat() {
 const column = { tailReserve: () => 0, floor: () => null, waiting: () => false, onAtEndChange: () => undefined };
 
 function SideChat() {
-  const store = createSideTranscript(shell.id, null, false);
+  const store = createSideTranscript(true, shell.id, null, false);
   const search = createSideSearch(store, shell.id, "/work/app", "side");
   return (
     <View class="min-h-0 flex-1 flex-col" focusable={false} {...search.surface}>

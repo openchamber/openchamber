@@ -47,7 +47,7 @@ Object.assign(opencodeClient, { listPendingForms: async () => [...forms] });
 Object.assign(Transcript, {
   openSide: () => shell,
   sideMessages: () => [...recorded.messages(), question],
-  subscribeSide: recorded.subscribe,
+  subscribeSide: (_inPanel: boolean, listener: Parameters<typeof recorded.subscribe>[0]) => recorded.subscribe(listener),
 });
 Object.assign(Data, {
   respondPermission: async (session: string, id: string, reply: string) => {

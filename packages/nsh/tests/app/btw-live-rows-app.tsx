@@ -27,7 +27,7 @@ Object.assign(Transcript, {
   // `upTo: "notice"` ends the chat with the turn the notice starts, before the long one with tool work.
   sideMessages: () => (host.params.upTo === "notice" ? messages.slice(0, messages.indexOf(next)) : messages)
     .map((message) => message === prompt ? notice : message),
-  subscribeSide: recorded.subscribe,
+  subscribeSide: (_inPanel: boolean, listener: Parameters<typeof recorded.subscribe>[0]) => recorded.subscribe(listener),
 });
 
 // `side`: the same chat in the context panel, as an ordinary chat or as another session's child.

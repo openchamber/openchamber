@@ -16,6 +16,7 @@ use std::{
 use nsh_core::prelude::*;
 
 use crate::app_window;
+use crate::sync::Place;
 
 use super::{
     model::{Event, Message, Part, PartKind, Role, ToolStatus},
@@ -40,6 +41,8 @@ struct Entry {
     /// Made when a view first binds to the part; until then a change only
     /// updates the record.
     signals: Option<PartSignals>,
+    /// The owner of `signals` when another store of the window made them, for the same session.
+    lender: Option<Owner>,
     /// A streaming answer that shows something already.
     shown: bool,
     /// How many closed UI blocks a streaming answer holds.
@@ -202,6 +205,8 @@ pub struct Store {
     /// while it covers the next one, and their signals serve the part again when its session comes back.
     left: VecDeque<(String, HashMap<String, Entry>)>,
     owner: Option<Owner>,
+    /// Owners of closed stores whose signals this one's parts still use.
+    kept: Vec<Owner>,
     busy: bool,
     listeners: Vec<(u32, Callback<Vec<TranscriptChange>>)>,
     next_listener: u32,
@@ -211,12 +216,17 @@ pub struct Store {
     writes: Vec<Box<dyn FnOnce()>>,
 }
 
-/// Which of the app's two transcripts: the open session's, or the side
-/// session's a floating panel shows beside it (a /btw fork).
+/// Which of the window's transcripts: the open session's, or the one of the
+/// side session in a place beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
     Main,
-    Side,
+    Side(Place),
+}
+
+impl Slot {
+    /// The open session's first.
+    pub const ALL: [Self; 1 + Place::ALL.len()] = [Self::Main, Self::Side(Place::Btw), Self::Side(Place::Panel)];
 }
 
 /// Bumped when a part a view asked for too early arrives.
@@ -225,8 +235,7 @@ struct PartArrivals(u32);
 
 thread_local! {
     static MISSED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    static STORE: Rc<RefCell<Store>> = Rc::new(RefCell::new(Store::default()));
-    static SIDE: Rc<RefCell<Store>> = Rc::new(RefCell::new(Store::default()));
+    static STORES: Stores = Stores::default();
 }
 
 /// The app's transcript store.
@@ -236,26 +245,38 @@ pub fn store() -> Rc<RefCell<Store>> {
 
 /// The store of `slot` in this window.
 pub fn store_of(slot: Slot) -> Rc<RefCell<Store>> {
-    let all = app_window::own(
-        || Stores { main: STORE.with(Rc::clone), side: SIDE.with(Rc::clone) },
-        || Stores { main: Rc::default(), side: Rc::default() },
-    );
+    let all = app_window::own(|| STORES.with(Clone::clone), Stores::default);
     match slot {
         Slot::Main => all.main,
-        Slot::Side => all.side,
+        Slot::Side(place) => Rc::clone(&all.sides[place as usize]),
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Stores {
     main: Rc<RefCell<Store>>,
-    side: Rc<RefCell<Store>>,
+    sides: [Rc<RefCell<Store>>; Place::ALL.len()],
 }
 
 /// Empties this window's stores when it closes or leaves the server their sessions are on.
 pub(crate) fn forget_window() {
-    for slot in [Slot::Main, Slot::Side] {
-        store_of(slot).borrow_mut().close();
+    Slot::ALL.into_iter().for_each(close_in);
+}
+
+/// Forgets the session of `slot` and its history.
+///
+/// The parts' signals and the follow task live under the store's owner: it goes, or each panel
+/// that opens and closes leaves them behind. Views still reading them unmount in the same
+/// update, so it goes once that update rendered. A store that shows the same session can use the
+/// signals too, and then it keeps the owner until it closes itself.
+pub fn close_in(slot: Slot) {
+    let owners = store_of(slot).borrow_mut().close();
+    for owner in owners {
+        let user = Slot::ALL.into_iter().filter(|&other| other != slot).map(store_of).find(|store| store.borrow().borrows_from(owner));
+        match user {
+            Some(store) => store.borrow_mut().kept.push(owner),
+            None => nsh_core::element::after_render(move || owner.dispose()),
+        }
     }
 }
 
@@ -264,32 +285,60 @@ pub(crate) fn forget_missed() {
     MISSED.with_borrow_mut(HashSet::clear);
 }
 
+/// The stores that answer for `part_id`: those whose session has it, the open one first, or else
+/// the first that left such a session.
+fn holders(part_id: &str) -> Vec<Slot> {
+    let shown: Vec<Slot> = Slot::ALL.into_iter().filter(|&slot| store_of(slot).borrow().parts.contains_key(part_id)).collect();
+    if !shown.is_empty() {
+        return shown;
+    }
+    Slot::ALL.into_iter().find(|&slot| store_of(slot).borrow().entry(part_id).is_some()).into_iter().collect()
+}
+
 /// The live values of `part_id`, once a store has the part: made the
 /// first time a view asks (views run with the reactive graph entered). A
-/// part view names only its part, so the open session's store answers
-/// first and the side session's after it. A view that asks before the part is
+/// part view names only its part, so with one session in several places every
+/// store that shows it writes the same values, and the view stays live
+/// whichever place goes first. A view that asks before the part is
 /// here asks again when it arrives: a sent prompt's row is drawn first.
 pub fn part_signals(part_id: &str) -> Option<PartSignals> {
-    let found = [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
+    let holders = holders(part_id);
+    let Some(&first) = holders.first() else {
+        if !part_id.is_empty() {
+            MISSED.with_borrow_mut(|missed| missed.insert(part_id.to_owned()));
+            global::<PartArrivals>().get();
+        }
+        return None;
+    };
+    let made = |slot: Slot| {
+        let store = store_of(slot);
+        let store = store.borrow();
+        let entry = store.entry(part_id)?;
+        Some((entry.signals?, entry.lender.or(store.owner)?))
+    };
+    // The open chat's store never closes while the window lives, so it keeps to signals of its own.
+    let known = made(first).or_else(|| if first == Slot::Main { None } else { holders.iter().copied().find_map(made) });
+    let (signals, owner) = match known {
+        Some(known) => known,
+        None => {
+            let store = store_of(first);
+            let mut store = store.borrow_mut();
+            let owner = store.owner();
+            let part = &store.entry(part_id)?.part;
+            let (text, live) = (SharedString::from(part.text.clone()), part.live);
+            (owner.run(|| PartSignals { text: signal(text), live: signal(live), revision: signal(0_u32) }), owner)
+        }
+    };
+    for slot in holders {
         let store = store_of(slot);
         let mut store = store.borrow_mut();
-        let owner = store.owner();
-        let entry = store.entry_mut(part_id)?;
-        if entry.signals.is_none() {
-            let part = &entry.part;
-            entry.signals = Some(owner.run(|| PartSignals {
-                text: signal(SharedString::from(part.text.clone())),
-                live: signal(part.live),
-                revision: signal(0_u32),
-            }));
+        let own = store.owner == Some(owner);
+        if let Some(entry) = store.entry_mut(part_id).filter(|entry| entry.signals.is_none()) {
+            entry.signals = Some(signals);
+            entry.lender = (!own).then_some(owner);
         }
-        entry.signals
-    });
-    if found.is_none() && !part_id.is_empty() {
-        MISSED.with_borrow_mut(|missed| missed.insert(part_id.to_owned()));
-        global::<PartArrivals>().get();
     }
-    found
+    Some(signals)
 }
 
 /// A part's record, once a store has it (the open session's first).
@@ -298,19 +347,16 @@ pub fn part(part_id: &str) -> Option<Part> {
 }
 
 pub(super) fn with_part<T>(part_id: &str, read: impl Fn(&Part) -> T) -> Option<T> {
-    for slot in [Slot::Main, Slot::Side] {
-        if let Some(entry) = store_of(slot).borrow().entry(part_id) {
-            return Some(read(&entry.part));
-        }
-    }
-    None
+    let store = store_of(*holders(part_id).first()?);
+    let store = store.borrow();
+    Some(read(&store.entry(part_id)?.part))
 }
 
 /// What the prompt text part `part_id` can name besides skills: the agent
 /// of its message, in the first text that has it, and the files. `None` for
 /// a part of another message.
 pub(super) fn prompt_names(part_id: &str) -> Option<PromptNames> {
-    [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
+    holders(part_id).into_iter().find_map(|slot| {
         let store = store_of(slot);
         let store = store.borrow();
         let own = &store.entry(part_id)?.part;
@@ -563,14 +609,19 @@ impl Store {
             self.writes.push(Box::new(|| global::<PartArrivals>().update(|arrivals| arrivals.0 += 1)));
         }
         let shown = shows_live_text(&part);
-        self.parts.insert(part.id.clone(), Entry { part, signals: None, shown, blocks: 0 });
+        self.parts.insert(part.id.clone(), Entry { part, signals: None, lender: None, shown, blocks: 0 });
         true
     }
 
     /// Gives a part the signals its views kept from the last visit, and writes what they should say now.
-    fn hand_back(&mut self, id: &str, signals: PartSignals) {
+    /// Signals another store kept current meanwhile (`in_use`) stay as they are: this history can be older.
+    fn hand_back(&mut self, id: &str, signals: PartSignals, lender: Option<Owner>, in_use: bool) {
         let Some(entry) = self.parts.get_mut(id) else { return };
         entry.signals = Some(signals);
+        entry.lender = lender;
+        if in_use {
+            return;
+        }
         let (text, live) = (SharedString::from(entry.part.text.clone()), entry.part.live);
         let revised = entry.part.tool.is_some() || entry.part.kind == PartKind::Text;
         self.writes.push(Box::new(move || {
@@ -602,8 +653,14 @@ impl Store {
         true
     }
 
-    /// Replaces everything with `source`'s history.
+    #[cfg(test)]
     pub fn open(&mut self, source: &dyn TranscriptSource) -> Result<(), String> {
+        self.open_beside(source, &|_, _| false)
+    }
+
+    /// Replaces everything with `source`'s history. `in_use` tells whether another store shows a part
+    /// with these signals.
+    fn open_beside(&mut self, source: &dyn TranscriptSource, in_use: &dyn Fn(&str, PartSignals) -> bool) -> Result<(), String> {
         let snapshot = source.load()?;
         self.mirrors_live_session = source.mirrors_live_session();
         self.following = None;
@@ -630,14 +687,18 @@ impl Store {
         }
         for (id, entry) in back.map(|(_, parts)| parts).unwrap_or_default() {
             if let Some(signals) = entry.signals {
-                self.hand_back(&id, signals);
+                self.hand_back(&id, signals, entry.lender, in_use(&id, signals));
             }
         }
         Ok(())
     }
 
-    /// Forgets the session and its history: the side session's panel closed.
-    pub fn close(&mut self) {
+    fn borrows_from(&self, owner: Owner) -> bool {
+        self.parts.values().chain(self.left.iter().flat_map(|(_, parts)| parts.values())).any(|entry| entry.lender == Some(owner))
+    }
+
+    /// Forgets the session and its history, and hands back the owners it had: see [`close_in`].
+    fn close(&mut self) -> Vec<Owner> {
         self.following = None;
         self.session = None;
         self.mirrors_live_session = false;
@@ -649,12 +710,9 @@ impl Store {
         self.busy = false;
         self.revert = None;
         self.revert_cut = None;
-        // The parts' signals and the follow task live under the owner: dispose it, or each panel
-        // that opens and closes leaves them behind. Views still reading them unmount in the same
-        // update, so it goes once that update rendered.
-        if let Some(owner) = self.owner.take() {
-            nsh_core::element::after_render(move || owner.dispose());
-        }
+        let mut owners = std::mem::take(&mut self.kept);
+        owners.extend(self.owner.take());
+        owners
     }
 
     /// Applies `events` and tells the listeners what changed in structure.
@@ -991,14 +1049,17 @@ pub fn message_count(slot: Slot) -> usize {
 pub fn open_in(slot: Slot, source: &dyn TranscriptSource) -> Result<SessionShell, String> {
     let store = store_of(slot);
     let mut store = store.borrow_mut();
-    store.open(source)?;
+    store.open_beside(source, &|id, signals| {
+        Slot::ALL.into_iter().filter(|&other| other != slot).any(|other| {
+            store_of(other).borrow().parts.get(id).and_then(|entry| entry.signals).is_some_and(|used| used.text == signals.text)
+        })
+    })?;
     store.session().ok_or_else(|| "no session".to_owned())
 }
 
 /// Writes the signals that opening a session held back, with the stores released.
 pub fn write_opened() {
-    let mut writes = store_of(Slot::Main).borrow_mut().take_writes();
-    writes.extend(store_of(Slot::Side).borrow_mut().take_writes());
+    let writes: Vec<_> = Slot::ALL.into_iter().flat_map(|slot| store_of(slot).borrow_mut().take_writes()).collect();
     batch(|| {
         for write in writes {
             write();
@@ -1187,15 +1248,16 @@ mod tests {
         registry.setup({
             let disposed = Arc::clone(&disposed);
             move || {
-                let mut store = Store::default();
-                store.open(&history()).unwrap();
-                let first = store.owner();
+                let slot = Slot::Side(Place::Btw);
+                let shared = store_of(slot);
+                shared.borrow_mut().open(&history()).unwrap();
+                let first = shared.borrow_mut().owner();
                 first.run(|| {
                     let disposed = Arc::clone(&disposed);
                     nsh_core::element::cleanup(move || disposed.store(true, Ordering::Relaxed));
                 });
-                assert!(store.owner.is_some());
-                store.close();
+                close_in(slot);
+                let mut store = shared.borrow_mut();
                 assert!(store.owner.is_none());
                 assert!(store.parts.is_empty() && store.session().is_none());
                 store.open(&history()).unwrap();
@@ -1207,6 +1269,72 @@ mod tests {
         assert!(!disposed.load(Ordering::Relaxed));
         let _ = core.commit();
         assert!(disposed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_part_shown_in_two_places_stays_live_when_the_one_that_made_its_signals_goes() {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = Registry::new();
+        registry.setup(|| {
+            let (btw, panel) = (Slot::Side(Place::Btw), Slot::Side(Place::Panel));
+            open_in(btw, &history()).unwrap();
+            let made = part_signals("prt_1").unwrap();
+            open_in(panel, &history()).unwrap();
+            let signals = part_signals("prt_1").unwrap();
+            assert!(made.text == signals.text, "both places read one set of signals");
+
+            close_in(btw);
+            assert_eq!(store_of(panel).borrow().kept.len(), 1, "the panel keeps the owner its rows use");
+            let mut part = part("prt_1").unwrap();
+            part.text = "Still written".into();
+            apply_in(panel, vec![Event::PartUpdated(part)]);
+            assert_eq!(signals.text.get_untracked().as_ref(), "Still written");
+
+            close_in(panel);
+            assert!(store_of(panel).borrow().kept.is_empty());
+        });
+        core.set_components(registry);
+        let _ = core.commit();
+    }
+
+    #[test]
+    fn a_place_that_returns_with_older_text_leaves_the_one_still_showing_the_part_alone() {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = Registry::new();
+        registry.setup(|| {
+            let (btw, panel) = (Slot::Side(Place::Btw), Slot::Side(Place::Panel));
+            let say = |slot: Slot, text: &str, live: bool| {
+                let part = Part { text: text.into(), live, ..part("prt_1").unwrap() };
+                apply_in(slot, vec![Event::PartUpdated(part)]);
+            };
+            for (stays, leaves) in [(Slot::Main, panel), (btw, panel), (panel, btw), (panel, Slot::Main)] {
+                let case = format!("{stays:?} stays, {leaves:?} returns");
+                open_in(stays, &history()).unwrap();
+                open_in(leaves, &history()).unwrap();
+                write_opened();
+                let signals = part_signals("prt_1").unwrap();
+                let parked = history();
+                let mut other = history();
+                other.0.session.id = "ses_other".into();
+                other.0.messages.clear();
+                open_in(leaves, &other).unwrap();
+                write_opened();
+                say(stays, "Further along", true);
+
+                open_in(leaves, &parked).unwrap();
+                write_opened();
+                assert_eq!(signals.text.get_untracked().as_ref(), "Further along", "{case}");
+                assert!(signals.live.get_untracked(), "{case}");
+
+                say(leaves, "Read again", false);
+                assert_eq!(signals.text.get_untracked().as_ref(), "Read again", "{case}");
+                assert!(part_signals("prt_1").unwrap().text == signals.text, "{case}");
+                close_in(leaves);
+                close_in(stays);
+            }
+        });
+        core.set_components(registry);
+        let _ = core.commit();
     }
 
     #[test]

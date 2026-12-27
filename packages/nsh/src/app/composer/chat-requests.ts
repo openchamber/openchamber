@@ -20,7 +20,7 @@ import type { FormDockProps } from "../../ui/form-dock";
 import type { PermissionDockProps } from "../../ui/permission-dock";
 import { permissionRequestOf } from "../btw/btw-requests";
 import { filesystemHome } from "../../sources/filesystem-home";
-import { sidePermissions as sideAsks } from "../../sources/native-signals";
+import { panelPermissions } from "../../sources/native-signals";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { liveForms } from "./live-forms";
 import { liveSourceCommands } from "./permission-source";
@@ -61,7 +61,7 @@ export function createChatRequests(input: ChatRequestsInput): ChatRequests {
     get mode() { return resolveFormDockMode(formsInChat(), input.readingHistory?.() ?? false); },
     onClearanceChange: (clearance) => input.onClearanceChange?.("form", clearance),
   });
-  const asks = input.pinned ? sideAsks : pendingPermissions;
+  const asks = input.pinned ? panelPermissions : pendingPermissions;
   const permissionActions = livePermissionActions(asks);
   const shortcutHints = livePermissionHints();
   const ownAsks = () => asks().items.filter((ask) => ask.session === input.sessionId());

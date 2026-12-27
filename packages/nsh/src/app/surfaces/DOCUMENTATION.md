@@ -34,7 +34,7 @@ The permission shortcuts belong to one card at a time (`ui/permission-keys.ts`),
 
 ## Not wired
 
-- A chat tab in the context panel (`app/context-panel/chat-surface.tsx`), where a subagent or a workflow agent opens on desktop as in React's `useOpenChildSession`, shares the data layer's one side session with the /btw panel: the newest view holds it and the other waits (`app/btw/side-session.ts`).
+- A chat tab in the context panel (`app/context-panel/chat-surface.tsx`), where a subagent or a workflow agent opens on desktop as in React's `useOpenChildSession`, follows its session apart from the /btw panel's fork, so both stay live together (`app/btw/side-session.ts`).
 
 - New workflow: the writer session starts through React's `startNewWorkflowSession`, so it carries the session title and the hidden brief (what file to edit, the triggers and time zone to keep, check and save without running). Sending only the visible text through `Data.start` lost all of that.
 - Workflow agents' history: React's live column loads a focused agent's messages (`useAgentSessionHistory` → `fetchMessagesForSession`), which throws in NSH for the same missing refs, so the container passes no `loadHistory`. The focus shows React's state for an agent with no loaded history: no "Doing" and no "Wrote" sections. Native ask: loading another session's messages into its directory's child store (the native transcript holds only the open session).

@@ -1,10 +1,10 @@
 //! Outstanding permission requests of the open session and of the side
-//! session followed beside it (the /btw fork), each in a signal of its own.
+//! sessions followed beside it (/btw and the side panel), each in a signal of its own.
 
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::{encode, hub_get, in_session_folder, with_store};
+use super::{Place, encode, hub_get, in_session_folder, with_store};
 use crate::app_window::{self, window_global};
 
 /// A permission request as the cards read it.
@@ -76,36 +76,52 @@ pub struct PermissionAsks {
     pub items: Vec<PermissionAsk>,
 }
 
-/// Whose requests: the open session's or the side session's.
+/// Whose requests: the open session's or those of the side session in a place.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Slot {
     Open,
-    Side,
+    Side(Place),
+}
+
+impl Slot {
+    pub(super) const ALL: [Self; 1 + Place::ALL.len()] = [Self::Open, Self::Side(Place::Btw), Self::Side(Place::Panel)];
+
+    fn index(self) -> usize {
+        match self {
+            Self::Open => 0,
+            Self::Side(place) => 1 + place as usize,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SideAsks([Signal<PermissionAsks>; Place::ALL.len()]);
+
+impl SideAsks {
+    fn new() -> Self {
+        Self(Place::ALL.map(|_| signal(PermissionAsks::default())))
+    }
 }
 
 thread_local! {
-    static SIDE_ASKS: Signal<PermissionAsks> = Owner::detached().run(|| signal(PermissionAsks::default()));
+    static SIDE_ASKS: SideAsks = Owner::detached().run(SideAsks::new);
 }
 
 /// The signal holding `slot`'s requests.
 pub(super) fn asks(slot: Slot) -> Signal<PermissionAsks> {
     match slot {
         Slot::Open => window_global::<PermissionAsks>(),
-        Slot::Side => {
-            #[derive(Clone)]
-            struct Asks(Signal<PermissionAsks>);
-            app_window::own(|| Asks(SIDE_ASKS.with(|asks| *asks)), || Asks(app_window::owned(|| signal(PermissionAsks::default())))).0
-        }
+        Slot::Side(place) => app_window::own(|| SIDE_ASKS.with(|asks| *asks), || app_window::owned(SideAsks::new)).0[place as usize],
     }
 }
 
 fn revision(slot: Slot) -> u64 {
-    with_store(|store| store.chat.permission_reads[slot as usize]).unwrap_or_default()
+    with_store(|store| store.chat.permission_reads[slot.index()]).unwrap_or_default()
 }
 
 fn advance(slot: Slot) -> u64 {
     with_store(|store| {
-        let latest = &mut store.chat.permission_reads[slot as usize];
+        let latest = &mut store.chat.permission_reads[slot.index()];
         *latest += 1;
         *latest
     }).unwrap_or_default()
@@ -116,16 +132,20 @@ fn followed(slot: Slot) -> Option<(String, opencode_kit::client::Server)> {
     with_store(|s| {
         let session = match slot {
             Slot::Open => &s.chat.transcript.as_ref()?.session,
-            Slot::Side => &s.chat.side.as_ref()?.transcript.session,
+            Slot::Side(place) => &s.chat.side(place)?.transcript.session,
         };
         Some((session.clone(), s.server.clone()))
     })
     .flatten()
 }
 
-/// Which slot follows `session`: the open session first.
-fn slot_of(session: &str) -> Option<Slot> {
-    [Slot::Open, Slot::Side].into_iter().find(|&slot| followed(slot).is_some_and(|(followed, _)| followed == session))
+fn is_responding(slot: Slot, id: &str) -> bool {
+    asks(slot).with_untracked(|state| state.items.iter().any(|ask| ask.id == id && ask.responding))
+}
+
+/// The slots that follow `session`: it can show in several places at once.
+fn slots_of(session: &str) -> impl Iterator<Item = Slot> {
+    Slot::ALL.into_iter().filter(move |&slot| followed(slot).is_some_and(|(followed, _)| followed == session))
 }
 
 /// Reads `slot`'s requests again; `reset` empties them first (a new session).
@@ -149,12 +169,11 @@ pub(super) fn refresh(slot: Slot, reset: bool) {
         }
         if let Ok(wire) = result {
             let mut items: Vec<PermissionAsk> = wire.into_iter().filter(|ask| ask.session == session).map(PermissionAsk::from).collect();
-            signal.update(|old| {
-                for ask in &mut items {
-                    ask.responding = old.items.iter().any(|a| a.id == ask.id && a.responding);
-                }
-                old.items = items;
-            });
+            // A place opened while another one's answer is on its way must not offer a second one.
+            for ask in &mut items {
+                ask.responding = Slot::ALL.into_iter().any(|slot| is_responding(slot, &ask.id));
+            }
+            signal.update(|asks| asks.items = items);
         }
     });
 }
@@ -166,13 +185,11 @@ pub(super) fn event(kind: &str, data: &Value) {
     }
     let Some(session) = data["sessionID"].as_str() else { return };
     let answered = (kind == "permission.replied").then(|| data["requestID"].as_str()).flatten();
-    for slot in [Slot::Open, Slot::Side] {
-        if followed(slot).is_some_and(|(followed, _)| followed == session) {
-            if let Some(id) = answered {
-                asks(slot).update(|s| s.items.retain(|a| a.id != id));
-            }
-            refresh(slot, false);
+    for slot in slots_of(session) {
+        if let Some(id) = answered {
+            asks(slot).update(|s| s.items.retain(|a| a.id != id));
         }
+        refresh(slot, false);
     }
 }
 
@@ -193,36 +210,32 @@ pub(super) async fn respond(session: String, id: String, reply: String, note: Op
     if super::status().with_untracked(|state| state.state != "open") {
         return Err("The server is offline".into());
     }
-    let slot = slot_of(&session).ok_or("Session is not open")?;
+    let slot = slots_of(&session).next().ok_or("Session is not open")?;
     let (_, server) = followed(slot).ok_or("Session is not open")?;
-    let signal = asks(slot);
-    let available = signal.with_untracked(|state| state.items.iter().any(|ask|
+    let available = slots_of(&session).any(|slot| asks(slot).with_untracked(|state| state.items.iter().any(|ask|
         ask.id == id && ask.session == session && !ask.responding && match reply.as_str() {
             "always" => !ask.save.is_empty(), "once" | "reject" => true, _ => false
-        }));
+        })));
     if !available {
         return Err("Permission response is unavailable".into());
     }
-    signal.update(|s| {
+    let responding = |slot: Slot, responding: bool| asks(slot).update(|s| {
         if let Some(ask) = s.items.iter_mut().find(|a| a.id == id) {
-            ask.responding = true;
+            ask.responding = responding;
         }
     });
+    slots_of(&session).for_each(|slot| responding(slot, true));
     let request = encode(&id);
     let owner = encode(&session);
     let route = format!("/api/session/{owner}/permission/{request}/reply");
     let result = super::hub_write(in_session_folder(server, &session), "POST", route, Some(reply_body(&reply, note.as_deref()))).await.map(|_| ());
-    if followed(slot).is_some_and(|(followed, _)| followed == session) {
+    for slot in slots_of(&session) {
         if result.is_ok() || gone(&result) {
             advance(slot);
-            signal.update(|s| s.items.retain(|a| a.id != id));
+            asks(slot).update(|s| s.items.retain(|a| a.id != id));
             refresh(slot, false);
         } else {
-            signal.update(|s| {
-                if let Some(a) = s.items.iter_mut().find(|a| a.id == id) {
-                    a.responding = false;
-                }
-            });
+            responding(slot, false);
         }
     }
     result

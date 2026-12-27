@@ -16,7 +16,7 @@ use crate::transcript::source::{SessionInfo, Snapshot};
 use crate::transcript::terminal_output;
 use crate::transcript::store::{LiveUpdate, Slot, apply_live, message_count, mirrors_live_session};
 
-use super::with_store;
+use super::{Place, with_store};
 
 /// The open session's history in the transcript store's model.
 pub(crate) fn snapshot() -> Result<Snapshot, String> {
@@ -40,11 +40,11 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
     Ok(Snapshot { session: SessionInfo { id, title, directory }, messages, revert, revert_cut, busy })
 }
 
-/// The side session's history (`Data.followSide`) in the transcript
+/// The history of `place`'s side session (`Data.followSide`) in the transcript
 /// store's model.
-pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
+pub(crate) fn side_snapshot(place: Place) -> Result<Snapshot, String> {
     let (id, title, directory, messages, busy) = with_store(|store| {
-        let side = store.chat.side.as_ref()?;
+        let side = store.chat.side(place)?;
         let id = side.transcript.session.clone();
         Some((
             id.clone(),
@@ -102,20 +102,20 @@ fn finish(step: &model::Assistant) -> Option<&str> {
     step.finish().or_else(|| step_finish(step.completed.is_some(), step.has_error(), called_tools))
 }
 
-/// [`mirror`] for the side session, into the side store.
-pub(super) fn mirror_side(from: usize, prepended: bool) {
+/// [`mirror`] for the side session in `place`, into the place's store.
+pub(super) fn mirror_side(place: Place, from: usize, prepended: bool) {
     let mirrored = with_store(|store| {
-        let transcript = &store.chat.side.as_ref()?.transcript;
-        if !mirrors_live_session(Slot::Side, &transcript.session) { return None; }
+        let transcript = &store.chat.side(place)?.transcript;
+        if !mirrors_live_session(Slot::Side(place), &transcript.session) { return None; }
         let from = from.min(closed_step(&transcript.messages).unwrap_or(usize::MAX)).min(transcript.messages.len());
         Some((from, project(&transcript.messages, from), working(transcript)))
     })
     .flatten();
     if let Some((from, messages, busy)) = mirrored {
-        let update = update_of(from, prepended, false, message_count(Slot::Side) > messages.len() + from);
-        apply_live(Slot::Side, messages, busy, update, None, None);
+        let update = update_of(from, prepended, false, message_count(Slot::Side(place)) > messages.len() + from);
+        apply_live(Slot::Side(place), messages, busy, update, None, None);
     }
-    super::publish_side_history();
+    super::publish_side_history(place);
 }
 
 fn run_end(messages: &[KitMessage]) -> Option<&str> {

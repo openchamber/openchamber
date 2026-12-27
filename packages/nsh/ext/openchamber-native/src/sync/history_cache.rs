@@ -7,7 +7,7 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use nsh_core::time::Instant;
 
-use super::{Chat, HistoryPaging, KitTranscript, Message, Side, Store, model, with_store};
+use super::{Chat, HistoryPaging, KitTranscript, Message, Place, Side, Store, model, with_store};
 use super::history_tail::Coverage;
 
 const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -162,6 +162,16 @@ impl HistoryCache {
     }
 }
 
+impl Side {
+    /// What a later visit finds: a read still out leaves a gap.
+    fn as_parked(mut self, requested: u64) -> Self {
+        if requested > self.tail_applied {
+            self.coverage.mark_gap(&self.transcript, &mut self.gapped);
+        }
+        self
+    }
+}
+
 impl Store {
     /// The open session as it stands, or one just left, as it was parked.
     pub(super) fn cacheable_history(&self, session: &str) -> CacheableHistory {
@@ -259,40 +269,46 @@ impl Store {
         Some(history)
     }
 
-    pub(super) fn select_side_history(&mut self, id: Option<String>) {
-        if self.chat.side.as_ref().map(|side| side.transcript.session.as_str()) == id.as_deref() {
+    pub(super) fn select_side_history(&mut self, place: Place, id: Option<String>) {
+        if self.chat.side(place).map(|side| side.transcript.session.as_str()) == id.as_deref() {
             return;
         }
         self.prune_history_cache(Instant::now());
-        if let Some(mut side) = self.chat.side.take()
-            && side.history_ready
-        {
-            if self.chat.side_requested > side.tail_applied {
-                side.coverage.mark_gap(&side.transcript, &mut side.gapped);
-            }
+        let visit = &mut self.chat.sides[place as usize];
+        if let Some(side) = visit.side.take().filter(|side| side.history_ready) {
             let previous = side.transcript.session.clone();
-            self.history_cache.touch(&previous).side = Some(side);
+            self.history_cache.touch(&previous).side = Some(side.as_parked(visit.requested));
         }
-        self.chat.side_revision += 1;
-        self.chat.side_requested = 0;
-        self.chat.side = id.map(|id| {
-            self.history_cache.remove(&id).and_then(|mut entry| {
+        visit.revision += 1;
+        visit.requested = 0;
+        let next = id.map(|id| {
+            self.side_elsewhere(&id).or_else(|| self.history_cache.remove(&id).and_then(|mut entry| {
                 let side = entry.side.take();
                 if entry.main.is_some() {
                     self.history_cache.entries.push_back(entry);
                 }
+                side
+            })).map(|mut side| {
+                side.tail_applied = 0;
+                side.loading_older = false;
+                side.streamed.restart();
                 side
             }).unwrap_or_else(|| Side {
                 transcript: KitTranscript { session: id, ..KitTranscript::default() },
                 ..Side::default()
             })
         });
-        if let Some(side) = &mut self.chat.side {
-            side.tail_applied = 0;
-            side.loading_older = false;
-            side.streamed.restart();
-        }
+        self.chat.sides[place as usize].side = next;
         self.prune_history_cache(Instant::now());
+    }
+
+    /// [`Self::shown_elsewhere`] for a side session: the other place of this window can show it too.
+    fn side_elsewhere(&self, id: &str) -> Option<Side> {
+        let visits = || std::iter::once(&self.chat).chain(self.others.values()).flat_map(|chat| &chat.sides);
+        visits().find_map(|visit| {
+            let side = visit.side.as_ref().filter(|side| side.history_ready && side.transcript.session == id)?;
+            Some(side.clone().as_parked(visit.requested))
+        })
     }
 
     pub(super) fn prune_history_cache(&mut self, now: Instant) {

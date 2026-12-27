@@ -225,12 +225,10 @@ struct Chat {
     gapped: Option<HashSet<String>>,
     texts: HashMap<String, Signal<SharedString>>,
     text_owner: Option<Owner>,
-    /// The session followed beside the open one, for a floating panel.
-    side: Option<Side>,
-    side_revision: u64,
-    side_requested: u64,
-    /// The latest read of the open and of the side session's permission requests.
-    permission_reads: [u64; 2],
+    /// The session each [`Place`] beside the open chat follows.
+    sides: [SideVisit; Place::ALL.len()],
+    /// The latest read of each [`permissions::Slot`]'s requests.
+    permission_reads: [u64; 1 + Place::ALL.len()],
     inbox_reads: u64,
     /// An event changed the inbox since its latest read began.
     inbox_changed: bool,
@@ -238,7 +236,20 @@ struct Chat {
 
 impl Chat {
     fn transcripts(&self) -> impl Iterator<Item = &KitTranscript> {
-        self.transcript.iter().chain(self.side.iter().map(|side| &side.transcript))
+        self.transcript.iter().chain(Place::ALL.into_iter().filter_map(|place| Some(&self.side(place)?.transcript)))
+    }
+
+    fn side(&self, place: Place) -> Option<&Side> {
+        self.sides[place as usize].side.as_ref()
+    }
+
+    fn side_mut(&mut self, place: Place) -> Option<&mut Side> {
+        self.sides[place as usize].side.as_mut()
+    }
+
+    /// The places that follow `session`: both can.
+    fn places_of(&self, session: &str) -> impl Iterator<Item = Place> {
+        Place::ALL.into_iter().filter(move |&place| self.side(place).is_some_and(|side| side.transcript.session == session))
     }
 }
 
@@ -286,7 +297,9 @@ impl Store {
     /// stays for the next visit as when it is left.
     fn leave(&mut self) -> Chat {
         self.park_main_history();
-        self.select_side_history(None);
+        for place in Place::ALL {
+            self.select_side_history(place, None);
+        }
         let chat = std::mem::take(&mut self.chat);
         self.prune_history_cache(Instant::now());
         chat
@@ -310,10 +323,34 @@ struct HistoryPaging {
     asked_folder: Option<String>,
 }
 
-/// A session the engine follows beside the open one (a /btw fork the
-/// composer's panel shows): its history, events and revert state are scoped
-/// independently from the open session.
+/// Where a session shows beside the open one. Each place follows a session of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// The /btw panel over the open chat's composer.
+    Btw,
+    /// The side panel's chat.
+    Panel,
+}
+
+impl Place {
+    pub(crate) const ALL: [Self; 2] = [Self::Btw, Self::Panel];
+
+    pub(crate) fn of(in_panel: bool) -> Self {
+        if in_panel { Self::Panel } else { Self::Btw }
+    }
+}
+
+/// What a [`Place`] follows now.
 #[derive(Default)]
+struct SideVisit {
+    side: Option<Side>,
+    revision: u64,
+    requested: u64,
+}
+
+/// A session the engine follows beside the open one: its history, events and revert state are
+/// scoped independently from the open session and from the other place's.
+#[derive(Clone, Default)]
 struct Side {
     coverage: Coverage,
     history_ready: bool,
@@ -614,30 +651,31 @@ impl Data {
     }
 
     /// [`Self::load_older`] for the side session (`followSide`).
-    pub async fn load_older_side(session: String) -> Result<(), String> {
-        load_older_side_history(session).await
+    pub async fn load_older_side(in_panel: bool, session: String) -> Result<(), String> {
+        load_older_side_history(Place::of(in_panel), session).await
     }
 
     /// The side session's loaded window, as [`Self::open_session`]'s transcript
     /// reports the open one's.
-    pub fn side_history(_cx: &mut ModuleCx) -> Signal<OpenTranscript> {
-        side_history()
+    pub fn side_history(in_panel: bool, _cx: &mut ModuleCx) -> Signal<OpenTranscript> {
+        side_history(Place::of(in_panel))
     }
 
     /// Follows session `id` beside the open one: reads its latest messages
     /// and applies its events, for the side store (`Transcript.openSide`).
     /// Following another replaces it; the open session is untouched.
-    pub fn follow_side(id: String, _cx: &mut ModuleCx) {
-        follow_side(id);
+    pub fn follow_side(in_panel: bool, id: String, _cx: &mut ModuleCx) {
+        follow_side(Place::of(in_panel), id);
     }
 
     /// Stops following the side session and empties its store.
-    pub fn close_side(_cx: &mut ModuleCx) {
-        with_store(|store| store.select_side_history(None));
+    pub fn close_side(in_panel: bool, _cx: &mut ModuleCx) {
+        let place = Place::of(in_panel);
+        with_store(|store| store.select_side_history(place, None));
         history_cache::schedule_expiry();
-        permissions::refresh(permissions::Slot::Side, true);
-        crate::transcript::store::store_of(crate::transcript::store::Slot::Side).borrow_mut().close();
-        publish_side_history();
+        permissions::refresh(permissions::Slot::Side(place), true);
+        crate::transcript::store::close_in(crate::transcript::store::Slot::Side(place));
+        publish_side_history(place);
     }
 
     /// Opens session `id` under the name the app gave it, before the server has it: an empty,
@@ -667,14 +705,14 @@ impl Data {
 
     /// Pending permission requests and active replies for the side session
     /// (`followSide`).
-    pub fn side_permissions(_cx: &mut ModuleCx) -> Signal<permissions::PermissionAsks> {
-        permissions::asks(permissions::Slot::Side)
+    pub fn side_permissions(in_panel: bool, _cx: &mut ModuleCx) -> Signal<permissions::PermissionAsks> {
+        permissions::asks(permissions::Slot::Side(Place::of(in_panel)))
     }
 
     /// Bumped when a form of the side session appears or settles (and on
     /// follow and reconnect): the panel reads the fork's forms again then.
-    pub fn side_forms(_cx: &mut ModuleCx) -> Signal<u32> {
-        side_forms()
+    pub fn side_forms(in_panel: bool, _cx: &mut ModuleCx) -> Signal<u32> {
+        side_forms(Place::of(in_panel))
     }
 
     /// Replies to an outstanding request in the open or the side session;
@@ -927,10 +965,10 @@ fn leave_server(window: u32, number: u64) {
         window_global::<unread_history::UnreadHistory>().set(Default::default());
         window_global::<TranscriptState>().set(TranscriptState::default());
         window_global::<inbox::InboxPrompts>().set(inbox::InboxPrompts::default());
-        for slot in [permissions::Slot::Open, permissions::Slot::Side] {
+        for slot in permissions::Slot::ALL {
             permissions::asks(slot).set(permissions::PermissionAsks::default());
         }
-        bump_side_forms();
+        Place::ALL.into_iter().for_each(bump_side_forms);
     });
     let empty = connection::put(window, number);
     app_window::run_for(window, || {
@@ -1079,19 +1117,24 @@ async fn read_session_folder(server: &Server, session: &str) -> Result<String, S
 /// Reads the open and the side session again when it was not found and its folder became known, or changed, since.
 fn read_where_it_runs() {
     read_open_where_it_runs();
-    read_side_where_it_runs();
+    Place::ALL.into_iter().for_each(read_side_where_it_runs);
 }
 
-fn read_side_where_it_runs() {
+fn read_side_where_it_runs(place: Place) {
     let Some((session, asked)) = with_store(|store| {
-        let side = store.chat.side.as_ref().filter(|side| side.missing)?;
+        let side = store.chat.side(place).filter(|side| side.missing)?;
         Some((side.transcript.session.clone(), side.asked_folder.clone()))
     }).flatten() else { return };
     let folder = session_folder(&session);
     if folder.is_none() || folder == asked { return; }
-    reread_side();
-    permissions::refresh(permissions::Slot::Side, false);
-    bump_side_forms();
+    reread_side(place);
+    refresh_side_requests(place);
+}
+
+/// Reads again what the side session waits on.
+fn refresh_side_requests(place: Place) {
+    permissions::refresh(permissions::Slot::Side(place), false);
+    bump_side_forms(place);
 }
 
 fn read_open_where_it_runs() {
@@ -1154,69 +1197,75 @@ fn open(id: String) {
     inbox::refresh(true);
 }
 
-/// Follows `id` beside the open session and refreshes its latest messages.
-fn follow_side(id: String) {
+/// Follows `id` in `place` and refreshes its latest messages.
+fn follow_side(place: Place, id: String) {
     if id.is_empty() {
         return;
     }
     remember_history_directory(&id);
     let read = with_store(|store| {
-        let already_followed = store.chat.side.as_ref().is_some_and(|side| side.transcript.session == id);
-        store.select_side_history(Some(id));
+        let already_followed = store.chat.side(place).is_some_and(|side| side.transcript.session == id);
+        store.select_side_history(place, Some(id));
         // The panel's explicit refetch calls followSide again for the same ID.
-        already_followed || store.chat.side.as_ref().is_some_and(|side| needs_read(side.history_ready, &side.coverage))
+        already_followed || store.chat.side(place).is_some_and(|side| needs_read(side.history_ready, &side.coverage))
     });
     history_cache::schedule_expiry();
-    live::mirror_side(0, false);
+    live::mirror_side(place, 0, false);
     unread_history::publish();
     if read == Some(true) {
-        reread_side();
+        reread_side(place);
     } else {
-        refresh_side_revert();
+        refresh_side_revert(place);
     }
-    permissions::refresh(permissions::Slot::Side, true);
-    bump_side_forms();
+    permissions::refresh(permissions::Slot::Side(place), true);
+    bump_side_forms(place);
+}
+
+/// What TSX reads of a side session.
+#[derive(Clone, Copy)]
+struct SideSignals {
+    history: Signal<OpenTranscript>,
+    forms: Signal<u32>,
+}
+
+impl SideSignals {
+    fn new() -> Self {
+        Self { history: signal(OpenTranscript::default()), forms: signal(0_u32) }
+    }
 }
 
 thread_local! {
-    static SIDE_FORMS: Signal<u32> = Owner::detached().run(|| signal(0_u32));
+    static SIDE_SIGNALS: [SideSignals; Place::ALL.len()] = Owner::detached().run(|| Place::ALL.map(|_| SideSignals::new()));
 }
 
-thread_local! {
-    static SIDE_HISTORY: Signal<OpenTranscript> = Owner::detached().run(|| signal(OpenTranscript::default()));
+fn side_signals(place: Place) -> SideSignals {
+    app_window::own(|| SIDE_SIGNALS.with(|all| *all), || app_window::owned(|| Place::ALL.map(|_| SideSignals::new())))[place as usize]
 }
 
-fn side_history() -> Signal<OpenTranscript> {
-    #[derive(Clone)]
-    struct History(Signal<OpenTranscript>);
-    app_window::own(
-        || History(SIDE_HISTORY.with(|history| *history)),
-        || History(app_window::owned(|| signal(OpenTranscript::default()))),
-    ).0
+fn side_history(place: Place) -> Signal<OpenTranscript> {
+    side_signals(place).history
 }
 
-fn publish_side_history() {
-    let next = with_store(|store| store.chat.side.as_ref().map(|side| OpenTranscript {
+fn publish_side_history(place: Place) {
+    let next = with_store(|store| store.chat.side(place).map(|side| OpenTranscript {
         session: side.transcript.session.clone(),
         loaded: side.history_ready,
         has_older: side.history_ready && side.older_cursor.is_some() && side.reload.is_none(),
         loading_older: side.loading_older,
         ..OpenTranscript::default()
     })).flatten().unwrap_or_default();
-    let history = side_history();
+    let history = side_history(place);
     if history.with_untracked(|history| *history != next) {
         history.set(next);
     }
 }
 
-fn side_forms() -> Signal<u32> {
-    #[derive(Clone)]
-    struct Forms(Signal<u32>);
-    app_window::own(|| Forms(SIDE_FORMS.with(|forms| *forms)), || Forms(app_window::owned(|| signal(0_u32)))).0
+fn side_forms(place: Place) -> Signal<u32> {
+    side_signals(place).forms
 }
 
-fn bump_side_forms() {
-    side_forms().update(|revision| *revision = revision.wrapping_add(1));
+fn bump_side_forms(place: Place) {
+    side_forms(place).update(|revision| *revision = revision.wrapping_add(1));
 }
 
 /// The session a form event is about: `form.created` carries the form, `form.settled` its ids.
@@ -1227,11 +1276,12 @@ fn form_session(data: &Value) -> Option<&str> {
 /// Read through the same page path on both platforms. The Kit request
 /// worker's side answer carries only a session ID: it cannot distinguish
 /// A → B → A or close → reopen while a request for A is still in flight.
-fn refresh_side_revert() {
+fn refresh_side_revert(place: Place) {
     let Some((server, session, visit, revision)) = with_store(|store| {
-        let side = store.chat.side.as_mut()?;
+        let visit = &mut store.chat.sides[place as usize];
+        let side = visit.side.as_mut()?;
         side.revert_revision += 1;
-        Some((store.server.clone(), side.transcript.session.clone(), store.chat.side_revision, side.revert_revision))
+        Some((store.server.clone(), side.transcript.session.clone(), visit.revision, side.revert_revision))
     }).flatten() else { return };
     let server = in_session_folder(server, &session);
     connection::spawn(async move {
@@ -1242,48 +1292,53 @@ fn refresh_side_revert() {
         let marker = info.pointer("/revert/messageID").or_else(|| info.pointer("/revert/messageId"))
             .and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
         let changed = with_store(|store| {
-            if store.chat.side_revision != visit { return false; }
-            let Some(side) = store.chat.side.as_mut().filter(|side| side.revert_revision == revision) else { return false };
+            let now = &mut store.chat.sides[place as usize];
+            if now.revision != visit { return false; }
+            let Some(side) = now.side.as_mut().filter(|side| side.revert_revision == revision) else { return false };
             if side.revert == marker { return false; }
             side.revert = marker;
             true
         });
-        if changed == Some(true) { live::mirror_side(0, false); }
+        if changed == Some(true) { live::mirror_side(place, 0, false); }
     });
 }
 
-fn reread_side() {
+fn reread_side(place: Place) {
     unread_history::publish();
-    refresh_side_revert();
+    refresh_side_revert(place);
     let Some((server, id, revision, ticket, plan)) = with_store(|store| {
-        let side = store.chat.side.as_ref()?;
+        let visit = &mut store.chat.sides[place as usize];
+        let side = visit.side.as_ref()?;
         let id = side.transcript.session.clone();
         let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage, side.streamed.epoch());
-        store.chat.side_requested += 1;
-        Some((store.server.clone(), id, store.chat.side_revision, store.chat.side_requested, plan))
+        visit.requested += 1;
+        Some((store.server.clone(), id, visit.revision, visit.requested, plan))
     }).flatten() else { return };
     let folder = session_folder(&id);
     let server = naming_folder(server, folder.as_deref().unwrap_or_default());
-    with_store(|store| if let Some(side) = store.chat.side.as_mut() {
+    with_store(|store| if let Some(side) = store.chat.side_mut(place) {
         side.missing = false;
         side.asked_folder = folder;
     });
     connection::spawn(async move {
         let result = history_tail::read_window(server, &id, &plan, || {
-            with_store(|store| store.chat.side_revision == revision && store.chat.side_requested == ticket) == Some(true)
+            with_store(|store| {
+                let visit = &store.chat.sides[place as usize];
+                visit.revision == revision && visit.requested == ticket
+            }) == Some(true)
         }).await;
-        let applied = with_store(|store| store.apply_side_window(&id, revision, ticket, plan, result));
+        let applied = with_store(|store| store.apply_side_window(place, &id, revision, ticket, plan, result));
         match applied {
-            Some(Ok(true)) => live::mirror_side(0, false),
+            Some(Ok(true)) => live::mirror_side(place, 0, false),
             Some(Err(error)) => {
-                with_store(|store| if let Some(side) = store.chat.side.as_mut() { side.missing = error.missing; });
+                with_store(|store| if let Some(side) = store.chat.side_mut(place) { side.missing = error.missing; });
                 fail(error);
-                read_side_where_it_runs();
+                read_side_where_it_runs(place);
             }
             _ => {}
         }
         unread_history::publish();
-        if with_store(|store| store.chat.side.as_mut().is_some_and(|side| side.streamed.take_reread())) == Some(true) { reread_side(); }
+        if with_store(|store| store.chat.side_mut(place).is_some_and(|side| side.streamed.take_reread())) == Some(true) { reread_side(place); }
     });
 }
 
@@ -1382,30 +1437,31 @@ async fn load_older_history(session: String) -> Result<(), String> {
     result.map(|_| ())
 }
 
-/// [`load_older_history`] for the side session.
-async fn load_older_side_history(session: String) -> Result<(), String> {
+/// [`load_older_history`] for the side session in `place`.
+async fn load_older_side_history(place: Place, session: String) -> Result<(), String> {
     let Some((server, visit, window, cursor)) = with_store(|store| {
-        let side = store.chat.side.as_mut()?;
+        let visit = &mut store.chat.sides[place as usize];
+        let side = visit.side.as_mut()?;
         if side.transcript.session != session || !side.history_ready || side.reload.is_some() || side.loading_older {
             return None;
         }
         let cursor = side.older_cursor.clone()?;
         side.loading_older = true;
-        Some((store.server.clone(), store.chat.side_revision, side.window_revision, cursor))
+        Some((store.server.clone(), visit.revision, side.window_revision, cursor))
     }).flatten() else { return Ok(()) };
 
-    publish_side_history();
+    publish_side_history(place);
     let server = in_session_folder(server, &session);
     let result = read_aligned_older_history(server, &session, &cursor, || {
-        with_store(|store| store.is_side_window(visit, window)).unwrap_or(false)
+        with_store(|store| store.is_side_window(place, visit, window)).unwrap_or(false)
     }).await;
-    let Some(result) = with_store(|store| store.apply_older_side_page(&session, visit, window, &cursor, result)).flatten() else {
+    let Some(result) = with_store(|store| store.apply_older_side_page(place, &session, visit, window, &cursor, result)).flatten() else {
         return Ok(());
     };
     if result == Ok(true) {
-        live::mirror_side(0, true);
+        live::mirror_side(place, 0, true);
     } else {
-        publish_side_history();
+        publish_side_history(place);
     }
     result.map(|_| ())
 }
@@ -1740,7 +1796,9 @@ async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
             app_window::run_for(window, || {
                 chat.publish();
                 if chat.recover_open { reread_open_session(); }
-                if chat.recover_side { reread_side(); }
+                for place in Place::ALL {
+                    if chat.sides[place as usize].recover { reread_side(place); }
+                }
             });
         }
         std::mem::take(&mut drained.session_events).publish();
@@ -1797,19 +1855,20 @@ fn mark_stream_gap() {
     each_window(|| {
         with_store(|store| {
             store.mark_main_gap();
-            if let Some(side) = &mut store.chat.side { side.mark_gap(); }
+            for side in store.chat.sides.iter_mut().filter_map(|visit| visit.side.as_mut()) { side.mark_gap(); }
         });
     });
 }
 
 fn recover_after_gap() {
     reread_open_session();
-    reread_side();
     refresh_open_revert(true);
     permissions::refresh(permissions::Slot::Open, false);
     inbox::refresh(false);
-    permissions::refresh(permissions::Slot::Side, false);
-    bump_side_forms();
+    for place in Place::ALL {
+        reread_side(place);
+        refresh_side_requests(place);
+    }
 }
 
 /// What one drain of the inbox changed.
@@ -1837,10 +1896,15 @@ struct Drain {
     prepended: bool,
     /// Events reached the first message: not a history read, though `changed_from` is 0.
     streamed: bool,
-    /// The same for the side session.
-    side_changed_from: Option<usize>,
     recover_open: bool,
-    recover_side: bool,
+    /// The same for the side session of each [`Place`].
+    sides: [SideDrain; Place::ALL.len()],
+}
+
+#[derive(Default)]
+struct SideDrain {
+    changed_from: Option<usize>,
+    recover: bool,
 }
 
 /// The folders of a machine or a space whose stream missed events.
@@ -1890,9 +1954,9 @@ impl Received {
                     // Histories read before the first handshake missed what happened until now.
                     with_store(|store| store.mark_parked_gap(None));
                     self.each_chat(|chat| {
-                        let (open, side) = with_store(Store::stream_opened).unwrap_or_default();
+                        let (open, sides) = with_store(Store::stream_opened).unwrap_or_default();
                         chat.recover_open |= open;
-                        chat.recover_side |= side;
+                        for (side, running) in chat.sides.iter_mut().zip(sides) { side.recover |= running; }
                     });
                 }
             }
@@ -1901,12 +1965,12 @@ impl Received {
             Incoming::Replayed => {
                 permissions::refresh(permissions::Slot::Open, false);
                 inbox::refresh(false);
-                permissions::refresh(permissions::Slot::Side, false);
-                bump_side_forms();
-                let (open, side) = with_store(|store| (store.chat.paging.coverage.is_stale(),
-                    store.chat.side.as_ref().is_some_and(|side| side.coverage.is_stale()))).unwrap_or_default();
-                if open { reread_open_session(); }
-                if side { reread_side(); } else { refresh_side_revert(); }
+                if with_store(|store| store.chat.paging.coverage.is_stale()) == Some(true) { reread_open_session(); }
+                for place in Place::ALL {
+                    refresh_side_requests(place);
+                    let stale = with_store(|store| store.chat.side(place).is_some_and(|side| side.coverage.is_stale())) == Some(true);
+                    if stale { reread_side(place); } else { refresh_side_revert(place); }
+                }
                 update_status(|s| {
                     s.state = "open".into();
                     s.error.clear();
@@ -1982,15 +2046,23 @@ impl Received {
     }
 }
 
+fn places_of(session: &str) -> Vec<Place> {
+    with_store(|store| store.chat.places_of(session).collect()).unwrap_or_default()
+}
+
 impl Drain {
     fn event(&mut self, ty: &str, data: &Value) {
         if let Some(prefix) = gapped_scope(ty, data) {
-            let (open, side) = with_store(|store| {
+            let (open, sides) = with_store(|store| {
                 let open = store.chat.transcript.as_ref().is_some_and(|t| store.is_in_scope(&t.session, &prefix));
-                let side = store.chat.side.as_ref().is_some_and(|slot| store.is_in_scope(&slot.transcript.session, &prefix));
                 if open { store.mark_main_gap(); }
-                if side && let Some(slot) = &mut store.chat.side { slot.mark_gap(); }
-                (open, side)
+                let sides: Vec<Place> = Place::ALL.into_iter()
+                    .filter(|&place| store.chat.side(place).is_some_and(|side| store.is_in_scope(&side.transcript.session, &prefix)))
+                    .collect();
+                for &place in &sides {
+                    if let Some(side) = store.chat.side_mut(place) { side.mark_gap(); }
+                }
+                (open, sides)
             }).unwrap_or_default();
             if open {
                 reread_open_session();
@@ -1998,19 +2070,15 @@ impl Drain {
                 permissions::refresh(permissions::Slot::Open, false);
                 inbox::refresh(false);
             }
-            if side {
-                reread_side();
-                permissions::refresh(permissions::Slot::Side, false);
-                bump_side_forms();
+            for place in sides {
+                reread_side(place);
+                refresh_side_requests(place);
             }
         }
         permissions::event(ty, data);
         inbox::event(ty, data);
-        if ty.starts_with("form.")
-            && let Some(session) = form_session(data)
-            && with_store(|store| store.chat.side.as_ref().is_some_and(|side| side.transcript.session == session)) == Some(true)
-        {
-            bump_side_forms();
+        if ty.starts_with("form.") && let Some(session) = form_session(data) {
+            places_of(session).into_iter().for_each(bump_side_forms);
         }
         if matches!(ty, "session.execution.started" | "session.inbox.delivered")
             && data["sessionID"].as_str().is_some_and(|id| with_store(|store| store.chat.transcript.as_ref().is_some_and(|t| t.session == id)) == Some(true))
@@ -2018,9 +2086,12 @@ impl Drain {
             reread_open_session();
         }
         if matches!(ty, "session.revert.staged" | "session.revert.cleared" | "session.revert.committed") {
-            if with_store(|store| store.apply_side_revert(ty, data)) == Some(true) {
-                self.side_changed_from = Some(0);
-                self.recover_side |= ty == "session.revert.committed";
+            for place in Place::ALL {
+                if with_store(|store| store.apply_side_revert(place, ty, data)) == Some(true) {
+                    let side = &mut self.sides[place as usize];
+                    side.changed_from = Some(0);
+                    side.recover |= ty == "session.revert.committed";
+                }
             }
             if with_store(|store| store.apply_revert(ty, data)) == Some(true) {
                 self.changed_from = Some(0);
@@ -2050,33 +2121,35 @@ impl Drain {
                 self.streamed |= self.changed_from.is_none_or(|from| from > 0);
                 self.changed_from = Some(self.changed_from.map_or(at, |from| from.min(at)));
             }
-            let (at, reread) = with_store(|store| {
-                let Some(side) = store.chat.side.as_mut() else { return (None, false) };
-                if ["assistantMessageID", "messageID"].into_iter().any(|key| data[key].as_str().is_some_and(|id| side.discarded.contains(id) || side.reload.as_ref().is_some_and(|ids| ids.contains(id)))) {
-                    return (None, false);
+            for place in Place::ALL {
+                let (at, reread) = with_store(|store| {
+                    let Some(side) = store.chat.side_mut(place) else { return (None, false) };
+                    if ["assistantMessageID", "messageID"].into_iter().any(|key| data[key].as_str().is_some_and(|id| side.discarded.contains(id) || side.reload.as_ref().is_some_and(|ids| ids.contains(id)))) {
+                        return (None, false);
+                    }
+                    let (at, reread) = side.streamed.follow(&mut side.transcript, &mut side.gapped, side.history_ready, ty, data);
+                    (at, reread && admit_materialization_read(&mut side.missing_part_read_at, ty, Instant::now()))
+                })
+                .unwrap_or((None, false));
+                let side = &mut self.sides[place as usize];
+                side.recover |= reread;
+                if let Some(at) = at {
+                    side.changed_from = Some(side.changed_from.map_or(at, |from| from.min(at)));
                 }
-                let (at, reread) = side.streamed.follow(&mut side.transcript, &mut side.gapped, side.history_ready, ty, data);
-                (at, reread && admit_materialization_read(&mut side.missing_part_read_at, ty, Instant::now()))
-            })
-            .unwrap_or((None, false));
-            self.recover_side |= reread;
-            if let Some(at) = at {
-                self.side_changed_from = Some(self.side_changed_from.map_or(at, |from| from.min(at)));
             }
         }
-        if matches!(ty, "session.execution.started" | "session.inbox.delivered")
-            && with_store(|store| store.chat.side.as_ref().is_some_and(|side| data["sessionID"].as_str() == Some(side.transcript.session.as_str())))
-                == Some(true)
-        {
-            reread_side();
+        if matches!(ty, "session.execution.started" | "session.inbox.delivered") && let Some(session) = data["sessionID"].as_str() {
+            places_of(session).into_iter().for_each(reread_side);
         }
     }
 
     /// Writes what changed since the last write: the rows TSX reads when
     /// their structure changed, and the text of every changed message.
     fn publish(&mut self) {
-        if let Some(from) = self.side_changed_from.take() {
-            live::mirror_side(from, false);
+        for place in Place::ALL {
+            if let Some(from) = self.sides[place as usize].changed_from.take() {
+                live::mirror_side(place, from, false);
+            }
         }
         let Some(from) = self.changed_from.take() else { return };
         let Some((session, from, rows, texts, loaded)) = with_store(|store| {
@@ -2194,8 +2267,9 @@ impl Store {
         }
     }
 
-    fn apply_side_revert(&mut self, ty: &str, data: &Value) -> bool {
-        let Some(side) = self.chat.side.as_mut().filter(|side| data["sessionID"].as_str() == Some(side.transcript.session.as_str())) else { return false };
+    fn apply_side_revert(&mut self, place: Place, ty: &str, data: &Value) -> bool {
+        let visit = &mut self.chat.sides[place as usize];
+        let Some(side) = visit.side.as_mut().filter(|side| data["sessionID"].as_str() == Some(side.transcript.session.as_str())) else { return false };
         match ty {
             "session.revert.staged" => {
                 let Some(marker) = data.pointer("/revert/messageID").and_then(Value::as_str) else { return false };
@@ -2204,7 +2278,7 @@ impl Store {
             "session.revert.cleared" => side.revert = None,
             "session.revert.committed" => {
                 let Some(to) = data["to"].as_str() else { return false };
-                self.chat.side_revision += 1;
+                visit.revision += 1;
                 side.loading_older = false;
                 if let Some(at) = revert_index(&side.transcript.messages, to, None) {
                     side.discarded.extend(side.transcript.messages[at..].iter().map(|message| message.id().to_owned()));
@@ -2242,20 +2316,22 @@ impl Store {
 
     fn apply_side_window(
         &mut self,
+        place: Place,
         session: &str,
         revision: u64,
         ticket: u64,
         plan: ReadPlan,
         result: Result<Window, PageError>,
     ) -> Result<bool, PageError> {
-        if self.chat.side_revision != revision {
+        let visit = &mut self.chat.sides[place as usize];
+        if visit.revision != revision {
             self.release_detached_messages(session, result.as_ref().ok().map(|window| window.messages.as_slice()));
             return Ok(false);
         }
-        let Some(side) = self.chat.side.as_mut().filter(|side| side.transcript.session == session) else {
+        let Some(side) = visit.side.as_mut().filter(|side| side.transcript.session == session) else {
             return Ok(false);
         };
-        if self.chat.side_requested > ticket || side.tail_applied >= ticket {
+        if visit.requested > ticket || side.tail_applied >= ticket {
             return Ok(false);
         }
         let mut window = result?;
@@ -2278,19 +2354,19 @@ impl Store {
         Ok(true)
     }
 
-    fn is_side_window(&self, visit: u64, window: u64) -> bool {
-        self.chat.side_revision == visit && self.chat.side.as_ref().is_some_and(|side| side.window_revision == window)
+    fn is_side_window(&self, place: Place, visit: u64, window: u64) -> bool {
+        self.chat.sides[place as usize].revision == visit && self.chat.side(place).is_some_and(|side| side.window_revision == window)
     }
 
     /// Applies an older page to the side window it was asked for; `None` when that window is gone.
     fn apply_older_side_page(
-        &mut self, session: &str, visit: u64, window: u64, cursor: &str, result: Result<model::WireMessagePage, PageError>,
+        &mut self, place: Place, session: &str, visit: u64, window: u64, cursor: &str, result: Result<model::WireMessagePage, PageError>,
     ) -> Option<Result<bool, String>> {
-        if !self.is_side_window(visit, window) {
+        if !self.is_side_window(place, visit, window) {
             self.release_detached_page(session, result.as_ref().ok());
             return None;
         }
-        let side = self.chat.side.as_mut()?;
+        let side = self.chat.side_mut(place)?;
         side.loading_older = false;
         Some(result.map_err(String::from).and_then(|page| {
             let (changed, next) = prepend_page(&mut side.transcript, &side.discarded, page, cursor)?;
@@ -2306,10 +2382,10 @@ impl Store {
     }
 
     #[cfg(test)]
-    fn apply_side_history(&mut self, session: &str, revision: u64, ticket: u64, result: Result<model::WireMessagePage, PageError>) -> Result<bool, PageError> {
-        let side = self.chat.side.as_ref().unwrap();
+    fn apply_side_history(&mut self, place: Place, session: &str, revision: u64, ticket: u64, result: Result<model::WireMessagePage, PageError>) -> Result<bool, PageError> {
+        let side = self.chat.side(place).unwrap();
         let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage, side.streamed.epoch());
-        self.apply_side_window(session, revision, ticket, plan, result.map(Window::from_tail))
+        self.apply_side_window(place, session, revision, ticket, plan, result.map(Window::from_tail))
     }
 
     fn prepend_history(&mut self, page: model::WireMessagePage, cursor: &str) -> Result<bool, String> {
@@ -2484,6 +2560,7 @@ mod tests {
         set_open_transcript, visible_end, with_store,
     };
     use crate::app_window::{self, window_global};
+    use super::Place;
     use super::streamed_text::{admit_materialization_read, apply_event};
     use std::collections::HashMap;
     use crate::transcript::source::SideSource;
@@ -2783,12 +2860,44 @@ mod tests {
         assert_eq!(store.apply_open_tail("a", revision, 2, Ok(user_page("new"))), Ok(true));
         assert!(!unread(&store).open);
 
-        assert!(!unread(&store).side);
-        store.select_side_history(Some("fork".into()));
-        assert!(unread(&store).side);
-        let side = store.chat.side_revision;
-        assert_eq!(store.apply_side_history("fork", side, 1, Ok(user_page("prompt"))), Ok(true));
-        assert!(!unread(&store).side);
+        assert!(!unread(&store).side_panel);
+        store.select_side_history(Place::Panel, Some("fork".into()));
+        assert!(unread(&store).side_panel);
+        let side = store.chat.sides[Place::Panel as usize].revision;
+        assert_eq!(store.apply_side_history(Place::Panel, "fork", side, 1, Ok(user_page("prompt"))), Ok(true));
+        assert!(!unread(&store).side_panel);
+    }
+
+    #[test]
+    fn the_side_panel_and_btw_follow_their_own_sessions_and_one_closes_without_the_other() {
+        let mut store = store_with_open("open");
+        let first = |store: &Store, place: Place| store.chat.side(place).map(|side| (side.transcript.session.clone(), side.transcript.messages.len()));
+        for (place, id) in [(Place::Panel, "review"), (Place::Btw, "fork")] {
+            store.select_side_history(place, Some(id.into()));
+            let revision = store.chat.sides[place as usize].revision;
+            assert_eq!(store.apply_side_history(place, id, revision, 1, Ok(user_page(id))), Ok(true));
+        }
+        assert_eq!(first(&store, Place::Panel), Some(("review".into(), 1)));
+        assert_eq!(first(&store, Place::Btw), Some(("fork".into(), 1)));
+        assert_eq!(store.chat.places_of("review").collect::<Vec<_>>(), [Place::Panel]);
+
+        store.select_side_history(Place::Btw, None);
+        assert_eq!(first(&store, Place::Btw), None);
+        assert_eq!(first(&store, Place::Panel), Some(("review".into(), 1)));
+    }
+
+    #[test]
+    fn a_fork_handed_to_the_side_panel_shows_its_history_there_before_btw_lets_go() {
+        let mut store = store_with_open("open");
+        store.select_side_history(Place::Btw, Some("fork".into()));
+        let revision = store.chat.sides[Place::Btw as usize].revision;
+        assert_eq!(store.apply_side_history(Place::Btw, "fork", revision, 1, Ok(user_page("prompt"))), Ok(true));
+
+        store.select_side_history(Place::Panel, Some("fork".into()));
+        assert_eq!(store.chat.places_of("fork").collect::<Vec<_>>(), Place::ALL);
+        assert_eq!(store.chat.side(Place::Panel).unwrap().transcript.messages.len(), 1);
+        store.select_side_history(Place::Btw, None);
+        assert_eq!(store.chat.side(Place::Panel).unwrap().transcript.messages.len(), 1);
     }
 
     fn finish_reading_ahead(store: &mut Store, id: &str, reverted: bool) -> bool {
@@ -2923,17 +3032,17 @@ mod tests {
     #[test]
     fn side_close_and_return_restore_history_and_reject_the_old_visit() {
         let mut store = store_with_open("main");
-        store.select_side_history(Some("fork".into()));
-        let before = store.chat.side_revision;
-        assert_eq!(store.apply_side_history("fork", before, 1, Ok(user_page("fork_prompt"))), Ok(true));
-        store.select_side_history(None);
-        store.select_side_history(Some("fork".into()));
-        assert_eq!(store.apply_side_history("fork", before, 9, Ok(user_page("stale"))), Ok(false));
-        assert_eq!(store.apply_side_history("fork", before, 10, Err(PageError::other("stale"))), Ok(false));
-        let current = store.chat.side_revision;
-        assert_eq!(store.apply_side_history("fork", current, 11, Ok(user_page("fork_prompt"))), Ok(true));
-        assert_eq!(store.apply_side_history("fork", current, 10, Ok(user_page("older request"))), Ok(false));
-        let side = store.chat.side.as_ref().unwrap();
+        store.select_side_history(Place::Panel, Some("fork".into()));
+        let before = store.chat.sides[Place::Panel as usize].revision;
+        assert_eq!(store.apply_side_history(Place::Panel, "fork", before, 1, Ok(user_page("fork_prompt"))), Ok(true));
+        store.select_side_history(Place::Panel, None);
+        store.select_side_history(Place::Panel, Some("fork".into()));
+        assert_eq!(store.apply_side_history(Place::Panel, "fork", before, 9, Ok(user_page("stale"))), Ok(false));
+        assert_eq!(store.apply_side_history(Place::Panel, "fork", before, 10, Err(PageError::other("stale"))), Ok(false));
+        let current = store.chat.sides[Place::Panel as usize].revision;
+        assert_eq!(store.apply_side_history(Place::Panel, "fork", current, 11, Ok(user_page("fork_prompt"))), Ok(true));
+        assert_eq!(store.apply_side_history(Place::Panel, "fork", current, 10, Ok(user_page("older request"))), Ok(false));
+        let side = store.chat.side(Place::Panel).unwrap();
         assert!(side.history_ready);
         assert_eq!(side.transcript.messages.iter().map(Message::id).collect::<Vec<_>>(), ["fork_prompt"]);
         assert_eq!(store.chat.transcript.as_ref().unwrap().session, "main");
@@ -2946,25 +3055,25 @@ mod tests {
             stubs: vec![MessageStub { id: String::new(), kind: MessageStubKind::Other, created: 0 }; records],
             next_cursor: Some(cursor.into()),
         };
-        let ids = |store: &Store| store.chat.side.as_ref().unwrap().transcript.messages.iter().map(|m| m.id().to_owned()).collect::<Vec<_>>();
+        let ids = |store: &Store| store.chat.side(Place::Panel).unwrap().transcript.messages.iter().map(|m| m.id().to_owned()).collect::<Vec<_>>();
         let mut store = store_with_open("main");
-        store.select_side_history(Some("side".into()));
-        let visit = store.chat.side_revision;
-        store.apply_side_history("side", visit, 1, Ok(page(TAIL_PAGE_SIZE, "first", &["tail"]))).unwrap();
-        assert_eq!(store.chat.side.as_ref().unwrap().older_cursor.as_deref(), Some("first"));
-        let window = store.chat.side.as_ref().unwrap().window_revision;
+        store.select_side_history(Place::Panel, Some("side".into()));
+        let visit = store.chat.sides[Place::Panel as usize].revision;
+        store.apply_side_history(Place::Panel, "side", visit, 1, Ok(page(TAIL_PAGE_SIZE, "first", &["tail"]))).unwrap();
+        assert_eq!(store.chat.side(Place::Panel).unwrap().older_cursor.as_deref(), Some("first"));
+        let window = store.chat.side(Place::Panel).unwrap().window_revision;
         let older = page(OLDER_PAGE_SIZE, "second", &["old", "tail"]);
-        assert_eq!(store.apply_older_side_page("side", visit, window, "first", Ok(older)), Some(Ok(true)));
+        assert_eq!(store.apply_older_side_page(Place::Panel, "side", visit, window, "first", Ok(older)), Some(Ok(true)));
         assert_eq!(ids(&store), ["old", "tail"]);
 
-        store.apply_side_history("side", visit, 2, Ok(page(TAIL_PAGE_SIZE, "refresh", &["tail", "new"]))).unwrap();
-        assert_eq!(store.chat.side.as_ref().unwrap().older_cursor.as_deref(), Some("second"), "a joined tail keeps the older cursor");
+        store.apply_side_history(Place::Panel, "side", visit, 2, Ok(page(TAIL_PAGE_SIZE, "refresh", &["tail", "new"]))).unwrap();
+        assert_eq!(store.chat.side(Place::Panel).unwrap().older_cursor.as_deref(), Some("second"), "a joined tail keeps the older cursor");
 
-        store.select_side_history(None);
-        store.select_side_history(Some("side".into()));
-        assert_eq!(store.chat.side.as_ref().unwrap().older_cursor.as_deref(), Some("second"), "the cursor is parked with the session");
+        store.select_side_history(Place::Panel, None);
+        store.select_side_history(Place::Panel, Some("side".into()));
+        assert_eq!(store.chat.side(Place::Panel).unwrap().older_cursor.as_deref(), Some("second"), "the cursor is parked with the session");
         let late = page(1, "", &["late"]);
-        assert_eq!(store.apply_older_side_page("side", visit, window, "second", Ok(late)), None);
+        assert_eq!(store.apply_older_side_page(Place::Panel, "side", visit, window, "second", Ok(late)), None);
         assert_eq!(ids(&store), ["old", "tail", "new"]);
         assert!(store.chat.transcript.as_ref().unwrap().messages.is_empty(), "the open session is untouched");
     }
@@ -3005,14 +3114,14 @@ mod tests {
     fn side_rollback_rejects_late_pages_and_keeps_open_history() {
         let mut store = store_with_open("main");
         store.merge_tail(user_page("main_prompt"));
-        store.select_side_history(Some("side".into()));
-        let revision = store.chat.side_revision;
-        assert_eq!(store.apply_side_history("side", revision, 1, Ok(user_page("side_a"))), Ok(true));
-        assert_eq!(store.apply_side_history("side", revision, 2, Ok(user_page("side_b"))), Ok(true));
-        assert!(store.apply_side_revert("session.revert.committed", &json!({"sessionID":"side", "to":"side_b"})));
-        assert_eq!(store.apply_side_history("side", revision, 3, Ok(user_page("side_b"))), Ok(false));
-        assert!(store.chat.side.as_ref().unwrap().discarded.contains("side_b"));
-        assert!(!store.chat.side.as_ref().unwrap().transcript.contains_id("side_b"));
+        store.select_side_history(Place::Panel, Some("side".into()));
+        let revision = store.chat.sides[Place::Panel as usize].revision;
+        assert_eq!(store.apply_side_history(Place::Panel, "side", revision, 1, Ok(user_page("side_a"))), Ok(true));
+        assert_eq!(store.apply_side_history(Place::Panel, "side", revision, 2, Ok(user_page("side_b"))), Ok(true));
+        assert!(store.apply_side_revert(Place::Panel, "session.revert.committed", &json!({"sessionID":"side", "to":"side_b"})));
+        assert_eq!(store.apply_side_history(Place::Panel, "side", revision, 3, Ok(user_page("side_b"))), Ok(false));
+        assert!(store.chat.side(Place::Panel).unwrap().discarded.contains("side_b"));
+        assert!(!store.chat.side(Place::Panel).unwrap().transcript.contains_id("side_b"));
         assert!(store.chat.transcript.as_ref().unwrap().contains_id("main_prompt"));
     }
 
@@ -3287,17 +3396,17 @@ mod tests {
     fn check_side_session_isolation() {
         STORE.with_borrow_mut(|store| *store = Some(store_with_open("open")));
 
-        with_store(|store| store.select_side_history(Some("fork".into())));
-        store_of(Slot::Side).borrow_mut().open(&SideSource).unwrap();
-        assert_eq!(store_of(Slot::Side).borrow().session().unwrap().id.as_ref(), "fork");
+        with_store(|store| store.select_side_history(Place::Panel, Some("fork".into())));
+        store_of(Slot::Side(Place::Panel)).borrow_mut().open(&SideSource(Place::Panel)).unwrap();
+        assert_eq!(store_of(Slot::Side(Place::Panel)).borrow().session().unwrap().id.as_ref(), "fork");
 
         let mut drain = Drain::default();
-        let applied = with_store(|store| store.apply_side_history("fork", store.chat.side_revision, 1, Ok(WireMessagePage {
+        let applied = with_store(|store| store.apply_side_history(Place::Panel, "fork", store.chat.sides[Place::Panel as usize].revision, 1, Ok(WireMessagePage {
             messages: vec![Message::User { id: "msg_q".into(), text: "Why?".into() }],
             ..WireMessagePage::default()
         })));
         assert_eq!(applied, Some(Ok(true)));
-        drain.side_changed_from = Some(0);
+        drain.sides[Place::Panel as usize].changed_from = Some(0);
         let mut step = |ty: &str, extra: serde_json::Value| {
             let mut data = json!({"sessionID": "fork", "assistantMessageID": "msg_a"});
             data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -3309,9 +3418,9 @@ mod tests {
         assert_eq!(drain.changed_from, None, "the fork's page and events never touch the open session");
         drain.publish();
 
-        let side = store_of(Slot::Side).borrow().messages();
+        let side = store_of(Slot::Side(Place::Panel)).borrow().messages();
         assert_eq!(side.iter().map(|m| m.id.as_ref()).collect::<Vec<_>>(), ["msg_q", "msg_a"]);
-        assert!(store_of(Slot::Side).borrow().busy());
+        assert!(store_of(Slot::Side(Place::Panel)).borrow().busy());
         assert!(store_of(Slot::Main).borrow().messages().is_empty());
         let open = with_store(|store| store.chat.transcript.as_ref().unwrap().messages.len()).unwrap();
         assert_eq!(open, 0);
@@ -3320,12 +3429,12 @@ mod tests {
             messages: vec![Message::User { id: "msg_main".into(), text: "Main".into() }],
             ..WireMessagePage::default()
         }));
-        let side = with_store(|store| store.chat.side.as_ref().unwrap().transcript.messages.len()).unwrap();
+        let side = with_store(|store| store.chat.side(Place::Panel).unwrap().transcript.messages.len()).unwrap();
         assert_eq!(side, 2);
 
-        with_store(|store| store.chat.side = None);
-        store_of(Slot::Side).borrow_mut().close();
-        assert!(store_of(Slot::Side).borrow().session().is_none());
+        with_store(|store| store.chat.sides[Place::Panel as usize].side = None);
+        crate::transcript::store::close_in(Slot::Side(Place::Panel));
+        assert!(store_of(Slot::Side(Place::Panel)).borrow().session().is_none());
         STORE.with_borrow_mut(|store| *store = None);
     }
 

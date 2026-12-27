@@ -82,7 +82,7 @@ export function createComposerPromptHistory(options: {
   /** The open session, or null for the new-session draft: the input history's identity. */
   sessionId: () => string | null;
   /** The session whose prompts ArrowUp walks, when it is not `sessionId` (React's btw composer reads the fork's). */
-  transcript?: () => { sessionId: string; directory: string | null; side?: boolean } | null;
+  transcript?: () => { sessionId: string; directory: string | null; side?: "btw" | "panel" } | null;
   directory: () => string | null;
   inputMode: () => "normal" | "shell";
   composer: () => ComposerApi | null;
@@ -208,7 +208,7 @@ export function createComposerPromptHistory(options: {
       else if (replacement) refreshNeeded = true;
       if (refreshNeeded) void refresh();
     };
-    const stop = target.side ? Transcript.subscribeSide(changed) : Transcript.subscribe(changed);
+    const stop = target.side ? Transcript.subscribeSide(target.side === "panel", changed) : Transcript.subscribe(changed);
     void refresh();
     return () => { live = false; retryLoad = undefined; stopRevert(); stop(); };
   });

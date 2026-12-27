@@ -14,7 +14,7 @@ const panel = signal(running);
 const change = (patch: Partial<BtwPanelState>) => () => panel.update((current) => ({ ...current, ...patch }));
 
 function Body(props: { sessionId: string }) {
-  const holds = claimSideSession(props.sessionId);
+  const holds = claimSideSession(false, props.sessionId);
   return <Text>{holds() ? "body holds" : "body waits"}</Text>;
 }
 

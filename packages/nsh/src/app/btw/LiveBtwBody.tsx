@@ -35,12 +35,12 @@ const FADE = 32;
  * its permission requests and forms come from `createBtwRequests`.
  */
 export function LiveBtwBody(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; onTurnHeld?: (held: boolean) => void; testID?: string }) {
-  const holds = claimSideSession(props.sessionId);
+  const holds = claimSideSession(false, props.sessionId);
   return () => holds() ? untracked(() => <SideMessages {...props} />) : null;
 }
 
 export function SideMessages(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; onTurnHeld?: (held: boolean) => void; testID?: string }) {
-  const store = createSideTranscript(props.sessionId, props.boundaryMessageID, true);
+  const store = createSideTranscript(false, props.sessionId, props.boundaryMessageID, true);
   const requests = createBtwRequests(props.sessionId, props.directory);
   const releasedForms = select(useRecoverableQuestionsStore, (state) => state.releasedForms);
   const turnHeld = computed(() => {
@@ -48,7 +48,7 @@ export function SideMessages(props: { sessionId: string; directory: string; boun
     const forms = requests.forms().map(({ props: { form } }) => form);
     if (forms.length === 0) return false;
     store.rows();
-    return formsHoldTurn(forms, NativeTranscript.sideMessages(), props.sessionId, releasedForms());
+    return formsHoldTurn(forms, NativeTranscript.sideMessages(false), props.sessionId, releasedForms());
   });
   effect(() => props.onTurnHeld?.(turnHeld()));
   cleanup(() => props.onTurnHeld?.(false));
@@ -60,8 +60,8 @@ export function SideMessages(props: { sessionId: string; directory: string; boun
       sessionId={props.sessionId}
       directory={props.directory}
       working={props.working}
-      historyRead={() => !unreadHistory().side}
-      refetch={async () => Data.followSide(props.sessionId)}
+      historyRead={() => !unreadHistory().btw}
+      refetch={async () => Data.followSide(false, props.sessionId)}
     />
   );
 }

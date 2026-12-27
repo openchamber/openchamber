@@ -15,7 +15,7 @@ import { isFormRequestNotFoundError } from "@/sync/form-request-error";
 import { livePermissionHints } from "../../chat/contracts/permission";
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
 import { filesystemHome } from "../../sources/filesystem-home";
-import { sideForms, sidePermissions as sideAsks } from "../../sources/native-signals";
+import { btwForms, btwPermissions } from "../../sources/native-signals";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { liveSourceCommands } from "../composer/permission-source";
 import type { FormCardProps } from "../../ui/form-card";
@@ -58,7 +58,7 @@ export function createBtwRequests(sessionId: string, directory: string): BtwRequ
   const shortcutHints = livePermissionHints();
   const offline = chatActionUnavailable;
   const displayPath = (path: string) => formatPathForDisplay(path, filesystemHome()?.home);
-  const asks = computed(() => sideAsks().items
+  const asks = computed(() => btwPermissions().items
     .filter((ask) => ask.session === sessionId)
     .map((ask) => ({ ask, permission: permissionRequestOf(ask) })));
   const sourceCommand = liveSourceCommands(() => asks().map(({ permission }) => permission), () => directory);
@@ -98,7 +98,7 @@ export function createBtwRequests(sessionId: string, directory: string): BtwRequ
   let active = true;
   let reading = 0;
   effect(() => {
-    sideForms();
+    btwForms();
     const ticket = ++reading;
     void opencodeClient.listPendingForms({ directories: [directory] })
       .then((all) => {

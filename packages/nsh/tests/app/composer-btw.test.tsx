@@ -22,7 +22,7 @@ const openComposer = (prompts: Prompt[] = [], follows: string[] = []) =>
         "Data.prompt": (session: string, text: string) => {
           prompts.push({ session, text });
         },
-        "Data.followSide": (id: string) => {
+        "Data.followSide": (_inPanel: boolean, id: string) => {
           follows.push(id);
         },
       },

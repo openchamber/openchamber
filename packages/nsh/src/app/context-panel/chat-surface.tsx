@@ -13,7 +13,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import type { TranscriptView } from "../../chat/Transcript";
 import { phoneSurface } from "../../host/phone-surface";
 import { t } from "../../lib/i18n";
-import { sidePermissions, unreadHistory } from "../../sources/native-signals";
+import { panelPermissions, unreadHistory } from "../../sources/native-signals";
 import { memo, select } from "../../state/bind";
 import { ChatScrollFadeEnd } from "../../ui/chat-scroll-fade-end";
 import { useHook } from "../../state/hooks/use-hook";
@@ -41,7 +41,7 @@ type ChatSurfaceProps = { sessionId: string; directory: string; panelDirectory: 
 const NO_CARDS = { permissions: () => [], forms: () => [] };
 
 export function ChatSurface(props: ChatSurfaceProps) {
-  const holds = claimSideSession(props.sessionId);
+  const holds = claimSideSession(true, props.sessionId);
   const place = useHook(() => {
     const listed = useGlobalSessionsStore((state) => state.entityById.get(props.sessionId));
     return useSessionPlace({
@@ -82,7 +82,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
 function SideChat(props: ChatSurfaceProps) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
   const { sessionId, directory } = props;
-  const store = createSideTranscript(sessionId, null, false);
+  const store = createSideTranscript(true, sessionId, null, false);
   const session = select(useGlobalSessionsStore, (state) => state.entityById.get(sessionId));
   const allowSubagents = select(useUIStore, (state) => state.allowPromptingSubagentSessions);
   const access = promptAccess({ sessionId: () => sessionId, directory: () => directory, session });
@@ -98,7 +98,7 @@ function SideChat(props: ChatSurfaceProps) {
     directory: () => directory,
     working,
     messages: store.messages,
-    permissions: () => sidePermissions().items,
+    permissions: () => panelPermissions().items,
     sessionModel: () => {
       const model = session()?.model;
       return model ? { providerId: model.providerID, modelId: model.id } : null;
@@ -124,7 +124,7 @@ function SideChat(props: ChatSurfaceProps) {
         testID={part("messages")}
         store={store}
         requests={NO_CARDS}
-        historyRead={() => !unreadHistory().side}
+        historyRead={() => !unreadHistory().sidePanel}
         sessionId={sessionId}
         directory={directory}
         working={false}
@@ -142,7 +142,7 @@ function SideChat(props: ChatSurfaceProps) {
         history={search.history}
         overlay={search.bar}
         filePanelDirectory={props.panelDirectory}
-        refetch={async () => Data.followSide(sessionId)}
+        refetch={async () => Data.followSide(true, sessionId)}
       />
       <ChatScrollFadeEnd
         composerInset={tail.height() + (clearance()?.clearance ?? 0)}
