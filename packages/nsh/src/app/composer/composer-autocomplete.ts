@@ -13,6 +13,7 @@ import { selectAvailableSkillsForDirectory, selectSkillsLoadedForDirectory, useS
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { direction } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import type { CommandAutocompleteHandle, CommandInfo } from "../../ui/command-autocomplete";
@@ -46,7 +47,7 @@ function placement(state: ComposerAutocompleteState, origins: PopupOrigins | nul
   const spaceBelow = windowSize().height - pageTop - caretHeight - GAP - EDGE;
   const place = spaceAbove >= PREFERRED_HEIGHT || spaceAbove >= spaceBelow ? "above" : "below";
   const width = Math.max(0, Math.min(WIDTH[state.kind], state.editor.width));
-  const start = state.caret.startLeft - TEXT_INSET;
+  const start = direction() === "rtl" ? state.caret.startLeft + TEXT_INSET - width : state.caret.startLeft - TEXT_INSET;
   const top = origins ? pageTop - origins.frameTop : state.caret.top;
   return {
     left: Math.max(0, Math.min(start, state.editor.width - width)),

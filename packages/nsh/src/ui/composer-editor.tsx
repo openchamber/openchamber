@@ -276,7 +276,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
         pasteBehavior="report"
         scrollbar={contentHeight() > height()}
         class={cx(
-          "w-full pe-3 ps-px",
+          "w-full pl-px pr-3",
           EDITOR_COLORS,
           props.class,
           props.contentClassName,

@@ -5,12 +5,11 @@ import type { Chip } from "openchamber-native";
 
 import { isMentionEntryInText } from "@/components/chat/composer/language/mentions";
 import { reservedComposerCommandNames } from "@/components/chat/composer/submit/guestCommands";
-import { hasRightToLeftText } from "@/lib/i18n/textDirection";
+import { hasRightToLeftText, proseTextDirection } from "@/lib/i18n/textDirection";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { reportFocus } from "../../host/focus";
 import { touchType } from "../../host/touch-type";
-import { direction } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
@@ -83,7 +82,10 @@ export function createComposerEditing(props: ComposerProps) {
   let pendingMention: { name: string; text: string; start: number; end: number; asTyped?: boolean } | null = null;
   const completedMentions = createCompletedMentions();
   let caretPending: ReturnType<typeof setTimeout> | undefined;
+  let caretStays: ReturnType<typeof setTimeout> | undefined;
+  let caretBefore: number | undefined;
   cleanup(() => clearTimeout(caretPending));
+  cleanup(() => clearTimeout(caretStays));
   let pastedText: string | null = null;
   let written: { text: string; selection: { start: number; end: number } } | null = null;
   let selection = { start: draft().length, end: draft().length };
@@ -139,21 +141,26 @@ export function createComposerEditing(props: ComposerProps) {
     if (caretStale()) return;
     const origin = inputOrigin();
     const key = `${current.kind}:${current.start}`;
-    const textLeft = origin.x + (untracked(direction) === "rtl" ? 0 : 1);
+    const text = untracked(draft);
+    const lineEnd = text.indexOf("\n", current.start);
+    const line = text.slice(text.lastIndexOf("\n", current.start - 1) + 1, lineEnd < 0 ? undefined : lineEnd);
+    const rightToLeft = proseTextDirection(line) === "rtl";
+    const edge = rightToLeft ? origin.x + inputWidth() - 12 : origin.x + 1;
     const left = origin.x + local.origin.x;
     if (triggerStartLeft?.key !== key) {
       const typed = current.end - current.start;
-      const token = untracked(draft).slice(current.start, current.end);
+      const token = text.slice(current.start, current.end);
       const measured = typed > 1 && current.start > 0 ? tokenMeasure() : null;
       if (typed > 1 && current.start > 0 && measured?.text !== token) return;
-      const width = measured ? measured.width : SIGIL_WIDTH[current.kind];
-      triggerStartLeft = { key, left: current.start === 0 ? textLeft : Math.max(textLeft, left - width) };
+      const width = measured && !(rightToLeft && local.origin.x === caretBefore) ? measured.width : SIGIL_WIDTH[current.kind];
+      const start = rightToLeft ? Math.min(0, left + width - edge) : Math.max(0, left - width - edge);
+      triggerStartLeft = { key, left: current.start === 0 ? 0 : start };
     }
     const top = origin.y + local.origin.y;
     untracked(() => host.onChange({
       kind: current.kind,
       query: current.query,
-      caret: { top, localTop: local.origin.y, startLeft: triggerStartLeft!.left },
+      caret: { top, localTop: local.origin.y, startLeft: edge + triggerStartLeft!.left },
       pageCaret: { top: page.origin.y, bottom: page.origin.y + page.size.height },
       editor: { ref: editor, width: origin.x + inputWidth() },
     }));
@@ -487,7 +494,10 @@ export function createComposerEditing(props: ComposerProps) {
     get waiting() { return waiting; },
     set waiting(value: typeof waiting) { waiting = value; },
     get caretPending() { return caretPending; },
+    get caretStays() { return caretStays; },
     set caretPending(value: typeof caretPending) { caretPending = value; },
+    set caretStays(value: typeof caretStays) { caretStays = value; },
+    set caretBefore(value: typeof caretBefore) { caretBefore = value; },
   };
 }
 
