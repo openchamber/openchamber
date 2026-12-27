@@ -9,7 +9,7 @@ import { toast } from "../../../../../ui/toast";
 
 const COPIED_MS = 1200;
 
-const copyTextToClipboard = (text: string) => Clipboard.writeText(text).then(() => ({ ok: true }), () => ({ ok: false }));
+const copyTextToClipboard = (text: string) => Clipboard.writeText(text).then((status) => ({ ok: status !== "failed" }), () => ({ ok: false }));
 
 export function useFileClipboard({ fileDocument, fileKinds, t }: {
   fileDocument: Pick<ReturnType<typeof useFileDocument>, "fileContent">;
