@@ -10,6 +10,7 @@ import { nodeIdOfLocation, upstreamKeyOf } from "@/lib/locations/directoryKey";
 import { normalizePath } from "@/lib/pathNormalization";
 import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { withoutPendingRemovals } from "@/sync/session-optimistic-edits";
 import { orderSessionsByLifecycleScopes, useSessionOrderingStore } from "@/sync/session-ordering";
 import {
   isNativeChatDirectory,
@@ -289,6 +290,7 @@ type UseSessionProjectCollectionArgs = {
   pinnedSessionIds?: Set<string>;
   nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>;
   goneArchivedIds?: ReadonlySet<string>;
+  hiddenSessionIds?: ReadonlySet<string>;
 };
 
 const NO_SESSIONS: Session[] = [];
@@ -309,13 +311,15 @@ export const useSessionProjectCollection = ({
   pinnedSessionIds = NO_PINNED_IDS,
   nestedSessionOwners = NO_NESTED_OWNERS,
   goneArchivedIds = NO_IDS,
+  hiddenSessionIds = NO_IDS,
 }: UseSessionProjectCollectionArgs) => {
   const lists = useNativeSidebarLists();
   const sessionOrderRanks = useSessionOrderingStore(useCallback(
     (state: { rankById: ReadonlyMap<string, number> }) => (isVisible ? state.rankById : NO_RANKS),
     [isVisible],
   ));
-  const visibleSessions = useMemo(() => [...withoutHiddenMachines(lists.sessions, showOtherMachines)], [lists.sessions, showOtherMachines]);
+  const available = useMemo(() => withoutPendingRemovals([...lists.sessions], hiddenSessionIds), [hiddenSessionIds, lists.sessions]);
+  const visibleSessions = useMemo(() => [...withoutHiddenMachines(available, showOtherMachines)], [available, showOtherMachines]);
   const structure = useMemo(() => buildSidebarSessionStructure({
     globalActiveSessions: visibleSessions,
     liveSessions: NO_SESSIONS,

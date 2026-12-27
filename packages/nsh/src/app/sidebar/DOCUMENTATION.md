@@ -159,6 +159,10 @@ there, unless the focus has moved since (`search-request.ts`).
   none is asked then. Switching the server cancels both.
   `collection.ts` also saves a dragged section or a project dragged inside a
   custom section (`saveSidebarSections`), as React's scroller does on drop.
+- `hidden-removals.ts` hides a chat from the active and archived lists while its archive or
+  delete request runs (React's `usePendingSessionRemovalStore`), on the desktop and in the phone
+  sheet. A refused request shows it again at once. After success the native list still holds the
+  row until the server's event arrives, so the row stays hidden until that list drops it, at most 5 s.
 - `shown-references.ts` collects the linked issues, pull requests and worktree branches of the
   sections that are open, and `useShownReferences` asks the server for their state as React's
   collection does. Without it the marks have no state and stay grey.

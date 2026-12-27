@@ -22,6 +22,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { resolveSidebarGrouping, useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
+import { withoutPendingRemovals } from "@/sync/session-optimistic-edits";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { useSessionProjectCollection, withoutHiddenMachines } from "../../ported/components/session/sidebar/list/sessionCollection";
@@ -39,6 +40,7 @@ import { folderStarts } from "./folder-starts";
 import { sidebarFolders } from "./folders";
 import { sidebarGroupStatus } from "./group-status";
 import { followNativeLoads } from "./native-loads";
+import { hiddenRemovals } from "./hidden-removals";
 import { coalesceSidebarEntries, isUnder, listedInSidebar, parentsWithChildren, sidebarArchivedSessions } from "./native-source";
 import { nestedSessionOwners } from "./nested-owners";
 import { sidebarPinnedIds } from "./pinned-ids";
@@ -112,19 +114,22 @@ export function sidebarSources(input: SidebarCollectionInput) {
     )));
     return goneFolderArchivedIds(lists().sessions, gone, { pinnedIds: pinnedSessionIds(), filed, busyIds: busySessions() });
   }, sameSet);
-  const collection = memo(useHook(() => useSessionProjectCollection({
-    knownDirectories: knownDirectories(), isVSCode: false, showOtherMachines: showOtherMachines(), isVisible: true, searchActive: input.searching(), projectSortOrder: order(),
-    pinnedSessionIds: pinnedSessionIds(), nestedSessionOwners: nestedOwners(), goneArchivedIds: goneArchivedIds(),
-  })), shallow);
   const emptyArchive: readonly DirectorySessions[] = [];
   const archivedEntries = coalesceSidebarEntries(input.native, () => input.native()?.archived().entries ?? emptyArchive);
+  const nativeArchived = memo(() => sidebarArchivedSessions(archivedEntries()), sameData);
+  const hiddenSessionIds = hiddenRemovals({ active: () => lists().sessions, archived: nativeArchived });
+  const collection = memo(useHook(() => useSessionProjectCollection({
+    knownDirectories: knownDirectories(), isVSCode: false, showOtherMachines: showOtherMachines(), isVisible: true, searchActive: input.searching(), projectSortOrder: order(),
+    pinnedSessionIds: pinnedSessionIds(), nestedSessionOwners: nestedOwners(), goneArchivedIds: goneArchivedIds(), hiddenSessionIds: hiddenSessionIds(),
+  })), shallow);
   const storedArchive = select(useGlobalSessionsStore, (state) => state.archivedSessions);
   const archived = memo(() => {
-    const read = sidebarArchivedSessions(archivedEntries());
+    const read = nativeArchived();
     const ids = new Set([...read, ...lists().sessions].map((session) => session.id));
     const loaded = new Set(archivedEntries().map((entry) => normalizePath(entry.directory)));
     const elsewhere = storedArchive().filter((session) => !ids.has(session.id) && !loaded.has(normalizePath(session.directory)) && listedInSidebar(session));
-    return [...withoutHiddenMachines(elsewhere.length === 0 ? read : [...read, ...elsewhere], showOtherMachines())];
+    const available = withoutPendingRemovals(elsewhere.length === 0 ? read : [...read, ...elsewhere], hiddenSessionIds());
+    return [...withoutHiddenMachines(available, showOtherMachines())];
   }, sameData);
   const remote = memo(useHook(() => useSidebarRemoteWorks(input.projects(), false)), shallow);
   const ownership = memo(() => createSessionOwnershipIndex(
