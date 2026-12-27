@@ -549,14 +549,14 @@ export function createDispatchResultsRuntime({
       }
       const watched = await readWatchedSession(sessionId);
       if (watched === null) return retryLater(sessionId);
+      if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
       if (watched.kind !== 'deleted') {
-        await releaseBeforeDropping(sessionId, watched);
         const following = new Set(pendingFor(sessionId).filter((entry) => entry.follow).map((entry) => entry.id));
         await persist(reconcileFollowers(sessionId, watched.ownerId, watched.archived));
         for (const entry of pendingFor(sessionId)) if (entry.follow && !following.has(entry.id)) void upgradeChild(entry);
       }
       if (watched.kind === 'ended' && !watched.archived) for (const entry of sendable(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
-      let holdMs = watched.kind === 'ended' ? await settleIdleHandovers(pendingFor(sessionId), watched, now(), persist) : undefined;
+      let holdMs = watched.kind === 'ended' ? await settleIdleHandovers(pendingFor(sessionId), watched.records, watched.inbox, now(), nothingRunsSince, persist) : undefined;
       if (watched.kind === 'running') {
         if (watched.archived) for (const entry of pendingFor(sessionId)) nothingRunsSince.delete(entry.id);
         for (const entry of watched.archived ? [] : sendable(sessionId)) {

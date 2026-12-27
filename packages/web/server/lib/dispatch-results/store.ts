@@ -5,6 +5,7 @@ import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import type { SessionActivityProbe } from '../opencode/session-activity.js';
 import { mergeAsked } from './asked.js';
 import type { DispatchEntry } from './runtime.js';
+import { UNENDED_WAIT_MS } from './result-text.js';
 import { hasUnendedTurn, turnsAfter } from './turns.js';
 
 interface StoreOptions {
@@ -34,19 +35,28 @@ export const holdsPrompt = (inbox: unknown[] | null | undefined) => Boolean(inbo
 
 export const mayBeIdleHandover = (entry: DispatchEntry) => Boolean(entry.awaitingTurn) && !entry.handedIdle && !entry.remoteOwner;
 
-interface IdleSession {
-  records: unknown[];
-  inbox: unknown[] | null;
-}
-
-export const settleIdleHandovers = async (entries: readonly DispatchEntry[], { records, inbox }: IdleSession, now: number, persist: (ids: string[]) => Promise<void>) => {
-  if (holdsPrompt(inbox)) return undefined;
-  const quiet = entries.filter((entry) => mayBeIdleHandover(entry) && hasSettled({ ...entry, handedIdle: true })
-    && !hasUnendedTurn(records, entry.dispatchedAt) && turnsAfter(records, entry).length === 0);
-  const settled = quiet.filter(({ dispatchedAt, promptedAt = 0 }) => inbox && now - Math.max(dispatchedAt, promptedAt) >= PROMPT_GRACE_MS);
-  for (const entry of settled) entry.handedIdle = true;
-  await persist(settled.map(({ id }) => id));
-  return settled.length < quiet.length ? PROMPT_GRACE_MS : undefined;
+export const settleIdleHandovers = async (entries: readonly DispatchEntry[], records: unknown[], inbox: unknown[] | null, now: number, nothingRunsSince: Map<string, number>, persist: (ids: string[]) => Promise<void>) => {
+  const settled: string[] = [];
+  let left: number | undefined;
+  for (const entry of entries) {
+    const { id, dispatchedAt, promptedAt = 0 } = entry;
+    if (!mayBeIdleHandover(entry) || !hasSettled({ ...entry, handedIdle: true })) continue;
+    if (hasUnendedTurn(records, dispatchedAt) || turnsAfter(records, entry).length > 0) continue;
+    let readyAt = Math.max(dispatchedAt, promptedAt) + PROMPT_GRACE_MS;
+    if (!inbox || holdsPrompt(inbox)) readyAt = now + PROMPT_GRACE_MS;
+    else if (hasUnendedTurn(records)) {
+      const since = nothingRunsSince.get(id) ?? now;
+      nothingRunsSince.set(id, since);
+      readyAt = Math.max(readyAt, since + UNENDED_WAIT_MS);
+    }
+    if (readyAt > now) left = Math.min(left ?? Infinity, readyAt - now);
+    else {
+      entry.handedIdle = true;
+      settled.push(id);
+    }
+  }
+  await persist(settled);
+  return left;
 };
 
 const awaitTurn = (entry: DispatchEntry, handedIdle: boolean | undefined) => {

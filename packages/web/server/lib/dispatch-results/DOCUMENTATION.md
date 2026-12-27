@@ -362,9 +362,11 @@ mark: an older server stored it, or dropped the field when it rewrote the file.
 A tick adds it to a local entry when the session is idle, its inbox, read before
 its history, holds no prompt, its history shows no open turn and none after the
 baseline, and `dispatchedAt` and `promptedAt` are 30 seconds old, so no prompt can
-be on its way. Until then, and while the inbox cannot be read, it looks again
-every 30 seconds. A session from an OpenCode version that wrote no idle records
-has no open turn when its newest reply finished before the hand-over. An entry stored before
+be on its way. Until then it looks again; while the inbox holds a prompt or
+cannot be read, every 30 seconds. A last turn with no idle record, because the
+OpenCode version wrote none or the process died, counts as open for five minutes
+in which nothing runs, as for an archived session; one that began after the
+hand-over stays open. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.
