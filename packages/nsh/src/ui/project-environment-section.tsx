@@ -90,10 +90,10 @@ export function ProjectEnvironmentSection(props: ProjectEnvironmentSectionProps)
     };
   });
 
-  const save = async (patch: EnvironmentUpdate): Promise<boolean> => {
+  const save = async (patch: EnvironmentUpdate, projectId = untracked(() => props.projectRef.id)): Promise<boolean> => {
     reportSettingsSaveState("saving");
     try {
-      const environment = await api().updateProjectEnvironment(props.projectRef.id, patch);
+      const environment = await api().updateProjectEnvironment(projectId, patch);
       if (patch.command !== undefined) applyEnvironment(environment);
       else load.set({ state: "ready", environment });
       reportSettingsSaveState("saved");
@@ -113,12 +113,13 @@ export function ProjectEnvironmentSection(props: ProjectEnvironmentSectionProps)
   const commandChanged = () => commandDraft().trim() !== storedCommand();
 
   const handleSaveCommand = async () => {
+    const projectId = untracked(() => props.projectRef.id);
     busy.set(true);
     try {
       const draft = untracked(commandDraft).trim();
-      const saved = await save({ command: draft || null });
+      const saved = await save({ command: draft || null }, projectId);
       if (saved && draft) {
-        applyEnvironment(await api().reloadProjectEnvironment(props.projectRef.id));
+        applyEnvironment(await api().reloadProjectEnvironment(projectId));
       }
     } catch {
       toast.error(t("settings.projects.environment.runFailed"));
@@ -150,85 +151,93 @@ export function ProjectEnvironmentSection(props: ProjectEnvironmentSectionProps)
       info={t(props.enterpriseMode ? "settings.projects.environment.infoEnterprise" : "settings.projects.environment.info")}
       settingsItem="projects.environment"
     >
-      {failed() ? (
-        <Text testID={id("load-failed")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{t("settings.environment.editor.loadFailed")}</Text>
-      ) : (
-        <View class="gap-6">
-          <EnvironmentVariablesEditor
-            testID={id("variables")}
-            names={environment()?.names ?? []}
-            disabled={load().state !== "ready"}
-            onSet={(name: string, value: string) => save({ variables: { [name]: value } })}
-            onRemove={(name: string) => save({ variables: { [name]: null } })}
-          />
-
-          <View testID={id("command")} class="gap-2">
-            <View class="flex-row items-center gap-1.5">
-              <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.projects.environment.command.label")}</Text>
-              <SettingsInfoHint testID={id("command-info")}>{t("settings.projects.environment.command.info")}</SettingsInfoHint>
-            </View>
-            <View class="w-full max-w-[32rem] flex-row flex-wrap items-center gap-2">
-              <Input
-                testID={id("command-input")}
-                value={commandDraft()}
-                onChange={(value) => commandDraft.set(value)}
-                onSubmit={() => void handleSaveCommand()}
-                placeholder="direnv export json"
-                label={t("settings.projects.environment.command.label")}
-                disabled={disabled()}
-                class="h-8 min-w-0 flex-1"
-                inputClass="font-mono text-[12px]"
-              />
-              {commandChanged() ? (
-                <Button
-                  testID={id("command-save")}
-                  size="xs"
-                  disabled={disabled()}
-                  class="shrink-0 !font-normal"
-                  label={t("settings.environment.editor.save")}
-                  onPress={() => void handleSaveCommand()}
-                />
-              ) : storedCommand() ? (
-                <Button
-                  testID={id("command-run")}
-                  variant="outline"
-                  size="xs"
-                  disabled={disabled()}
-                  class="shrink-0 !font-normal"
-                  label={t("settings.projects.environment.command.runAgain")}
-                  onPress={() => void handleRunAgain()}
-                />
-              ) : null}
-            </View>
-            {storedCommand() && statusText() ? (
-              <Text
-                testID={id("command-status")}
-                class={status()?.state === "failed" ? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error" : SETTINGS_HELPER_CLASS}
-              >
-                {statusText() ?? ""}
-              </Text>
-            ) : null}
-          </View>
-
-          {props.enterpriseMode ? null : (
-            <SettingsCheckboxRow
-              testID={id("agents")}
-              checked={environment()?.agents ?? true}
-              onChange={(checked: boolean) => void save({ agents: checked })}
-              label={t("settings.projects.environment.agents.label")}
-              description={t("settings.projects.environment.agents.description")}
-              disabled={disabled()}
+      <If
+        when={failed()}
+        else={
+          <View class="gap-6">
+            <EnvironmentVariablesEditor
+              testID={id("variables")}
+              names={environment()?.names ?? []}
+              disabled={load().state !== "ready"}
+              onSet={(name: string, value: string) => save({ variables: { [name]: value } })}
+              onRemove={(name: string) => save({ variables: { [name]: null } })}
             />
-          )}
 
-          <SavedSecretsList
-            testID={id("secrets")}
-            names={environment()?.secrets ?? []}
-            disabled={disabled()}
-            onRemove={(name: string) => void save({ secrets: { [name]: null } })}
-          />
-        </View>
-      )}
+            <View testID={id("command")} class="gap-2">
+              <View class="flex-row items-center gap-1.5">
+                <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.projects.environment.command.label")}</Text>
+                <SettingsInfoHint testID={id("command-info")}>{t("settings.projects.environment.command.info")}</SettingsInfoHint>
+              </View>
+              <View class="w-full max-w-[32rem] flex-row flex-wrap items-center gap-2">
+                <Input
+                  testID={id("command-input")}
+                  value={commandDraft()}
+                  onChange={(value) => commandDraft.set(value)}
+                  onSubmit={() => void handleSaveCommand()}
+                  placeholder="direnv export json"
+                  label={t("settings.projects.environment.command.label")}
+                  disabled={disabled()}
+                  class="h-8 min-w-0 flex-1"
+                  inputClass="font-mono text-[12px]"
+                />
+                <If
+                  when={commandChanged()}
+                  else={
+                    <If when={storedCommand()}>
+                      <Button
+                        testID={id("command-run")}
+                        variant="outline"
+                        size="xs"
+                        disabled={disabled()}
+                        class="shrink-0 !font-normal"
+                        label={t("settings.projects.environment.command.runAgain")}
+                        onPress={() => void handleRunAgain()}
+                      />
+                    </If>
+                  }
+                >
+                  <Button
+                    testID={id("command-save")}
+                    size="xs"
+                    disabled={disabled()}
+                    class="shrink-0 !font-normal"
+                    label={t("settings.environment.editor.save")}
+                    onPress={() => void handleSaveCommand()}
+                  />
+                </If>
+              </View>
+              <If when={storedCommand() && statusText()}>
+                <Text
+                  testID={id("command-status")}
+                  class={status()?.state === "failed" ? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error" : SETTINGS_HELPER_CLASS}
+                >
+                  {statusText() ?? ""}
+                </Text>
+              </If>
+            </View>
+
+            {props.enterpriseMode ? null : (
+              <SettingsCheckboxRow
+                testID={id("agents")}
+                checked={environment()?.agents ?? true}
+                onChange={(checked: boolean) => void save({ agents: checked })}
+                label={t("settings.projects.environment.agents.label")}
+                description={t("settings.projects.environment.agents.description")}
+                disabled={disabled()}
+              />
+            )}
+
+            <SavedSecretsList
+              testID={id("secrets")}
+              names={environment()?.secrets ?? []}
+              disabled={disabled()}
+              onRemove={(name: string) => void save({ secrets: { [name]: null } })}
+            />
+          </View>
+        }
+      >
+        <Text testID={id("load-failed")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{t("settings.environment.editor.loadFailed")}</Text>
+      </If>
     </SettingsSection>
   );
 }

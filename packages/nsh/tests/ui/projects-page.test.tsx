@@ -1,8 +1,10 @@
 import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 
 import reactDark from "../../units/projects-page/react.dark.layout.json";
 import reactLight from "../../units/projects-page/react.light.layout.json";
+import { PROBE_KEY } from "../../harness/probe";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -24,6 +26,8 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     }
   });
 }
+
+const probeLines = (app: App, prefix: string) => (app.storage()[PROBE_KEY] ?? "").split("\n").filter((call) => call.startsWith(prefix));
 
 test("close prompts for Beta and Cancel leaves it in the store", async () => {
   const app = await openUnit(unit);
@@ -117,4 +121,161 @@ test("a pending setup command save keeps each project's commands separate", asyn
   await app.press(`id:${alias}-beta`);
   await app.waitUntil(() => app.value(second) === "echo beta-2-edited");
   expect(app.value(first)).toBe("echo beta-1");
+});
+
+test("Enter saves an edited command once", async () => {
+  const alias = "projects-page-worktrees";
+  const app = await openUnit(alias);
+  const field = `id:${alias}-panel-worktrees-setup-commands-command-1-input`;
+  const write = "write:/repo/alpha:make all|echo alpha-2";
+  await app.waitFor(field);
+  await app.clear(field);
+  await app.type(field, "make all");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => probeCount(app, write) > 0);
+  await app.press(`id:${alias}-finish`);
+  expect(probeCount(app, write)).toBe(1);
+});
+
+test("Escape in a command saves what is typed once and closes Settings", async () => {
+  const alias = "projects-page-worktrees";
+  const app = await openUnit(alias);
+  const field = `id:${alias}-panel-worktrees-setup-commands-command-1-input`;
+  const write = "write:/repo/alpha:half typed|echo alpha-2";
+  await app.waitFor(field);
+  await app.clear(field);
+  await app.type(field, "half typed");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => probeCount(app, "settings:false") > 0);
+  await app.keyboard.press("tab");
+  await app.press(`id:${alias}-finish`);
+  expect(probeCount(app, write)).toBe(1);
+  expect(probeCount(app, "settings:false")).toBe(1);
+});
+
+test("a command save that lands while the next command is typed leaves that field alone", async () => {
+  const alias = "projects-page-worktrees";
+  const app = await openUnit(alias);
+  const field = (position: number) => `id:${alias}-panel-worktrees-setup-commands-command-${position}-input`;
+  await app.waitFor(field(1));
+  await app.clear(field(1));
+  await app.type(field(1), "echo alpha-1-edited");
+  await app.keyboard.press("tab");
+  await app.waitUntil(() => probeCount(app, "write:/repo/alpha:echo alpha-1-edited|echo alpha-2") === 1);
+  await app.clear(field(2));
+  await app.type(field(2), "half typed");
+  await app.hover(`id:${alias}-finish-on-hover`);
+  await app.waitUntil(() => probeCount(app, "landed:/repo/alpha") === 1);
+  expect(app.value(field(2))).toBe("half typed");
+});
+
+test("a press on another tab saves the command being typed once", async () => {
+  const alias = "projects-page-worktrees";
+  const app = await openUnit(alias);
+  const field = `id:${alias}-panel-worktrees-setup-commands-command-1-input`;
+  const write = "write:/repo/alpha:left behind|echo alpha-2";
+  await app.waitFor(field);
+  await app.clear(field);
+  await app.type(field, "left behind");
+  await app.press("text:Actions");
+  await app.waitUntil(() => app.count(field) === 0 && probeCount(app, write) > 0);
+  await app.press(`id:${alias}-finish`);
+  expect(probeCount(app, write)).toBe(1);
+});
+
+test("a project that changes under a typed command leaves both projects' commands alone", async () => {
+  const alias = "projects-page-worktrees";
+  const app = await openUnit(alias);
+  const field = `id:${alias}-panel-worktrees-setup-commands-command-1-input`;
+  await app.waitFor(field);
+  await app.clear(field);
+  await app.type(field, "half typed");
+  await app.hover(`id:${alias}-beta-on-hover`);
+  await app.waitUntil(() => app.value(field) === "echo beta-1");
+  await app.keyboard.press("tab");
+  expect(probeCount(app, "write:/repo/alpha:half typed|echo alpha-2")).toBe(0);
+  expect(probeCount(app, "write:/repo/beta:half typed|echo alpha-2")).toBe(0);
+  expect(probeCount(app, "write:/repo/beta:half typed|echo beta-2")).toBe(0);
+});
+
+test("an environment command saved in one project runs there after another is selected", async () => {
+  const alias = "projects-page-environment";
+  const app = await openUnit(alias, {}, { environment: "held" });
+  const field = `id:${alias}-panel-environment-command-input`;
+  await app.waitUntil(() => app.count(field) > 0 && app.enabled(field));
+  await app.type(field, "direnv export json");
+  await app.press(`id:${alias}-panel-environment-command-save`);
+  await app.waitUntil(() => probeCount(app, "environment:update:beta") === 1);
+  await app.press(`id:${alias}-alpha`);
+  await app.press(`id:${alias}-finish`);
+  await app.waitUntil(() => probeCount(app, "environment:reload:beta") + probeCount(app, "environment:reload:alpha") > 0);
+  expect(probeCount(app, "environment:reload:beta")).toBe(1);
+  expect(probeCount(app, "environment:reload:alpha")).toBe(0);
+});
+
+for (const { name, tab, add, field } of [
+  { name: "setup command", tab: null, add: null, field: "worktrees-setup-commands-command-1-input" },
+  { name: "new setup command", tab: null, add: "worktrees-setup-commands-add", field: "worktrees-setup-commands-new-command" },
+  { name: "teardown command", tab: null, add: "worktrees-teardown-commands-add", field: "worktrees-teardown-commands-new-command" },
+  { name: "worktree create command", tab: null, add: null, field: "worktrees-create-command-input" },
+  { name: "repository plans folder", tab: "text:General", add: null, field: "general-plans-dir" },
+]) {
+  test(`${name}: text typed in a project that is then removed elsewhere is saved to no project`, async () => {
+    const alias = "projects-page-worktrees";
+    const app = await openUnit(alias);
+    const part = (id: string) => `id:${alias}-panel-${id}`;
+    if (tab) await app.press(tab);
+    if (add) await app.press(part(add));
+    await app.waitFor(part(field));
+    await app.type(part(field), "zq");
+    expect(app.value(part(field))).toContain("zq");
+    await app.keyboard.press("mod+shift+x");
+    await app.waitUntil(() => app.shows("text:/^\\/repo\\/beta$/"));
+    await app.press(`id:${alias}-finish`);
+    expect(probeLines(app, "write:")).toEqual([]);
+  });
+}
+
+test("a shared action removed after another project is selected leaves only the first project", async () => {
+  const alias = "projects-page-worktrees";
+  const app = await openUnit(alias);
+  const actions = `id:${alias}-panel-actions`;
+  await app.press("text:Actions");
+  await app.press(`${actions}-action-team-menu-trigger`);
+  await app.press(`${actions}-action-team-menu-1`);
+  await app.waitFor(`${actions}-confirm-popup`);
+  await app.keyboard.press("mod+shift+b");
+  await app.waitUntil(() => app.shows("text:/^\\/repo\\/beta$/"));
+  await app.press(`${actions}-confirm-action`);
+  await app.waitUntil(() => probeLines(app, "write:").length > 0);
+  expect(probeLines(app, "write:")).toEqual(["write:/repo/alpha:actions:0"]);
+  await app.waitUntil(() => !app.shows(`${actions}-confirm-popup`));
+  expect(app.shows("text:Team check /repo/beta")).toBe(true);
+  await app.press(`id:${alias}-alpha`);
+  await app.waitUntil(() => app.shows("text:/^\\/repo\\/alpha$/"));
+  expect(app.count("text:Team check /repo/alpha")).toBe(0);
+});
+
+test("a shared action removal still being saved when another project is selected changes only the first project", async () => {
+  const alias = "projects-page-worktrees";
+  const app = await openUnit(alias, {}, { actions: "held" });
+  const actions = `id:${alias}-panel-actions`;
+  await app.press("text:Actions");
+  await app.press(`${actions}-action-team-menu-trigger`);
+  await app.press(`${actions}-action-team-menu-1`);
+  await app.waitFor(`${actions}-confirm-popup`);
+  await app.press(`${actions}-confirm-action`);
+  await app.waitUntil(() => probeLines(app, "write:").length > 0);
+  await app.waitUntil(() => !app.shows(`${actions}-confirm-popup`));
+  await app.press(`id:${alias}-beta`);
+  await app.waitUntil(() => app.shows("text:/^\\/repo\\/beta$/"));
+  expect(probeCount(app, "landed:/repo/alpha:actions")).toBe(0);
+  await app.press(`id:${alias}-finish`);
+  await app.waitUntil(() => probeLines(app, "landed:").length > 0);
+  expect(probeLines(app, "landed:")).toEqual(["landed:/repo/alpha:actions"]);
+  expect(probeLines(app, "write:")).toEqual(["write:/repo/alpha:actions:0"]);
+  expect(app.shows("text:Team check /repo/beta")).toBe(true);
+  await app.press(`id:${alias}-alpha`);
+  await app.waitUntil(() => app.shows("text:/^\\/repo\\/alpha$/"));
+  expect(app.count("text:Team check /repo/alpha")).toBe(0);
 });

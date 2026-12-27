@@ -1,9 +1,10 @@
-import { Image, signal, Text, View } from "nsh";
+import { Image, signal, Text, untracked, View } from "nsh";
 import type { ImageAsset } from "nsh";
 
 import type { ProjectSetup } from "@/lib/openchamberConfig";
 import type { ProjectSetupState } from "@/components/sections/projects/useProjectSetup";
 import {
+  PROJECT_ACTION_PLATFORMS,
   projectActionIconName,
   canWriteShared,
   deleteProjectAction,
@@ -12,7 +13,12 @@ import {
   setSharedActionHidden,
   type ProjectActionEntry,
 } from "@/components/sections/projects/projectSetupModel";
+import { isDesktopShell } from "@/lib/desktop";
+import { useDesktopSshStore } from "@/stores/useDesktopSshStore";
+import { useUIStore } from "@/stores/useUIStore";
+
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { useConfirmDialog } from "./confirm-dialog";
@@ -30,6 +36,9 @@ type MenuItem = { label: string; icon: IconName; destructive?: boolean; onSelect
 
 const ACTION_ICONS: ReadonlyMap<string, ImageAsset> = new Map(Object.entries(icons));
 
+const platformLabels = (entry: ProjectActionEntry) =>
+  entry.action.platforms?.map((value) => PROJECT_ACTION_PLATFORMS.find((platform) => platform.value === value)?.label ?? value).join(", ") ?? "";
+
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
@@ -37,6 +46,8 @@ function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const { confirm, dialog: confirmDialog } = useConfirmDialog({ cancel: t("dialog.common.actions.cancel") }, id("confirm"));
   const editing = signal<{ target: ProjectActionEditorTarget; entry: ProjectActionEntry | null } | null>(null);
+  const isMobile = select(useUIStore, (state) => state.isMobile);
+  const desktopSshInstances = select(useDesktopSshStore, (state) => state.instances);
   const entries = () => listProjectActions(props.setup);
   const shareable = () => canWriteShared(props.setup);
 
@@ -47,6 +58,7 @@ function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState
   };
 
   const remove = async (entry: ProjectActionEntry): Promise<boolean> => {
+    const { setup, write } = untracked(() => ({ setup: props.setup, write: props.setupState.write }));
     if (entry.source === "shared") {
       const confirmed = await confirm({
         title: t("settings.projects.actions.confirmDelete.title", { name: entry.action.name }),
@@ -56,7 +68,7 @@ function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState
       });
       if (!confirmed) return false;
     }
-    return settle(await deleteProjectAction(props.setup, props.setupState.write, entry));
+    return settle(await deleteProjectAction(setup, write, entry));
   };
 
   const menuFor = (entry: ProjectActionEntry): MenuItem[] => {
@@ -112,6 +124,9 @@ function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState
                           {entry().action.command}
                         </Text>
                       </View>
+                      <If when={entry().action.platforms?.length}>
+                        <Text testID={rowID("platforms")} class={`hidden shrink-0 ${MICRO} text-muted-foreground @xl:flex`}>{platformLabels(entry())}</Text>
+                      </If>
                       <If when={entry().hidden}>
                         <SettingsCardPill tone="neutral">{t("settings.projects.actions.hiddenBadge")}</SettingsCardPill>
                       </If>
@@ -178,6 +193,10 @@ function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState
       <ProjectActionEditorDialog
         target={editing()?.target ?? null}
         canShare={shareable()}
+        isMobile={isMobile()}
+        isDesktopShellApp={isDesktopShell()}
+        desktopSshInstances={desktopSshInstances()}
+        onLoadDesktopSsh={useDesktopSshStore.getState().load}
         onOpenChange={(open: boolean) => {
           if (!open) editing.set(null);
         }}

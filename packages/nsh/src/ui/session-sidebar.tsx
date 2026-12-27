@@ -362,10 +362,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
         open={editingProject() !== null}
         project={editingProject()}
         onOpenChange={(open: boolean) => { if (!open) editingProjectId.set(null); }}
-        onSave={(data: Parameters<Edit["onSave"]>[0]) => {
-          const project = editingProject();
-          if (project) props.actions?.saveProject?.(project.id, data);
-        }}
+        onSave={(data: Parameters<Edit["onSave"]>[0], projectId: string) => props.actions?.saveProject?.(projectId, data)}
       />
       <WorktreeDialog
         {...props.worktreeDialog}

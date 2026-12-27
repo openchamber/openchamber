@@ -144,3 +144,17 @@ describe("GitIdentityEditorDialog", () => {
     expect(app.accessibility(`id:${NEW}-icon-house`)?.pressed).toBe("true");
   });
 });
+
+test("creating an identity reports a created one after another identity is opened meanwhile", async () => {
+  const id = "git-identity-editor-dialog-new";
+  const app = await openUnit("git-identity-editor-dialog", {}, { create: "held" });
+  await app.press(`id:${id}-trigger`);
+  await app.waitFor(`id:${id}-user-name`);
+  await app.type(`id:${id}-dialog >> label:User name`, "Alice Jones");
+  await app.type(`id:${id}-dialog >> label:Email address`, "alice@example.com");
+  await app.press(`id:${id}-save`);
+  await app.waitUntil(() => probeCount(app, `${id}:create:Alice Jones`) === 1);
+  await app.keyboard.press("mod+shift+e");
+  await app.waitUntil(() => app.shows("text:Profile created") || app.shows("text:Profile updated"));
+  expect(app.shows("text:Profile created")).toBe(true);
+});

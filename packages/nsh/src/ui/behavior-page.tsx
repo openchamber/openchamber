@@ -6,13 +6,16 @@ import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import { resolveBehaviorPrompt } from "@/components/sections/behavior/behaviorPrompt";
 import type { BehaviorPromptSource } from "@/components/sections/behavior/behaviorPrompt";
 
+import { AUTOSAVE_SAVED, AUTOSAVE_UNCHANGED, autosaveFailed, useAutosave } from "../ported/components/sections/shared/SettingsAutosave";
+import type { AutosaveResult } from "../ported/components/sections/shared/SettingsAutosave";
+import { useHook } from "../state/hooks/use-hook";
+
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Select } from "./select";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsCheckboxRow, SettingsFieldRow, SettingsSection } from "./settings-section";
 import { Textarea } from "./textarea";
-import { toast } from "./toast";
 
 const agentsMdResponseSchema = z.object({
   content: z.string(),
@@ -51,13 +54,6 @@ export type BehaviorSettingsChanges = {
   responseStylePreset: ResponseStyleValue;
   responseStyleCustomInstructions: string;
 };
-
-export type AutosaveResult = { ok: true; changed: boolean } | { ok: false; reason: string };
-export type Autosave = { requestSave: () => void; onBlurCapture: () => void };
-
-const AUTOSAVE_UNCHANGED: AutosaveResult = { ok: true, changed: false };
-const AUTOSAVE_SAVED: AutosaveResult = { ok: true, changed: true };
-const autosaveFailed = (reason: string): AutosaveResult => ({ ok: false, reason });
 
 const RESPONSE_STYLE_OPTION_LABEL_KEYS = {
   concise: "settings.behavior.page.responseStyle.option.concise",
@@ -108,32 +104,12 @@ const readApiError = async (response: BehaviorApiResponse, fallback: string) => 
 
 const unavailableAgentsMd = (): Promise<BehaviorApiResponse> => Promise.reject(new Error("AGENTS.md is unavailable."));
 
-function serialAutosave(save: () => Promise<AutosaveResult>, isCurrent: () => boolean): Autosave {
-  let running = false;
-  let again = false;
-  const drain = async () => {
-    running = true;
-    do {
-      again = false;
-      const result = await save().catch((error) => autosaveFailed(error instanceof Error ? error.message : String(error)));
-      if (isCurrent() && !again && !result.ok) toast.error(t("settings.common.status.saveFailedReason", { reason: result.reason }));
-    } while (again && isCurrent());
-    running = false;
-  };
-  const requestSave = () => {
-    if (running) again = true;
-    else if (isCurrent()) void drain();
-  };
-  return { requestSave, onBlurCapture: requestSave };
-}
-
 export type BehaviorPageProps = {
   directory?: string | null;
   requestAgentsMd?: (request: BehaviorAgentsMdRequest) => Promise<BehaviorApiResponse>;
   loadResponseStyleSettings?: (signal: AbortSignal) => Promise<BehaviorSettingsData | null>;
   writeBehaviorSettings?: (changes: BehaviorSettingsChanges) => Promise<{ ok: boolean }>;
   presetInstructions?: (preset: ResponseStylePreset) => string;
-  autosave?: (save: () => Promise<AutosaveResult>) => Autosave;
   watchAgentsMdFocus?: (refresh: () => void) => () => void;
   testID?: string;
 };
@@ -155,8 +131,6 @@ export function BehaviorPage(props: BehaviorPageProps) {
   const requestAgentsMd = (request: BehaviorAgentsMdRequest) => (props.requestAgentsMd ?? unavailableAgentsMd)(request);
   const loadSettings = (abortSignal: AbortSignal) =>
     props.loadResponseStyleSettings ? props.loadResponseStyleSettings(abortSignal) : loadDesktopSettings();
-  const writeSettings = (changes: BehaviorSettingsChanges) =>
-    props.writeBehaviorSettings ? props.writeBehaviorSettings(changes) : updateDesktopSettings(changes);
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   effect(() => {
@@ -249,6 +223,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
     const startScope = scope;
     const runtime = currentRuntime;
     const active = () => scope === startScope && runtime();
+    const write = props.writeBehaviorSettings ?? updateDesktopSettings;
     const draft = untracked(prompt);
     const enabled = untracked(responseStyleEnabled);
     const preset = untracked(responseStylePreset);
@@ -261,7 +236,6 @@ export function BehaviorPage(props: BehaviorPageProps) {
     const content = promptChanged ? normalizeAgentsMdContent(draft) : before.prompt;
     if (promptChanged) {
       const response = await requestAgentsMd({ method: "PUT", body: JSON.stringify({ content, expectedContent: agentsMdOnDisk }) });
-      if (!runtime()) return AUTOSAVE_UNCHANGED;
       if (response.status === 409) return autosaveFailed(t("settings.behavior.page.toast.agentsMdChangedOnDisk"));
       if (!response.ok) return autosaveFailed(await readApiError(response, t("settings.behavior.page.toast.saveFailed")));
       if (active()) {
@@ -276,15 +250,16 @@ export function BehaviorPage(props: BehaviorPageProps) {
       responseStyleCustomInstructions: custom,
     };
     if (promptChanged) changes.globalBehaviorPrompt = content;
-    if (!runtime()) return AUTOSAVE_UNCHANGED;
-    const result = await writeSettings(changes);
-    if (!active()) return AUTOSAVE_UNCHANGED;
+    if (!runtime()) return autosaveFailed(t("settings.behavior.page.toast.saveFailed"));
+    const result = await write(changes);
     if (!result.ok) return autosaveFailed(t("settings.behavior.page.toast.saveFailed"));
+    if (!active()) return AUTOSAVE_SAVED;
     saved = { prompt: content, responseStyleEnabled: enabled, responseStylePreset: preset, responseStyleCustomInstructions: custom };
     return AUTOSAVE_SAVED;
   };
 
-  const autosave = props.autosave?.(save) ?? serialAutosave(save, () => saved !== null && currentRuntime());
+  const autosave = useHook(() => useAutosave(save));
+  const commit = () => autosave().requestSave();
 
   const presetLabel = (value: ResponseStyleValue) =>
     value === "custom" ? t("settings.behavior.page.responseStyle.option.custom") : t(RESPONSE_STYLE_OPTION_LABEL_KEYS[value]);
@@ -315,7 +290,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
           contentClass="space-y-3"
         >
           <Textarea
-            onBlur={autosave.onBlurCapture}
+            onBlur={commit}
             testID={part("prompt")}
             value={prompt()}
             onChange={(value) => prompt.set(value)}
@@ -338,7 +313,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
             checked={responseStyleEnabled()}
             onChange={(next: boolean) => {
               responseStyleEnabled.set(next);
-              autosave.requestSave();
+              commit();
             }}
             disabled={isLoading()}
             label={t("settings.behavior.page.responseStyle.enable")}
@@ -352,14 +327,14 @@ export function BehaviorPage(props: BehaviorPageProps) {
               options={RESPONSE_STYLE_VALUES.map((value) => ({ value, title: presetLabel(value) }))}
               onValueChange={(value) => {
                 responseStylePreset.set(sanitizeResponseStylePreset(value));
-                autosave.requestSave();
+                commit();
               }}
               disabled={isLoading() || !responseStyleEnabled()}
               triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
             />
           </SettingsFieldRow>
           <Textarea
-            onBlur={autosave.onBlurCapture}
+            onBlur={commit}
             testID={part("style")}
             value={responseStylePreview()}
             onChange={(value) => responseStyleCustomInstructions.set(value)}

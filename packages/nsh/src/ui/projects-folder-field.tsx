@@ -45,7 +45,7 @@ export function ProjectsFolderField(props: ProjectsFolderFieldProps = {}) {
           }}
         />
       </View>
-      {props.loadFailed ? (
+      <If when={props.loadFailed}>
         <Text
           testID={partID("error")}
           role="text"
@@ -54,7 +54,7 @@ export function ProjectsFolderField(props: ProjectsFolderFieldProps = {}) {
         >
           {t("settings.machines.projectsFolder.loadFailed")}
         </Text>
-      ) : null}
+      </If>
     </SettingsStackedField>
   );
 }

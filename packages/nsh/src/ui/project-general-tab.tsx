@@ -1,19 +1,22 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, signal, Text, View, effect } from "nsh";
 
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import type { useProjectIdentityForm } from "@/components/sections/projects/useProjectIdentityForm";
 import type { ProjectSetupState as ReactProjectSetupState } from "@/components/sections/projects/useProjectSetup";
 import type { ProjectSetup, ProjectSetupPatch } from "@/lib/openchamberConfig";
+import { useProjectIdentity } from "@/hooks/useProjectIdentity";
 import { parseModelIdentifier } from "@/lib/modelIdentifier";
 import { selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
 
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
 import { Button } from "./button";
 import { AgentSelector } from "./commands-agent-selector";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { ModelSelector } from "./model-selector";
+import { projectFieldExit } from "./project-field-exit";
 import { ProjectRepositorySection } from "./project-repository-section";
 import { ProjectSetupUnavailable } from "./project-settings-bits";
 import { SETTINGS_HELPER_CLASS, SettingsCheckboxRow, SettingsFieldRow, SettingsSection } from "./settings-section";
@@ -57,11 +60,8 @@ function ChatDefaultsSection(props: { form: ProjectGeneralForm; testID?: string 
     return globalRuns ? "usesGlobal" : "unavailable";
   });
 
-  return () => {
-    const project = props.form.project;
-    if (!project) return null;
-    const note = modelUnavailableNote();
-    return (
+  return (
+    <If when={props.form.project}>{(project) => (
       <SettingsSection
         testID={part(props.testID, "chat-defaults")}
         title={t("settings.projects.page.section.chatDefaults")}
@@ -70,7 +70,7 @@ function ChatDefaultsSection(props: { form: ProjectGeneralForm; testID?: string 
       >
         <SettingsFieldRow settingsItem="projects.default-agent" label={t("settings.projects.page.field.projectAgent")}>
           <AgentSelector
-            directory={project.path}
+            directory={project().path}
             agentName={props.form.defaultAgent || ""}
             onChange={(agentName: string) => props.form.setDefaultAgent(agentName || undefined)}
             filter={(agent: { mode?: string }) => isPrimaryMode(agent.mode)}
@@ -80,9 +80,9 @@ function ChatDefaultsSection(props: { form: ProjectGeneralForm; testID?: string 
           settingsItem="projects.default-model"
           label={t("settings.projects.page.field.projectModel")}
           description={
-            note ? (
+            modelUnavailableNote() ? (
               <Text testID={part(props.testID, "model-note")} class="text-status-warning">
-                {note === "usesGlobal"
+                {modelUnavailableNote() === "usesGlobal"
                   ? t("settings.projects.page.field.projectModelUnavailableUsesGlobal")
                   : t("settings.projects.page.field.projectModelUnavailable")}
               </Text>
@@ -90,7 +90,7 @@ function ChatDefaultsSection(props: { form: ProjectGeneralForm; testID?: string 
           }
         >
           <ModelSelector
-            directory={project.path}
+            directory={project().path}
             providerId={props.form.parsedDefaultModel.providerId}
             modelId={props.form.parsedDefaultModel.modelId}
             onChange={props.form.handleDefaultModelChange}
@@ -99,24 +99,18 @@ function ChatDefaultsSection(props: { form: ProjectGeneralForm; testID?: string 
           />
         </SettingsFieldRow>
       </SettingsSection>
-    );
-  };
+    )}</If>
+  );
 }
 
 function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGeneralSetupState; writes: ProjectSetupWrites; testID?: string }) {
   const setup = () => (props.setupState.load.state === "ready" ? props.setupState.load.setup : null);
-  const storedPlansDir = () => setup()?.shared.plansDir ?? "";
+  const storedPlansDir = computed(() => setup()?.shared.plansDir ?? "");
   const plansDirDraft = signal(storedPlansDir());
   const busy = signal(false);
-  let lastStored = storedPlansDir();
-
-  const syncDraft = () => {
-    const stored = storedPlansDir();
-    if (stored !== lastStored) {
-      lastStored = stored;
-      plansDirDraft.set(stored);
-    }
-  };
+  effect(() => {
+    plansDirDraft.set(storedPlansDir());
+  });
 
   const savePlansDir = async () => {
     const next = plansDirDraft().trim();
@@ -134,6 +128,8 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
       busy.set(false);
     }
   };
+
+  const exit = projectFieldExit({ projectId: () => props.projectRef.id, save: () => void savePlansDir() });
 
   const reviewTrust = async () => {
     const current = setup();
@@ -158,55 +154,45 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
     }
   };
 
-  return () => {
-    syncDraft();
-    const current = setup();
-    return (
-      <SettingsSection
-        testID={part(props.testID, "team")}
-        title={t("settings.projects.team.title")}
-        settingsItem="projects.shared"
-        contentClass="space-y-5"
-      >
-        {!current ? (
-          <ProjectSetupUnavailable testID={part(props.testID, "team-description")} setupState={props.setupState} />
-        ) : (
-          <>
-            <Text
-              testID={part(props.testID, "team-description")}
-              class={`max-w-[40rem] ${current.shared.status === "invalid" ? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning" : SETTINGS_HELPER_CLASS}`}
-            >
-              {current.shared.status === "invalid"
-                ? t("settings.projects.shared.invalid", { path: current.shared.path, reason: current.shared.reason ?? "" })
-                : current.shared.status === "ok"
-                  ? t("settings.projects.team.description.ok", { path: current.shared.path })
-                  : t("settings.projects.team.description.missing", { path: current.shared.path })}
-            </Text>
+  return (
+    <SettingsSection
+      testID={part(props.testID, "team")}
+      title={t("settings.projects.team.title")}
+      settingsItem="projects.shared"
+      contentClass="space-y-5"
+    >
+      <If when={setup()} else={<ProjectSetupUnavailable testID={part(props.testID, "team-description")} setupState={props.setupState} />}>{(current) => (
+        <>
+          <Text
+            testID={part(props.testID, "team-description")}
+            class={`max-w-[40rem] ${current().shared.status === "invalid" ? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning" : SETTINGS_HELPER_CLASS}`}
+          >
+            {current().shared.status === "invalid"
+              ? t("settings.projects.shared.invalid", { path: current().shared.path, reason: current().shared.reason ?? "" })
+              : current().shared.status === "ok"
+                ? t("settings.projects.team.description.ok", { path: current().shared.path })
+                : t("settings.projects.team.description.missing", { path: current().shared.path })}
+          </Text>
 
-            {current.trust.hash !== null ? (
-              <View
-                testID={part(props.testID, "trust")}
-                class={`flex max-w-[40rem] items-center gap-3 rounded-lg p-3 ${current.trust.trusted ? "bg-oc-tile" : "bg-status-warning/10"}`}
-              >
-                {current.trust.trusted ? (
-                  <Icon name="shield-check" class="size-4 shrink-0 text-status-success" />
-                ) : (
+          <If when={current().trust.hash !== null}>
+            <View
+              testID={part(props.testID, "trust")}
+              class={`flex max-w-[40rem] items-center gap-3 rounded-lg p-3 ${current().trust.trusted ? "bg-oc-tile" : "bg-status-warning/10"}`}
+            >
+              <If
+                when={current().trust.trusted}
+                else={
                   <Icon name="error-warning" class="size-4 shrink-0 text-status-warning" />
-                )}
-                <Text class="min-w-0 flex-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
-                  {current.trust.trusted ? t("settings.projects.team.trust.allowed") : t("settings.projects.team.trust.waiting")}
-                </Text>
-                {current.trust.trusted ? (
-                  <Button
-                    testID={part(props.testID, "trust-revoke")}
-                    size="xs"
-                    variant="ghost"
-                    class="shrink-0 font-normal"
-                    disabled={busy()}
-                    onPress={() => void forgetTrust()}
-                    label={t("settings.projects.team.trust.revoke")}
-                  />
-                ) : (
+                }
+              >
+                <Icon name="shield-check" class="size-4 shrink-0 text-status-success" />
+              </If>
+              <Text class="min-w-0 flex-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
+                {current().trust.trusted ? t("settings.projects.team.trust.allowed") : t("settings.projects.team.trust.waiting")}
+              </Text>
+              <If
+                when={current().trust.trusted}
+                else={
                   <Button
                     testID={part(props.testID, "trust-review")}
                     size="xs"
@@ -216,34 +202,48 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
                     onPress={() => void reviewTrust()}
                     label={t("settings.projects.team.trust.review")}
                   />
-                )}
-              </View>
-            ) : null}
+                }
+              >
+                <Button
+                  testID={part(props.testID, "trust-revoke")}
+                  size="xs"
+                  variant="ghost"
+                  class="shrink-0 font-normal"
+                  disabled={busy()}
+                  onPress={() => void forgetTrust()}
+                  label={t("settings.projects.team.trust.revoke")}
+                />
+              </If>
+            </View>
+          </If>
 
-            <SettingsFieldRow
-              label={t("settings.projects.shared.plansDir")}
-              info={t("settings.projects.shared.plansDirInfo")}
-              settingsItem="projects.shared.plansDir"
-            >
-              <Input
-                testID={part(props.testID, "plans-dir")}
-                value={plansDirDraft()}
-                onChange={(value) => plansDirDraft.set(value)}
-                onBlur={() => void savePlansDir()}
-                onSubmit={() => void savePlansDir()}
-                submitBehavior="blurAndSubmit"
-                placeholder={t("settings.projects.shared.plansDirPlaceholder")}
-                label={t("settings.projects.shared.plansDirAria")}
-                disabled={busy() || current.shared.status === "invalid"}
-                class="@xl:w-[177px]"
-                inputClass="font-mono text-xs"
-              />
-            </SettingsFieldRow>
-          </>
-        )}
-      </SettingsSection>
-    );
-  };
+          <SettingsFieldRow
+            label={t("settings.projects.shared.plansDir")}
+            info={t("settings.projects.shared.plansDirInfo")}
+            settingsItem="projects.shared.plansDir"
+          >
+            <Input
+              testID={part(props.testID, "plans-dir")}
+              value={plansDirDraft()}
+              onChange={(value) => {
+                exit.enter();
+                plansDirDraft.set(value);
+              }}
+              onFocus={exit.enter}
+              onBlur={exit.leave}
+              onEscape={exit.escape}
+              submitBehavior="blurAndSubmit"
+              placeholder={t("settings.projects.shared.plansDirPlaceholder")}
+              label={t("settings.projects.shared.plansDirAria")}
+              disabled={busy() || current().shared.status === "invalid"}
+              class="@xl:w-[177px]"
+              inputClass="font-mono text-xs"
+            />
+          </SettingsFieldRow>
+        </>
+      )}</If>
+    </SettingsSection>
+  );
 }
 
 function NotesTodosSection(props: { projectRef: ProjectRef; setupState: ProjectGeneralSetupState; writes: ProjectSetupWrites; testID?: string }) {
@@ -260,28 +260,26 @@ function NotesTodosSection(props: { projectRef: ProjectRef; setupState: ProjectG
     }
   };
 
-  const inRepository = () => {
-    const load = props.setupState.load;
-    return load.state === "ready" && load.setup.personal.notesTodosInRepository;
-  };
-  const ready = computed(() => props.setupState.load.state === "ready");
-
-  return () => {
-    if (!ready()) return null;
-    return (
+  return (
+    <If when={props.setupState.load.state === "ready" ? props.setupState.load.setup : null}>{(setup) => (
       <SettingsSection testID={part(props.testID, "notes-todos")} title={t("settings.projects.notesTodos.title")}>
         <SettingsCheckboxRow
           testID={part(props.testID, "notes-todos-repository")}
           settingsItem="projects.notes-todos.repository"
-          checked={inRepository()}
+          checked={setup().personal.notesTodosInRepository}
           busy={busy()}
           onChange={(next: boolean) => void toggle(next)}
           label={t("settings.projects.notesTodos.inRepository")}
           description={t("settings.projects.notesTodos.inRepositoryDescription")}
         />
       </SettingsSection>
-    );
-  };
+    )}</If>
+  );
+}
+
+function RepositorySection(props: { projectRef: ProjectRef }) {
+  const identity = useHook(() => useProjectIdentity(props.projectRef.path));
+  return <ProjectRepositorySection projectRef={props.projectRef} load={identity().load} />;
 }
 
 export function ProjectGeneralTab(props: ProjectGeneralTabProps) {
@@ -294,7 +292,7 @@ export function ProjectGeneralTab(props: ProjectGeneralTabProps) {
   return (
     <>
       <ChatDefaultsSection form={props.form} testID={props.testID} />
-      {props.vscodeRuntime ? null : <ProjectRepositorySection projectRef={props.projectRef} />}
+      {props.vscodeRuntime ? null : <RepositorySection projectRef={props.projectRef} />}
       {props.vscodeRuntime ? null : (
         <NotesTodosSection projectRef={props.projectRef} setupState={props.setupState} writes={writes} testID={props.testID} />
       )}

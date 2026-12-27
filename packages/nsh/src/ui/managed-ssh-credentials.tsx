@@ -195,6 +195,7 @@ export function ManagedSshCredentials(props: ManagedSshCredentialsProps) {
       >
         <Input
           testID={id("passphrase")}
+          masked
           value={passphrase()}
           class="h-8 rounded-md px-3"
           label={t("settings.sourceControl.ssh.passphrase")}

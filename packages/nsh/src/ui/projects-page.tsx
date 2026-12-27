@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 
 import type { ProjectSettingsTab } from "@/components/sections/projects/projectSettingsTabs";
 import type { ProjectIdentitySaveData } from "@/components/sections/projects/useProjectIdentityForm";
@@ -33,14 +33,14 @@ export function ProjectsPage(props: ProjectsPageProps = {}) {
     { cancel: t("dialog.common.actions.cancel") },
     props.testID ? `${props.testID}-close` : undefined,
   );
-  const selected = () => projects().find(({ id }) => id === selectedId()) ?? null;
+  const selected = computed(() => projects().find(({ id }) => id === selectedId()) ?? null);
   effect(() => {
     const active = selectedId();
     const next = selected()?.id ?? projects()[0]?.id ?? null;
     if (next !== active) useUIStore.getState().setSettingsProjectsSelectedId(next);
   });
 
-  const updateIdentity = async (id: string, data: ProjectIdentitySaveData) => {
+  const saveIdentity = (id: string) => (data: ProjectIdentitySaveData) => {
     useProjectsStore.getState().updateProjectMeta(id, {
       label: data.label,
       icon: data.icon,
@@ -71,36 +71,32 @@ export function ProjectsPage(props: ProjectsPageProps = {}) {
     props.onTabChange?.(tab);
   };
 
-  const shownId = computed(() => selected()?.id ?? null);
-  const content = () => {
-    const id = shownId();
-    const initialProject = untracked(selected);
-    if (!id || !initialProject) return (
-      <SettingsPageLayout title={t("settings.page.projects.title")} showSaveStatus namedBySidebar>
-        <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.projects.page.empty.noProjects")}</Text>
-      </SettingsPageLayout>
-    );
-    const project = () => {
-      const current = selected();
-      return current?.id === id ? current : initialProject;
-    };
-    return (
-      <>
-        <ProjectSettingsPanel
-          {...props.panel}
-          testID={props.testID ? `${props.testID}-panel` : undefined}
-          frame="page"
-          project={project()}
-          onIdentitySave={(data: ProjectIdentitySaveData) => updateIdentity(id, data)}
-          tab={props.tab ?? lastTab()}
-          onTabChange={changeTab}
-          setupState={props.setupState?.(project())}
-          onOpenWorktrees={(props.isMobile ?? mobile()) ? undefined : () => openWorktrees(id)}
-          onCloseProject={() => closeProject(project())}
-        />
-        {dialog}
-      </>
-    );
-  };
-  return <View testID={props.testID} class="min-h-0 flex-1">{content()}</View>;
+  return (
+    <View testID={props.testID} class="min-h-0 flex-1">
+      <If
+        when={selected()}
+        else={
+          <SettingsPageLayout title={t("settings.page.projects.title")} showSaveStatus namedBySidebar>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.projects.page.empty.noProjects")}</Text>
+          </SettingsPageLayout>
+        }
+      >
+        {(project) => (
+          <ProjectSettingsPanel
+            {...props.panel}
+            testID={props.testID ? `${props.testID}-panel` : undefined}
+            frame="page"
+            project={project()}
+            onIdentitySave={saveIdentity(project().id)}
+            tab={props.tab ?? lastTab()}
+            onTabChange={changeTab}
+            setupState={props.setupState?.(project())}
+            onOpenWorktrees={(props.isMobile ?? mobile()) ? undefined : () => openWorktrees(project().id)}
+            onCloseProject={() => closeProject(project())}
+          />
+        )}
+      </If>
+      {dialog}
+    </View>
+  );
 }

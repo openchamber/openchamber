@@ -72,3 +72,24 @@ describe("ProjectGeneralTab", () => {
     expect(app.count(`id:${READY}-chat-defaults`)).toBe(1);
   });
 });
+
+test("Escape in the plans folder saves what is typed once", async () => {
+  const app = await openUnit("project-general-tab");
+  const field = "id:project-general-tab-ready-plans-dir";
+  await app.clear(field);
+  await app.type(field, "docs/next");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => probeCount(app, "project-general-tab-ready:plansDir:docs/next") > 0);
+  await app.keyboard.press("tab");
+  expect(probeCount(app, "project-general-tab-ready:plansDir:docs/next")).toBe(1);
+});
+
+test("Enter in the plans folder saves it once", async () => {
+  const app = await openUnit("project-general-tab");
+  const field = "id:project-general-tab-ready-plans-dir";
+  await app.clear(field);
+  await app.type(field, "docs/next");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => probeCount(app, "project-general-tab-ready:plansDir:docs/next") > 0);
+  expect(probeCount(app, "project-general-tab-ready:plansDir:docs/next")).toBe(1);
+});

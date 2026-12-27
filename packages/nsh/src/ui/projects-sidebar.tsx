@@ -78,21 +78,23 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
         </View>
       }
     >
-      {projects().map((project) => {
-        const selected = () => project.id === selectedId();
-        return (
-          <SettingsSidebarItem
-            testID={part(`project-${project.id}`)}
-            title={project.label || project.path}
-            icon={icon(project, selected())}
-            selected={selected()}
-            onSelect={() => {
-              setSelectedId(project.id);
-              props.onItemSelect?.();
-            }}
-          />
-        );
-      })}
+      <Each of={projects()} key={(project) => project.id}>
+        {(project) => {
+          const selected = () => project().id === selectedId();
+          return (
+            <SettingsSidebarItem
+              testID={part(`project-${project().id}`)}
+              title={project().label || project().path}
+              icon={icon(project(), selected())}
+              selected={selected()}
+              onSelect={() => {
+                setSelectedId(project().id);
+                props.onItemSelect?.();
+              }}
+            />
+          );
+        }}
+      </Each>
     </SettingsSidebarLayout>
   );
 }

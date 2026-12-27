@@ -1,5 +1,5 @@
-import { effect, signal, Text, untracked, View } from "nsh";
-import type { JSX } from "nsh";
+import { effect, signal, Text, untracked, View, windowSize } from "nsh";
+import type { InputRef, JSX } from "nsh";
 
 import type { GitIdentityProfile } from "@/lib/api/git-identity";
 import type { GitIdentityTransport } from "@/lib/api/types";
@@ -17,7 +17,9 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Input } from "./input/input";
 import { ManagedSshCredentials } from "./managed-ssh-credentials";
+import type { ManagedSshGit } from "./managed-ssh-credentials";
 import { ProviderIcon } from "./provider-icon";
+import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
 import { SETTINGS_FIELD_LABEL_CLASS, SETTINGS_HELPER_CLASS, SettingsChipGroup, SettingsStackedField } from "./settings-section";
 import { SettingsInfoHint } from "./settings-info-hint";
@@ -37,6 +39,7 @@ export type GitIdentityEditorDialogProps = {
   accountOptions?: readonly GitIdentityAccountOption[];
   refreshAccounts?: () => void;
   providers?: readonly SourceControlProviderDescriptor[];
+  git?: ManagedSshGit;
   testID?: string;
 };
 
@@ -76,7 +79,7 @@ function EditorRow(props: { label: string; info?: string; children: JSX.Element;
   return (
     <View testID={props.testID} class="flex-col gap-1.5 @md:flex-row @md:items-start @md:gap-4">
       <View class="shrink-0 flex-row items-center gap-1.5 @md:h-8 @md:w-32">
-        <Text class={SETTINGS_FIELD_LABEL_CLASS}>{props.label}</Text>
+        <Text class={cx(SETTINGS_FIELD_LABEL_CLASS, "min-w-0 shrink")}>{props.label}</Text>
         {props.info != null ? <SettingsInfoHint contentClassName="max-w-xs">{props.info}</SettingsInfoHint> : null}
       </View>
       <View class="min-w-0 flex-row items-center gap-2 @md:flex-1">{props.children}</View>
@@ -97,6 +100,13 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
   const accountKey = signal(NO_ACCOUNT);
   const method = signal<GitIdentityTransport>("system");
   const sshCredentialId = signal("");
+  const sshSelection = {
+    get value() {
+      return sshCredentialId();
+    },
+    onChange: (next: string) => sshCredentialId.set(next),
+  };
+  let nameField: InputRef | null = null;
   const isSaving = signal(false);
   const isDeleteDialogOpen = signal(false);
   const isDeleting = signal(false);
@@ -150,6 +160,7 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
 
   const handleSave = async () => {
     const transport = method();
+    const creating = isNewProfile();
     if (!userName().trim() || !userEmail().trim()) {
       toast.error(t("settings.gitIdentities.editor.toast.userNameEmailRequired"));
       return;
@@ -181,14 +192,14 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
       };
       if (transport === "ssh") profileData.sshCredentialId = sshCredentialId().trim();
       let success: boolean;
-      if (isNewProfile()) success = (await props.createProfile?.(profileData)) === true;
+      if (creating) success = (await props.createProfile?.(profileData)) === true;
       else if (props.profileId) success = (await props.updateProfile?.(props.profileId, profileData)) === true;
       else return;
       if (success) {
-        toast.success(isNewProfile() ? t("settings.gitIdentities.editor.toast.profileCreated") : t("settings.gitIdentities.editor.toast.profileUpdated"));
+        toast.success(creating ? t("settings.gitIdentities.editor.toast.profileCreated") : t("settings.gitIdentities.editor.toast.profileUpdated"));
         props.onOpenChange(false);
       } else {
-        toast.error(isNewProfile() ? t("settings.gitIdentities.editor.toast.createProfileFailed") : t("settings.gitIdentities.editor.toast.updateProfileFailed"));
+        toast.error(creating ? t("settings.gitIdentities.editor.toast.createProfileFailed") : t("settings.gitIdentities.editor.toast.updateProfileFailed"));
       }
     } catch {
       toast.error(t("settings.gitIdentities.editor.toast.saveUnexpectedError"));
@@ -248,6 +259,7 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
           size="icon"
           class="shrink-0"
           accessibilityLabel={t("settings.gitIdentities.editor.appearance.aria")}
+          tooltip={<Text>{t("settings.gitIdentities.editor.appearance.aria")}</Text>}
         >
           <View class={currentColor().text}>{currentIcon().mark("size-4")}</View>
         </Button>
@@ -276,26 +288,26 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
         </View>
         <View class="flex-col gap-2">
           <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.gitIdentities.editor.field.icon")}</Text>
-          <View class="flex-row flex-wrap gap-1">
-            {iconChoices().map((entry) => {
-              const selected = icon() === entry.key;
+          <View class="grid grid-cols-7 gap-1">
+            <Each of={iconChoices()} key={(entry) => entry.key}>{(entry) => {
+              const selected = () => icon() === entry().key;
               return (
                 <View
-                  testID={part(id, `icon-${entry.key}`)}
+                  testID={part(id, `icon-${entry().key}`)}
                   role="button"
-                  accessibilityLabel={entry.label}
-                  accessibilityState={{ pressed: selected }}
-                  tooltip={<Text>{entry.label}</Text>}
-                  onPress={() => icon.set(entry.key)}
+                  accessibilityLabel={entry().label}
+                  accessibilityState={{ pressed: selected() }}
+                  tooltip={<Text>{entry().label}</Text>}
+                  onPress={() => icon.set(entry().key)}
                   class={cx(
                     "size-8 items-center justify-center rounded-md",
-                    selected ? "bg-interactive-selection" : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground",
+                    selected() ? "bg-interactive-selection" : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground",
                   )}
                 >
-                  <View class={selected ? currentColor().text : ""}>{entry.mark("size-4")}</View>
+                  <View class={selected() ? currentColor().text : ""}>{entry().mark("size-4")}</View>
                 </View>
               );
-            })}
+            }}</Each>
           </View>
         </View>
       </View>
@@ -310,177 +322,188 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
   return (
     <>
       <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-        <DialogContent testID={part(id, "dialog")} class="max-w-xl">
-          <DialogHeader>
-            <DialogTitle testID={part(id, "title")}>{title()}</DialogTitle>
-            {isGlobalProfile() ? (
-              <DialogDescription testID={part(id, "description")}>{t("settings.gitIdentities.editor.description.globalReadOnly")}</DialogDescription>
-            ) : null}
-          </DialogHeader>
+        <DialogContent testID={part(id, "dialog")} class={`max-w-xl max-h-[${Math.round(windowSize().height * 0.85)}px] p-0`} initialFocus={() => (isGlobalProfile() ? null : nameField)}>
+          <ScrollableOverlay outerClass="min-h-0 shrink" contentClass="gap-4 p-5" reserveScrollbar={false} disableHorizontal>
+            <DialogHeader>
+              <DialogTitle testID={part(id, "title")}>{title()}</DialogTitle>
+              <If when={isGlobalProfile()}>
+                <DialogDescription testID={part(id, "description")}>{t("settings.gitIdentities.editor.description.globalReadOnly")}</DialogDescription>
+              </If>
+            </DialogHeader>
 
-          <View class="@container flex-col gap-6">
-            {!isGlobalProfile() ? (
-              <View class="flex-row items-center gap-2">
-                {appearance()}
-                <Input
-                  testID={part(id, "name")}
-                  value={name()}
-                  onChange={(next) => name.set(next)}
-                  placeholder={t("settings.gitIdentities.editor.field.profileNamePlaceholder")}
-                  label={t("settings.gitIdentities.editor.field.profileName")}
-                  class="min-w-0 flex-1"
-                />
-              </View>
-            ) : null}
-
-            <View class="flex-col gap-3">
-              <EditorRow testID={part(id, "user-name-row")} label={t("settings.gitIdentities.editor.field.userName")} info={t("settings.gitIdentities.editor.field.userNameTooltip")}>
-                <Input
-                  testID={part(id, "user-name")}
-                  value={userName()}
-                  onChange={(next) => userName.set(next)}
-                  placeholder={t("settings.gitIdentities.editor.field.userNamePlaceholder")}
-                  label={t("settings.gitIdentities.editor.field.userName")}
-                  disabled={isGlobalProfile()}
-                  class="min-w-0 flex-1"
-                />
-              </EditorRow>
-              <EditorRow testID={part(id, "email-row")} label={t("settings.gitIdentities.editor.field.emailAddress")} info={t("settings.gitIdentities.editor.field.emailAddressTooltip")}>
-                <Input
-                  testID={part(id, "email")}
-                  value={userEmail()}
-                  onChange={(next) => userEmail.set(next)}
-                  placeholder={t("settings.gitIdentities.editor.field.emailAddressPlaceholder")}
-                  label={t("settings.gitIdentities.editor.field.emailAddress")}
-                  disabled={isGlobalProfile()}
-                  class="min-w-0 flex-1"
-                />
-              </EditorRow>
-              {!isGlobalProfile() ? (
-                <EditorRow testID={part(id, "signing-row")} label={t("settings.gitIdentities.editor.section.commitSigning")}>
-                  <Checkbox
-                    testID={part(id, "sign")}
-                    checked={signCommits()}
-                    onChange={(next) => signCommits.set(next)}
-                    ariaLabel={t("settings.gitIdentities.editor.field.signCommits")}
-                  />
+            <View class="@container flex-col gap-6">
+              <If when={!isGlobalProfile()}>
+                <View class="flex-row items-center gap-2">
+                  {appearance()}
                   <Input
-                    testID={part(id, "signing-key")}
-                    value={signingKey()}
-                    onChange={(next) => signingKey.set(next)}
-                    placeholder={t("settings.gitIdentities.editor.field.signingKeyPlaceholder")}
-                    label={t("settings.gitIdentities.editor.field.signingKey")}
-                    disabled={!signCommits()}
+                    testID={part(id, "name")}
+                    inputRef={(node) => { nameField = node; }}
+                    value={name()}
+                    onChange={(next) => name.set(next)}
+                    placeholder={t("settings.gitIdentities.editor.field.profileNamePlaceholder")}
+                    label={t("settings.gitIdentities.editor.field.profileName")}
                     class="min-w-0 flex-1"
-                    inputClass="font-mono text-[12px]"
                   />
-                </EditorRow>
-              ) : null}
-            </View>
+                </View>
+              </If>
 
-            {!isGlobalProfile() ? (
               <View class="flex-col gap-3">
-                <EditorRow testID={part(id, "account-row")} label={t("settings.gitIdentities.editor.field.account")}>
-                  <Select
-                    testID={part(id, "account")}
-                    label={t("settings.gitIdentities.editor.field.account")}
-                    options={accountSelectOptions()}
-                    value={accountKey()}
-                    onValueChange={(next) => accountKey.set(next)}
-                    triggerClass="min-w-0 max-w-full"
-                    renderValue={() => (
-                      <Text class="truncate">
-                        {selectedAccount()?.label ?? storedAccount()?.instance ?? t("settings.gitIdentities.editor.field.accountNone")}
-                      </Text>
-                    )}
+                <EditorRow testID={part(id, "user-name-row")} label={t("settings.gitIdentities.editor.field.userName")} info={t("settings.gitIdentities.editor.field.userNameTooltip")}>
+                  <Input
+                    testID={part(id, "user-name")}
+                    value={userName()}
+                    onChange={(next) => userName.set(next)}
+                    placeholder={t("settings.gitIdentities.editor.field.userNamePlaceholder")}
+                    label={t("settings.gitIdentities.editor.field.userName")}
+                    disabled={isGlobalProfile()}
+                    class="min-w-0 flex-1"
                   />
                 </EditorRow>
-
-                <EditorRow testID={part(id, "auth-row")} label={t("settings.gitIdentities.editor.auth.label")} info={methodHint()}>
-                  <SettingsChipGroup
-                    testID={part(id, "auth")}
-                    value={method()}
-                    accessibilityLabel={t("settings.gitIdentities.editor.auth.label")}
-                    onChange={(next: GitIdentityTransport) => {
-                      method.set(next);
-                      if (next !== "ssh") sshCredentialId.set("");
-                    }}
-                    options={AUTH_METHODS.map((entry) => ({
-                      value: entry.method,
-                      icon: entry.icon,
-                      label: translate(entry.labelKey),
-                      tooltip: translate(entry.hintKey),
-                    }))}
+                <EditorRow testID={part(id, "email-row")} label={t("settings.gitIdentities.editor.field.emailAddress")} info={t("settings.gitIdentities.editor.field.emailAddressTooltip")}>
+                  <Input
+                    testID={part(id, "email")}
+                    value={userEmail()}
+                    onChange={(next) => userEmail.set(next)}
+                    placeholder={t("settings.gitIdentities.editor.field.emailAddressPlaceholder")}
+                    label={t("settings.gitIdentities.editor.field.emailAddress")}
+                    disabled={isGlobalProfile()}
+                    class="min-w-0 flex-1"
                   />
                 </EditorRow>
-
-                <EditorRow testID={part(id, "ssh-row")} label={t("settings.gitIdentities.editor.field.sshKey")} info={t("settings.sourceControl.ssh.hostSetupHint")}>
-                  {method() === "ssh" ? (
-                    <ManagedSshCredentials selection={{ value: sshCredentialId(), onChange: (next: string) => sshCredentialId.set(next) }} />
-                  ) : (
-                    <View class="min-w-0 flex-1 flex-col gap-2">
-                      <SettingsStackedField label={t("settings.sourceControl.ssh.passphrase")} info={t("settings.sourceControl.ssh.passphraseHint")}>
-                        <Input value="" label={t("settings.sourceControl.ssh.passphrase")} disabled class="h-8 rounded-md px-3" />
-                      </SettingsStackedField>
-                      <View class="min-w-0 flex-row items-center gap-2">
-                        <Select
-                          label={t("settings.gitIdentities.editor.field.sshKey")}
-                          options={[]}
-                          value=""
-                          disabled
-                          placeholder={t("settings.sourceControl.ssh.title")}
-                          triggerClass="min-w-0 max-w-full"
-                        />
-                        <Button size="sm" variant="outline" class="shrink-0" disabled label={t("settings.sourceControl.ssh.discover")} />
-                      </View>
-                      <Text accessibilityElementsHidden class={`${SETTINGS_HELPER_CLASS} min-h-[18px]`}>
-                        {""}
-                      </Text>
-                    </View>
-                  )}
-                </EditorRow>
+                <If when={!isGlobalProfile()}>
+                  <EditorRow testID={part(id, "signing-row")} label={t("settings.gitIdentities.editor.section.commitSigning")}>
+                    <Checkbox
+                      testID={part(id, "sign")}
+                      checked={signCommits()}
+                      onChange={(next) => signCommits.set(next)}
+                      ariaLabel={t("settings.gitIdentities.editor.field.signCommits")}
+                    />
+                    <Input
+                      testID={part(id, "signing-key")}
+                      value={signingKey()}
+                      onChange={(next) => signingKey.set(next)}
+                      placeholder={t("settings.gitIdentities.editor.field.signingKeyPlaceholder")}
+                      label={t("settings.gitIdentities.editor.field.signingKey")}
+                      disabled={!signCommits()}
+                      class="min-w-0 flex-1"
+                      inputClass="font-mono text-[12px]"
+                    />
+                  </EditorRow>
+                </If>
               </View>
-            ) : null}
-          </View>
 
-          <DialogFooter class="justify-between">
-            {!isGlobalProfile() && !isNewProfile() ? (
-              <Button
-                testID={part(id, "delete")}
-                variant="ghost"
-                size="sm"
-                class="text-status-error"
-                onPress={() => isDeleteDialogOpen.set(true)}
-                label={t("settings.common.actions.delete")}
-              />
-            ) : (
-              <View />
-            )}
-            <View class="flex-row gap-2">
-              <Button
-                testID={part(id, "cancel")}
-                variant="outline"
-                size="sm"
-                onPress={() => props.onOpenChange(false)}
-                label={isGlobalProfile() ? t("settings.gitIdentities.editor.actions.close") : t("settings.common.actions.cancel")}
-              />
-              {!isGlobalProfile() ? (
-                <Button
-                  testID={part(id, "save")}
-                  size="sm"
-                  onPress={() => void handleSave()}
-                  disabled={isSaving()}
-                  label={
-                    isSaving()
-                      ? t("settings.common.actions.saving")
-                      : isNewProfile()
-                        ? t("settings.gitIdentities.editor.actions.create")
-                        : t("settings.gitIdentities.editor.actions.save")
-                  }
-                />
-              ) : null}
+              <If when={!isGlobalProfile()}>
+                <View class="flex-col gap-3">
+                  <EditorRow testID={part(id, "account-row")} label={t("settings.gitIdentities.editor.field.account")}>
+                    <Select
+                      testID={part(id, "account")}
+                      label={t("settings.gitIdentities.editor.field.account")}
+                      options={accountSelectOptions()}
+                      value={accountKey()}
+                      onValueChange={(next) => accountKey.set(next)}
+                      fitContent
+                      popupClass="sm:w-[480px] max-w-full"
+                      triggerClass="min-w-0 max-w-full"
+                      renderValue={() => (
+                        <Text class="truncate">
+                          {selectedAccount()?.label ?? storedAccount()?.instance ?? t("settings.gitIdentities.editor.field.accountNone")}
+                        </Text>
+                      )}
+                    />
+                  </EditorRow>
+
+                  <EditorRow testID={part(id, "auth-row")} label={t("settings.gitIdentities.editor.auth.label")} info={methodHint()}>
+                    <SettingsChipGroup
+                      testID={part(id, "auth")}
+                      value={method()}
+                      accessibilityLabel={t("settings.gitIdentities.editor.auth.label")}
+                      onChange={(next: GitIdentityTransport) => {
+                        method.set(next);
+                        if (next !== "ssh") sshCredentialId.set("");
+                      }}
+                      options={AUTH_METHODS.map((entry) => ({
+                        value: entry.method,
+                        icon: entry.icon,
+                        label: translate(entry.labelKey),
+                        tooltip: translate(entry.hintKey),
+                      }))}
+                    />
+                  </EditorRow>
+
+                  <EditorRow testID={part(id, "ssh-row")} label={t("settings.gitIdentities.editor.field.sshKey")} info={t("settings.sourceControl.ssh.hostSetupHint")}>
+                    <If
+                      when={method() === "ssh"}
+                      else={
+                        <View class="min-w-0 flex-1 flex-col gap-2">
+                          <SettingsStackedField label={t("settings.sourceControl.ssh.passphrase")} info={t("settings.sourceControl.ssh.passphraseHint")}>
+                            <Input value="" masked label={t("settings.sourceControl.ssh.passphrase")} disabled class="h-8 rounded-md px-3" />
+                          </SettingsStackedField>
+                          <View class="min-w-0 flex-row items-center gap-2">
+                            <Select
+                              label={t("settings.gitIdentities.editor.field.sshKey")}
+                              options={[]}
+                              value=""
+                              disabled
+                              placeholder={t("settings.sourceControl.ssh.title")}
+                              triggerClass="min-w-0 max-w-full"
+                            />
+                            <Button size="sm" variant="outline" class="shrink-0" disabled label={t("settings.sourceControl.ssh.discover")} />
+                          </View>
+                          <Text accessibilityElementsHidden class={`${SETTINGS_HELPER_CLASS} min-h-[18px]`}>
+                            {""}
+                          </Text>
+                        </View>
+                      }
+                    >
+                      <ManagedSshCredentials testID={part(id, "ssh")} git={props.git} selection={sshSelection} />
+                    </If>
+                  </EditorRow>
+                </View>
+              </If>
             </View>
-          </DialogFooter>
+
+            <DialogFooter class="sm:justify-between">
+              <If
+                when={!isGlobalProfile() && !isNewProfile()}
+                else={
+                  <View />
+                }
+              >
+                <Button
+                  testID={part(id, "delete")}
+                  variant="ghost"
+                  size="sm"
+                  class="text-status-error"
+                  onPress={() => isDeleteDialogOpen.set(true)}
+                  label={t("settings.common.actions.delete")}
+                />
+              </If>
+              <View class="flex-col-reverse gap-2 sm:flex-row">
+                <Button
+                  testID={part(id, "cancel")}
+                  variant="outline"
+                  size="sm"
+                  onPress={() => props.onOpenChange(false)}
+                  label={isGlobalProfile() ? t("settings.gitIdentities.editor.actions.close") : t("settings.common.actions.cancel")}
+                />
+                <If when={!isGlobalProfile()}>
+                  <Button
+                    testID={part(id, "save")}
+                    size="sm"
+                    onPress={() => void handleSave()}
+                    disabled={isSaving()}
+                    label={
+                      isSaving()
+                        ? t("settings.common.actions.saving")
+                        : isNewProfile()
+                          ? t("settings.gitIdentities.editor.actions.create")
+                          : t("settings.gitIdentities.editor.actions.save")
+                    }
+                  />
+                </If>
+              </View>
+            </DialogFooter>
+          </ScrollableOverlay>
         </DialogContent>
       </Dialog>
 

@@ -25,6 +25,7 @@ import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
 import { isAutoReviewAvailable, useAutoReviewStore } from "@/stores/useAutoReviewStore";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
+import { useGitIdentitiesStore } from "@/stores/useGitIdentitiesStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -129,6 +130,7 @@ export function bootLikeReact(kind: AppSyncsKind): () => void {
   subscribeCatalogEvents();
   if (booted) return markChatShown;
   booted = true;
+  useGitIdentitiesStore.getState().resetForRuntimeSwitch(getRuntimeKey());
   if (kind === "app") startDiagnosticCapture();
   void useEnterprisePolicyStore.getState().load();
   let stopServerState = subscribeServerState();
@@ -140,6 +142,7 @@ export function bootLikeReact(kind: AppSyncsKind): () => void {
     stopServerState();
     // Revisions count per server. Kept from the last one, they make these stores refuse the new server's data.
     useAutoReviewStore.getState().resetForRuntimeSwitch();
+    useGitIdentitiesStore.getState().resetForRuntimeSwitch(getRuntimeKey());
     resetPrWatchesForRuntimeSwitch();
     resetExtensionWaitsForRuntimeSwitch();
     stopServerState = subscribeServerState();

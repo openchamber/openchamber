@@ -12,12 +12,21 @@ function EditorFrame(props: { state: GitIdentityEditorDialogState }) {
   const { id, profileId } = props.state;
   const open = signal(false);
   const storedProfile = signal(profileById(profileId));
+  const shownProfileId = signal(profileId);
+  let finishCreate: (() => void) | undefined;
+  const openAnother = () => {
+    shownProfileId.set("work");
+    finishCreate?.();
+  };
   const replaceAccount = () => {
     const current = storedProfile();
     if (!open() || !current?.account) return;
     storedProfile.set({ ...current, account: { ...current.account, accountId: "bob" } });
     probe(`${id}:account-replaced`)();
   };
+  effect(() => {
+    if (open() && host.params.create === "held") return keymap.bind("mod+shift+e", openAnother, { when: "always", overFocused: true });
+  });
   effect(() => {
     if (open()) return keymap.bind("mod+shift+y", replaceAccount, { when: "always", overFocused: true });
   });
@@ -31,10 +40,11 @@ function EditorFrame(props: { state: GitIdentityEditorDialogState }) {
           probe(`${id}:open:${String(next)}`)();
           open.set(next);
         }}
-        profileId={profileId}
-        getProfileById={(requestedId) => requestedId === profileId ? storedProfile() : undefined}
+        profileId={shownProfileId()}
+        getProfileById={(requestedId) => requestedId === profileId ? storedProfile() : profileById(requestedId)}
         createProfile={async (profile) => {
           probe(`${id}:create:${profile.userName}`)();
+          if (host.params.create === "held") await new Promise<void>((resolve) => { finishCreate = resolve; });
           return true;
         }}
         updateProfile={async (profileIdToSave, profile) => {

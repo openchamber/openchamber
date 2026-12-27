@@ -297,14 +297,19 @@ export function ProjectActionEditorDialog(props: ProjectActionEditorDialogProps)
                 <Text testID={partID("url-variables")} class={`${SETTINGS_HELPER_CLASS} ${openUrl() ? "" : "opacity-60"}`}>
                   {template("settings.projects.actions.field.overrideUrlVariables")}
                 </Text>
-                {props.isDesktopShellApp ? sshForward() : null}
+                <If when={props.isDesktopShellApp}>{sshForward()}</If>
               </View>
             </View>
           </View>
         </View>
 
         <DialogFooter testID={partID("footer")} class="sm:justify-between">
-          {!isNew() ? (
+          <If
+            when={!isNew()}
+            else={
+              <View />
+            }
+          >
             <Button
               testID={partID("delete")}
               size="sm"
@@ -319,9 +324,7 @@ export function ProjectActionEditorDialog(props: ProjectActionEditorDialogProps)
                   : t("settings.projects.actions.menu.delete")}
               </Text>
             </Button>
-          ) : (
-            <View />
-          )}
+          </If>
           <View class="flex-col-reverse gap-2 sm:flex-row">
             <Button testID={partID("cancel")} size="sm" variant="outline" onPress={() => props.onOpenChange(false)}>
               <Text>{t("dialog.common.actions.cancel")}</Text>

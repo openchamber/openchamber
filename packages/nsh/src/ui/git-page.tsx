@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { isCompleteIdentity } from "@/lib/api/git-identity";
 import type { GitIdentityProfile } from "@/lib/api/git-identity";
 import { identityAccountConnected, identityDisplayName, unavailableAccountReason } from "@/lib/source-control/identity";
@@ -60,7 +60,7 @@ export type GitPageProps = {
   listedAccounts?: (account: Account) => Pick<SourceControlAuthAccount, "source" | "current" | "usable">[] | null;
   descriptorOf?: (provider: string) => SourceControlProviderDescriptor;
   providerDescriptor?: (id: string) => SourceControlProviderDescriptor | undefined;
-  editor?: Pick<GitIdentityEditorDialogProps, "getProfileById" | "createProfile" | "updateProfile" | "accountOptions" | "refreshAccounts" | "providers">;
+  editor?: Pick<GitIdentityEditorDialogProps, "getProfileById" | "createProfile" | "updateProfile" | "accountOptions" | "refreshAccounts" | "providers" | "git">;
   testID?: string;
 };
 
@@ -104,9 +104,9 @@ function IdentityRow(props: IdentityRowProps) {
         onSelect={props.onToggleDefault}
         label={props.isDefault ? t("settings.gitIdentities.page.actions.unsetDefault") : t("settings.gitIdentities.page.actions.setAsDefault")}
       />
-      {!props.isReadOnly && props.onDelete ? (
+      <If when={!props.isReadOnly && props.onDelete}>
         <Item testID={part(props.testID, `${kind}-delete`)} variant="destructive" icon="delete-bin" onSelect={props.onDelete} label={t("settings.common.actions.delete")} />
-      ) : null}
+      </If>
     </>
   );
 
@@ -142,14 +142,14 @@ function IdentityRow(props: IdentityRowProps) {
                 <Text testID={part(props.testID, "name")} class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                   {identityDisplayName(props.profile, translate)}
                 </Text>
-                {props.isDefault ? (
+                <If when={props.isDefault}>
                   <Text
                     testID={part(props.testID, "default")}
                     class="shrink-0 rounded border border-primary/25 bg-primary/12 px-1 pb-px text-[12px] leading-none text-primary"
                   >
                     {t("settings.gitIdentities.page.badge.default")}
                   </Text>
-                ) : null}
+                </If>
               </View>
               {(() => {
                 const note = props.isReadOnly ? null : noteKey();
@@ -195,13 +195,12 @@ export function GitPage(props: GitPageProps) {
   const isDeletePending = signal(false);
 
   props.loadIdentities?.();
-  let refreshedFor: readonly GitIdentityProfile[] | null = null;
-  const refreshAccounts = () => {
-    const profiles = identities().profiles;
-    if (profiles === refreshedFor) return;
-    refreshedFor = profiles;
-    props.refreshIdentityAccounts?.(profiles.map((profile) => profile.account));
-  };
+  const profiles = computed(() => identities().profiles);
+  const globalIdentity = computed(() => identities().globalIdentity);
+  effect(() => {
+    const accounts = profiles().map((profile) => profile.account);
+    untracked(() => props.refreshIdentityAccounts?.(accounts));
+  });
 
   const openEditor = (id: string | null) => {
     editorProfileId.set(id);
@@ -245,51 +244,55 @@ export function GitPage(props: GitPageProps) {
           }
           settingsItem="git.identities"
         >
-          {() => {
-            refreshAccounts();
-            const { profiles, globalIdentity, defaultGitIdentityId } = identities();
-            return (
-              <View testID={props.testID} class={cx("flex-col", props.isMobile !== true && "overflow-hidden rounded-lg bg-surface-elevated/70")}>
-                {globalIdentity ? (
-                  <IdentityRow
-                    testID={part(props.testID, "row-global")}
-                    page={props}
-                    profile={globalIdentity}
-                    isDefault={defaultGitIdentityId === "global"}
-                    onEdit={() => openEditor("global")}
-                    onToggleDefault={() => void toggleDefault("global")}
-                    isReadOnly
-                    hasBorder={profiles.length > 0}
-                  />
-                ) : null}
-                {profiles.map((profile, index) => (
-                  <IdentityRow
-                    testID={part(props.testID, `row-${profile.id}`)}
-                    page={props}
-                    profile={profile}
-                    isDefault={defaultGitIdentityId === profile.id}
-                    onEdit={() => openEditor(profile.id)}
-                    onToggleDefault={() => void toggleDefault(profile.id)}
-                    onDelete={() => deleteDialogProfile.set(profile)}
-                    hasBorder={index < profiles.length - 1}
-                  />
-                ))}
-                {!globalIdentity && profiles.length === 0 ? (
-                  <View testID={part(props.testID, "empty")} class="items-center px-4 py-8 text-muted-foreground">
-                    <Icon name="shield-keyhole" class="mb-2 h-8 w-8 opacity-40" />
-                    <Text class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("settings.gitIdentities.page.empty.title")}</Text>
-                    <Text class="mt-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] opacity-75">{t("settings.gitIdentities.page.empty.description")}</Text>
-                  </View>
-                ) : null}
+          <View testID={props.testID} class={cx("flex-col", props.isMobile !== true && "overflow-hidden rounded-lg bg-surface-elevated/70")}>
+            <If when={globalIdentity()}>
+              {(identity) => (
+                <IdentityRow
+                  testID={part(props.testID, "row-global")}
+                  page={props}
+                  profile={identity()}
+                  isDefault={identities().defaultGitIdentityId === "global"}
+                  onEdit={() => openEditor("global")}
+                  onToggleDefault={() => void toggleDefault("global")}
+                  isReadOnly
+                  hasBorder={profiles().length > 0}
+                />
+              )}
+            </If>
+            <Each of={profiles()} key={(profile) => profile.id}>
+              {(profile, index) => (
+                <IdentityRow
+                  testID={part(props.testID, `row-${profile().id}`)}
+                  page={props}
+                  profile={profile()}
+                  isDefault={identities().defaultGitIdentityId === profile().id}
+                  onEdit={() => openEditor(profile().id)}
+                  onToggleDefault={() => void toggleDefault(profile().id)}
+                  onDelete={() => deleteDialogProfile.set(profile())}
+                  hasBorder={index() < profiles().length - 1}
+                />
+              )}
+            </Each>
+            <If when={!globalIdentity() && profiles().length === 0}>
+              <View testID={part(props.testID, "empty")} class="items-center px-4 py-8 text-muted-foreground">
+                <Icon name="shield-keyhole" class="mb-2 h-8 w-8 opacity-40" />
+                <Text class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("settings.gitIdentities.page.empty.title")}</Text>
+                <Text class="mt-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] opacity-75">{t("settings.gitIdentities.page.empty.description")}</Text>
               </View>
-            );
-          }}
+            </If>
+          </View>
         </SettingsSection>
         <GitSettings showGitignored={props.showGitignored} setFilesViewShowGitignored={props.setFilesViewShowGitignored} />
       </SettingsPageLayout>
 
       <GitIdentityEditorDialog
-        {...props.editor}
+        getProfileById={props.editor?.getProfileById}
+        createProfile={props.editor?.createProfile}
+        updateProfile={props.editor?.updateProfile}
+        accountOptions={props.editor?.accountOptions}
+        refreshAccounts={props.editor?.refreshAccounts}
+        providers={props.editor?.providers}
+        git={props.editor?.git}
         deleteProfile={props.deleteProfile}
         open={editorOpen()}
         onOpenChange={(open: boolean) => editorOpen.set(open)}

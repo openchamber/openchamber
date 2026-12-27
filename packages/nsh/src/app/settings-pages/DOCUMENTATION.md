@@ -63,6 +63,9 @@ On the test-build line these packages/ui modules are imported although `shared-m
 - React's App refreshes the source-control and tracker registries at start; NSH's shells do too (`refreshIntegrationRegistries` when the app connects, `followIntegrationProviders` when the control stream comes back or the providers change), and the pages that read them (Git, Integrations) still refresh them on mount (`integration-registries.ts`).
 - The OpenCode group (Providers, Agents, Commands, Behavior) reads its directory from `useSettingsTarget('opencode')`, which is what React's `SettingsMachineTarget` wrapper provides as `SettingsDirectoryContext`; the NSH settings shell has no such wrapper.
 - `SETTINGS_SIDEBARS` holds the page sidebars React's `renderPageSidebar` mounts (Agents, Commands, Projects). The desktop and phone shells use the same registry so Settings can mount each live page and its sidebar by slug.
+- Git identities live in packages/ui's `useGitIdentitiesStore`, which the Git view, the composer and Skills also read, so an edit in Settings reaches them. The store drops every answer for a runtime it was not reset to, and NSH does not run React's runtime-endpoint reset, so `app/boot.ts` resets it at boot and on each runtime switch.
+- Escape in a project field saves what is typed and closes the window, as React's blur does in a browser. `ui/project-field-exit.ts` does this, and closes the edit dialog instead when the field is in it. It saves once per visit to a field: NSH reports a blur when the press lands and another when the field is removed (a tab switch, a closing window), before the first save has come back.
+- The account picker in the identity editor passes `fitContent` with a wide `popupClass`: `fitContent` only caps a popup at its measured rows, so without a width the list stays as narrow as its trigger and cuts the rows.
 - The Projects sidebar orders projects with NSH's ported `useProjectsInSidebarOrder`, not packages/ui's: that one reaches the sync layer's per-event modules.
 - After the server's "Update now" applies, React reloads the page; NSH's UI is local, so About re-reads the server's version and re-runs the update and OpenCode checks instead.
 - A form survives a refresh of what the page shows. A unit returns static JSX and reads its data inside attributes, `<If when>` and `<Each key>`; a body returned as `() => JSX`, or a block ternary around an input, is built again whenever something it reads changes, which drops the typed text, the caret and an open card. The shared containers in `ui/settings-section.tsx` are static for the same reason, so an input inside them keeps its element when a title, hint or disabled state changes.
@@ -89,6 +92,7 @@ The test-build line imports these packages/ui modules before the admission sweep
 | `lib/runtime-fetch.ts` | Behavior | Requests with the runtime's auth and routing |
 | `lib/responseStyle.ts` | Behavior | Preset instructions and the machine's response style settings |
 | `lib/desktop.ts` | Behavior | `isVSCodeRuntime` |
+| `stores/useGitIdentitiesStore.ts` | Git | Identities, the global identity and the default one |
 | `lib/filesViewShowGitignored.ts` | Git | The "Show gitignored files" setting the Files view reads |
 | `stores/useSourceControlAuthStore.ts` | Git, Integrations | Connected accounts: identity warnings, the editor's account list |
 | `lib/source-control/providers/registry.ts` | Git, Integrations | The server's source-control providers and their icons |

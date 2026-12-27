@@ -162,6 +162,7 @@ function GitPageHost(props: SettingsPageComponentProps) {
           if (api) void useSourceControlAuthStore.getState().refreshAll(api);
         },
         providers: providers(),
+        git: getRegisteredRuntimeAPIs()?.git,
       }}
     />
   );

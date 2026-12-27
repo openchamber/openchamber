@@ -163,3 +163,36 @@ describe("ProjectEditDialog", () => {
     expect(probeCount(app, `${BASE}:open:false`)).toBe(1);
   });
 });
+
+test("a name typed just before Edit project closes is saved to that project", async () => {
+  const alias = "project-edit-dialog-base";
+  const app = await openUnit("project-edit-dialog");
+  const field = `id:${alias}-panel-header-name`;
+  await app.waitFor(field);
+  await app.type(field, " Docs");
+  await app.press(`id:${alias}-close`);
+  await app.waitUntil(() => probeCount(app, `${alias}:saved-project:project-edit-example`) > 0);
+  expect(probeCount(app, `${alias}:saved-project:project-edit-example`)).toBe(1);
+});
+
+test("a command half typed in Edit project keeps its tab, text and focus while the projects list changes", async () => {
+  const alias = "project-edit-dialog-base";
+  const app = await openUnit("project-edit-dialog", {}, { projects: "live" });
+  const field = `id:${alias}-panel-worktrees-setup-commands-command-1-input`;
+  const name = `id:${alias}-panel-header-name`;
+  await app.press("text:Worktrees");
+  await app.waitFor(field);
+  await app.type(field, " half");
+  await app.keyboard.press("mod+shift+o");
+  await app.waitUntil(() => probeCount(app, `${alias}:renamed:Other far`) === 1);
+  await app.keyboard.press("x");
+  expect(app.count(field)).toBe(1);
+  expect(app.value(field)).toBe("echo one halfx");
+  await app.keyboard.press("mod+shift+u");
+  await app.waitUntil(() => probeCount(app, `${alias}:renamed:Atlas far`) === 1);
+  await app.keyboard.press("y");
+  expect(app.count(field)).toBe(1);
+  expect(app.value(field)).toBe("echo one halfxy");
+  expect(app.value(name)).not.toMatch(/[xy]/);
+  expect(probeCount(app, `${alias}:request:config`)).toBe(1);
+});

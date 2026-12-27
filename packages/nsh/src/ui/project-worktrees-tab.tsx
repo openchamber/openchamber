@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import {
   addSetupCommand,
   canWriteShared,
@@ -17,6 +17,7 @@ import { cx } from "./class-names";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { projectFieldExit } from "./project-field-exit";
 import { ProjectScopeChip, ProjectSetupUnavailable } from "./project-settings-bits";
 import { SettingsCardPill } from "./settings-cards";
 import { SettingsInfoHint } from "./settings-info-hint";
@@ -42,6 +43,7 @@ const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16p
 const savedNowhere = () => Promise.resolve(false);
 
 function CommandInput(props: {
+  projectId: string;
   value: string;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -51,18 +53,16 @@ function CommandInput(props: {
   testID?: string;
 }) {
   const draft = signal(untracked(() => props.value));
+  const stored = computed(() => props.value);
   effect(() => {
-    const value = props.value;
-    untracked(() => draft.set(value));
+    draft.set(stored());
   });
-  let committed = false;
   const commit = () => {
-    if (committed) return;
-    committed = true;
     const text = untracked(draft);
     if (text.trim() !== props.value) props.onCommit(text);
   };
-  return () => (
+  const exit = projectFieldExit({ projectId: () => props.projectId, save: commit });
+  return (
     <Input
       testID={props.testID}
       value={draft()}
@@ -71,12 +71,13 @@ function CommandInput(props: {
       placeholder={props.placeholder}
       label={props.ariaLabel}
       onChange={(next) => {
-        committed = false;
+        exit.enter();
         draft.set(next);
       }}
-      onFocus={() => { committed = false; }}
-      onBlur={commit}
+      onFocus={exit.enter}
+      onBlur={exit.leave}
       submitBehavior="blurAndSubmit"
+      onEscape={exit.escape}
       class="min-w-0 flex-1"
       inputClass="font-mono text-xs"
     />
@@ -109,9 +110,9 @@ type SetupCommandsProps = {
 function SetupCommands(props: SetupCommandsProps) {
   const adding = signal(false);
   const wait = signal(untracked(() => props.setup.setupWorktreeWait));
+  const storedWait = computed(() => props.setup.setupWorktreeWait);
   effect(() => {
-    const next = props.setup.setupWorktreeWait;
-    untracked(() => wait.set(next));
+    wait.set(storedWait());
   });
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
   const text = () => COMMAND_TEXT[props.kind];
@@ -120,125 +121,132 @@ function SetupCommands(props: SetupCommandsProps) {
     await props.setupState.reload();
   };
 
-  return () => {
-    const setup = props.setup;
-    const write = props.setupState.write;
-    const entries = listSetupCommands(setup, props.kind);
-    const shareable = canWriteShared(setup);
-    const replaceMode = setup.personal.setupWorktreeMode === "replace";
-    return (
-      <View testID={props.testID} class="gap-4">
-        {entries.length > 0 ? (
-          <View class="max-w-[40rem] gap-1.5" role="list">
-            {entries.map((entry, position) => {
-              const editable = entry.source === "personal" || shareable;
-              const row = part(`command-${position + 1}`);
-              return (
-                <View testID={row} class={cx("flex-row items-center gap-2", entry.skipped && "opacity-60")}>
-                  <Text class={cx("w-4 shrink-0 text-end tabular-nums text-muted-foreground", META)}>{String(position + 1)}</Text>
-                  <CommandInput
-                    testID={row ? `${row}-input` : undefined}
-                    value={entry.command}
-                    disabled={!editable}
-                    ariaLabel={t(text().aria, { position: position + 1 })}
-                    onCommit={(command) => void editSetupCommand(setup, write, entry, command).then(settle)}
-                  />
-                  {entry.skipped ? (
-                    <SettingsCardPill tone="neutral">{t("settings.projects.worktrees.skipped")}</SettingsCardPill>
-                  ) : (
-                    <ProjectScopeChip source={entry.source} />
-                  )}
-                  <DropdownMenu
-                    align="end"
-                    contentClass="w-fit min-w-40"
-                    trigger={
-                      <Button
-                        testID={row ? `${row}-menu` : undefined}
-                        variant="ghost"
-                        size="icon"
-                        class="h-7 w-7 shrink-0 text-muted-foreground"
-                        accessibilityLabel={t("settings.projects.worktrees.commandMenuAria")}
-                        disabled={!editable}
-                      >
-                        <Icon name="more" class="size-4" />
-                      </Button>
-                    }
-                  >
-                    {shareable ? (
-                      <DropdownMenuItem
-                        testID={row ? `${row}-move` : undefined}
-                        label={entry.source === "shared" ? t("settings.projects.shared.actions.makePersonal") : t("settings.projects.shared.actions.share")}
-                        onSelect={() => void moveSetupCommand(setup, write, entry).then(settle)}
-                      />
-                    ) : null}
-                    <DropdownMenuItem
-                      testID={row ? `${row}-remove` : undefined}
-                      variant="destructive"
-                      label={entry.source === "shared" ? t("settings.projects.worktrees.removeForEveryone") : t("settings.openchamber.worktrees.setup.removeCommandAria")}
-                      onSelect={() => void removeSetupCommand(setup, write, entry).then(settle)}
-                    />
-                  </DropdownMenu>
-                </View>
-              );
-            })}
-          </View>
-        ) : null}
+  const write = () => props.setupState.write;
+  const entries = () => listSetupCommands(props.setup, props.kind);
+  const shareable = () => canWriteShared(props.setup);
 
-        {adding() ? (
-          <View class="max-w-[40rem] flex-row items-center gap-2 ps-6">
-            <CommandInput
-              testID={part("new-command")}
-              value=""
-              autoFocus
-              placeholder={t(text().placeholder)}
-              ariaLabel={t("settings.openchamber.worktrees.setup.addCommand")}
-              onCommit={(command) => {
-                adding.set(false);
-                if (command.trim()) void addSetupCommand(setup, write, props.kind, command).then(settle);
-              }}
-            />
-          </View>
-        ) : (
+  return (
+    <View testID={props.testID} class="gap-4">
+      <If when={entries().length > 0}>
+        <View class="max-w-[40rem] gap-1.5" role="list">
+          <Each of={entries()} key={(entry) => `${entry.source}:${entry.index}`}>{(entry, index) => {
+            const editable = () => entry().source === "personal" || shareable();
+            const position = () => index() + 1;
+            const row = (name?: string) => part(name ? `command-${position()}-${name}` : `command-${position()}`);
+            return (
+              <View testID={row()} class={cx("flex-row items-center gap-2", entry().skipped && "opacity-60")}>
+                <Text class={cx("w-4 shrink-0 text-end tabular-nums text-muted-foreground", META)}>{String(position())}</Text>
+                <CommandInput
+                  testID={row("input")}
+                  projectId={props.projectRef.id}
+                  value={entry().command}
+                  disabled={!editable()}
+                  ariaLabel={t(text().aria, { position: position() })}
+                  onCommit={(command) => void editSetupCommand(props.setup, write(), entry(), command).then(settle)}
+                />
+                <If
+                  when={entry().skipped}
+                  else={
+                    <ProjectScopeChip source={entry().source} />
+                  }
+                >
+                  <SettingsCardPill tone="neutral">{t("settings.projects.worktrees.skipped")}</SettingsCardPill>
+                </If>
+                <DropdownMenu
+                  align="end"
+                  contentClass="w-fit min-w-40"
+                  trigger={
+                    <Button
+                      testID={row("menu")}
+                      variant="ghost"
+                      size="icon"
+                      class="h-7 w-7 shrink-0 text-muted-foreground"
+                      accessibilityLabel={t("settings.projects.worktrees.commandMenuAria")}
+                      disabled={!editable()}
+                    >
+                      <Icon name="more" class="size-4" />
+                    </Button>
+                  }
+                >
+                  <If when={shareable()}>
+                    <DropdownMenuItem
+                      testID={row("move")}
+                      label={entry().source === "shared" ? t("settings.projects.shared.actions.makePersonal") : t("settings.projects.shared.actions.share")}
+                      onSelect={() => void moveSetupCommand(props.setup, write(), entry()).then(settle)}
+                    />
+                  </If>
+                  <DropdownMenuItem
+                    testID={row("remove")}
+                    variant="destructive"
+                    label={entry().source === "shared" ? t("settings.projects.worktrees.removeForEveryone") : t("settings.openchamber.worktrees.setup.removeCommandAria")}
+                    onSelect={() => void removeSetupCommand(props.setup, write(), entry()).then(settle)}
+                  />
+                </DropdownMenu>
+              </View>
+            );
+          }}</Each>
+        </View>
+      </If>
+
+      <If
+        when={adding()}
+        else={
           <Button testID={part("add")} variant="ghost" size="xs" class={cx("w-fit self-start font-normal", props.kind === "teardown" && "mb-0.5")} onPress={() => adding.set(true)}>
             <Icon name="add" class="size-4" />
             <Text>{t("settings.openchamber.worktrees.setup.addCommand")}</Text>
           </Button>
-        )}
+        }
+      >
+        <View class="max-w-[40rem] flex-row items-center gap-2 ps-6">
+          <CommandInput
+            testID={part("new-command")}
+            projectId={props.projectRef.id}
+            value=""
+            autoFocus
+            placeholder={t(text().placeholder)}
+            ariaLabel={t("settings.openchamber.worktrees.setup.addCommand")}
+            onCommit={(command) => {
+              adding.set(false);
+              if (command.trim()) void addSetupCommand(props.setup, write(), props.kind, command).then(settle);
+            }}
+          />
+        </View>
+      </If>
 
-        {props.kind === "setup" ? (
-          <View class={SETTINGS_OPTION_STACK_CLASS}>
-            {setup.shared.setupWorktree.length > 0 ? (
-              <SettingsCheckboxRow
-                testID={part("replace")}
-                settingsItem="projects.worktree.setup.replace"
-                checked={replaceMode}
-                onChange={(next: boolean) => void props.updateProjectSetup(props.projectRef, { setupWorktreeMode: next ? "replace" : "append" }).then(settle)}
-                label={t("settings.projects.shared.replaceMode")}
-              />
-            ) : null}
+      <If when={props.kind === "setup"}>
+        <View class={SETTINGS_OPTION_STACK_CLASS}>
+          <If when={props.setup.shared.setupWorktree.length > 0}>
             <SettingsCheckboxRow
-              testID={part("wait")}
-              settingsItem="projects.worktree.setup.wait"
-              checked={wait()}
-              onChange={(next: boolean) => {
-                wait.set(next);
-                void props.saveWorktreeSetupWaitEnabled(props.projectRef, next).then(settle);
-              }}
-              label={t("settings.openchamber.worktrees.setup.waitForCommands")}
+              testID={part("replace")}
+              settingsItem="projects.worktree.setup.replace"
+              checked={props.setup.personal.setupWorktreeMode === "replace"}
+              onChange={(next: boolean) => void props.updateProjectSetup(props.projectRef, { setupWorktreeMode: next ? "replace" : "append" }).then(settle)}
+              label={t("settings.projects.shared.replaceMode")}
             />
-          </View>
-        ) : null}
-      </View>
-    );
-  };
+          </If>
+          <SettingsCheckboxRow
+            testID={part("wait")}
+            settingsItem="projects.worktree.setup.wait"
+            checked={wait()}
+            onChange={(next: boolean) => {
+              wait.set(next);
+              void props.saveWorktreeSetupWaitEnabled(props.projectRef, next).then(settle);
+            }}
+            label={t("settings.openchamber.worktrees.setup.waitForCommands")}
+          />
+        </View>
+      </If>
+    </View>
+  );
 }
 
 function CreateCommand(props: { projectRef: ProjectRef; setup: ProjectSetup; setupState: ProjectSetupState; updateProjectSetup: UpdateProjectSetup; testID?: string }) {
-  return () => (
+  return (
     <View testID={props.testID} class="gap-2">
       <View class="max-w-[40rem] flex-row items-center gap-2">
         <CommandInput
           testID={props.testID ? `${props.testID}-input` : undefined}
+          projectId={props.projectRef.id}
           value={props.setup.personal.createWorktreeCommand}
           placeholder={t("settings.openchamber.worktrees.create.commandPlaceholder")}
           ariaLabel={t("settings.openchamber.worktrees.create.commandAria")}
@@ -295,82 +303,83 @@ export function ProjectWorktreesTab(props: ProjectWorktreesTabProps) {
     };
   });
 
-  return () => {
-    if (isGitRepo() === false) {
-      return (
+  const ready = () => (props.setupState.load.state === "ready" ? props.setupState.load.setup : null);
+
+  return (
+    <>
+      <If
+        when={isGitRepo() === false}
+        else={
+          <View testID={props.testID}>
+            <If when={ready()}>{(current) => (
+              <SettingsSection
+                testID={part("create")}
+                title={t("settings.openchamber.worktrees.create.title")}
+                settingsItem="projects.worktree.create"
+                info={t("settings.openchamber.worktrees.create.info")}
+              >
+                <CreateCommand testID={part("create-command")} projectRef={props.projectRef} setup={current()} setupState={props.setupState} updateProjectSetup={updateSetup} />
+              </SettingsSection>
+            )}</If>
+
+            <SettingsSection
+              testID={part("setup")}
+              title={t("settings.openchamber.worktrees.setup.title")}
+              settingsItem="projects.worktree"
+              titleAccessory={<PathHint prefix={t("settings.openchamber.worktrees.setup.tooltipPrefix")} suffix={t("settings.openchamber.worktrees.setup.tooltipSuffix")} />}
+            >
+              <If when={ready()} else={<ProjectSetupUnavailable setupState={props.setupState} />}>{(current) => (
+                <SetupCommands
+                  testID={part("setup-commands")}
+                  projectRef={props.projectRef}
+                  setup={current()}
+                  setupState={props.setupState}
+                  kind="setup"
+                  updateProjectSetup={updateSetup}
+                  saveWorktreeSetupWaitEnabled={saveWait}
+                />
+              )}</If>
+            </SettingsSection>
+
+            <If when={ready()}>{(current) => (
+              <SettingsSection
+                testID={part("teardown")}
+                title={t("settings.openchamber.worktrees.teardown.title")}
+                settingsItem="projects.worktree.teardown"
+                titleAccessory={<PathHint prefix={t("settings.openchamber.worktrees.teardown.tooltipPrefix")} suffix={t("settings.openchamber.worktrees.teardown.tooltipSuffix")} />}
+              >
+                <SetupCommands
+                  testID={part("teardown-commands")}
+                  projectRef={props.projectRef}
+                  setup={current()}
+                  setupState={props.setupState}
+                  kind="teardown"
+                  updateProjectSetup={updateSetup}
+                  saveWorktreeSetupWaitEnabled={saveWait}
+                />
+              </SettingsSection>
+            )}</If>
+
+            <If when={props.onOpenWorktrees}>
+              <SettingsSection testID={part("manage")} title={t("settings.projects.worktrees.manageTitle")}>
+                <View class="flex-row flex-wrap items-center gap-3">
+                  <Text class={SETTINGS_HELPER_CLASS}>{t("settings.projects.worktrees.manageDescription")}</Text>
+                  <Button testID={part("manage-open")} variant="outline" size="sm" onPress={() => props.onOpenWorktrees?.()}>
+                    <Text>{t("sessions.sidebar.project.actions.manageWorktrees")}</Text>
+                    <Icon name="arrow-right-s" class="h-4 w-4" />
+                  </Button>
+                </View>
+              </SettingsSection>
+            </If>
+          </View>
+        }
+      >
         <View testID={props.testID}>
           <SettingsSection testID={part("setup")} title={t("settings.openchamber.worktrees.setup.title")} settingsItem="projects.worktree">
             <Text class={SETTINGS_HELPER_CLASS}>{t("settings.openchamber.worktrees.state.gitOnly")}</Text>
           </SettingsSection>
         </View>
-      );
-    }
-    const load = props.setupState.load;
-    return (
-      <View testID={props.testID}>
-        {load.state === "ready" ? (
-          <SettingsSection
-            testID={part("create")}
-            title={t("settings.openchamber.worktrees.create.title")}
-            settingsItem="projects.worktree.create"
-            info={t("settings.openchamber.worktrees.create.info")}
-          >
-            <CreateCommand testID={part("create-command")} projectRef={props.projectRef} setup={load.setup} setupState={props.setupState} updateProjectSetup={updateSetup} />
-          </SettingsSection>
-        ) : null}
-
-        <SettingsSection
-          testID={part("setup")}
-          title={t("settings.openchamber.worktrees.setup.title")}
-          settingsItem="projects.worktree"
-          titleAccessory={<PathHint prefix={t("settings.openchamber.worktrees.setup.tooltipPrefix")} suffix={t("settings.openchamber.worktrees.setup.tooltipSuffix")} />}
-        >
-          {load.state === "ready" ? (
-            <SetupCommands
-              testID={part("setup-commands")}
-              projectRef={props.projectRef}
-              setup={load.setup}
-              setupState={props.setupState}
-              kind="setup"
-              updateProjectSetup={updateSetup}
-              saveWorktreeSetupWaitEnabled={saveWait}
-            />
-          ) : (
-            <ProjectSetupUnavailable setupState={props.setupState} />
-          )}
-        </SettingsSection>
-
-        {load.state === "ready" ? (
-          <SettingsSection
-            testID={part("teardown")}
-            title={t("settings.openchamber.worktrees.teardown.title")}
-            settingsItem="projects.worktree.teardown"
-            titleAccessory={<PathHint prefix={t("settings.openchamber.worktrees.teardown.tooltipPrefix")} suffix={t("settings.openchamber.worktrees.teardown.tooltipSuffix")} />}
-          >
-            <SetupCommands
-              testID={part("teardown-commands")}
-              projectRef={props.projectRef}
-              setup={load.setup}
-              setupState={props.setupState}
-              kind="teardown"
-              updateProjectSetup={updateSetup}
-              saveWorktreeSetupWaitEnabled={saveWait}
-            />
-          </SettingsSection>
-        ) : null}
-
-        {props.onOpenWorktrees ? (
-          <SettingsSection testID={part("manage")} title={t("settings.projects.worktrees.manageTitle")}>
-            <View class="flex-row flex-wrap items-center gap-3">
-              <Text class={SETTINGS_HELPER_CLASS}>{t("settings.projects.worktrees.manageDescription")}</Text>
-              <Button testID={part("manage-open")} variant="outline" size="sm" onPress={() => props.onOpenWorktrees?.()}>
-                <Text>{t("sessions.sidebar.project.actions.manageWorktrees")}</Text>
-                <Icon name="arrow-right-s" class="h-4 w-4" />
-              </Button>
-            </View>
-          </SettingsSection>
-        ) : null}
-      </View>
-    );
-  };
+      </If>
+    </>
+  );
 }
