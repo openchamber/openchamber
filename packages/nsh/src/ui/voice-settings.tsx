@@ -199,7 +199,7 @@ export function VoiceSettings(props: VoiceSettingsProps) {
   );
   const selectVoice = (value: () => string, options: () => VoiceChoice[], onChange: (value: string) => void, title: () => string) => (
     <Select testID={part("voice")} label={voiceLabel()} placeholder={title()} triggerClass={cx(SETTINGS_SELECT_ROW_TRIGGER_CLASS, VOICE_TRIGGER_CLASS)} options={options()} value={value()} onValueChange={onChange}
-      renderValue={() => <Text class="min-w-0 shrink truncate">{title()}</Text>} />
+      renderValue={() => <Text class={cx("min-w-0 shrink truncate", value() && "text-foreground")}>{title()}</Text>} />
   );
   const voiceRow = (picker: JSX.Element, button: JSX.Element) => <View class="min-w-0 flex-row items-center gap-1.5">{picker}{button}</View>;
 
@@ -276,9 +276,9 @@ export function VoiceSettings(props: VoiceSettingsProps) {
               testID={part("stt-open")}
               role="button"
               onPress={() => setTab("recognition")}
-              class="h-7 max-[1025px]:pointer-coarse:h-9 max-w-full flex-row items-center justify-between gap-1.5 self-start rounded-md bg-btn-outline-bg px-2.5 inset-ring-[0.5px] inset-ring-foreground/16 hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+              class="h-7 max-[1025px]:pointer-coarse:h-9 max-w-full flex-row items-center justify-between gap-1.5 self-start rounded-md bg-btn-outline-bg px-2 inset-ring-[0.5px] inset-ring-foreground/16 hover:bg-interactive-hover focus-visible:bg-interactive-hover"
             >
-              <Text class="min-w-0 shrink truncate text-[13.5px] leading-5 text-foreground">{(sttProvider() === "opencode" ? config.sttOpencodeModel : config.sttModel) || inputProviderName(sttProvider())}</Text>
+              <Text class="min-w-0 shrink truncate text-[13.5px] leading-5 font-medium text-foreground">{(sttProvider() === "opencode" ? config.sttOpencodeModel : config.sttModel) || inputProviderName(sttProvider())}</Text>
               <Icon name="arrow-right-s" class="size-4 rtl:rotate-180" />
             </View>
           )}
@@ -372,7 +372,7 @@ export function VoiceSettings(props: VoiceSettingsProps) {
     const plain = (value: VoiceProvider) => ({ value, label: providerName(value) });
     const options: Array<{ value: VoiceProvider; label: JSX.Element }> = [plain("browser"), plain("local"), plain("openai"), plain("openai-compatible")];
     if (!openCodeHidden() || voiceProvider() === "opencode") options.push(plain("opencode"));
-    if (sayAvailable()) options.push({ value: "say", label: <View class="flex-row items-center gap-0.5"><Icon name="apple" class="size-4" /><Text>{providerName("say")}</Text></View> });
+    if (sayAvailable()) options.push({ value: "say", label: <View class="-mx-0.5 flex-row items-center gap-2"><Icon name="apple" class="size-4" /><Text>{providerName("say")}</Text></View> });
     return options;
   });
   const providerFields = () => {

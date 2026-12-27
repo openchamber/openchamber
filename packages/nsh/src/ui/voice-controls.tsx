@@ -162,7 +162,7 @@ export function VoiceTextInput(props: {
         testID={props.testID}
         inputRef={(node) => { input = node; }}
         class={VOICE_TEXT_INPUT_CLASS}
-        inputClass={clearable() ? "pe-6" : undefined}
+        inputClass={cx("h-5 text-[13.5px] leading-[20px]", clearable() && "pe-6")}
         label={props.label}
         placeholder={props.placeholder}
         value={props.value}

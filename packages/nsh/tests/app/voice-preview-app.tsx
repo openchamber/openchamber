@@ -5,15 +5,19 @@ import { mount, signal, Text, View } from "nsh";
 import { voicePreview } from "../../src/app/settings-pages/voice-preview";
 
 const players = signal(0);
+const sounding = signal(false);
 const aborted = signal(false);
 const answered = signal(false);
 const answer = signal<((response: Response) => void) | null>(null);
 
 Object.assign(globalThis, {
   Audio: class {
-    constructor() { players.update((count) => count + 1); }
-    pause() {}
-    async play() {}
+    src: string;
+    constructor(src: string) { this.src = src; players.update((count) => count + 1); }
+    pause() { sounding.set(false); }
+    async play() { sounding.set(true); }
+    load() {}
+    removeAttribute() {}
   },
   fetch: (request: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((resolve) => {
     const url = request instanceof Request ? request.url : String(request);
@@ -47,6 +51,7 @@ function App() {
       <Text>{answered() ? "answered" : answer() ? "asked" : "idle"}</Text>
       <Text>{`aborted ${aborted()}`}</Text>
       <Text>{`players ${players()}`}</Text>
+      <Text>{sounding() ? "sounding" : "silent"}</Text>
     </View>
   );
 }
