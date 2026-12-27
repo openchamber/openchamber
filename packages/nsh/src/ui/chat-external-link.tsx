@@ -1,10 +1,12 @@
-import { cleanup, keymap, Text, View } from "nsh";
+import { cleanup, keymap, Text, View, context } from "nsh";
 import type { JSX, PressEvent } from "nsh";
 
 import { chatExternalLinkHref } from "@/components/chat/message/parts/chatExternalLinkHref";
 
 import { openUrl } from "../host/open-url";
 import { TooltipContent } from "./tooltip";
+
+export const OpenChatLink = context<((url: string) => void) | null>(null);
 
 export type ChatExternalLinkProps = {
   href: string;
@@ -25,6 +27,7 @@ const openOutside = (url: string) => {
 };
 
 export function ChatExternalLink(props: ChatExternalLinkProps) {
+  const chatLink = OpenChatLink();
   const openInNewWindow = () => {
     const href = chatExternalLinkHref(props.href);
     if (href) openOutside(href);
@@ -51,7 +54,8 @@ export function ChatExternalLink(props: ChatExternalLinkProps) {
           openInNewWindow();
           return;
         }
-        if (props.openChatLink) props.openChatLink(props.href);
+        const open = props.openChatLink ?? chatLink;
+        if (open) open(props.href);
         else openOutside(props.href);
       }}
       onMouseUp={(event) => {

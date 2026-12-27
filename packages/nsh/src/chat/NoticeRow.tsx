@@ -24,6 +24,7 @@ import { openUrl } from "../host/open-url";
 import { t, translate } from "../lib/i18n";
 import { select } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
+import { OpenChatLink } from "../ui/chat-external-link";
 import { Icon } from "../ui/icon";
 import type { IconName } from "../ui/icon";
 import { ReasoningTimelineBlock } from "../ui/reasoning-part";
@@ -146,6 +147,7 @@ export function NoticeRow(props: {
   const run = computed(() => readSubagentRun(message()));
   const childStart = select(useGlobalSessionsStore, (state) => state.entityById.get(run()?.childSessionID ?? "")?.time.created);
   const pairedMachines = useHook(() => useHasPairedMachines());
+  const openChatLink = OpenChatLink();
   const isMobile = select(useUIStore, (ui) => ui.isMobile);
   const subagentPart = computed(() => {
     const shown = message();
@@ -157,7 +159,7 @@ export function NoticeRow(props: {
     const shown = message();
     const testID = `transcript-notice-${shown.id}`;
     const notice = readSessionNotice(shown);
-    if (notice) return <SessionNoticeBlock notice={notice} blockId={shown.id} line={sessionNoticeLine(notice, translate, undefined)} openExternal={(url) => void openUrl(url)} testID={testID} />;
+    if (notice) return <SessionNoticeBlock notice={notice} blockId={shown.id} line={sessionNoticeLine(notice, translate, undefined)} openChatLink={openChatLink ?? undefined} openExternal={(url) => void openUrl(url)} testID={testID} />;
     if (shown.role === "compaction") return <CompactionNotice message={shown} testID={testID} />;
     const report = readReport(shown, pairedMachines());
     if (!report) return null;

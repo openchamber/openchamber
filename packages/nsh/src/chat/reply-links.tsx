@@ -106,7 +106,9 @@ export function createReplyLinks(directory: () => string, sessionId: () => strin
     }
   });
 
+  const open = (url: string) => untracked(() => react().openChatLink(url));
+
   const namesItself = (url: string) => classifyMarkdownHref(url, { directory: directory(), fileNavigation: true }, react().revealPath).probeHref;
 
-  return { press, directory, namesItself, guestToolRules, dialog: appLink.dialog };
+  return { press, open, directory, namesItself, guestToolRules, dialog: appLink.dialog };
 }

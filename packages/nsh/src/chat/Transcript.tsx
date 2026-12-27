@@ -12,6 +12,7 @@ import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
 import { ReplyLinks } from "./reply-links";
+import { OpenChatLink } from "../ui/chat-external-link";
 import { OpenSession } from "../ui/tool-result-parts";
 import { drawByKind } from "./draw-by-kind";
 import { ROW_ESTIMATE } from "./follow-end";
@@ -128,6 +129,7 @@ export function Transcript(props: TranscriptProps) {
       />
     ) : null}
     <ReplyLinks.Provider value={replyLinks}>
+    <OpenChatLink.Provider value={replyLinks.open}>
     <View ref={selection?.within} class="min-h-0 flex-1 selection:bg-interactive-selection" selectable={selection !== undefined} onSelectionChange={selection?.observe}
       onTouchStartCapture={hoverPause.press} onTouchEndCapture={hoverPause.release} onTouchCancelCapture={hoverPause.release} onMouseMove={hoverPause.moved()}>
     <List
@@ -279,6 +281,7 @@ export function Transcript(props: TranscriptProps) {
       }}
     </List>
     </View>
+    </OpenChatLink.Provider>
     </ReplyLinks.Provider>
     {filePreview.view()}
     {replyLinks.dialog}
