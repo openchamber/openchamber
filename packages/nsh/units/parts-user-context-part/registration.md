@@ -76,8 +76,8 @@ The SVG files (written by `node tools/icons.mjs`) are committed.
 | `openCommentSource` | `useOpenCommentSource(useEffectiveDirectory())` and `opensDiff` (`components/comments/useOpenCommentSource.ts`, `hooks/useEffectiveDirectory.ts`, not admitted) | no open-source button, as React without a directory |
 | `changeRequestTerm` | `useChangeRequestTerm(provider)` (`lib/source-control/providers/registry.ts`, not admitted) | `"pullRequest"` |
 | `fileWithDiffCommentOrigin` | `fileWithDiffCommentOrigin` (`lib/diffCommentOrigin.ts`, not admitted) | the file name without the origin label |
-| `quoteHighlights` | `useChatQuoteHighlightApi()` (`components/chat/hooks/chatQuoteHighlightStore.ts`, not admitted) | `null`: a chat quote expands instead of revealing its source |
-| `legacyChatQuoteAnchor` | `legacyChatQuoteAnchor` (`lib/chatQuoteAnchor.ts`, not admitted) | a quote without a stored anchor does not reveal |
+| `quoteHighlights` | `useChatQuoteHighlightApi()` (`components/chat/hooks/chatQuoteHighlightStore.ts`), passed by the transcript's prompt row | `null`: a chat quote expands instead of revealing its source |
+| `legacyChatQuoteAnchor` | `legacyChatQuoteAnchor` (`lib/chatQuoteAnchor.ts`), passed by the transcript's prompt row | a quote without a stored anchor does not reveal |
 
 ## Fixture
 

@@ -1,6 +1,7 @@
 import { cleanup, effect, platform, signal, untracked, View } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
+import { useChatQuoteHighlightStore } from "@/components/chat/hooks/chatQuoteHighlightStore";
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
@@ -11,6 +12,7 @@ import type { ChatRequests } from "../composer/chat-requests";
 import { composerRecording } from "../composer/composer-recording";
 import { LeadStrip } from "../lead/lead-strip";
 import { isPromptMoving } from "../composer/stop-take-back";
+import { QuoteHighlights } from "../../chat/quote-highlights";
 import { subscribeMessageFocus } from "../../chat/message-focus";
 import { createChatComposer } from "./chat-composer";
 import { Transcript } from "../../chat/Transcript";
@@ -24,6 +26,7 @@ import ChatEmptyState from "../../ui/chat-empty-state";
 import { ChatScrollFadeEnd } from "../../ui/chat-scroll-fade-end";
 import { ChatScrollFadeTop } from "../../ui/chat-scroll-fade-top";
 import { activeThemeBackdrop } from "../../state/theme-backdrop";
+import { ChatQuoteHighlightLayer } from "../../ui/chat-quote-highlight-layer";
 import { ForkSessionDialog } from "../../ui/fork-session-dialog";
 import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
@@ -41,6 +44,7 @@ import type { ChatData } from "./chat-data";
 import { chatPlaceholder } from "./chat-placeholder";
 import { createKeptChats } from "./kept-chats";
 import { createChatSearch } from "./chat-search";
+import { createQuoteSurface } from "./quote-surface";
 import { createSearchScrollNode } from "./search-scroll-node";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
@@ -119,6 +123,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     testID: part("search"),
   });
 
+  const quoteStore = useHook(() => useChatQuoteHighlightStore());
+  const quotes = createQuoteSurface({ transcript, view: () => chat.view, takeViewport: entry.takeViewport, loadUntilMessage: entry.loadUntilMessage });
+
   const timelineWidth = signal(0);
   const focusedTranscript = signal<{ shown: () => boolean } | null>(null);
   const messageImage = createMessageImage();
@@ -151,7 +158,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         store={store}
         hidden={() => !shown()}
         historyRead={() => !shown() || !data.unreadHistory?.()}
-        onUserScroll={() => { if (untracked(shown)) entry.takeViewport(); }}
+        onUserScroll={() => {
+          if (!untracked(shown)) return;
+          entry.takeViewport();
+          quotes.interrupt();
+        }}
         onFocusChange={(has) => {
           if (has) focusedTranscript.set({ shown });
           else if (untracked(focusedTranscript)?.shown === shown) focusedTranscript.set(null);
@@ -316,11 +327,16 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
 
   return (
     <ChatErrorBoundary sessionId={props.sessionId ?? undefined} testID={part("boundary")}>
+      <QuoteHighlights.Provider value={quoteStore()}>
       <View
         testID={props.testID}
         class={`relative h-full min-h-0 flex-1 flex-col ${activeThemeBackdrop() ? "" : "bg-background"}`}
         onLayout={({ bounds }) => workStatus.measure(bounds.size.width, bounds.size.height)}
         {...chatSearch.surface}
+        onTouchStartCapture={(event) => {
+          chatSearch.surface.onTouchStartCapture();
+          quotes.pressed(event);
+        }}
       >
         {hasSession() ? (
           <View testID={part("surface")} class="relative min-h-0 flex-1 flex-col">
@@ -338,6 +354,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               <View
                 testID={part("timeline")}
                 class={showsPlaceholder() ? "hidden" : "relative min-h-0 flex-1"}
+                onMouseMove={quotes.moved}
+                onMouseLeave={quotes.left}
+                onTouchEndCapture={quotes.released}
                 onLayout={({ bounds }) => {
                   timelineHasLayout.set(bounds.size.height > 0);
                   timelineWidth.set(bounds.size.width);
@@ -469,6 +488,15 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
           <ChatEmptyState testID={part("empty")} initError={initError()} />
         )}
       </View>
+      </QuoteHighlights.Provider>
+      <ChatQuoteHighlightLayer
+        testID={part("quote")}
+        store={quoteStore()}
+        scrollNode={quotes.surface}
+        sessionKey={JSON.stringify([props.sessionId, props.directory])}
+        loadHistoryUntilMessage={quotes.loadHistoryUntilMessage}
+        scrollToMessage={quotes.scrollToMessage}
+      />
     </ChatErrorBoundary>
   );
 }

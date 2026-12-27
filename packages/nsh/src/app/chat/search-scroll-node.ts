@@ -42,7 +42,7 @@ export function createSearchScrollNode(input: {
     }
     request.takeViewport();
     const view = input.view();
-    const release = view?.holdMatch({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP }, match) ?? noop;
+    const release = view?.holdMatch({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP }, () => transcript.search.measureMatch(match)) ?? noop;
     if (!view) transcript.scrollToRowAt(row, UNREAD_REPLY_TOP_GAP);
     const frame = requestAnimationFrame(() => {
       request.onShown({ key: `m:${messageId}`, part: match.partId, row, order: match.order });

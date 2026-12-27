@@ -6,12 +6,14 @@ import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/compo
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from "@/components/chat/message/body/userBubbleLinkStyle";
 import { parseGeneratedJsonResult } from "@/components/chat/message/parts/generatedJsonResult";
 import { shownEffortLabel } from "@/components/chat/mobileControlsUtils";
+import { legacyChatQuoteAnchor } from "@/lib/chatQuoteAnchor";
 import { fileWithDiffCommentOrigin } from "@/lib/diffCommentOrigin";
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { readSourceControlProvider } from "@/lib/source-control/providers/registry";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { promptSkillNames } from "./prompt-skills";
+import { QuoteHighlights } from "./quote-highlights";
 import { phoneSurface } from "../host/phone-surface";
 import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
@@ -19,6 +21,7 @@ import { formatTurnDuration } from "../lib/timeFormat";
 import { turnFooterModel } from "../lib/turn-footer-model";
 import { select } from "../state/bind";
 import { loadedFonts } from "../state/loaded-fonts";
+import type { PartQuotes } from "../stores/transcript-quotes";
 import type { PartSearchStore } from "../stores/transcript-search";
 import { GeneratedJsonResultCard } from "../ui/generated-json-result-card";
 import { ErrorContent } from "../ui/assistant-message-body";
@@ -229,6 +232,7 @@ export function UserRow(props: {
     const frame = requestAnimationFrame(() => entering.set(false));
     return () => cancelAnimationFrame(frame);
   });
+  const quoteHighlights = QuoteHighlights();
   const waits = useShownSteerWait(() => props.row().messageId, () => props.row().steering, () => props.row().created);
   let laidOut: { width: number; height: number } | undefined;
   let drawnClamped = false;
@@ -309,6 +313,8 @@ export function UserRow(props: {
               collapsed={collapsed()}
               onExpand={() => setExpanded(true)}
               attachmentFilenames={filenames()}
+              quoteHighlights={quoteHighlights}
+              legacyChatQuoteAnchor={legacyChatQuoteAnchor}
               fileWithDiffCommentOrigin={fileWithDiffCommentOrigin}
               changeRequestTerm={(provider) => readSourceControlProvider(provider).terminology.changeRequest}
             />
@@ -442,6 +448,7 @@ export function TextRow(props: {
   peek?: boolean;
   tableExpansion?: TranscriptTableExpansion;
   search?: PartSearchStore;
+  quotes?: PartQuotes;
   onSelect?: (text: string) => void;
   /** Draws the answer's UI blocks (openui-lang fences) and delivers their answers. */
   uiBlocks?: LiveUiBlocks;
@@ -489,6 +496,7 @@ export function TextRow(props: {
               peek={props.peek}
               tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
               search={props.search}
+              quotes={props.quotes}
               uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
               onSelect={props.onSelect}
               growing={growing}

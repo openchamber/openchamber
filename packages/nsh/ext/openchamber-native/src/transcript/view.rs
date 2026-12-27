@@ -5,7 +5,7 @@
 
 use nsh_base::{
     MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewFormulaSizes, TextViewLink, TextViewLinkLooks, TextViewLinkPressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
-    TextViewBlockWindow, TextViewGrowth, TextViewImageContext, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+    TextViewBlockWindow, TextViewGrowth, TextViewHighlight, TextViewHighlightRect, TextViewImageContext, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
 use nsh_core::element::ImageSrc;
@@ -19,6 +19,7 @@ use super::model::FileData;
 use super::store::{PartSignals, part, part_signals, prompt_names, with_part};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
+use super::shown_stream::{PartShownText, shown_text};
 use super::shown_text::{prompt_markdown, reply_markdown};
 use super::ui_blocks::{self, Drawn, FenceRenderers, PartUiBlock};
 use crate::highlight;
@@ -75,6 +76,15 @@ pub(super) fn token(name: &'static str) -> impl Fn() -> AdaptiveColor + Copy + '
     move || theme().color(name).unwrap_or_else(|| theme().foreground)
 }
 
+/// `color` over itself: the browser paints a focused quote's highlight on top
+/// of its plain one.
+fn painted_twice(mut color: AdaptiveColor) -> AdaptiveColor {
+    for shade in [&mut color.light, &mut color.dark] {
+        shade.a = 1.0 - (1.0 - shade.a).powi(2);
+    }
+    color
+}
+
 /// The props of [`PartText`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct PartTextProps {
@@ -118,6 +128,11 @@ pub struct PartTextProps {
     /// Which of the part's matches, in reading order, is the search's
     /// current one (`::highlight(oc-chat-search-current)`).
     pub search_current: Prop<Option<u32>>,
+    /// The ranges of the part's text that are marked, a comment's quotes
+    /// (React's `::highlight(oc-chat-quote)`), in units of what
+    /// `Transcript.partText` reads.
+    #[prop(default)]
+    pub highlights: Prop<Vec<TextViewHighlight>>,
     /// Draws the reply's UI blocks (React's `MarkdownUiBlock`): each
     /// `openui-lang` fence, and what `taggedBlocks.ts` turns into one, is
     /// handed over with its program and whether it is complete, under a key
@@ -357,6 +372,8 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
             }
             s.font_family(mono_font).text_size(rem(code_size)).text_color(code_link).text_decoration_color(code_link).underline_offset(rem(2.0))
         })
+        .part(TextViewPart::RangeHighlight, |s| s.bg(token("interactive-selection")))
+        .part(TextViewPart::RangeHighlightCurrent, |s| s.bg(|| painted_twice(token("interactive-selection")())))
         .part(TextViewPart::Link, move |s| s.text_color(link).no_underline())
         .part(TextViewPart::AppLink, move |s| s.underline().text_decoration_color(link).underline_offset(rem(2.0)))
         .part(TextViewPart::Blockquote, move |s| s.gap(unfolded(BLOCK_GAP)).text_color(quote).border_color(quote_border).ps(rem(12.8)))
@@ -475,6 +492,9 @@ pub enum PartTextEvent {
     /// its line from the part's top, and the line's height.
     #[args(top, height)]
     SearchMatchLayout(f32, f32),
+    /// Where the ranges of `highlights` are in the part.
+    #[args(rects)]
+    HighlightsLayout(Vec<TextViewHighlightRect>),
     #[args(index, width, height)]
     LastBlockLayout(u32, f32, f32),
     /// Inline code listed in `pressableCodes` was pressed: its code and the
@@ -719,6 +739,8 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             (!terms.is_empty()).then(|| TextViewSearch::new(terms, props.search_current.get()))
         })
         .on_search_match_layout(move |found: &TextViewSearchMatch| cx.emit(PartTextEvent::SearchMatchLayout(found.top, found.height)))
+        .highlights(move || props.highlights.get())
+        .on_highlights_layout(move |rects: &Vec<TextViewHighlightRect>| cx.emit(PartTextEvent::HighlightsLayout(rects.clone())))
         .options(move || part_options(streaming.get()))
         .selectable(true)
         .on_selection_change(move |event: &TextViewSelectionEvent| {
@@ -754,6 +776,19 @@ pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>, skills: Vec
     }
     let shown = if part.live { &part.text[..committed_len(&part.text)] } else { part.text.as_str() };
     TextViewSearch::new(terms, None).matches(&Parser::new().options(part_options(part.live)).extensions(drawn.extensions()).markdown(shown))
+}
+
+/// The text the assistant's part `part_id` shows, as [`PartText`]'s
+/// `highlights` count in it.
+pub(super) fn part_shown_text(part_id: &str) -> PartShownText {
+    let Some(part) = part(part_id) else { return PartShownText::default() };
+    let drawn = Drawn { ui_blocks: true, diffs: true, mermaid: true };
+    let shown = if part.live { &part.text[..committed_len(&part.text)] } else { part.text.as_str() };
+    let shown = SharedString::from(shown.to_owned());
+    let mut extensions = drawn.extensions();
+    extensions.push(MarkdownExtension::language(image_rows::LANGUAGE, image_rows::LANGUAGE));
+    let shown = reply_markdown(&shown, part.live, drawn, true);
+    shown_text(&Parser::new().options(part_options(part.live)).extensions(extensions).markdown(&shown))
 }
 
 /// The code in a settled part's text, each once, in reading order, outside

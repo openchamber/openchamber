@@ -1,6 +1,6 @@
 import type { ListRef, ViewRef } from "nsh";
 
-import type { PageSpan, PartMatch } from "../stores/transcript-search";
+import type { PageSpan } from "../stores/transcript-search";
 import { UNREAD_REPLY_TOP_GAP, type ListPosition } from "./open-position";
 
 const COMPOSER_GAP = 12;
@@ -23,11 +23,10 @@ const pageSpan = (view: ViewRef): Promise<PageSpan | null> =>
   view.measure().then((at) => (at ? { top: at.pagePosition.y, height: at.bounds.size.height } : null));
 
 export function holdMatchInMiddle(options: {
-  match: PartMatch;
   list: () => ListRef | undefined;
   floor: () => ViewRef | null | undefined;
   alignRow: () => boolean;
-  measureMatch: (match: PartMatch) => Promise<PageSpan | null>;
+  measureMatch: () => Promise<PageSpan | null>;
   onEnd: () => void;
 }): { cancel: () => void } {
   let finished = false;
@@ -50,7 +49,7 @@ export function holdMatchInMiddle(options: {
       list.measureScrollPosition(),
       pageSpan(list),
       floor ? pageSpan(floor) : null,
-      options.measureMatch(options.match),
+      options.measureMatch(),
     ]);
     if (finished) return false;
     if (!match || !position || !port) {

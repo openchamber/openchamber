@@ -8,6 +8,7 @@ pub mod model;
 pub mod part_links;
 pub mod prompt_text;
 pub mod reply_command;
+pub mod shown_stream;
 pub mod shown_text;
 pub mod source;
 pub mod store;
@@ -27,6 +28,7 @@ pub use prompt_text::PendingText;
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
 pub use tool_diff::{PatchDiff, ToolDiff};
 pub use reply_command::{PartReplyCommandCompletion, PartReplyCommandNote, PartReplyCommandRun};
+pub use shown_stream::{PartShownText, PartTextBlock};
 pub use shown_text::PartTextQuery;
 pub use ui_blocks::PartUiBlock;
 pub use view::{PartImage, PartText, ToolOutput};
@@ -148,6 +150,12 @@ impl Transcript {
     /// or not. A prompt's `skills` show as chips, which are not searched.
     pub fn count_matches(part_id: SharedString, terms: Vec<SharedString>, skills: Vec<SharedString>) -> u32 {
         view::count_matches(&part_id, terms, skills)
+    }
+
+    /// The text an answer's text part shows, as `PartText`'s
+    /// `highlights` count in it. Empty for an unknown part.
+    pub fn part_text(part_id: SharedString) -> PartShownText {
+        view::part_shown_text(&part_id)
     }
 
     /// The run of the reply command `command` in reply message

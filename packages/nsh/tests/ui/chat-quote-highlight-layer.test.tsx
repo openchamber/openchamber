@@ -90,3 +90,14 @@ test("touching a marked quote toggles its comment without changing the mark", as
   await app.waitUntil(() => !app.texts().includes(COMMENT));
   expect(probeCount(app, `${highlightID("marked")}:remove`)).toBe(0);
 });
+
+test("a press anywhere outside the comment and its mark closes it", async () => {
+  const app = await open("marked");
+  await app.press("id:tap-mark");
+  await app.waitUntil(() => app.texts().includes(COMMENT));
+  await app.press("label:Edit comment");
+  await app.waitUntil(() => app.shows("label:Save comment"));
+  await app.press("id:unrelated");
+  await app.waitUntil(() => !app.shows("label:Save comment"));
+  expect(probeCount(app, `${highlightID("marked")}:remove`)).toBe(0);
+});

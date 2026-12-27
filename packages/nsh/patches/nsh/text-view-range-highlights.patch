@@ -1,0 +1,827 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 8f4c614..7034c6f 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -268,7 +268,7 @@ pub use crate::{
+         TextViewCodeRange, TextViewContextMenuSelectEvent,
+         TextViewElement, TextViewEvent, TextViewGrowth, TextViewImageContext, TextViewImageLink,
+         TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewFormulaSizes, TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+-        TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
++        TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewHighlight, TextViewHighlightRect, TextViewSelectionEvent,
+         TextViewStyles, TextViewTaskPressEvent, text_view,
+     },
+     theme::{DEFAULT_THEME, Theme, ThemeError, theme, theme_overrides, tokens_of},
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index bf941df..9f78f55 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -36,7 +36,7 @@ pub use self::{
+     },
+     markdown::MarkdownStream,
+     parts::{PartStyle, TextViewBlockWindow, TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewFormulaSizes, TextViewPart, TextViewParts, TextViewStyles},
+-    search::{TextViewSearch, TextViewSearchMatch},
++    search::{TextViewHighlight, TextViewHighlightRect, TextViewSearch, TextViewSearchMatch},
+     selection::{TextSelectionFormat, TextSelectionOptions},
+     view::{
+         CodeHighlighter, TextView, TextViewApi, TextViewCodeAction, TextViewCodeActionEvent,
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 3da0bec..9ac7469 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -187,6 +187,12 @@ parts! {
+     /// The current match (`search.current`): on the theme's primary, in
+     /// its foreground.
+     search_match_current => SearchMatchCurrent,
++    /// A range the app marks (`highlights`): the theme's primary at 30%
++    /// behind it.
++    range_highlight => RangeHighlight,
++    /// A marked range that is the current one: the primary at 50% behind
++    /// it.
++    range_highlight_current => RangeHighlightCurrent,
+     /// Text in styles the document gives it (`<span style="color: …">`,
+     /// `<font color>`; in the document's color when it gives one).
+     text_style => TextStyle,
+diff --git a/crates/nsh-base/src/text_view/search.rs b/crates/nsh-base/src/text_view/search.rs
+index 86ff974..eb5f837 100644
+--- a/crates/nsh-base/src/text_view/search.rs
++++ b/crates/nsh-base/src/text_view/search.rs
+@@ -12,10 +12,14 @@
+ //! reading order, the footnotes' after the blocks'
+ //! ([`TextViewSearch::matches`]); `current` is one of them by that count,
+ //! and the view reports where it is laid out (`onSearchMatchLayout`).
++//!
++//! Ranges the app names itself (`highlights`) are marked the same way. They
++//! count in the text of all those texts one after another, so one range can
++//! go through several of them ([`TextViewHighlight::text`]).
+ 
+ use std::{ops::Range, rc::Rc};
+ 
+-use nsh_core::{element::ElementRef, prelude::*};
++use nsh_core::{element::{ElementRef, Owner, element_ref}, prelude::*};
+ 
+ use super::document::{Block, CodeBlock, Document, Inline, Table};
+ 
+@@ -45,8 +49,9 @@ impl TextViewSearch {
+         let Some(terms) = self.lowered() else {
+             return 0;
+         };
++        let count = |text: &str| matches_in(text, &terms);
+         let counter = Counter {
+-            terms: &terms,
++            count: &count,
+             custom_shown_elsewhere: false,
+             code_shown_elsewhere: false,
+         };
+@@ -84,6 +89,107 @@ impl TextViewSearchMatch {
+     }
+ }
+ 
++/// A range of the view's text it marks (`highlights`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewHighlight {
++    /// The app's name for it, which the view gives back with its place.
++    pub id: SharedString,
++    /// Where it starts in the view's text ([`Self::text`]), in UTF-16 units.
++    pub start: u32,
++    /// Where it ends.
++    pub end: u32,
++    /// Shown as the current one (`rangeHighlightCurrent`).
++    pub current: bool,
++}
++
++impl TextViewHighlight {
++    /// The mark `id` over `range` of the view's text.
++    pub fn new(id: impl Into<SharedString>, range: Range<u32>, current: bool) -> Self {
++        Self {
++            id: id.into(),
++            start: range.start,
++            end: range.end,
++            current,
++        }
++    }
++
++    /// The text ranges of a view of `document` count in: its texts one after
++    /// another in reading order, the footnotes' last, with nothing between
++    /// blocks. It holds what a search looks in, so no formulas or images.
++    pub fn text(document: &Document) -> String {
++        let out = std::cell::RefCell::new(String::new());
++        let count = |text: &str| {
++            out.borrow_mut().push_str(text);
++            0
++        };
++        let counter = Counter {
++            count: &count,
++            custom_shown_elsewhere: false,
++            code_shown_elsewhere: false,
++        };
++        counter.blocks(&document.blocks);
++        for note in &document.footnotes {
++            counter.blocks(&note.children);
++        }
++        out.take()
++    }
++}
++
++/// A box of a marked range (`onHighlightsLayout`), one for each piece of a
++/// line it covers.
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewHighlightRect {
++    /// The range's `id`.
++    pub id: SharedString,
++    /// The left edge, from the left of the view.
++    pub left: f32,
++    /// The top edge, from the top of the view.
++    pub top: f32,
++    /// The width.
++    pub width: f32,
++    /// The height.
++    pub height: f32,
++}
++
++/// The marked ranges a text holds: each one's `id` and where it is in the
++/// text, in UTF-16 units as laid out.
++pub(crate) type HeldRanges = Vec<(SharedString, Range<u32>)>;
++
++/// The element of each text that holds marked ranges, by the text's key: one
++/// for all the times the text is built, so it is the view's own, not the
++/// building's.
++pub(crate) struct HeldRefs {
++    owner: Owner,
++    refs: std::cell::RefCell<std::collections::HashMap<String, ElementRef>>,
++}
++
++impl HeldRefs {
++    /// Those of the view being made.
++    pub(crate) fn of_view() -> Rc<Self> {
++        Rc::new(Self { owner: Owner::current(), refs: Default::default() })
++    }
++
++    pub(crate) fn of(&self, key: &str) -> ElementRef {
++        *self
++            .refs
++            .borrow_mut()
++            .entry(key.to_owned())
++            .or_insert_with(|| self.owner.run(element_ref))
++    }
++}
++
++/// A text that holds marked ranges: their boxes in its content, and the
++/// content's height.
++#[derive(Clone, PartialEq)]
++pub(crate) struct HighlightedText {
++    pub(crate) key: String,
++    pub(crate) text: ElementRef,
++    pub(crate) rects: Vec<(SharedString, Bounds<Points>)>,
++    pub(crate) content: f32,
++}
++
+ /// The text that holds the current match, and the match in it: its
+ /// number, its line's top and height in the text's content, and the
+ /// content's height.
+@@ -93,19 +199,28 @@ pub(crate) struct FoundMatch {
+     pub(crate) laid: Signal<Option<(u32, f32, f32, f32)>>,
+ }
+ 
+-/// What a run of the view marks: the terms in lowercase and the current
+-/// match.
++/// What a run of the view marks: the terms in lowercase, the current match
++/// and the ranges the app names.
+ #[derive(Debug, Clone, PartialEq)]
+ pub(crate) struct Marking {
+     pub(crate) terms: Vec<String>,
+     pub(crate) current: Option<u32>,
++    pub(crate) highlights: Vec<TextViewHighlight>,
++}
++
++/// Where what a view marks starts: how many matches and how much text (in
++/// UTF-16 units) come before.
++#[derive(Debug, Clone, Copy, Default, PartialEq)]
++pub(crate) struct Start {
++    pub(crate) matches: u32,
++    pub(crate) text: u32,
+ }
+ 
+-/// Where the matches of each row of a view start, and its footnotes'.
++/// Where each row of a view starts, and its footnotes.
+ #[derive(Debug, Clone, Default, PartialEq)]
+ pub(crate) struct MatchStarts {
+-    pub(crate) rows: Vec<u32>,
+-    pub(crate) notes: u32,
++    pub(crate) rows: Vec<Start>,
++    pub(crate) notes: Start,
+ }
+ 
+ /// The marks of a code block's code: its runs ([`runs`]) and what marks a
+@@ -161,6 +276,10 @@ pub(crate) fn marked_spans<S>(
+ pub(crate) enum Mark {
+     /// Not at all.
+     None,
++    /// As a range the app names.
++    Highlight,
++    /// As the current one of those.
++    HighlightCurrent,
+     /// As a match.
+     Match,
+     /// As the current match.
+@@ -236,11 +355,71 @@ pub(crate) fn runs(text: &str, found: &[Range<usize>], first: u32, current: Opti
+     out
+ }
+ 
+-/// Counts the matches of a document's parts in the order the view makes
+-/// them, so a block's first match has the number the view gives it.
++/// How many matches of `terms` (lowercase) `text` has.
++pub(crate) fn matches_in(text: &str, terms: &[String]) -> u32 {
++    u32::try_from(find(text, terms).len()).unwrap_or(u32::MAX)
++}
++
++/// The byte offset of `text`'s UTF-16 unit `at`, its end past the last.
++fn byte_at(text: &str, at: u32) -> usize {
++    let mut units = 0;
++    for (byte, c) in text.char_indices() {
++        if units >= at {
++            return byte;
++        }
++        units += c.len_utf16() as u32;
++    }
++    text.len()
++}
++
++/// The `highlights` in `text`, which starts at unit `from` of the view's
++/// text: which each is and its bytes of `text`.
++pub(crate) fn highlighted(text: &str, from: u32, highlights: &[TextViewHighlight]) -> Vec<(usize, Range<usize>)> {
++    let len = text.encode_utf16().count() as u32;
++    let mut out = Vec::new();
++    for (n, highlight) in highlights.iter().enumerate() {
++        let start = highlight.start.max(from);
++        let end = highlight.end.min(from.saturating_add(len));
++        if start < end {
++            out.push((n, byte_at(text, start - from)..byte_at(text, end - from)));
++        }
++    }
++    out
++}
++
++/// `runs` with what they leave unmarked marked where `over` (byte ranges and
++/// whether each is current) covers it: a match keeps its own look.
++pub(crate) fn runs_over(runs: Vec<(Range<usize>, Mark)>, over: &[(Range<usize>, bool)]) -> Vec<(Range<usize>, Mark)> {
++    let mut out: Vec<(Range<usize>, Mark)> = Vec::new();
++    for (run, mark) in runs {
++        let mut cuts = vec![run.start, run.end];
++        if mark == Mark::None {
++            cuts.extend(over.iter().flat_map(|(range, _)| [range.start, range.end]).filter(|at| run.contains(at)));
++        }
++        cuts.sort_unstable();
++        cuts.dedup();
++        for pair in cuts.windows(2) {
++            let covering = || over.iter().filter(|(range, _)| range.start <= pair[0] && pair[1] <= range.end);
++            let mark = match mark {
++                Mark::None if covering().any(|(_, current)| *current) => Mark::HighlightCurrent,
++                Mark::None if covering().next().is_some() => Mark::Highlight,
++                own => own,
++            };
++            match out.last_mut() {
++                Some((last, kept)) if *kept == mark => last.end = pair[1],
++                _ => out.push((pair[0]..pair[1], mark)),
++            }
++        }
++    }
++    out
++}
++
++/// Adds up what `count` makes of each text of a document's parts, in the
++/// order the view makes them: with the matches in each, a block's first
++/// match has the number the view gives it.
+ pub(crate) struct Counter<'a> {
+-    /// The terms, lowercase.
+-    pub(crate) terms: &'a [String],
++    /// What a text counts as.
++    pub(crate) count: &'a dyn Fn(&str) -> u32,
+     /// Custom nodes are the app's or a plugin's to show: their text is not
+     /// the view's and is not marked.
+     pub(crate) custom_shown_elsewhere: bool,
+@@ -250,7 +429,7 @@ pub(crate) struct Counter<'a> {
+ 
+ impl Counter<'_> {
+     fn text(&self, text: &str) -> u32 {
+-        u32::try_from(find(text, self.terms).len()).unwrap_or(u32::MAX)
++        (self.count)(text)
+     }
+ 
+     /// The matches of `blocks`.
+@@ -373,6 +552,34 @@ mod tests {
+         assert_eq!(runs(text, &[], 0, None), vec![(0..15, Mark::None)]);
+     }
+ 
++    #[test]
++    fn a_range_goes_through_several_texts() {
++        let doc = Document::new(vec![
++            Block::paragraph(vec![
++                Inline::text("Added 😀 "),
++                Inline::Strong { content: vec![Inline::text("five")] },
++            ]),
++            Block::paragraph(vec![Inline::text("files")]),
++        ]);
++        assert_eq!(TextViewHighlight::text(&doc), "Added 😀 fivefiles");
++        // `😀 fivefi`: the emoji is two units of UTF-16 and four bytes.
++        let marks = [TextViewHighlight::new("q", 6..15, false)];
++        assert_eq!(highlighted("Added 😀 ", 0, &marks), vec![(0, 6..11)]);
++        assert_eq!(highlighted("five", 9, &marks), vec![(0, 0..4)]);
++        assert_eq!(highlighted("files", 13, &marks), vec![(0, 0..2)]);
++        assert!(highlighted("after", 18, &marks).is_empty());
++    }
++
++    #[test]
++    fn a_match_keeps_its_look_inside_a_range() {
++        let text = "a retry b";
++        let runs = runs(text, &find(text, &terms(&["retry"])), 0, None);
++        assert_eq!(
++            runs_over(runs, &[(0..8, false), (7..9, true)]),
++            vec![(0..2, Mark::Highlight), (2..7, Mark::Match), (7..9, Mark::HighlightCurrent)]
++        );
++    }
++
+     #[test]
+     fn overlapping_terms_merge_into_one_run() {
+         let text = "retrying";
+@@ -387,10 +594,11 @@ mod tests {
+             "Use `withRetry` to retry.\n\n| a | retry |\n|---|---|\n| retry | b |\n\n```ts\nretry(); retry();\n```\n",
+         );
+         let terms = terms(&["retry"]);
+-        let counter = Counter { terms: &terms, custom_shown_elsewhere: false, code_shown_elsewhere: false };
++        let count = |text: &str| matches_in(text, &terms);
++        let counter = Counter { count: &count, custom_shown_elsewhere: false, code_shown_elsewhere: false };
+         assert_eq!(counter.blocks(&doc.blocks), 6);
+         assert_eq!(TextViewSearch::new(["Retry"], None).matches(&doc), 6);
+-        let elsewhere = Counter { terms: &terms, custom_shown_elsewhere: false, code_shown_elsewhere: true };
++        let elsewhere = Counter { count: &count, custom_shown_elsewhere: false, code_shown_elsewhere: true };
+         assert_eq!(elsewhere.blocks(&doc.blocks), 4);
+     }
+ }
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 3cef287..1b912cf 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -23,8 +23,9 @@ use super::{
+     merge_styles,
+     parts::{TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewFormulaSizes, TextViewPart as Part, TextViewParts, TextViewStyles, window_style},
+     search::{
+-        CodeMarks, Counter, FoundMatch, Mark, Marking, MatchStarts, TextViewSearch,
+-        TextViewSearchMatch, find, marked_spans, runs,
++        CodeMarks, Counter, FoundMatch, HeldRanges, HeldRefs, HighlightedText, Mark, Marking, MatchStarts, Start,
++        TextViewHighlight, TextViewHighlightRect, TextViewSearch,
++        TextViewSearchMatch, find, highlighted, marked_spans, matches_in, runs, runs_over,
+     },
+     selection::{Reported, Source, TextSelectionFormat, TextSelectionOptions, selected},
+ };
+@@ -179,6 +180,13 @@ pub struct TextViewProps {
+     /// `current` one solid (`searchMatchCurrent`), and reports where that
+     /// one is (`onSearchMatchLayout`). Not in a terminal.
+     pub search: Prop<Option<TextViewSearch>>,
++    /// Marks these ranges of its text (`rangeHighlight`, the current ones
++    /// `rangeHighlightCurrent`), each counted in the text
++    /// [`TextViewHighlight::text`] gives, and reports where they are
++    /// (`onHighlightsLayout`). A search's matches keep their own look over
++    /// them. Not in a terminal.
++    #[prop(default)]
++    pub highlights: Prop<Vec<TextViewHighlight>>,
+     /// Shown inline at the end of the last block (a streaming reply's
+     /// caret).
+     pub streaming_caret: Prop<Option<Slot>>,
+@@ -392,6 +400,10 @@ pub enum TextViewEvent {
+     /// out and each time it moves there.
+     #[args(event)]
+     SearchMatchLayout(TextViewSearchMatch),
++    /// Where the ranges of `highlights` are in the view, once they are laid
++    /// out and each time they move there.
++    #[args(rects)]
++    HighlightsLayout(Vec<TextViewHighlightRect>),
+ }
+ 
+ /// The methods of a [`TextView`]'s ref.
+@@ -789,21 +801,25 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+     // searched.
+     let plugged = !plugins.is_empty();
+     let starts = computed(move || {
+-        let terms = props.search.with(|search| search.as_ref().and_then(TextViewSearch::lowered))?;
+-        if is_terminal() {
++        let terms = props.search.with(|search| search.as_ref().and_then(TextViewSearch::lowered));
++        if is_terminal() || (terms.is_none() && props.highlights.with(Vec::is_empty)) {
+             return None;
+         }
+-        let counter = Counter {
+-            terms: &terms,
+-            custom_shown_elsewhere: plugged || props.render_custom.with(Option::is_some),
+-            code_shown_elsewhere: props.render_code_block.with(Option::is_some),
+-        };
+-        let mut at = 0u32;
++        let terms = terms.unwrap_or_default();
++        let (custom, code) = (
++            plugged || props.render_custom.with(Option::is_some),
++            props.render_code_block.with(Option::is_some),
++        );
++        let count = |text: &str| matches_in(text, &terms);
++        let matches = Counter { count: &count, custom_shown_elsewhere: custom, code_shown_elsewhere: code };
++        let length = Counter { count: &units, custom_shown_elsewhere: custom, code_shown_elsewhere: code };
++        let mut at = Start::default();
+         let rows = rows.with(|rows| {
+             rows.iter()
+                 .map(|row| {
+                     let first = at;
+-                    at += counter.block(&row.block);
++                    at.matches += matches.block(&row.block);
++                    at.text += length.block(&row.block);
+                     first
+                 })
+                 .collect()
+@@ -837,6 +853,43 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+             }
+         });
+     });
++    let held_texts = signal(Vec::<HighlightedText>::new());
++    let held_refs = HeldRefs::of_view();
++    let note_refs = held_refs.clone();
++    effect(move || {
++        height.get();
++        let shown: Vec<SharedString> = props.highlights.with(|all| all.iter().map(|one| one.id.clone()).collect());
++        let texts = held_texts.get();
++        if shown.is_empty() {
++            return;
++        }
++        spawn(async move {
++            // All asked before any is awaited: one commit's layout.
++            let view = root.measure();
++            let asked: Vec<_> = texts.into_iter().map(|held| (held.text.measure(), held)).collect();
++            let Some(view) = view.await else { return };
++            let mut rects = Vec::new();
++            for (text, held) in asked {
++                // A text that is gone holds nothing.
++                let Some(text) = text.await else { continue };
++                // The text's padding (a code block's), as much on each side.
++                let padding = ((text.frame.size.height.0 - held.content) / 2.0).max(0.0);
++                for (id, rect) in held.rects {
++                    if !shown.contains(&id) {
++                        continue;
++                    }
++                    rects.push(TextViewHighlightRect {
++                        id,
++                        left: (text.page.x - view.page.x).0 + padding + rect.origin.x.0,
++                        top: (text.page.y - view.page.y).0 + padding + rect.origin.y.0,
++                        width: rect.size.width.0,
++                        height: rect.size.height.0,
++                    });
++                }
++            }
++            cx.emit(TextViewEvent::HighlightsLayout(rects));
++        });
++    });
+     let plugins = Rc::new(plugins);
+     let row_plugins = plugins.clone();
+     let math_loaded = signal(false);
+@@ -938,12 +991,14 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                 let code_shape = streamed_code.map(|code| {
+                     computed(move || code.with(|c| c.as_ref().map(|c| c.shape.clone())))
+                 });
++                let held_refs = held_refs.clone();
+                 let content = dynamic(move || {
+                     let mut cx = Cx::read(&props, cx, plugins.clone(), math_loaded);
+                     if cx.search.is_some() {
+                         cx.found = Some(found);
++                        cx.highlighted = Some((held_texts, held_refs.clone()));
+                         let index = row.with_untracked(|r| r.index);
+-                        cx.mark.set(starts.with(|s| s.as_ref().and_then(|s| s.rows.get(index).copied()).unwrap_or(0)));
++                        cx.start_at(starts.with(|s| s.as_ref().and_then(|s| s.rows.get(index).copied()).unwrap_or_default()));
+                     }
+                     if !is_terminal()
+                         && props.options.get().streaming
+@@ -1006,7 +1061,8 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+             cx.task.set(tasks.get());
+             if cx.search.is_some() {
+                 cx.found = Some(found);
+-                cx.mark.set(starts.with(|s| s.as_ref().map_or(0, |s| s.notes)));
++                cx.highlighted = Some((held_texts, note_refs.clone()));
++                cx.start_at(starts.with(|s| s.as_ref().map(|s| s.notes).unwrap_or_default()));
+             }
+             // A terminal's blank row before them, as before a block.
+             let footnotes = view()
+@@ -1202,11 +1258,18 @@ struct Cx {
+     code_block_links: Prop<Vec<TextViewCodeBlockLinks>>,
+     context_menu: Vec<TextViewMenuItem>,
+     scope: Scope<TextViewEvent>,
+-    /// What the view's search marks (`search`), none in a terminal.
++    /// What the view marks (`search`, `highlights`), none in a terminal.
+     search: Option<Rc<Marking>>,
+     /// The number of the next match made (a copy keeps its place, for
+     /// content made later).
+     mark: std::cell::Cell<u32>,
++    /// Where in the view's text (`TextViewHighlight::text`) the next text
++    /// made starts.
++    text_at: std::cell::Cell<u32>,
++    /// The marked ranges in the text being made.
++    ranges: std::cell::RefCell<HeldRanges>,
++    /// Where the texts that hold marked ranges say how they are laid out.
++    highlighted: Option<(Signal<Vec<HighlightedText>>, Rc<HeldRefs>)>,
+     /// Inside content the counting leaves out (a custom node no plugin
+     /// showed): its matches are not marked.
+     mark_off: std::cell::Cell<bool>,
+@@ -1294,15 +1357,23 @@ impl Cx {
+             search: props
+                 .search
+                 .with(|search| {
+-                    let search = search.as_ref()?;
++                    let terms = search.as_ref().and_then(TextViewSearch::lowered);
++                    let highlights = props.highlights.get();
++                    if terms.is_none() && highlights.is_empty() {
++                        return None;
++                    }
+                     Some(Marking {
+-                        terms: search.lowered()?,
+-                        current: search.current,
++                        current: search.as_ref().filter(|_| terms.is_some()).and_then(|search| search.current),
++                        terms: terms.unwrap_or_default(),
++                        highlights,
+                     })
+                 })
+                 .filter(|_| !is_terminal())
+                 .map(Rc::new),
+             mark: std::cell::Cell::new(0),
++            text_at: std::cell::Cell::new(0),
++            ranges: std::cell::RefCell::default(),
++            highlighted: None,
+             mark_off: std::cell::Cell::new(false),
+             found: None,
+             unit: std::cell::Cell::new(0),
+@@ -1310,15 +1381,30 @@ impl Cx {
+         }
+     }
+ 
++    /// What is made next is at `start`.
++    fn start_at(&self, start: Start) {
++        self.mark.set(start.matches);
++        self.text_at.set(start.text);
++    }
++
+     /// The runs of `text` and how each is marked, its matches numbered on
+-    /// from the last made; none when it has no match to mark.
++    /// from the last made; none when it has nothing to mark.
+     fn mark_runs(&self, text: &str) -> Option<Vec<(std::ops::Range<usize>, Mark)>> {
+         let search = self.search.as_ref()?;
+         if self.mark_off.get() {
+             return None;
+         }
++        let from = self.text_at.get();
++        self.text_at.set(from.saturating_add(units(text)));
++        let over = highlighted(text, from, &search.highlights);
++        for (n, range) in &over {
++            let start = self.unit.get() + units(&text[..range.start]);
++            let end = start + units(&text[range.clone()]);
++            self.ranges.borrow_mut().push((search.highlights[*n].id.clone(), start..end));
++        }
++        let over: Vec<_> = over.into_iter().map(|(n, range)| (range, search.highlights[n].current)).collect();
+         let found = find(text, &search.terms);
+-        if found.is_empty() {
++        if found.is_empty() && over.is_empty() {
+             return None;
+         }
+         let first = self.mark.get();
+@@ -1328,18 +1414,49 @@ impl Cx {
+         if let Some((range, _)) = marked.iter().find(|(_, mark)| *mark == Mark::Current) {
+             self.found_at.set(Some(self.unit.get() + units(&text[..range.start])));
+         }
+-        Some(marked)
++        Some(if over.is_empty() { marked } else { runs_over(marked, &over) })
+     }
+ 
+-    /// What `f` makes as a text of its own, and where in it the current
+-    /// match starts, when it holds it.
+-    fn in_text<T>(&self, f: impl FnOnce() -> T) -> (T, Option<u32>) {
+-        let outer = (self.unit.replace(0), self.found_at.take());
++    /// What `f` makes as a text of its own, and what of the marks it holds:
++    /// where the current match starts, and the marked ranges.
++    fn in_text<T>(&self, f: impl FnOnce() -> T) -> (T, (Option<u32>, HeldRanges)) {
++        let outer = (self.unit.replace(0), self.found_at.take(), self.ranges.take());
+         let made = f();
+-        let at = self.found_at.take();
++        let held = (self.found_at.take(), self.ranges.take());
+         self.unit.set(outer.0);
+         self.found_at.set(outer.1);
+-        (made, at)
++        self.ranges.replace(outer.2);
++        (made, held)
++    }
++
++    /// Text `el` and the marks it `held` ([`Self::in_text`]): where they are
++    /// laid out is kept for the view's reports. A text that holds the
++    /// current match reports the match alone.
++    fn marked_layout(&self, el: Text, key: &str, (found, ranges): (Option<u32>, HeldRanges)) -> Text {
++        let Some((texts, refs)) = self.highlighted.as_ref().filter(|_| !ranges.is_empty() && found.is_none()) else {
++            return self.found_text(el, key, found);
++        };
++        let texts = *texts;
++        let name = key.to_owned();
++        // One for the text however often it is built: built again with the
++        // same ranges it is not laid out anew, and tells nothing.
++        let text = refs.of(key);
++        // Keyed by its ranges, so it is laid out anew when they change.
++        let ids: Vec<String> = ranges.iter().map(|(id, range)| format!("{id}:{range:?}")).collect();
++        el.key(format!("ranges:{key}:{}", ids.join(",")))
++            .element_ref(&text)
++            .on_text_layout(move |geometry: &nsh_core::TextGeometry| {
++                let rects = ranges
++                    .iter()
++                    .flat_map(|(id, range)| geometry.range_rects(range.clone()).into_iter().map(|rect| (id.clone(), rect)))
++                    .collect();
++                let content = geometry.lines().last().map_or(0.0, |line| line.y.0 + line.height.0);
++                let held = HighlightedText { key: name.clone(), text, rects, content };
++                texts.update(|all| {
++                    all.retain(|other| other.key != held.key);
++                    all.push(held);
++                });
++            })
+     }
+ 
+     /// Text `el`, whose unit `at` the current match starts at: where it is
+@@ -1361,10 +1478,19 @@ impl Cx {
+     }
+ 
+     /// `span` marked as `mark` says: a match on the theme's primary at 30%,
+-    /// the current one on the primary in its foreground.
++    /// the current one on the primary in its foreground; a range of the
++    /// app's on the primary at 30%, a current one at 50%.
+     fn mark_span(&self, span: Text, mark: Mark) -> Text {
+         match mark {
+             Mark::None => span,
++            Mark::Highlight => self.part(
++                span.bg(move || theme().primary.opacity(0.3)),
++                Part::RangeHighlight,
++            ),
++            Mark::HighlightCurrent => self.part(
++                span.bg(move || theme().primary.opacity(0.5)),
++                Part::RangeHighlightCurrent,
++            ),
+             Mark::Match => self.part(
+                 span.bg(move || theme().primary.opacity(0.3)),
+                 Part::SearchMatch,
+@@ -1518,7 +1644,7 @@ impl Cx {
+         let el = text("")
+             .when(self.selectable, |t| t.select_text())
+             .children(spans);
+-        self.found_text(self.caret_after(el, tail), key, found)
++        self.marked_layout(self.caret_after(el, tail), key, found)
+     }
+ 
+     /// `content` with its display formulas (`$$ … $$` within a text) on
+@@ -2493,7 +2619,7 @@ impl Cx {
+                 }
+             }
+         });
+-        let body = self.found_text(body, key, found);
++        let body = self.marked_layout(body, key, found);
+         let block = code.clone();
+         self.code_frame(body, code.wrap, key, tail, move || block.clone())
+     }
+@@ -3480,7 +3606,7 @@ impl Cx {
+         let el = text("")
+             .when(self.selectable, |t| t.select_text())
+             .child(self.parts(heading, &[Part::Heading, heading_part(level)]));
+-        self.found_text(el, key, found)
++        self.marked_layout(el, key, found)
+     }
+ 
+     fn details(
+@@ -3514,15 +3640,18 @@ impl Cx {
+             None => self.paragraph(summary, &format!("{key}.s"), false),
+             Some(level) => self.summary_heading(level, summary, &format!("{key}.s")),
+         };
+-        let first_mark = self.mark.get();
+-        let hidden = self.search.as_ref().map_or(0, |search| {
++        let first = Start { matches: self.mark.get(), text: self.text_at.get() };
++        let first_mark = first.matches;
++        let count = |count: &dyn Fn(&str) -> u32| {
+             let counter = Counter {
+-                terms: &search.terms,
++                count,
+                 custom_shown_elsewhere: !self.plugins.is_empty() || self.render_custom.is_some(),
+                 code_shown_elsewhere: self.render_code_block.is_some(),
+             };
+             counter.blocks(children)
+-        });
++        };
++        let hidden = self.search.as_ref().map_or(0, |search| count(&|text| matches_in(text, &search.terms)));
++        let hidden_text = if self.search.is_some() { count(&units) } else { 0 };
+         // A current match in the closed content is where the summary is.
+         let current = self.search.as_ref().and_then(|search| search.current);
+         let inside = current.is_some_and(|n| (first_mark..first_mark + hidden).contains(&n));
+@@ -3569,12 +3698,15 @@ impl Cx {
+         let first_task = self.task.get();
+         self.task
+             .set(first_task + children.iter().map(Block::tasks).sum::<u32>());
+-        self.mark.set(first_mark.saturating_add(hidden));
++        self.start_at(Start {
++            matches: first_mark.saturating_add(hidden),
++            text: first.text.saturating_add(hidden_text),
++        });
+         let children = children.to_vec();
+         let key = key.to_owned();
+         let body = move || {
+             cx.task.set(first_task);
+-            cx.mark.set(first_mark);
++            cx.start_at(first);
+             cx.blocks(view().flex_col().gap(px(BLOCK_GAP)), &children, &key, tail)
+         };
+         self.part(view().flex_col().gap(px(ITEM_GAP * 2.0)), Part::Details)
+@@ -3714,10 +3846,14 @@ impl Cx {
+                 let whole = units > 0 && units <= self.unbroken_code as usize;
+                 let from = self.unit.get();
+                 let outer = self.found_at.take();
++                let before = self.ranges.borrow().len();
+                 let marked = self.mark_runs(code);
+                 let joined = |upto: u32| if whole { joints(code, upto) } else { 0 };
+                 let at = self.found_at.take().map(|at| at + joined(at - from));
+                 self.found_at.set(at.or(outer));
++                for (_, range) in &mut self.ranges.borrow_mut()[before..] {
++                    *range = range.start + joined(range.start - from)..range.end + joined(range.end - from);
++                }
+                 self.unit.set(from + units as u32 + joined(units as u32));
+                 let span = match marked {
+                     Some(runs) => text("").children(self.marked_code(code, &runs, whole)),
+@@ -3767,6 +3903,7 @@ impl Cx {
+                     .link
+                     .replace(Some((url.clone(), title.clone().map(SharedString::from))));
+                 let found = self.found_at.take();
++                let ranges = self.ranges.borrow().len();
+                 let span = self.span(content, key);
+                 self.link.replace(outer);
+                 let inside = self.found_at.take();
+@@ -3775,6 +3912,9 @@ impl Cx {
+                     // after it keep their numbers; one in it is the
+                     // content's, one unit of the text.
+                     self.unit.set(from + 1);
++                    for (_, range) in &mut self.ranges.borrow_mut()[ranges..] {
++                        *range = from..from + 1;
++                    }
+                     self.found_at.set(inside.map(|_| from).or(found));
+                     return view()
+                         .flex_row()
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+index b31c29b..306438b 100644
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -3514,3 +3514,56 @@ fn an_app_sizes_formulas_by_the_text_they_lie_in() {
+     app.press("Read").unwrap();
+     app.wait_for("Asked: Heading2 Paragraph TableCell").unwrap();
+ }
++
++/// Ranges marked over `Added five locale files.Second one.let a = 1;`: one
++/// goes from a bold word into the next paragraph, one lies in the code.
++#[component]
++fn RangeMarks() -> impl IntoElement {
++    use nsh_base::{TextViewHighlight, TextViewHighlightRect};
++
++    let marks = signal(vec![
++        TextViewHighlight::new("quote", 6..30, false),
++        TextViewHighlight::new("code", 39..40, true),
++    ]);
++    let laid = signal(Vec::<TextViewHighlightRect>::new());
++    view()
++        .child(
++            text_view()
++                .markdown("Added **five** locale files.\n\nSecond one.\n\n```ts\nlet a = 1;\n```\n")
++                .highlights(move || marks.get())
++                .on_highlights_layout(move |rects: &Vec<TextViewHighlightRect>| laid.set(rects.clone())),
++        )
++        .child(text("Move").on_press(move || marks.set(vec![TextViewHighlight::new("quote", 24..30, false)])))
++        .child(text("Point").on_press(move || {
++            laid.set(Vec::new());
++            marks.set(vec![TextViewHighlight::new("quote", 24..30, true)]);
++        }))
++        .child(text(move || {
++            let rects = laid.get();
++            let mut lines: Vec<(String, i32)> = rects.iter().map(|rect| (rect.id.to_string(), rect.top as i32)).collect();
++            lines.sort_by_key(|(_, top)| *top);
++            lines.dedup();
++            let ids: Vec<String> = lines.into_iter().map(|(id, _)| id).collect();
++            let sized = rects.iter().all(|rect| rect.width > 1.0 && rect.height > 1.0);
++            format!("Laid: {} {sized}", ids.join(" "))
++        }))
++}
++
++#[test]
++fn marked_ranges_are_painted_and_report_where_they_are() {
++    let mut config = EngineConfig::new(nsh_testing::windowed_root::<RangeMarks>());
++    config.environment.os = Os::MacOs;
++    config.environment.idiom = Idiom::Desktop;
++    let mut app = Headless::start(config).unwrap();
++    app.wait_for("Laid: quote quote code true").unwrap();
++    let marked = |app: &Headless, text: &str| app.screen().span_style(text).unwrap().background.is_some();
++    assert!(marked(&app, "text:five"));
++    assert!(marked(&app, "text:Second"));
++    assert!(!marked(&app, "text:Added"));
++    app.press("Move").unwrap();
++    app.wait_for("Laid: quote true").unwrap();
++    assert!(!marked(&app, "text:five"));
++    // Shown as the current one it keeps its place.
++    app.press("Point").unwrap();
++    app.wait_for("Laid: quote true").unwrap();
++}

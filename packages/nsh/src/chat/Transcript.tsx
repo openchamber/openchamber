@@ -87,7 +87,7 @@ export function Transcript(props: TranscriptProps) {
       <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />
     ))
     ?? as(asText, (r) => (
-      <TextRow row={r} place={placeOf} phone={props.phone} peek={props.peek} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
+      <TextRow row={r} place={placeOf} phone={props.phone} peek={props.peek} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} quotes={store.quotes} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
         selection={props.selectionOf ? () => (r().depth === 0 ? props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : null) : undefined} />
     ))
     ?? as(asNotice, (r) => (

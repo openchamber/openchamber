@@ -1,6 +1,7 @@
 import { cleanup, keyboardFrame, signal, untracked, Text, View, type Accessor } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
+import { legacyChatQuoteAnchor } from "@/lib/chatQuoteAnchor";
 import { opencodeClient } from "@/lib/opencode/client";
 import { useUIStore } from "@/stores/useUIStore";
 import { composerReferenceKey } from "@/components/chat/composer/composerReferences";
@@ -19,6 +20,7 @@ import { select } from "../../state/bind";
 import { getRuntimeKey } from "../../state/runtime-switch";
 import { Composer } from "../../ui/composer/Composer";
 import { IconButton } from "../../ui/icon-button";
+import { QuoteHighlights } from "../../chat/quote-highlights";
 import { ComposerContextRows } from "../../ui/composer-context-rows";
 import { ComposerDraftRows, ComposerSessionRows } from "./composer-top-rows";
 import { localStorageState, pendingStorageWrites, recoverStorage, subscribeStorageState } from "../../state/storage";
@@ -101,6 +103,7 @@ function reflectStorage() {
 export function ComposerHost(props: ComposerHostProps) {
   cleanup(subscribeStorageState(() => untracked(reflectStorage)));
   untracked(reflectStorage);
+  const quoteHighlights = QuoteHighlights();
   const draftState = createComposerDraft(props, { openBtw: (...args) => openBtw(...args), followDictation: (...args) => dictation.followMoved(...args) });
   const {
     inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder, blocked, checks,
@@ -416,6 +419,8 @@ export function ComposerHost(props: ComposerHostProps) {
           isMobile={IS_MOBILE}
           surfaceActive
           onOpenAttachment={attachmentPreview.openByName}
+          quoteHighlights={quoteHighlights}
+          legacyQuoteAnchor={legacyChatQuoteAnchor}
           updateDraft={(owner, draftId, updates) => useInlineCommentDraftStore.getState().updateDraft(owner, draftId, updates)}
           removeDraft={(owner, draftId) => useInlineCommentDraftStore.getState().removeDraft(owner, draftId)}
         />

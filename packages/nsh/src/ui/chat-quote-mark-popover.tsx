@@ -33,6 +33,7 @@ export type ChatQuoteMarkPopoverProps = {
   onEditingChange: (editing: boolean) => void;
   onSave: (text: string) => boolean;
   onRemove: () => void;
+  onHoverChange?: (hovered: boolean) => void;
   anchor?: ViewRef | null;
   emojiPicker?: JSX.Element;
   enterSubmits?: boolean;
@@ -183,7 +184,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
       closeOnPressOutside={false}
       popupClass="z-50"
     >
-      <View>{props.editing ? editor() : viewer()}</View>
+      <View onMouseEnter={() => props.onHoverChange?.(true)} onMouseLeave={() => props.onHoverChange?.(false)}>{props.editing ? editor() : viewer()}</View>
     </Popover>
   );
 }

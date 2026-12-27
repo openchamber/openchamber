@@ -1,5 +1,5 @@
-import { cleanup, effect, signal, untracked } from "nsh";
-import type { Bounds } from "nsh";
+import { cleanup, computed, effect, Overlay, signal, untracked } from "nsh";
+import type { Bounds, Point } from "nsh";
 
 import type { ChatQuoteHighlightStore, ChatQuoteMark } from "@/components/chat/hooks/chatQuoteHighlightStore";
 import type { ChatQuoteAnchor } from "@/lib/chatQuoteAnchor";
@@ -23,18 +23,21 @@ export type ChatQuoteHighlightSurface = {
     hover: (markId: string, anchor: Bounds) => void;
     leave: () => void;
     press: (markId: string, anchor: Bounds) => void;
-    outsidePress: () => void;
     move: (markId: string, anchor: Bounds | null) => void;
   }) => () => void;
+  markAt: (point: Point) => Promise<string | null>;
 };
 
 type Props = {
   store: ChatQuoteHighlightStore;
   scrollNode: ChatQuoteHighlightSurface | null;
   sessionKey?: string;
+  testID?: string;
   loadHistoryUntilMessage: (messageId: string) => Promise<boolean>;
   scrollToMessage: (messageId: string, options?: { behavior?: "auto" | "smooth" | "instant" }) => Promise<boolean>;
 };
+
+const NOWHERE: Bounds = { origin: { x: 0, y: 0 }, size: { width: 0, height: 0 } };
 
 export function ChatQuoteHighlightLayer(props: Props) {
   const version = signal(0);
@@ -57,6 +60,13 @@ export function ChatQuoteHighlightLayer(props: Props) {
     stopClose();
     popover.set(null);
     editing.set(false);
+  };
+  const leave = () => {
+    stopOpen();
+    if (!editing() && popover() && closeTimer === undefined) closeTimer = setTimeout(() => {
+      closeTimer = undefined;
+      if (!editing()) close();
+    }, 250);
   };
   const clearFlash = () => {
     if (flashTimer !== undefined) clearTimeout(flashTimer);
@@ -150,16 +160,12 @@ export function ChatQuoteHighlightLayer(props: Props) {
           if (marks().some((mark) => mark.id === markId)) popover.set({ markId, anchor });
         }, 400);
       },
-      leave() {
-        stopOpen();
-        if (!editing() && popover() && closeTimer === undefined) closeTimer = setTimeout(close, 250);
-      },
+      leave,
       press(markId, anchor) {
         const alreadyOpen = popover()?.markId === markId;
         close();
         if (!alreadyOpen && marks().some((mark) => mark.id === markId)) popover.set({ markId, anchor });
       },
-      outsidePress: close,
       move(markId, anchor) {
         if (popover()?.markId !== markId) return;
         if (anchor) popover.set({ markId, anchor });
@@ -177,19 +183,33 @@ export function ChatQuoteHighlightLayer(props: Props) {
   });
   cleanup(() => { stopOpen(); stopClose(); clearFlash(); });
 
+  const pressedOutside = async ({ pagePosition }: { pagePosition: Point }) => {
+    const pressed = await untracked(() => props.scrollNode)?.markAt(pagePosition);
+    const open = untracked(popover)?.markId;
+    if (open !== undefined && pressed !== open) close();
+  };
+
+  const shown = computed(() => active()?.id);
+  const anchorRect = () => {
+    const { origin, size } = popover()?.anchor ?? NOWHERE;
+    return { left: origin.x, top: origin.y, width: size.width, height: size.height, bottom: origin.y + size.height };
+  };
+
   return <>{(() => {
-    const mark = active();
-    const anchor = popover()?.anchor;
-    if (!mark || !anchor) return null;
+    if (shown() === undefined) return null;
     return (
-      <ChatQuoteMarkPopover
-        anchorRect={{ left: anchor.origin.x, top: anchor.origin.y, width: anchor.size.width, height: anchor.size.height, bottom: anchor.origin.y + anchor.size.height }}
-        comment={mark.comment}
-        editing={editing()}
-        onEditingChange={editing.set}
-        onSave={mark.updateComment}
-        onRemove={() => { mark.remove(); close(); }}
-      />
+      <Overlay class="pointer-events-none absolute inset-0" onPressOutside={(event) => void pressedOutside(event)}>
+        <ChatQuoteMarkPopover
+          anchorRect={anchorRect()}
+          testID={props.testID}
+          comment={active()?.comment ?? ""}
+          editing={editing()}
+          onEditingChange={editing.set}
+          onSave={(text) => untracked(active)?.updateComment(text) ?? false}
+          onHoverChange={(hovered) => { if (hovered) stopClose(); else leave(); }}
+          onRemove={() => { untracked(active)?.remove(); close(); }}
+        />
+      </Overlay>
     );
   })()}</>;
 }

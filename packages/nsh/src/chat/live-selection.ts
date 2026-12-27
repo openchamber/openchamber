@@ -15,6 +15,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useInputStore } from "@/sync/input-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import type { CopiedPlace, TranscriptQuotes } from "../stores/transcript-quotes";
 import { registerActiveSelectionToolbar } from "../app/chat/selection-toolbar";
 import { useHook } from "../state/hooks/use-hook";
 import { getRuntimeKey } from "../state/runtime-switch";
@@ -82,6 +83,7 @@ type SelectedTranscript = {
   indexOfRowKey: (anchor: { rowKey: string }) => number | undefined;
   messageOfRow: (row: Row) => string | undefined;
   select: (text: string) => void;
+  quotes: Pick<TranscriptQuotes, "capture">;
 };
 
 type Ends = { anchor: string; focus: string };
@@ -118,6 +120,11 @@ export function createTranscriptSelection(store: SelectedTranscript) {
   let reading = 0;
   let last: { ends: Ends; answer: string | null; rect: TextSelectionRect | null } | null = null;
   let area: ViewRef | null = null;
+  let settled: { messageId: string; text: string; from: CopiedPlace; to: CopiedPlace } | null = null;
+  const partAt = (rowKey: string): string => {
+    const row = store.rows()[store.indexOfRowKey({ rowKey }) ?? -1];
+    return row?.kind === "text" ? row.partId : "";
+  };
   let edges: { top: number; bottom: number } | null = null;
   const readAnchor = (view: ViewRef, then: (y: number) => void) => {
     const ticket = ++reading;
@@ -180,6 +187,12 @@ export function createTranscriptSelection(store: SelectedTranscript) {
     if (commenting) return;
     const owner = untracked(() => answerOf({ anchor: start, focus: end }));
     answer.set(owner);
+    settled = owner === null ? null : untracked(() => ({
+      messageId: owner,
+      text,
+      from: { partId: partAt(start), offset: anchor?.offset ?? 0 },
+      to: { partId: partAt(end), offset: focus?.offset ?? 0 },
+    }));
     const { origin, size } = pageBounds;
     const rect = owner === null ? NO_RECT : { left: origin.x, top: origin.y, width: size.width, height: size.height };
     menu.report(owner === null ? "" : text, rect);
@@ -190,6 +203,7 @@ export function createTranscriptSelection(store: SelectedTranscript) {
   const driver: NativeTextSelection = {
     ...menu.driver,
     boundary: () => edges,
+    captureAnchor: () => settled && store.quotes.capture(settled.messageId, settled.text, settled.from, settled.to),
     hold: () => {
       menu.driver.hold?.();
       const selected = untracked(ends);

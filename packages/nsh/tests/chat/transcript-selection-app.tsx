@@ -19,6 +19,7 @@ const selection = createTranscriptSelection({
   indexOfRowKey: ({ rowKey }) => KEYS.indexOf(rowKey),
   messageOfRow: () => "msg_1",
   select: copied.set,
+  quotes: { capture: () => null },
 });
 const select = (text: string, from: string, to: string) =>
   selection.observe({ text, anchor: { key: from }, focus: { key: to }, dragging: false, pageBounds: { origin: { x: 10, y: 120 }, size: { width: 50, height: 20 } } });

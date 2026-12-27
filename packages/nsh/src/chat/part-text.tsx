@@ -1,6 +1,7 @@
-import { computed, Text, View } from "nsh";
+import { computed, effect, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { PartText } from "openchamber-native";
+import type { TextViewHighlight } from "openchamber-native";
 import type { PartLink, PendingText } from "openchamber-native";
 
 import { parseExtensionInstallLink } from "@/lib/guests/install-link";
@@ -10,6 +11,8 @@ import { getExternalFaviconUrl } from "@/lib/url";
 import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
+import { memo } from "../state/bind";
+import type { PartQuotes } from "../stores/transcript-quotes";
 import type { PartSearchStore } from "../stores/transcript-search";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
@@ -29,6 +32,8 @@ import { createReplyPictures } from "./reply-pictures";
 
 const NO_TERMS: string[] = [];
 const NO_LINKS: PartLink[] = [];
+const sameHighlights = (one: readonly TextViewHighlight[], other: readonly TextViewHighlight[]) => one.length === other.length
+  && one.every((item, at) => item.id === other[at].id && item.start === other[at].start && item.end === other[at].end && item.current === other[at].current);
 export const RUNNABLE_FENCES = ["bash", "sh", "shell", "zsh"];
 
 function LinkIcon(props: { link: PartLink }) {
@@ -64,6 +69,7 @@ export function ChatPartText(props: {
   peek?: boolean;
   tableExpansion?: TranscriptTableExpansion;
   search?: PartSearchStore;
+  quotes?: PartQuotes;
   clip?: () => ViewRef | undefined;
   onSelect?: (text: string, rect: TextSelectionRect) => void;
   uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
@@ -90,6 +96,12 @@ export function ChatPartText(props: {
     : null;
   const pictures = createReplyPictures({ partId: () => props.partId, reply: props.variant === "assistant" ? uiBlocks : undefined });
   const search = computed(() => props.search?.partSearch(props.partId) ?? null);
+  const highlights = memo(() => [...(props.quotes?.partHighlights(props.partId) ?? [])], sameHighlights);
+  const highlighted = computed(() => highlights().length > 0);
+  effect(() => {
+    const { partId, quotes } = props;
+    if (quotes && highlighted()) return () => quotes.dropLayout(partId);
+  });
   const replySlot = (slot: "actions" | "output") => (block: { key: string; language?: string | null; code: string }) => {
     const blocks = uiBlocks?.blocks;
     const sessionId = blocks?.sessionId() ?? "";
@@ -140,6 +152,8 @@ export function ChatPartText(props: {
             searchTerms={search()?.terms ?? NO_TERMS}
             searchCurrent={search()?.current ?? undefined}
             onSearchMatchLayout={({ top, height }) => reportLayout(top, height)}
+            highlights={highlights()}
+            onHighlightsLayout={({ rects }) => { if (view) props.quotes?.reportLayout(props.partId, view, rects); }}
             codeWrap={codeBlockLineWrap()}
             codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
             codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}

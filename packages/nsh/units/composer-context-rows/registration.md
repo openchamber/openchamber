@@ -69,7 +69,7 @@ import icon_terminal from "./terminal.svg";
 | `updateDraft`, `removeDraft` | `useInlineCommentDraftStore.updateDraft` / `.removeDraft`; absent, an update reports no room and a remove does nothing |
 | `attachedFiles`, `removeAttachedFile` | `useInputStore` `attachedFiles` / `removeAttachedFile` (`sync/input-store.ts`) |
 | `quoteHighlights` | `useChatQuoteHighlightApi()` (`components/chat/hooks/chatQuoteHighlightStore.ts`) |
-| `legacyQuoteAnchor` | `legacyChatQuoteAnchor` (`lib/chatQuoteAnchor.ts`, kept out because its graph imports streamdown); absent, a chat quote without a stored anchor publishes no mark and has no reveal |
+| `legacyQuoteAnchor` | `legacyChatQuoteAnchor` (`lib/chatQuoteAnchor.ts`), passed by `ComposerHost`; absent, a chat quote without a stored anchor publishes no mark and has no reveal |
 | `mobileComment` | `useMobileCommentComposerController()` (`components/chat/composer/comment/MobileCommentComposerContext.ts`) |
 | `openCommentSource` | `useOpenCommentSource(directory)` `canOpen` / `open` (`components/comments/useOpenCommentSource.ts`); absent, nothing opens |
 | `changeRequestTermOf` | `useSourceControlDescriptorOf()(provider).terminology.changeRequest` (`lib/source-control/providers/registry.ts`); absent, `pullRequest` |

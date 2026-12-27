@@ -1,7 +1,7 @@
 import type { Accessor, JSX, ViewRef } from "nsh";
 
 import type { ShownTranscript } from "../stores/kept-transcript";
-import type { PartMatch } from "../stores/transcript-search";
+import type { PageSpan } from "../stores/transcript-search";
 import { rem } from "../ui/root-size";
 import type { ScrollGeometry } from "../ui/scroll-shadow";
 import type { PromptContext } from "./message-contexts";
@@ -15,8 +15,8 @@ export type TranscriptView = {
   scrollToRow: (index: number, viewOffset: number) => void;
   /** Brings the anchor's row to its offset and holds it there while rows above it take their measured heights. */
   holdAnchor: (anchor: RowAnchor) => void;
-  /** Brings a search match to the middle of what shows between the top fade and the composer; the result stops it. */
-  holdMatch: (anchor: RowAnchor, match: PartMatch) => () => void;
+  /** Brings a search match or a quote in the anchor's row to the middle of what shows between the top fade and the composer; the result stops it. */
+  holdMatch: (anchor: RowAnchor, measure: () => Promise<PageSpan | null>) => () => void;
   anchor: () => RowAnchor | null;
   atEnd: () => boolean;
   toEnd: () => void;

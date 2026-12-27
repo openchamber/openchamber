@@ -1,5 +1,5 @@
 import { host, signal, Text, View } from "nsh";
-import type { Bounds } from "nsh";
+import type { Bounds, ViewRef } from "nsh";
 
 import type { ChatQuoteHighlightStore, ChatQuoteMark } from "@/components/chat/hooks/chatQuoteHighlightStore";
 
@@ -23,6 +23,7 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
   let reveal: Parameters<ChatQuoteHighlightStore["setRevealHandler"]>[0] = null;
   let pointer: Parameters<ChatQuoteHighlightSurface["subscribeMarksPointer"]>[0] | undefined;
   let ref: { measure: () => Promise<{ bounds: Bounds; pagePosition: Bounds["origin"] } | null> } | undefined;
+  let tapTarget: ViewRef | undefined;
   let resolveListener: (() => void) | undefined;
   let navigationListener: (() => void) | undefined;
   let finishLoad: ((loaded: boolean) => void) | undefined;
@@ -65,6 +66,12 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
     subscribeMarksPointer: (handlers) => {
       pointer = handlers;
       return () => { pointer = undefined; };
+    },
+    markAt: async ({ x, y }) => {
+      const target = await tapTarget?.measure();
+      if (!target) return null;
+      const { pagePosition, bounds } = target;
+      return x >= pagePosition.x && x <= pagePosition.x + bounds.size.width && y >= pagePosition.y && y <= pagePosition.y + bounds.size.height ? "mark" : null;
     },
   };
   const hit = (kind: "hover" | "press") => {
@@ -116,7 +123,7 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
           <View role="button" testID="interrupt" onPress={() => navigationListener?.()}><Text>Scroll intent</Text></View>
           <View role="button" testID="switch" onPress={() => scope.set("second")}><Text>Switch session</Text></View>
           <View role="button" testID="unmount" onPress={() => mounted.set(false)}><Text>Unmount</Text></View>
-          <View role="button" testID="tap-mark" onPress={() => hit("press")}><Text>Touch mark</Text></View>
+          <View role="button" testID="tap-mark" ref={(node: ViewRef) => { tapTarget = node; }} onPress={() => hit("press")}><Text>Touch mark</Text></View>
         </View>
       ) : null}
     </View>

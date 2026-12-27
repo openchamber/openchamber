@@ -29,6 +29,7 @@ import { createPartOwners } from "./transcript-part-owners";
 import { createPendingPlacement } from "./transcript-pending";
 import { createRowPlaces } from "./transcript-places";
 import { createTranscriptPrompts } from "./transcript-prompts";
+import { createTranscriptQuotes } from "./transcript-quotes";
 import { createServerActivity } from "./transcript-server-activity";
 import { createTurnEnds } from "./transcript-turn-ends";
 
@@ -87,15 +88,19 @@ export function createTranscriptStore(source: TranscriptSource) {
   const partOwners = createPartOwners(() => messages, messageOf);
   const ownerOfPart = partOwners.ownerOf;
 
+  const textPartsOf = (messageId: string): readonly string[] => {
+    const at = index.get(messageId);
+    if (at === undefined) return [];
+    return messages[at].parts.filter((part) => part.kind === "text").map((part) => part.id);
+  };
+
   const search = createTranscriptSearch({
     ownerOfPart,
-    textPartsOf: (messageId) => {
-      const at = index.get(messageId);
-      if (at === undefined) return [];
-      return messages[at].parts.filter((part) => part.kind === "text").map((part) => part.id);
-    },
+    textPartsOf,
     countMatches: (partId, terms) => NativeTranscript.countMatches(partId, terms, untracked(promptSkillNames)),
   });
+
+  const quotes = createTranscriptQuotes({ revision, textPartsOf, partText: (partId) => NativeTranscript.partText(partId) });
 
   const turnById = (id: string): Turn | undefined => turns[turnAt.get(id) ?? -1];
 
@@ -555,6 +560,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     sentPrompt,
     selection,
     search,
+    quotes,
     select: (text: string) => selection.set(text),
     firstMessageId: () => messages[0]?.id ?? null,
     unreadReply: (unreadSince: number | undefined, working: boolean) => findUnreadReply(turns, rows(), unreadSince, working, ownerOfPart),

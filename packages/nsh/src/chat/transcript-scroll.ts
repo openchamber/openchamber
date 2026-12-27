@@ -9,7 +9,6 @@ import { touchType } from "../host/touch-type";
 import { memo, select } from "../state/bind";
 import { chatStill, comingChatWidth } from "../ui/motion/chat-width";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
-import type { PartMatch } from "../stores/transcript-search";
 import { isNearEnd, readActiveTurn, type ScrollPlace } from "./active-turn";
 import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
 import { createHoverPause } from "./hover-pause";
@@ -334,7 +333,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
     track();
     frame = requestAnimationFrame(step);
   };
-  const holdMatch = (target: RowAnchor, match: PartMatch) => {
+  const holdMatch: TranscriptView["holdMatch"] = (target, measureMatch) => {
     stopHold();
     follow.release();
     const alignRow = () => {
@@ -345,11 +344,10 @@ export function createTranscriptScroll(props: TranscriptProps) {
     };
     let own: { cancel: () => void } | null = null;
     own = holdMatchInMiddle({
-      match,
       list: () => list,
       floor: () => props.floor?.(),
       alignRow,
-      measureMatch: store.search.measureMatch,
+      measureMatch,
       onEnd: () => {
         if (own && hold === own) hold = null;
         track();
@@ -489,6 +487,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
     if (store.rows().length > 0) follow.scrolled(place);
     reportScrolled(event);
     selection?.scrolled();
+    store.quotes.scrolled();
     if (history) nearStart.set(event.offset.y < event.size.height * HISTORY_REACH_VIEWPORTS);
     reportGeometry();
     if (props.onView && store.rows().length > 0) track();
