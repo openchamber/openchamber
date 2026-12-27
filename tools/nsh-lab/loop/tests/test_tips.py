@@ -45,6 +45,27 @@ class TipTests(unittest.TestCase):
         web = (Path(__file__).resolve().parents[4] / "packages/web/package.json").read_text()
         self.assertIn(self.w.REACT_BUILD, web)
 
+    def test_the_built_react_page_is_kept_only_while_nothing_it_is_made_of_changed(self):
+        git = ["git", "-C", str(self.root / "repo"), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", str(self.root / "repo")], check=True)
+
+        def commit(path, text):
+            file = self.root / "repo" / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-qm", path], check=True)
+            return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+        last = commit("postcss.config.js", "one")
+        self.put(self.w.TIPS / last, "files/repo/packages/web/dist/index.html", "page")
+        (self.w.TIPS / "current").write_text(last)
+        for path, kept in (("packages/nsh/a.ts", True), ("postcss.config.js", False)):
+            stage = self.w.TIPS / f".{path.replace('/', '_')}"
+            self.w.reuse(git, commit(path, "two"), stage)
+            self.assertEqual((stage / "files/repo/packages/web/dist/index.html").exists(), kept, path)
+            subprocess.run([*git, "reset", "-q", "--hard", last], check=True)
+
     def test_an_equal_file_is_shared_with_the_older_time(self):
         old, new = self.both("files/repo/a.rs")
         self.assertGreater(self.share(), 0)

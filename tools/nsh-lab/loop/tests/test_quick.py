@@ -183,8 +183,9 @@ class PairTests(unittest.TestCase):
         self.assertEqual((self.compare()[0], self.played), (None, []))
 
     def test_an_edit_of_react_and_an_unlanded_kit_take_servers_of_their_own(self):
-        (self.root / "place/changes.json").write_text('["packages/ui/a.ts"]')
-        self.assertIsNone(self.compare()[0])
+        for path in ("packages/ui/a.ts", "postcss.config.js"):
+            (self.root / "place/changes.json").write_text(json.dumps([path]))
+            self.assertIsNone(self.compare()[0], path)
         (self.root / "place/changes.json").write_text("[]")
         self.w.OWN = True
         self.assertIsNone(self.compare()[0])

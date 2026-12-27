@@ -25,7 +25,7 @@ LANES, SPARE, ROOM = 4, 4, 8
 # Another number after a change of how a server here is started.
 MADE = b"3"
 # What the server, React's page and the player are made of. An edit of these needs `loop pair`.
-PARTS = ("packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock", "bun-patches", "scripts/design", "scripts/perf", "scripts/lib")
+PARTS = ("packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "postcss.config.js", "bun.lock", "bun-patches", "scripts/design", "scripts/perf", "scripts/lib")
 PLAYER = ("play.mjs", "side.mjs", "driver.mjs", "motion.mjs", "page-kit.js", "held-clock.js", "proxy.mjs", "pages.mjs")
 KEPT_DAYS = 4
 # Where the client reads the pictures from. All words go to stderr meanwhile.
@@ -266,7 +266,7 @@ def leave(w, name):
 
 def not_ours(place):
     """Edits of what the servers here, React's page or the player are made of."""
-    return [path for path in json.loads((place.folder / "changes.json").read_text()) if path.startswith(tuple(f"{part}/" for part in PARTS if "." not in part) + ("bun.lock",))]
+    return [path for path in json.loads((place.folder / "changes.json").read_text()) if path.startswith(tuple(part if "." in part else f"{part}/" for part in PARTS))]
 
 
 def free_memory():

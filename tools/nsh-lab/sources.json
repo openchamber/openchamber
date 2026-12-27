@@ -1342,7 +1342,7 @@
     },
     "loop/quick.py": {
       "executable": false,
-      "sha256": "bb435c4ebf277446630b38c0aabf606d395ba2ef513232062beacfca4177df2b"
+      "sha256": "99b12721e0c065c7352a974afe601b6cb34abf9c9d89c57b0ed7318096acad73"
     },
     "loop/react.config.ts": {
       "executable": false,
@@ -2082,7 +2082,7 @@
     },
     "loop/tests/test_quick.py": {
       "executable": false,
-      "sha256": "1a6ccfd9d904e7b9cd1bd2b8520d509f8c1392793afd1ed6730c9ad9deb104b0"
+      "sha256": "c48408597fda568c30d576cf22f0be31b40e6b7872bd0cbacc26b01e0e3c571a"
     },
     "loop/tests/test_registrations.mjs": {
       "executable": false,
@@ -2106,7 +2106,7 @@
     },
     "loop/tests/test_tips.py": {
       "executable": false,
-      "sha256": "3035e6a48a47da414b18e43da6a6f00b70bd6c606468b653a7ba9ee45908e333"
+      "sha256": "f67e7ff3a10262a6cbbe4276bbd409e89eaf7c1a28766238fbc25a11bcff8a27"
     },
     "loop/tests/test_visual_backlog.py": {
       "executable": false,
@@ -2126,7 +2126,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "babbf334900ac1aaf2e634b8342b68d0bec68adab85de6cec12ca6d3637e6310"
+      "sha256": "b6494a126e2073af7c7926188269428a5cfeaa56bda3fac7a40decc1723331cc"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

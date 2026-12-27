@@ -2725,7 +2725,7 @@ def watch_probe(place):
 
 
 # What React's page and, but for the first, the server are made of.
-REACT_PARTS = "packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock", "bun-patches"
+REACT_PARTS = "packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "postcss.config.js", "bun.lock", "bun-patches"
 
 
 def reuse(git, commit, stage):
