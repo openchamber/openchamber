@@ -370,6 +370,12 @@ describe('when to link', () => {
     expect(entries[MEMORY]).toBe('');
   });
 
+  test('says the ok/data wrapper is tools.openchamber only and MCP tools return their payload as-is', () => {
+    expect(WAIT_GUIDANCE).toContain('check ok before data. That wrapper is tools.openchamber only');
+    expect(WAIT_GUIDANCE).toContain('bm_read is flat');
+    expect(WAIT_GUIDANCE).toContain('bm_search is {result:{results}}');
+  });
+
   test('control actions share the Code Mode call path and leave subagent work alone', () => {
     expect(SESSION_LINK_GUIDANCE).toContain('tools.openchamber inside execute');
     expect(SESSION_LINK_GUIDANCE).toContain('if execute is unavailable call openchamber directly');
