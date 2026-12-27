@@ -5,7 +5,7 @@ import process from "node:process"
 
 const REPO = process.env.LOOP_REPO
 export const WORK = process.env.LOOP_WORK
-const { launchChrome, reservePort, resolveChrome, resolveProfileDir, wait, CdpClient } = await import(join(REPO, "scripts/perf/cdp.mjs"))
+const { launchChrome, resolveChrome, resolveProfileDir, wait, CdpClient } = await import(join(REPO, "scripts/perf/cdp.mjs"))
 export const { clockScript, steadyCssScript, LOCALE, TIMEZONE, fixedNow } = await import(join(REPO, "scripts/lib/steady-page.mjs"))
 const { Page } = await import(join(REPO, "scripts/design/shots.mjs"))
 export { wait }
@@ -362,13 +362,16 @@ export class Side {
 }
 
 export const launch = async ({ touch = false } = {}) => {
-  const port = await reservePort()
+  // Chrome takes a free port itself and writes it down. One reserved before could go to another Chrome first, and two plays then
+  // shared a browser until the first of them closed it.
+  let port
   const profile = resolveProfileDir(undefined, "nsh-loop")
-  const child = launchChrome({ chrome: resolveChrome(process.env.CHROME_BINARY), profileDir: profile.dir, port, headless: true, extraArgs: ["--window-size=1454,841", "--hide-scrollbars", `--lang=${LOCALE}`, ...(touch ? [] : [MOUSE])] })
+  const child = launchChrome({ chrome: resolveChrome(process.env.CHROME_BINARY), profileDir: profile.dir, port: 0, headless: true, extraArgs: ["--window-size=1454,841", "--hide-scrollbars", `--lang=${LOCALE}`, ...(touch ? [] : [MOUSE])] })
   profile.removeAfter(child)
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
     try {
+      port = Number(readFileSync(join(profile.dir, "DevToolsActivePort"), "utf8").split("\n")[0])
       const response = await fetch(`http://127.0.0.1:${port}/json/version`)
       if (response.ok) break
     } catch {

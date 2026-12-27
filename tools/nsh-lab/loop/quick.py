@@ -23,7 +23,7 @@ MOST, WARM, RESTS = 14, 4, 20 * 60
 # Servers that one pair plays on at the same time, servers that pairs leave to `loop try`, and GiB that must be free before a pair starts one more.
 LANES, SPARE, ROOM = 4, 4, 8
 # Another number after a change of how a server here is started.
-MADE = b"2"
+MADE = b"3"
 # What the server, React's page and the player are made of. An edit of these needs `loop pair`.
 PARTS = ("packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock", "bun-patches", "scripts/design", "scripts/perf", "scripts/lib")
 PLAYER = ("play.mjs", "side.mjs", "driver.mjs", "motion.mjs", "page-kit.js", "held-clock.js", "proxy.mjs", "pages.mjs")

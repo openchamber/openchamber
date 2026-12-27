@@ -181,6 +181,8 @@ exec setpriv --reuid "$1" --regid "$2" --init-groups "${@:3}"'''
 # temporary folder too, so each has its own of that as well.
 STAND = REPO / "tmp/ui-shots"
 MOUNT_STAND = f'''mount --bind {STAND}/seed "$1/ui-shots/seed" && mount --rbind "$1/ui-shots" {STAND} && mount --bind "$1/tmp" {MOUNT}/tmp && shift && exec "$@"'''
+# Steps of one scenario play on these at the same time, and some put an extension or a picture under a fixed name in /tmp.
+MOUNT_STAGE = f'mount --bind "$1/host-tmp" /tmp && {MOUNT_STAND}'
 SIDES = ("react", "nsh", "tip", "before")
 
 
@@ -2300,11 +2302,12 @@ def start_stands(place, sides, page="site"):
         stand = folder / side
         (stand / "ui-shots/seed").mkdir(parents=True)
         (stand / "tmp").mkdir()
+        (stand / "host-tmp").mkdir()
         ports, log = {app: free[side, app] for app in SIDES}, stand / "pages.log"
         build.write(stand / "ports.json", json.dumps(ports))
         # From the evening of 25 December on, 3965 servers ended within 6 s and 84 not within 90, and each of those held its command that long.
         unit(f"{place.unit}-stand-{side}", *timed(place), *leave_result(stand / "ended"), "-p", "TimeoutStopSec=15", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
-             *place.inside(*pages_command(place, ports, stand / "stand.json", page), through=("unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_STAND, "_", str(stand))))
+             *place.inside(*pages_command(place, ports, stand / "stand.json", page), through=("unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_STAGE if place.name.startswith("stage_") else MOUNT_STAND, "_", str(stand))))
 
 
 def lost_stand(place, sides):
