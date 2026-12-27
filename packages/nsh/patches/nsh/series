@@ -252,3 +252,4 @@ web-menu-key-middle.patch
 text-view-cell-disclosures.patch
 web-field-selection-color.patch
 terminal-hold-size.patch
+text-view-nested-footnotes.patch

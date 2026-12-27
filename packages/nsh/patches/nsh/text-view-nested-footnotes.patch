@@ -1,0 +1,523 @@
+diff --git a/crates/nsh-base/src/text_view/markdown/incremental.rs b/crates/nsh-base/src/text_view/markdown/incremental.rs
+--- a/crates/nsh-base/src/text_view/markdown/incremental.rs
++++ b/crates/nsh-base/src/text_view/markdown/incremental.rs
+@@ -1318,6 +1318,7 @@ impl Prefix {
+         if let Some((last, before)) = nodes.split_last() {
+             // A definition in a block that is closed stays: so does the
+             // need to read the whole text.
++            let defines = |node: &Node| defines(node) || hides_note(parser, tree.source, node);
+             self.whole = before.iter().any(defines);
+             if self.whole || defines(last) {
+                 // A definition changes the blocks before the boundary too
+@@ -1494,7 +1495,7 @@ impl Edit {
+                     definitions.push_str("\n\n");
+                     defined += 1;
+                 }
+-                _ if defines(node) => return None,
++                _ if defines(node) || hides_note(parser, source, node) => return None,
+                 _ => {}
+             }
+         }
+@@ -1518,7 +1519,7 @@ impl Edit {
+         let order = converter
+             .footnote_order
+             .iter()
+-            .map(|id| (*id).to_owned())
++            .cloned()
+             .collect();
+         // The footnotes' headings are slugged after every block's
+         // (`Edit::apply`).
+@@ -1536,7 +1537,7 @@ impl Edit {
+             definitions,
+             defined,
+             headings: trace.headings,
+-            notes: trace.notes.into_iter().map(str::to_owned).collect(),
++            notes: trace.notes,
+             order,
+             noted_headings,
+         };
+@@ -1632,6 +1633,7 @@ impl Edit {
+             || inside.iter().any(|n| {
+                 matches!(n, Node::Html(_))
+                     || defines(n)
++                    || hides_note(parser, tree.source, n)
+                     || n.position().is_none_or(|p| p.end.offset > defined_at)
+             })
+         {
+@@ -1659,8 +1661,8 @@ impl Edit {
+             converter.slugger.slug(heading);
+         }
+         for (i, id) in self.order.iter().enumerate() {
+-            converter.footnote_order.push(id.as_str());
+-            converter.footnote_index.insert(id.as_str(), i as u32 + 1);
++            converter.footnote_order.push(id.clone());
++            converter.footnote_index.insert(id.clone(), i as u32 + 1);
+         }
+         converter.trace = Some(super::Trace::default());
+         let mut read = Vec::new();
+@@ -1685,11 +1687,7 @@ impl Edit {
+         // new, unless the footnotes, slugged after every block, have some.
+         let new_headings = last == spans.len() && !self.noted_headings;
+         if (!new_headings && trace.headings[..] != self.headings[headings.clone()])
+-            || !trace
+-                .notes
+-                .iter()
+-                .copied()
+-                .eq(self.notes[notes].iter().map(String::as_str))
++            || trace.notes[..] != self.notes[notes]
+         {
+             return None;
+         }
+@@ -2086,6 +2084,20 @@ fn shift(node: &mut Node, offset: usize, lines: usize) {
+     }
+ }
+ 
++/// Whether a disclosure in `node` may define a footnote that this tree does
++/// not show: its body is a text of its own (`Converter::nested`), and a
++/// definition right below the summary is part of the tag's block here. A
++/// guess: a wrong one has the text read whole.
++fn hides_note(parser: &Parser, source: &str, node: &Node) -> bool {
++    reads_disclosures(parser)
++        && node
++            .position()
++            .and_then(|p| source.get(p.start.offset..p.end.offset))
++            .is_some_and(|text| {
++                text.contains("[^") && text.contains("]:") && disclosure::contains(text, "<details")
++            })
++}
++
+ /// Whether a definition of a link or a footnote is in `node`.
+ fn defines(node: &Node) -> bool {
+     let mut stack = vec![node];
+diff --git a/crates/nsh-base/src/text_view/markdown/mod.rs b/crates/nsh-base/src/text_view/markdown/mod.rs
+--- a/crates/nsh-base/src/text_view/markdown/mod.rs
++++ b/crates/nsh-base/src/text_view/markdown/mod.rs
+@@ -28,7 +28,7 @@ mod streaming;
+ #[cfg(test)]
+ mod tests;
+ 
+-use std::{borrow::Cow, collections::HashMap};
++use std::{borrow::Cow, collections::HashMap, rc::Rc};
+ 
+ use markdown::{
+     ParseOptions,
+@@ -479,8 +479,11 @@ struct Converter<'a> {
+     footnote_definitions: HashMap<&'a str, (&'a str, &'a mdast::FootnoteDefinition)>,
+     /// Identifiers of the footnotes referred to, in the order of their
+     /// first reference.
+-    footnote_order: Vec<&'a str>,
+-    footnote_index: HashMap<&'a str, u32>,
++    footnote_order: Vec<String>,
++    footnote_index: HashMap<String, u32>,
++    /// The definitions in Markdown read on its own (`Converter::nested`), by
++    /// identifier, with the text that holds them.
++    nested_notes: HashMap<String, Rc<NestedText>>,
+     slugger: Slugger,
+     /// How deep the reading is.
+     depth: usize,
+@@ -489,15 +492,22 @@ struct Converter<'a> {
+     preserve_line_breaks: bool,
+     /// What the anchors and the footnote numbers of the blocks read depend
+     /// on, recorded when set (`incremental::Edit`).
+-    trace: Option<Trace<'a>>,
++    trace: Option<Trace>,
+ }
+ 
+ /// The texts of the headings read (what their anchors are made of) and the
+ /// identifiers of the footnotes referred to, each in order.
+ #[derive(Default)]
+-struct Trace<'a> {
++struct Trace {
+     headings: Vec<String>,
+-    notes: Vec<&'a str>,
++    notes: Vec<String>,
++}
++
++/// Markdown read on its own that defines footnotes, kept until the
++/// document's footnotes are read.
++struct NestedText {
++    source: String,
++    root: Mdast,
+ }
+ 
+ impl<'a> Converter<'a> {
+@@ -510,6 +520,7 @@ impl<'a> Converter<'a> {
+             footnote_definitions: HashMap::new(),
+             footnote_order: Vec::new(),
+             footnote_index: HashMap::new(),
++            nested_notes: HashMap::new(),
+             slugger: Slugger::default(),
+             depth: 0,
+             preserve_line_breaks: parser.options.preserve_line_breaks,
+@@ -591,16 +602,41 @@ impl<'a> Converter<'a> {
+     fn footnotes(&mut self) -> Vec<Footnote> {
+         let mut footnotes = Vec::new();
+         let mut i = 0;
+-        while let Some(&id) = self.footnote_order.get(i) {
++        while let Some(id) = self.footnote_order.get(i).cloned() {
+             i += 1;
+-            let Some(&(source, def)) = self.footnote_definitions.get(id) else {
++            let mut children = Vec::new();
++            let label = if let Some(text) = self.nested_notes.get(&id).cloned() {
++                let (text, stubs) = match self.with_known(&id, &text) {
++                    Some((known, stubs)) => (Rc::new(known), stubs),
++                    None => (text, 0),
++                };
++                let mut inner = Converter::new(self.parser, &[], self.conversion);
++                inner.source = &text.source;
++                inner.collect(&text.source, &text.root);
++                for (name, def) in &self.definitions {
++                    if let Some(found) = inner.definitions.get_mut(name)
++                        && found.position.as_ref().is_some_and(|p| p.start.offset < stubs)
++                    {
++                        *found = *def;
++                    }
++                }
++                let Some(&(_, def)) = inner.footnote_definitions.get(id.as_str()) else {
++                    continue;
++                };
++                self.read_with(&mut inner, &def.children, &mut children);
++                for (id, text) in inner.nested_notes {
++                    self.nested_notes.entry(id).or_insert(text);
++                }
++                def.label.clone()
++            } else if let Some(&(source, def)) = self.footnote_definitions.get(id.as_str()) {
++                self.source = source;
++                self.blocks_into(&def.children, &mut children);
++                def.label.clone()
++            } else {
+                 continue;
+             };
+-            self.source = source;
+-            let mut children = Vec::new();
+-            self.blocks_into(&def.children, &mut children);
+             footnotes.push(Footnote {
+-                label: def.label.clone().unwrap_or_else(|| def.identifier.clone()),
++                label: label.unwrap_or(id),
+                 index: i as u32,
+                 children,
+             });
+@@ -608,6 +644,42 @@ impl<'a> Converter<'a> {
+         footnotes
+     }
+ 
++    /// `text` read again after stubs of the document's definitions it lacks,
++    /// and where the stubs end. `markdown-rs` resolves a reference only to a
++    /// definition of the same parse. `None` when the note `id` refers to
++    /// nothing or no definition is missing.
++    fn with_known(&self, id: &str, text: &NestedText) -> Option<(NestedText, usize)> {
++        let mut own = Converter::new(self.parser, &[], self.conversion);
++        own.collect(&text.source, &text.root);
++        let (_, def) = own.footnote_definitions.get(id)?;
++        let start = def.children.first()?.position()?.start.offset;
++        let end = def.position.as_ref()?.end.offset;
++        if !text.source.get(start..end)?.contains('[') {
++            return None;
++        }
++        let mut source = String::new();
++        let nested = self.nested_notes.keys().map(String::as_str);
++        for name in self.footnote_definitions.keys().copied().chain(nested) {
++            if !own.footnote_definitions.contains_key(name) {
++                source.extend(["[^", name, "]: x\n\n"]);
++            }
++        }
++        for name in self.definitions.keys() {
++            if !own.definitions.contains_key(name) {
++                source.extend(["[", name, "]: x\n\n"]);
++            }
++        }
++        if source.is_empty() {
++            return None;
++        }
++        // The rule keeps an indented start of the text out of the last stub.
++        source.push_str("***\n\n");
++        let stubs = source.len();
++        source.push_str(&text.source);
++        let root = tree(self.parser, &source, false).root;
++        Some((NestedText { source, root }, stubs))
++    }
++
+     /// A context for plugins reading with this converter.
+     fn offer_block(&mut self, node: &Node) -> Option<Block> {
+         let parser = self.parser;
+@@ -717,6 +789,7 @@ impl<'a> Converter<'a> {
+                     .flatten();
+                 let mut children = Vec::new();
+                 if let Some(text) = self.quoted_disclosure(node) {
++                    let at = start_of(node);
+                     let text = match &alert {
+                         Some(_) => text
+                             .find("[!")
+@@ -724,7 +797,7 @@ impl<'a> Converter<'a> {
+                             .map_or("", |(_, rest)| rest),
+                         None => text.as_str(),
+                     };
+-                    let children = self.nested(text);
++                    let children = self.nested(text, at);
+                     out.push(Block::Blockquote { children, alert: alert.map(|(alert, _)| alert) });
+                     return;
+                 }
+@@ -924,7 +997,7 @@ impl<'a> Converter<'a> {
+             content.clear();
+         }
+         TableCell {
+-            children: self.disclosed(run.pieces),
++            children: self.disclosed(run.pieces, start_of(&nodes[0])),
+             ..TableCell::new(content)
+         }
+     }
+@@ -937,25 +1010,26 @@ impl<'a> Converter<'a> {
+             return None;
+         }
+         let run = disclosure::run(self.parser, self.source, nodes, at).ok()??;
++        let start = start_of(&nodes[at]);
+         if let Node::Paragraph(paragraph) = &nodes[at] {
+             let content = self.content(&paragraph.children[..run.before]);
+             if !is_blank(&content) {
+                 out.push(Block::paragraph(content));
+             }
+         }
+-        out.extend(self.disclosed(run.pieces));
++        out.extend(self.disclosed(run.pieces, start));
+         Some(run.last)
+     }
+ 
+-    /// The blocks of `pieces`.
+-    fn disclosed(&mut self, pieces: Vec<disclosure::Piece<'_>>) -> Vec<Block> {
++    /// The blocks of `pieces`, which start at `at`.
++    fn disclosed(&mut self, pieces: Vec<disclosure::Piece<'_>>, at: usize) -> Vec<Block> {
+         let mut out = Vec::new();
+         for piece in pieces {
+             match piece {
+-                disclosure::Piece::Markdown(text) => out.extend(self.nested(text)),
++                disclosure::Piece::Markdown(text) => out.extend(self.nested(text, at)),
+                 disclosure::Piece::Disclosure(found) => {
+-                    let (level, summary) = self.disclosure_summary(found.summary);
+-                    let children = self.nested(found.body);
++                    let (level, summary) = self.disclosure_summary(found.summary, at);
++                    let children = self.nested(found.body, at);
+                     out.push(Block::Details { open: found.open, summary, level, children });
+                 }
+             }
+@@ -965,12 +1039,12 @@ impl<'a> Converter<'a> {
+ 
+     /// A summary is one line of text: a paragraph's content, a heading's
+     /// with its level, anything else as written.
+-    fn disclosure_summary(&mut self, summary: &str) -> (Option<u8>, Vec<Inline>) {
++    fn disclosure_summary(&mut self, summary: &str, at: usize) -> (Option<u8>, Vec<Inline>) {
+         let (level, text) = match disclosure::heading(summary) {
+             Some((level, text)) => (Some(level), text),
+             None => (None, summary),
+         };
+-        let content = match self.nested(text).into_iter().next() {
++        let content = match self.nested(text, at).into_iter().next() {
+             Some(Block::Paragraph { content, .. }) => content,
+             _ => vec![Inline::Text { text: text.trim().to_owned() }],
+         };
+@@ -990,28 +1064,66 @@ impl<'a> Converter<'a> {
+     }
+ 
+     /// Markdown `source` out of the text being read, as deep as the reading
+-    /// is, its anchors told apart from the text's.
+-    fn nested(&mut self, source: &str) -> Vec<Block> {
+-        let trees = [tree(self.parser, source, false)];
+-        let mut inner = Converter::new(self.parser, &trees, self.conversion);
+-        inner.source = source;
+-        inner.depth = self.depth;
+-        inner.slugger = std::mem::take(&mut self.slugger);
+-        inner.trace = self.trace.is_some().then(Trace::default);
++    /// is, its anchors told apart from the text's and its footnotes the
++    /// document's. The node it is in starts at `at`.
++    fn nested(&mut self, source: &str, at: usize) -> Vec<Block> {
++        let tree = tree(self.parser, source, false);
+         let mut blocks = Vec::new();
+-        if let Some(children) = trees[0].root.children() {
+-            inner.blocks_into(children, &mut blocks);
+-        }
+-        for note in inner.footnotes() {
+-            blocks.extend(note.children);
++        let (mut notes, own) = {
++            let mut inner =
++                Converter::new(self.parser, std::slice::from_ref(&tree), self.conversion);
++            inner.source = source;
++            if let Some(children) = tree.root.children() {
++                self.read_with(&mut inner, children, &mut blocks);
++            }
++            let own: Vec<String> = inner
++                .footnote_definitions
++                .keys()
++                .filter(|id| !inner.nested_notes.contains_key(**id))
++                .map(|id| (*id).to_owned())
++                .collect();
++            (inner.nested_notes, own)
++        };
++        if !own.is_empty() {
++            let text = Rc::new(NestedText {
++                source: source.to_owned(),
++                root: tree.root,
++            });
++            notes.extend(own.into_iter().map(|id| (id, text.clone())));
+         }
+-        self.slugger = std::mem::take(&mut inner.slugger);
+-        if let (Some(trace), Some(read)) = (&mut self.trace, inner.trace) {
+-            trace.headings.extend(read.headings);
++        // The first definition of a name wins. This tree has most of the
++        // nested ones too, read without the end of what they are in, so only
++        // one before the node counts as earlier.
++        for (id, text) in notes {
++            let earlier = self
++                .footnote_definitions
++                .get(id.as_str())
++                .is_some_and(|(source, def)| {
++                    std::ptr::eq(*source, self.source)
++                        && def.position.as_ref().is_some_and(|p| p.start.offset < at)
++                });
++            if !earlier {
++                self.nested_notes.entry(id).or_insert(text);
++            }
+         }
+         blocks
+     }
+ 
++    /// Reads `nodes` with `inner`, a converter of another text, which goes on
++    /// with this one's anchors and footnote numbers.
++    fn read_with(&mut self, inner: &mut Converter<'_>, nodes: &[Node], out: &mut Vec<Block>) {
++        inner.depth = self.depth;
++        inner.slugger = std::mem::take(&mut self.slugger);
++        inner.footnote_order = std::mem::take(&mut self.footnote_order);
++        inner.footnote_index = std::mem::take(&mut self.footnote_index);
++        inner.trace = self.trace.take();
++        inner.blocks_into(nodes, out);
++        self.slugger = std::mem::take(&mut inner.slugger);
++        self.footnote_order = std::mem::take(&mut inner.footnote_order);
++        self.footnote_index = std::mem::take(&mut inner.footnote_index);
++        self.trace = inner.trace.take();
++    }
++
+     /// An HTML element whose opening and closing tags are blocks of their
+     /// own with Markdown between them (`<details>`, a blank line, Markdown,
+     /// `</details>`): read as one element holding the Markdown's blocks.
+@@ -1257,21 +1369,19 @@ impl<'a> Converter<'a> {
+                 None => self.literal(node, out),
+             },
+             Node::FootnoteReference(note) => {
+-                let Some((&id, _)) = self
+-                    .footnote_definitions
+-                    .get_key_value(note.identifier.as_str())
+-                else {
++                let id = note.identifier.as_str();
++                if !self.footnote_definitions.contains_key(id) {
+                     return self.literal(node, out);
+-                };
++                }
+                 if let Some(trace) = &mut self.trace {
+-                    trace.notes.push(id);
++                    trace.notes.push(id.to_owned());
+                 }
+                 let index = match self.footnote_index.get(id) {
+                     Some(&index) => index,
+                     None => {
+-                        self.footnote_order.push(id);
++                        self.footnote_order.push(id.to_owned());
+                         let index = self.footnote_order.len() as u32;
+-                        self.footnote_index.insert(id, index);
++                        self.footnote_index.insert(id.to_owned(), index);
+                         index
+                     }
+                 };
+@@ -1365,6 +1475,11 @@ impl<'a> Converter<'a> {
+     }
+ }
+ 
++/// Where `node` starts in the source of its tree.
++fn start_of(node: &Node) -> usize {
++    node.position().map_or(0, |p| p.start.offset)
++}
++
+ /// Whether disclosures are read although HTML is text.
+ fn reads_disclosures(parser: &Parser) -> bool {
+     parser.options.disclosures && !parser.options.html
+diff --git a/crates/nsh-base/src/text_view/markdown/tests.rs b/crates/nsh-base/src/text_view/markdown/tests.rs
+--- a/crates/nsh-base/src/text_view/markdown/tests.rs
++++ b/crates/nsh-base/src/text_view/markdown/tests.rs
+@@ -2027,3 +2027,80 @@ fn a_disclosure_in_a_table_cell_is_a_block_of_the_cell() {
+     assert_eq!(table.rows[2][0].children, vec![details(true, "o", vec![p(vec![t("rest")])])]);
+     assert_eq!(table.rows[2][1], TableCell::new(vec![t("z")]));
+ }
++
++fn reads_disclosures(streaming: bool) -> Parser {
++    Parser::new().options(MarkdownOptions {
++        html: false,
++        disclosures: true,
++        streaming,
++        ..MarkdownOptions::default()
++    })
++}
++
++#[test]
++fn footnotes_in_disclosures_are_the_documents() {
++    let read = |text: &str| reads_disclosures(false).markdown(text);
++    let notes = |text: &str| -> Vec<String> {
++        let shown = |note: &super::super::Footnote| {
++            let text: Vec<String> = note.children.iter().map(Block::plain_text).collect();
++            format!("{} {}: {}", note.index, note.label, text.join("|"))
++        };
++        read(text).footnotes.iter().map(shown).collect()
++    };
++    let inside = |block: &Block| -> Vec<String> {
++        match block {
++            Block::Details { children, .. } => children.iter().map(Block::plain_text).collect(),
++            other => panic!("not a disclosure: {other:?}"),
++        }
++    };
++    let text = "Out[^o]\n\n<details><summary>S</summary>\n\nIn[^i]\n\n[^i]: inner[^n]\n\n[^n]: more\n\n</details>\n\nAgain[^i] and[^l]\n\n[^o]: outer\n\n[^l]: last";
++    assert_eq!(notes(text), ["1 o: outer", "2 i: inner[4]", "3 l: last", "4 n: more"]);
++    assert_eq!(inside(&read(text).blocks[1]), ["In[2]"]);
++    assert_eq!(read(text).blocks[2].plain_text(), "Again[2] and[3]");
++
++    let quoted = "Out[^o]\n\n> <details><summary>q</summary>\n>\n> In[^i]\n>\n> [^i]: inner\n>\n> </details>\n\n[^o]: outer";
++    assert_eq!(notes(quoted), ["1 o: outer", "2 i: inner"]);
++    match &read(quoted).blocks[1] {
++        Block::Blockquote { children, .. } => assert_eq!(inside(&children[0]), ["In[2]"]),
++        other => panic!("not a quote: {other:?}"),
++    }
++
++    // A note's text refers to what is defined elsewhere in the document.
++    let outward = "Out[^a]\n\n<details><summary>S</summary>\n\n[^a]: see[^b]\n\n</details>\n\n[^b]: final";
++    assert_eq!(notes(outward), ["1 a: see[2]", "2 b: final"]);
++    let beside = "Out[^a]\n\n> [^a]: see[^b]\n>\n> <details><summary>S</summary>\n>\n> In\n>\n> </details>\n\n[^b]: final";
++    assert_eq!(notes(beside), ["1 a: see[2]", "2 b: final"]);
++    let linked = "Out[^a]\n\n<details><summary>S</summary>\n\n[^a]: see [x][u]\n\n</details>\n\n[u]: https://example.com";
++    match &read(linked).footnotes[0].children[0] {
++        Block::Paragraph { content, .. } => assert!(
++            matches!(&content[1], Inline::Link { url, .. } if url == "https://example.com"),
++            "{content:?}"
++        ),
++        other => panic!("not a paragraph: {other:?}"),
++    }
++
++    // Right below the summary the document's own tree has no definition.
++    let tight = "<details><summary>S</summary>\n[^a]: tight\n\nIn[^a]</details>";
++    assert_eq!(notes(tight), ["1 a: tight"]);
++    assert_eq!(notes(&format!("[^a]: before\n\n{tight}")), ["1 a: before"]);
++    assert_eq!(notes(&format!("{tight}\n\n[^a]: after")), ["1 a: tight"]);
++}
++
++#[test]
++fn growing_footnotes_in_disclosures_read_as_the_whole_text() {
++    let texts = [
++        "Out[^o]\n\n<details><summary>S</summary>\n\nIn[^i]\n\n[^i]: inner\n\n</details>\n\nAgain[^i] and[^l]\n\n[^o]: outer\n\n[^l]: last\n\nend\n",
++        "Start\n\nmore\n\n<details><summary>S</summary>\nIn[^i]\n\n</details>\n\nmid\n\n<details><summary>T</summary>\n[^t]: tight\n\nT[^t]\n\n</details>\n\nafter\n\nlast\n",
++        "Out[^a]\n\n<details><summary>S</summary>\n\n[^a]: see[^b] [x][u]\n\n</details>\n\n[^b]: final\n\n[u]: https://example.com\n\nend\n",
++    ];
++    for text in texts {
++        for streaming in [true, false] {
++            let mut stream = super::super::MarkdownStream::new(reads_disclosures(streaming));
++            for end in 1..=text.len() {
++                let shown = &text[..end];
++                let whole = reads_disclosures(streaming).markdown(shown);
++                assert_eq!(stream.update(shown.to_owned()), whole, "{shown:?}");
++            }
++        }
++    }
++}
