@@ -1,4 +1,4 @@
-import { cleanup, effect, untracked } from "nsh";
+import { cleanup, computed, effect, untracked } from "nsh";
 
 import { setComposerFocusForwarder } from "@/components/chat/composer/editor/dom";
 import { useInputStore, type ComposerAddress } from "@/sync/input-store";
@@ -6,6 +6,7 @@ import { useInputStore, type ComposerAddress } from "@/sync/input-store";
 import type { ComposerApi } from "../../ui/composer/Composer";
 import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
 import { renamingSession } from "../../ui/session-row-rename";
+import { firstChatShown, watchEarlyField } from "../../web/page/start/early-field";
 import { pageHoldsFocus } from "../../web/page/start/first-focus";
 import { setComposerKeyRedirect, setPinnedKeyRedirect } from "./composer-key-redirect";
 
@@ -62,6 +63,14 @@ export function bindComposerFocus(options: {
       if (!pageHoldsFocus() && !untracked(renamingSession)) editor.focus();
     }, 0);
     return () => clearTimeout(timer);
+  });
+
+  const isDraftOpen = computed(() => options.draftOpen());
+  effect(() => {
+    const editor = api();
+    if (!editor) return;
+    if (isDraftOpen()) return watchEarlyField();
+    if (options.chatOpen()) firstChatShown(() => editor.focus());
   });
 
   let draftFocusTaken = false;
