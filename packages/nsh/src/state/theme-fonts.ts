@@ -57,7 +57,14 @@ function effectivePreferences(preferences: AppFontPreferences, enterpriseMode: b
   };
 }
 
-export function resolveAppFontTokens(preferences: AppFontPreferences, enterpriseMode: boolean): AppFontTokens {
+export type RegisteredFamilies = ReadonlyMap<string, string>;
+
+const withRegisteredFamily = (stack: string, source: FontFaceSource | undefined, registered: RegisteredFamilies): string => {
+  const family = source && registered.get(source.family);
+  return family ? stack.replace(JSON.stringify(source.family), JSON.stringify(family)) : stack;
+};
+
+export function resolveAppFontTokens(preferences: AppFontPreferences, enterpriseMode: boolean, registered: RegisteredFamilies): AppFontTokens {
   const effective = effectivePreferences(preferences, enterpriseMode);
   const defaultUi = UI_FONT_OPTION_MAP[DEFAULT_UI_FONT].stack;
   const defaultMono = CODE_FONT_OPTION_MAP[DEFAULT_MONO_FONT].stack;
@@ -68,8 +75,8 @@ export function resolveAppFontTokens(preferences: AppFontPreferences, enterprise
     ? customFontStack(effective.customMonoFont, defaultMono)
     : CODE_FONT_OPTION_MAP[effective.monoFont]?.stack ?? defaultMono;
   return {
-    "font-sans": chromiumFontStack(chosenUi),
-    "font-mono": chromiumFontStack(chosenMono),
+    "font-sans": chromiumFontStack(withRegisteredFamily(chosenUi, UI_FONT_OPTION_MAP[effective.uiFont]?.source, registered)),
+    "font-mono": chromiumFontStack(withRegisteredFamily(chosenMono, CODE_FONT_OPTION_MAP[effective.monoFont]?.source, registered)),
   };
 }
 
@@ -94,7 +101,10 @@ function sourceFiles(source: FontFaceSource): AppFontSource[] {
   }));
 }
 
-export function appFontSources(preferences: AppFontPreferences, enterpriseMode: boolean): AppFontSource[] {
+export type FontPolicy = { known: boolean; enterpriseMode: boolean };
+
+export function appFontSources(preferences: AppFontPreferences, { known, enterpriseMode }: FontPolicy): AppFontSource[] {
+  if (!known) return [];
   const effective = effectivePreferences(preferences, enterpriseMode);
   const ui = UI_FONT_OPTION_MAP[effective.uiFont]?.source;
   const mono = CODE_FONT_OPTION_MAP[effective.monoFont]?.source;

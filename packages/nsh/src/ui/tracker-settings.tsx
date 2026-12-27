@@ -12,6 +12,7 @@ import { t, translate } from "../lib/i18n";
 import { BusyDots } from "./busy-dots";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { GuestIcon } from "./guest-rail-icon";
 import { icons } from "./icons";
 import { Input } from "./input/input";
@@ -261,7 +262,7 @@ export function TrackerSettings(props: TrackerSettingsProps) {
   const serviceNote = () => (
     <>
       <If when={!view().connected && view().serviceLogin && view().status?.error}>
-        <Text testID={part("service-error")} class={cx(META, "text-status-error")} style={{ writingDirection: "auto" }}>{view().status?.error}</Text>
+        <Text testID={part("service-error")} class={cx(META, "text-status-error")} style={{ direction: textDirection(view().status?.error ?? "") }}>{view().status?.error}</Text>
       </If>
       <If when={!view().connected && view().serviceLogin && !view().status?.error && view().hasChecked && view().storedAccounts.length === 0}>
         <Text testID={part("service-hint")} class={cx(META, "text-muted-foreground")}>{view().serviceLogin?.hint}</Text>

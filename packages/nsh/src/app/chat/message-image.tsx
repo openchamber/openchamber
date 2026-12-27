@@ -32,8 +32,9 @@ export function createMessageImage() {
     try {
       const [content] = await Promise.all([readContent(), loadMarkdownRenderer()]);
       drawing.set({ width, content });
-      const enterprise = snapshot(useEnterprisePolicyStore).enterpriseMode || snapshot(useRoutingStore).enterpriseMode;
-      const image = pngBlob(await viewImage(VIEW_ID, appFontSources(snapshot(useUIStore), enterprise)));
+      const policy = snapshot(useEnterprisePolicyStore);
+      const fontPolicy = { known: policy.status === "known", enterpriseMode: policy.enterpriseMode || snapshot(useRoutingStore).enterpriseMode };
+      const image = pngBlob(await viewImage(VIEW_ID, appFontSources(snapshot(useUIStore), fontPolicy)));
       const copied = goal !== "file" && await copyPng(image);
       const saved = goal !== "clipboard";
       if (saved) downloadBrowserFile(fileName, image);

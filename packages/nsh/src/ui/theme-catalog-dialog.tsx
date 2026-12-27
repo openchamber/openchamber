@@ -10,6 +10,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { waitingBlink } from "./clock";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { Dialog, DialogContent, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
@@ -140,7 +141,7 @@ function VariantCard(props: { variant: Variant; selected: boolean; saved: boolea
         )}
         <View class="min-w-0 flex-1">
           <View class="min-w-0 flex-row items-baseline gap-1.5">
-            <Text class="min-w-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{props.variant.name}</Text>
+            <Text class="min-w-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ direction: textDirection(props.variant.name) }}>{props.variant.name}</Text>
             {props.saved ? <Text class="shrink-0 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-success-text">{t("settings.themeImport.installed")}</Text> : null}
           </View>
           {!ready() ? <Text class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error-text">{t("settings.themeImport.error.invalid")}</Text> : null}
@@ -330,7 +331,7 @@ export function ThemeCatalogDialog(props: ThemeCatalogDialogProps) {
             >
               <ExtensionIcon extension={extension} />
               <View class="min-w-0">
-                <Text class="truncate">{extension.label}</Text>
+                <Text class="truncate" style={{ direction: textDirection(extension.label) }}>{extension.label}</Text>
                 <Text class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{extension.namespace}</Text>
               </View>
             </Button>
@@ -402,7 +403,7 @@ export function ThemeCatalogDialog(props: ThemeCatalogDialogProps) {
       renderHeader={(closeButton) => (
         <View class="flex-row items-center gap-1 border-b border-oc-edge-muted py-2 ps-3 pe-3">
           {backButton()}
-          <Text role="header" class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{title()}</Text>
+          <Text role="header" class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground" style={{ direction: textDirection(title()) }}>{title()}</Text>
           {selectAll()}
           {closeButton}
         </View>
@@ -422,7 +423,7 @@ export function ThemeCatalogDialog(props: ThemeCatalogDialogProps) {
       <DialogContent testID={sub(props.testID, "popup")} class="max-w-2xl gap-3" forceBackdrop showCloseButton={false} accessibilityLabel={title()} accessibilityDescription={t("settings.themeImport.catalogHint")}>
         <View testID={sub(props.testID, "header")} class="min-h-7 flex-row items-center gap-1">
           {backButton()}
-          {searchStep() ? null : <DialogTitle class="min-w-0 truncate">{title()}</DialogTitle>}
+          {searchStep() ? null : <DialogTitle class="min-w-0 truncate" direction={textDirection(title())}>{title()}</DialogTitle>}
           {searchField()}
           {searchStep() ? <SettingsInfoHint>{t("settings.themeImport.catalogHint")}</SettingsInfoHint> : null}
           <View class="flex-1" />

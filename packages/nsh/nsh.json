@@ -190,6 +190,37 @@
           "pathPrefixes": ["/ip3/"]
         },
         {
+          "host": "cdn.jsdelivr.net",
+          "schemes": ["https"],
+          "methods": ["GET"],
+          "paths": [
+            "/gh/MacPaw/Fixel@f6ee910e98add47e830db87f1a754130506c11a2/fonts/webfonts/FixelText-Medium.woff2",
+            "/gh/MacPaw/Fixel@f6ee910e98add47e830db87f1a754130506c11a2/fonts/webfonts/FixelText-Regular.woff2",
+            "/gh/MacPaw/Fixel@f6ee910e98add47e830db87f1a754130506c11a2/fonts/webfonts/FixelText-SemiBold.woff2",
+            "/npm/@fontsource-variable/cascadia-code/files/cascadia-code-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/fira-code/files/fira-code-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/roboto-mono/files/roboto-mono-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/roboto/files/roboto-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/source-code-pro/files/source-code-pro-latin-wght-normal.woff2",
+            "/npm/@fontsource-variable/source-sans-3/files/source-sans-3-latin-wght-normal.woff2",
+            "/npm/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2",
+            "/npm/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2",
+            "/npm/@fontsource/commit-mono/files/commit-mono-latin-400-normal.woff2",
+            "/npm/@fontsource/commit-mono/files/commit-mono-latin-500-normal.woff2",
+            "/npm/@fontsource/commit-mono/files/commit-mono-latin-600-normal.woff2",
+            "/npm/@fontsource/iosevka/files/iosevka-latin-400-normal.woff2",
+            "/npm/@fontsource/iosevka/files/iosevka-latin-500-normal.woff2",
+            "/npm/@fontsource/iosevka/files/iosevka-latin-600-normal.woff2"
+          ]
+        },
+        {
           "host": "open-vsx.org",
           "schemes": ["https"],
           "methods": ["GET"],

@@ -6,6 +6,7 @@ import { captureRuntimeInstance } from "@/lib/runtime-switch";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
+import { textDirection } from "./composer-context-model";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Input } from "./input/input";
 import { SettingsCheckboxRow, SettingsChipGroup, SettingsStackedField } from "./settings-section";
@@ -262,7 +263,7 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
           </View>
           <DialogFooter class="items-center">
             <View testID={part(props.testID, "status")} accessibilityLiveRegion="polite" class={`w-full min-w-0 text-destructive sm:flex-1 ${META}`}>
-              {failureText() ? <Text class="text-start">{failureText()?.text}</Text> : null}
+              {failureText() ? <Text class="text-start" style={{ direction: textDirection(failureText()?.text ?? "") }}>{failureText()?.text}</Text> : null}
               {failureText()?.diagnostic ? (
                 <Text class="whitespace-pre-wrap text-muted-foreground" style={{ writingDirection: "ltr" }}>{failureText()?.diagnostic}</Text>
               ) : null}

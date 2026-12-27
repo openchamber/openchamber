@@ -352,12 +352,12 @@ function textAlign(sheet: boolean) {
   return sheet ? "items-start" : "items-center sm:items-start";
 }
 
-export function DialogTitle(props: DialogTextProps & { icon?: IconName; textClass?: string }) {
+export function DialogTitle(props: DialogTextProps & { icon?: IconName; textClass?: string; direction?: "ltr" | "rtl" }) {
   const surface = SurfaceContext();
   effect(() => surface.setTitle(props.children));
   const layout = () => (props.icon ? "flex-row items-center gap-2" : textAlign(surface.sheet));
   return (
-    <View testID={props.testID} role="header" class={`${layout()} font-semibold text-foreground ${props.class ?? ""}`}>
+    <View testID={props.testID} role="header" class={`${layout()} font-semibold text-foreground ${props.class ?? ""}`} style={{ direction: props.direction }}>
       {props.icon ? <Icon name={props.icon} class="size-5" /> : null}
       <Text class={props.textClass ?? "text-[14px] leading-none max-[1025px]:pointer-coarse:text-[16px]"}>{props.children}</Text>
     </View>

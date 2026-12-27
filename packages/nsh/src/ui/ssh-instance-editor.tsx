@@ -6,6 +6,7 @@ import type { DesktopSshPortForwardType } from "@/lib/desktopSsh";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
+import { textDirection } from "./composer-context-model";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
@@ -288,7 +289,7 @@ export function SshInstanceEditor(props: { model: SshEditorData; close: () => vo
               <If when={props.model.error}>
                 {(error) => (
                   <View class="gap-2 rounded-md bg-status-error-background p-3">
-                    <Text class={`${META} text-status-error`}>{error().detail}</Text>
+                    <Text class={`${META} text-status-error`} style={{ direction: textDirection(error().detail) }}>{error().detail}</Text>
                     <If when={error().hint}><Text class={`${MICRO} text-muted-foreground`}>{error().hint}</Text></If>
                     <If when={error().remedy}>
                       {(remedy) => <View class="self-start"><Button testID={part("remedy")} variant="outline" size="xs" class="font-normal" onPress={() => remedy().press()}><Text>{remedy().label}</Text></Button></View>}

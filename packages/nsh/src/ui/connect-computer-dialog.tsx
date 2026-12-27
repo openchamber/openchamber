@@ -15,6 +15,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { AddDeviceFallbackOption } from "./add-device-fallback-option";
 import { Button } from "./button";
+import { textDirection } from "./composer-context-model";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
@@ -250,7 +251,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
       </View>
       <DialogFooter class="flex-row items-center justify-end">
         <View class="min-w-0 flex-1">
-          <Text testID={partID("error")} accessibilityLiveRegion="polite" class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-destructive">
+          <Text testID={partID("error")} accessibilityLiveRegion="polite" class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-destructive" style={{ direction: textDirection(error() ?? "") }}>
             {error() ?? ""}
           </Text>
         </View>

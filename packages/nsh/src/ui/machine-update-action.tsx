@@ -9,6 +9,7 @@ import { t } from "../lib/i18n";
 import { BusyDots } from "./busy-dots";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { Spinner } from "./spinner";
@@ -79,6 +80,7 @@ export function MachineUpdateStatus(props: MachineProps & { progressOnly?: boole
             status()?.tone === "error" ? "text-status-error-text" : status()?.tone === "warning" ? "text-status-warning-text" : "text-muted-foreground",
             props.className,
           )}
+          style={{ direction: textDirection(text()) }}
         >
           {text()}
           {running() ? <BusyDots /> : null}

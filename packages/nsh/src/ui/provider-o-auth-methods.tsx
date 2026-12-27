@@ -13,6 +13,7 @@ import { openUrl } from "../host/open-url";
 import { t, translate, type I18nKey } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { Input } from "./input/input";
 import { ProviderFormFields } from "./provider-form-fields";
 import { Spinner } from "./spinner";
@@ -470,7 +471,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
                 onChange={(key: string, value: FormValue) => fieldValues.set({ ...fieldValues(), [key]: value })}
               />
               <If when={prompting().error}>
-                <Text testID={methodID("prompt-error")} class={`${META_CLASS} text-status-error`}>{prompting().error ?? ""}</Text>
+                <Text testID={methodID("prompt-error")} class={`${META_CLASS} text-status-error`} style={{ direction: textDirection(prompting().error ?? "") }}>{prompting().error ?? ""}</Text>
               </If>
               <View class="flex flex-row items-center gap-2">
                 <Button testID={methodID("continue")} size="xs" class="font-normal" onPress={() => submitFields(method())} label={t("settings.providers.page.actions.continue")} />
@@ -576,7 +577,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
         <If when={failed()}>
           {(failed) => (
             <View testID={methodID("failed")} class="gap-2">
-              <Text testID={methodID("failed-message")} class={`${META_CLASS} text-status-error`}>{failed().message}</Text>
+              <Text testID={methodID("failed-message")} class={`${META_CLASS} text-status-error`} style={{ direction: textDirection(failed().message) }}>{failed().message}</Text>
               <If when={(props.showStartButton ?? true) || props.onCancel}>
                 <View class="flex flex-row items-center gap-2">
                   <Button

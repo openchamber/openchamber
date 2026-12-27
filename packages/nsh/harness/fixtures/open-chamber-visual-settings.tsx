@@ -23,6 +23,7 @@ export function OpenChamberVisualSettingsFixture() {
   const runtime = signal<VisualFixtureRuntime>("web");
   const blocked = signal(false);
   const activity = signal(false);
+  const savedName = signal("OpenChamber preview");
   useUIStore.setState({
     fontSize: 100, chatFontSize: 115, padding: 100, terminalFontSize: 15, editorFontSize: DEFAULT_EDITOR_FONT_SIZE,
     uiFont: DEFAULT_UI_FONT, monoFont: DEFAULT_MONO_FONT, customUiFont: "", customMonoFont: "", uiFontWeight: "regular",
@@ -45,6 +46,8 @@ export function OpenChamberVisualSettingsFixture() {
         <Button testID="visual-custom" label={t("settings.openchamber.visual.field.customFont")} onPress={() => {
           useUIStore.setState({ uiFont: CUSTOM_FONT_ID, monoFont: CUSTOM_FONT_ID, customUiFont: "System UI", customMonoFont: "Menlo" });
         }} />
+        <Button testID="visual-name-loaded" label={savedName() === "Saved name" ? "Name loaded" : "Load name"}
+          onPress={() => { setTimeout(() => savedName.set("Saved name"), 1500); }} />
         <Button testID="visual-hebrew" label={label("he")} onPress={() => void showLocale("he")} />
       </View>
       {visualSettingStates.map(({ id, width, dir, visibleSettings }) => (
@@ -53,7 +56,7 @@ export function OpenChamberVisualSettingsFixture() {
             testID={id} visibleSettings={visibleSettings} isMobile={runtime() === "mobile" || undefined} isVSCode={runtime() === "vscode"}
             showWindowControlsPosition={runtime() === "desktop"} showPwaInstallName={web() && runtime() !== "pwa"} showPwaOrientation={web()}
             showMobileKeyboardMode={web()} webFontsBlocked={blocked()}
-            defaultPwaAppName={defaultInstallName} pwaAppName="OpenChamber preview" pwaOrientation="portrait"
+            defaultPwaAppName={defaultInstallName} pwaAppName={savedName()} pwaOrientation="portrait"
             animatedActivity={{ value: activity(), onChange: (enabled) => { activity.set(enabled); probe(`activity:${enabled}`)(); } }}
             saveSettings={(patch) => probe(`settings:${JSON.stringify(patch)}`)()}
           />

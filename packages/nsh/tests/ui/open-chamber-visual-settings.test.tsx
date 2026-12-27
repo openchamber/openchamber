@@ -103,9 +103,22 @@ describe("OpenChamberVisualSettings", () => {
     expect(app.shows("id:visual-install-pwa-name")).toBe(false);
   });
 
+  test("a saved install name that arrives late does not replace the name being typed", async () => {
+    const app = await open();
+    const field = "id:visual-install-pwa-name";
+    await app.press("id:visual-name-loaded");
+    await app.clear(field);
+    await app.type(field, "My desk");
+    await app.waitFor("text:Name loaded");
+    expect(app.value(field)).toBe("My desk");
+    await app.keyboard.press("enter");
+    expect(app.value(field)).toBe("My desk");
+    expect(probeCount(app, 'settings:{"pwaAppName":"My desk"}')).toBe(1);
+  });
+
   test("Space and Enter on a font weight keep the focus on it", async () => {
     const app = await open();
     const chip = (weight: string) => `id:visual-density-font-weight-chip-${weight}`;
-    await expectChoiceKeepsFocus(app, { from: chip("regular"), to: chip("balanced"), tabsToTarget: 20 });
+    await expectChoiceKeepsFocus(app, { from: chip("regular"), to: chip("balanced"), tabsToTarget: 21 });
   });
 });

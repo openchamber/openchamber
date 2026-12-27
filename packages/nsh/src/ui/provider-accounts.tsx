@@ -10,6 +10,7 @@ import { currentIntlLocale, t } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
@@ -254,7 +255,7 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
                   <>
                     <View class="min-w-0 flex-1">
                       <View class="min-w-0 flex-row items-center gap-2">
-                        <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{connection().label}</Text>
+                        <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground" style={{ direction: textDirection(connection().label) }}>{connection().label}</Text>
                         <If when={props.showActive && active()}>
                           <View testID={sub(rowID, "active")} class="shrink-0 rounded-full bg-interactive-selection px-2 py-px">
                             <Text class="text-[0.625rem] leading-[15px] font-medium text-interactive-selection-foreground">

@@ -6,6 +6,7 @@ import { t } from "../lib/i18n";
 import { AccountWindowNotice } from "./account-window-notice";
 import type { AccountWindowAction as AccountWindowNoticeAction } from "./account-window-notice";
 import { Button } from "./button";
+import { textDirection } from "./composer-context-model";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { MachineAccountMenuItems, MachineAccountNotice } from "./machine-account-facts";
@@ -57,7 +58,7 @@ export function AccountMachineRow(props: AccountMachineRowProps) {
           <View class="min-w-0 flex-1 gap-0.5">
             <View class="min-h-7 min-w-0 flex-row items-center gap-1.5">
               <Icon name="server" class="size-4 shrink-0 text-muted-foreground" />
-              <Text class="min-w-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium" tooltip={<TooltipContent><Text>{props.machine.name}</Text></TooltipContent>}>{props.machine.name}</Text>
+              <Text class="min-w-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium" style={{ direction: textDirection(props.machine.name) }} tooltip={<TooltipContent><Text>{props.machine.name}</Text></TooltipContent>}>{props.machine.name}</Text>
               <If when={shown() === "connecting"}><Spinner class="size-3.5" /></If>
             </View>
             <Text testID={testID("state")} class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" tooltip={props.machine.error ? <TooltipContent><Text>{props.machine.error}</Text></TooltipContent> : undefined}>

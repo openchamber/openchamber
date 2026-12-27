@@ -14,6 +14,7 @@ import { select } from "../state/bind";
 import { AccountWindowNotice } from "./account-window-notice";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import {
   DropdownMenu,
@@ -357,6 +358,7 @@ export function MachineRow(props: MachineRowProps) {
             <Text
               testID={id("name")}
               class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium"
+              style={{ direction: textDirection(derived().name0) }}
               tooltip={hasName() ? <TooltipContent><Text>{derived().name0}</Text></TooltipContent> : undefined}
             >
               {derived().name0}
@@ -390,13 +392,13 @@ export function MachineRow(props: MachineRowProps) {
             </Text>
           </If>
           <If when={derived().current?.removal === "pending"}>
-            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.removalPending", { name: derived().name0 })}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text" style={{ direction: textDirection(t("settings.machines.removalPending", { name: derived().name0 })) }}>{t("settings.machines.removalPending", { name: derived().name0 })}</Text>
           </If>
           <If when={derived().sshNotConnected}>
-            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.connectForSessions")}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text" style={{ direction: textDirection(t("settings.machines.connectForSessions")) }}>{t("settings.machines.connectForSessions")}</Text>
           </If>
           <If when={derived().needsUpdate}>
-            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.updateForSessions", { name: derived().name0 })}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text" style={{ direction: textDirection(t("settings.machines.updateForSessions", { name: derived().name0 })) }}>{t("settings.machines.updateForSessions", { name: derived().name0 })}</Text>
           </If>
           <If when={derived().linked}>{(linked) => <MachineUpdateStatus machine={linked()} updateState={update?.state()} />}</If>
           <If when={derived().error?.diagnostic}>
@@ -602,7 +604,7 @@ export function MachineRow(props: MachineRowProps) {
                 tooltip={<TooltipContent><Text>{project().identity ?? project().name}</Text></TooltipContent>}
               >
                 <Icon name="folder" class="size-3.5 shrink-0" />
-                <Text class="min-w-0 shrink truncate">{project().name}</Text>
+                <Text class="min-w-0 shrink truncate" style={{ direction: textDirection(project().name) }}>{project().name}</Text>
               </View>
             )}
           </Each>

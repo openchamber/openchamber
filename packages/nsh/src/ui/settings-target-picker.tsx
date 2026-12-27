@@ -7,6 +7,7 @@ import { refreshRecentGlobalSessions } from "@/stores/useGlobalSessionsStore";
 
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
@@ -34,7 +35,7 @@ function MachineLabel(props: { machine: string | null; name: string }) {
   return (
     <>
       <Icon name={props.machine ? "server" : "computer"} class="size-3 shrink-0" />
-      <Text class="min-w-0 shrink truncate">{props.name}</Text>
+      <Text class="min-w-0 shrink truncate" style={{ direction: textDirection(props.name) }}>{props.name}</Text>
     </>
   );
 }

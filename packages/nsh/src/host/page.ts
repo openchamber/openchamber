@@ -115,6 +115,6 @@ export function followAltGr(): () => boolean {
   return () => held;
 }
 
-export function appPage(): Pick<typeof globalThis, "location" | "navigator" | "Notification" | "matchMedia"> {
+export function appPage(): Pick<typeof globalThis, "document" | "location" | "navigator" | "Notification" | "matchMedia"> {
   return platform.os === "web" ? window.parent ?? globalThis : globalThis;
 }

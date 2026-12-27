@@ -9,6 +9,7 @@ import { touchType } from "../host/touch-type";
 import { t, translate, type I18nKey } from "../lib/i18n";
 import { Button } from "./button";
 import { waitingBlink } from "./clock";
+import { textDirection } from "./composer-context-model";
 import { ProjectLabel } from "./draft-target-selectors";
 import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
@@ -433,7 +434,7 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
   const errorView = (target: EditorContext, api: MagicPromptApi, message: string, file?: string) => (
     <View testID={id("error")} role="alert" class="flex-row flex-wrap items-center justify-between gap-3 rounded-lg bg-status-error-background px-4 py-3">
       <View class={`${META} min-w-0 flex-1 basis-64 gap-1 text-status-error`}>
-        <Text>{message}</Text>
+        <Text style={{ direction: textDirection(message) }}>{message}</Text>
         {file ? <Text class="break-all" style={{ direction: "ltr" }}>{file}</Text> : null}
       </View>
       <Button testID={id("retry")} variant="outline" size="sm" label={t("settings.magicPrompts.page.actions.retry")} onPress={() => void load(target, api)} />
@@ -472,7 +473,7 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
           value={draft()}
           fieldMinHeight={touchType() ? undefined : 220}
           outerClass="h-[250px] max-[1025px]:pointer-coarse:h-[86px] bg-surface-elevated"
-          class="font-mono text-sm leading-[20px] min-h-[220px] max-[1025px]:pointer-coarse:min-h-[56px]"
+          class="text-start font-mono text-sm leading-[20px] min-h-[220px] max-[1025px]:pointer-coarse:min-h-[56px]"
           onChange={(value) => setDraft(target, block.id, value)}
         />
         {invalid() ? <Text class={`${MICRO} text-status-error`}>{t("settings.magicPrompts.page.validation.visiblePromptRequired")}</Text> : null}

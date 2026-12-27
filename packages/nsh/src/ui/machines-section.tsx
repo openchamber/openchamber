@@ -13,6 +13,7 @@ import { AccountKeysDialog } from "./account-keys-dialog";
 import { AccountMachineRow } from "./account-machine-row";
 import { AddMachineDialog } from "./add-machine-dialog";
 import type { AddMachineDialogProps } from "./add-machine-dialog";
+import { textDirection } from "./composer-context-model";
 import { SettingsInlineLink } from "./jev-access-note";
 import { liveProps } from "./live-props";
 import { MachineAccountDialog } from "./machine-account-dialog";
@@ -235,7 +236,7 @@ export function MachinesSection(props: MachinesSectionProps) {
           <If when={cards().failure}>
             {(failure) => (
               <View testID={partID("failure")} accessibilityLiveRegion="polite">
-                <Text class={`${META} text-destructive`}>{failure().text}</Text>
+                <Text class={`${META} text-destructive`} style={{ direction: textDirection(failure().text) }}>{failure().text}</Text>
                 <If when={failure().diagnostic}><Text class={`${META} text-muted-foreground`} style={{ direction: "ltr" }}>{failure().diagnostic}</Text></If>
               </View>
             )}

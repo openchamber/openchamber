@@ -8,6 +8,7 @@ import { openUrl } from "../host/open-url";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { textDirection } from "./composer-context-model";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { toast } from "./toast";
 import { TooltipContent } from "./tooltip";
@@ -118,7 +119,7 @@ export function SatelliteProjects(props: SatelliteProjectsProps) {
                     {(file) => {
                       const refusal = () => `${file().path}: ${file().code === "insecure_route" ? t("machineWork.send.insecureRoute", { machine: props.machine.name }) : file().reason}`;
                       return (
-                        <Text testID={sub(rowID(), `refused-${file().path}`)} class={`truncate ${META} text-muted-foreground`} tooltip={<TooltipContent><Text>{refusal()}</Text></TooltipContent>}>
+                        <Text testID={sub(rowID(), `refused-${file().path}`)} class={`truncate ${META} text-muted-foreground`} style={{ direction: textDirection(refusal()) }} tooltip={<TooltipContent><Text>{refusal()}</Text></TooltipContent>}>
                           {refusal()}
                         </Text>
                       );

@@ -14,7 +14,7 @@
 | Account fallback | `useOpenChamberAccountStore` |
 | Machine picker, target gate, store loads per target | `lib/settings/machine-target`, `hooks/useMachines`, `hooks/useMachineSettingsSupport`, `lib/locations/nodes-api` |
 
-The desktop app is the NSH app on macOS, Windows and Linux: `useSettingsRuntimeContext` runs with `isDesktop` true there, and the OpenChamber pages draw the `desktop-local` surface when the runtime is the local server (`desktop-remote` otherwise).
+The desktop app is the NSH app on macOS, Windows and Linux: `useSettingsRuntimeContext` runs with `isDesktop` true there and false in the browser, where search offers the web's own settings and leaves out the desktop's. The OpenChamber pages draw the `desktop-local` surface when the runtime is the local server (`desktop-remote` otherwise).
 
 ## Values, other clients and the address
 
@@ -22,6 +22,16 @@ The desktop app is the NSH app on macOS, Windows and Linux: `useSettingsRuntimeC
 - **Theme.** `state/theme-bridge.ts` follows React's `ThemeSystemContext`. `ConnectedApp` starts it before the sign-in screen. Chosen custom themes are cached per server, so a start without the theme list still draws them. A synced choice whose file has not arrived keeps the current theme until it does. React also listens for theme changes in this browser's storage from another tab; NSH keeps its storage in memory per tab and gets that change from the server.
 - **Address.** Open Settings is `?settings=<page>` in the browser, so a reload opens the same page and Back walks the pages (`app/web-settings-route.ts`). NSH adds a history entry of its own for the open window, so the first page is written into that entry. Writing it earlier, when the store opens, leaves an entry behind the window that reopens Settings on Back. The window opens one turn after the address is written: in the same turn the engine would write it into the window's entry. Settings opened from the address therefore sit above an entry React does not have, and a browser Back that closes them goes one entry further, to the page before the reload. The phone layout opens the page the address names and then drops it from the address, as React's does.
 - **A Settings chunk that does not load** closes Settings again and shows "Part of OpenChamber didn't load", as React does.
+
+## What the web's Appearance page changes around the app
+
+The NSH player runs in a same-origin frame, so these reach the page around it through `appPage()` (`src/host/page.ts`).
+
+- **Install name and orientation** (`openchamber/web-install.ts`) are saved on the server and put into the page's manifest link, so an install without a reload gets them. The saved name arrives after the page opens. A name already typed or applied stays, and leaving the field saves only a name the person edited; React lets the late answer replace it.
+- **Install app name** shows in a browser tab only. `matchMedia("(display-mode: ...)")` asks the page, not the frame.
+- **Mobile keyboard behavior** (`app/mobile-keyboard-mode.ts`) edits only its own part of the page's viewport tag, from the start of the app.
+
+A language saved by another client reaches the shared store first; `app/profile-locale.ts` carries it to the screen on the web.
 
 ## When a page is built again
 
@@ -33,7 +43,7 @@ The machine target takes the page as a function and builds it inside its provide
 
 - The checkout selector inside the machine target's "checkout unavailable" state (`SettingsProjectSelector` needs its project choices).
 
-- Exporting an imported theme. The theme list shows its download button only when `exportTheme` is passed, and nothing passes it: React downloads the `.octheme` through `saveFile`'s link, and NSH's JS has no save dialog (`Picker` opens files only; nsh-core's `pick_save_path` is not exposed to JS). Import, the catalog, drop and delete are wired: `state/theme-bridge.ts` posts to the server, resolves an imported theme's tokens at run time (`state/theme-tokens.ts`) and reloads the custom list when the native host reports `themes-changed` or a ready event stream (`Workspace.themeRevision`).
+- Exporting an imported theme outside the browser. On the web `openchamber/appearance.tsx` passes `exportTheme`, which downloads the `.octheme`. The theme list shows its download button only then: NSH's JS has no save dialog (`Picker` opens files only; nsh-core's `pick_save_path` is not exposed to JS). Import, the catalog, drop and delete are wired: `state/theme-bridge.ts` posts to the server, resolves an imported theme's tokens at run time (`state/theme-tokens.ts`) and reloads the custom list when the native host reports `themes-changed` or a ready event stream (`Workspace.themeRevision`).
 
 ## Why shortcut capture releases the app's key bindings
 

@@ -82,6 +82,7 @@ export type OpenChamberVisualSettingsProps = {
   webFontsBlocked?: boolean;
   animatedActivity?: { value: boolean; onChange: (enabled: boolean) => void };
   themeVariantTab?: "light" | "dark" | null;
+  exportTheme?: (themeId: string) => Promise<void>;
   onThemeVariantTabChange?: (variant: "light" | "dark") => void;
   saveSettings?: (patch: Partial<DesktopSettings>) => void | Promise<void>;
   pwaAppName?: string;
@@ -191,9 +192,13 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
   const installName = signal("");
   const orientation = signal<Orientation>("system");
   let editRevision = 0;
+  let nameEdited = false;
   let orientationRevision = 0;
 
-  effect(() => { installName.set(props.pwaAppName ?? ""); });
+  effect(() => {
+    const loaded = props.pwaAppName ?? "";
+    if (!nameEdited) installName.set(loaded);
+  });
   effect(() => { orientation.set(props.pwaOrientation ?? "system"); });
 
   const persist = (patch: Partial<DesktopSettings>) => { void props.saveSettings?.(patch); };
@@ -210,7 +215,9 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
     await props.saveSettings?.({ pwaAppName: normalized });
     if (!current() || revision !== editRevision) return;
     const resolved = await props.applyInstallName?.(normalized);
-    if (current() && revision === editRevision) installName.set(resolved ?? (normalized || fallback));
+    if (!current() || revision !== editRevision) return;
+    nameEdited = false;
+    installName.set(resolved ?? (normalized || fallback));
   };
 
   const applyOrientation = async (next: Orientation) => {
@@ -384,10 +391,11 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
         {showName ? <SettingsFieldRow label={t("settings.openchamber.visual.field.installAppName")} info={t("settings.openchamber.visual.field.installAppNameHint")}
           settingsItem="appearance.pwa-install-name" alignEnd={false} controlClass={SETTINGS_CONTROL_CLUSTER_CLASS}>
           <Input testID={part(props.testID, "pwa-name")} class="min-w-0 flex-1 @xl:w-[222px] @xl:flex-none" value={installName()}
-            onChange={(value) => { editRevision++; installName.set(value.slice(0, 64)); }}
-            onBlur={() => void applyName(installName())} onSubmit={() => void applyName(installName())}
+            onChange={(value) => { editRevision++; nameEdited = true; installName.set(value.slice(0, 64)); }}
+            onBlur={() => { if (nameEdited) void applyName(installName()); }} onSubmit={() => void applyName(installName())}
             label={t("settings.openchamber.visual.field.pwaInstallAppNameAria")} />
           <Reset testID={part(props.testID, "pwa-name-reset")} name={t("settings.openchamber.visual.actions.resetInstallAppNameAria")} onPress={() => {
+            nameEdited = true;
             installName.set(props.defaultPwaAppName ?? "");
             void applyName("");
           }} />
@@ -414,7 +422,7 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
 
   return (
     <View testID={props.testID}>
-      {enabledTheme() ? <ThemeAppearancePicker isMobile={mobile()} variantTab={props.themeVariantTab} onVariantTabChange={props.onThemeVariantTabChange} /> : null}
+      {enabledTheme() ? <ThemeAppearancePicker isMobile={mobile()} variantTab={props.themeVariantTab} onVariantTabChange={props.onThemeVariantTabChange} exportTheme={props.exportTheme} /> : null}
       {density()}
       {localization()}
       {has("animatedActivityIndicators") ? (

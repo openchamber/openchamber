@@ -30,6 +30,8 @@ This pays only while the start is a few files. `"startChunk"` in `nsh.json` name
 
 `scripts/web-package.mjs` bundles `packages/web/src/sw.ts` to `/sw.js` and copies the icons the server's install manifest and push payloads name. Background notifications (Settings, Notifications) register that worker when the user turns them on. React registers it when the page opens. The worker caches nothing. It also removes the engine's own `manifest.webmanifest`: the server serves files before its routes, so that file would hide the install manifest with the name and orientation from Settings.
 
+The script also deletes the `manifest.webmanifest` that `nsh package` writes, and makes the page ask for it with credentials, as React does. The server looks for static files before its own `/manifest.webmanifest`, so NSH's file, with its fixed name and no orientation, would hide the one that carries the saved install name and orientation.
+
 ### Data files on the web
 
 `scripts/web-documents.mjs` bundles packages/ui's `document.worker.ts` and SQLite's WebAssembly beside the app, and `web-package.mjs` names the worker in the page's `openchamber-documents` meta tag. The workbook formula engine stays out of the bundle: workbooks open in the app itself (`src/lib/office-workbook-local.ts`). QuickJS has no WebAssembly and would hold the page while it parses a large file. `src/host/data-documents.ts` therefore reads SQLite, Parquet and CSV files over 10 MB through the `Documents` native module (`ext/openchamber-native/src/documents.rs`), which starts that worker with the first such file. The file and its rows still pass through QuickJS's 256 MB heap: a 30 MB CSV and a 38 MB database open, a 90 MB CSV and a 105 MB database show the "can't be read as data" message, where React opens them. Native builds have no worker: these files show the "can't be read as data" message, because parsing a 12 MB CSV in QuickJS exceeds that heap and stops the app. A page that forbids `'unsafe-eval'` behaves the same way.
@@ -511,7 +513,7 @@ The desktop and phone shells show theme backdrop images, dim and patterns behind
 
 `@/lib/theme/themes` is `src/state/built-in-themes.ts` here: every window holds the names of all built-in themes but parses the colors of a theme only when it shows them. packages/ui builds them all at start, about 1.8 MB in each window. `bun theme/built-in.mjs` writes `src/state/built-in-themes.generated.ts` from packages/ui; run it after a change to a built-in theme or to `lib/theme/definition.ts`. `tests/state/built-in-themes.test.ts` fails while it is stale. `lib/theme/vscode/adapter.ts` imports packages/ui's own list by a relative path, which no alias catches, so the picker loads the file import and the theme catalog on first use.
 
-NSH 0.9.0's picker opens files; it exposes neither a save dialog nor a write to the destination selected in one, so Appearance omits export.
+NSH 0.9.0's picker opens files; it exposes neither a save dialog nor a write to the destination selected in one, so Appearance offers export on the web only, where the browser downloads the file.
 
 ### Interface size and weight
 
@@ -520,6 +522,16 @@ NSH 0.9.0's picker opens files; it exposes neither a save dialog nor a write to 
 Sizes in `rem`, Tailwind's steps (`p-4`, `text-sm`) and text in pixels (`text-[13.5px]`, `leading-[20px]`) grow. React writes text sizes in `rem`; the pixels here are what its styles computed to. Its lines are rounded to whole pixels, so `SNAPPED_LINES` names the heights that are rounded from the text size instead of multiplied. A 20 px line follows the 13.5 px label; React's few `leading-5` lines come out 1 px lower at 130%.
 
 Other sizes in pixels (`h-[26px]`) and numbers in `style` stay as they are, so write `rem` where React has it. A width threshold that React gives in `rem` grows too: use the same `@3xl:` class, or `rem(24)` from `src/ui/root-size.ts` where the code compares widths. Media queries (`md:`) do not grow. Rust sizes the reply text itself: use `rem()` in `transcript/view.rs`.
+
+### Interface fonts
+
+`src/state/theme-fonts.ts` turns the Appearance choices into tokens, and `theme-bridge.ts` applies them with the palette.
+
+The offered fonts are the files React downloads from jsDelivr. `nsh.json` grants those paths one by one, and `tests/state/theme-fonts.test.ts` fails when `fontOptions.ts` and the grant differ. `registerFont` names a font by the family in its file, which for several of them is not the name React gives it (`Geist` for Geist Sans, `CommitMono` for Commit Mono), so the stack asks for the name `registerFont` returns. Nothing is downloaded before the server's enterprise policy is known, nor in enterprise mode; React asks for the font once before it reads the policy.
+
+### Text direction
+
+A `Text` orders its characters by its own content, also with `writingDirection: "auto"`, but aligns by the interface's direction. Where React has `dir="auto"` without `oc-ui-start-align`, set `style={{ direction: textDirection(text) }}` (`src/ui/composer-context-model.ts`): the first letter decides, as in a browser.
 
 ### Why the codegen runs from packages/ui
 
@@ -1294,7 +1306,7 @@ packages/ui decides layout, lifecycle and platform from `window`, `document` and
 |---|---|---|
 | `innerWidth`, `innerHeight`, `outerWidth`, `outerHeight`, `screen`, `visualViewport` | `windowSize()`; on a phone the visual viewport's height leaves out `keyboardFrame()` | `resize`, `orientationchange`, `visualViewport` `resize` |
 | `devicePixelRatio` | `pixelRatio()` | |
-| `matchMedia` | `prefers-color-scheme` from `colorScheme()`, `prefers-reduced-motion` from `reduceMotion()`, `pointer`/`hover` from the device idiom (coarse on phones and tablets), `orientation` and `min-`/`max-width`/`height` from `windowSize()`, `display-mode: standalone` true; any other feature does not match | `change` on each list whose answer changed |
+| `matchMedia` | `prefers-color-scheme` from `colorScheme()`, `prefers-reduced-motion` from `reduceMotion()`, `pointer`/`hover` from the device idiom (coarse on phones and tablets), `orientation` and `min-`/`max-width`/`height` from `windowSize()`, `display-mode: standalone` true (on the web the page around the app answers `display-mode`, so a browser tab and an installed app differ); any other feature does not match | `change` on each list whose answer changed |
 | `document.visibilityState`, `document.hidden`, `document.hasFocus()` | `lifecycle()`: `background` is hidden, `active` is focused | `visibilitychange`, `freeze`, `resume`; `focus`, `blur`; `pagehide`, `pageshow` |
 | `navigator.onLine` (host adapters) | `network()` | `online`, `offline` |
 | the system waking | `wakeCount()` | `openchamber:system-resume`, as Electron sends it |
