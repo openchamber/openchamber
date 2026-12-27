@@ -1,4 +1,4 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
@@ -28,14 +28,16 @@ type CardProps = {
   answerSecretRequest?: typeof answerSecretRequest;
   readSecretRunFields?: typeof readSecretRunFields;
   forgetSavedSecret?: typeof forgetSavedSecret;
+  marginClass?: string;
+  inChat?: boolean;
   testID?: string;
 };
 const RETRY_MS = 2_000;
 const tile = "bg-foreground/4 dark:bg-foreground/3";
-const cardClass = `${tile} my-2 rounded-xl p-4`;
+const cardClass = (props: CardProps) => `${tile} ${props.marginClass ?? "my-2"} rounded-xl p-4`;
 const labelClass = "text-[13.5px] leading-[20px] text-foreground";
 const meta = "text-[12.5px] leading-[18px] text-muted-foreground";
-const reasonClass = "mt-1 whitespace-pre-wrap break-words text-[14px] leading-[21px] text-muted-foreground";
+const reasonClass = (props: CardProps) => `mt-1 whitespace-pre-wrap break-words text-[14px] ${props.inChat ? "leading-[26px]" : "leading-[21px]"} text-muted-foreground`;
 const keepKeys = {
   once: "chat.secretRun.keepOnce",
   chat: "chat.secretRun.remember",
@@ -49,9 +51,12 @@ const childID = (id: string | undefined, name: string) => id ? `${id}-${name}` :
 
 function waitingNode(props: CardProps, asking: () => boolean) {
   const node = signal<ViewRef | null>(null);
+  const partId = computed(() => props.part.id);
+  const waits = computed(asking);
   effect(() => {
     const current = node();
-    if (asking() && current) props.onPageWaiting?.(current, props.part.id);
+    const id = partId();
+    if (waits() && current) untracked(() => props.onPageWaiting?.(current, id));
   });
   return node.set;
 }
@@ -114,8 +119,8 @@ export function SecretRequestCard(props: CardProps & { request: RequestedSecret 
       await submit({ sessionId: props.part.sessionID, callId: props.part.callID, ...answer }, props.directory);
       value.set("");
       sent.set(true);
-    } catch {
-      toast.error(t("chat.secretRequest.saveFailed"));
+    } catch (error) {
+      toast.error(t("chat.secretRequest.saveFailed"), { description: error instanceof Error ? error.message : String(error) });
     } finally {
       busy.set(false);
     }
@@ -127,9 +132,9 @@ export function SecretRequestCard(props: CardProps & { request: RequestedSecret 
     if (props.remote) return <RemoteNotice testID={props.testID} />;
     if (sent()) return <SecretCallRow part={props.part} />;
     return (
-      <View ref={ref} testID={props.testID} class={cardClass}>
+      <View ref={ref} testID={props.testID} class={cardClass(props)}>
         <Text class={`${labelClass} font-semibold`}>{props.request.label}</Text>
-        <Text class={reasonClass}>{props.request.reason}</Text>
+        <Text class={reasonClass(props)}>{props.request.reason}</Text>
         <View class="mt-3 flex-row items-center gap-2">
           <SecretInput testID={props.testID} value={value()} onChange={value.set} onSubmit={submit} disabled={busy()}
             placeholder={props.request.placeholder} label={t("chat.secretRequest.inputLabel")} />
@@ -154,12 +159,16 @@ function useCardFields(props: CardProps, waiting: () => boolean) {
     const fields = await read()?.catch(() => null);
     if (fields && waiting()) card.set(fields);
   };
+  const sessionId = computed(() => props.part.sessionID);
+  const callId = computed(() => props.part.callID);
+  const directoryOf = computed(() => props.directory);
+  const reading = computed(() => waiting() && !props.remote);
   effect(() => {
-    const load = props.readSecretRunFields;
-    const target = { sessionId: props.part.sessionID, callId: props.part.callID };
-    const directory = props.directory;
+    const load = untracked(() => props.readSecretRunFields);
+    const target = { sessionId: sessionId(), callId: callId() };
+    const directory = directoryOf();
     card.set(null);
-    if (!waiting() || props.remote || !load) return;
+    if (!reading() || !load) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
@@ -191,8 +200,8 @@ function useRunAnswer(props: CardProps, sendingError: "chat.secretRun.sendFailed
     try {
       await submit({ sessionId: props.part.sessionID, callId: props.part.callID, ...answer }, props.directory);
       sent.set(true);
-    } catch {
-      toast.error(t(sendingError));
+    } catch (error) {
+      toast.error(t(sendingError), { description: error instanceof Error ? error.message : String(error) });
       await refresh();
     } finally {
       busy.set(false);
@@ -234,64 +243,72 @@ export function SecretRunCard(props: CardProps & { run: RequestedSecretRun }) {
     try {
       const next = await remove({ sessionId: props.part.sessionID, callId: props.part.callID, env }, props.directory);
       if (waiting()) card.set(next);
-    } catch {
-      toast.error(t("chat.secretRun.forgetFailed"));
+    } catch (error) {
+      toast.error(t("chat.secretRun.forgetFailed"), { description: error instanceof Error ? error.message : String(error) });
       await refresh();
     } finally {
       busy.set(false);
     }
   };
 
+  const isSaved = (env: string) => card()?.saved.includes(env) === true;
+  const shownFields = () => props.run.fields.filter(({ env }) => isSaved(env) || card()?.fields.includes(env));
+  const reused = () => props.run.fields.filter(({ env }) => card()?.reused.includes(env)).map(({ label }) => label);
+  const storing = () => chosen("project").length > 0 || chosen("global").length > 0;
+  const shown = computed(() => {
+    if (props.remote && waiting()) return "remote";
+    if (asking()) return "form";
+    return waiting() ? "loading" : "row";
+  });
+
   return () => {
-    if (props.remote && waiting()) return <RemoteNotice testID={props.testID} />;
-    const fields = card();
-    if (!fields || !asking()) return waiting() ? null : <SecretCallRow part={props.part} />;
-    const reused = props.run.fields.filter(({ env }) => fields.reused.includes(env)).map(({ label }) => label);
-    const storing = chosen("project").length > 0 || chosen("global").length > 0;
+    const view = shown();
+    if (view === "remote") return <RemoteNotice testID={props.testID} />;
+    if (view === "loading") return null;
+    if (view === "row") return <SecretCallRow part={props.part} />;
     return (
-      <View ref={ref} testID={props.testID} class={cardClass}>
+      <View ref={ref} testID={props.testID} class={cardClass(props)}>
         <Text class={`${labelClass} font-semibold`}>{t("chat.secretRun.title", { program: props.run.program })}</Text>
-        <Text class={reasonClass}>{props.run.reason}</Text>
+        <Text class={reasonClass(props)}>{props.run.reason}</Text>
         <Scroll class="mt-3 max-h-32 rounded-lg bg-foreground/6 dark:bg-foreground/5 px-2 py-1.5">
-          <Text accessibilityLabel={t("chat.secretRun.commandLabel")} class="whitespace-pre-wrap break-all font-mono text-[13px] leading-5 text-foreground">{props.run.command}</Text>
+          <Text accessibilityLabel={t("chat.secretRun.commandLabel")} class={`whitespace-pre-wrap break-all font-mono text-[12px] ${props.inChat ? "leading-[26px]" : "leading-[18px]"} text-foreground`}>{props.run.command}</Text>
         </Scroll>
         <View class="mt-3 gap-3">
-          {props.run.fields.map((field) => {
-            const saved = fields.saved.includes(field.env);
-            if (!saved && !fields.fields.includes(field.env)) return null;
-            const id = childID(props.testID, field.env);
+          <Each of={shownFields()} key={(field) => field.env}>
+            {(entry) => {
+            const env = untracked(entry).env;
+            const id = childID(props.testID, env);
             return (
               <View class="gap-1.5">
                 <View class="flex-row items-baseline justify-between gap-2">
-                  <Text class={`min-w-0 ${labelClass}`}>{field.label}</Text>
-                  <Text class={`shrink-0 font-mono ${meta}`}>{field.env}</Text>
+                  <Text class={`min-w-0 ${labelClass}`}>{entry().label}</Text>
+                  <Text class={`shrink-0 font-mono ${meta}`}>{env}</Text>
                 </View>
-                {saved ? (
+                <If when={!isSaved(env)} else={
                   <View class="flex-row items-center gap-1.5">
                     <Icon name="lock" class="size-3.5 shrink-0 text-muted-foreground" />
-                    <Text class={`min-w-0 flex-1 ${meta}`}>{t(fields.savedGlobally.includes(field.env) ? "chat.secretRun.savedGlobally" : "chat.secretRun.savedForProject")}</Text>
+                    <Text class={`min-w-0 flex-1 ${meta}`}>{t(card()?.savedGlobally.includes(env) ? "chat.secretRun.savedGlobally" : "chat.secretRun.savedForProject")}</Text>
                     <Button testID={childID(id, "forget")} label={t("chat.secretRun.forgetSaved")} variant="ghost" size="sm"
-                      disabled={busy() || props.offline || !props.forgetSavedSecret} onPress={() => void forget(field.env)} />
+                      disabled={busy() || props.offline || !props.forgetSavedSecret} onPress={() => void forget(env)} />
                   </View>
-                ) : (
-                  <>
-                    <SecretInput testID={id} label={field.label} placeholder={field.placeholder} value={values()[field.env] ?? ""}
-                      onChange={(value) => values.set({ ...values(), [field.env]: value })} onSubmit={submit} disabled={busy()} />
-                    <Select testID={childID(id, "keep")} label={t("chat.secretRun.keepLabel")} triggerClass="h-7 px-2 text-muted-foreground"
-                      disabled={busy()} value={keep()[field.env] ?? "once"} options={options().map((value) => ({ value, title: t(keepKeys[value]) }))}
+                }>
+                    <SecretInput testID={id} label={entry().label} placeholder={entry().placeholder} value={values()[env] ?? ""}
+                      onChange={(value) => values.set({ ...values(), [env]: value })} onSubmit={submit} disabled={busy()} />
+                    <Select testID={childID(id, "keep")} label={t("chat.secretRun.keepLabel")} triggerClass="h-7 w-fit self-start px-2 text-[12.5px] leading-[18px] text-muted-foreground"
+                      disabled={busy()} value={keep()[env] ?? "once"} options={options().map((value) => ({ value, title: t(keepKeys[value]) }))}
                       onValueChange={(value) => {
                         const choice = options().find((option) => option === value);
-                        if (choice) keep.set({ ...keep(), [field.env]: choice });
+                        if (choice) keep.set({ ...keep(), [env]: choice });
                       }} />
-                  </>
-                )}
+                </If>
               </View>
             );
-          })}
-          {reused.length > 0 ? <Text class={meta}>{t("chat.secretRun.reused", { labels: reused.join(", ") })}</Text> : null}
+            }}
+          </Each>
+          {reused().length > 0 ? <Text class={meta}>{t("chat.secretRun.reused", { labels: reused().join(", ") })}</Text> : null}
           <View class="flex-row items-center gap-1.5">
-            <Icon name={storing ? "error-warning" : "shield-check"} class={`size-3.5 shrink-0 ${storing ? "text-status-warning" : "text-muted-foreground"}`} />
-            <Text class={`min-w-0 flex-1 ${meta} ${storing ? "text-status-warning" : ""}`}>{t(storing ? "chat.secretRun.storedWarning" : "chat.secretRun.privacy")}</Text>
+            <Icon name={storing() ? "error-warning" : "shield-check"} class={`size-3.5 shrink-0 ${storing() ? "text-status-warning" : "text-muted-foreground"}`} />
+            <Text class={`min-w-0 flex-1 ${meta} ${storing() ? "text-status-warning" : ""}`}>{t(storing() ? "chat.secretRun.storedWarning" : "chat.secretRun.privacy")}</Text>
             {props.offline ? <OfflineNotice /> : null}
             <Button testID={childID(props.testID, "decline")} label={t("chat.secretRequest.decline")} variant="ghost" size="sm"
               disabled={disabled()} onPress={() => void send({ declined: true })} />
@@ -311,9 +328,9 @@ export function SecretForgetCard(props: CardProps) {
     const fields = card();
     if (!waiting() || !fields?.saved.length) return waiting() ? null : <SecretCallRow part={props.part} />;
     return (
-      <View ref={ref} testID={props.testID} class={cardClass}>
+      <View ref={ref} testID={props.testID} class={cardClass(props)}>
         <Text class={`${labelClass} font-semibold`}>{t("chat.secretForget.title")}</Text>
-        <Text class={reasonClass}>{t("chat.secretForget.description")}</Text>
+        <Text class={reasonClass(props)}>{t("chat.secretForget.description")}</Text>
         <View class="mt-3 gap-1">
           {fields.saved.map((env) => (
             <View class="flex-row items-center gap-1.5">

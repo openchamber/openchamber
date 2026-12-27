@@ -2,8 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde_json::Value;
+
 use super::{KitTranscript, Message, OLDER_PAGE_SIZE, Server, TAIL_PAGE_SIZE, history_path, model, older_cursor, page_path};
 use super::history_page::{PageError, read_page_retrying};
+use opencode_kit::model::{Part, ToolPart, ToolStatus};
 
 const TURN_GOAL: usize = 10;
 const MAX_REFRESH_RECORDS: usize = if cfg!(any(target_os = "ios", target_os = "android")) { 200 } else { 300 };
@@ -35,8 +38,45 @@ pub(super) fn needs_read(ready: bool, coverage: &Coverage) -> bool {
     !ready || coverage.is_stale()
 }
 
+/// The calls of the steps still open, each under its message.
+fn open_calls(transcript: &KitTranscript) -> impl Iterator<Item = (&str, &ToolPart)> {
+    transcript.messages.iter()
+        .filter_map(|message| match message {
+            Message::Assistant(step) if step.completed.is_none() => Some(step),
+            _ => None,
+        })
+        .flat_map(|step| step.parts.iter().filter_map(|part| match part {
+            Part::Tool(tool) => Some((step.id.as_str(), &**tool)),
+            _ => None,
+        }))
+}
+
+fn stage(status: &ToolStatus) -> u8 {
+    match status {
+        ToolStatus::Pending => 0,
+        ToolStatus::Running => 1,
+        ToolStatus::Completed | ToolStatus::Error => 2,
+    }
+}
+
+/// A page is a copy from before the events that arrived while it was on its way. A call that went on
+/// meanwhile keeps its local copy, unless the page has it further along.
+fn keep_newer_calls(transcript: &mut KitTranscript, newer: Vec<(String, ToolPart)>) {
+    for (step, call) in newer {
+        let Some(Message::Assistant(step)) = transcript.messages.iter_mut().find(|message| message.id() == step) else { continue };
+        step.parts.update_each(|_, part| match part {
+            Part::Tool(tool) if tool.id == call.id && stage(&tool.status) <= stage(&call.status) => {
+                **tool = call.clone();
+                true
+            }
+            _ => false,
+        });
+    }
+}
+
 pub(super) struct ReadPlan {
     covered: bool,
+    calls: HashMap<String, (ToolStatus, Value)>,
     held: HashSet<String>,
     // None means ordinary refresh: any delivered held record can join.
     gap: Option<Option<String>>,
@@ -50,7 +90,10 @@ impl ReadPlan {
             Coverage::Fresh => None,
             Coverage::Gap(anchor) => Some(anchor.clone()),
         };
-        Self { covered, held, gap, stream }
+        let calls = open_calls(transcript)
+            .map(|(_, call)| (call.id.to_string(), (call.status.clone(), call.payload.metadata())))
+            .collect();
+        Self { covered, calls, held, gap, stream }
     }
 
     fn joins(&self, messages: &[Message], discarded: &HashSet<String>) -> bool {
@@ -70,6 +113,11 @@ impl ReadPlan {
         discarded: &HashSet<String>,
         window: Window,
     ) -> (CursorUpdate, HashSet<String>) {
+        let newer: Vec<_> = open_calls(transcript)
+            .filter(|(_, call)| self.calls.get(&*call.id)
+                .is_none_or(|(status, metadata)| *status != call.status || *metadata != call.payload.metadata()))
+            .map(|(step, call)| (step.to_owned(), call.clone()))
+            .collect();
         let keep_prefix = self.covered && self.joins(&window.messages, discarded);
         let cursor = if keep_prefix && window.cursor.is_some() { CursorUpdate::Keep } else { CursorUpdate::Replace(window.cursor) };
         let mut seen = HashSet::new();
@@ -121,6 +169,7 @@ impl ReadPlan {
             transcript.messages.sort_by_key(|message| order.get(message.id()).copied().unwrap_or(usize::MAX));
         }
         transcript.messages.extend(live_suffix);
+        keep_newer_calls(transcript, newer);
         (cursor, dropped_users)
     }
 }
@@ -183,6 +232,7 @@ pub(super) async fn read_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn user(id: &str) -> Message {
         Message::User { id: id.into(), text: String::new() }
@@ -215,5 +265,37 @@ mod tests {
         assert!(matches!(plan.commit(&mut transcript, &mut None, &HashSet::new(), window).0, CursorUpdate::Replace(Some(cursor)) if cursor == "fresh-boundary"));
         assert_eq!(transcript.messages.len(), MAX_REFRESH_RECORDS);
         assert_eq!(transcript.messages[0].id(), "new_0");
+    }
+
+    fn metadata(calls: &serde_json::Value) -> serde_json::Value {
+        json!({ "toolCalls": [calls] })
+    }
+
+    fn page(status: &str, calls: &serde_json::Value) -> Window {
+        let step = json!({"id": "a", "type": "assistant", "agent": "build", "time": {"created": 1},
+            "content": [{"type": "tool", "id": "script", "name": "execute", "time": {"created": 1},
+                "state": {"status": status, "input": {}, "content": [], "metadata": metadata(calls)}}]});
+        Window { messages: vec![model::parse_message(&step).unwrap()], cursor: None, records: 1 }
+    }
+
+    fn read_during(event: &str, live: &serde_json::Value, answer: Window) -> (ToolStatus, serde_json::Value) {
+        let bare = json!({"tool": "openchamber_secret", "status": "running"});
+        let mut transcript = KitTranscript { session: "s".into(), messages: page("running", &bare).messages, ..KitTranscript::default() };
+        let plan = ReadPlan::new(&transcript, true, &Coverage::Fresh, 0);
+        transcript.apply_from(event, &json!({"sessionID": "s", "assistantMessageID": "a", "id": "script",
+            "eventCreated": 2, "content": [], "metadata": metadata(live)}), 2);
+        plan.commit(&mut transcript, &mut None, &HashSet::new(), answer);
+        let (_, call) = open_calls(&transcript).next().unwrap();
+        (call.status.clone(), call.payload.metadata()["toolCalls"][0].clone())
+    }
+
+    #[test]
+    fn an_older_page_never_takes_back_what_a_call_reported_while_it_was_read() {
+        let bare = json!({"tool": "openchamber_secret", "status": "running"});
+        let named = json!({"tool": "openchamber_secret", "status": "running", "metadata": {"openchamberCallID": "call"}});
+        assert_eq!(read_during("session.tool.progress", &named, page("running", &bare)), (ToolStatus::Running, named.clone()));
+        assert_eq!(read_during("session.tool.success", &named, page("running", &bare)), (ToolStatus::Completed, named.clone()));
+        let done = json!({"tool": "openchamber_secret", "status": "completed"});
+        assert_eq!(read_during("session.tool.progress", &named, page("completed", &done)), (ToolStatus::Completed, done));
     }
 }

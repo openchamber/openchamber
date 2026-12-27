@@ -8,6 +8,7 @@ import { TextSelectionMenu } from "../ui/text-selection-menu";
 import { ChatHistoryHeader } from "../ui/chat-history-header";
 import { NoticeRow } from "./NoticeRow";
 import { OriginRow } from "./OriginRow";
+import { CardRow } from "./CardRow";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
@@ -34,6 +35,7 @@ const asReasoning = (row: Row) => (row.kind === "reasoning" ? row : null);
 const asText = (row: Row) => (row.kind === "text" ? row : null);
 const asNotice = (row: Row) => (row.kind === "notice" ? row : null);
 const asPage = (row: Row) => (row.kind === "page" ? row : null);
+const asCard = (row: Row) => (row.kind === "card" ? row : null);
 const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 const FOLLOW_ANY_DISTANCE = 1_000_000;
 const NO_CONTEXTS: readonly PromptContext[] = [];
@@ -42,7 +44,7 @@ export function Transcript(props: TranscriptProps) {
   const scroll = createTranscriptScroll(props);
   const {
     filePreview, replyLinks, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
-    tableExpansion, selection, sessionDirectory, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
+    tableExpansion, selection, sessionDirectory, uiBlocks, pageRuntimeGeneration, revealPageNote, revealWaitingCard, guests, viewport, hoverPause, viewportWidth,
     reportGeometry, view, stickyPrompts, initialScrollAtEnd, keepsEnd, onScroll, history, nearStart, wheel, drag, takeViewport,
     startPadding, endPadding, motions, gapBelow, gutterClass, gutterStyle, leftOut, rowWidth, cells,
   } = scroll;
@@ -103,6 +105,21 @@ export function Transcript(props: TranscriptProps) {
               sessionId={() => store.session()?.id ?? ""}
               directory={() => sessionDirectory() || null}
               revealNote={(view) => { void revealPageNote(page().row.key, view); }}
+            />
+          )}
+        </Each>
+    ))
+    ?? as(asCard, (r) => (
+      <Each
+          of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}
+          key={(card) => card.key}
+        >
+          {(card) => (
+            <CardRow
+              row={() => card().row}
+              sessionId={() => store.session()?.id ?? ""}
+              directory={() => sessionDirectory() || null}
+              onWaiting={revealWaitingCard}
             />
           )}
         </Each>
@@ -217,7 +234,7 @@ export function Transcript(props: TranscriptProps) {
         });
         const enter = () => {
           const current = row();
-          if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
+          if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || current.kind === "card" || (current.kind === "text" && current.depth === 0)) {
             hovered.set({ key: current.key, turn: current.turnId, kind: current.kind === "user" ? "user" : "answer" });
           }
         };

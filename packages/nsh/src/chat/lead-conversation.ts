@@ -2,6 +2,7 @@ import type { MessageShell, PartShell } from "openchamber-native";
 
 import { leadConversation } from "@/lib/leadConversation";
 import type { Message, Part, ToolPart } from "@/lib/opencode/model";
+import { scriptCards } from "@/lib/opencode/script-cards";
 import { renderedPage } from "@/lib/opencode/tools";
 
 import type { LeadChat } from "../state/lead-chat";
@@ -17,6 +18,8 @@ const wholeText = (text: string) => text;
 const entries = new WeakMap<MessageShell, Entry>();
 const shellOf = new WeakMap<Entry, MessageShell>();
 const drawn = new WeakMap<Message, MessageShell>();
+
+const drawsPages = (tool: ToolPart) => scriptCards(tool).some((card) => card.tool === "openchamber_render");
 
 function filteredInfo(shell: MessageShell): Message {
   const info = timelineMessage(shell);
@@ -35,7 +38,7 @@ function entryOf(shell: MessageShell, toolPartOf: (part: PartShell) => ToolPart)
     if (part.kind === "text") return [{ id: part.id, type: "text", sessionID: "", messageID: shell.id, text: part.hasUiBlock ? BLOCK_TEXT : "" }];
     if (part.kind !== "tool") return [];
     const tool = toolPartOf(part);
-    return renderedPage(tool.tool, tool.state) ? [tool] : [];
+    return renderedPage(tool.tool, tool.state) || drawsPages(tool) ? [tool] : [];
   });
   const entry = { info: filteredInfo(shell), parts };
   entries.set(shell, entry);
@@ -52,8 +55,9 @@ function shellFor(entry: Entry, sources: ReadonlyMap<string, MessageShell>): Mes
   if (!source || info.role !== "assistant") shell = { id: info.id, role: "notice", created: info.time.created, parts: [] };
   else if (entry.parts === entries.get(source)?.parts) shell = { ...source };
   else {
-    const kept = new Set(entry.parts.map((part) => part.id));
-    shell = { ...source, parts: source.parts.filter((part) => kept.has(part.id)), error: info.error ? source.error : null, finish: info.finish ?? null };
+    const kept = entry.parts.map((part) => part.id);
+    const isKept = (id: string) => kept.some((other) => other === id || other.startsWith(`${id}:`));
+    shell = { ...source, parts: source.parts.filter((part) => isKept(part.id)), error: info.error ? source.error : null, finish: info.finish ?? null };
   }
   drawMessageAs(shell, info);
   drawn.set(info, shell);

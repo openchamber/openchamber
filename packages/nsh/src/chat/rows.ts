@@ -15,7 +15,7 @@ import {
 } from "@/lib/opencode/tools";
 import { isInvisibleText } from "@/lib/invisibleText";
 import { type CallState, oncePer, readCallState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
-import { readShownPage } from "./page-tool";
+import { readShownBlocks, type ShownBlock, type ShownBlocks } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
 import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
 import { WORKFLOW_TOOL, workflowCards, type WorkflowCards } from "./workflow-calls";
@@ -36,7 +36,8 @@ type RowContent =
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
   | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean } }
   | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean }
-  | ({ kind: "page"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null } & NonNullable<ReturnType<typeof readShownPage>>)
+  | (ShownBlock & { kind: "page"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null })
+  | (ShownBlock & { kind: "card"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null; above?: "text" | "card"; below?: "text" })
   | { kind: "reasoning"; key: string; turnId: string; depth: number; partId: string; open: boolean; inline: boolean; live: boolean; preview: string }
   | { kind: "notice"; key: string; turnId: string; depth: number; messageId: string; notice: MessageShell; underPrompt: boolean }
   | {
@@ -231,6 +232,7 @@ export type Around = SubagentsAround & {
   footerMovesOn?: boolean;
   lineFollows?: boolean;
   sessionPrompt?: boolean;
+  outputOf?: (partId: string) => string | null;
 };
 
 const LIVE_ITEMS = 6;
@@ -304,6 +306,18 @@ function collapseAroundPages(rows: readonly Row[]): Row[] {
   });
 }
 
+function withCardNeighbours(turn: Turn, rows: Row[]): Row[] {
+  if (!rows.some((row) => row.kind === "card")) return rows;
+  const messageOf = new Map(turn.assistant.flatMap((message) => message.parts.map((part) => [part.id, message.id] as const)));
+  const owner = (row: Row | undefined) => row?.kind === "card" ? row.part.messageID : row?.kind === "text" ? messageOf.get(row.partId) : undefined;
+  return rows.map((row, at) => {
+    if (row.kind !== "card") return row;
+    const near = (next: Row | undefined) => next && owner(next) === row.part.messageID ? next.kind : undefined;
+    const above = near(rows[at - 1]);
+    return { ...row, above: above === "text" || above === "card" ? above : undefined, below: near(rows[at + 1]) === "text" ? "text" : undefined };
+  });
+}
+
 function noticeRow(turnId: string, notice: MessageShell, depth = 0, underPrompt = false): Row {
   return { kind: "notice", key: `n:${notice.id}`, turnId, depth, messageId: notice.id, notice, underPrompt };
 }
@@ -334,23 +348,28 @@ export function turnRows(
   }
   for (const notice of turn.waiting ?? []) rows.push(noticeRow(turnId, notice, 0, turn.user !== null && !around.sessionPrompt));
 
-  const pages = new Map<string, Extract<Row, { kind: "page" }>>();
+  const shownBlocks = new Map<string, ShownBlocks>();
+  const messageOf = new Map<string, MessageShell>();
   for (const message of turn.assistant) {
     for (const part of message.parts) {
-      const page = readShownPage(part, states, live);
-      if (!page) continue;
-      pages.set(part.id, {
-        kind: "page", key: `page:${part.id}`, turnId, partId: part.id, ...page,
-        providerId: message.providerId ?? null, modelId: message.modelId ?? null,
-      });
+      const read = readShownBlocks(part, states, around.outputOf ?? (() => null), live);
+      const pagesOf = read && isLeadProjection(timelineMessage(message)) ? read.blocks.filter(({ kind }) => kind === "page") : null;
+      const shown = pagesOf ? { blocks: pagesOf, replacesRow: true } : read;
+      if (!shown) continue;
+      shownBlocks.set(part.id, shown);
+      messageOf.set(part.id, message);
     }
   }
+  const blockRows = (partId: string): Row[] => (shownBlocks.get(partId)?.blocks ?? []).map((block) => ({
+    ...block, key: `${block.kind}:${block.part.id}`, turnId, partId: block.part.id,
+    providerId: messageOf.get(partId)?.providerId ?? null, modelId: messageOf.get(partId)?.modelId ?? null,
+  }));
   const items = turnItems(turn, reasoning.show, live);
   const standing = new Map<string, boolean>();
   const standsAlone = (part: PartShell) => {
     const known = standing.get(part.id);
     if (known !== undefined) return known;
-    const alone = pages.has(part.id) || isStandalone(part, states);
+    const alone = shownBlocks.has(part.id) || isStandalone(part, states);
     standing.set(part.id, alone);
     return alone;
   };
@@ -361,10 +380,10 @@ export function turnRows(
   const answerMessage = final ?? (live || turn.assistant.at(-1)?.error != null ? turn.assistant.at(-1) : undefined);
   const answer = new Set(answerMessage?.parts.filter((part) => part.kind === "text").map((part) => part.id));
   for (const message of turn.assistant) {
-    if (message.parts.some((part) => pages.has(part.id))) for (const part of message.parts) if (part.kind === "text") answer.add(part.id);
+    if (message.parts.some((part) => shownBlocks.get(part.id)?.blocks.some(({ kind }) => kind === "page"))) for (const part of message.parts) if (part.kind === "text") answer.add(part.id);
   }
   const pageOwners = new Set(turn.assistant.filter((message) => keepsLeadPages(timelineMessage(message))).map((message) => message.id));
-  const shownIds = shownInFold(items, final, states, pageOwners);
+  const shownIds = shownInFold(items, final, states, pageOwners, shownBlocks);
   const answerOpening = items.find(({ part }) => part && answer.has(part.id))?.part?.id;
 
   // packages/ui's groupedRows: each block is one step of the turn, a group with its calls or the parts that share a row.
@@ -373,8 +392,6 @@ export function turnRows(
   const itemRow = ({ part, notice }: Item, depth: number): Row | null => {
     if (notice) return noticeRow(turnId, notice, depth);
     if (!part) return null;
-    const page = pages.get(part.id);
-    if (page) return page;
     if (part.kind === "text") {
       return { kind: "text", key: `t:${part.id}`, turnId, depth, partId: part.id, live: part.live, finalizedContent: part.finalizedContent ?? undefined, opensAnswer: part.id === answerOpening };
     }
@@ -386,6 +403,13 @@ export function turnRows(
     }
     return toolRow(turnId, part, depth, expansion, states, around);
   };
+  const itemRows = (item: Item): Row[] => {
+    const shown = item.part && shownBlocks.get(item.part.id);
+    const row = itemRow(item, 0);
+    const own = shown?.replacesRow && !(row?.kind === "tool" && row.workflows) ? null : row;
+    const below = item.part ? blockRows(item.part.id) : [];
+    return own ? [own, ...below] : below;
+  };
   runs.forEach((run, index) => {
     const running = index === growing;
     if (run.phase !== null && (running || run.items.length > 1)) {
@@ -393,16 +417,16 @@ export function turnRows(
       return;
     }
     for (const item of run.items) {
-      const row = itemRow(item, 0);
-      if (!row) continue;
+      const drawn = itemRows(item);
+      if (drawn.length === 0) continue;
       const previous = blocks.at(-1);
       const note = item.part?.kind === "text";
       const pinned = item.part !== undefined && shownIds.has(item.part.id);
       const joins = previous && !previous.group && run.phase === null && previous.messageId === item.messageId && (!reasoning.keepNotes || previous.note === note);
       if (joins) {
-        previous.rows.push(row);
+        previous.rows.push(...drawn);
         previous.pinned ||= pinned;
-      } else blocks.push({ rows: [row], messageId: run.phase === null ? item.messageId : undefined, pinned, note, group: false });
+      } else blocks.push({ rows: drawn, messageId: run.phase === null ? item.messageId : undefined, pinned, note, group: false });
     }
   });
   for (const block of blocks) if (!block.group) block.rows = collapseAroundPages(block.rows);
@@ -427,7 +451,7 @@ export function turnRows(
       changedFiles: summarizeChanges(items.flatMap(({ part }) => (part?.kind === "tool" ? [part] : [])), states).files,
     });
   }
-  return withGapBelow(turn, rows, around.lineFollows === true, reasoning.show, live);
+  return withGapBelow(turn, withCardNeighbours(turn, rows), around.lineFollows === true, reasoning.show, live);
 }
 
 function turnDurationMs(turn: Turn, last: MessageShell): number | null {
@@ -436,11 +460,11 @@ function turnDurationMs(turn: Turn, last: MessageShell): number | null {
   return last.completed - started;
 }
 
-const isSettledAsk = (part: ToolPart): boolean => part.state.status !== "running" && part.state.status !== "pending"
+const isSettledAsk = (part: Pick<ToolPart, "tool" | "state">): boolean => part.state.status !== "running" && part.state.status !== "pending"
   && openChamberToolCall(part.tool, part.state.input)?.awaitsAnswer === true;
 
 // packages/ui's getShownPages: the pages, cards and UI blocks that stay in view when the turn folds.
-function shownInFold(items: readonly Item[], final: MessageShell | undefined, states: ToolStates, pageOwners: ReadonlySet<string>): ReadonlySet<string> {
+function shownInFold(items: readonly Item[], final: MessageShell | undefined, states: ToolStates, pageOwners: ReadonlySet<string>, shownBlocks: ReadonlyMap<string, ShownBlocks>): ReadonlySet<string> {
   const shown = new Set<string>();
   let previous: "block" | "asked" | "other" | undefined;
   for (const { messageId, part } of items) {
@@ -450,9 +474,22 @@ function shownInFold(items: readonly Item[], final: MessageShell | undefined, st
     }
     if (part?.kind !== "tool" || isFileChangeTool(part.tool ?? "") || isNavigationTool(part.tool ?? "")) continue;
     const whole = toolPart(part, states);
+    const blocks = shownBlocks.get(part.id)?.blocks ?? [];
+    const afterShown = previous === "block" || previous === "asked";
+    const owner = pageOwners.has(messageId);
+    if (isExecuteTool(whole.tool)) {
+      const inView = hasMcpAppViews(whole) || workflowCards(whole, whole.tool) !== undefined || blocks.some((block) => {
+        const settled = isSettledAsk(block.part);
+        return !settled || owner || (afterShown && block.kind === "page");
+      });
+      if (!inView) continue;
+      shown.add(part.id);
+      previous = "other";
+      continue;
+    }
     const asked = isSettledAsk(whole);
-    const inView = !asked && (callShownInPlace(whole, whole.tool) || workflowCards(whole, whole.tool) !== undefined || hasMcpAppViews(whole));
-    const kept = (asked && (previous === "block" || previous === "asked")) || pageOwners.has(messageId);
+    const inView = !asked && (blocks.length > 0 || callShownInPlace(whole, whole.tool) || workflowCards(whole, whole.tool) !== undefined || hasMcpAppViews(whole));
+    const kept = (asked && afterShown) || owner;
     if (!inView && !(kept && renderedPage(whole.tool, whole.state) !== null)) continue;
     shown.add(part.id);
     previous = asked ? "asked" : "other";

@@ -1,3 +1,5 @@
+import { computed } from "nsh";
+
 import type { ToolPopupContent } from "@/components/chat/message/types";
 import type { ToolPart } from "@/lib/opencode/model";
 import { generatedImagePaths, proposedWorkflowRunId, requestedSecret, requestedSecretForget, requestedSecretRun } from "@/lib/opencode/tools";
@@ -20,18 +22,32 @@ export type ShownToolCardProps = {
 };
 
 export function ShownToolCard(props: ShownToolCardProps) {
-  return () => {
-    const { part, testID } = props;
-    const { tool, state } = part;
-    const runId = proposedWorkflowRunId(tool, state);
-    if (runId) return <WorkflowRunCard {...props.workflow} sessionId={part.sessionID} runId={runId} testID={testID} />;
-    const paths = generatedImagePaths(tool, state);
-    if (paths.length > 0) return <GeneratedImages {...props.images} part={part} paths={paths} onShowPopup={props.onShowPopup} testID={testID} />;
-    const secret = requestedSecret(tool, state);
-    if (secret) return <SecretRequestCard {...props.secretRequest} part={part} request={secret} />;
-    const secretRun = requestedSecretRun(tool, state);
-    if (secretRun) return <SecretRunCard {...props.secretRun} part={part} run={secretRun} />;
-    if (requestedSecretForget(tool, state)) return <SecretForgetCard {...props.secretForget} part={part} />;
-    return <ShownPage {...props.page} part={part} testID={testID} />;
-  };
+  const runId = computed(() => proposedWorkflowRunId(props.part.tool, props.part.state));
+  const paths = computed(() => generatedImagePaths(props.part.tool, props.part.state));
+  const secret = computed(() => requestedSecret(props.part.tool, props.part.state));
+  const secretRun = computed(() => requestedSecretRun(props.part.tool, props.part.state));
+  const forgets = computed(() => requestedSecretForget(props.part.tool, props.part.state));
+  const isPage = () => !runId() && paths().length === 0 && !secret() && !secretRun() && !forgets();
+  return (
+    <>
+      <If when={runId()}>
+        {(id) => <WorkflowRunCard {...props.workflow} sessionId={props.part.sessionID} runId={id()} testID={props.testID} />}
+      </If>
+      <If when={paths().length > 0}>
+        <GeneratedImages {...props.images} part={props.part} paths={paths()} onShowPopup={props.onShowPopup} testID={props.testID} />
+      </If>
+      <If when={secret()}>
+        {(request) => <SecretRequestCard {...props.secretRequest} part={props.part} request={request()} />}
+      </If>
+      <If when={secretRun()}>
+        {(run) => <SecretRunCard {...props.secretRun} part={props.part} run={run()} />}
+      </If>
+      <If when={forgets()}>
+        <SecretForgetCard {...props.secretForget} part={props.part} />
+      </If>
+      <If when={isPage()}>
+        <ShownPage {...props.page} part={props.part} testID={props.testID} />
+      </If>
+    </>
+  );
 }

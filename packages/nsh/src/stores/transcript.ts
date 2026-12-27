@@ -180,6 +180,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     runs: reports,
     active: useGlobalSessionStatusStore.getState().activeSessionIds,
     cancelled: (id) => findSubagentCancellation(untracked(notices), id),
+    outputOf: (partId) => NativeTranscript.copyableToolOutput(partId) ?? null,
   });
 
   const promptsAreOwn = () => isOperatorChildSession(useGlobalSessionsStore.getState().entityById.get(untracked(session)?.id ?? ""));

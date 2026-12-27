@@ -453,6 +453,12 @@ export function createTranscriptScroll(props: TranscriptProps) {
     },
   };
 
+  const revealedCards = new Set<string>();
+  const revealWaitingCard = (block: ViewRef, partId: string) => {
+    if (revealedCards.has(partId)) return;
+    revealedCards.add(partId);
+    if (follow.atEnd()) view.showBlock(block);
+  };
   let scrolled = false;
   const reportScrolled = (event: ScrollEvent) => {
     const next = event.offset.y > SCROLLED_OFF_TOP;
@@ -512,7 +518,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
 
   return {
     filePreview, replyLinks, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
-    tableExpansion, selection, sessionDirectory, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
+    tableExpansion, selection, sessionDirectory, uiBlocks, pageRuntimeGeneration, revealPageNote, revealWaitingCard, guests, viewport, hoverPause, viewportWidth,
     reportGeometry, view, stickyPrompts, initialScrollAtEnd, keepsEnd, onScroll, history, nearStart, wheel, drag, takeViewport,
     startPadding, endPadding, motions, gapBelow, gutterClass, gutterStyle, leftOut, rowWidth, cells,
     get viewportHeight() { return viewportHeight; },

@@ -16,6 +16,7 @@ export type GeneratedImagesSupport = {
 };
 
 export type GeneratedImagesProps = GeneratedImagesSupport & {
+  marginClass?: string;
   part: ToolPart;
   paths: readonly string[];
   onShowPopup?: (content: ToolPopupContent) => void;
@@ -76,7 +77,7 @@ export function GeneratedImages(props: GeneratedImagesProps) {
   const directory = () => props.directory ?? "";
   const showPopup = (content: ToolPopupContent) => popup.set(content);
   return (
-    <View testID={props.testID} class={props.paths.length > 0 ? "my-2" : "mt-2"}>
+    <View testID={props.testID} class={props.paths.length > 0 ? props.marginClass ?? "my-2" : "mt-2"}>
       {props.paths.map((path, index) => (
         <GeneratedImage
           testID={part(props.testID, `image-${index}`)}
