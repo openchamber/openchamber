@@ -9,11 +9,12 @@ import { Switch } from '@/components/ui/switch';
 import type { SquadQueue } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { openSessionLink, openSessionOnMachine } from '@/lib/router/openSessionFromRoute';
+import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import type { OverviewState } from './useOverview';
 import type { leadPresentation } from './leadPresentation';
 import { LeadSources } from './LeadSources';
 import { LeadPool, type SquadPage } from './LeadPool';
+import { openLeadSession } from './openLeadSession';
 import { LeadSection } from './LeadSection';
 import { useLeadDate } from './useLeadDate';
 
@@ -78,12 +79,12 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
     }
   };
   const open = (sessionId: string, messageId?: string, machineId?: string | null) => {
-    if (machineId) {
-      void openSessionOnMachine(sessionId, machineId).then((opened) => { if (opened) props.onNavigate?.(); });
+    if (sessionId === props.sessionId) {
+      props.onNavigate?.();
+      void openSessionLink(sessionId, messageId ?? null);
       return;
     }
-    props.onNavigate?.();
-    void openSessionLink(sessionId, messageId ?? null);
+    void openLeadSession(sessionId, machineId, props.onNavigate);
   };
   const { updates } = props.presentation;
   const before = data?.nextBefore;

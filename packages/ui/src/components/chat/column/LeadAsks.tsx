@@ -15,7 +15,7 @@ function AskRow({ item, liveTitle, onNavigate }: { item: SessionAsk; liveTitle: 
   const listedTitle = useGlobalSessionsStore((state) => state.entityById.get(sessionId)?.title);
   useSessionRecordDemand(sessionId, true);
   return <li data-lead-ask={sessionId}>
-    <button type="button" onClick={() => openLeadSession(sessionId, nodeId, onNavigate)}
+    <button type="button" onClick={() => void openLeadSession(sessionId, nodeId, onNavigate)}
       className="flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-2 text-start typography-meta transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover pointer-coarse:min-h-11">
       <Icon name={ask.kind === 'permission' ? 'shield' : 'question'} aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-warning" />
       <span className="min-w-0 flex-1">

@@ -33,7 +33,7 @@ function openerOf({ kind, id, task, sessionId, nodeId }: BoardRow, place: Place)
       void openWorkflowRunInPanel(place.directory, place.sessionId, id);
     };
   }
-  return sessionId ? () => openLeadSession(sessionId, nodeId, place.onNavigate) : undefined;
+  return sessionId ? () => void openLeadSession(sessionId, nodeId, place.onNavigate) : undefined;
 }
 
 export function Line({ icon, color, title, quiet, time, note, warning, open, ...rest }: {
@@ -178,7 +178,8 @@ export function LeadBoard({ state, needs, needsYou, summary, squads, openSquad, 
   const now = useMinuteTickerNow(useLeadVisible() && data !== undefined);
   const latest = useLatestRef(openTask);
   const left = useLatestRef(onNavigate);
-  const place = React.useMemo<Place>(() => ({ sessionId, directory, openTask: (task) => latest.current(task), onNavigate: () => left.current?.() }), [sessionId, directory, latest, left]);
+  const leaves = onNavigate !== undefined;
+  const place = React.useMemo<Place>(() => ({ sessionId, directory, openTask: (task) => latest.current(task), onNavigate: leaves ? () => left.current?.() : undefined }), [sessionId, directory, leaves, latest, left]);
   if (!data) return <>
     {summary}
     {isVSCodeRuntime() ? <Notice>{t('lead.board.notInVSCode')}</Notice> : failed ? <Notice retry={reload}>{t('lead.board.failed')}</Notice> : <Spinner className="size-4" />}
@@ -203,7 +204,7 @@ export function LeadBoard({ state, needs, needsYou, summary, squads, openSquad, 
     {summary}
     {failed ? <Notice retry={reload}>{t('lead.board.old', { time: date(data.at) })}</Notice> : null}
     {hiddenRuns ? <Notice>{t('lead.board.runsOff')}</Notice> : null}
-    {missed.map((ask) => <Notice key={ask.sessionId} open={() => openLeadSession(ask.sessionId, ask.nodeId, onNavigate)}>{t('lead.board.asksUnseen', { name: ask.title })}</Notice>)}
+    {missed.map((ask) => <Notice key={ask.sessionId} open={() => void openLeadSession(ask.sessionId, ask.nodeId, onNavigate)}>{t('lead.board.asksUnseen', { name: ask.title })}</Notice>)}
     {unread.length ? <Notice retry={needs.runsFailed ? readAgain : undefined}>{t('lead.board.unread', { sources: boardUnread(unread, t) })}</Notice>
       : data.complete ? null : <Notice>{t('lead.board.incomplete')}</Notice>}
     {needsYou}

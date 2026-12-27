@@ -34,6 +34,11 @@ The column binds one shown session to its transcript, composer, navigation, load
   shows only while the task is blocked or once it has an answer. The rows of
   the list, the tasks page, the graph and the sidebar share one status mark
   (`squadStatus.ts`).
+- A session opened from Overview, a squad or a source opens as a tab of the side
+  panel, so the lead's chat stays open (`openLeadSession.ts`). Where the panel is
+  a dialog or a drawer (phone, mini chat, detached window, VS Code) it opens as
+  the main chat. So does a session whose folder cannot be read or that moved to
+  another machine, because that path follows the move.
 - From 680px `LeadSidebar` lists Overview, Brief and every squad, and the tasks
   of the open squad while one of them is shown. It replaces Back. The sidebar and
   the page read one queue, which `LeadScope` holds.
