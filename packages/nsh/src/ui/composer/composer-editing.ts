@@ -93,7 +93,7 @@ export function createComposerEditing(props: ComposerProps) {
     const shown = untracked(caretEdge);
     if (shown.start !== edge.start || shown.end !== edge.end) caretEdge.set(edge);
   };
-  const report = reportFocus("textarea", { value: () => untracked(draft), selection: () => selection, node: () => input, keepsEscape: true });
+  const report = reportFocus("textarea", { value: () => untracked(draft), selection: () => selection, node: () => input, keepsEscape: true, messageField: true });
   let generation = 0;
   let attachmentDraftGeneration = 0;
   let edits: Edit[] = [];

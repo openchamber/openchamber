@@ -1,5 +1,5 @@
 import "../../src/host/install";
-import { computed, effect, keymap, mount, signal, Text, View } from "nsh";
+import { computed, effect, host, keymap, mount, signal, Text, View } from "nsh";
 
 import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarState";
 import type { SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
@@ -13,7 +13,9 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { redirectKeyToComposer, setComposerKeyRedirect } from "../../src/app/composer/composer-key-redirect";
 import { SidebarWorktreeWorkRow } from "../../src/app/sidebar/worktree-work";
+import { typedKey } from "../../src/lib/typing-keys";
 import { track } from "../../src/state/bind";
 import { MobileSessionList } from "../../src/ui/mobile-session-list";
 import { makeListProps, rowModel } from "../../src/ui/mobile-session-list.states";
@@ -73,6 +75,10 @@ opencodeClient.getSession = async (id, folder, signal) => {
   return chat(id, String(folder), false);
 };
 
+const message = signal("");
+setComposerKeyRedirect({ takes: () => { message.set(`${message()}s`); return true; }, shows: () => "session", add: () => undefined, replaces: () => undefined });
+host.on("letter", () => redirectKeyToComposer(typedKey("s", false)));
+
 function App() {
   showAgents(0);
   const phone = signal(false);
@@ -90,6 +96,7 @@ function App() {
       <Text>{`open:${track(useUIStore).runOverviewKey}`}</Text>
       <Text>{`closed:${closed()}`}</Text>
       <Text>{`change:${change()}`}</Text>
+      <Text>{`message:${message()}`}</Text>
       <Text>{`taken:${taken().join(",")}`}</Text>
       <If when={phone()}>
         <MobileSessionList {...list} model={{ ...list.model, rowModel: model(), emptyState: null, searchEmptyState: null }} workGroupKeys={new Set(["feature"])} closeSidebar={() => closed.set(closed() + 1)} />

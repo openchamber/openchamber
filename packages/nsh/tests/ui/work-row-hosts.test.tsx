@@ -75,6 +75,23 @@ for (const [mark, label] of [["pin", t("sessions.sidebar.session.status.pinned")
   });
 }
 
+for (const key of ["enter", "escape"]) {
+  test(`a letter typed after a worktree's rename ends with ${key} goes to the message field`, async () => {
+    const app = await open("./work-row-hosts-app.tsx", { platform: "macos", width: 390, height: 900 });
+    const field = `label:${t("sessions.sidebar.work.rename.aria")}`;
+    await app.press(`label:${t("sessions.sidebar.work.menu.label", { label: "feature" })}`);
+    await app.press(`text:${t("sessions.sidebar.work.menu.rename")}`);
+    await app.waitFor(field);
+    await app.type(field, "New name");
+    await app.host.send("letter");
+    expect(app.count("text:message:")).toBe(1);
+    await app.keyboard.press(key);
+    await app.waitFor(field, { state: "gone" });
+    await app.host.send("letter");
+    await app.waitFor("text:message:s");
+  });
+}
+
 for (const place of ["desktop", "phone"] as const) {
   const one = `text:${t("sessions.sidebar.work.menu.takeOverOne")}`;
   const two = `text:${t("sessions.sidebar.work.menu.takeOverMany", { count: 2 })}`;

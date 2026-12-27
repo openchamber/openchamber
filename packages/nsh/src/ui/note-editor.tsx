@@ -3,6 +3,7 @@ import type { ViewRef } from "nsh";
 import { Editor } from "nsh/base";
 import type { EditorRef, EditorSelection } from "nsh/base";
 
+import { reportKeyboard } from "../host/focus";
 import { activeNoteLines, normalizeNoteValue, NOTE_FONT_SIZE, noteDecorations } from "./note-editor.marks";
 import type { NoteMarkdownSyntax } from "./note-editor.marks";
 
@@ -28,6 +29,7 @@ export function NoteEditor(props: NoteEditorProps) {
   const initial = normalizeNoteValue(initialValue);
   const text = signal(initial);
   const focused = signal(false);
+  reportKeyboard(focused);
   const selections = signal<readonly EditorSelection[]>([
     { anchor: { line: 0, column: 0 }, head: { line: 0, column: 0 } },
   ]);

@@ -1,4 +1,7 @@
 import { cleanup, effect, signal, untracked } from "nsh";
+import { currentWindow, focusedWindow } from "nsh/desktop";
+
+import { desktopWindowsAvailable } from "./desktop-windows";
 
 export type FocusedField = {
   readonly kind: "input" | "textarea";
@@ -16,6 +19,7 @@ type FieldReads = {
   selection?: () => { start: number; end: number };
   node?: () => Blurrable | undefined;
   keepsEscape?: boolean;
+  messageField?: boolean;
 };
 
 const focused = signal<FocusedField | null>(null);
@@ -67,6 +71,17 @@ export function useShortcutChordCapture(keys: () => readonly string[] | null) {
   });
 }
 
+const keyboards = new Set<() => boolean>();
+
+export function reportKeyboard(has: () => boolean) {
+  const own = desktopWindowsAvailable ? currentWindow() : null;
+  const hasHere = () => has() && (own === null || (focusedWindow() ?? own).id === own.id);
+  keyboards.add(hasHere);
+  cleanup(() => keyboards.delete(hasHere));
+}
+
+export const otherFieldHasKeyboard = (): boolean => untracked(() => [...keyboards].some((has) => has()));
+
 let leaving: (() => void) | null = null;
 
 export function onFieldLeave(run: () => void) {
@@ -117,11 +132,19 @@ export function reportFocus(kind: FocusedField["kind"], reads: FieldReads = {}) 
     Object.defineProperty(field, "selectionEnd", { get: () => selection().end, enumerable: true });
   }
   cleanup(() => clearFocusedIfHeldBy(field));
+  let typing = false;
+  if (!reads.messageField) reportKeyboard(() => typing);
   return {
     ref: (next: Blurrable) => {
       own = next;
     },
-    onFocus: () => setFocused(field),
-    onBlur: () => clearFocusedIfHeldBy(field),
+    onFocus: () => {
+      typing = true;
+      setFocused(field);
+    },
+    onBlur: () => {
+      typing = false;
+      clearFocusedIfHeldBy(field);
+    },
   };
 }

@@ -1,5 +1,7 @@
 import type { KeyEvent } from "nsh";
 
+import { otherFieldHasKeyboard } from "../../host/focus";
+
 /**
  * React's composer input redirect (hooks/useKeyboardShortcuts → inputRedirect.redirectKey): a printable
  * character typed while the keyboard is not in a text field goes into the chat input, wherever the press
@@ -41,4 +43,4 @@ export const rememberChatColumn = (sessionId: string | null): void => {
 };
 
 export const redirectKeyToComposer = (event: KeyEvent): boolean =>
-  !held?.() && (((lastPinned !== null && pinned.get(lastPinned)) || shown?.takes)?.(event) ?? false);
+  !held?.() && !otherFieldHasKeyboard() && (((lastPinned !== null && pinned.get(lastPinned)) || shown?.takes)?.(event) ?? false);
