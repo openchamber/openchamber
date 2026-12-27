@@ -37,7 +37,6 @@ export const pendingPromptText = (partId: string): string | null => (pending().l
 
 export const pendingFile = (partId: string): string | null | undefined => (pending().length > 0 ? files.get(partId) : undefined);
 
-export const isPendingPrompt = (messageId: string): boolean => pending().some((prompt) => prompt.message.id === messageId);
 
 export const waitingPromptText = (messageId: string): string | null => {
   const prompt = find(messageId);

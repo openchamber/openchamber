@@ -11,17 +11,16 @@ import { phoneSurface } from "../host/phone-surface";
 import type { FilePart } from "../ui/file-attachment";
 import { useMobileAppActions } from "../ui/mobile-app-scope";
 import { ToolOutputDialog } from "../ui/tool-output-dialog";
-import { isPendingPrompt, pendingFile } from "./pending-prompts";
+import { pendingFile } from "./pending-prompts";
 
 export type OpenPromptFile = (file: PartShell, files: readonly PartShell[]) => void;
 
 const isPicture = ({ mime }: PartShell) => (mime ?? "").startsWith("image/");
 
 export const userFilePart = (file: PartShell): FilePart => {
-  const { id, messageId, target, mime, size, url } = file;
+  const { id, target, mime, url } = file;
   return {
     type: "file", id, filename: target ?? "File", mime: mime || "application/octet-stream",
-    size: isPendingPrompt(messageId) ? undefined : size,
     url: url ?? (isPicture(file) ? pendingFile(id) : null) ?? undefined,
   };
 };

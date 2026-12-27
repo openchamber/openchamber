@@ -28,6 +28,14 @@ test("a file named by a chip in the text has no card", async () => {
   expect(app.count("id:message-file-other.txt")).toBe(1);
 });
 
+test("a sent file's card names its type without a size", async () => {
+  const app = await openPrompts();
+  await app.waitFor("id:message-file-other.txt");
+  expect(app.texts()).toContain("TXT");
+  expect(app.texts()).toContain("PDF");
+  expect(app.texts().filter((text) => text.includes(" · "))).toEqual([]);
+});
+
 test("a picture without its bytes shows a card with its name", async () => {
   const app = await openPrompts();
   expect(app.layout("label:lost.png")?.width).toBe(144);
