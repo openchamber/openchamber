@@ -40,6 +40,7 @@ async function covers(view: ViewRef | null | undefined, { x, y }: Point): Promis
 }
 
 export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
+  const open = computed(() => props.open);
   const query = signal("");
   const symbols = computed<DocumentSymbol[]>(() => props.symbols ?? []);
   const reading = () => props.symbols === null;
@@ -77,21 +78,76 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
   const bindings: (() => void)[] = [];
   const release = () => bindings.splice(0).forEach((remove) => remove());
   cleanup(release);
+
+  let steps = 0;
+  let chosen = false;
+  const focused = signal(false);
+  let releaseHeld: (() => void) | undefined;
+  const letGo = () => {
+    releaseHeld?.();
+    releaseHeld = undefined;
+  };
+  cleanup(letGo);
+  const catchUp = () => {
+    const rows = items();
+    if (reading()) return;
+    if (rows.length === 0) {
+      steps = 0;
+      chosen = false;
+      return;
+    }
+    const row = rows[((steps % rows.length) + rows.length) % rows.length];
+    const symbol = byID().get(row.id);
+    if (chosen) {
+      if (symbol) select(symbol);
+    } else if (steps !== 0 && command) {
+      steps = 0;
+      command.highlight(row.id);
+    }
+  };
+  const forget = () => {
+    letGo();
+    steps = 0;
+    chosen = false;
+    focused.set(false);
+  };
+  const holdKeys = () => {
+    forget();
+    const step = (by: number) => () => { if (!chosen) steps += by; };
+    releaseHeld = keymap.bind({
+      down: step(1),
+      up: step(-1),
+      enter: () => {
+        chosen = true;
+        untracked(catchUp);
+      },
+      escape: close,
+    }, { when: "always", forFocus: true, overFocused: true, repeat: true });
+  };
   effect(() => {
-    if (!props.open) {
+    if (!open() || reading() || (!focused() && !chosen)) return;
+    items();
+    untracked(catchUp);
+  });
+  let wasClosed = false;
+  effect(() => {
+    if (!open()) {
+      wasClosed = true;
       release();
+      forget();
       command = undefined;
       highlighted = null;
       return;
     }
     query.set("");
+    if (wasClosed) holdKeys();
   });
 
   const move = (offset: number) => {
     const rows = items();
     if (rows.length === 0) return;
-    const index = rows.findIndex(({ id }) => id === highlighted);
-    const next = index < 0 ? 0 : (index + offset + rows.length) % rows.length;
+    const index = Math.max(0, rows.findIndex(({ id }) => id === highlighted));
+    const next = (index + offset + rows.length) % rows.length;
     command?.highlight(rows[next].id);
   };
   const highlightEdge = (last: boolean) => {
@@ -100,6 +156,8 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
     if (item) command?.highlight(item.id);
   };
   const bind = () => {
+    letGo();
+    focused.set(true);
     if (bindings.length) return;
     bindings.push(keymap.bind({
       "ctrl+n": () => move(1),
@@ -113,7 +171,7 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
     }, { when: "always", forFocus: true, overFocused: true, repeat: true }));
   };
   return () =>
-    props.open ? (
+    open() ? (
       <View
         ref={(node) => panel.set(node)}
         testID={props.testID}

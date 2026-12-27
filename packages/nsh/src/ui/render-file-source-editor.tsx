@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { ViewRef } from "nsh";
 import type { EditorProps, EditorRef } from "nsh/base";
 
@@ -59,6 +59,9 @@ function DetachableEditorMarker(props: { mark?: () => () => void }) {
   return null;
 }
 
+let symbolReader: typeof import("./code-mirror-editor/file-symbols") | undefined;
+const loadSymbolReader = async () => (symbolReader ??= await import("./code-mirror-editor/file-symbols"));
+
 const readyFor = new WeakMap<object, string>();
 
 export function renderFileSourceEditor(args: RenderFileSourceEditorArgs) {
@@ -76,14 +79,16 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
     path: () => a().isMobile ? null : a().fileDocument.loadedFilePath,
     text: () => a().draft.draftContent,
   });
+  const isSymbolsOpen = computed(() => a().editor.isSymbolsOpen);
   const symbols = signal<DocumentSymbol[] | null>(null);
   let reading = 0;
   const readSymbols = async (text: string, path: string | null) => {
     const turn = ++reading;
     symbols.set(null);
     try {
-      const { readFileSymbols } = await import("./code-mirror-editor/file-symbols");
-      const found = path ? await readFileSymbols(text, path) : [];
+      const { readFileSymbols } = symbolReader ?? await loadSymbolReader();
+      const read = path ? readFileSymbols(text, path) : [];
+      const found = Array.isArray(read) ? read : await read;
       if (turn === reading) symbols.set(found);
     } catch (error) {
       console.error("[files] Could not read the file's symbols", error);
@@ -91,7 +96,10 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
     }
   };
   effect(() => {
-    if (!a().editor.isSymbolsOpen) {
+    if (!a().isMobile) loadSymbolReader().catch(() => undefined);
+  });
+  effect(() => {
+    if (!isSymbolsOpen()) {
       reading += 1;
       return;
     }
@@ -107,7 +115,7 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
     >
       <DocumentSymbolsPanel
         testID={sub(a().testID, "symbols")}
-        open={a().editor.isSymbolsOpen}
+        open={isSymbolsOpen()}
         symbols={symbols()}
         toggles={() => [a().editor.symbolsToggleRef?.current]}
         onOpenChange={(open) => a().editor.setIsSymbolsOpen(open)}

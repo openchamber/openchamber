@@ -65,6 +65,7 @@ export function Command(props: CommandProps) {
   // Its search field is a text field of the dialog it is in (React's CommandInput).
   const registerField = dialogTextField();
   let highlighted: string | null = null;
+  let ahead = false;
   let bindings: (() => void)[] = [];
   const release = () => { bindings.splice(0).forEach(remove => remove()); };
   cleanup(release);
@@ -72,12 +73,15 @@ export function Command(props: CommandProps) {
     const rows = shown().filter(item => !item.disabled);
     if (!rows.length) return;
     const last = rows.length - 1;
-    const index = rows.findIndex(item => item.id === highlighted);
+    const index = Math.max(0, rows.findIndex(item => item.id === highlighted));
     const adjacent = index + (key === "down" ? 1 : -1);
     const target = key === "home" ? 0 : key === "end" ? last
-      : props.loop && index >= 0 ? (adjacent + rows.length) % rows.length
+      : props.loop ? (adjacent + rows.length) % rows.length
       : Math.min(last, Math.max(0, adjacent));
-    host?.highlight(rows[target].id);
+    if (!host) return;
+    if (highlighted === null) ahead = target !== 0;
+    highlighted = rows[target].id;
+    host.highlight(highlighted);
   };
   const bind = () => {
     if (bindings.length) return;
@@ -110,13 +114,17 @@ export function Command(props: CommandProps) {
       autoFocus={props.autoFocus}
       accessibilityLabel={props.accessibilityLabel}
       onQueryChange={({ query: next }) => {
+        highlighted = null;
+        ahead = false;
         if (props.query === undefined) own.set(next);
         props.onQueryChange?.(next);
       }}
       onSelect={({ id }) => props.onSelect?.(id)}
       onHighlightChange={event => {
-        highlighted = event.highlighted;
-        props.onHighlightChange?.(highlighted);
+        const outdated = ahead && event.highlighted !== highlighted;
+        ahead = false;
+        if (!outdated) highlighted = event.highlighted;
+        props.onHighlightChange?.(event.highlighted);
       }}
       onCancel={() => props.onCancel?.()}
       class={`w-full ${props.fitContent ? "" : "h-full flex-1"} ${props.searchAtBottom ? "flex-col-reverse" : "flex-col"} overflow-hidden rounded-[12px] text-surface-elevated-foreground ${props.class ?? ""}`}

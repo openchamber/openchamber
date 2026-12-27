@@ -204,6 +204,42 @@ test("Go to symbol lists the open file's symbols, and choosing one puts the care
   await app.waitUntil(() => app.value(EDITOR)?.includes("function xsecond") === true);
 });
 
+test("Go to symbol takes Down and Enter pressed before its list is there", async () => {
+  const app = await openFiles({ surface: "symbols" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("export function first")));
+  await app.type(EDITOR, " ");
+  await app.keyboard.press("mod+shift+o");
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.count(SYMBOLS) === 0);
+  await app.keyboard.press("x");
+  await app.waitUntil(() => app.value(EDITOR)?.includes("function xsecond") === true);
+});
+
+test("Go to symbol keeps its highlight and search when the Files view's hooks rerun", async () => {
+  const app = await openFiles({ surface: "symbols" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("export function first")));
+  await app.type(EDITOR, " ");
+  await app.keyboard.press("mod+shift+o");
+  await app.waitFor(`${SYMBOLS} >> text:second`);
+  await app.keyboard.press("down");
+  await app.host.send("rerun-hooks");
+  await app.wait(300);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.count(SYMBOLS) === 0);
+  await app.keyboard.press("x");
+  await app.waitUntil(() => app.value(EDITOR)?.includes("function xsecond") === true);
+  await app.keyboard.press("mod+shift+o");
+  await app.waitFor(`${SYMBOLS} >> text:first`);
+  await app.keyboard.press("f");
+  await app.keyboard.press("i");
+  await app.waitUntil(() => app.count(`${SYMBOLS} >> text:xsecond`) === 0);
+  await app.host.send("rerun-hooks");
+  await app.wait(300);
+  expect(app.count(`${SYMBOLS} >> text:first`)).toBe(1);
+  expect(app.count(`${SYMBOLS} >> text:xsecond`)).toBe(0);
+});
+
 test("Go to symbol closes on a press outside it, and the Outline button of a Markdown source toggles it", async () => {
   const app = await openFiles({ surface: "editor" });
   await app.waitFor("id:files-editor-toolbar-outline");
