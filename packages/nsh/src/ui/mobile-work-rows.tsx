@@ -153,10 +153,6 @@ function MenuAction(props: { action: RowAction; testID?: string }) {
   />;
 }
 
-const TakeOverMenuItem = (props: { className?: string; onClick?: () => void; children?: JSX.Element }) => (
-  <ContextMenuItem class={props.className} onSelect={props.onClick}>{props.children}</ContextMenuItem>
-);
-
 const workLabel = (inWork: boolean) => t(inWork ? "sessions.sidebar.session.work.markDone" : "sessions.sidebar.session.work.track");
 
 export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
@@ -309,7 +305,7 @@ export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
   const menuActions = () => (
     <MenuAvailability reason={work()?.unavailable ?? null}>
       {menuItems(({ menu, takeOverAt }) => menu.slice(0, takeOverAt))}
-      <If when={worktree()}><TakeOverWorktreeItem {...props.takeOver} path={work()?.directory ?? null} Item={TakeOverMenuItem} iconClassName="me-1 size-4" /></If>
+      <If when={worktree()}><TakeOverWorktreeItem {...props.takeOver} path={work()?.directory ?? null} Item={ContextMenuItem} iconClassName="me-1 size-4" /></If>
       {menuItems(({ menu, takeOverAt }) => menu.slice(takeOverAt).filter((action) => !isRemoval(action)))}
       <If when={work()?.lead}>{(held) => (
         <ContextMenuItem testID={id("menu-lead")} onSelect={() => props.onLeadAppearance?.()}>

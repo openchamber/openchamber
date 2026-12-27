@@ -4,16 +4,21 @@ import { computed, effect, keymap, mount, signal, Text, View } from "nsh";
 import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarState";
 import type { SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
 import type { SessionNode } from "@/components/session/sidebar/types";
+import { opencodeClient } from "@/lib/opencode/client";
+import type { Session } from "@/lib/opencode/model";
 import { applyNodeMarks, parseNodeMarks } from "@/lib/locations/nodes-store";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { getPinnedSessionKey } from "@/lib/sessionPins";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { SidebarWorktreeWorkRow } from "../../src/app/sidebar/worktree-work";
 import { track } from "../../src/state/bind";
 import { MobileSessionList } from "../../src/ui/mobile-session-list";
 import { makeListProps, rowModel } from "../../src/ui/mobile-session-list.states";
 import { installScreenProviders } from "../app/screen-providers";
+import { Toaster } from "../../src/ui/sonner";
 import { SessionProjectScroller } from "../../src/ui/session-project-scroller";
 import { scrollerFixtureInput, scrollerState } from "../../src/ui/session-project-scroller.states";
 
@@ -52,13 +57,30 @@ const rowsAt = (changed: number, openFolder = false): SessionSidebarRow[] => [
 
 const machine = (reach: string) => applyNodeMarks(parseNodeMarks([{ id: "0123456789ab", name: "Studio", serverId: "server-studio", state: "complete", reach, projects: [] }]));
 
+const chat = (id: string, folder: string, agent: boolean): Session => ({
+  ...node(1).session, id, directory: folder,
+  metadata: agent ? { openchamber: { kind: "operator-child", parentID: "ses_notes" } } : undefined,
+});
+const others = [chat("ses_mine", "/work/feature", false), chat("ses_sibling", "/work/feature-two", true)];
+const agents = [chat("ses_agent", "/work/feature", true), chat("ses_nested", "/work/feature/packages/web", true)];
+const showAgents = (count: number) => useGlobalSessionsStore.setState({ activeSessions: [...others, ...agents.slice(0, count)] });
+const taken = signal<string[]>([]);
+const readSession = opencodeClient.getSession.bind(opencodeClient);
+opencodeClient.getSession = async (id, folder, signal) => {
+  if (!agents.some((agent) => agent.id === id)) return readSession(id, folder, signal);
+  taken.set([...taken(), `${id}@${folder}`]);
+  if (id === "ses_nested") throw new Error("offline");
+  return chat(id, String(folder), false);
+};
+
 function App() {
+  showAgents(0);
   const phone = signal(false);
   const closed = signal(0);
   const change = signal(1);
   const rename = (key: string) => () => useMobileSidebarRowsStore.getState().startRename(key);
   machine("unreachable");
-  effect(() => keymap.bind({ f8: () => phone.set(!phone()), f9: () => machine("online"), f7: () => change.set(change() + 1), f2: rename("run"), f3: rename("session"), f4: rename("worktree") }, { when: "always", forFocus: true, overFocused: true }));
+  effect(() => keymap.bind({ f8: () => phone.set(!phone()), f9: () => machine("online"), f7: () => change.set(change() + 1), f5: () => showAgents(1), f6: () => showAgents(2), f2: rename("run"), f3: rename("session"), f4: rename("worktree") }, { when: "always", forFocus: true, overFocused: true }));
   const input = scrollerFixtureInput(scrollerState("session-project-scroller-base"), 0, () => undefined);
   const list = makeListProps(rowsAt(1), () => undefined);
   const pinned = new Set([getPinnedSessionKey(getRuntimeKey(), directory, "ses_notes") ?? ""]);
@@ -68,12 +90,14 @@ function App() {
       <Text>{`open:${track(useUIStore).runOverviewKey}`}</Text>
       <Text>{`closed:${closed()}`}</Text>
       <Text>{`change:${change()}`}</Text>
+      <Text>{`taken:${taken().join(",")}`}</Text>
       <If when={phone()}>
         <MobileSessionList {...list} model={{ ...list.model, rowModel: model(), emptyState: null, searchEmptyState: null }} workGroupKeys={new Set(["feature"])} closeSidebar={() => closed.set(closed() + 1)} />
       </If>
       <If when={!phone()}>
-        <SessionProjectScroller testID="list" model={{ ...input.model, emptyState: null, searchEmptyState: null, groupProps: { ...input.model.groupProps, pinnedSessionIds: pinned }, rowModel: model() }} view={{ ...input.view, alwaysShowActions: true }} actions={input.actions} />
+        <SessionProjectScroller testID="list" model={{ ...input.model, emptyState: null, searchEmptyState: null, groupProps: { ...input.model.groupProps, pinnedSessionIds: pinned }, rowModel: model(), isWorktreeWork: () => true, worktreeWorkRow: SidebarWorktreeWorkRow }} view={{ ...input.view, alwaysShowActions: true }} actions={input.actions} />
       </If>
+      <Toaster closeLabel="Close" />
     </View>
   );
 }

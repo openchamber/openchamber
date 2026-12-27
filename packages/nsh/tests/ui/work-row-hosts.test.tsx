@@ -75,3 +75,51 @@ for (const [mark, label] of [["pin", t("sessions.sidebar.session.status.pinned")
     expect(app.shows(`text:${label}`)).toBe(true);
   });
 }
+
+for (const place of ["desktop", "phone"] as const) {
+  const one = `text:${t("sessions.sidebar.work.menu.takeOverOne")}`;
+  const two = `text:${t("sessions.sidebar.work.menu.takeOverMany", { count: 2 })}`;
+  const rename = `text:${t("sessions.sidebar.work.menu.rename")}`;
+  const failure = `text:${t("sessions.sidebar.session.takeOver.failed")}`;
+  const openMenu = async () => {
+    const app = await open("./work-row-hosts-app.tsx", { width: 390, height: 900 });
+    if (place === "phone") await app.keyboard.press("f8");
+    return { app, show: () => place === "phone" ? app.longPress("text:feature") : app.press(`label:${t("sessions.sidebar.work.menu.label", { label: "feature" })}`) };
+  };
+
+  test(`a worktree's ${place} menu offers to take over only the agents' chats inside it, and follows them while open`, async () => {
+    const { app, show } = await openMenu();
+    await show();
+    await app.waitFor(rename);
+    expect(app.count(one)).toBe(0);
+    await app.keyboard.press("f5");
+    await app.waitFor(one);
+    await app.keyboard.press("f6");
+    await app.waitFor(two);
+    expect(app.count(one)).toBe(0);
+    await app.keyboard.press("f7");
+    await app.waitFor("text:change:2");
+    expect(app.count(two)).toBe(1);
+  });
+
+  test(`taking over one chat from a worktree's ${place} menu closes the menu and reports no failure`, async () => {
+    const { app, show } = await openMenu();
+    await app.keyboard.press("f5");
+    await show();
+    await app.waitFor(one);
+    await app.press(one);
+    await app.waitFor("text:taken:ses_agent@/work/feature");
+    await app.waitFor(rename, { state: "gone" });
+    expect(app.count(failure)).toBe(0);
+  });
+
+  test(`taking over from a worktree's ${place} menu takes each agent's chat in its own folder and says when one fails`, async () => {
+    const { app, show } = await openMenu();
+    await app.keyboard.press("f6");
+    await show();
+    await app.waitFor(two);
+    await app.press(two);
+    await app.waitFor("text:taken:ses_agent@/work/feature,ses_nested@/work/feature/packages/web");
+    await app.waitFor(failure);
+  });
+}

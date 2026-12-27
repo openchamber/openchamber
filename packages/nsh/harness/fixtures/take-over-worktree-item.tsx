@@ -21,9 +21,9 @@ export function TakeOverWorktreeItemFixture() {
           trigger={<Button testID={triggerID} size="sm" variant="ghost" label={t(triggerKey)} />}
         >
           {takeOverWorktreeItemStates.map(({ id, path, width, direction, iconClassName, count, sessions, disabled, failed }) => {
-            function Item(props: { onClick?: () => void; className?: string; children?: JSX.Element }) {
+            function Item(props: { onSelect?: () => void; children?: JSX.Element }) {
               return (
-                <DropdownMenuItem testID={id} onSelect={props.onClick} disabled={disabled} class={props.className}>
+                <DropdownMenuItem testID={id} onSelect={props.onSelect} disabled={disabled}>
                   {props.children}
                 </DropdownMenuItem>
               );

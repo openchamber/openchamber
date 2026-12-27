@@ -157,12 +157,179 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     reach.menuClosed();
   };
 
-  return () => {
+  const always = () => props.alwaysShowActions;
+  const shiftHeld = () => props.shiftKeyHeld ?? shiftKeyHeld();
+  const openWork = (altKey = false) => {
     const current = work();
-    if (!current) return null;
+    if (!current || renaming()) return;
+    if (altKey && current.canMarkUnread) {
+      current.toggleRead();
+      return;
+    }
+    current.open();
+  };
+  const startRename = () => {
+    const current = work();
+    if (!current?.canRename) return;
+    renameDraft.set(current.title ?? "");
+    renaming.set(true);
+  };
+  const saveRename = async () => {
+    renaming.set(false);
+    await work()?.saveTitle(renameDraft());
+  };
+
+  const menuItems = (current: () => WorktreeWork, slots: Slots, prefix: string | undefined) => {
+    const deleteWorktree = () => {
+      const { worktree, sessions } = current();
+      if (worktree) props.requestDelete?.({ sessions, mode: "worktree", worktree, skipDialogIfSafe: shiftHeld() });
+    };
+    return (
+      <MenuAvailability reason={current().unavailable}>
+        <If when={current().workAction}>
+          <slots.Item
+            testID={sub(prefix, "track")}
+            icon={current().inWork ? "check" : "eye"}
+            disabled={current().finishing || current().worktreeRemoving}
+            label={current().inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
+            onSelect={() => current().toggleWork()}
+          />
+        </If>
+        <If when={current().canRename}>
+          <slots.Item testID={sub(prefix, "rename")} icon="edit" label={t("sessions.sidebar.work.menu.rename")} onSelect={startRename} />
+        </If>
+        <If when={current().canMarkUnread}>
+          <slots.Item testID={sub(prefix, "read")} icon={current().hasUnread ? "chat-check" : "checkbox-circle"} onSelect={() => current().toggleRead()}>
+            <Text class="flex-1">{current().hasUnread ? t("sessions.sidebar.session.menu.markRead") : t("sessions.sidebar.session.menu.markUnread")}</Text>
+            <If when={!always()}><SessionReadShortcut /></If>
+          </slots.Item>
+        </If>
+        <If when={current().canPin}>
+          <PinToMenu
+            slots={slots.menu}
+            current={current().pinList}
+            onPin={(list: Parameters<WorktreeWork["setPin"]>[1]) => { void current().setPin(true, list); }}
+            onUnpin={() => { void current().setPin(false); }}
+            pinLists={props.pinMenu?.pinLists}
+            canCreateList={props.pinMenu?.canCreateList}
+            requestNewPinList={props.pinMenu?.requestNewPinList}
+          />
+        </If>
+        <If when={current().lead}>{(held) => <LeadAppearanceMenuItem session={held().session} avatar={held().avatar} Item={slots.Item} />}</If>
+        <If when={current().worktree}><TakeOverWorktreeItem path={current().directory} Item={slots.Item} /></If>
+        <If when={props.folders}>{(folders) => (
+          <slots.Sub testID={sub(prefix, "folders")} icon="folder" label={t("sessions.sidebar.folders.moveToFolder")} contentClass="min-w-[160px]">
+            <Each of={folders().list} key={(folder) => folder.id}>{(folder) => (
+              <slots.Item testID={sub(prefix, `folder-${folder().id}`)} onSelect={() => folders().moveToFolder(folder().id)}>
+                <Text class="min-w-0 flex-1 truncate">{folder().name}</Text>
+                <If when={folder().id === folders().currentFolderId}><Icon name="check" class="h-4 w-4 text-primary" /></If>
+              </slots.Item>
+            )}</Each>
+            <If when={folders().list.length > 0}><slots.Separator /></If>
+            <slots.Item testID={sub(prefix, "new-folder")} icon="add" label={t("sessions.sidebar.folders.newFolderEllipsis")} onSelect={() => folders().newFolder()} />
+            <If when={folders().currentFolderId}>
+              <slots.Item testID={sub(prefix, "remove-folder")} label={t("sessions.sidebar.folders.removeFromFolder")} onSelect={() => folders().moveToFolder(null)} />
+            </If>
+          </slots.Sub>
+        )}</If>
+        <If when={current().space}>{(space) => (
+          <>
+            <If when={props.folders !== undefined}><slots.Separator /></If>
+            <SpaceMenuItems spaceId={space().id} slots={slots.menu} />
+          </>
+        )}</If>
+        <If when={current().canDeleteWorktree}>
+          <slots.Separator />
+          <If when={current().canArchive}>
+            <slots.Item testID={sub(prefix, "archive")} icon="archive" label={t("sessions.sidebar.work.menu.archive")} onSelect={() => { void current().finish(true); }} />
+          </If>
+          {/* Shown only to a host that answers it: no dead "Delete worktree" item. */}
+          <If when={props.requestDelete !== undefined}>
+            <slots.Item
+              testID={sub(prefix, "delete")}
+              icon="delete-bin"
+              class={shiftHeld() ? "text-destructive" : undefined}
+              label={shiftHeld() ? t("sessions.sidebar.group.actions.deleteWorktreeAndBranch") : t("sessions.sidebar.group.actions.deleteWorktree")}
+              onSelect={deleteWorktree}
+            />
+          </If>
+        </If>
+      </MenuAvailability>
+    );
+  };
+
+  const actions = (current: () => WorktreeWork) => {
+    const buttonClass = () => cx("items-center justify-center rounded-md text-muted-foreground hover:text-foreground", always() ? "h-6 w-6" : "h-4 w-4");
+    const iconClass = () => always() ? "h-3.5 w-3.5" : "h-2.5 w-2.5";
+    return (
+      <View
+        testID={sub(props.testID, "actions")}
+        class={cx(
+          "absolute end-1 z-10 flex-row items-center gap-0.5",
+          props.detailed ? "top-1.5 h-5" : "top-1/2 -translate-y-1/2",
+          renaming() && "hidden",
+          always() ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100",
+        )}
+      >
+        {current().workAction ? (
+          <WorkAction
+            testID={sub(props.testID, "track")}
+            label={current().inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
+            disabled={Boolean(current().unavailable) || current().finishing || current().worktreeRemoving}
+            onPress={() => current().toggleWork()}
+            class={cx(buttonClass(), current().inWork && "text-status-success hover:text-status-success")}
+          >
+            <Icon name={current().inWork ? "check" : "eye"} class={current().inWork ? (always() ? "h-4 w-4" : "h-3 w-3") : iconClass()} />
+          </WorkAction>
+        ) : null}
+        {shiftHeld() && current().canArchive ? (
+          <WorkAction
+            testID={sub(props.testID, "archive")}
+            label={t("sessions.sidebar.work.menu.archive")}
+            disabled={Boolean(current().unavailable) || current().finishing}
+            onPress={() => { void current().finish(true); }}
+            class={buttonClass()}
+          >
+            <Icon name="archive" class={always() ? "h-4 w-4" : "h-3 w-3"} />
+          </WorkAction>
+        ) : current().canNewChat ? (
+          <WorkAction
+            testID={sub(props.testID, "new-chat")}
+            label={t("sessions.sidebar.project.actions.newDraftSession")}
+            name={t("sessions.sidebar.group.actions.newDraftInGroupAria", { label: current().label })}
+            onPress={() => current().newChat()}
+            class={buttonClass()}
+          >
+            <Icon name="add" class={always() ? "h-4 w-4" : "h-3 w-3"} />
+          </WorkAction>
+        ) : null}
+        <DropdownMenu
+          testID={sub(props.testID, "menu")}
+          align="end"
+          contentClass="min-w-[180px]"
+          trigger={
+            <View
+              testID={sub(props.testID, "menu-trigger")}
+              role="button"
+              focusable
+              accessibilityLabel={t("sessions.sidebar.work.menu.label", { label: current().label })}
+              class={cx(buttonClass(), !always() && "pointer-fine:hidden")}
+            >
+              <Icon name="more-2" class={iconClass()} />
+            </View>
+          }
+        >
+          {menuItems(current, MENU_SLOTS, sub(props.testID, "menu"))}
+        </DropdownMenu>
+      </View>
+    );
+  };
+
+  const content = (work: () => WorktreeWork) => () => {
+    const current = work();
     const {
-      worktree, space, spaceName, machineLocation, directory, openDirectory, lead: workLead, worktreeRemoving, sessions, project, projectLabel, refs, selected,
-      title, branch, label, secondName, finishing, canArchive, canRename, canNewChat, pinned, canPin, workAction, inWork, activityState,
+      space, spaceName, machineLocation, openDirectory, lead: workLead, worktreeRemoving, project, projectLabel, refs, selected,
+      title, branch, label, secondName, finishing, canArchive, canNewChat, pinned, workAction, activityState,
       runningSessionId, durationSessionId,
     } = current;
     const namesProject = props.mixed && props.zoneProjectNames === true && project !== null && project !== undefined;
@@ -188,33 +355,11 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
         )}
       />
     ) : null;
-    const shiftHeld = () => props.shiftKeyHeld ?? shiftKeyHeld();
     const expandable = !props.empty;
     const expanded = !props.collapsed;
     const always = props.alwaysShowActions;
 
-    const openWork = (altKey = false) => {
-      if (renaming()) return;
-      if (altKey && current.canMarkUnread) {
-        current.toggleRead();
-        return;
-      }
-      current.open();
-    };
-    const startRename = () => {
-      if (!canRename) return;
-      renameDraft.set(title ?? "");
-      renaming.set(true);
-    };
-    const saveRename = async () => {
-      renaming.set(false);
-      await current.saveTitle(renameDraft());
-    };
     const shiftArchive = () => canArchive && shiftHeld();
-    const deleteWorktree = (shiftKey: boolean) => {
-      if (!worktree) return;
-      props.requestDelete?.({ sessions, mode: "worktree", worktree, skipDialogIfSafe: shiftHeld() || shiftKey });
-    };
 
     const stateMark = worktreeRemoving || finishing
       ? <Spinner class="h-3 w-3" />
@@ -299,82 +444,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       />
     ) : null;
     const tooltipLinks = refs.prSummary ? refs.prLinks : refs.issueItems;
-    const actionButtonClass = cx("items-center justify-center rounded-md text-muted-foreground hover:text-foreground", always ? "h-6 w-6" : "h-4 w-4");
-    const actionIconClass = always ? "h-3.5 w-3.5" : "h-2.5 w-2.5";
     const hoverButtons = () => (workAction ? 1 : 0) + (shiftArchive() || canNewChat ? 1 : 0) + (always ? 1 : 0);
     const hideOnHover = () => always || hoverButtons() === 0 ? undefined : "group-hover:opacity-0 group-has-focus-visible:opacity-0";
-    const folders = props.folders;
-    const canFile = folders !== undefined;
-
-    const menuItems = (slots: Slots, prefix: string | undefined) => (
-      <MenuAvailability reason={current.unavailable}>
-        {workAction ? (
-          <slots.Item
-            testID={sub(prefix, "track")}
-            icon={inWork ? "check" : "eye"}
-            disabled={finishing || worktreeRemoving}
-            label={inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
-            onSelect={current.toggleWork}
-          />
-        ) : null}
-        {canRename ? <slots.Item testID={sub(prefix, "rename")} icon="edit" label={t("sessions.sidebar.work.menu.rename")} onSelect={startRename} /> : null}
-        {current.canMarkUnread ? (
-          <slots.Item testID={sub(prefix, "read")} icon={current.hasUnread ? "chat-check" : "checkbox-circle"} onSelect={current.toggleRead}>
-            <Text class="flex-1">{current.hasUnread ? t("sessions.sidebar.session.menu.markRead") : t("sessions.sidebar.session.menu.markUnread")}</Text>
-            {always ? null : <SessionReadShortcut />}
-          </slots.Item>
-        ) : null}
-        {canPin ? (
-          <PinToMenu
-            slots={slots.menu}
-            current={current.pinList}
-            onPin={(list: Parameters<WorktreeWork["setPin"]>[1]) => { void current.setPin(true, list); }}
-            onUnpin={() => { void current.setPin(false); }}
-            pinLists={props.pinMenu?.pinLists}
-            canCreateList={props.pinMenu?.canCreateList}
-            requestNewPinList={props.pinMenu?.requestNewPinList}
-          />
-        ) : null}
-        {workLead ? <LeadAppearanceMenuItem session={workLead.session} avatar={workLead.avatar} Item={slots.Item} /> : null}
-        {worktree ? <TakeOverWorktreeItem path={directory} Item={slots.Item} /> : null}
-        {folders ? (
-          <slots.Sub testID={sub(prefix, "folders")} icon="folder" label={t("sessions.sidebar.folders.moveToFolder")} contentClass="min-w-[160px]">
-            {folders.list.map((folder) => (
-              <slots.Item testID={sub(prefix, `folder-${folder.id}`)} onSelect={() => folders.moveToFolder(folder.id)}>
-                <Text class="min-w-0 flex-1 truncate">{folder.name}</Text>
-                {folder.id === folders.currentFolderId ? <Icon name="check" class="h-4 w-4 text-primary" /> : null}
-              </slots.Item>
-            ))}
-            {folders.list.length > 0 ? <slots.Separator /> : null}
-            <slots.Item testID={sub(prefix, "new-folder")} icon="add" label={t("sessions.sidebar.folders.newFolderEllipsis")} onSelect={folders.newFolder} />
-            {folders.currentFolderId ? (
-              <slots.Item testID={sub(prefix, "remove-folder")} label={t("sessions.sidebar.folders.removeFromFolder")} onSelect={() => folders.moveToFolder(null)} />
-            ) : null}
-          </slots.Sub>
-        ) : null}
-        {space ? (
-          <>
-            {canFile ? <slots.Separator /> : null}
-            <SpaceMenuItems spaceId={space.id} slots={slots.menu} />
-          </>
-        ) : null}
-        {current.canDeleteWorktree ? (
-          <>
-            <slots.Separator />
-            {canArchive ? <slots.Item testID={sub(prefix, "archive")} icon="archive" label={t("sessions.sidebar.work.menu.archive")} onSelect={() => { void current.finish(true); }} /> : null}
-            {/* Shown only to a host that answers it: no dead "Delete worktree" item. */}
-            {props.requestDelete ? <slots.Item
-              testID={sub(prefix, "delete")}
-              icon="delete-bin"
-              class={shiftHeld() ? "text-destructive" : undefined}
-              label={shiftHeld() ? t("sessions.sidebar.group.actions.deleteWorktreeAndBranch") : t("sessions.sidebar.group.actions.deleteWorktree")}
-              onSelect={() => deleteWorktree(false)}
-            /> : null}
-          </>
-        ) : null}
-      </MenuAvailability>
-    );
-
     const titleClass = selected
       ? "text-interactive-selection-foreground"
       : activityState === "unread" || activityState === "permission" || activityState === "form"
@@ -460,77 +531,81 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       </TooltipContent>
     );
 
-    const actions = (
-      <View
-        testID={sub(props.testID, "actions")}
-        class={cx(
-          "absolute end-1 z-10 flex-row items-center gap-0.5",
-          props.detailed ? "top-1.5 h-5" : "top-1/2 -translate-y-1/2",
-          renaming() && "hidden",
-          always ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100",
-        )}
-      >
-        {workAction ? (
-          <WorkAction
-            testID={sub(props.testID, "track")}
-            label={inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
-            disabled={Boolean(current.unavailable) || finishing || worktreeRemoving}
-            onPress={() => current.toggleWork()}
-            class={cx(actionButtonClass, inWork && "text-status-success hover:text-status-success")}
-          >
-            <Icon name={inWork ? "check" : "eye"} class={inWork ? (always ? "h-4 w-4" : "h-3 w-3") : actionIconClass} />
-          </WorkAction>
-        ) : null}
-        {shiftArchive() ? (
-          <WorkAction
-            testID={sub(props.testID, "archive")}
-            label={t("sessions.sidebar.work.menu.archive")}
-            disabled={Boolean(current.unavailable) || finishing}
-            onPress={() => { void current.finish(true); }}
-            class={actionButtonClass}
-          >
-            <Icon name="archive" class={always ? "h-4 w-4" : "h-3 w-3"} />
-          </WorkAction>
-        ) : canNewChat ? (
-          <WorkAction
-            testID={sub(props.testID, "new-chat")}
-            label={t("sessions.sidebar.project.actions.newDraftSession")}
-            name={t("sessions.sidebar.group.actions.newDraftInGroupAria", { label })}
-            onPress={() => current.newChat()}
-            class={actionButtonClass}
-          >
-            <Icon name="add" class={always ? "h-4 w-4" : "h-3 w-3"} />
-          </WorkAction>
-        ) : null}
-        <DropdownMenu
-          testID={sub(props.testID, "menu")}
-          align="end"
-          contentClass="min-w-[180px]"
-          trigger={
-            <View
-              testID={sub(props.testID, "menu-trigger")}
-              role="button"
-              focusable
-              accessibilityLabel={t("sessions.sidebar.work.menu.label", { label })}
-              class={cx(actionButtonClass, !always && "pointer-fine:hidden")}
-            >
-              <Icon name="more-2" class={actionIconClass} />
-            </View>
-          }
-        >
-          {menuItems(MENU_SLOTS, sub(props.testID, "menu"))}
-        </DropdownMenu>
-      </View>
-    );
-
     return (
+      <>
+        <View class={cx("w-full min-w-0 flex-1 flex-row items-center gap-1.5", props.detailed && "h-5")}>
+          {props.detailed ? null : slot}
+          {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
+          {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
+          <TooltipView
+            ref={(node) => { openButton = node; pressFocus.ref(node); }}
+            testID={sub(props.testID, "open")}
+            role="button"
+            focusable
+            accessibilityLabel={t("sessions.sidebar.work.openAria", { label })}
+            onPress={(event) => {
+              openWork(event.modifiers.alt === true);
+              if (event.clickCount === 2) startRename();
+            }}
+            onMouseEnter={hover(true)}
+            onMouseLeave={hover(false)}
+            onPressDown={pressFocus.onPressDown}
+            onFocus={() => { reach.focus.onFocus(); pressFocus.onFocus(); }}
+            onBlur={() => { reach.focus.onBlur(); pressFocus.onBlur(); }}
+            onTouchStartCapture={(event) => {
+              pressedAt = touch ? null : { x: event.pageX, y: event.pageY };
+              reach.hide();
+            }}
+            tooltip={tooltip()}
+            class="relative h-5 min-w-0 flex-1 flex-row items-center gap-1"
+          >
+            {titleNode}
+            <View class={cx("ms-auto shrink-0 flex-row items-center gap-1", renaming() && "hidden", always ? (workAction ? "pe-20" : "pe-14") : hideOnHover())}>
+              {props.group.worktree?.worktreeStatus === "missing" ? (
+                <View class="items-center text-status-warning" accessibilityLabel={t("sessions.sidebar.group.worktreeMissing")}>
+                  <Icon name="alert" class="h-3 w-3" />
+                </View>
+              ) : null}
+              {space ? <SpaceStatusMark spaceId={space.id} /> : null}
+              {machineLocation ? <MachineStatusMark nodeId={machineLocation.nodeId} /> : null}
+              {pinnedMark}
+              {props.detailed ? null : ref}
+              {props.detailed ? null : marks}
+              {props.group.directory ? <DirectoryActionIndicator directory={props.group.directory} /> : null}
+              {stateMark ? <View>{stateMark}</View> : null}
+              {durationSessionId ? <SessionActivityDuration sessionId={durationSessionId} running={Boolean(runningSessionId)} className="text-[12px] leading-[17px]" /> : null}
+            </View>
+          </TooltipView>
+        </View>
+        {props.detailed ? (
+          <View class="h-4 w-full min-w-0 flex-row items-center gap-1">
+            {markedMachine ? (
+              <SidebarRowMarkTooltip
+                label={t("sessions.sidebar.group.machineNamed", { machine: markedMachine.name })}
+                renderTrigger={(bindings) => <View {...bindings} class="size-3 shrink-0 items-center justify-center">{machineMark("h-3 w-3")}</View>}
+              />
+            ) : null}
+            {lead}
+            {namesProject ? <TimelineProjectName project={project} fallback={projectLabel} separated={false} /> : null}
+            {props.mixed && project && space ? workMark("h-3 w-3") : null}
+            {props.mixed && project && !space && lineName && lineName === branch ? workMark("h-3 w-3") : null}
+            {lineName ? <Text class="min-w-0 truncate text-[12px] leading-[17px] text-muted-foreground">{lineName}</Text> : null}
+            <View class="ms-auto shrink-0 flex-row items-center gap-1">{ref}{marks}</View>
+          </View>
+        ) : null}
+      </>
+    );
+  };
+
+  return (
+    <If when={work()}>{(current) => (
       <ContextMenu
         disabled={renaming()}
         triggerFocusable={false}
         onPointerOpen={focusPressed}
         onOpenChange={menuChanged}
         triggerTestID={props.testID}
-        triggerClass={cx("my-0.5", worktreeRemoving && "opacity-60")}
+        triggerClass={cx("my-0.5", current().worktreeRemoving && "opacity-60")}
         popupClass="min-w-[180px]"
         trigger={
           <View
@@ -542,75 +617,16 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             class={cx(
               "group relative cursor-pointer rounded-md pe-2.5",
               props.detailed ? "flex-col gap-px py-1.5" : "flex-row items-center gap-1.5 py-[5px]",
-              selected ? "bg-oc-selected" : "hover:bg-interactive-hover/60",
+              current().selected ? "bg-oc-selected" : "hover:bg-interactive-hover/60",
             )}
           >
-            <View class={cx("w-full min-w-0 flex-1 flex-row items-center gap-1.5", props.detailed && "h-5")}>
-              {props.detailed ? null : slot}
-              {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
-              {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
-              <TooltipView
-                ref={(node) => { openButton = node; pressFocus.ref(node); }}
-                testID={sub(props.testID, "open")}
-                role="button"
-                focusable
-                accessibilityLabel={t("sessions.sidebar.work.openAria", { label })}
-                onPress={(event) => {
-                  openWork(event.modifiers.alt === true);
-                  if (event.clickCount === 2) startRename();
-                }}
-                onMouseEnter={hover(true)}
-                onMouseLeave={hover(false)}
-                onPressDown={pressFocus.onPressDown}
-                onFocus={() => { reach.focus.onFocus(); pressFocus.onFocus(); }}
-                onBlur={() => { reach.focus.onBlur(); pressFocus.onBlur(); }}
-                onTouchStartCapture={(event) => {
-                  pressedAt = touch ? null : { x: event.pageX, y: event.pageY };
-                  reach.hide();
-                }}
-                tooltip={tooltip()}
-                class="relative h-5 min-w-0 flex-1 flex-row items-center gap-1"
-              >
-                {titleNode}
-                <View class={cx("ms-auto shrink-0 flex-row items-center gap-1", renaming() && "hidden", always ? (workAction ? "pe-20" : "pe-14") : hideOnHover())}>
-                  {props.group.worktree?.worktreeStatus === "missing" ? (
-                    <View class="items-center text-status-warning" accessibilityLabel={t("sessions.sidebar.group.worktreeMissing")}>
-                      <Icon name="alert" class="h-3 w-3" />
-                    </View>
-                  ) : null}
-                  {space ? <SpaceStatusMark spaceId={space.id} /> : null}
-                  {machineLocation ? <MachineStatusMark nodeId={machineLocation.nodeId} /> : null}
-                  {pinnedMark}
-                  {props.detailed ? null : ref}
-                  {props.detailed ? null : marks}
-                  {props.group.directory ? <DirectoryActionIndicator directory={props.group.directory} /> : null}
-                  {stateMark ? <View>{stateMark}</View> : null}
-                  {durationSessionId ? <SessionActivityDuration sessionId={durationSessionId} running={Boolean(runningSessionId)} className="text-[12px] leading-[17px]" /> : null}
-                </View>
-              </TooltipView>
-            </View>
-            {props.detailed ? (
-              <View class="h-4 w-full min-w-0 flex-row items-center gap-1">
-                {markedMachine ? (
-                  <SidebarRowMarkTooltip
-                    label={t("sessions.sidebar.group.machineNamed", { machine: markedMachine.name })}
-                    renderTrigger={(bindings) => <View {...bindings} class="size-3 shrink-0 items-center justify-center">{machineMark("h-3 w-3")}</View>}
-                  />
-                ) : null}
-                {lead}
-                {namesProject ? <TimelineProjectName project={project} fallback={projectLabel} separated={false} /> : null}
-                {props.mixed && project && space ? workMark("h-3 w-3") : null}
-                {props.mixed && project && !space && lineName && lineName === branch ? workMark("h-3 w-3") : null}
-                {lineName ? <Text class="min-w-0 truncate text-[12px] leading-[17px] text-muted-foreground">{lineName}</Text> : null}
-                <View class="ms-auto shrink-0 flex-row items-center gap-1">{ref}{marks}</View>
-              </View>
-            ) : null}
-            {actions}
+            {content(current)}
+            {actions(current)}
           </View>
         }
       >
-        {menuItems(CONTEXT_SLOTS, sub(props.testID, "context"))}
+        {menuItems(current, CONTEXT_SLOTS, sub(props.testID, "context"))}
       </ContextMenu>
-    );
-  };
+    )}</If>
+  );
 }
