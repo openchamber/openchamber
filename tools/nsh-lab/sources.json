@@ -1294,7 +1294,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "f2980d865fe129942eee1cd7160db319840e0c287a66912c3bd4a1d22ed14972"
+      "sha256": "6ea9103854c4875107a3177e10048033f6050b06a5b1b04dcc6d679617c366d4"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1383,6 +1383,10 @@
     "loop/scenarios/changes-panel-rows.mjs": {
       "executable": false,
       "sha256": "bd96ca81da0dece3d38ad3bb9bf079058612b01457a936260dde5c286b49f116"
+    },
+    "loop/scenarios/chat-text-size.mjs": {
+      "executable": false,
+      "sha256": "6c6d8cc6ba81726bfb2cf828ec9646916fd9fa5c962169bb4e232d7b5c21cf5a"
     },
     "loop/scenarios/chat-width.mjs": {
       "executable": false,
@@ -2058,7 +2062,7 @@
     },
     "loop/tests/test_ownkit.py": {
       "executable": false,
-      "sha256": "7f7f5fa14ec89044cf308752cfaf5159e5ec56bf4aa398435972fc358c0da5d6"
+      "sha256": "486cf6e110184c20c3d5fd09c23260d68b37354649d907f82e269255479ba7f4"
     },
     "loop/tests/test_page_packed.mjs": {
       "executable": false,

@@ -509,6 +509,8 @@ def chance(name, scenario, key, options, tree):
     receipt, broken = (land / kind / f"{tree}.json" for kind in ("pairs", "broke"))
     text = hashlib.sha256(b"".join(path.read_bytes() for path in sorted(scenario.parent.glob("*.mjs")))).hexdigest()
     of = {"scenario": scenario.name, "key": key, "options": options, "text": text, "base": base}
+    # `~/.openchamber-nsh/loop` runs this text with `python3 -c`, which has no file to start again.
+    client = [sys.executable, __file__] if "__file__" in globals() else [str(Path.home() / ".openchamber-nsh/loop")]
     known, count, spent = None, 0, 0
     for row in notes(land / "work.jsonl"):
         if row["what"] == "rate" and row["copy"] == name and {part: row.get(part) for part in of} == of:
@@ -524,7 +526,7 @@ def chance(name, scenario, key, options, tree):
             start = time.time()
             for old in (receipt, broken):
                 old.unlink(missing_ok=True)
-            code = subprocess.run([sys.executable, __file__, "pair", str(scenario), *options, *([] if known else ["--before", "HEAD"])], env={**os.environ, "NSH_LOOP_CHANCE": "1"}).returncode
+            code = subprocess.run([*client, "pair", str(scenario), *options, *([] if known else ["--before", "HEAD"])], env={**os.environ, "NSH_LOOP_CHANCE": "1"}).returncode
             proof = next((found for path in (receipt, broken) if path.exists() and (found := json.loads(path.read_text())).get("sides")), None)
             without, found = [proof and failure(proof, side, key) for side in ("nsh" if known else "before", "nsh")]
             if found or None not in (without, found):

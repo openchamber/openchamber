@@ -175,9 +175,9 @@ esac
         self.ssh.chmod(0o755)
         return root
 
-    def loop(self, name, *arguments):
+    def loop(self, name, *arguments, client=(str(LOOP / "loop"),)):
         self.log.write_text("")
-        done = subprocess.run([sys.executable, "-B", str(LOOP / "loop"), *arguments], cwd=self.home / name, capture_output=True, text=True,
+        done = subprocess.run([sys.executable, "-B", *client, *arguments], cwd=self.home / name, capture_output=True, text=True,
                               env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1",
                                    "NSH_LOOP_TEXTS_WAIT": "60"})  # The rules take longer than 5 s on a Mac under load.
         return done, [line.split("worker.py ")[1] for line in self.log.read_text().splitlines()]
@@ -189,6 +189,23 @@ esac
             self.assertFalse([words for words in asked if " pair " in f" {words} "])
         self.assertNotIn("does not take", self.loop("some-copy", "pair", "look.mjs", "--only", "a", "--sides", "react,nsh", "--held")[0].stderr)
         self.assertIn("leave the other options out", self.loop("some-copy", "pair", "look.mjs", "--only", "a", "--held", "--chance", "x")[0].stderr)
+
+    def test_a_series_plays_when_the_client_has_no_file(self):
+        # As `~/.openchamber-nsh/loop` starts it. This one plays nothing and says that the defect always came and is gone.
+        (self.home / "some-copy/look.mjs").write_text("")
+        pairs, starter, played = self.home / ".openchamber-nsh/land/pairs", self.home / ".openchamber-nsh/loop", self.home / "played"
+        pairs.mkdir(parents=True, exist_ok=True)
+        proof = json.dumps({"sides": ["react", "before", "nsh"], "differences": [["look", "the press", ["sent", "lost", "sent"]]], "motion": []})
+        starter.write_text(f"""#!/bin/sh
+echo "$NSH_LOOP_CHANCE $*" >> '{played}'
+tree=$(GIT_INDEX_FILE='{self.home}/index' sh -c 'git add -A && git write-tree')
+echo '{proof}' > '{pairs}'/$tree.json
+""")
+        starter.chmod(0o755)
+        done, _ = self.loop("some-copy", "pair", "look.mjs", "--chance", "the press", "--only", "a", client=("-c", (LOOP / "loop").read_text()))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Without the edit: 3 of 3 failed", done.stdout)
+        self.assertEqual(played.read_text().splitlines(), [f"1 pair {self.home / 'some-copy/look.mjs'} --only a --before HEAD"] * 3)
 
     def test_stop_ends_only_the_commands_of_this_session_in_this_copy(self):
         self.copy("other-copy")
