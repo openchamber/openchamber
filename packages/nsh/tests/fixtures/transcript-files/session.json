@@ -180,6 +180,26 @@
      "url": "data:text/plain;base64,aGVsbG8K"
     }
    ]
+  },
+  {
+   "info": {
+    "id": "msg_4",
+    "sessionID": "ses_files",
+    "role": "user",
+    "time": {
+     "created": 1796858576693
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_4:file:0",
+     "messageID": "msg_4",
+     "type": "file",
+     "filename": "plan.pdf",
+     "mime": "application/pdf",
+     "url": "data:application/pdf;base64,JVBERi0xLjQK"
+    }
+   ]
   }
  ]
 }

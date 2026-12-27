@@ -28,7 +28,7 @@ export const promptFileNamed = (filename: string, files: readonly PartShell[]): 
 export function canOpenPromptFile(file: PartShell): boolean {
   const part = userFilePart(file);
   if (part.url) return resolveAttachmentOpenTarget(part, [part]) !== null;
-  return file.size > 0 && getIssueLinkKind(part) === null && (isPicture(file) || isTextLikeFile(part) || (part.mime === "application/pdf" && platform.os === "web"));
+  return file.size > 0 && getIssueLinkKind(part) === null && (isPicture(file) || isTextLikeFile(part) || (part.mime === "application/pdf" && (platform.os === "web" || platform.os === "macos")));
 }
 
 export function createPromptFilePreview(directory: () => string) {

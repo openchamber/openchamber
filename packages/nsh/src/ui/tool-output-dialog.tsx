@@ -459,7 +459,7 @@ function DocumentPreviewDialog(props: PreviewProps) {
             <DialogTitle>{props.popup.title}</DialogTitle>
           </View>
           <View class="min-h-0 flex-1 overflow-hidden rounded-xl bg-oc-tile">
-            {file ? <PdfArtifact src={file.src} name={pdf.filename} sizeBytes={file.size} /> : null}
+            {file ? <PdfArtifact testID={props.testID ? `${props.testID}-pdf` : undefined} src={file.src} name={pdf.filename} sizeBytes={file.size} /> : null}
           </View>
         </DialogContent>
       </Dialog>

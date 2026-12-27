@@ -55,6 +55,14 @@ test("a pasted file opens its text from its card and from its chip", async () =>
   }
 });
 
+test("a sent PDF opens in the viewer of the Mac app", async () => {
+  const app = await openPrompts();
+  await app.waitFor("id:message-file-plan.pdf-tile-0");
+  await app.press("id:message-file-plan.pdf-tile-0");
+  await app.waitFor("id:prompt-file-preview");
+  expect(app.accessibility("id:prompt-file-preview-pdf-webview")?.name).toBe("plan.pdf");
+});
+
 test("a pasted picture opens among the pictures of its message", async () => {
   const app = await openPrompts();
   await app.press("label:pic-1.png");

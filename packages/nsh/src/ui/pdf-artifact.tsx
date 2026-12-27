@@ -1,4 +1,4 @@
-import { cleanup, computed, signal, Text, View, WebView } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 import type { JSX, ScrollRef } from "nsh";
 
 import { formatArtifactSize } from "@/components/views/files/previews/artifactMeta";
@@ -13,13 +13,13 @@ import {
   stepPdfZoom,
 } from "@/components/views/files/previews/pdfZoom";
 
+import { PdfFrame } from "../host/pdf-frame";
 import { t } from "../lib/i18n";
 import { ArtifactMetaBar } from "./artifact-meta-bar";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip as ButtonTooltip } from "./tooltip";
-import { ownHostOnly } from "./webview-hosts";
 
 type OpenPdf = (url: string) => Promise<OpenedPdf>;
 
@@ -256,7 +256,7 @@ export function PdfArtifact(props: PdfArtifactProps) {
     if (props.pdfViewerEnabled !== false) {
       return (
         <View testID={props.testID} class="h-full overflow-hidden bg-surface-background">
-          <WebView testID={part(props.testID, "webview")} src={props.src} allowNavigation={ownHostOnly(props.src)} accessibilityLabel={props.name} class="h-full w-full" />
+          <PdfFrame testID={part(props.testID, "webview")} src={props.src} name={props.name} />
         </View>
       );
     }
