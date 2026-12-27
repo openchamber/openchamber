@@ -15,4 +15,14 @@ for (const scheme of ["light", "dark"] as const) {
     await app.press("id:next-2");
     expect(tint()).toBe(tokens["muted-foreground"]);
   });
+
+  test(`a project saved with an old named colour keeps it, ${scheme}`, async () => {
+    const app = await open("./state-icon-app.tsx", { colorScheme: scheme });
+    const tokens = theme.cssVars[scheme];
+    const colors = ["syntax-keyword", "syntax-string", "syntax-number", "syntax-type", "syntax-constant", "syntax-comment", "status-error", "primary", "status-success"] as const;
+    for (const [index, name] of colors.entries()) {
+      await app.press(`id:next-${index + 3}`);
+      expect(app.viewStyle("id:icon")?.backgroundColor).toBe(tokens[name]);
+    }
+  });
 }

@@ -11,6 +11,7 @@ import type { WorktreeMetadata } from "@/types/worktree";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
+import { tokenTextClass } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Input } from "./input/input";
@@ -59,7 +60,7 @@ const emptyWorktrees: readonly WorktreeMetadata[] = [];
 const swatch = "size-9 shrink-0 items-center justify-center rounded-xl border-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring";
 const labelClass = "text-[13.5px] leading-[20px] font-medium text-foreground";
 const metaClass = "text-[12.5px] leading-[18px] text-muted-foreground";
-const tintClass = (tint: string | null | undefined) => tint ? `text-[color:${tint}]` : "";
+const tintClass = (tint: string | null | undefined) => tokenTextClass(tint) ?? (tint ? `text-[color:${tint}]` : "");
 
 function ProjectSwatch(props: {
   label: string;

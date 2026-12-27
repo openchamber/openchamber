@@ -2,7 +2,7 @@ import { signal, Text, View, type JSX, type ViewRef } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
-import { cx } from "./class-names";
+import { customColor, cx, tokenFillClass } from "./class-names";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { MICRO, UI_LABEL, type Layout, type Mark } from "./overview-model";
@@ -91,7 +91,7 @@ export function OverviewRow(props: {
 export function ProjectLabel(props: { label: string; color: string | null }) {
   return (
     <View class="max-w-44 flex-row items-center gap-1.5">
-      {props.color ? <View class="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: props.color }} /> : null}
+      {props.color ? <View class={cx("size-1.5 shrink-0 rounded-full", tokenFillClass(props.color))} style={{ backgroundColor: customColor(props.color) }} /> : null}
       <Text class="truncate">{props.label}</Text>
     </View>
   );

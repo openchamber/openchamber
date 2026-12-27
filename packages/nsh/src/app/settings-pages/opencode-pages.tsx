@@ -35,6 +35,7 @@ import { AgentsSidebar } from "../../ui/agents-sidebar";
 import { CommandsPage } from "../../ui/commands-page";
 import type { CommandsStoreView } from "../../ui/commands-page";
 import { CommandsSidebar } from "../../ui/commands-sidebar";
+import { customColor, cx, tokenTextClass } from "../../ui/class-names";
 import { icons } from "../../ui/icons";
 import { ProjectsSidebar } from "../../ui/projects-sidebar";
 import type { SettingsProjectSelectorProps } from "../../ui/settings-project-selector";
@@ -201,8 +202,8 @@ function ProjectGlyph(props: { project: ProjectEntry; selected: boolean }) {
   return (
     <Image
       src={Object.hasOwn(ICON_ASSETS, glyph) ? ICON_ASSETS[glyph] : icons.folder}
-      class={`size-4 shrink-0 tint-current ${props.selected ? "text-foreground" : "text-muted-foreground"}`}
-      style={color ? { tintColor: color } : undefined}
+      class={cx("size-4 shrink-0 tint-current", tokenTextClass(color) ?? (props.selected ? "text-foreground" : "text-muted-foreground"))}
+      style={{ tintColor: customColor(color) }}
     />
   );
 }

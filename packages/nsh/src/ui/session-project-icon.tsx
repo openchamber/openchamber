@@ -2,6 +2,7 @@ import { Image, signal, token, View } from "nsh";
 import type { ImageAsset } from "nsh";
 import { iconSpriteData } from "@/components/icon/sprite";
 
+import { customColor, cx, tokenTextClass } from "./class-names";
 import { icons } from "./icons";
 
 export type SessionProjectMark =
@@ -39,8 +40,8 @@ function MarkImage(props: {
         <Image
           testID={id(props.glyph)}
           src={glyphSource(props.glyph)}
-          class="size-full tint-current"
-          style={{ tintColor: props.color, opacity: status() === "ready" ? 0 : 1 }}
+          class={cx("size-full tint-current", tokenTextClass(props.color))}
+          style={{ tintColor: customColor(props.color), opacity: status() === "ready" ? 0 : 1 }}
         />
         {props.image && status() !== "failed" ? (
           <Image

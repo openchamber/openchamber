@@ -9,6 +9,7 @@ import { cx } from "./class-names";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { projectGlyph, ProjectPicture } from "./project-picture";
+import { StateIcon } from "./state-icon";
 import { SidebarRowMarkTooltip as RowMarkTooltip } from "./sidebar-row-mark-tooltip";
 
 export type TimelineRowProject = {
@@ -154,12 +155,7 @@ export function TimelineProjectIcon(props: TimelineProjectIconProps) {
     const iconName = props.iconName ?? projectGlyph(project.icon);
     const iconColor = props.iconColor ?? resolveProjectColor(project.color) ?? null;
     const glyph = (
-      <Image
-        src={icons[iconName ?? "folder"]}
-        accessibilityElementsHidden
-        class={cx("tint-current h-3 w-3 shrink-0", (!iconName || !iconColor) && "text-muted-foreground")}
-        style={iconColor ? { tintColor: iconColor } : undefined}
-      />
+      <StateIcon name={iconName ?? "folder"} color={iconColor} class={cx("h-3 w-3", !iconColor && "text-muted-foreground")} />
     );
     const labelled = label ? { role: "image" as const, accessibilityLabel: label } : {};
     const markClass = project.iconImage

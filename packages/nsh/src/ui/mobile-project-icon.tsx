@@ -2,8 +2,10 @@ import { computed, Image, signal, View } from "nsh";
 
 import { resolveProjectColor } from "@/lib/projectGlyphs";
 
-import { icons, type IconName } from "./icons";
+import { cx } from "./class-names";
+import type { IconName } from "./icons";
 import { projectGlyph, ProjectPicture } from "./project-picture";
+import { StateIcon } from "./state-icon";
 
 type MobileProjectIconProject = {
   id: string;
@@ -60,11 +62,11 @@ export function MobileProjectIcon(props: MobileProjectIconProps) {
     const tint = resolveMobileProjectIconTint(props.project.color, props.iconColor);
     const size = medium ? "size-5" : "size-3.5";
     const glyph = (
-      <Image
+      <StateIcon
         testID={partId("glyph")}
-        src={icons[props.iconName ?? projectGlyph(props.project.icon) ?? "folder-6"]}
-        class={`${size} shrink-0 tint-current text-muted-foreground`}
-        style={{ tintColor: tint ?? undefined }}
+        name={props.iconName ?? projectGlyph(props.project.icon) ?? "folder-6"}
+        color={tint}
+        class={cx(size, !tint && "text-muted-foreground")}
       />
     );
     return props.project.iconImage && !props.iconImageUrl ? <ProjectPicture project={props.project} fallback={glyph} /> : glyph;

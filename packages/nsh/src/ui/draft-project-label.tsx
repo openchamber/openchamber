@@ -6,9 +6,10 @@ import { splitRelativePath } from "@/components/ui/commandPaletteMatches";
 import { resolveProjectColor } from "@/lib/projectGlyphs";
 import type { Theme } from "@/types/theme";
 
-import { icons } from "./icons";
+import { cx } from "./class-names";
 import type { IconName } from "./icon";
 import { projectGlyph, ProjectPicture } from "./project-picture";
+import { StateIcon } from "./state-icon";
 
 export type ProjectIconProps = {
   project: DraftTargetProject;
@@ -36,12 +37,11 @@ export function ProjectIcon(props: ProjectIconProps) {
     const name = chat ? "chat-4" : preset ?? "folder";
     const color = chat ? undefined : projectIconColor ?? resolveProjectColor(project.color) ?? undefined;
     return (
-      <Image
+      <StateIcon
         testID={project.iconImage ? undefined : props.testID}
-        src={icons[name]}
-        accessibilityElementsHidden
-        class={`${props.glyphClass ?? ICON_SIZE} ${color ? "" : chat || !preset ? "tint-current text-muted-foreground" : "tint-current"}`}
-        style={color ? { tintColor: color } : undefined}
+        name={name}
+        color={color}
+        class={cx(props.glyphClass ?? ICON_SIZE, !color && (chat || !preset) && "text-muted-foreground")}
       />
     );
   };

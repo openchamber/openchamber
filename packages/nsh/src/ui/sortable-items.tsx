@@ -11,11 +11,12 @@ import { ContextMenu } from "./context-menu";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { createShownFocus } from "./focus";
+import { cx } from "./class-names";
 import { Icon } from "./icon";
-import { icons } from "./icons";
 import type { IconName } from "./icon";
 import { ProjectMachineMark } from "./machine-status";
 import { projectGlyph, ProjectPicture } from "./project-picture";
+import { StateIcon } from "./state-icon";
 import { pressWithoutLift, SortableSidebarBlock } from "./sortable-sidebar-section";
 import type { SidebarBlockSortable } from "./sortable-sidebar-section";
 import { toast } from "./toast";
@@ -103,12 +104,7 @@ function ProjectIcon(props: ProjectIdentityProps & ProjectIdentityResolvers & { 
     const resolved = props.projectIcon ? props.resolveProjectIcon?.(props.projectIcon) ?? projectGlyph(props.projectIcon) : null;
     const tint = (props.resolveProjectColor ?? resolveProjectColor)(props.projectColor) ?? null;
     const glyph = (extra: () => string) => (
-      <Image
-        src={icons[resolved ?? "folder"]}
-        accessibilityElementsHidden
-        class={`size-3.5 tint-current ${resolved ? "" : "text-muted-foreground"} ${extra()}`}
-        style={tint ? { tintColor: tint } : undefined}
-      />
+      <StateIcon name={resolved ?? "folder"} color={tint} class={cx("size-3.5", !resolved && !tint && "text-muted-foreground", extra())} />
     );
     if (!props.projectIconImage) return glyph(() => props.class ?? "");
     const src = props.projectIconImageSrc?.(props.id) ?? null;

@@ -19,11 +19,18 @@ export function cx(...values: ClassValue[]): string {
   return out.join(" ");
 }
 
+const tokenName = (color: string | null | undefined) => /^var\(--([\w-]+)\)$/.exec(color ?? "")?.[1];
+
 export function tokenTextClass(color: string | null | undefined): string | undefined {
-  const name = /^var\(--([\w-]+)\)$/.exec(color ?? "")?.[1];
-  return name ? `text-${name}` : undefined;
+  const name = tokenName(color);
+  return name && `text-${name}`;
+}
+
+export function tokenFillClass(color: string | null | undefined): string | undefined {
+  const name = tokenName(color);
+  return name && `bg-${name}`;
 }
 
 export function customColor(color: string | null | undefined): string | undefined {
-  return color && !tokenTextClass(color) ? color : undefined;
+  return color && !tokenName(color) ? color : undefined;
 }

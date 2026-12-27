@@ -10,10 +10,10 @@ import { cx } from "./class-names";
 import { DROPDOWN_MENU_POPUP_CLASS } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
-import { icons } from "./icons";
 import { Input } from "./input/input";
 import { ProjectPicture } from "./project-picture";
 import { settingsAnchor } from "./settings-anchors";
+import { StateIcon } from "./state-icon";
 import { SettingsColorField } from "./settings-color-field";
 import { SETTINGS_FIELD_LABEL_CLASS, SETTINGS_HELPER_CLASS, SettingsChipGroup } from "./settings-section";
 
@@ -79,12 +79,7 @@ function ProjectIconPreview(props: ProjectSettingsHeaderProps & { class: string 
       <If
         when={props.form.effectiveHasImageIcon && props.form.showImagePreview}
         else={
-          <Image
-            src={icons[symbol()]}
-            accessibilityElementsHidden
-            class={cx("tint-current", props.class, !color() && "text-muted-foreground")}
-            style={color() ? { tintColor: color() ?? undefined } : undefined}
-          />
+          <StateIcon name={symbol()} color={color()} class={cx(props.class, !color() && "text-muted-foreground")} />
         }
       >
         <View
