@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import signal
 import subprocess
 import sys
@@ -1957,6 +1958,43 @@ if "sh" in sys.argv:
         self.assertIn("broken stays", (self.home / "tidy.log").read_text())
         for name, why in (("edited", "1 files"), ("untracked", "1 files"), ("ignored", "1 files"), ("committed", "commits")):
             self.assertRegex(said, f"GiB  {name}: {why} not on the branch, idle for 7 h")
+
+    def test_work_that_nobody_submitted_is_listed_with_its_session(self):
+        land, copies = str(self.home / "land"), self.home / "copies"
+        line, other = "export const theAnswerOfThisCopy = 42;\n", "export const somethingElseEntirely = 43;\n"
+        for name in ("ready", "compared", "open", "elsewhere", "young", "clean"):
+            subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            if name != "clean":
+                (copies / name / "packages/nsh/src/new.ts").write_text(other if name == "elsewhere" else line)
+        # The same lines came to the branch in another file.
+        seed = self.top / "seed"
+        (seed / "packages/nsh/src/moved.ts").write_text(other)
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "feat: somebody else's", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        folder = lambda name: Path(self.git("rev-parse", "--absolute-git-dir", cwd=copies / name).strip())
+        self.git("add", "-A", cwd=copies / "compared")
+        tree = self.git("write-tree", cwd=copies / "compared").strip()
+        self.git("reset", "-q", cwd=copies / "compared")
+        (self.home / "pairs").mkdir(exist_ok=True)
+        (self.home / f"pairs/{tree}.json").write_text(json.dumps({"copy": "compared", "differs": 0}))
+        (self.home / "running/ready").mkdir(parents=True, exist_ok=True)
+        (self.home / "running/ready/ended").write_text(json.dumps({"command": "land finish", "at": time.time() - 3 * 3600, "text": "READY, not submitted"}))
+        for name in ("ready", "compared", "open", "elsewhere", "clean"):
+            for path in (copies / name / ".git", *folder(name).glob("*"), copies / name / "packages/nsh/src/new.ts"):
+                if path.exists():
+                    os.utime(path, (time.time() - 3 * 3600,) * 2)
+        with sqlite3.connect(self.top / "sessions.db") as db:
+            db.executescript("create table session_message (id, type, time_created); create table session_part (message_id, session_id, type, data); create table session_v2 (id, title);")
+            db.execute("insert into session_message values ('m', 'assistant', ?)", (int(time.time() * 1000),))
+            db.execute("insert into session_part values ('m', 'ses_1', 'tool', ?)", (json.dumps({"command": f"cd {copies}/ready && loop test"}),))
+            db.execute("insert into session_v2 values ('ses_1', 'The answer')")
+        db.close()
+        env = {**self.env, "NSH_LAND_SESSIONS": str(self.top / "sessions.db")}
+        told = {one["copy"]: one for one in json.loads(subprocess.run([land, "stale", "--json"], env=env, stdout=subprocess.PIPE, text=True, check=True).stdout)}
+        self.assertEqual({name: one["state"] for name, one in told.items()}, {"ready": "finished", "compared": "compared", "open": "open", "elsewhere": "landed"})
+        said = subprocess.run([land, "stale"], env=env, stdout=subprocess.PIPE, text=True, check=True).stdout
+        self.assertIn('ready: idle for 3 h, 1 files, session ses_1 "The answer"', said)
 
     @unittest.skipUnless(sys.platform == "darwin", "clones of APFS")
     def test_a_new_copy_is_made_of_clones(self):

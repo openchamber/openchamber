@@ -20,6 +20,7 @@ import shlex
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -96,6 +97,7 @@ REFUSED_FOR = 60
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
 TRIES = 3
 DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
+STALE, LOOKS_BACK = 2 * 3600, 14 * 86400  # `land stale`: a copy untouched for so long, and how far back it looks for its work and its session.
 LANDED = "nsh-landed"  # In the Git folder of a copy: when its last landed change was submitted.
 OWN_CODE = ("tools/nsh-lab/land/land.py",)
 MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
@@ -3112,6 +3114,113 @@ def drop(args):
     forget(target.name, *([["close", "--landed"]] if args.keep_saved else [["saved", "--delete", "--all"], ["close"]]))
 
 
+def telling(diff):
+    """The added lines that say whose they are, without brackets and the like. In any file, because files move."""
+    for line in diff:
+        if line.startswith(b"+") and not line.startswith(b"+++ ") and 20 < len(text := line[1:].strip()) < 2000:
+            yield hash(text)
+
+
+def ever_added(since, tip):
+    """Every such line that came to the branch in that time. What landed and was changed again later is not on the tip any more."""
+    log = subprocess.Popen(["git", "log", "-p", "--format=", "--no-renames", "--no-color", "--no-ext-diff", "-U0", f"--since={int(since)}", tip, "--", "packages", "tools"], cwd=REPO, stdout=subprocess.PIPE)
+    lines = set(telling(log.stdout))
+    if log.wait():
+        raise Refused("Git did not read the branch's history")
+    return lines
+
+
+def on_branch(base, change, history):
+    """How many of the lines that this change adds ever came to the branch: (there, all)."""
+    mine = list(telling(git("diff", "--no-renames", "--no-color", "--no-ext-diff", "-U0", base, change).encode(errors="replace").split(b"\n")))
+    return sum(line in history for line in mine), len(mine)
+
+
+def left(copy, tip, pairs, history, tidying):
+    """What lies in a copy that nobody works in: its age, files, session and how far it came. None when nothing does."""
+    folder = ROOT / "running" / copy.name
+    if at_work(folder):
+        return None
+    why, last = tidying["why_it_stays"](copy, tip, STALE)
+    if not why:
+        return None
+    if why == "Git cannot read it":
+        return {"copy": copy.name, "last": last, "files": 0, "session": None, "state": "broken", "why": why}
+    change = snapshot(copy)
+    base = git("merge-base", "HEAD", tip, cwd=copy)
+    files = [line for line in git("diff-tree", "-r", "--name-only", base, change).splitlines() if line]
+    if not files:
+        return None
+    found = {"copy": copy.name, "last": last, "files": len(files), "session": None}
+    there, everything = on_branch(base, change, history)
+    share = f"{there} of its {everything} added lines came to the branch" if everything else "it only removes lines"
+    if everything and there >= 0.8 * everything:
+        return {**found, "state": "landed", "why": share}
+    ending, pair = read_json(folder / "ended"), pairs.get(copy.name)
+    if ending and ending["at"] > last - 60 and ending["text"].startswith("READY"):
+        return {**found, "state": "finished", "why": f"`land finish --no-submit` said READY; {share}"}
+    if pair and pair["tree"] == change:
+        how = f"{pair['differs']} differences" if pair.get("differs") else "the same"
+        return {**found, "state": "open" if pair.get("differs") else "compared", "why": f"its files were compared as they are, {how}; {share}"}
+    refused = f"; its last landing: {ending['text'][:120]}" if ending and not ending["text"].startswith("READY") else ""
+    return {**found, "state": "open", "why": f"{'compared before its last edits' if pair else 'never compared'}; {share}{refused}"}
+
+
+def sessions(names):
+    """The session that worked most in each copy, with its title, from OpenCode's own database. Reads only, and only the last days."""
+    path = Path(os.environ.get("NSH_LAND_SESSIONS", Path.home() / ".local/share/opencode/opencode.db"))
+    used, titles = {}, {}
+    if not path.exists():
+        return {}
+    with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)) as db:
+        for session, data in db.execute("select p.session_id, substr(p.data, 1, 20000) from session_message m join session_part p on p.message_id = m.id "
+                                        "where m.time_created > ? and m.type = 'assistant' and p.type = 'tool'", (int((time.time() - LOOKS_BACK) * 1000),)):
+            for name in set(re.findall(r"copies/([a-z0-9-]+)", str(data))) & names:
+                used.setdefault(name, {}).setdefault(session, 0)
+                used[name][session] += 1
+        for session in {max(counts, key=counts.get) for counts in used.values()}:
+            titles[session] = (db.execute("select title from session_v2 where id = ?", (session,)).fetchone() or [""])[0]
+    return {name: {"id": (most := max(counts, key=counts.get)), "title": titles.get(most, "")} for name, counts in used.items()}
+
+
+STATES = {"finished": "FINISHED, never submitted: land it", "compared": "COMPARED as it is, never submitted: look whether it is finished", "open": "In work when it was left",
+          "landed": "At least four fifths of it came to the branch by another way: drop it", "broken": "Not readable"}
+
+
+def stale(args):
+    """On the night of 27 December three finished fixes lay in copies whose sessions had ended, and somebody found them by luck. The first list named over 90 more
+    that were compared with React and never submitted: their agents had reported to an owner who was gone."""
+    tip, pairs, tidying = fetch(), {}, {"__name__": "tidy"}
+    exec(git("show", f"{SOURCE}:tools/nsh-lab/land/tidy.py"), tidying)  # This file has no folder of its own: it runs from Git.
+    for path in (ROOT / "pairs").glob("*.json"):
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            if not path.name.endswith(".held.json") and (proof := read_json(path)) and (name := proof.get("copy")):
+                if name not in pairs or pairs[name]["at"] < path.stat().st_mtime:
+                    pairs[name] = {**proof, "tree": path.stem, "at": path.stat().st_mtime}
+    found = []
+    history = ever_added(time.time() - LOOKS_BACK, tip)
+    for copy in sorted(path for path in (ROOT / "copies").iterdir() if (path / ".git").is_file()):
+        try:
+            found.append(left(copy, tip, pairs, history, tidying))
+        except (Refused, OSError, ValueError, IndexError, subprocess.SubprocessError) as error:
+            if copy.exists():
+                found.append({"copy": copy.name, "last": time.time(), "files": 0, "session": None, "state": "broken", "why": " ".join(str(error).split())[:160]})
+    found = [one for one in found if one]
+    who = sessions({one["copy"] for one in found})
+    for one in found:
+        one["session"] = who.get(one["copy"])
+    if args.json:
+        return print(json.dumps(found))
+    for state, text in STATES.items():
+        if rows := sorted((one for one in found if one["state"] == state), key=lambda one: -one["last"]):
+            print(f"{text} ({len(rows)})")
+            for one in rows:
+                who = one["session"] and f"session {one['session']['id']} \"{one['session']['title']}\""
+                print(f"  {one['copy']}: idle for {(time.time() - one['last']) / 3600:.0f} h, {one['files']} files, {who or 'session unknown'}; {one['why']}")
+    if not found:
+        print("No copy that nobody works in holds work of its own")
+
+
 def landed_since(at):
     path = ROOT / "rounds.jsonl"
     rounds = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
@@ -3322,6 +3431,9 @@ def main():
     shown = commands.add_parser("status", help="the branch tip, what every copy is at, the preview and the worker's disk. With a copy only what runs there, or how its last landing ended")
     shown.add_argument("copy", nargs="?")
     shown.set_defaults(run=status)
+    idle = commands.add_parser("stale", help="copies with work that is not on the branch, in which nothing ran or changed for two hours: finished, compared, in work or landed another way")
+    idle.add_argument("--json", action="store_true")
+    idle.set_defaults(run=stale)
     commands.add_parser("stop", help="end your own running `land` and `loop` commands of this copy, as `loop stop` does. Never use pkill or killall").set_defaults(run=stop)
     args = parser.parse_args()
     if args.command in ("finish", "submit", "check"):

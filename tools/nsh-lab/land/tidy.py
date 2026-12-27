@@ -66,14 +66,14 @@ def edited(copy):
     return files
 
 
-def why_it_stays(copy, tip):
+def why_it_stays(copy, tip, idle=None):
     """What would be lost with this copy, "" when it was used lately, None when it may go. And since when nobody works in it."""
     pointer = copy / ".git"
     folder = Path(pointer.read_text().split("gitdir:", 1)[1].strip())
     # Not the lock: `copies` below makes it where it was missing.
     marks = [path for path in folder.glob("nsh-loop-*") if path.suffix != ".lock"]
     last = max(map(modified, (pointer, folder / "index", folder / "HEAD", folder / "nsh-landed", *marks)))
-    idle = LANDED_IDLE if (folder / "nsh-landed").exists() else IDLE
+    idle = idle or (LANDED_IDLE if (folder / "nsh-landed").exists() else IDLE)
     if time.time() - last < idle:
         return "", last
     files = edited(copy)
