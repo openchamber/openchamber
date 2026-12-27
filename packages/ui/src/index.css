@@ -2007,6 +2007,14 @@ diffs-container {
   font-size: 1em;
 }
 
+/* Streamdown sets these to a fixed 0.875rem, which grows with the interface
+   font and not with the preview. The body size keeps the default rendering,
+   in headings too. */
+.oc-file-preview .markdown-content [data-streamdown="superscript"],
+.oc-file-preview .markdown-content [data-streamdown="subscript"] {
+  font-size: var(--text-markdown);
+}
+
 /* GitHub writes `<summary><h3>Findings</h3></summary>`: like GitHub, the
    heading keeps its size but sits on the chevron's line without margins. */
 .markdown-content details > summary h1,
