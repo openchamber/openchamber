@@ -275,7 +275,7 @@ export function CommandAutocomplete(props: CommandAutocompleteProps) {
       class={`${props.inline ? "absolute z-[100]" : "w-full"} min-w-0 flex-col rounded-xl bg-oc-glass-popover text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`}
       style={{ ...(props.inline ? { ...anchorStyle(), marginBottom: offset() } : undefined), height: boxHeight(), maxHeight: maxHeight() }}
     >
-      <ScrollableOverlay outerClass="flex-1 min-h-0" contentClass="p-1" class="overscroll-none">
+      <ScrollableOverlay outerClass="flex-1 min-h-0" contentClass="p-1" preventOverscroll>
         {() => commands().map((command, index) => {
           const id = command.id;
           const scope = () => command.isOpenChamber ? "openchamber" : command.isBuiltIn ? "opencode" : command.scope === "project" ? "project" : command.scope ? "user" : null;

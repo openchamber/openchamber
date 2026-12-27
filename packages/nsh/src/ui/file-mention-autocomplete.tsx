@@ -563,7 +563,7 @@ export function FileMentionAutocomplete(props: FileMentionAutocompleteProps) {
           </Text>
         </View>
       ) : (
-        <ScrollableOverlay fillContainer={false} outerClass="shrink" class="min-h-0 shrink" contentClass="p-1">
+        <ScrollableOverlay preventOverscroll fillContainer={false} outerClass="shrink" class="min-h-0 shrink" contentClass="p-1">
           {listState() === "loading" ? (
             <AutocompleteLoadingRow testID={part(props.testID, "loading")} mobile={isMobile()} />
           ) : (

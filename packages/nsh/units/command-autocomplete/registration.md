@@ -45,7 +45,7 @@ The shared session UI store supplies draft state, and the shared UI store suppli
 
 ## Needs from other units
 
-`ScrollableOverlay` has no `preventOverscroll` prop. The port passes React's `overscroll-none` class through the existing `class` prop; native scroll bounce still follows the host.
+The list sets `preventOverscroll`, as React's does: on the web the wheel at its ends moves nothing around it. On native desktop the form behind still scrolls. The list does not bounce.
 
 ## Fixture states
 

@@ -108,7 +108,7 @@ export function SkillAutocomplete(props: SkillAutocompleteProps) {
       class={`min-w-0 w-full max-w-[420px] max-h-64 flex-col rounded-xl bg-oc-glass-popover text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW} ${anchored ? "relative" : `absolute z-[100] bottom-full mb-2 ${props.style?.left === undefined ? "start-0" : ""}`}`}
       style={popupStyle()}
     >
-      <ScrollableOverlay fillContainer={false} outerClass="shrink" class="min-h-0 shrink" contentClass="p-1">
+      <ScrollableOverlay preventOverscroll fillContainer={false} outerClass="shrink" class="min-h-0 shrink" contentClass="p-1">
         {skills().length ? (
           <View>
             {skills().map((item, index) => {

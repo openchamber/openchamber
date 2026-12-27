@@ -92,6 +92,7 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
       >
         <View class="min-h-0 shrink" onLayout={(event) => { viewport = event.bounds.size.height; }}>
         <ScrollableOverlay
+          preventOverscroll
           ref={(ref) => {
             scroller = ref;
           }}

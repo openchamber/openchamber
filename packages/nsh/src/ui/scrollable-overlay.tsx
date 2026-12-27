@@ -16,6 +16,7 @@ export type ScrollableOverlayProps = {
   disableHorizontal?: boolean;
   reserveScrollbar?: boolean;
   fillContainer?: boolean;
+  preventOverscroll?: boolean;
   useScrollShadow?: boolean;
   scrollShadowSize?: number;
   scrollShadowSurfaceClass?: FadeSurfaceClass;
@@ -75,6 +76,7 @@ export function ScrollableOverlay(props: ScrollableOverlayProps) {
         hideTopShadow={props.hideTopScrollShadow}
         hideBottomShadow={props.hideBottomScrollShadow}
         onVisibilityChange={props.onScrollShadowChange}
+        preventOverscroll={props.preventOverscroll}
         contentOffset={remembered() ?? props.contentOffset}
         onScroll={(event) => {
           if (props.memoryKey && props.memoryReady !== false) memory.set(props.memoryKey, event.offset.y);

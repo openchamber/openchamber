@@ -44,6 +44,7 @@ export type ScrollShadowProps = {
   hideBottomShadow?: boolean;
   surfaceClass?: FadeSurfaceClass;
   contentOffset?: number;
+  preventOverscroll?: boolean;
   onVisibilityChange?: (state: ScrollShadowVisibility) => void;
   onScroll?: (event: ScrollEvent) => void;
   ref?: (ref: ScrollRef) => void;
@@ -94,6 +95,7 @@ export function ScrollShadow(props: ScrollShadowProps) {
       ref={props.ref}
       horizontal={orientation() === "horizontal"}
       scrollbar={false}
+      bounces={!props.preventOverscroll}
       contentOffset={
         props.contentOffset === undefined
           ? undefined

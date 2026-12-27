@@ -214,6 +214,7 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
       >
         <View class="min-h-0 shrink" onLayout={(event) => { viewport = event.bounds.size.height; }}>
           <ScrollableOverlay
+            preventOverscroll
             ref={(ref) => { scroller = ref; }}
             onScroll={(event) => {
               scrollY = event.offset.y;

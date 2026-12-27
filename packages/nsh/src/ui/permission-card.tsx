@@ -117,6 +117,7 @@ const PATH_KEYS = ["path", "file_path", "filename", "filePath", "filepath"] as c
 function BashBlock(props: { code: string; class?: string; testID?: string }) {
   return (
     <ScrollableOverlay
+      preventOverscroll
       frameTestID={props.testID}
       outerClass={cx("max-h-48 rounded bg-muted/30", props.class)}
       disableHorizontal

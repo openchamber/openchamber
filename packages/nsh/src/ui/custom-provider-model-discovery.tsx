@@ -104,6 +104,7 @@ export function CustomProviderModelDiscovery(props: CustomProviderModelDiscovery
         class={`px-2 py-1 max-h-[${listMaxHeight()}px]`}
         fillContainer={false}
         disableHorizontal
+        preventOverscroll
         useScrollShadow
       >
         <Each of={visible()} key={(model) => model.id}>{(item, index) => {

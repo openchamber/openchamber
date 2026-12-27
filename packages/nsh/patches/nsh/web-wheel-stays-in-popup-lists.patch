@@ -1,0 +1,137 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -7739,10 +7739,15 @@
+   /** Whether the content of scroll view `el` fits along its axis, which
+    * leaves it nothing to scroll (`nsh-fits`): its overscroll is the scroll
+    * view's around it then, as a native Android scroll view hands its parent
+-   * what it cannot take. A zoomable view keeps its own. */
++   * what it cannot take. A zoomable view keeps its own, and so does one
++   * that does not bounce (`bounces`: false), unless it is disabled. */
+   scrollFits(el) {
+     const axis = el._horizontal ? 0 : 1;
+-    const fits = !!el._content && !!el._frame && !this.zooms(el) && el._content[axis] <= el._frame[2 + axis] + 0.5;
++    const still = !!el._content && !!el._frame && !this.zooms(el) && el._content[axis] <= el._frame[2 + axis] + 0.5;
++    const fits = still && (el._behavior?.bounces !== false || el._behavior.enabled === false);
++    const keeps = still && !fits;
++    if (keeps !== !!el._keepsWheel) this.wheelMayChange(el);
++    el._keepsWheel = keeps;
+     if (fits !== el._fits) this.wheelMayChangeIn(el);
+     el._fits = fits;
+     el.classList.toggle("nsh-fits", fits);
+@@ -14143,14 +14148,15 @@
+ 
+   /** Whether `wheel` may have to prevent the browser's own scroll or zoom
+    * over `el`: a view `onWheel` can take the wheel for, one that pinches,
+-   * a scroll view with snap points, a zoom or a content layer, and a
++   * a scroll view with snap points, a zoom or a content layer, one that
++   * keeps the wheel with nothing to scroll (`bounces`: false), and a
+    * horizontal one with no vertical one around it that keeps the wheel: a
+    * vertical wheel scrolls it, and the page would scroll as well. */
+   guardsWheel(el) {
+     if (el === this.root) return false;
+     if (el._gestures?.pinch) return true;
+     if (el._kind !== "scroll") return !!el._events?.has("onWheel");
+-    if (el._snapPoints || el._layer || this.zooms(el)) return true;
++    if (el._snapPoints || el._layer || el._keepsWheel || this.zooms(el)) return true;
+     return !!el._horizontal && !this.ancestors(el).some((v) => v._kind === "scroll" && !v._horizontal
+       && v._behavior?.enabled !== false && !v.classList?.contains("nsh-fits"));
+   }
+@@ -14175,6 +14181,10 @@
+    * scrolling already. What a guarded view held is over then: the pointer
+    * left it. A view nsh scrolls keeps the scroll only while the browser has
+    * nothing to scroll itself, such as past an inner view at its end.
++   *
++   * A view that does not bounce (`bounces`: false, a popup's list) keeps the
++   * scrolls along its axis, as `overscroll-behavior: none` does: at its end,
++   * or with nothing to scroll, the views around it stay where they are.
+    */
+   wheel(e, guarded = true) {
+     if (!guarded) this.wheelTaker = null;
+@@ -14221,7 +14231,9 @@
+       }
+     }
+     if (!lock || now - lock.t > 200 || !lock.el.isConnected) {
+-      const chain = this.scrollChain(e.target);
++      let chain = this.scrollChain(e.target);
++      const last = chain.findIndex((v) => !!v._horizontal === horizontal && v._behavior?.bounces === false);
++      if (last >= 0) chain = chain.slice(0, last + 1);
+       const el = chain.find((v) => !!v._horizontal === horizontal && can(v, horizontal ? dx : dy))
+         ?? (horizontal || browsers(chain) ? null : chain.find((v) => v._horizontal && can(v, dy)));
+       // The browser scrolls it itself, with its own smooth wheel and the
+@@ -14236,7 +14248,7 @@
+       // alert covers it.
+       this.wheelLock = lock = el ? { el, total: 0, snapped: false, native } : null;
+       if (!lock) {
+-        if (guarded && this.viewportDialogs && e.target.closest?.(".nsh-viewport")) e.preventDefault();
++        if (guarded && (last >= 0 || (this.viewportDialogs && e.target.closest?.(".nsh-viewport")))) e.preventDefault();
+         return;
+       }
+     }
+--- a/crates/nsh-platform-web/web/scroll.test.mjs
++++ b/crates/nsh-platform-web/web/scroll.test.mjs
+@@ -1126,6 +1126,42 @@
+ const inner = (parentNode, fields) => hears({
+   _id: 9, _kind: 'scroll', _events: new Set(), _applied: 0, parentNode,
+   clientWidth: 300, clientHeight: 100, scrollWidth: 300, scrollHeight: 100, scrollLeft: 0, scrollTop: 0, ...fields,
++});
++
++test('a view that does not bounce keeps the wheel from the views around it', (t) => {
++  t.mock.method(performance, 'now', () => clock);
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const { p, el, full: list } = scroller();
++  el.isConnected = true;
++  el.scrollTop = 500;
++  const turn = (target, deltaY, more) => {
++    clock += 300;
++    const e = Object.assign(tracked(target, deltaY), more);
++    p.wheel(e);
++    return e.prevented;
++  };
++  list._behavior = { bounces: false };
++  list.scrollHeight = 400;
++  assert.equal(turn(list, 40), false, 'the browser scrolls the list');
++  assert.equal(p.wheelLock.el, list);
++  list.scrollTop = 300;
++  assert.ok(turn(list, 40), 'at its end nothing scrolls');
++  list.scrollTop = 0;
++  assert.ok(turn(list, -40), 'nor at its start');
++  list.scrollHeight = 100;
++  assert.ok(turn(list, 40), 'nor when its content fits');
++  assert.equal(el.scrollTop, 500);
++  // Across its axis it has no say.
++  Object.assign(el, { _horizontal: true, scrollWidth: 5000 });
++  assert.equal(turn(list, 0, { deltaX: 40 }), false);
++  assert.equal(p.wheelLock.el, el);
++  Object.assign(el, { _horizontal: false, scrollWidth: 300 });
++  // Beside the list, and over a list that bounces, the view around scrolls.
++  assert.equal(turn(el, 40), false);
++  assert.equal(p.wheelLock.el, el);
++  list._behavior = { bounces: true };
++  assert.ok(turn(list, 40));
++  assert.equal(el.scrollTop, 540);
+ });
+ 
+ test('only views that may keep a wheel from the browser make it wait', () => {
+@@ -1157,6 +1193,22 @@
+   assert.equal(guarded(code), 0, 'the vertical view around it takes its vertical wheels');
+   assert.equal(guarded(code, () => { code.parentNode = p.root; }), 1);
+   assert.equal(guarded(code, () => { code.parentNode = el; }), 0, 'moved into a vertical view');
++
++  const list = inner(el, { _frame: [0, 0, 300, 100], _content: [300, 80] });
++  list.classList.toggle = () => {};
++  const read = (behavior, height) => {
++    Object.assign(list, { _behavior: behavior, _content: [300, height] });
++    p.scrollFits(list);
++    p.guardWheels();
++    return list.listeners.length;
++  };
++  assert.equal(read({ bounces: true }, 80), 0);
++  assert.equal(read({ bounces: false }, 80), 1, 'it keeps the wheel with nothing to scroll');
++  assert.equal(read({ bounces: false }, 400), 0, 'the browser keeps the wheel at its end');
++  assert.equal(read({ bounces: false }, 80), 1);
++  assert.equal(list._fits, false);
++  assert.equal(read({ bounces: false, enabled: false }, 80), 0);
++  assert.equal(list._fits, true, 'a disabled one hands the wheel on');
+ });
+ 
+ test('a wheel at nested blocking listeners is answered once', () => {

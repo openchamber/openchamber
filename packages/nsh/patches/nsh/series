@@ -244,3 +244,4 @@ text-view-formula-sizes.patch
 restart-discard-at-exit.patch
 editor-undo-bursts.patch
 text-view-summary-looks.patch
+web-wheel-stays-in-popup-lists.patch
