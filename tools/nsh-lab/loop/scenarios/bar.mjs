@@ -1,4 +1,4 @@
-// What a user waits for most, for `loop pair --timing --release`: a click on a chat, a section of Settings, typing, and the context panel.
+// What a user waits for most, for `loop pair --profile`: a click on a chat, a section of Settings, typing, and the context panel.
 // Each comes several times in one play, so few plays show how much the times vary.
 const SEARCH = { sel: "input[placeholder='Search settings']" }
 const FIELD = { react: { sel: ".cm-content" }, nsh: { sel: "textarea, [data-testid=composer-input], [role=textbox][contenteditable], [contenteditable=plaintext-only]" } }

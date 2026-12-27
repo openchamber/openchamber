@@ -16,21 +16,22 @@ loop = importlib.machinery.SourceFileLoader("loop", sys.argv[1]).load_module()
 say = lambda *words: open(sys.argv[2], "a").write(" ".join(map(str, words)) + "\\n")
 for number in (signal.SIGTERM, signal.SIGHUP):
     signal.signal(number, loop.broken_off)
-def send(name, root, arguments, extra, version, reference, to):
-    say("send", "second" if to else "server")
+def send(*_, **__):
+    say("send")
     time.sleep(30)
-def forget(name, to=None):
+def call(name, arguments, **_):
     say("closing")
     time.sleep(1)
     say("closed")
-loop.send, loop.forget, loop.place_there = send, forget, lambda *_: None
-loop.SECOND = ["/bin/sh"]
-loop.on_second("pair", None, None, lambda to: loop.apart("chat", None, ["a.mjs"], {}, "t", None, to), promised=True) or say("again")
+loop.send, loop.call, loop.git = send, call, lambda *_: sys.argv[2] + ".git"
+loop.place_there = lambda *_: None
+loop.compare("chat", None, ["a.mjs"], {}, "t", None)
+say("again")
 '''
 
 
 class BrokenOff(unittest.TestCase):
-    def test_it_closes_its_place_and_does_not_start_on_the_server(self):
+    def test_it_closes_its_place_and_does_not_start_again(self):
         for number in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(number), tempfile.TemporaryDirectory() as folder:
                 log = Path(folder, "log")
@@ -40,13 +41,13 @@ class BrokenOff(unittest.TestCase):
                         if log.exists() and word in log.read_text():
                             return True
                         time.sleep(0.05)
-                self.assertTrue(said("send second"), running.poll())
+                self.assertTrue(said("send"), running.poll())
                 running.send_signal(number)
                 self.assertTrue(said("closing"))
                 running.send_signal(signal.SIGTERM)
                 self.assertEqual(running.wait(10), 128 + number, running.stderr.read())
                 running.stderr.close()
-                self.assertEqual(log.read_text().splitlines(), ["send second", "closing", "closed"])
+                self.assertEqual(log.read_text().splitlines(), ["send", "closing", "closed"])
 
 
 if __name__ == "__main__":

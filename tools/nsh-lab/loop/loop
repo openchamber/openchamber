@@ -17,17 +17,12 @@
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
-  loop pair SCENARIO --timing [--plays N] [--revert MS]  how long React and NSH take, on the engine of the landing queue, with a verdict per line; no landing receipt
-  loop pair SCENARIO --timing --before COMMIT [--after COMMIT]  how long React and two landings take, each on its own engine of the landing queue: what your landed change won
-  loop pair SCENARIO --timing --release [previous]  how long React and the app take with the engine that people get, beside the queue's or the previous release one
-  loop pair SCENARIO --timing --engine release  the same on the engine with the settings that people get, of one landing
   loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
   loop stop                     end your own running `loop` and `land` commands of this copy, here and on the worker; pages and probes stay. Never use pkill or killall
   loop close                    stop your pages and delete your place on the worker
-  loop pair|recapture|test|types ... --on server|second  choose the machine; without it the second one works while it has room
   loop COMMAND --help           what a command does, without running it
   loop --own-kit COMMAND        run show, bundle, test, engine-test, types, pair, view, sh or recapture --check with the loop kit of this checkout
 
@@ -40,7 +35,6 @@ import contextlib
 import fcntl
 import gzip
 import io
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,17 +52,11 @@ import time
 import uuid
 
 WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.sh"))]
-# Runs a command on the second machine, which plays pairs and reads units. Without this file there is none.
-SECOND = [os.environ.get("NSH_LOOP_SECOND", str(Path.home() / ".openchamber-nsh/second.sh"))]
 HOME = "oc-workers/nsh-loop"
 OWN_KIT = "_ownkit"
 MOVED = 93
-KILLED = 3  # The worker took the command down for memory.
 STOPPED = 12  # The server of the pages stopped by itself.
-UNBUILT = 13  # The page did not build.
 FOUND = 10  # A check found something in the change, as in worker.py.
-LEFT = 97  # The base of a timing that waits for its turn has to go.
-TAKEN = 96  # The command waited on the build server until the second machine had room for it.
 # What a new React reading may write in the checkout.
 REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
 
@@ -125,29 +113,13 @@ def package(root, before, after, extra, tip, reference=None):
     return data.getvalue(), changed, gone
 
 
-class Taken(BaseException):
-    """The second machine keeps room for this command now. No Exception, because nothing failed that anybody has to handle."""
-
-
-# The tree that `update` made when it moved this copy last.
-MERGED = []
-# How long a timing has waited for its turn, in seconds, and whether its copy can move meanwhile.
-TIMING = []
-# What the command that waits on the build server may ask the second machine for.
-OFFER = []
-# The base that the second machine has room on. The author can move the copy to another one while the command waits.
-OFFERED = []
-
-
-def call(name, arguments, data=b"", to=None, **how):
+def call(name, arguments, data=b"", **how):
     # The worker names the place of an own kit itself, and decides what may be done there.
     where = [name[:-len(OWN_KIT)], "--own-kit"] if name.endswith(OWN_KIT) else [name]
-    offer = f"NSH_LOOP_OFFER={shlex.quote(' '.join(OFFER))} " if OFFER and not to else ""
     # This client names the units that a reading left out. Without the word a kit stores nothing then.
     partly = "NSH_LOOP_PARTLY=1 " if arguments[:1] == ["recapture"] else ""
-    timing = f"NSH_LOOP_TIMING={shlex.quote(f'{time.monotonic() - TIMING[0]:.0f} {TIMING[1]}')} " if TIMING and arguments[:1] == ["pair"] else ""
-    command = f"cd ~/{HOME} && {offer}{partly}{timing}exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
-    return subprocess.run([*(to or WORKER), command], input=data, **how)
+    command = f"cd ~/{HOME} && {partly}exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
+    return subprocess.run([*WORKER, command], input=data, **how)
 
 
 def base_of(root):
@@ -199,12 +171,12 @@ def base_with_rust(root, tip):
     return tip or under
 
 
-def send(name, root, arguments, extra=None, version=None, reference=None, to=None, on=None):
+def send(name, root, arguments, extra=None, version=None, reference=None, on=None):
     after = version or tree_now()
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     used = state.stat() if state.exists() else None
     known = json.loads(state.read_text()) if state.exists() else {}
-    if STANDS and not to and re.match("(pair|test)_", name):
+    if STANDS and re.match("(pair|test)_", name):
         made = call(name, ["beside", root.name, after], stdout=subprocess.PIPE)
         if made.returncode:
             print("So this step compiles for itself", flush=True)
@@ -220,14 +192,12 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
                 known, tip = {}, None
         before = known.get("tree") or ""
         if not tip or not before or git("cat-file", "-t", before, check=False) is None:
-            base = on or (OFFERED[0] if to and OFFERED else base_of(root))
-            started = call(name, ["start", *([base] if base else [])], to=to, stdout=subprocess.PIPE)
+            base = on or base_of(root)
+            started = call(name, ["start", *([base] if base else [])], stdout=subprocess.PIPE)
             if started.returncode:
                 sys.exit(started.returncode)
             place = json.loads(started.stdout)
             before, tip, known = place["tree"], place["tip"], {"shell": place.get("shell", True)}
-            if to and tip != base:
-                sys.exit(f"it no longer has {base[:9]}")
             if not git("cat-file", "-t", tip, check=False):
                 git("fetch", "-q", "origin", "port/nsh")
             if not git("cat-file", "-t", before, check=False):
@@ -243,101 +213,25 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
         if arguments[0] == "sh":
             # First, because an interrupted shell has changed files too.
             state.write_text(json.dumps({"tree": before, "tip": tip, "shell": True}))
-        code = call(name, arguments, data, to=to).returncode
+        code = call(name, arguments, data).returncode
         if code == 94:
             return code
         if code != MOVED:
             # The worker took the files before it ran anything, so also after a failed test.
             state.write_text(json.dumps({"tree": after, "tip": tip, "shell": known.get("shell", True) or arguments[0] == "sh"}))
-            if used and code in (NO_ROOM, TAKEN, 255):
+            if used and code in (NO_ROOM, 255):
                 os.utime(state, ns=(used.st_atime_ns, used.st_mtime_ns))  # It may not have reached the place or only waited there, and `come_back` goes by this.
-            if code == TAKEN and OFFER:
-                raise Taken
             return code
         known = {}
     sys.exit("The worker's copy keeps changing; is another session using this checkout?")
 
 
-def forget(name, to=None):
+def forget(name):
     """Ends a place that belonged to one command."""
-    if to:
-        # Never holds up the fallback. What stays there is deleted after two idle hours.
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run([*to, f"cd ~/{HOME} && exec python3 -B kit/second.py close {name}"], stdin=subprocess.DEVNULL, timeout=60)
-    else:
-        call(name, ["close"])
+    call(name, ["close"])
     (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
 
 
-def has_room(base, kind, *places):
-    """Whether the second machine can start this now. It then keeps the room for a moment."""
-    try:
-        asked = subprocess.run([*SECOND, f"cd ~/{HOME} && exec python3 -B kit/second.py offer {shlex.join([base or '', kind, *map(str, places)])}"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-        return asked.returncode == 0 and json.loads(asked.stdout)["room"]
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return False
-
-
-def either(kind, root, where, there, here, places=()):
-    """What `there` returns on the second machine, or `here` on the build server. A command that finds no room there waits in
-    the line of the server and still goes over as soon as there is some."""
-    if where or not os.access(SECOND[0], os.X_OK):
-        found = on_second(kind, root, where, there, places)
-        return here() if found is None else found
-    base = base_of(root)
-    if not has_room(base, kind, *places):
-        OFFER[:] = [base or "", kind, *(map(str, places or [1]))]
-        try:
-            return here()
-        except Taken:
-            pass
-        finally:
-            OFFER.clear()
-    OFFERED[:] = [base]
-    # What breaks off there is done here, and does not go over once more.
-    found = on_second(kind, root, where, there, places, promised=True)
-    return here() if found is None else found
-
-
-def on_second(kind, root, where, work, places=(), promised=False):
-    """What `work` returns after the second machine did it, or None: then the build server has to. Only a finished
-    comparison or reading counts there. After anything else the server starts from nothing, so a machine that is down,
-    full or broken costs time and never decides anything."""
-    if where == "server" or not os.access(SECOND[0], os.X_OK):
-        if where == "second":
-            sys.exit("There is no second machine")
-        return None
-    if not promised and not has_room(base_of(root), kind, *places):
-        if where == "second":
-            sys.exit("The second machine has no room now, does not have this copy's base, or does not answer")
-        return None
-    print("On the second machine, which has room now", flush=True)
-    def in_use():
-        with contextlib.suppress(SystemExit):
-            place_there(root, QUIET)  # Work over there leaves no trace in the copy's place, which would be closed under its author.
-        if ENDING:
-            sys.exit(128 + ENDING[0])
-    try:
-        in_use()
-        found = work(SECOND)
-        in_use()
-        return found
-    except (SystemExit, OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
-        if ENDING:
-            raise
-        reason = f"code {error.code}" if isinstance(error, SystemExit) and isinstance(error.code, int) else error
-        print(f"The second machine did not finish this ({reason}), so nothing it printed above counts.", flush=True)
-    if where == "second":
-        sys.exit(3)
-    print("Now on the build server", flush=True)
-    return None
-
-
-# What our Rust is compiled from, as `rust_files` in land/build lists it. Only the server has the compiler.
-RUST = re.compile(r"packages/nsh/(?:nsh\.json|nsh-rust\.lock|scripts/nsh|scripts/nsh-patches\.sh|(?:ext|patches)/(?!.*(?:\.md|\.d\.ts|/Cargo\.lock)$).*)|packages/nsh/tools/i18n/(?:catalog|codegen)\.mjs|packages/ui/src/lib/i18n/messages/.*")
-# More test files than this go to the server, which has room for twice as many at once.
-FEW = 40
 # Makes a test run wait for the clean base and repeat new failures, as in worker.py. An author at work gets one run of each file.
 SURE = "--sure"
 # `land finish` takes its steps at the same time, and only one of them can work in the copy's place on the server.
@@ -352,24 +246,6 @@ def edits(root, tree=None):
     """What this copy, or the tree it hands over, changes on its base. None if Git here doesn't know the base."""
     base = base_of(root)
     return git("diff", "--name-only", "-z", "--no-renames", base, tree or tree_now()).split("\0")[:-1] if base and git("cat-file", "-t", base, check=False) else None
-
-
-def only_server(name, verb, arguments, changed):
-    """Why the build server has to do this, or None."""
-    if changed is None:
-        return "Git here does not know this copy's base"
-    if any(RUST.fullmatch(path) for path in changed):
-        return "it has an edit of our Rust or the engine"
-    if verb not in ("test", "types"):
-        return None
-    named = [argument for argument in arguments if argument != SURE]
-    if verb == "test" and (not named or any(argument.startswith("-") for argument in named) or len(named) > FEW):
-        return f"only runs of 1 to {FEW} named test files go there"
-    state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
-    if state.exists() and json.loads(state.read_text()).get("shell", True):
-        # Pairs leave such edits out on purpose, but a test run in the copy's own place has always seen them.
-        return "loop sh may have changed files in this copy's place on the server"
-    return None
 
 
 def ending(root, work):
@@ -390,17 +266,17 @@ def shelled(name):
         os.utime(state, ns=(used.st_atime_ns, used.st_mtime_ns))  # `come_back` goes by it.
 
 
-def alone(name, root, verb, arguments, to, tree):
-    """Tests or types in a place of their own on the second machine. The reports come here, because the place goes."""
+def alone(name, root, verb, arguments, tree):
+    """Tests or types in a place of their own beside the copy's. The reports come here, because the place goes."""
     isolated = f"{verb}_{uuid.uuid4().hex}"
     try:
-        code = send(isolated, root, [verb, *arguments], version=tree, to=to)
+        code = send(isolated, root, [verb, *arguments], version=tree)
         if code not in (0, 1, 5):
             sys.exit(code)
         parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
         parent.mkdir(parents=True, exist_ok=True)
         out = Path(tempfile.mkdtemp(dir=parent, prefix=f"{verb}-")).resolve()
-        with tarfile.open(fileobj=io.BytesIO(call(isolated, ["verdict"], to=to, stdout=subprocess.PIPE, check=True).stdout)) as tar:
+        with tarfile.open(fileobj=io.BytesIO(call(isolated, ["verdict"], stdout=subprocess.PIPE, check=True).stdout)) as tar:
             for entry in tar:
                 if entry.isfile() and out in (out / entry.name).resolve().parents:
                     tar.extract(entry, out)
@@ -413,12 +289,12 @@ def alone(name, root, verb, arguments, to, tree):
             shutil.rmtree(out)
         return code
     finally:
-        forget(isolated, to)
+        forget(isolated)
 
 
 # The worker closes a place after 12 idle hours, or after 2 (IDLE there) or 15 minutes (REST_OVER) if older layers have to go. So the client asks whether it
-# is still there when it has not used it for almost so long, and work on the second machine counts as use.
-AWAY, QUIET = 13 * 60, 300
+# is still there when it has not used it for almost so long.
+AWAY = 13 * 60
 # How often a copy at work asks whether its base has to go. See `bases_to_leave` in worker.py.
 STAYS = 600
 NO_ROOM = 75  # As in worker.py: the disk is too full, and nothing ran.
@@ -473,14 +349,6 @@ def plain(root):
         and head == under and not git("ls-files", "-u") and not git("rev-parse", "--verify", "MERGE_HEAD", check=False)
 
 
-def measures(root, crowded):
-    """Whether `land engine` waits for an engine of this copy's Rust, or got one within the hour. On another base that engine is for nothing:
-    on 25 December one copy lost two of them so. One that has its engine makes room all the same when the server's disk is `crowded`."""
-    name = hashlib.sha256(f"{root} for a timing".encode()).hexdigest()[:16]  # As `asked_by` in land/land.py.
-    asked, ready = (Path.home() / f".openchamber-nsh/land/early/{name}.{kind}" for kind in ("json", "ready"))
-    return asked.exists() or not crowded and ready.exists() and time.time() - ready.stat().st_mtime < 3600
-
-
 def told(state, tip):
     """Whether this copy was warned on this base before. On 26 December three copies with a shell held 35 GiB for hours. So they move too
     when the disk is short, but only after a warning. `advance` keeps an archive of the place."""
@@ -499,9 +367,7 @@ def leave_base(root, state, crowded=True):
     head = git("rev-parse", "HEAD")
     try:
         git("fetch", "-q", "origin", "port/nsh")
-        if measures(root, crowded):
-            stays = "`land engine` compiles or has just compiled an engine for exactly this base"
-        elif not plain(root):
+        if not plain(root):
             stays = "it has commits or a merge of its own, or is no landing copy"
         elif known.get("shell", True) and not (crowded and told(state, known.get("tip"))):
             stays = "loop sh may have made files in its place that are not here"
@@ -563,8 +429,6 @@ def come_back(root, moves=True, leaves=True):
             sys.exit("Its base is gone too, so nothing is checked here. Run loop update first.")
         if not nobody_else():
             print("Its base is gone too. `land finish` or another command works in this copy, so its files stay and what landed since is sent along.", flush=True)
-        elif measures(root, known.get("crowded", True)):
-            print("Its base is gone too. `land engine` compiles or has just compiled an engine for exactly these files, so they stay and what landed since is sent along.", flush=True)
         elif plain(root):
             try:
                 update(root, False)
@@ -634,7 +498,6 @@ def update(root, latest, marks=False):
             git("update-index", "--refresh", env=env)
             git("read-tree", "-m", "-u", before, merged, env=env)
         git("reset", "--mixed", "-q", tip)
-        MERGED[:] = [merged]
         if overlaps:
             # As after `git merge`: nothing lands until `git add` says that they are put together.
             stages = [f"0 {'0' * 40}\t{path}" for path in overlaps]
@@ -696,19 +559,16 @@ def between_react_and_nsh(differences, sides):
 
 def replay(tree, tip, name, machine, proof):
     """Plays the saved pair of a landed change on this tree, for `land replays`. Ends with 0 when it is what the author saw, 10
-    when it differs or breaks off, 14 when the second machine has no room, and anything else when the machine failed. The place
+    when it differs or breaks off, and anything else when the machine failed. The place
     stays for the next pair."""
     folder, args = Path(proof["pictures"]) / "scenario", proof["arguments"]
     if not (folder / args[0]).is_file():
         print("The saved scenario is gone")
         sys.exit(75)
-    to = SECOND if machine == "second" else None
-    if to and not has_room(tip, "pair", "replay"):
-        sys.exit(14)
     extra = {path.name: path for path in folder.glob("*.mjs")}
-    code = send(name, Path.cwd(), ["pair", *args], extra, tree, to=to, on=tip)
+    code = send(name, Path.cwd(), ["pair", *args], extra, tree, on=tip)
     if code == 10:
-        pictures = call(name, ["pictures", Path(args[0]).stem], to=to, stdout=subprocess.PIPE, check=True).stdout
+        pictures = call(name, ["pictures", Path(args[0]).stem], stdout=subprocess.PIPE, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
             result = json.load(tar.extractfile("./pair.json"))
         # How something moved depends on how busy the server is, so `pair` has shown it above and it blames nobody.
@@ -729,41 +589,6 @@ def replay(tree, tip, name, machine, proof):
         print("The scenario did not come to its end here, which counts as a difference")
         sys.exit(10)
     sys.exit(code)
-
-
-def timing_on(verb, arguments, where):
-    """The machine for `pair --timing`, or the end if something beside it does not fit."""
-    landings, release = "--before" in arguments or "--after" in arguments, "--release" in arguments
-    if beside := [option for option in ("--sides", "--held", "--profile", *(["--engine"] if landings or release else []), *(["--before", "--after"] if release else [])) if option in arguments]:
-        sys.exit(f"--timing plays React and your copy on a running clock and nothing beside them, so it does not go with {beside[0]}")
-    if verb == "bisect":
-        sys.exit("bisect looks for a difference, and --timing finds none")
-    if "--plays" in arguments and not re.fullmatch(r"[1-9]|1[0-9]|20", "".join(arguments[arguments.index("--plays") + 1:][:1])):
-        sys.exit("Use --plays with a number from 1 to 20")
-    if "--revert" in arguments and not re.fullmatch(r"[1-9]\d{0,4}", "".join(arguments[arguments.index("--revert") + 1:][:1])):
-        sys.exit("Use --revert with the milliseconds that a landing would be taken back for")
-    if "--engine" in arguments and (arguments.count("--engine") > 1 or arguments[arguments.index("--engine") + 1:][:1] != ["release"]):
-        sys.exit("--engine takes only release: the engine with the settings that people get. Without --engine it is the landing queue's")
-    if landings:
-        if "--before" not in arguments:
-            sys.exit("--after goes with --before: loop pair SCENARIO --timing --before COMMIT^ --after COMMIT")
-        if "--after" not in arguments:
-            arguments += ["--after", "HEAD"]
-        for option in ("--before", "--after"):
-            at = arguments.index(option) + 1
-            name = "".join(arguments[at:at + 1])
-            commit = git("rev-parse", "--verify", "-q", "--end-of-options", f"{name}^{{commit}}", check=False)
-            commit = commit and git("merge-base", commit, "origin/port/nsh", check=False) if name == "HEAD" else commit
-            if not commit or git("merge-base", commit, "origin/port/nsh", check=False) != commit:
-                sys.exit(f"{option} takes a landed commit: only a landing has a package of the queue. {name or 'Nothing'} is none")
-            arguments[at] = commit
-    if release and arguments[arguments.index("--release") + 1:][:1] not in ([], ["previous"]) and not arguments[arguments.index("--release") + 1].startswith("--"):
-        sys.exit("--release takes only previous: the release engine before the newest. Without it the queue's engine plays beside it")
-    if landings or release:
-        arguments += ["--sides", "react,before,nsh"]  # A worker that does not know the option yet then stops, for want of a side.
-    if where == "second":
-        sys.exit("--timing runs only on the build server for now: the second machine does not have the queue's packages")
-    return "server"
 
 
 def helped(verb):
@@ -858,7 +683,7 @@ def stop(root, anybody):
             print(f"Stopped {what}", flush=True)
     if stays or others:  # What runs on the worker in this copy's place can be theirs.
         return 1
-    found = [call(root.name, ["stop"], to=to).returncode for to in (None, *([SECOND] if os.access(SECOND[0], os.X_OK) else []))]
+    found = [call(root.name, ["stop"]).returncode]
     return int(any(found))
 
 
@@ -881,7 +706,7 @@ def main():
     verb, *arguments = sys.argv[2 if own else 1:] or [""]
     if verb == "_replay" and not own:
         if arguments[0] == "close":
-            return forget(arguments[1], SECOND if arguments[2:] == ["second"] else None)
+            return forget(arguments[1])
         return replay(*arguments, json.load(sys.stdin))
     caller, root = Path.cwd(), Path(git("rev-parse", "--show-toplevel"))
     if verb == "_ready" and not own:  # `land finish` asks before its first step, because nothing moves after that.
@@ -909,27 +734,6 @@ def main():
         sys.exit("--own-kit works with show, bundle, test, engine-test, types, lint, gate, pair, probe, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:
         print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
-    where = None
-    if verb in ("pair", "recapture", "test", "types") and "--on" in arguments:
-        index = arguments.index("--on")
-        where = arguments[index + 1] if index + 1 < len(arguments) else None
-        if where not in ("server", "second"):
-            sys.exit("Use --on server or --on second")
-        del arguments[index:index + 2]
-    if own:
-        if where == "second":
-            sys.exit("An unlanded kit runs only on the build server")
-        where = "server"
-    beside_native = verb == "test" and any(argument.startswith("native:") for argument in arguments)
-    if beside_native:
-        if where == "second":
-            sys.exit("Only the build server has the app's Linux window")
-        where = "server"
-    timing = verb in ("pair", "bisect") and "--timing" in arguments
-    if verb in ("pair", "bisect") and not timing and (option := next((option for option in ("--engine", "--release", "--after", "--revert") if option in arguments), None)):
-        sys.exit(f"{option} goes only with --timing")
-    if timing:
-        where = timing_on(verb, arguments, where)
     if verb == "engine-test":
         crates = [line.split()[0] for line in (root / "packages/nsh/patches/nsh/crates").read_text().splitlines() if line.strip()]
         crates.append("nsh-bundler")  # The JSX compiler, with the patches of patches/nsh-compiler.
@@ -949,20 +753,24 @@ def main():
             state.unlink()
             if verb == "view" and (code := send(name, root, ["show"])):
                 sys.exit(code)
+    if verb in ("pair", "bisect"):
+        # Before the last receipt goes: the player skips a word that it does not know, and the receipt would then not fit `land finish`.
+        given, takes = arguments[1 if verb == "pair" else 3:], {"--only": 1, "--sides": 1, "--theme": 1, "--before": 1, "--held": 0, "--profile": 0}
+        while given:
+            if given[0] not in takes or len(given) <= takes[given[0]]:
+                sys.exit(f"loop {verb} does not take {given[0]!r} like this. After the scenario come --only PART, --sides react,nsh,tip, --theme light, --before NAME, --held or --profile.")
+            del given[:1 + takes[given[0]]]
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
-    if verb in ("test", "types", "pair") and not timing and not ASIDE and "NSH_LAND_FINISH" not in os.environ:
+    if verb in ("test", "types", "pair") and not ASIDE and "NSH_LAND_FINISH" not in os.environ:
         tell_early(root, own)
     receipt, held, profile = None, "--held" in arguments, verb == "pair" and "--profile" in arguments
     if profile:
         if held:
             sys.exit("--profile measures time and --held stops it. Use one of them.")
-        if where == "second":
-            sys.exit("--profile needs the engine and the runtime with the names, which only the build server has")
-        where = "server"
     if verb == "pair":
         os.chdir(root)
         tree = tree_now()
-    if verb == "pair" and not own and not profile and not timing:
+    if verb == "pair" and not own and not profile:
         pairs = Path.home() / ".openchamber-nsh/land/pairs"
         pairs.mkdir(exist_ok=True)
         receipt = pairs / (f"{tree}.held.json" if held else f"{tree}.json")
@@ -983,13 +791,6 @@ def main():
     if verb == "pair":
         arguments.extend(["--receipt", uuid.uuid4().hex])
     os.chdir(root)
-    changed = []
-    if verb in ("pair", "recapture", "test", "types") and where != "server" and os.access(SECOND[0], os.X_OK):
-        changed = edits(root)
-        if why := only_server(name, verb, arguments, changed):
-            if where == "second":
-                sys.exit(f"The second machine cannot do this: {why}")
-            where = "server"
     if verb == "inspect" and len(arguments) == 1:
         shelled(name)
     if verb == "saved" or verb == "inspect" and len(arguments) in (1, 2):
@@ -1038,16 +839,16 @@ def main():
         finally:
             tunnel.terminate()
     if verb == "recapture":
-        return recapture(root, arguments, name if own else None, where)
+        return recapture(root, arguments, name if own else None)
     if verb == "probe":
         sys.exit(probe(name, root, caller, arguments, own))
     if verb == "_compile":
         sys.exit(ending(root, lambda: send(name, root, ["compile", *arguments], version=tree_now())))
     if verb in ("lint", "gate"):
-        return gate(verb, name, root, arguments[0] if arguments else tree_now(), own, where)
+        return gate(verb, name, root, arguments[0] if arguments else tree_now(), own)
     if verb not in ("show", "bundle", "test", "engine-test", "types", "pair", "sh"):
         sys.exit(__doc__)
-    if verb == "pair" and "--before" in arguments and not timing:
+    if verb == "pair" and "--before" in arguments:
         index = arguments.index("--before")
         version = revision(root.name, arguments[index + 1])
         del arguments[index:index + 2]
@@ -1060,22 +861,19 @@ def main():
                 return send(reference, root, ["reference"], version=version) or compare(name, root, arguments, extra, tree, receipt, reference)
             finally:
                 forget(reference)
-        sys.exit(either("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to, version), here))
+        sys.exit(here())
     if verb == "pair":
-        if not timing and "--sides" in arguments and "before" in arguments[arguments.index("--sides") + 1].split(","):
+        if "--sides" in arguments and "before" in arguments[arguments.index("--sides") + 1].split(","):
             sys.exit("Use --before NAME to compare a fixed version")
-        sys.exit(either("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to),
-                        lambda: compare(name, root, arguments, extra, tree, receipt)))
+        sys.exit(compare(name, root, arguments, extra, tree, receipt))
     if verb in ("test", "types"):
-        kind = "types_ui" if verb == "types" and any(path.startswith("packages/ui/") for path in changed or []) else verb
         tree = tree_now()  # Once: the author goes on editing while this waits.
-        code = either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: alone(name, root, verb, arguments, None, tree) if STANDS and not any(file.startswith("native:") for file in arguments)
-                      else ending(root, lambda: send(name, root, [verb, *arguments], version=tree)),
-                      [sum(argument != SURE for argument in arguments)] if verb == "test" else [])
+        native = any(file.startswith("native:") for file in arguments)
+        code = alone(name, root, verb, arguments, tree) if STANDS and not native else ending(root, lambda: send(name, root, [verb, *arguments], version=tree))
         if verb == "test" and not own and "NSH_LAND_FINISH" not in os.environ and not all(file.startswith(("unit:", "native:", "packages/ui/")) for file in arguments or [""]):
             # At the end, because agents read the last lines.
             print("While you edit: `loop compare UNIT` shows every difference in looks. You need no test run for the landing: `land finish` runs the NSH tests of your edit.", flush=True)
-        if beside_native and code in (0, 1, 11):
+        if verb == "test" and native and code in (0, 1, 11):
             print(f"Pictures: {downloaded(name, 'compare-native', name)}")
         sys.exit(code)
     sys.exit(send(name, root, [verb, *arguments], extra))
@@ -1193,9 +991,8 @@ def tell_early(root, own):
     atexit.register(again)
 
 
-def gate(verb, name, root, tree, own, where):
-    """`land submit` asks for exactly the tree it hands over. What passed once is not checked again. The types are most of it and
-    may be compared on the second machine. The rest compares with the landing's Git, which only the build server has."""
+def gate(verb, name, root, tree, own):
+    """`land submit` asks for exactly the tree it hands over. What passed once is not checked again."""
     passed = Path.home() / ".openchamber-nsh/land/gates" / tree
     if not own and passed.exists():
         print("This tree already passed its own checks")
@@ -1206,40 +1003,24 @@ def gate(verb, name, root, tree, own, where):
     if not own and not ASIDE:
         come_back(root, moves=False)  # `land submit` asks for the tree it holds, so nothing may move here. The round checks it then.
 
-    def here(*typed):
-        code = 94 if ASIDE and not own else ending(root, lambda: send(name, root, [verb, *typed], version=tree))
+    def here():
+        code = 94 if ASIDE and not own else ending(root, lambda: send(name, root, [verb], version=tree))
         if code != 94:
             return code
         isolated = "pair_" + uuid.uuid4().hex
         try:
-            return send(isolated, root, [verb, *typed], version=tree)
+            return send(isolated, root, [verb], version=tree)
         finally:
             forget(isolated)
 
-    if verb != "gate" or own:
-        code = here()
-    else:
-        errors = []
-
-        def there(to):
-            errors.append(alone(name, root, "types", [], to, tree))
-            return "typed"
-        changed = edits(root, tree)
-        if only_server(name, "pair", [], changed):  # Like a pair this leaves out what `loop sh` changed.
-            where = "server"
-        shared = any(path.startswith("packages/ui/") for path in changed or [])
-        code = either("types_ui" if shared else "types", root, where, there, here)
-        if code == "typed":
-            code = here("--typed")
-            if errors[-1] and code in (0, 1):  # As in the worker: errors count also when the other checks broke off.
-                code = 10  # FOUND in worker.py.
+    code = here()
     if verb == "gate" and not code and not own:
         passed.parent.mkdir(exist_ok=True)
         passed.touch()
     sys.exit(code)
 
 
-def recapture(root, arguments, own, where):
+def recapture(root, arguments, own):
     check = "--check" in arguments
     options = [option for option in ("--all-fonts", "--allow-page-errors", "--replace-fonts") if option in arguments]
     units = [unit for unit in arguments if unit not in ("--check", *options)]
@@ -1248,7 +1029,7 @@ def recapture(root, arguments, own, where):
     tree = tree_now()
     # The worker lets an own kit only compare, and wants to hear that this is all it is asked for.
     asked = ["recapture", *(["--check"] if own else []), *options, *units]
-    out = either("recapture", root, where, lambda to: reading(root, asked, tree, to=to), lambda: reading(root, asked, tree, own))
+    out = reading(root, asked, tree, own)
     print(f"Pictures: {out}")
     fresh = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
     if (out / "differs").exists():
@@ -1276,25 +1057,23 @@ def recapture(root, arguments, own, where):
         sys.exit(1)
 
 
-def reading(root, asked, tree, own=None, to=None):
+def reading(root, asked, tree, own=None):
     """Always in a place of its own: a stored layout must come from these files and nothing a shell left behind."""
     name = own or "recapture_" + uuid.uuid4().hex
     try:
-        code = send(name, root, asked, version=tree, to=to)
+        code = send(name, root, asked, version=tree)
         if code:
             sys.exit(3 if code == 1 else code)
         out = Path(tempfile.mkdtemp(prefix="nsh-recapture-")).resolve()
-        with tarfile.open(fileobj=io.BytesIO(call(name, ["recaptured"], to=to, stdout=subprocess.PIPE, check=True).stdout)) as tar:
+        with tarfile.open(fileobj=io.BytesIO(call(name, ["recaptured"], stdout=subprocess.PIPE, check=True).stdout)) as tar:
             for entry in tar:
                 if entry.isfile() and out in (out / entry.name).resolve().parents:
                     tar.extract(entry, out)
         if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
             failed("Incomplete download. Nothing was stored.")
-        if to and (out / "failed").exists():
-            sys.exit(2)  # A page can fail there because of that machine, so the server reads all of them.
         return out
     finally:
-        forget(name, to)
+        forget(name)
 
 
 def failed(text, code=3):
@@ -1319,51 +1098,8 @@ def store(root, source, paths):
             raise
 
 
-def apart(name, root, arguments, extra, tree, receipt, to, version=None):
-    """The comparison in places of its own, all of them on this machine."""
-    isolated, reference = "pair_" + uuid.uuid4().hex, "before_" + uuid.uuid4().hex if version else None
-    try:
-        if reference and (code := send(reference, root, ["reference"], version=version, to=to)):
-            sys.exit(code)
-        code = send(isolated, root, ["pair", *arguments], extra, tree, reference, to)
-        if code not in (0, 10, 11):
-            sys.exit(code)
-        return evidence(isolated, arguments, code, name, tree, receipt, to)
-    finally:
-        forget(isolated, to)
-        if reference:
-            forget(reference, to)
-
-
-def in_line(name, root, arguments, extra, tree, kept):
-    """A timing waits for hours at times. When its base has to go meanwhile, the copy moves and it waits on where it stood. Not when its files
-    changed since, because it would time an edit that is not done, and not with an engine that fits only this base.
-    Returns the code, and the tree and the scenario files that it is about. Those are kept as they were when the author started this."""
-    TIMING[:] = [time.monotonic(), "stays" if name != root.name or {"--release", "--engine"} & set(arguments) else "moves"]
-    files = {file: Path(shutil.copy(path, kept / file)) for file, path in extra.items()}
-    while (code := send(name, root, ["pair", *arguments], files, tree)) == LEFT:
-        MERGED.clear()
-        if tree_now() == tree and leave_base(root, Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json", crowded=False):
-            tree = MERGED[0] if MERGED else tree
-            # What landed may have changed a scenario together with the app, or given it a new neighbour. From the tree, because the author may edit again.
-            for folder in {path.parent.relative_to(root).as_posix() for path in extra.values() if path.is_relative_to(root)}:
-                for path in git("ls-tree", "--name-only", tree, "--", f"{folder}/").splitlines():
-                    if path.endswith(".mjs"):
-                        files[Path(path).name] = kept / Path(path).name
-                        files[Path(path).name].write_bytes(subprocess.run(["git", "show", f"{tree}:{path}"], stdout=subprocess.PIPE, check=True).stdout)
-        else:
-            TIMING[1] = "stays"
-    if code == 94:
-        TIMING[1] = "stays"  # A place of its own has nowhere to move.
-    return code, tree, files
-
-
 def compare(name, root, arguments, extra, tree, receipt, reference=None):
-    if "--timing" in arguments and not ASIDE:
-        kept = tempfile.TemporaryDirectory(prefix="nsh-timing-")  # Goes with this process.
-        code, tree, extra = in_line(name, root, arguments, extra, tree, Path(kept.name))
-    else:
-        code = 94 if ASIDE else ending(root, lambda: send(name, root, ["pair", *arguments], extra, tree, reference))
+    code = 94 if ASIDE else ending(root, lambda: send(name, root, ["pair", *arguments], extra, tree, reference))
     if code == 94:
         isolated = "pair_" + uuid.uuid4().hex
         keep = False
@@ -1381,12 +1117,12 @@ def compare(name, root, arguments, extra, tree, receipt, reference=None):
     sys.exit(evidence(name, arguments, code, name, tree, receipt))
 
 
-def downloaded(worker, stem, name, to=None):
+def downloaded(worker, stem, name):
     """The pictures of the last comparison, in a new folder here."""
     parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
     parent.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(dir=parent, prefix=f"{stem}-")).resolve()
-    pictures = call(worker, ["pictures", stem], to=to, stdout=subprocess.PIPE, check=True).stdout
+    pictures = call(worker, ["pictures", stem], stdout=subprocess.PIPE, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
         for entry in tar:
             if entry.isfile() and out in (out / entry.name).resolve().parents:
@@ -1394,15 +1130,9 @@ def downloaded(worker, stem, name, to=None):
     return out
 
 
-def evidence(worker, arguments, code, name, tree, receipt, to=None):
-    if "--timing" in arguments:
-        if code == 11:
-            print("Not every play counts, so read the reasons above before you use a number.")
-        if code in (0, 11):
-            print("Times only: no landing receipt, and one you already have stays.")
-        return 1 if code == 11 else code
+def evidence(worker, arguments, code, name, tree, receipt):
     if code in (0, 10, 11):
-        out = downloaded(worker, Path(arguments[0]).stem, name, to)
+        out = downloaded(worker, Path(arguments[0]).stem, name)
         if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
             raise ValueError("Incomplete download. The comparison remains on the worker.")
         for packed in out.glob("*.cpuprofile.gz"):
@@ -1429,7 +1159,7 @@ def evidence(worker, arguments, code, name, tree, receipt, to=None):
             # A later tree of this copy may land on it: `earlier_pair` in land.py.
             of = {"copy": name, "base": git("merge-base", "HEAD", "origin/port/nsh", check=False)}
             part = receipt.with_suffix(f".{os.getpid()}")
-            part.write_text(json.dumps({**proof, **of, "pictures": str(out), "arguments": replay_args, "machine": "second" if to else "server"}))
+            part.write_text(json.dumps({**proof, **of, "pictures": str(out), "arguments": replay_args, "machine": "server"}))
             part.replace(receipt)
             if receipt.name.endswith(".held.json"):
                 print(f"Held-clock result recorded for {tree[:10]}, for the review. It is no landing receipt: run loop pair without --held for one.")

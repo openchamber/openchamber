@@ -304,25 +304,6 @@ class SavedTests(unittest.TestCase):
         self.assertEqual({path.name for path in keys.glob("[!.]*")}, {"tip", "next", "asked"})
         self.assertEqual(json.loads(self.w.LEAVING.read_text()), ["a" * 40])
 
-    def test_a_timing_lets_an_old_base_go_in_time(self):
-        self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
-        self.w.KEPT_SETS, self.w.TIMING_HOLDS = 2, 0
-        for hours, tip in enumerate("ba", 1):
-            os.utime(self.w.TIPS / (tip * 40) / "tip.json", (time.time() - hours * 60,) * 2)
-        event = self.w.threading.Event
-        class Soon(event):
-            def wait(self, timeout=None):
-                return event.wait(self, 0.01 if timeout == 30 else timeout)
-        with patch.object(self.w.threading, "Event", Soon):
-            for tip, stops in ("a", True), ("b", False):
-                place = self.w.Place(self.on(self.filled(f"timed-{tip}", 0), tip), f"timed-{tip}")
-                with self.w.let_go_in_time(place) as time_up:
-                    for _ in range(200 if stops else 20):
-                        if time_up.exists():
-                            break
-                        time.sleep(0.01)
-                self.assertEqual(time_up.exists(), stops, tip)
-
     def test_over_the_ceiling_a_place_goes_after_a_short_rest_unless_its_pages_run(self):
         self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
         short, shown, busy = self.on(self.filled("short", 0.8), "a"), self.on(self.filled("shown", 0.8), "b"), self.on(self.filled("busy", 0.2), "d")
@@ -437,9 +418,6 @@ class SavedTests(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.go()
             self.assertTrue(place.exists())
-        self.w.MIRRORED.touch()
-        with patch.object(self.w, "MOST_OLD_LAYERS", 1):
-            self.assertEqual((self.go(), place.exists()), ("", True))
 
     def test_a_deletion_that_failed_stops_nothing_and_is_done_by_the_next_sweep(self):
         idle, saved, run = self.filled("idle", 3), self.make("a", 1), self.w.subprocess.run

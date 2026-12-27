@@ -25,7 +25,6 @@ import worker
 worker.line.enter("seal", worker.Place(Path(sys.argv[2]), "compiler"), ["nsh-compiler-build"], disk=worker.LAYER)
 sys.exit(subprocess.run(sys.argv[3:]).returncode)' "$HOME/oc-workers/nsh-loop/kit" "$HOME/oc-workers" bash "$own" "$tools" "$cli" inside
 fi
-# Beside the tools and not in them, because that folder is copied to the second machine.
 work=$(mktemp -d "$(dirname "$tools")/.compiler-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 source "$lab/loop/compiler-source.sh"

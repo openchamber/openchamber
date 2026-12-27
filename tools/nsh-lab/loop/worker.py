@@ -7,7 +7,6 @@ remembers. An author's place is an overlay over it, so it starts in a second and
 import contextlib
 import fcntl
 import filecmp
-import fnmatch
 import gzip
 import hashlib
 from importlib.machinery import SourceFileLoader
@@ -26,8 +25,6 @@ import stat
 import subprocess
 import sys
 import tarfile
-import tempfile
-import threading
 import time
 import admission
 import literals
@@ -41,9 +38,6 @@ TIPS, WORK, TOOLS, GONE = ROOT / "tips", ROOT / "work", ROOT / "tools", ROOT / "
 LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
-ELSEWHERE = 95  # This machine cannot do it and the build server can.
-LEFT = 97  # It waited for its turn to measure times on a base that has to go. The client moves the copy and sends it again.
-TAKEN = 96  # It still waited here, and the second machine keeps room for it now.
 IDLE = 2 * 3600
 BESIDE_IDLE = 180
 # Archives hold what an update moved aside. Without a shell in the place every edit in it came from the Mac.
@@ -77,9 +71,8 @@ MOST_OLD_LAYERS, TIGHT = 5, 80
 # Copies at work leave their base too when all layers together take more GiB than this, or when it is so many seconds old and holds
 # layers that no newer one has. The client moves them before their next command, so layers go however many copies there are.
 CEILING, OLD_BASE = 60, 4 * 3600
-# Versions of compiled Rust that bases may keep, and how long a `--timing` may hold an older one. Compiled Rust took 75 GiB on 26 December, and one
-# timing held 170 minutes what nobody else stood on any more.
-KEPT_SETS, TIMING_HOLDS = 2, 90 * 60
+# Versions of compiled Rust that bases may keep. Compiled Rust took 75 GiB on 26 December.
+KEPT_SETS = 2
 # Under so many GiB of free disk that happens too, whatever the layers take. On 25 December, at 49 GiB free and just under CEILING, copies
 # on older bases held 17 GiB that newer Rust no longer stood on. That comes with every third or fourth landing of Rust, when its layers become one.
 # It was 60 until 26 December: then 30 GiB went in 85 minutes, and compiles were refused before the bases had left.
@@ -111,12 +104,6 @@ INCREMENTAL = 2.5
 COPY_CAP, LEAST_INCREMENTAL = 4, 0.5
 # While somebody waits for disk a shorter rest is enough: compiling again takes that agent a few minutes, and the other one could wait 15.
 RESTED, RESTED_FOR_OTHERS = 25 * 60, 10 * 60
-# The rooms that the second machine promised, until their commands take them. See second.py.
-PROMISES = ROOT / "promised"
-# Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
-MIRRORED = ROOT / "mirrored.json"
-# Test files one run has at once there, unless it asks for another number.
-LENT_JOBS = 4
 # How the unit of a session of `loop probe` ends. A copy named x-probe has a unit that ends with -probe.
 PROBING = "_probing"
 # The longest `sh` and `inspect`, and their exit code then, as `timeout` has it.
@@ -160,16 +147,6 @@ OWN_CARGO = r"""cargo() {
     command cargo "$@"
 }"""
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "engine-test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
-# In a sealed tip the queue's package, whose engine is optimized. In a place that package with the author's code, for `pair --timing`
-# and `--profile`. The runtime that the queue cut this engine from has the names. It lies in a folder of its own: no page serves it,
-# and `share` links only files in folders.
-TIMED, SYMBOLS, ENGINE = "timed", "symbols", "engine.wasm.zst"
-# Two landed packages, for `pair --timing --before`.
-TIMED_BEFORE, TIMED_AFTER = "timed-before", "timed-after"
-# One package with the settings that people get, for `pair --timing --engine release`. The queue's compile faster and run slower.
-# release.sh makes it and keeps the one before it. `commit` in it says of which landing, `queue` is the queue's package of the same one.
-RELEASE = LAND.parent / "nsh-release/package"
-RELEASE_BEFORE = RELEASE.with_name("package.before")
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The web runtime as Cargo linked it, before NSH cuts it into the files of the site. It has the names of all functions.
@@ -934,9 +911,6 @@ def only_nsh(place):
 
 
 def room(place):
-    if MIRRORED.exists():
-        print("This edit needs a compiler for our Rust, which only the build server has.", flush=True)
-        sys.exit(ELSEWHERE)
     # Most of it is there already when this place compiled before.
     need = COMPILES_AGAIN if any((place.folder / "files" / name).exists() for name in ("build", "target")) and not own_engine(place) else COMPILES
     line.leave(place)  # What it was promised for its last step is on the disk by now.
@@ -1077,8 +1051,8 @@ def let_layers_go(say):
 
     Under TIGHT older tips go the same way. Each keeps 2 GiB of Cargo output of its own: on 26 December, at 48 GiB free, 9 of 19
     tips were there for one to four archives each. `prune_tips` deletes them after this."""
-    if MIRRORED.exists() or not (TIPS / "current").exists():
-        return  # The second machine keeps what the build server tells it.
+    if not (TIPS / "current").exists():
+        return
     size = layers_size()
     forget_keys(say, size > CEILING)
     ready = ready_layers()
@@ -1212,7 +1186,7 @@ def trim_others(enough, mine=None):
 
 def share_tips():
     """A landing without Rust makes its tip from a copy of the last one (`refit`), 2.3 GiB each on 26 December, 1.5 of them the very same."""
-    if OWN or MIRRORED.exists() or unguarded():  # As in `share`: a write into one tip would change the other.
+    if OWN or unguarded():  # As in `share`: a write into one tip would change the other.
         return
     alike = {}
     for layers in sorted(TIPS.glob("[0-9a-f]*/layers.json"), key=lambda path: path.stat().st_mtime):
@@ -1233,7 +1207,7 @@ def share_tips():
 
 def drop_landed():
     """What Cargo made in copies whose change is on the branch, without waiting for them to rest."""
-    if OWN or MIRRORED.exists():
+    if OWN:
         return
     for state in WORK.glob("*/state.json"):
         place = Place(state.parent, state.parent.name)
@@ -1306,16 +1280,6 @@ def freeze(name, still):
 
 line = admission.Line(build, lambda: memory_left(), lambda name: unit_memory(name), lambda name: unit_seconds(name),
                       lambda name, still: freeze(name, still), lambda *names: stop_unit(*names))
-line.lent = lambda: MIRRORED.exists()
-
-
-ASKING = []
-
-
-def ask_second():
-    """Asks the second machine for everybody in the line who may go there, without holding up this command."""
-    if not ASKING or ASKING[-1].poll() is not None:
-        ASKING[:] = [subprocess.Popen([sys.executable, "-B", str(KIT / "second.py"), "ask"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
 
 
 def wait_for_memory(kind, place, **more):
@@ -1324,33 +1288,8 @@ def wait_for_memory(kind, place, **more):
     units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",), "probe": ("_command", PROBING, *(f"-stand-{side}" for side in SIDES))}.get(kind, ("_command",))]
     if kind == "test" and not getattr(place, "once", False):  # The background asks the clean base under a ticket of its own.
         units.append(f"nsh-loop-{clean_name(place)}_command")
-    # The client says what it would ask the second machine for, if its command may run there: "TIP KIND FILES".
-    offer = os.environ.get("NSH_LOOP_OFFER", "").split()
-    if len(offer) == 3 and offer[1] == kind and not OWN and (ROOT / "second.json").exists():
-        more.update(offer=offer, ask=ask_second)
     with contextlib.redirect_stdout(sys.stderr):
-        started = line.enter(kind, place, units, **more)
-    if started is None:
-        sys.exit(TAKEN)
-    if started:
-        arrived(kind, place)
-    return started
-
-
-def arrived(kind, place):
-    """On the second machine: the room this command was promised is free for the next one, once for each command."""
-    if getattr(place, "came", False):
-        return
-    for offer in sorted(PROMISES.glob(f"*-{kind}")):
-        with contextlib.suppress(FileNotFoundError):  # Another command took this one just now.
-            offer.unlink()
-            place.came = True
-            return
-
-
-def fits(kind, place=None, promised=()):
-    """Whether such a command would start at once here. `promised` are the kinds of those that were told so and are on their way."""
-    return line.fits(kind, place.name if place else "", promised)
+        return line.enter(kind, place, units, **more)
 
 
 # What Cargo leaves in a place, from its `files`.
@@ -1601,10 +1540,10 @@ def free_ports(*names):
 
 
 def pages_command(place, ports, out, page="site"):
-    before = place.folder / TIMED_BEFORE if page == TIMED_AFTER else WORK / (place.read().get("reference") or "_unused") / "site"
+    before = WORK / (place.read().get("reference") or "_unused") / "site"
     return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "server": REACT_PARTS[1:], "sites": {
         "nsh": str(place.folder / page), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(before)
-    }, "out": str(out), **({"prepacked": str(prepacked(place))} if getattr(place, "clocked", False) else {})})
+    }, "out": str(out)})
 
 
 def start_pages(place):
@@ -1676,7 +1615,7 @@ def nearest_record(place, tip):
 
 
 def finished(place, code, *files):
-    """What the client fetches from the second machine. Without it nothing there counts: a run that broke off ends with the same
+    """What the client fetches of a run in a place of its own (`alone`). Without it nothing there counts: a run that broke off ends with the same
     codes as one that found an error."""
     build.write(place.folder / "verdict.json", json.dumps(dict(tree=place.read().get("tree"), code=code, files=list(map(str, files)))))
 
@@ -1789,8 +1728,6 @@ def runner(place, args, tip, native, choice=None, *more):
     if native:
         # Here and not in the runner, where one killed test must not stop the others: this is under what `compiling` reserved.
         prepare_host(place)
-    if MIRRORED.exists() and "--jobs" not in args:
-        args = ["--jobs", str(LENT_JOBS), *args]
     if choice:
         return place.run(shlex.join([*env, f"{CHOOSES}={choice}", "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]))
     env += more
@@ -1837,9 +1774,6 @@ def test(place, files):
     silent = []
     chose = False
     if (base := own_base(place)[0]) != place.read()["tip"]:
-        if MIRRORED.exists():  # It has neither the landings nor the records for that.
-            print("What this copy stands on is not prepared here, so only the build server can compare with it.", flush=True)
-            return ELSEWHERE
         if not (TIPS / base).exists() and place.run("grep -q unprepared tools/nsh-lab/loop/tests/run.py"):
             print(f"Your copy's test runner is too old to compare with {base[:9]}, which is not prepared yet. It compares with {place.read()['tip'][:9]}, so a failure from a landing in between "
                   "counts as yours. Run loop update --latest", flush=True)
@@ -1908,7 +1842,6 @@ def test(place, files):
                 print("Every file ran once. " + (f"{len(asked)} of them are not settled for a landing. NEW? means that the base has not shown the failure so far, so it is most likely yours: "
                                                  "the clean base runs them in the background to make sure. You need not run them there yourself. " if asked else "") + (f"{len(silent)} of these gave no answer there before. " if silent else "") + f"loop test {SURE} FILE waits for the clean base and repeats new failures, as land finish does.", flush=True)
             files = [file for file in files if file not in nsh]
-        arrived("test", place)  # Tests of packages/ui take a second and wait for no room.
         for file in files:
             started = time.time()
             if file.startswith("packages/ui/"):
@@ -2062,7 +1995,7 @@ def ask_clean(name):
             path.unlink()
         holder = Place(WORK / clean_name(place), clean_name(place))
         holder.background = True
-        holder.size, holder.came = {"test": size_of(asked)}, True  # It was promised no room on the second machine.
+        holder.size = {"test": size_of(asked)}
         try:
             rows = ask_base(place, tip, asked, holder)
         finally:
@@ -2086,7 +2019,6 @@ def clean_answers(place, report):
 
 
 def ask_base(place, tip, asked, holder=None):
-    os.environ.pop("NSH_LOOP_OFFER", None)  # The second machine would start the whole command again.
     kept, _ = kept_answers(tip, asked)
     with contextlib.ExitStack() as locks:
         for path in kept.values():
@@ -2140,9 +2072,8 @@ def clean_run(place, tip, asked, holder=None):
             holder = holder or place
             if not getattr(holder, "reserved", None):
                 wait_for_memory("test", holder)
-            jobs = LENT_JOBS if MIRRORED.exists() else 10
             # Its output goes to the author: the runner stops when nobody reads that any more.
-            code = clean.run(shlex.join([*told_bundles(holder), "python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", str(jobs)]),
+            code = clean.run(shlex.join([*told_bundles(holder), "python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", "10"]),
                              limits=("-p", "OOMPolicy=continue"))
             found = sorted((ROOT / "test-reports" / name).glob("*/answers.json"))
             if code or not found or spoiled(holder):  # Everybody on this base would get the answer.
@@ -2276,7 +2207,7 @@ def reaches_others(paths):
 
 
 def gate(place, typed=False):
-    """What the landing queue would refuse this change for by itself: its types, unless the second machine compared them, and the
+    """What the landing queue would refuse this change for by itself: its types, and the
     findings, comments and file sizes it adds. The checkout has no Git, so the checks get a folder of their own that borrows the
     landing's objects."""
     wrong = 0 if typed else types(place)
@@ -2402,280 +2333,8 @@ def stands_ready(place, sides):
 
 
 # The package's own page, beside the one with the author's code.
-PACKED = "package.html"
-
-
-def copy_package(commit, target):
-    """The queue's package of a landing as the loop serves it, without compressed files. False if the queue has it no more: it keeps
-    the newest five. Raises when files go away or differ on the way."""
-    package = LAND / "builds" / commit
-    if not (package / "web-files.sha256").is_file():
-        return False
-    part = target.with_name(f".{target.name}")
-    shutil.rmtree(part, ignore_errors=True)
-    for listed in (package / "web-files.sha256").read_text().splitlines():
-        digest, name = listed.split("  ", 1)
-        if name.endswith((".br", ".gz")):
-            continue
-        content = (package / APP / name).read_bytes()
-        if hashlib.sha256(content).hexdigest() != digest:
-            raise ValueError(f"{name} is not what the queue verified")
-        (part / name).parent.mkdir(parents=True, exist_ok=True)
-        (part / name).write_bytes(content)
-    shutil.rmtree(target, ignore_errors=True)
-    part.rename(target)
-    return True
-
-
-# The queue's packages on both sides of a landing with new Rust, for `pair --timing --before`. The queue deletes its own after five
-# landings. Each takes 90 MB, and 13 when it has the engine of the one before. All of the last day stay: on 26 December, with 12 kept,
-# five landings lost the package from before them while they waited four to seven hours for their timing.
-LANDINGS, KEPT_LANDINGS, KEPT_HOURS = ROOT / "landings", 12, 24
-# What else decides how a package starts. On 26 December a landing cut the start into parts with the same engine, and its package was not kept.
-STARTS = ("packages/nsh/patches/nsh-compiler/*.patch", "packages/nsh/patches/nsh-compiler/series", "packages/nsh/nsh.json",
-          *(f"packages/nsh/scripts/web-{name}.mjs" for name in ("early", "package", "start", "start-site")))
-
-
-# And of the app's own code: the entry, what stands beside boot.ts, and what the page runs before the engine is there.
-STARTING = re.compile(r"packages/nsh/((bundle|App|AppContent)\.tsx|src/app/[^/]+\.tsx?|src/web/page/start/.+)")
-
-
-def asks_much(place, scenario, changed):
-    """Why this timing is about the start or the whole scenario, if it is. Plays of those differ by more than such a change wins or loses."""
-    if starting := [path for path in changed if STARTING.fullmatch(path) or any(fnmatch.fnmatch(path, start) for start in STARTS)]:
-        return f"what it measures touches the start of the page ({', '.join(starting[:3])}{' and more' if len(starting) > 3 else ''})"
-    folder, texts, names = place.folder / "scenario", {}, [scenario]
-    while names:  # With the helpers beside it that it imports.
-        name = names.pop()
-        if name not in texts and (folder / name).is_file():
-            texts[name] = (folder / name).read_text()
-            names += re.findall(r"""["']\./([^"'/]+\.mjs)["']""", texts[name])
-    if texts and not any(re.search(r"\.timed\(", text) for text in texts.values()):
-        return "the scenario marks no step, so only its whole time answers"
-
-
-def engine_parts(site):
-    """The files of the engine in this package, its own JavaScript too. The app's code is not among them."""
-    app = page_app(site)
-    return json.dumps([app["wasm"], *(app.get(part) for part in ("glue", "runtime", "sides", "data"))], sort_keys=True)
-
-
-def keep_landed(commit):
-    """With the newest landing as the tip, whatever this seal is of: an older one would not know the newer packages and delete them."""
-    try:
-        with build.locked(ROOT / "landings.lock"):
-            desired = ROOT / "desired"
-            keep_landings(desired.read_text().strip() if desired.exists() else commit)
-    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
-        print(f"The packages of the last landings were not kept for pair --timing --before: {error!r}", file=sys.stderr, flush=True)
-
-
-def keep_landings(tip):
-    """Whoever changed Rust measures it after it landed, against the engine from before it. `tip` is the newest landing."""
-    LANDINGS.mkdir(exist_ok=True)
-    known, times = {}, dict(line.split() for line in landed("log", "--first-parent", "--max-count=1000", "--format=%H %ct", tip).splitlines())
-    order = list(times)  # The newest first.
-    for commit in order:
-        for folder in (LANDINGS / commit, TIPS / commit / TIMED, LAND / "builds" / commit / APP):
-            with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
-                known[commit] = engine_parts(folder)
-                break
-    have, keep = [commit for commit in order if commit in known], []
-    hours = KEPT_HOURS if shutil.disk_usage(ROOT).free >= FLOOR * 2**30 else 0  # They give way when compiling has no room.
-    recent = sum(time.time() - int(times[commit]) < hours * 3600 for commit in have)
-    for after, before in zip(have, have[1:]):
-        if len(keep) >= KEPT_LANDINGS:
-            break
-        if known[after] != known[before] or landed("diff", "--name-only", before, after, "--", *STARTS):
-            keep += [commit for commit in (after, before) if commit not in keep]
-    keep = {*keep[:KEPT_LANDINGS], *have[:recent and recent + 1]}  # One more, which is from before the oldest of the day.
-    for commit in reversed(have):
-        if commit in keep and not (LANDINGS / commit).exists():
-            part = LANDINGS / f".new-{commit}"
-            if landed_package(commit, part):
-                share_package(part, next((LANDINGS / older for older in have[have.index(commit) + 1:] if (LANDINGS / older).exists()), None))
-                part.rename(LANDINGS / commit)
-    for path in LANDINGS.iterdir():
-        if path.name not in keep:
-            gone = path.with_name(f".gone-{path.name}")  # Whoever copies it notices.
-            path.rename(gone)
-            shutil.rmtree(gone)
-
-
-def share_package(package, other):
-    """Links what the other one has just the same. Nobody writes into these, and whoever plays one copies it first."""
-    for path in package.rglob("*") if other else ():
-        same = other / path.relative_to(package)
-        if path.is_file() and same.is_file() and filecmp.cmp(path, same, shallow=False):
-            path.unlink()
-            os.link(same, path)
-
-
-def copied(target, *folders):
-    """The first of these packages that is there, as `target`. Whether there was one."""
-    for kept in folders:
-        shutil.rmtree(target, ignore_errors=True)
-        with contextlib.suppress(OSError, shutil.Error):
-            shutil.copytree(kept, target)
-            if (kept / "index.html").exists():  # Else it was deleted meanwhile.
-                return True
-    shutil.rmtree(target, ignore_errors=True)
-    return False
-
-
-def landed_package(commit, target, *more):
-    """The queue's package of this landing, as the preview had it. Whether anybody still has it."""
-    if copied(target, LANDINGS / commit, TIPS / commit / TIMED, *more):
-        return True
-    try:
-        return copy_package(commit, target)
-    except (OSError, ValueError):
-        shutil.rmtree(target.with_name(f".{target.name}"), ignore_errors=True)
-        return False
-
-
-def keep_package(commit, stage):
-    """For `pair --timing` on this tip. Everybody waits for the seal, so without a package it goes on."""
-    try:
-        if not copy_package(commit, stage / TIMED):
-            print("The queue has no package of this commit, so pair --timing cannot start on this tip", flush=True)
-    except (OSError, ValueError) as error:
-        print(f"The queue's package was not kept for pair --timing: {error!r}", flush=True)
-        for left in (TIMED, f".{TIMED}"):
-            shutil.rmtree(stage / left, ignore_errors=True)
-    try:
-        copy_runtime(commit, stage / SYMBOLS)  # Without it --profile takes the loop's own engine and says so.
-    except OSError as error:
-        print(f"The queue's runtime was not kept for pair --profile: {error!r}", flush=True)
-        for left in (SYMBOLS, f".{SYMBOLS}"):
-            shutil.rmtree(stage / left, ignore_errors=True)
-
-
-def copy_runtime(commit, target):
-    """The compressed runtime of the queue's package, which has the names. False if the queue has none."""
-    kept, part = LAND / "builds" / commit / ENGINE, target.with_name(f".{target.name}")
-    if not kept.is_file():
-        return False
-    shutil.rmtree(part, ignore_errors=True)
-    part.mkdir()
-    try:
-        shutil.copyfile(kept, part / ENGINE)
-    except FileNotFoundError:  # The queue deleted it just now.
-        shutil.rmtree(part)
-        return False
-    shutil.rmtree(target, ignore_errors=True)
-    part.rename(target)
-    return True
-
-
-def kept_runtime(place):
-    tip = place.read()["tip"]
-    for folder in (place.folder / SYMBOLS, TIPS / tip / SYMBOLS):
-        if (folder / ENGINE).is_file():
-            return folder / ENGINE
-    return place.folder / SYMBOLS / ENGINE if copy_runtime(tip, place.folder / SYMBOLS) else None
-
-
 def rust_digest(files):
-    """`files` as build.rust_files lists them."""
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-
-
-def take_engine(place, own, release=False):
-    """The package that the queue compiled for this Rust before it landed (`land engine`), or the release one of this Rust, for this
-    place. False if there is none."""
-    for kept in [RELEASE] if release else (LAND / "engines").glob("[0-9a-f]*"):
-        part = place.folder / ".engine"
-        shutil.rmtree(part, ignore_errors=True)
-        try:
-            if rust_digest(json.loads((kept / "rust.json").read_text())) != own:
-                continue
-            one = kept.stat().st_ino
-            shutil.copytree(kept, part)
-            if kept.stat().st_ino != one:
-                raise FileNotFoundError(kept)
-        except (OSError, ValueError, shutil.Error):  # The queue replaced it just now.
-            shutil.rmtree(part, ignore_errors=True)
-            continue
-        if not release:
-            with contextlib.suppress(OSError):
-                os.utime(kept)  # The ones used last stay.
-        drop_package(place)
-        (place.folder / SYMBOLS).mkdir()
-        for name in (ENGINE, "description.json", "assets.json"):
-            (part / name).rename(place.folder / SYMBOLS / name)
-        (part / TIMED).rename(place.folder / TIMED)
-        shutil.rmtree(part)
-        place.save(package=f"release {one} {own}" if release else own)
-        return True
-    return False
-
-
-def drop_package(place):
-    place.save(package=None, timed=None)  # First, or a kill in between would leave one package under the name of another.
-    for folder in (TIMED, SYMBOLS):
-        shutil.rmtree(place.folder / folder, ignore_errors=True)
-
-
-def ahead_of_landing(place):
-    """Whether this place times the engine that the queue compiled for its own Rust, and not the one of its tip."""
-    return place.read().get("package", "tip") != "tip"
-
-
-def queues_engine(place):
-    """Puts the queue's package with the engine of this place's Rust where it is timed. Why that cannot be, or None."""
-    own = rust_of(place)
-    if own != tip_rust(place) and (place.read().get("package") == own or take_engine(place, own)):
-        return None
-    if ahead_of_landing(place):  # Also from the release engine.
-        drop_package(place)
-        place.save(package="tip")
-    if why := own_scripts(place):
-        return (f"{why}. Land it and measure after that, with the engine from before it beside it: loop pair SCENARIO --timing --before COMMIT^ --after COMMIT. "
-                "Only if the numbers decide whether it may land: run ~/.openchamber-nsh/land/land engine in this copy, in the background, "
-                "and the same command again when it is ready. It takes minutes of 10 processors and can wait long for its turn")
-    return None
-
-
-def release_engine(place):
-    """The same with the package that release.sh made. There is one, so it fits only copies with its Rust."""
-    own, had = rust_of(place), place.read().get("package") or ""
-    try:
-        now, commit, made_of = RELEASE.stat().st_ino, (RELEASE / "commit").read_text().strip(), rust_digest(json.loads((RELEASE / "rust.json").read_text()))
-    except FileNotFoundError:
-        now = None
-    if had.startswith("release ") and had.endswith(f" {own}") and now in (None, int(had.split()[1])) or take_engine(place, own, release=True):
-        return None
-    if now is None:
-        return "there is no release engine yet. The lab's owner builds it when somebody asks"
-    if made_of == own:
-        return "the release engine could not be copied here. If it was just being replaced, the same command works now"
-    return (f"the release engine is of {commit[:10]}, and the Rust of this copy differs from it. Use a new copy without edits of Rust: "
-            f"land copy NAME, and before the first loop command there: git checkout -q --detach {commit}")
-
-
-def prepacked(place):
-    """NSH's files by content as `prepack.mjs` packs them, for `pair --timing`. All places share them, but a kit that has not landed keeps its own."""
-    return (place.folder if place.own_kit else WORK.parent) / "prepacked"
-
-
-def timing_page(place):
-    """The queue's package in this place, or None if nobody has it any more."""
-    site, tip = place.folder / TIMED, place.read()["tip"]
-    if (site / "index.html").exists():
-        return site
-    if (kept := TIPS / tip / TIMED).is_dir():
-        # As for `site`: links to the files of root, and for an unlanded kit a copy.
-        part = site.with_name(f".{TIMED}")
-        for left in (part, site):  # Of a run that was cut short.
-            shutil.rmtree(left, ignore_errors=True)
-        subprocess.run([*(("cp", "-a", "--reflink=auto") if OWN else ("sudo", "-n", "cp", "-al")), str(kept), str(part)], check=True)
-        part.rename(site)
-        return site
-    try:
-        return site if copy_package(tip, site) else None
-    except FileNotFoundError:  # The queue deleted it just now.
-        return None
 
 
 def engine_of(site, level):
@@ -2690,357 +2349,7 @@ def said(engine):
     return f"Engine {engine['file']}, {engine['megabytes']} MB, {level}"
 
 
-PATCH = re.compile(r"packages/nsh/patches/nsh/(?:series|.*\.patch)")
-SCRIPT = re.compile(r"crates/nsh-platform-web/web/[\w./-]+\.m?js")
-
-
-def engine_sources(source):
-    """What the compiler and NSH's packer read here: every file but the engine's patches with its hash, and for each file of the
-    engine what the patches do to it, in their order. A patch moved, split or renamed changes nothing by itself."""
-    package = source / "packages/nsh"
-    made = {file: digest for file, digest in build.rust_files(source).items() if not PATCH.fullmatch(f"packages/nsh/{file}")}
-    # As the shell reads it, which skips a last line without its end and trims the others.
-    for name in filter(None, (line.strip(" \t") for line in (package / "patches/nsh/series").read_text().split("\n")[:-1])):
-        try:
-            text = (package / "patches/nsh" / name).read_bytes().decode("latin-1")  # Every byte counts, also \r.
-        except OSError:
-            made[f"patches/nsh/{name} is missing"] = True
-            continue
-        starts = [*re.finditer(r"^--- (\S+).*\n\+\+\+ (\S+).*\n(?=@@)", text, re.M)]
-        for start, end in zip(starts, [*(start.start() for start in starts[1:]), len(text)]):
-            path = (start[1] if start[2] == "/dev/null" else start[2]).split("/", 1)[1]
-            # Without what Git writes between two files.
-            made.setdefault(path, []).append([line for line in text[start.start():end].split("\n") if line[:1] in tuple("+-@\\ ")])
-        for line in re.findall(r"^(?:old mode|new mode|deleted file|rename|copy|GIT binary|Binary files) .*", text, re.M):
-            made.setdefault("what no line shows", []).append(text if "inary" in line else line)
-    return made
-
-
-def landed_sources(commit):
-    """The same of a landed commit. A tip's folder holds only what its seal wrote, so they come from the landing's clone."""
-    with tempfile.TemporaryDirectory() as folder:
-        archive = subprocess.check_output(["git", "-C", str(LAND / "repo"), "archive", commit, *(f"packages/nsh/{path}" for path in ("nsh.json", "scripts", "nsh-rust.lock", "ext", "patches")), *build.TEXTS])
-        subprocess.run(["tar", "x", "-C", folder], input=archive, check=True)
-        return engine_sources(Path(folder))
-
-
-def own_scripts(place):
-    """Why the queue's compiled engine is not the one of this copy, or None if at most the engine's JavaScript differs. That needs
-    no optimizer: NSH minifies it the same way at every level, so the loop's own page of this copy has the files that the queue
-    would make. The sources decide and not the compiled engine: the loop's can be the same where the queue's is not, as after an
-    `#[inline(never)]` or another setting for the queue."""
-    if rust_of(place) == tip_rust(place):
-        return None
-    listed = subprocess.run(place.inside("python3", "-B", str(KIT / "worker.py"), "--engine-sources"), stdout=subprocess.PIPE, check=True).stdout
-    mine, landed_ones = json.loads(listed), landed_sources(place.read()["tip"])
-    if others := sorted(path for path in {*mine, *landed_ones} if mine.get(path) != landed_ones.get(path) and not SCRIPT.fullmatch(path)):
-        return f"it changes what only the landing queue compiles with an optimizer ({', '.join(others[:3])}{' and more' if len(others) > 3 else ''})"
-    if place.read().get("rust", tip_rust(place)) != rust_of(place):
-        show(place, pages=False)
-    own, theirs = place.folder / "site", TIPS / place.read()["tip"] / "site"
-
-    def compiled(site):
-        app = page_app(site)
-        return {part: app.get(part) for part in ("wasm", "glue", "sides", "data")}
-
-    def around(site):
-        """The page without what publish(), early() and scripts_of() write into it."""
-        html = re.sub(r'(id="nsh-(?:app|fetch)"[^>]*>)[\s\S]*?(</script>)', r"\1\2", (site / "index.html").read_text())
-        html = re.sub(r'<link rel="(?:modulepreload|preload)" data-start[^>]*>\n', "", html)
-        return html.replace(page_app(site)["runtime"], "")
-    if compiled(own) != compiled(theirs):
-        return ("with its TypeScript the page needs other parts of the engine than the page of its base, and the engine's own scripts have to fit them")
-    if around(own) != around(theirs):
-        return "it changes the page around the engine, and only the landing queue builds that for its optimized engine"
-    return None
-
-
-def scripts_of(place, site, html):
-    """The queue's page with the engine's JavaScript of this copy, whose files go into the package."""
-    if ahead_of_landing(place) or rust_of(place) == tip_rust(place):
-        return html
-    own, runtime = place.folder / "site", page_app(place.folder / "site")["runtime"]
-    script = (own / runtime).read_text()
-    for name in {Path(runtime).name, *re.findall(r"browser\.[0-9a-f]{10}(?=/)", script)}:
-        if not (site / name).exists():
-            part = site / f".{name}"
-            shutil.rmtree(part, ignore_errors=True)
-            (shutil.copytree if (own / name).is_dir() else shutil.copyfile)(own / name, part)
-            part.rename(site / name)
-    return html.replace(page_app(site, PACKED)["runtime"], runtime)
-
-
-def hashes_of(place, assets):
-    """The hash of each of these files as the place's checkout has it, edited or not. Those that it lacks are left out."""
-    code = "import hashlib, json, sys; from pathlib import Path; print(json.dumps({name: hashlib.sha256(path.read_bytes()).hexdigest() for name in json.load(sys.stdin) if (path := Path(sys.argv[1], name)).is_file()}))"
-    return json.loads(subprocess.run(place.inside("python3", "-c", code, str(NSH)), input=json.dumps(assets).encode(), stdout=subprocess.PIPE, check=True).stdout)
-
-
-def put_in_package(place, site):
-    """The author's code in the queue's package, and what the author has to know about it. None if the code does not bundle."""
-    tip, ahead = place.read()["tip"], ahead_of_landing(place)
-    description = place.folder / SYMBOLS / "description.json" if ahead else f"{NSH}/.nsh/rust-describe/description.json"
-    if place.read().get("timed") != place.read()["tree"]:
-        generation = f"r{time.time_ns() // 10**6:x}"
-        try:
-            place.quiet("bundle", f"{compiler('live_bundle')} {NSH}/bundle.tsx {description} {site}/{generation}", NSH)
-        except SystemExit as error:
-            if error.code != 1:
-                raise
-            return None
-        if not (site / PACKED).exists():  # publish() writes over what the package says it has.
-            build.write(site / PACKED, (site / "index.html").read_text())
-        lacks = new_parts(site, generation, PACKED)
-        publish(site, scripts_of(place, site, (site / PACKED).read_text()), generation, *gates_of(place, site / generation, description=description))
-        early(place, site)
-        place.save(timed=place.read()["tree"], lacks=lacks)
-    own, theirs = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
-
-    packed = json.loads((place.folder / SYMBOLS / "assets.json").read_text()) if ahead else {}
-
-    def edited(asset):
-        """A file that was edited back is here too, the same as the tip's."""
-        if not os.path.lexists(own / asset):
-            return False
-        if ahead:
-            return not (own / asset).is_file() or hashlib.sha256((own / asset).read_bytes()).hexdigest() != packed.get(asset)
-        return not ((own / asset).is_file() and (theirs / asset).is_file() and filecmp.cmp(own / asset, theirs / asset, shallow=False))
-
-    release, assets = (place.read().get("package") or "").startswith("release "), page_app(site, PACKED)["assets"]
-    if release:  # Of another landing than the base of this copy, so also what nobody edited here can be older in it.
-        now = hashes_of(place, assets)
-        old = [asset for asset in assets if asset in packed and now.get(asset) != packed[asset]]
-    lacks = [*place.read().get("lacks", []), *(old if release else filter(edited, assets))]
-    settings = (subprocess.run(place.inside("cat", f"{NSH}/scripts/nsh"), stdout=subprocess.PIPE, check=True).stdout.decode() if ahead
-                else landed("show", f"{tip}:packages/nsh/scripts/nsh"))
-    level = re.search(r"CARGO_PROFILE_WEB_OPT_LEVEL=(\w+)", settings)
-    engine = engine_of(site, "z" if release else level[1] if level else None)
-    source = "set in packages/nsh/scripts/nsh for the queue" if level else "because packages/nsh/scripts/nsh does not name it"
-    if release:
-        source = "with link-time optimization, as NSH sets it for what people get"
-    package = "the release engine" if release else "the engine that the landing queue compiled for the Rust of this copy" if ahead else f"the landing queue's package of {tip[:9]}"
-    print(f"On the build server. NSH is {package} with the code of this copy.\n"
-          f"{said(engine)}, {source}\nsha256 {engine['sha256']}", flush=True)
-    if not ahead and rust_of(place) != tip_rust(place):
-        print(f"The engine's JavaScript is this copy's own: {Path(page_app(site)['runtime']).name}. The Rust is the base's", flush=True)
-    if lacks:
-        print(f"NOT IN THESE TIMES: your code uses parts that the package lacks or has in an older version: {', '.join(lacks[:8])}"
-              f"{f' and {len(lacks) - 8} more' if len(lacks) > 8 else ''}. Steps that need them may show wrong times.", flush=True)
-    return engine
-
-
-def time_landed(place, arguments):
-    """React and two landed packages as the queue made them, in one reservation. This copy brings only the scenario."""
-    asked = {}
-    for name in ("--before", "--after"):
-        at = arguments.index(name)
-        asked[name[2:]], arguments = arguments[at + 1], arguments[:at] + arguments[at + 2:]
-    line_of = landed("rev-list", "--first-parent", "--max-count=2000", current_tip()).split()
-    if missing := [commit[:10] for commit in asked.values() if commit not in line_of]:
-        print(f"--timing --before cannot start: {' and '.join(missing)} is not among the landings that are ready here. A landing is, a few minutes after it", flush=True)
-        return 2
-    first, last = line_of.index(asked["before"]), line_of.index(asked["after"])
-    if first < last:
-        print("--timing --before cannot start: the commit after --before has to be older than the other one, or the same one to see the noise", flush=True)
-        return 2
-    folders, found = {"before": place.folder / TIMED_BEFORE, "after": place.folder / TIMED_AFTER}, {}
-    try:
-        # Several changes land together and only the last of them has a package. So the nearest one before, and the nearest one that holds the change.
-        for name, commits in (("before", line_of[first:first + 40]), ("after", line_of[last::-1])):
-            commits = [found["before"]] if first == last and found.get("before") else commits
-            found[name] = next((commit for commit in commits if landed_package(commit, folders[name])), None)
-        if None in found.values():
-            gone = " and ".join(asked[name][:10] for name, commit in found.items() if commit is None)
-            print(f"--timing --before cannot start: nobody has the package of {gone} or of a landing near it any more. The packages of the last {KEPT_HOURS} hours and around the last {KEPT_LANDINGS // 2} landings with a new engine or start "
-                  f"are kept: {' '.join(sorted(path.name[:10] for path in LANDINGS.glob('[0-9a-f]*'))) or 'none yet'}", flush=True)
-            return 2
-        for name, commit in found.items():
-            if commit != asked[name]:
-                print(f"NOT THE PACKAGE YOU ASKED FOR: {asked[name][:10]} has none here. It landed together with others, or its {KEPT_HOURS} hours are over. "
-                      f"{'before' if name == 'before' else 'nsh'} is the nearest one, {commit[:10]}", flush=True)
-        if first == last:
-            print(f"before and nsh are both the package of {found['before'][:10]}, so every difference between them is noise.", flush=True)
-            return play_packages(place, folders, arguments, {}, same=True)
-        subjects = landed("log", "--first-parent", "--format=%h %s", f"{found['before']}..{found['after']}").splitlines()
-        print(f"Two packages of the landing queue as the preview had them. before: {found['before'][:10]}. nsh: {found['after'][:10]}.\n"
-              f"Between them landed {len(subjects)}:\n  " + "\n  ".join([*subjects[:20], *([f"and {len(subjects) - 20} more"] if len(subjects) > 20 else [])]), flush=True)
-        return play_packages(place, folders, arguments, {}, changed=landed("diff", "--name-only", found["before"], found["after"]).splitlines())
-    finally:
-        for folder in folders.values():
-            shutil.rmtree(folder, ignore_errors=True)
-
-
-def time_release(place, arguments):
-    """React, and beside it the engine that people get. In the middle the queue's engine of the same landing, or the release one before it."""
-    at = arguments.index("--release")
-    previous = arguments[at + 1:at + 2] == ["previous"]
-    arguments = arguments[:at] + arguments[at + 1 + previous:]  # Not in place: after a memory stop the same list comes again.
-    folders = {"before": place.folder / TIMED_BEFORE, "after": place.folder / TIMED_AFTER}
-    try:
-        for _ in range(2):  # The next one can take its place meanwhile.
-            commits = [(kept / "commit").read_text().strip() if (kept / "commit").exists() else None for kept in (RELEASE, RELEASE_BEFORE)]
-            whole = commits[0] and copied(folders["after"], RELEASE / TIMED)
-            if previous:
-                whole = whole and commits[1] and copied(folders["before"], RELEASE_BEFORE / TIMED)
-            else:
-                whole = whole and landed_package(commits[0], folders["before"], RELEASE / "queue")
-            if whole and (RELEASE / "commit").exists() and (RELEASE / "commit").read_text().strip() == commits[0]:
-                break
-        else:
-            lacks = "release engine yet" if not commits[0] else "release engine before this one" if previous else f"package of the queue any more for {commits[0][:10]}, which the release engine is of"
-            print(f"--timing --release cannot start: there is no {lacks}. The lab's owner builds the next one when somebody asks", flush=True)
-            return 2
-        minutes = (time.time() - (RELEASE / "commit").stat().st_mtime) / 60
-        behind = landed("rev-list", "--count", "--first-parent", f"{commits[0]}..{current_tip()}").strip()
-        print(f"release: the engine with the settings that people get, of {commits[0][:10]}, {minutes:.0f} min old and {behind} landings behind.\n"
-              + (f"previous: the one before it, of {commits[1][:10]}." if previous else "queue: the landing queue's engine of the same landing, opt-level 1. The app's code is the same in both."), flush=True)
-        return play_packages(place, folders, arguments, {"before": "previous" if previous else "queue", "nsh": "release"},
-                             changed=landed("diff", "--name-only", commits[1], commits[0]).splitlines() if previous else ())
-    finally:
-        for folder in folders.values():
-            shutil.rmtree(folder, ignore_errors=True)
-
-
-def play_packages(place, folders, arguments, names, same=False, changed=()):
-    """`names` are the columns of the table for the player's sides."""
-    engine = {**engine_of(folders["after"], None), "before": engine_of(folders["before"], None), "names": names, "same": same}
-    alike = engine_parts(folders["before"]) == engine_parts(folders["after"])
-    print(f"On the build server. {names.get('before', 'before')} runs {engine['before']['file']}, {engine['before']['megabytes']} MB; {names.get('nsh', 'nsh')} runs {engine['file']}, {engine['megabytes']} MB."
-          + (" It is the same engine, so only the other code differs." if alike and not same else "")
-          + "\nThe app's code of this copy is not in these times. Its servers are.", flush=True)
-    build.write(place.folder / "timing.json", json.dumps(engine))
-    return play_timing(place, ["react", "before", "nsh"], TIMED_AFTER, lambda: engine, arguments, changed=changed)
-
-
-def timing(place, arguments):
-    """Both apps several times in one reservation, NSH on the engine that the queue built for this tip, or on the release one."""
-    tip, release = place.read()["tip"], "--engine" in arguments
-    if release:  # The client lets only `release` through.
-        at = arguments.index("--engine")
-        arguments = arguments[:at] + arguments[at + 2:]
-    try:
-        why = release_engine(place) if release else queues_engine(place)
-    except SystemExit as error:
-        if error.code != 1:
-            raise
-        return UNBUILT
-    if why:
-        print(f"--timing cannot measure this copy yet: {why}.", flush=True)
-        return 2
-    if not (site := timing_page(place)):
-        print(f"--timing cannot start: the queue's package of this copy's base {tip[:9]} is gone. Run loop update, then this command again.", flush=True)
-        return 2
-
-    edits = place.folder / "changes.json"
-
-    def code():
-        if engine := put_in_package(place, site):
-            build.write(place.folder / "timing.json", json.dumps(engine))
-        return engine
-    return play_timing(place, ["react", "nsh"], TIMED, code, arguments, describe=not ahead_of_landing(place), changed=json.loads(edits.read_text()) if edits.exists() else ())  # Else it came with the package.
-
-
-def scenarios(place, file, only):
-    """About how many scenarios this plays, for the line: the file may make some in a loop."""
-    if only:
-        return len(only.split(","))
-    path = place.folder / "scenario" / file
-    return max(1, len(re.findall(r"""\bname:\s*["'`]""", path.read_text()))) if path.is_file() else 1
-
-
-def held_too_long(place):
-    """Whether this timing has held its base for TIMING_HOLDS since that had to go, waiting in the line or playing. None while nobody needs the room."""
-    with contextlib.suppress(OSError, ValueError, KeyError):
-        if too_old(place.read()["tip"]):
-            place.old_since = getattr(place, "old_since", None) or time.time()
-            return time.time() - place.old_since > TIMING_HOLDS
-    return None
-
-
-@contextlib.contextmanager
-def let_go_in_time(place):
-    """After TIMING_HOLDS on a base that has to go, timing.mjs ends with the round it plays and reports those that it has."""
-    time_up, done = place.folder / "time-up", threading.Event()
-    time_up.unlink(missing_ok=True)
-
-    def watch():
-        while not done.wait(30):
-            with contextlib.suppress(OSError):
-                if held_too_long(place):
-                    return time_up.touch()
-    threading.Thread(target=watch, daemon=True).start()
-    try:
-        yield time_up
-    finally:
-        done.set()
-
-
-def waits_on_old(place, moves):
-    """What a timing asks while it waits for its turn, about twice a minute. A base that has to go is not held by one that only waits:
-    the client moves the copy, and it comes back to its old place in the line. A copy that has to stay has TIMING_HOLDS in all."""
-    asked = [0]
-
-    def look():
-        if time.time() - asked[0] < 30:
-            return
-        asked[0] = time.time()
-        over = held_too_long(place)
-        if moves and over is not None:
-            print("The base of this copy has to make room on the build server, so the copy moves to a newer one if it can. It keeps its place in this line.", flush=True)
-            sys.exit(LEFT)
-        if over:
-            print("NOT TIMED: a timing may hold an old base for 90 minutes, and they went by in this line. This copy could not move by itself. Run loop update and then this command again.", flush=True)
-            sys.exit(2)
-    return look
-
-
-def play_timing(place, sides, page, code, arguments, describe=False, changed=()):
-    if why := asks_much(place, arguments[0], changed):
-        arguments = [*arguments, *(() if "--plays" in arguments else ("--plays", str(admission.MANY))), "--enough", str(admission.MANY_ENOUGH)]
-        print(f"{arguments[arguments.index('--plays') + 1]} plays of each app, and a verdict from {admission.MANY_ENOUGH} on: {why}.", flush=True)
-    stop_unit(f"{place.unit}-pages", *place.stands())
-    place.size, place.no_example, place.clocked = {"pair": len(sides)}, True, True
-    try:
-        words = dict(zip(arguments, arguments[1:]))
-        plays, only = int(words.get("--plays", admission.PLAYS)), words.get("--only", "")
-        if plays >= (admission.MANY_ENOUGH if why else admission.ENOUGH_PLAYS):
-            waited, _, how = os.environ.get("NSH_LOOP_TIMING", "").partition(" ")  # Seconds, because the clock of the client is another one.
-            since = time.time() - float(waited or 0)
-            line.timing_turn(place, " ".join([arguments[0], only]).strip(), plays * len(sides) * scenarios(place, arguments[0], only), since,
-                             waits_on_old(place, how == "moves" and not ahead_of_landing(place)))  # On another base its own engine fits nothing.
-        else:
-            print(f"{plays} plays give no verdict, so this waits for no turn to measure times: it runs as an ordinary pair, beside others.", flush=True)
-        if describe:
-            fit_description(place)
-        wait_for_memory("pair", place)
-        line.timing_began(place)
-        start_stands(place, sides, page)
-        if not code():
-            return UNBUILT
-        folders = [place.folder / page, *([place.folder / TIMED_BEFORE] if "before" in sides else [])]
-        if packed := place.run(shlex.join(["node", f"{KIT}/prepack.mjs", str(prepacked(place)), *map(str, folders)])):
-            return packed
-        print("Packed as people get it: NSH's files with brotli 11, as its package brings them; React's as its own server packs them. The page itself with brotli 4 in both.", flush=True)
-        if lost := stands_ready(place, sides):
-            return lost
-        with let_go_in_time(place) as time_up:
-            code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place), longest="280min")  # 20 plays of three apps in each scenario of a file.
-        if code != KILLED and spoiled(place):
-            # A pause is in the times and nothing in them shows it.
-            print("THESE TIMES DO NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
-            return KILLED
-        if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
-            return lost
-        if not code and not time_up.exists():
-            line.timing_done(place)
-        return code
-    finally:
-        stop_unit(*place.stands())
-
-
 def pair(place, arguments):
-    if "--timing" in arguments:
-        return (time_release if "--release" in arguments else time_landed if "--before" in arguments else timing)(place, arguments)
     sides = arguments[arguments.index("--sides") + 1].split(",") if "--sides" in arguments[:-1] else ["react", "nsh"]
     if not set(sides) <= set(SIDES) or len(set(sides)) < len(sides):
         sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
@@ -3048,25 +2357,12 @@ def pair(place, arguments):
     place.size = {"pair": len(sides)}
     place.profiled = place.no_example = "--profile" in arguments
     try:
-        page, runtime, slow = optimized(place, sides) if place.profiled and set(sides) != {"react"} else (None, None, None)
-    except SystemExit as error:
-        if error.code != 1:
-            raise
-        return UNBUILT
-    sites, quick = {}, ""
-    if slow:
-        print(slow, flush=True)
-    try:
-        if page and not ahead_of_landing(place):
-            fit_description(place)
-        stale = not page and (place.read().get("shown") != place.read()["tree"] or place.read().get("fast"))
+        stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
         # Cargo needs more memory than the servers leave, so it goes first and alone.
         compiles = stale and (rust_of(place) != tip_rust(place) or place.read().get("rust", tip_rust(place)) != rust_of(place) or not described(place))
         if not compiles:
             wait_for_memory("pair", place)
-            start_stands(place, sides, *([TIMED] if page else []))
-        if page and not (engine := put_in_package(place, page)):
-            return UNBUILT
+            start_stands(place, sides)
         if stale:
             try:
                 show(place, pages=False, proof=True)
@@ -3077,9 +2373,6 @@ def pair(place, arguments):
         if compiles:
             wait_for_memory("pair", place)
             start_stands(place, sides)
-        if slow:
-            sites, quick = quick_engines(place, sides)
-            print(quick, flush=True)
         if lost := stands_ready(place, sides):
             return lost
         build.write(place.folder / "compared", place.read()["tree"])
@@ -3088,42 +2381,15 @@ def pair(place, arguments):
             if spoiled(place):
                 print("THIS PROFILE DOES NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
                 return KILLED
-            if page:
-                name_profile(place, arguments[0], runtime, {"nsh": page}, f"NSH ran the landing queue's engine. {said(engine)}. "
-                             f"{'It was compiled for this copy' if ahead_of_landing(place) else 'It is the file of the preview'}, but a profile costs time itself: for how long something takes use --timing")
-            else:
-                name_profile(place, arguments[0], NSH / RUNTIME, sites, f"{slow}\n{quick}\nThe loop builds this engine to compile fast. "
-                             "The published app is optimized, so compare functions with each other here and not with the app")
+            sites, quick = quick_engines(place, sides)
+            name_profile(place, arguments[0], NSH / RUNTIME, sites, f"{quick}\nThe loop builds this engine to compile fast. The published app is optimized, so compare "
+                         "functions with each other here and not with the app")
         if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
             # An app lost its server on the way, so every difference may come from that.
             return lost
         return code
     finally:
         stop_unit(*place.stands())
-
-
-def optimized(place, sides):
-    """The queue's package and the runtime with its names for `pair --profile`, or why the loop's own engine has to do."""
-    tip, why = place.read()["tip"], None
-    if others := [side for side in sides if side not in ("react", "nsh")]:
-        why = f"only react and nsh can play on that one, not {' or '.join(others)}"
-    elif differs := queues_engine(place):
-        why = f"this copy cannot use the landing queue's: {differs}"
-    else:
-        why = f"the queue's package of this copy's base {tip[:9]} is gone or came without the names of its functions"
-        try:
-            if (runtime := kept_runtime(place)) and (page := timing_page(place)):
-                return page, runtime, None
-        except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            why = f"the queue's package of this copy's base {tip[:9]} could not be copied here: {error}"
-        if ahead_of_landing(place):  # Only half of it is here, so the next command takes it again.
-            drop_package(place)
-        for left in (TIMED, SYMBOLS):
-            shutil.rmtree(place.folder / f".{left}", ignore_errors=True)
-        newest = current_tip()
-        helps = newest != tip and (TIPS / newest / SYMBOLS / ENGINE).is_file() and (TIPS / newest / TIMED).is_dir()
-        why += ". loop update moves the copy to a base that has both" if helps else ""
-    return None, None, f"UNOPTIMIZED ENGINE: this profile is of the loop's own engine and not of the one that people get, because {why}."
 
 
 def quick_engines(place, sides):
@@ -3405,7 +2671,7 @@ def reuse(git, commit, stage):
 def lock_shared(stage):
     """Places and their archives hold hard links to these files, outside the read-only tips. Root owns the files, so that
     nobody writes through such a link; the folders stay ours, so a place can still replace a file of its site."""
-    folders = [str(stage / name) for name in ("site", "template", TIMED) if name != TIMED or (stage / name).exists()]
+    folders = [str(stage / name) for name in ("site", "template")]
     subprocess.run(["sudo", "-n", "find", *folders, "-type", "f", "-exec", "chown", "root:root", "{}", "+"], check=True)
 
 
@@ -3735,7 +3001,6 @@ def make_tip(commit, stage, cleanup, name, unit_name):
     (stage / "lock").touch()
     # An interrupted seal goes on in its stage and writes there. Without this mark it starts from nothing.
     (stage / "built").unlink(missing_ok=True)
-    keep_package(commit, stage)
     lock_shared(stage)
     if not (TIPS / "current").exists():
         print("There is no last tip to share files with", flush=True)
@@ -3749,7 +3014,6 @@ def seal(commit):
     """Makes the branch tip ready for everybody who opens a place from now on."""
     started = time.time()
     TIPS.mkdir(parents=True, exist_ok=True)
-    keep_landed(commit)  # Before the wait for another seal: the queue keeps only its newest five. Never for a rehearsal, whose kit may never land.
     with build.locked(ROOT / "seal.lock"), contextlib.ExitStack() as cleanup:
         if (ROOT / "desired").exists() and (ROOT / "desired").read_text().strip() != commit:
             return
@@ -3767,7 +3031,6 @@ def seal(commit):
         now_at(commit, "publishing and deleting old bases")
         publish_tip(commit, stage)
     print(f"sealed {commit} in {time.time() - started:.0f}s", flush=True)
-    mirror()
 
 
 REHEARSAL = TIPS / ".rehearsal"
@@ -3828,7 +3091,7 @@ def sweep():
             try:
                 used = place.folder / "used"
                 idle = time.time() - used.stat().st_mtime if used.exists() else 0
-                if place.own_kit and idle > OWN_KIT_IDLE or re.match(ONE_RUN, place.name) and idle > ONE_RUN_IDLE and place.name not in compared or MIRRORED.exists() and idle > IDLE:
+                if place.own_kit and idle > OWN_KIT_IDLE or re.match(ONE_RUN, place.name) and idle > ONE_RUN_IDLE and place.name not in compared:
                     # Its client is gone.
                     place.close()
                     continue
@@ -3883,8 +3146,6 @@ def sweep():
         say(f"Could not share what tips have alike: {error!r}")
     build.clean_up()
     desired = ROOT / "desired"
-    if desired.exists() and shutil.disk_usage(ROOT).free < FLOOR * 2**30:
-        keep_landed(desired.read_text().strip())
     if desired.exists():
         commit = desired.read_text().strip()
         if re.fullmatch(r"[0-9a-f]{40}", commit) and (not (TIPS / "current").exists() or current_tip() != commit):
@@ -3892,20 +3153,6 @@ def sweep():
             if subprocess.run(["systemctl", "--user", "is-active", "--quiet", name], env=user_env()).returncode:
                 unit(name, "-p", f"StandardOutput=append:{ROOT}/seal.log", "-p", "StandardError=inherit",
                      sys.executable, "-B", str(KIT / "worker.py"), "seal", commit)
-    try:
-        mirror()
-    except (OSError, subprocess.CalledProcessError) as error:
-        say(f"Could not start the mirror: {error!r}")
-
-
-def mirror():
-    """Brings the tips to the second machine, if there is one. See second.py."""
-    name = "nsh-mirror"  # Not nsh-loop-*, which are the places.
-    if (ROOT / "second.json").exists() and subprocess.run(["systemctl", "--user", "is-active", "--quiet", name], env=user_env()).returncode:
-        unit(name, "-p", f"StandardOutput=append:{ROOT}/mirror.log", "-p", "StandardError=inherit", "-p", "RuntimeMaxSec=2h",
-             sys.executable, "-B", str(KIT / "second.py"), "mirror")
-
-
 # Held while a round prepares its tip from the last one, because the branch can move on meanwhile.
 KEEP_TIPS = ROOT / "keep-tips.lock"
 
@@ -3917,10 +3164,7 @@ def prune_tips(commit):
 
 
 def prune_free_tips(commit):
-    # On the second machine these only say that a record is still to come.
-    used = set() if MIRRORED.exists() else {task.parent.name for task in TIPS.glob("*/record.json")}
-    with contextlib.suppress(FileNotFoundError):
-        used |= set(json.loads(MIRRORED.read_text()))
+    used = {task.parent.name for task in TIPS.glob("*/record.json")}
     for state in [*WORK.glob("*/state.json"), *ROOT.glob("saved/*/*/state.json")]:
         with contextlib.suppress(FileNotFoundError):
             used.add(json.loads(state.read_text())["tip"])
@@ -3997,8 +3241,6 @@ def time_for_record():
 
 def schedule_record():
     """Called under publish.lock. Only the head can run, even after a reboot."""
-    if MIRRORED.exists():
-        return  # Records are made on the build server.
     skip_superseded()
     for task in sorted(TIPS.glob("*/record.json"), key=lambda path: json.loads(path.read_text())["queued"]):
         commit = task.parent.name
@@ -4055,7 +3297,6 @@ def record(commit):
             place.close()
         with build.locked(ROOT / "publish.lock"):
             schedule_record()
-    mirror()
     return 0
 
 
@@ -4088,7 +3329,7 @@ def own_kit(place, verb, rest):
     name = f"{place.unit}_kit"
     try:
         return subprocess.run(["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={name}", f"--slice={slice_for(name)}",
-                               "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={5 if '--timing' in rest else 2}h", *place.inside(sys.executable, "-B", str(kit / "worker.py"), place.name, verb, *rest)],
+                               "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec=2h", *place.inside(sys.executable, "-B", str(kit / "worker.py"), place.name, verb, *rest)],
                               env=user_env(), stdin=subprocess.DEVNULL, check=False).returncode
     finally:
         place.rest()
@@ -4122,7 +3363,7 @@ def pictures(place, scenario):
 
 
 def verdict(place):
-    """The result of `test` or `types` with its reports, for the client that ran it on the second machine."""
+    """The result of `test` or `types` with its reports, for the client that ran it in a place of its own."""
     said = place.folder / "verdict.json"
     if not said.exists():
         sys.exit("There is no finished run here")
@@ -4226,8 +3467,8 @@ def end_commands(name):
     if ended and subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}_asking.service"], env=user_env(), check=False).returncode:
         units.append(f"nsh-loop-{clean_name(place)}_command")
     stop_unit(*units)
-    print(f"Ended {ended} commands of {name} on {'the second machine' if MIRRORED.exists() else 'the build server'}" if ended else
-          f"Nothing of {name} ran on {'the second machine' if MIRRORED.exists() else 'the build server'}", flush=True)
+    print(f"Ended {ended} commands of {name} on the build server" if ended else
+          f"Nothing of {name} ran on the build server", flush=True)
     return 0
 
 
@@ -4246,9 +3487,6 @@ def main():
         return 0
     if arguments[0] == "--rust":
         print(rust_digest(build.rust_files(REPO)))
-        return 0
-    if arguments[0] == "--engine-sources":
-        print(json.dumps(engine_sources(REPO)))
         return 0
     if arguments[0] == "--rust-key":
         print(build.rust_key(build.rust_files(REPO)))
@@ -4293,7 +3531,7 @@ def main():
         coming = ROOT / "desired"
         there = (WORK / name / "state.json").exists()
         if there and rest == ["here"]:
-            (WORK / name / "used").touch()  # Its author works, perhaps only on the second machine.
+            (WORK / name / "used").touch()  # Its author works.
         leaving, failed = False, {}
         with contextlib.suppress(FileNotFoundError, ValueError):
             failed = json.loads((ROOT / "seal-failed.json").read_text())

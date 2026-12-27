@@ -175,9 +175,6 @@ class BaseTests(unittest.TestCase):
                 w.test(place, ["a.test.ts", "--sure"])
             self.assertEqual((w.own_base(place)[0], "too old to compare" in said.getvalue()), (old, True))
             place.save(base=other)
-            w.MIRRORED.touch()
-            self.assertEqual(w.test(place, ["a.test.ts", "--sure"]), w.ELSEWHERE)
-            w.MIRRORED.unlink()
         moved = []
 
         def put(clean, incoming, gone, tree):
@@ -206,7 +203,7 @@ class BaseTests(unittest.TestCase):
 
     def test_only_a_command_that_ran_in_the_place_starts_its_idle_time_again(self):
         state = self.root / "nsh-loop-chat.json"
-        for code, again in ((0, True), (loop.NO_ROOM, False), (loop.TAKEN, False), (255, False)):
+        for code, again in ((0, True), (loop.NO_ROOM, False), (255, False)):
             state.write_text(json.dumps(dict(tree="t", tip="b" * 40, shell=False)))
             os.utime(state, (1, 1))
             with mock.patch.object(loop, "git", return_value=str(self.root)), mock.patch.object(loop, "base_with_rust", side_effect=lambda root, tip: tip), \
@@ -407,47 +404,6 @@ class UpdateTests(unittest.TestCase):
             loop.come_back(Path.cwd(), moves, leaves)
         return self.git("rev-parse", "HEAD"), asked.count(["tips", "here"]), round((time.time() - self.state.stat().st_mtime) / 3600) if self.state.exists() else None
 
-    def test_a_waiting_timing_moves_its_copy_and_keeps_its_place_in_the_line(self):
-        scenario, landed = Path.cwd() / "scenarios/a.mjs", {}
-        scenario.parent.mkdir()
-        def leave(*_, **__):
-            loop.MERGED.clear()
-            if landed:
-                scenario.write_text("as it landed")
-                (scenario.parent / "new.mjs").write_text("a new neighbour")
-                self.git("add", "scenarios")
-                loop.MERGED[:] = [self.git("write-tree")]
-                scenario.write_text("edited meanwhile")
-            return bool(landed)
-        for trees, moves, options, asks, sends in (
-                (["before"], True, [], 1, [("before", "moves"), ("after", "moves")]),
-                (["before"], False, [], 1, [("before", "moves"), ("before", "stays")]),
-                (["edited"], True, [], 0, [("before", "moves"), ("before", "stays")]),
-                (["before"], False, ["--release"], 1, [("before", "stays"), ("before", "stays")])):
-            sent, trees = [], iter(trees)
-            landed.update({"moves": 1}) if moves else landed.clear()
-            scenario.write_text("as it was")
-            kept = tempfile.mkdtemp()
-            self.addCleanup(shutil.rmtree, kept)
-            def send(name, root, arguments, extra, tree):
-                if tree != "before":
-                    self.assertEqual(([tree], extra["new.mjs"].read_text()), (loop.MERGED, "a new neighbour"))
-                    tree = "after"
-                sent.append((tree, loop.TIMING[1]))
-                self.assertEqual((loop.TIMING[0], extra["a.mjs"].read_text()), (100, "as it landed" if tree == "after" else "as it was"))
-                scenario.write_text("edited since")
-                return loop.LEFT if len(sent) == 1 else 0
-            with mock.patch.object(loop, "send", send), mock.patch.object(loop, "leave_base", side_effect=leave) as left, mock.patch.object(loop, "tree_now", lambda: next(trees)), mock.patch.object(loop.time, "monotonic", lambda: 100):
-                self.assertEqual(loop.in_line(Path.cwd().name, Path.cwd(), ["a.mjs", "--timing", *options], {"a.mjs": scenario}, "before", Path(kept))[:2], (0, (loop.MERGED or ["before"])[0]))
-            self.assertEqual((sent, left.call_count), (sends, asks))
-        loop.TIMING[1] = "stays"
-        with mock.patch.object(loop, "WORKER", ["worker"]), mock.patch.object(loop.subprocess, "run") as run, mock.patch.object(loop.time, "monotonic", lambda: 160):
-            loop.call("one", ["pair", "a.mjs"])
-            self.assertIn("NSH_LOOP_TIMING='60 stays' exec", run.call_args.args[0][1])
-            loop.call("one", ["tips", "here"])
-            self.assertNotIn("NSH_LOOP_TIMING", run.call_args.args[0][1])
-        loop.TIMING.clear()
-
     def test_a_copy_whose_place_was_closed_moves_to_a_ready_base(self):
         Path("mine.ts").write_text("mine")
         gone = dict(place=False, sealed=[self.two])
@@ -488,27 +444,6 @@ class UpdateTests(unittest.TestCase):
             moved = loop.come_back(Path.cwd())
         loop.WORKING.pop().close()
         return self.git("rev-parse", "HEAD"), moved, [rest for rest in asked if rest[0] == "advance"], out.getvalue()
-
-    def test_a_copy_that_waits_for_an_engine_to_measure_stays_on_its_base(self):
-        spec = importlib.util.spec_from_file_location("land_for_names", Path(loop.__file__).parent.parent / "land/land.py")
-        land = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(land)
-        asked = Path.home() / ".openchamber-nsh/land/early" / land.asked_by(Path(loop.git("rev-parse", "--show-toplevel")), True).name
-        asked.parent.mkdir(parents=True)
-        ready = asked.with_suffix(".ready")
-        for mark in (asked, ready):
-            mark.write_text("{}")
-            head, moved, calls, said = self.leave(crowded=False)
-            self.assertEqual((head, moved, calls), (self.one, False, []))
-            self.assertIn("land engine", said)
-            self.assertEqual(self.come_back(13, place=False, crowded=False, sealed=[self.two])[0], self.one)
-            full = self.one if mark == asked else self.two
-            self.assertEqual(self.leave(crowded=True)[0], full, "only one that still waits stays whatever the disk")
-            self.assertEqual(self.come_back(13, on=self.one, place=False, crowded=True, sealed=[self.two])[0], full)
-            mark.unlink()
-        ready.write_text("{}")
-        os.utime(ready, (time.time() - 3700,) * 2)
-        self.assertEqual(self.leave(crowded=False)[:2], (self.two, True), "an hour after it was ready")
 
     def test_a_copy_at_work_leaves_a_base_that_has_to_go(self):
         Path("mine.ts").write_text("mine")
@@ -576,17 +511,6 @@ class UpdateTests(unittest.TestCase):
         loop.shelled("chat")
         self.assertTrue(json.loads(self.state.read_text())["shell"])
         self.assertGreater(time.time() - self.state.stat().st_mtime, 12 * 3600)
-
-    def test_work_on_the_second_machine_keeps_the_place(self):
-        self.state.write_text(json.dumps(dict(tip=self.one)))
-        way = Path("second.sh")
-        way.touch(0o755)
-        for hours, code, asked in ((0.05, 0, 0), (0.5, 0, 1), (2, 255, 8)):
-            os.utime(self.state, (time.time() - hours * 3600,) * 2)
-            call = mock.Mock(return_value=SimpleNamespace(returncode=code, stdout='{"place": true, "sealed": []}'))
-            with mock.patch.object(loop, "SECOND", [str(way)]), mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(loop.on_second("pair", Path.cwd(), None, lambda _: 7, promised=True), 7)
-            self.assertEqual(call.call_count, asked)
 
     def test_edits_that_overlap_stop_the_return_until_they_are_merged(self):
         self.git("checkout", "-q", "--detach", self.one)

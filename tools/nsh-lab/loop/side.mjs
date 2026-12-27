@@ -10,10 +10,9 @@ import process from "node:process"
 import { createInterface } from "node:readline"
 import { launch, MARK, oneLine, openSide, readState, wait } from "./driver.mjs"
 import { summarize } from "./motion.mjs"
-import { engines, meter } from "./timing.mjs"
 
 const [file, kind, given] = process.argv.slice(2)
-const { theme, touch, out, now, held, profile, timing } = JSON.parse(given)
+const { theme, touch, out, now, held, profile } = JSON.parse(given)
 const state = readState()
 const CHAT = { react: { sel: '[data-scrollbar="chat"]' }, nsh: { sel: "#transcript, [data-testid=transcript]" } }
 
@@ -97,24 +96,16 @@ for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { voi
 
 const play = async (scenario, { attempt, done, alone }, fresh) => {
   const notes = new Map(), motions = {}, films = {}, messages = []
-  const gaps = []
-  let error, stopped, server, watch, times, profiling = false
+  let error, stopped, server, profiling = false
   const { side, close } = await openSide(chrome.port, kind)
   const note = (key, value) => { notes.set(key, value); return value }
-  const shot = async (label) => (attempt > 1 || timing) && label !== "error" ? undefined : side.shot(join(out, `${scenario.name}.${label}.${kind}.png`))
+  const shot = async (label) => attempt > 1 && label !== "error" ? undefined : side.shot(join(out, `${scenario.name}.${label}.${kind}.png`))
   const net = network(state[kind])
   /** Records everything that moves under `root` (the chat unless told otherwise) while `action` plays.
    * With `contents: false` only the root's own place, size and look. */
   const motion = async (label, action, { root = CHAT[kind === "react" ? "react" : "nsh"], ms = 900, pictures = true, contents = true } = {}) => {
     if (!alone) throw new Error("This scenario records movement in a way the loop did not see, so both apps played at once. Write `motion` out in the file")
     if (done.includes(label)) { await action(); await side.pause(ms + 150); return }
-    if (timing) {
-      // Pictures and a look at every line in each frame would cost more than what is measured.
-      const result = await side.record(root, ms, false, action)
-      if (result.error) throw new Error(`${label}: ${result.error}`)
-      gaps.push([label, summarize(result).gap])
-      return
-    }
     motions[label] ??= null // Named also when it fails, or a scenario that catches the error would pass without it.
     if (held) await side.hold()
     let point, frames, result
@@ -138,13 +129,6 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
     await net.clear()
     await scenario.setup?.({ state, sessions: state.sessions, kind, net })
     await side.prepare({ theme: scenario.theme ?? theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale, reducedMotion: scenario.reducedMotion, held })
-    const ran = timing && engines(side.page.client)
-    if (timing) {
-      watch = await meter(side.page.client)
-      side.busy = watch.read
-      side.neighbours = false // A chat read ahead hides how long opening it takes. React's page does not know the word.
-    }
-    const began = performance.now()
     await side.open(state, scenario.query ? scenario.query({ sessions: state.sessions, kind, state }) : `?session=${state.sessions.main}`)
     if (profile && attempt === 1) {
       await side.page.client.send("Profiler.enable")
@@ -153,7 +137,6 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
       profiling = true
     }
     await scenario.run(side, { sessions: state.sessions, state, kind, note, shot, motion, net, wait: (ms) => side.pause(ms), react: kind === "react" })
-    if (timing) times = { seconds: (performance.now() - began) / 1000, busy: await watch.read(), gaps, steps: side.steps, engines: await ran() }
   } catch (failure) {
     error = String(failure.message).slice(0, 500)
     stopped = { at: place(failure), here: await side.here(failure.wanted).catch(() => undefined) }
@@ -165,14 +148,13 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
       const taken = await side.page.client.send("Profiler.stop").catch((failure) => { console.error(`  no CPU profile of ${kind}: ${failure.message}`) })
       if (taken) writeFileSync(join(out, `${scenario.name}.${kind}.cpuprofile`), JSON.stringify(taken.profile))
     }
-    await watch?.stop()
     await net.clear().catch(() => undefined)
     const unexpected = side.errors.filter((message) => !scenario.expectedConsole?.(message))
     if (unexpected.length || side.exceptions.length) messages.push(...[...new Set([...side.exceptions, ...unexpected])].slice(0, 6))
     if (side.late.length) console.error(`  held clock, ${kind}: did not wait over 3 s for ${[...new Set(side.late)].slice(0, 4).map((url) => url.replace(/^https?:\/\/[^/]+/, "").slice(0, 100)).join(", ")}`)
     await close()
   }
-  return { notes: [...notes].map(([key, value]) => [key, JSON.stringify(value) ?? null]), motions, films, error, stopped, server, messages, timing: times }
+  return { notes: [...notes].map(([key, value]) => [key, JSON.stringify(value) ?? null]), motions, films, error, stopped, server, messages }
 }
 
 // Each play starts from the same chats and files, so a used server is put back. That begins at once when another play

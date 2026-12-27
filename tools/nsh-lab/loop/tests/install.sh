@@ -7,7 +7,6 @@ only=${3:-}
 [[ -z $only || -f $(dirname "$0")/$only.rs ]] || { echo "No tool $only" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 echo "7727806ca4b7068fa8762efe2b30a6e4bde9986e142aee5b8ae6e138138eb031  $engine/Cargo.lock" | sha256sum -c
-# Beside the tools and not in them, because that folder is copied to the second machine.
 work=$(mktemp -d "$(dirname "$dest")/.test-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 rsync -a --exclude target "$engine/" "$work/engine/"

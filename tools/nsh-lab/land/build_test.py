@@ -341,20 +341,20 @@ class Builds(unittest.TestCase):
                 made[top, number] = path
                 time.sleep(0.02)  # The time that counts is the kernel's.
             (home / top / "current").mkdir()
-        for part, number in (("land/repo", 0), ("land/warm/repo", 1), ("nsh-release/repo", 2)):
+        for part, number in (("land/repo", 0), ("land/warm/repo", 1)):
             config = self.root / part / "packages/nsh/.cargo/config.toml"
             config.parent.mkdir(parents=True)
             config.write_text(f'nsh-core = {{ path = "{made["nsh-patched-0.9.0", number]}/crates/nsh-core" }}')
         build["drop_old_sources"]()
         self.assertTrue(all(path.exists() for path in made.values()), "all are new")
-        for lock in ("land/lock", "land/warm/compile.lock", "nsh-release/lock"):
+        for lock in ("land/lock", "land/warm/compile.lock"):
             with build["locked"](self.root / lock):
                 build["drop_old_sources"](age=0)
                 self.assertTrue(all(path.exists() for path in made.values()), f"{lock} is held")
         (home / ".gone-trees" / made["nsh-patched-0.9.0", 2].name / "left").mkdir(parents=True)
         build["drop_old_sources"](age=0)
-        self.assertEqual([number for (top, number), path in made.items() if top.startswith("nsh") and path.exists()], [0, 1, 2, 4, 5, 6, 7])
-        self.assertEqual([number for (top, number), path in made.items() if top.startswith("open") and path.exists()], [0, 1, 2, 4, 5, 6, 7])
+        self.assertEqual([number for (top, number), path in made.items() if top.startswith("nsh") and path.exists()], [0, 1, 4, 5, 6, 7])
+        self.assertEqual([number for (top, number), path in made.items() if top.startswith("open") and path.exists()], [0, 1, 4, 5, 6, 7])
         self.assertTrue(all((home / top / "current").exists() for top in ("nsh-patched-0.9.0", "opencode-rune-patched")))
         self.assertFalse((home / ".gone-trees").exists())
 

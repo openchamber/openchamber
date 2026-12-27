@@ -53,14 +53,7 @@ const sendPage = async (request, response, status, headers, html) => {
   response.end(bytes)
 }
 
-/** The file as `prepack.mjs` left it in `folder`, or packed here. */
-const packedFile = async (file, folder) => {
-  const bytes = await readFile(file)
-  const ready = folder && await readFile(join(folder, `${createHash("sha256").update(bytes).digest("hex")}.br`)).catch(() => undefined)
-  return ready ?? brotli(bytes)
-}
-
-const serveFile = async (site, request, response, faces, prepacked) => {
+const serveFile = async (site, request, response, faces) => {
   const { pathname } = new URL(request.url, "http://page")
   const file = fileIn(site, pathname === "/" ? "/index.html" : pathname) ?? (extname(pathname) ? null : fileIn(site, "/index.html"))
   if (!file) { response.writeHead(404); response.end(); return }
@@ -73,7 +66,7 @@ const serveFile = async (site, request, response, faces, prepacked) => {
   if (request.headers["if-none-match"] === etag) { response.writeHead(304); response.end(); return }
   const headers = { "content-type": type, "cache-control": HASHED.test(file) ? "public, max-age=31536000, immutable" : "no-cache", etag, vary: "Accept-Encoding" }
   if (size > SMALL && PACKS.has(extname(file)) && takesPacked(request)) {
-    const bytes = await pack(`${file} ${etag}`, () => packedFile(file, prepacked))
+    const bytes = await pack(`${file} ${etag}`, () => readFile(file).then(brotli))
     response.writeHead(200, { ...headers, "content-encoding": "br", "content-length": bytes.length })
     response.end(bytes)
     return
@@ -84,7 +77,7 @@ const serveFile = async (site, request, response, faces, prepacked) => {
 
 const readBody = async (request) => { let body = ""; for await (const chunk of request) body += chunk; return JSON.parse(body || "{}") }
 
-export const serve = ({ port, server, site, reset, faces, prepacked }) => {
+export const serve = ({ port, server, site, reset, faces }) => {
   let rules = [], seen = [], offlineUntil = 0
   const streams = new Set(), sockets = new Set()
   /** One event for the page, as the server's main stream would send it. */
@@ -145,7 +138,7 @@ export const serve = ({ port, server, site, reset, faces, prepacked }) => {
   }
   const web = http.createServer((request, response) => {
     if (request.url.startsWith("/__loop/")) { control(request, response).catch((error) => { response.writeHead(400); response.end(String(error)) }); return }
-    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response, faces, prepacked).catch((error) => response.destroy(error)); else pass(request, response); return }
+    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response, faces).catch((error) => response.destroy(error)); else pass(request, response); return }
     if (seen.length < 5000) seen.push([Date.now(), request.method, request.url])
     const rule = ruleFor(request)
     if (offlineUntil > Date.now() || rule?.drop) { request.socket.destroy(); return }

@@ -79,10 +79,9 @@ if sys.argv[1] in ("test", "pair"):
     git("reset", "-q")
     pictures = home / "pictures-of-a-pair"
     options = sys.argv[3:]
-    for name in ("--on", "--sides"):  # The real receipt leaves them out too.
-        if name in options:
-            at = options.index(name)
-            options[at:at + 2] = []
+    if "--sides" in options:  # The real receipt leaves them out too.
+        at = options.index("--sides")
+        options[at:at + 2] = []
     shutil.rmtree(pictures, ignore_errors=True)
     (pictures / "scenario").mkdir(parents=True)
     for path in Path(sys.argv[2]).parent.glob("*.mjs"):
@@ -415,118 +414,6 @@ class Queue(unittest.TestCase):
             (copy / "packages/nsh/patches" / name).write_text(text + "\n")
         return subprocess.Popen([str(self.home / "land"), "engine"], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-    def test_an_engine_for_timings_is_made_once_and_keeps_nobody_waiting(self):
-        self.pairs()
-        said, code = self.finish_one(self.engine("plain"))
-        self.assertEqual((code, "changes no Rust" in said), (0, True), said)
-        said, code = self.finish_one(self.engine("row", "rust"))
-        self.assertEqual((code, "for this Rust is ready" in said), (0, True), said)
-        self.assertEqual(list((self.home / "early").glob("*.json")), [])
-        said, code = self.finish_one(self.engine("row"))
-        self.assertEqual((code, len(self.calls("warm"))), (0, 1), said)
-        subprocess.run([str(self.home / "land"), "copy", "two"], env=self.env, check=True, stdout=subprocess.DEVNULL)
-        (self.home / "copies/two/packages/nsh/patches/two").write_text("rust\n")
-        self.assertEqual(self.finish_with("two", None, "--no-submit", "--pair", "a.mjs")[0], 0)
-        self.wait_for_calls("warm", 2)  # Not after the 20 minutes that a submit would get.
-
-    def test_an_engine_for_timings_gives_way_to_whoever_will_submit(self):
-        self.pairs()
-        (self.worker / "warm-delay").write_text("60")
-        waits = self.engine("row", "rust")
-        self.wait_for_calls("warm", 1)
-        (self.worker / "warm-delay").write_text("1")
-        subprocess.run([str(self.home / "land"), "copy", "two"], env=self.env, check=True, stdout=subprocess.DEVNULL)
-        (self.home / "copies/two/packages/nsh/patches/two").write_text("rust\n")
-        self.assertEqual(self.finish_with("two", None, "--no-submit", "--pair", "a.mjs")[0], 0)
-        self.wait_for_calls("warm", 2)
-        time.sleep(3)
-        self.assertEqual(len(self.calls("warm")), 2, "what is ready for a submit waits for its author")
-        self.assertEqual(self.finish_with("two", None, "--pair", "a.mjs")[0], 0)
-        # The end of that round starts the stopped compile again.
-        said, code = self.finish_one(waits)
-        self.assertEqual((code, "Stopped 1 time for" in said, "for this Rust is ready" in said), (0, True, True), said)
-        self.assertEqual(len(self.calls("warm")), 3, "the Rust of the copy, although other Rust landed")
-
-    def test_an_overdue_engine_goes_before_the_queue_and_nothing_stops_it(self):
-        self.env["NSH_LAND_TIMING_TURN"] = "0"
-        self.pairs()
-        (self.worker / "warm-delay").write_text("15")
-        waits = [self.engine("row", "rust")]
-        self.wait_for_calls("warm", 1)
-        waits.append(self.engine("more", "rust"))
-        change = self.submit("x", "x rust", file="../patches/x")
-        time.sleep(5)
-        self.assertEqual(len(self.calls("warm")), 1, "a change in the queue does not stop it")
-        said = subprocess.run([str(self.home / "land"), "status"], env=self.env, stdout=subprocess.PIPE, text=True).stdout
-        self.assertRegex(said, r"Compile: row, to measure it, for 0 min\nEngine:  number 1, more, waits for 0 min\. It goes before the queue")
-        (self.worker / "warm-delay").write_text("1")
-        self.assertEqual(self.finish_one(change)[1], 0)
-        for one in waits:
-            said, code = self.finish_one(one)
-            self.assertEqual((code, "Stopped" in said, "for this Rust is ready" in said), (0, False, True), said)
-        ran = [self.git("ls-tree", "-r", "--name-only", commit, "--", "packages/nsh/patches", cwd=self.home / "repo").split() for commit in self.calls("warm")]
-        self.assertEqual(["row" in str(ran[0]), "patches/x" in str(ran[1]), "more" in str(ran[1]), "more" in str(ran[2]), len(ran)], [True, True, False, True, 3], "a change of the queue goes between two of them")
-
-    def test_a_change_in_the_queue_goes_after_an_engine_that_failed(self):
-        self.env["NSH_LAND_TIMING_TURN"] = "0"
-        self.pairs()
-        (self.worker / "warm-delay").write_text("8")
-        waits = [self.engine("row", "NOTRUST")]
-        self.wait_for_calls("warm", 1)
-        waits.append(self.engine("more", "rust"))
-        change = self.submit("x", "x rust", file="../patches/x")
-        time.sleep(5)
-        (self.worker / "warm-delay").write_text("1")
-        self.assertEqual([self.finish_one(one)[1] for one in (change, *waits)][0], 0)
-        second = self.git("ls-tree", "-r", "--name-only", self.calls("warm")[1], "--", "packages/nsh/patches", cwd=self.home / "repo")
-        self.assertEqual(("patches/x" in second, "more" in second), (True, False))
-
-    def test_a_request_that_runs_out_is_renewed_for_the_same_files(self):
-        self.pairs()
-        loop, calls = self.top / "nsh-loop/kit/worker.py", self.top / "calls"
-        loop.parent.mkdir(parents=True)
-        loop.write_text(f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n")
-        (self.worker / "warm-delay").write_text("8")
-        first = self.engine("other", "rust")
-        self.wait_for_calls("warm", 1)
-        waits, early = self.engine("row", "rust"), self.home / "early"
-        for _ in range(200):
-            if found := [path for path in early.glob("*.json") if json.loads(path.read_text())["copy"].endswith("/row")]:
-                break
-            time.sleep(0.05)
-        asked = json.loads(found[0].read_text())
-        found[0].write_text(json.dumps({**asked, "first": time.time() - 7300}))
-        (self.home / "copies/row/packages/nsh/patches/row").write_text("later\n")
-        for one in (first, waits):
-            said, code = self.finish_one(one)
-            self.assertEqual((code, "for this Rust is ready" in said), (0, True), said)
-        self.assertIn("renewed for the same files", said)
-        self.assertIn("row tips here", calls.read_text().splitlines(), "its place does not count as resting")
-        self.assertEqual(self.git("diff", asked["change"], self.calls("warm")[-1], "--", "packages/nsh/patches/row", cwd=self.home / "repo"), "", "not the later edit")
-        self.assertTrue(found[0].with_suffix(".ready").exists())
-
-    def test_how_long_a_request_for_a_timing_counts(self):
-        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
-        land = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(land)
-        early = self.home / "early"
-        early.mkdir(exist_ok=True)
-        land.EARLY = early
-        asked = dict(timing=True, at=time.time(), first=time.time() - 3000, copy=str(self.home))
-        self.assertFalse(land.overdue(asked), "nobody waits for it")
-        land.asked_by(self.home, True).with_suffix(".waits").touch()
-        self.assertTrue(land.alive({**asked, "first": time.time() - 9000, "renewed": time.time()}))
-        self.assertEqual((land.alive(asked), land.overdue(asked)), (True, True))
-        self.assertFalse(land.overdue({**asked, "first": time.time() - 60}))
-        self.assertFalse(land.alive({**asked, "first": time.time() - 7300}), "a stop does not start the two hours again")
-        self.assertFalse(land.alive({**asked, "copy": "/gone"}))
-        self.assertNotEqual(land.asked_by("a"), land.asked_by("a", timing=True))
-        # A compile that becomes overdue while it runs no longer gives way to what is still checked.
-        (early / "x.json").write_text(json.dumps(dict(base="b", change="other", at=time.time(), source=land.SOURCE)))
-        with mock.patch.multiple(land, EARLY=early, git=lambda *_: "tip", waiting=lambda: [], claimed=lambda *_: 0, rebase=lambda _, change, __: change, rust=lambda commit: commit):
-            for age, gives_way in ((60, True), (3000, False)):
-                self.assertIs(land.wanted_by_others("mine", {**asked, "first": time.time() - age})(), gives_way)
-
     def test_a_first_try_that_the_lab_stopped_names_no_difference(self):
         spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
         land = importlib.util.module_from_spec(spec)
@@ -554,41 +441,6 @@ class Queue(unittest.TestCase):
                               "the machines failed four times, the last time with: it ended with 1"])
         self.assertEqual((same, keys), (False, ["one: row (accepted, but it looks different now)"]))
         self.assertEqual(land.narrow(job, keys)["proof"]["arguments"], ["a.mjs", "--only", "one"])
-
-    def test_a_submitter_takes_over_what_compiles_for_a_timing(self):
-        self.pairs()
-        (self.worker / "warm-delay").write_text("20")
-        waits = self.engine("row", "rust")
-        self.wait_for_calls("warm", 1)
-        (self.worker / "warm-delay").write_text("1")
-        for name in ("row", "two"):
-            if name == "two":
-                subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
-                (self.home / "copies/two/packages/nsh/patches/two").write_text("rust\n")
-            self.assertEqual(self.finish_with(name, None, "--no-submit", "--pair", "a.mjs")[0], 0)
-        said, code = self.finish_one(waits)
-        self.assertEqual((code, "for this Rust is ready" in said), (0, True), said)
-        time.sleep(3)
-        self.assertEqual(len(self.calls("warm")), 1, "neither stopped nor replaced")
-        self.assertEqual(self.finish_with("row", None, "--pair", "a.mjs")[0], 0)
-        self.wait_for_calls("warm", 2)
-        self.assertEqual(len(self.landed()), 2)
-
-    def test_what_compiled_long_ago_for_a_timing_holds_up_nobody(self):
-        self.pairs()
-        self.assertEqual(self.finish_one(self.engine("row", "rust"))[1], 0)
-        path = self.home / "warm.json"
-        for _ in range(100):
-            if (note := json.loads(path.read_text()))["state"] == "ready":
-                break
-            time.sleep(0.1)
-        path.write_text(json.dumps({**note, "since": note["since"] - 7200, "ready": note["ready"] - 7200}))
-        self.assertEqual(self.finish_with("row", None, "--no-submit", "--pair", "a.mjs")[0], 0)
-        self.wait_for_calls("warm", 2)
-
-    def test_an_engine_that_does_not_compile_says_why(self):
-        said, code = self.finish_one(self.engine("row", "NOTRUST"))
-        self.assertEqual((code, "FAILED native-check" in said, "does not compile" in said), (1, True, True), said)
 
     def test_rust_gives_way_to_other_rust_only_once(self):
         (self.worker / "warm-delay").write_text("4")
@@ -1462,11 +1314,11 @@ if "sh" in sys.argv:
         code, said, steps = self.finish_with("whole", None, *pair)
         self.assertEqual((code, "test" in steps), (0, True), said)
 
-    def test_a_pair_with_all_sides_counts_for_any_machine(self):
+    def test_a_pair_with_all_sides_counts(self):
         self.pairs()
         pair = ["--no-submit", "--pair", "a.mjs"]
         self.finish_with("whole", "new", *pair, "--sides", "react,nsh")
-        self.assertEqual(self.finish_with("whole", None, *pair, "--on", "second")[2], ["gate"])
+        self.assertEqual(self.finish_with("whole", None, *pair)[2], ["gate"])
         self.assertEqual(len(self.finish_with("whole", None, *pair, "--before", "HEAD")[2]), 2)
 
     def test_an_edit_after_the_steps_takes_them_again(self):
@@ -2112,34 +1964,6 @@ if "sh" in sys.argv:
         self.git("merge", "-q", "--no-ff", "-m", "m", "mine", cwd=copy)
         answer = self.finish({"merge": self.land_merge(copy)})["merge"]
         self.assertIn("is not on GitHub's main", answer[0])
-
-    def test_the_linked_engine_is_kept_if_it_is_new_and_never_fails_a_round(self):
-        source = (HERE / "worker.sh").read_text()
-        keep = re.search(r"^keep_engine\(\) \{\n.*?^\}\n", source, re.M | re.S)[0]
-        self.assertRegex(source, r'end_rust "\$rust"\n  keep_engine\n')
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            engine, native, kept = root / "repo/packages/nsh/.nsh/rust-describe/web-runtime/nsh-browser.wasm", root / "logs/native", root / "stage/engine.wasm.zst"
-            for path in (engine, native, kept, root / "bin/zstd"):
-                path.parent.mkdir(parents=True, exist_ok=True)
-            native.touch()
-            zstd = root / "bin/zstd"
-
-            def round_ends(age, exit_code):
-                kept.unlink(missing_ok=True)
-                engine.write_text("engine")
-                os.utime(engine, (native.stat().st_mtime + age,) * 2)
-                # A full disk leaves half a file.
-                zstd.write_text(f'#!/bin/bash\necho packed > "${{@: -1}}"\nexit {exit_code}\n')
-                zstd.chmod(0o755)
-                done = subprocess.run(["bash", "-c", f"set -euo pipefail\nL={root} logs={root}/logs stage={root}/stage\n{keep}\nkeep_engine\necho landed"],
-                                      env={**os.environ, "PATH": f"{root}/bin:{os.environ['PATH']}"}, stdout=subprocess.PIPE, text=True)
-                self.assertEqual((done.returncode, done.stdout), (0, "landed\n"))
-                return kept.exists()
-
-            self.assertTrue(round_ends(60, 0))
-            self.assertFalse(round_ends(60, 1), "half a file is not kept")
-            self.assertFalse(round_ends(-60, 0), "an old engine is not taken")
 
     def test_a_push_from_elsewhere_is_built_upon(self):
         (self.worker / "delay").write_text("4")

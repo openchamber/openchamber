@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
 #   worker.sh verify <commit> <parent> [<gate base> [check]]   gate, package and smoke one commit; leaves builds/<commit>
-#   worker.sh warm <commit> <parent> [early [timing]]   compile the Rust of one commit beside the rounds, for the round that lands it
-#   worker.sh engine <rust>              whether `warm` has left the package of this Rust for `loop pair --timing`
+#   worker.sh warm <commit> <parent> [early]   compile the Rust of one commit beside the rounds, for the round that lands it
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
 #   worker.sh status                     what the preview shows, and free disk
@@ -10,8 +9,8 @@
 set -euo pipefail
 umask 077
 L=${NSH_LAND_ROOT:?}
-verb=${1:?verify, warm, engine, publish, delta or status}
-if [[ $verb != delta && $verb != status && $verb != engine ]]; then
+verb=${1:?verify, warm, publish, delta or status}
+if [[ $verb != delta && $verb != status ]]; then
   commit=${2:?commit}
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
 fi
@@ -130,13 +129,6 @@ begin_rust() {
     mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
   stamps restore
   [[ $(said cache/rust) == "$1" ]] || echo mixed > "$L/cache/rust"
-}
-# The engine as Cargo linked it, 16 MB: only it holds the names of the functions, for `loop pair --profile`. No landing depends on it.
-# The package step writes it each time. An older one could belong to other Rust. Later settle_tests may check out the parent.
-keep_engine() {
-  local engine=$L/repo/packages/nsh/.nsh/rust-describe/web-runtime/nsh-browser.wasm kept=$stage/engine.wasm.zst
-  [[ $engine -nt $logs/native ]] || return 0
-  zstd -q -3 -T2 -f "$engine" -o "$kept" || rm -f "$kept"
 }
 end_rust() { stamps keep && echo "$1" > "$L/cache/rust"; }
 
@@ -563,7 +555,6 @@ verify() {
   lane=''
   if ((failed)); then exit 1; fi
   end_rust "$rust"
-  keep_engine
   # A merge of main can break a package that neither side changed.
   if [[ $gate != "$parent" ]]; then
     step extensions bash -c '! grep -q "\"extensions:build\"" package.json || bun run extensions:build' || exit 1
@@ -618,7 +609,7 @@ parent_tests() {
 
 # In a layer of its own, so nothing here disturbs a round. The checkout is a copy: rounds change the files of the real one.
 warm() {
-  local parent=$1 rust rc=0 bare=0 loop=${L%/*}/nsh-loop
+  local parent=$1 rust rc=0 loop=${L%/*}/nsh-loop
   [[ $parent =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   export XDG_RUNTIME_DIR=/run/user/$UID
   systemctl --user stop nsh-land-warm 2>/dev/null || true  # Of a client that went away.
@@ -628,11 +619,9 @@ warm() {
   claim_layer
   if [[ -e $L/warm/adopting ]]; then echo "A round has to finish its landing first"; exit 75; fi
   rust=$(rust_of "$commit")
-  # For a timing compiled Rust alone is not enough: a round makes no package that stays, and the layer can be older than this rule.
-  [[ ${3:-} != timing || -s $L/engines/$rust/rust.json ]] || bare=1
-  if ((!bare)) && [[ $(said cache/rust) == "$rust" ]]; then echo "This Rust is compiled already"; return 0; fi
+  if [[ $(said cache/rust) == "$rust" ]]; then echo "This Rust is compiled already"; return 0; fi
   if [[ $(said cache/rust) == mixed ]] && ! (flock -n 6) 6>"$L/lock"; then echo "A round compiles other Rust now"; exit 75; fi
-  if ((!bare)) && [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then
+  if [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then
     touch "$L/warm/rust"  # Rounds drop a layer that nobody asked for in two hours.
     echo "This Rust is compiled already"
     return 0
@@ -686,39 +675,6 @@ sys.exit(subprocess.run(sys.argv[5:]).returncode)' "$loop/kit" "$L/warm" "$(kind
   echo "warmed $commit"
 }
 
-# What the pictures and texts of a package were made of, so that a timing can tell which its author edited since.
-assets_of() {
-  python3 - "$1/index.html" <<'PY'
-import hashlib, json, re, sys
-from pathlib import Path
-app = json.loads(re.search(r'<script[^>]*id="nsh-app"[^>]*>([\s\S]*?)</script>', Path(sys.argv[1]).read_text())[1])
-print(json.dumps({name: hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in app["assets"] if Path(name).is_file()}))
-PY
-}
-
-# The package and the engine with the names of its functions, for `loop pair --timing` and `--profile` before this Rust lands.
-# Nothing here may cost the change its compile, so it runs behind `||` and cleans up by itself. In packages/nsh.
-keep_package() {
-  local kept=$L/engines/$1 part=$L/engines/.new site=$2/$app old engine=.nsh/rust-describe/web-runtime/nsh-browser.wasm
-  [[ $engine -nt $TMPDIR/before ]] || { echo "The engine is older than the package, so neither is kept for timings"; return 0; }
-  rm -rf "$L"/engines/.[!.]*  # Of a compile that was killed. Only one runs at a time.
-  if stitch_fetch "$site" && find "$site" -type f \( -name '*.br' -o -name '*.gz' \) -delete && mkdir -p "$part" &&
-    zstd -q -3 -T2 "$engine" -o "$part/engine.wasm.zst" && cp "$TMPDIR/rust.json" .nsh/rust-describe/description.json "$part/" &&
-    assets_of "$site" > "$part/assets.json" && mv "$site" "$part/timed"; then
-    # Renamed before it is deleted: whoever copies one finds all of it or notices.
-    [[ ! -e $kept ]] || mv -T "$kept" "$L/engines/.gone"
-    mv -T "$part" "$kept"
-    # `engine` and the loop touch the ones that are used.
-    find "$L/engines" -mindepth 1 -maxdepth 1 -name '[0-9a-f]*' -printf '%T@ %f\n' | sort -rn | tail -n +5 | cut -d' ' -f2 | while read -r old; do
-      mv -T "$L/engines/$old" "$L/engines/.gone-$old"
-    done
-    rm -rf "$L"/engines/.gone*
-  else
-    echo "The package was not kept for timings"
-    rm -rf "$part"
-  fi
-}
-
 # The steps of a compile reach the two long ones late: `nsh package` describes the app and bundles it before it compiles the engine of the
 # page, and the test host comes after the native check. Both need nothing of what is before them but a last small crate. So the commands
 # that compiled them the last time start at once, and the steps find the crates there or wait for Cargo's lock. If a command no longer
@@ -762,13 +718,10 @@ os.execve(known["words"][0], [*known["words"][:at], "--locked", *known["words"][
 
 # The copy that stands in the checkout's place here has no Git. Only 65 says that the change is at fault.
 compile() {
-  local rust=$1 checks early=() unchecked=0 unpacked=0 out
+  local rust=$1 checks early=() unchecked=0 unpacked=0
   logs=$L/logs/warm-$commit
   export TMPDIR=$L/warm/tmp
   cd "$L/repo"
-  # As the loop lists the Rust of an author's place, to compare the two.
-  python3 -B -c 'import json, runpy, sys; from pathlib import Path; print(json.dumps(runpy.run_path(sys.argv[1])["rust_files"](Path(sys.argv[2]))))' \
-    "$L/build" "$L/repo" > "$TMPDIR/rust.json" || rm -f "$TMPDIR/rust.json"
   begin_rust "$rust"
   step install bun install --frozen-lockfile --ignore-scripts || exit 75
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 65
@@ -786,7 +739,6 @@ compile() {
     step test-host env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true  # The round builds what is missing.
   ) &
   checks=$!
-  touch "$TMPDIR/before"
   step package env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh package --target web --out "$TMPDIR/out" || unpacked=1
   wait "$checks" || unchecked=1
   wait "${early[@]}" || true  # The steps had the last word.
@@ -795,12 +747,9 @@ compile() {
     step native-check-alone env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 65
     step test-host-alone ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true
   fi
-  out=$TMPDIR/out
   if ((unpacked)); then
-    out=$TMPDIR/out-alone
-    step package-alone ./scripts/nsh package --target web --out "$out" || exit 65
+    step package-alone ./scripts/nsh package --target web --out "$TMPDIR/out-alone" || exit 65
   fi
-  keep_package "$rust" "$out" || true
   cd "$L/repo"
   end_rust "$rust"
 }
@@ -949,10 +898,6 @@ case $verb in
   verify)
     if [[ -n ${NSH_LAND_ABOVE:-} ]]; then verify "${@:3}"; else run_round "${3:?parent}" "${4:-$3}" "${5:-}"; fi ;;
   warm) warm "${3:?parent}" "${4:-}" "${5:-}" ;;
-  engine)
-    [[ ${2:-} =~ ^[0-9a-f]{64}$ ]] || { echo "Expected the 64-character key of the Rust" >&2; exit 64; }
-    # The four that were used last stay.
-    if [[ -s $L/engines/$2/rust.json ]]; then touch "$L/engines/$2"; echo kept; else echo missing; fi ;;
   # Internal: these two run apart from the script that started them.
   compile) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then compile "$3"; else above "$L/warm/repo" compile "$commit" "$3"; fi ;;
   parent-tests) parent_tests "${@:3}" ;;
@@ -964,8 +909,7 @@ case $verb in
     largest=$(cd "${L%/*}/nsh-loop/work" 2>/dev/null && timeout 20 sudo -n du -xsm -- */files/build */files/target 2>/dev/null |
       awk '{split($2, path, "/"); size[path[1]] += $1} END {for (name in size) print size[name], name}' | sort -rn | head -3 |
       awk '{printf "%s[\"%s\", %.1f]", (NR > 1 ? ", " : ""), $2, $1 / 1024}' || true)
-    timings=$(python3 -B "${L%/*}/nsh-loop/kit/admission.py" --timing 2>/dev/null) || timings='[]'
-    echo "{\"freeGiB\": $(free_gib), \"largest\": [$largest], \"timings\": ${timings:-[]}}"
+    echo "{\"freeGiB\": $(free_gib), \"largest\": [$largest]}"
     ;;
   *) echo "Unknown command: $verb" >&2; exit 64 ;;
 esac

@@ -44,87 +44,6 @@ class MemoryTests(unittest.TestCase):
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
 
-    def test_two_commands_measure_times_and_the_shortest_goes_next(self):
-        line, admission, now = self.line, self.worker.admission, time.time()
-        self.assertEqual(line.timing_line(), [])
-        line.timings.mkdir(parents=True)
-        others = []
-        def comes(name, since, **row):
-            path = line.timings / f"{since:017.3f}-{name}"
-            path.write_text(json.dumps({**dict(place=name, scenario="a.mjs", plays=10, since=since, turn=None), **row}))
-            others.append(path.open())
-            admission.fcntl.flock(others[-1], admission.fcntl.LOCK_EX)
-        self.addCleanup(lambda: [file.close() for file in others])
-        line.history.mkdir(parents=True)
-        (line.history / "timings.json").write_text(json.dumps([dict(scenario="a.mjs", play=60), dict(scenario="b.mjs", play=1)]))
-        (line.timings / f"{now - 999:017.3f}-killed").write_text("{}")
-        comes("first", now - 500, began=now - 480)
-        self.assertEqual([row["start"] for _, row in line.timing_line()], [0])
-        self.assertEqual(len(list(line.timings.iterdir())), 1, "a killed one leaves the line")
-        comes("second", now - 400, turn=now - 399)
-        comes("long", now - 300)
-        comes("short", now - 200, plays=0.1)
-        comes("starved", now - 3700, plays=99)
-        self.assertEqual([row["place"] for _, row in line.timing_line()], ["first", "second", "starved", "short", "long"])
-        others.pop().close()
-        path = line.timings / f"{now - 100:017.3f}-older-kit"
-        path.write_text(json.dumps(dict(place="older-kit", scenario="a.mjs", plays=99, since=now - 100)))
-        with path.open() as file:
-            admission.fcntl.flock(file, admission.fcntl.LOCK_EX)
-            self.assertEqual([row["place"] for _, row in line.timing_line()], ["first", "second", "long", "short", "older-kit"], "both kits agree on the order")
-        rested = mock.Mock()
-        place, said, over = SimpleNamespace(name="mine", rest=rested), io.StringIO(), []
-        def nap(seconds):  # Whoever waits looks again; the first one ends meanwhile, then the third.
-            self.assertFalse(list(line.waiting.glob("*")) + list(line.reserved.glob("*")), "it holds nothing in the line for memory")
-            over.append([round(row["start"], -1) for _, row in line.timing_line()])
-            others.pop(-1 if len(over) == 1 else 0).close()  # First the short one, then one of the two that run.
-        with mock.patch.object(admission.time, "sleep", nap), contextlib.redirect_stdout(said):
-            line.timing_turn(place, "b.mjs", 27)
-        self.assertEqual(over, [[0, 0, 120, 130, 150], [0, 0, 120, 150]])
-        self.assertEqual(rested.call_count, 2, "its place stays mounted")
-        self.assertIn("number 2 of 3 in this line, starts in about 2 min. Shorter ones go before it, but not once it has waited 60 min", said.getvalue())
-        with mock.patch.object(line, "timing_line", side_effect=AssertionError):
-            line.timing_turn(place, "b.mjs", 27)  # It starts again after a pause and keeps its turn.
-        line.timing_began(place)
-        self.assertEqual([row["place"] for _, row in line.timing_line() if "began" in row], ["mine"])
-        self.assertEqual([(row["place"], bool(row["turn"])) for _, row in line.timing_line()], [("second", True), ("mine", True), ("long", False)])
-        place.timed_turn[2]["began"] -= 54
-        line.timing_done(place)
-        self.assertEqual(line.past("timings")[-1], dict(scenario="b.mjs", play=2.0))
-        place.timed_turn[0].close()
-        self.assertEqual([row["place"] for _, row in line.timing_line()], ["second", "long"])
-
-    def test_a_timing_that_only_waits_gives_an_old_base_up(self):
-        w, line, old = self.worker, self.line, set()
-        place = SimpleNamespace(name="mine", rest=lambda: None, read=lambda: {"tip": "a"})
-        def waits(moves, old_for=0):
-            """Its exit code and what it says, or None while it waits on."""
-            said, slept = io.StringIO(), []
-            def nap(_):
-                slept.append(1)
-                if len(slept) > 2:
-                    raise InterruptedError
-            since = time.time() - 9000
-            place.timed_turn, place.old_since = None, time.time() - old_for if old_for else None
-            with mock.patch.object(w, "too_old", lambda tip: old), mock.patch.object(line, "timing_line", lambda: [("one", {}), ("two", {}), *((path.name, {"start": 60}) for path in line.timings.glob("[!.]*"))]), mock.patch.object(w.admission.time, "sleep", nap), contextlib.redirect_stdout(said):
-                try:
-                    line.timing_turn(place, "a.mjs", 1, since, w.waits_on_old(place, moves))
-                except InterruptedError:
-                    code = None
-                except SystemExit as end:
-                    code = end.code
-            self.assertEqual(place.timed_turn[2]["since"], since, "it keeps its place in the line")
-            place.timed_turn[0].close()
-            place.timed_turn[1].unlink()
-            return code, said.getvalue()
-        self.assertIsNone(waits(True)[0], "nobody needs the room")
-        old.add("layer")
-        self.assertEqual(waits(True)[0], w.LEFT)
-        self.assertIsNone(waits(False)[0], "the wait before the base was old does not count")
-        code, said = waits(False, w.TIMING_HOLDS + 1)
-        self.assertEqual(code, 2)
-        self.assertIn("NOT TIMED", said)
-
     def test_an_engine_test_that_ran_nothing_is_no_success(self):
         w, said = self.worker, io.StringIO()
         place = w.Place(w.WORK / "engine", "engine")
@@ -341,17 +260,11 @@ class MemoryTests(unittest.TestCase):
         rows = [dict(place=f"p{n}", peak=1, cores=1, at=1, size=None, seconds=20) for n in range(5)]
         self.line.history.mkdir(parents=True, exist_ok=True)
         (self.line.history / "types.json").write_text(json.dumps(rows))
-        for more, lent, quick in (({}, False, True), ({"background": True}, False, False), ({}, True, None)):
+        for more, quick in (({}, True), ({"background": True}, False)):
             place, kept = SimpleNamespace(name="p", **more), []
-            with mock.patch.object(self.line, "lent", lambda: lent), mock.patch.object(self.line, "reserve", lambda _, row, __: kept.append((row["quick"], row["yields"] == self.worker.admission.PATIENT))):
+            with mock.patch.object(self.line, "reserve", lambda _, row, __: kept.append((row["quick"], row["yields"] == self.worker.admission.PATIENT))):
                 self.assertTrue(self.line.enter("types", place, []))
             self.assertEqual(kept, [(quick, bool(more))])
-        (self.line.history / "recapture.json").write_text(json.dumps([{**row, "seconds": 200} for row in rows]))
-        self.left = 2
-        with self.holder(), mock.patch.object(self.line, "still_to_come", lambda _: 0):
-            self.assertFalse(self.line.fits("recapture"))
-            with mock.patch.object(self.line, "lent", lambda: True):
-                self.assertTrue(self.line.fits("recapture"), "an offer promises what the start then finds")
 
     def test_nobody_passes_a_new_tip(self):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
@@ -375,7 +288,6 @@ class MemoryTests(unittest.TestCase):
         self.assertTrue(turn(2, old, dict(test, need=20)), "nothing is kept for one over the limit")
         self.assertFalse(turn(2, old, dict(pair, need=1)), "the next pair does not pass it")
         self.assertTrue(turn(2, dict(old, rank=0.5), dict(pair, need=1)), "but a replay holds no author up")
-        self.assertTrue(turn(0, dict(pair, timed=True)), "timings have a line of their own")
         tickets = [("a", old), ("b", dict(pair, need=1)), ("c", test)]
         with mock.patch.object(self.line, "tickets", lambda: tickets), mock.patch.object(self.line, "for_pairs", lambda _: 2):
             self.assertEqual([name for name, _ in self.line.in_need()], ["c"])
@@ -384,12 +296,9 @@ class MemoryTests(unittest.TestCase):
         most, room = self.worker.admission.PAIRS, self.line.room()
         held = self.line.running()[0]["need"]
         self.assertAlmostEqual(room[3], most - held)
-        self.assertEqual(self.line.for_pairs([dict(kind="pair", need=3, timed=True)]), most)
         (self.worker.build.SLOTS / "pair-memory").write_text("30\n")
         self.assertAlmostEqual(self.line.for_pairs(self.line.running()), 30 - held)
         (self.worker.build.SLOTS / "pair-memory").unlink()
-        self.line.lent = lambda: True
-        self.assertEqual(self.line.room()[3], float("inf"))
 
     def test_a_pair_over_the_limit_says_so_and_does_not_count_as_waiting_for_memory(self):
         self.holder("pair")
@@ -403,7 +312,7 @@ class MemoryTests(unittest.TestCase):
             self.worker.line.enter("pair", place, [])
         self.worker.line.leave(place)
         self.assertIn("Waiting for other comparisons, which all together may reserve 3 GiB", said.getvalue())
-        self.assertIn("GiB are left for comparisons. Comparisons wait longer", said.getvalue())
+        self.assertIn("GiB are left for comparisons", said.getvalue())
         self.assertNotIn("open page", said.getvalue())
         self.assertTrue(json.loads(self.worker.line.log.read_text().splitlines()[-1])["pairs"])
 
@@ -471,7 +380,7 @@ class MemoryTests(unittest.TestCase):
             place.run.return_value = 0
             with mock.patch.object(self.worker, "chosen", return_value=files), mock.patch.object(self.worker, "compiling", lambda *_: contextlib.nullcontext(False)), \
                     mock.patch.object(self.worker, "runner", side_effect=lambda place, names, *_: sizes.append((names, place.size["test"])) or 3), \
-                    mock.patch.object(self.worker, "arrived"), mock.patch.object(self.worker, "finished"), contextlib.redirect_stdout(io.StringIO()) as said:
+                    mock.patch.object(self.worker, "finished"), contextlib.redirect_stdout(io.StringIO()) as said:
                 place.folder = self.root
                 (self.root / "changes.json").write_text('["packages/nsh/nobody-reads-it.ts"]')
                 code = self.worker.test(place, [])
@@ -785,27 +694,6 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.line.tickets(), [])
         self.assertEqual(len(self.line.log.read_text().splitlines()), 5)
 
-    def test_a_command_leaves_the_line_for_the_second_machine(self):
-        self.left, asked = -7, []
-        (self.worker.ROOT / "second.json").write_text("{}")
-        def ask():
-            asked.extend(row["offer"] for _, row in self.line.tickets())
-            if len(asked) == 3:
-                self.line.moved.mkdir()
-                (self.line.moved / self.line.tickets()[0][0]).touch()
-        place = SimpleNamespace(name="chat", unit="nsh-loop-chat")
-        with mock.patch.object(self.worker, "ask_second", ask), mock.patch.object(self.worker.admission.time, "sleep", lambda _: None), \
-                mock.patch.dict(self.worker.os.environ, NSH_LOOP_OFFER="tip pair 1"):
-            with self.assertRaises(SystemExit) as gone:
-                self.worker.wait_for_memory("pair", place)
-            self.assertEqual((gone.exception.code, asked), (self.worker.TAKEN, [["tip", "pair", "1"]] * 3))
-            self.assertEqual((self.line.tickets(), self.line.running(), list(self.line.moved.iterdir())), ([], [], []))
-            self.assertTrue(json.loads(self.line.log.read_text())["moved"])
-            # Only the step that the offer is for may go: this one has a compiler here and none there.
-            self.left = 20
-            self.assertTrue(self.worker.wait_for_memory("rust", place))
-        self.assertEqual(len(asked), 3)
-
     def test_a_wait_tells_why_every_30_s_and_at_its_end(self):
         self.left, now = -7, [1000.0]
         def tick(_):
@@ -827,15 +715,6 @@ class MemoryTests(unittest.TestCase):
         with contextlib.redirect_stderr(Gone()), self.assertRaises(BrokenPipeError):
             self.worker.wait_for_memory("pair", SimpleNamespace(name="chat", unit="nsh-loop-chat"))
         self.assertEqual(list(self.line.waiting.iterdir()), [])
-
-    def test_whether_a_command_would_start(self):
-        self.left = 7
-        self.assertTrue(self.worker.fits("pair"))
-        self.assertTrue(self.worker.fits("pair", SimpleNamespace(name="chat"), ["pair"]))
-        self.assertFalse(self.worker.fits("pair", promised=["pair", "pair"]))
-        # The second machine may still have a promise from before kinds were in their names.
-        self.assertTrue(self.worker.fits("pair", promised=["2", "2"]))
-        self.assertEqual((self.line.running(), self.line.tickets()), ([], []))
 
     def test_the_load_of_the_processors(self):
         real, seen = test_ownkit.worker(self.root / "kit"), iter([(100, 1000), (150, 1100), (150, 1100), (250, 1200), (300, 1300)])
@@ -890,13 +769,6 @@ class MemoryTests(unittest.TestCase):
             with mock.patch.object(self.worker, "slice_folder", lambda: folder), mock.patch.object(self.worker.build, "limit_memory") as limit:
                 self.worker.keep_limit()
             self.assertEqual(limit.called, set_again, found)
-
-    def test_a_smaller_machine_keeps_the_limit_of_its_unit_file(self):
-        for total, calls in ((31.3, 0), (47.6, 1)):
-            with mock.patch.object(self.worker.build, "free_memory", lambda name: total), mock.patch.object(self.worker.build.subprocess, "run") as run:
-                self.worker.build.limit_memory()
-            self.assertEqual(run.call_count, calls, total)
-
 
 class KilledTests(unittest.TestCase):
     def setUp(self):
@@ -1003,7 +875,7 @@ class KilledTests(unittest.TestCase):
 
     def test_a_profile_is_marked_for_the_line_and_named_after_the_play(self):
         for arguments, named in ((("a.mjs", "--profile"), 1), (("a.mjs",), 0)):
-            with mock.patch.object(self.worker, "name_profile") as name, mock.patch.object(self.worker, "optimized", lambda *_: (None, None, "slow")), \
+            with mock.patch.object(self.worker, "name_profile") as name, \
                     mock.patch.object(self.worker, "quick_engines", lambda *_: ({}, "")), contextlib.redirect_stdout(self.said):
                 self.pair(arguments, wait_for_memory=lambda _, place: self.assertEqual(place.profiled, bool(named)))
             self.assertEqual(name.call_count, named)
@@ -1053,7 +925,7 @@ class KilledTests(unittest.TestCase):
 
     def test_a_pair_whose_page_does_not_build_says_so(self):
         self.place.save(tree="new", shown="old")
-        for code, found in ((1, self.worker.UNBUILT), (self.worker.KILLED, None), (self.worker.ELSEWHERE, None)):
+        for code, found in ((1, self.worker.UNBUILT), (self.worker.KILLED, None)):
             def show(*_):
                 raise SystemExit(code)
             if found:
@@ -1095,7 +967,7 @@ class KilledTests(unittest.TestCase):
                 place.reserved = 0, 0, {"kind": "test", **({} if seen or kernel else {"stopped": True})}
                 seen.append(files)
                 return self.run_unit(1 if kernel else 0, "oom-kill" if kernel else "success", lambda: place.run("true"))
-            with mock.patch.object(self.worker, "runner", runner), mock.patch.object(self.worker.line, "leave", leave), mock.patch.object(self.worker, "finished"), mock.patch.object(self.worker, "old_page"), \
+            with mock.patch.object(self.worker, "runner", runner), mock.patch.object(self.worker.line, "leave", leave), mock.patch.object(self.worker, "old_page"), \
                     mock.patch.object(self.worker, "compiling", lambda *_: contextlib.nullcontext(False)):
                 return self.run_unit(0, "success", lambda: self.worker.to_the_end(self.place, "test", ["a.test.tsx"])), seen
         self.assertEqual(runs(), (0, [["a.test.tsx"]] * 2))

@@ -182,10 +182,17 @@ esac
                                    "NSH_LOOP_TEXTS_WAIT": "60"})  # The rules take longer than 5 s on a Mac under load.
         return done, [line.split("worker.py ")[1] for line in self.log.read_text().splitlines()]
 
+    def test_a_pair_with_an_unknown_option_plays_nothing(self):
+        for wrong in (["--timing"], ["--on", "server"], ["--only"]):
+            done, asked = self.loop("some-copy", "pair", "look.mjs", *wrong)
+            self.assertIn(f"does not take '{wrong[0]}'", done.stderr)
+            self.assertFalse([words for words in asked if " pair " in f" {words} "])
+        self.assertNotIn("does not take", self.loop("some-copy", "pair", "look.mjs", "--only", "a", "--sides", "react,nsh", "--held")[0].stderr)
+
     def test_stop_ends_only_the_commands_of_this_session_in_this_copy(self):
         self.copy("other-copy")
         self.ssh.write_text(self.ssh.read_text().replace('case "$1" in\n', 'case "$1" in\n  *" sh "*) exec sleep 60;;\n', 1))
-        environment = {**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "NSH_LOOP_SECOND": "/nowhere", "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1"}
+        environment = {**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1"}
 
         def start(name, session):
             running = subprocess.Popen([sys.executable, "-B", str(LOOP / "loop"), "sh", "sleep"], cwd=self.home / name, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -230,7 +237,7 @@ esac
         self.ssh.write_text(self.ssh.read_text().replace('case "$1" in\n', 'case "$1" in\n  *" tips "*) sleep 3;;\n', 1))
         self.log.write_text("")
         running = subprocess.Popen([sys.executable, "-B", str(LOOP / "loop"), "sh", "true"], cwd=self.home / "some-copy", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "NSH_LOOP_SECOND": "/nowhere", "TMPDIR": str(self.home)})
+                                   env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home)})
         for _ in range(400):
             if " tips " in self.log.read_text():
                 break
@@ -375,9 +382,8 @@ esac
         self.assertTrue(any(" pair look.mjs --profile " in line for line in asked), asked)
         out = Path(done.stdout.split("Pictures: ")[1].splitlines()[0])
         self.assertEqual([(path.name, path.read_text()) for path in out.glob("*cpuprofile*")], [("one.nsh.cpuprofile", "{}")])
-        for more in (["--held"], ["--on", "second"]):
-            done, asked = self.loop("some-copy", "pair", "look.mjs", "--profile", *more)
-            self.assertEqual((done.returncode, [line for line in asked if " pair " in line]), (1, []), done.stderr)
+        done, asked = self.loop("some-copy", "pair", "look.mjs", "--profile", "--held")
+        self.assertEqual((done.returncode, [line for line in asked if " pair " in line]), (1, []), done.stderr)
 
     def test_a_test_run_points_to_the_cheap_way(self):
         environment = mock.patch.dict(os.environ)

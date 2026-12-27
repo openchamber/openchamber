@@ -1,0 +1,11 @@
+#!/bin/sh
+# self-test [FILE...]: the lab's own tests on the build server, each file and each test of the queue beside the others. Run it in a landing copy.
+# In a plain folder there, because a copy's place is an overlay and build_test.py mounts one of its own.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+# Of its own for every run: one that was broken off here can still run there.
+name=lab-tests-$(basename "$PWD")-$$ bb=$HOME/.openchamber-nsh/bb.sh
+there=oc-workers/lab-room/$name
+{ git ls-files tools packages/nsh scripts packages/web/server packages/ui/src/lib | grep -v '\.png$'; git ls-files -o --exclude-standard tools; echo package.json; echo packages/web/package.json; } |
+  sort -u | while read -r file; do [ ! -f "$file" ] || echo "$file"; done | COPYFILE_DISABLE=1 tar cf - --no-xattrs -T - 2>/dev/null | "$bb" "rm -rf ~/$there; mkdir -p ~/$there/tmp && tar xf - -C ~/$there"
+exec "$bb" "systemd-run --user --quiet --wait --pipe --collect --unit=$name -p MemoryMax=6G -p RuntimeMaxSec=10min python3 -B \$HOME/$there/tools/nsh-lab/self_test.py $*; code=\$?; rm -rf ~/$there; exit \$code"

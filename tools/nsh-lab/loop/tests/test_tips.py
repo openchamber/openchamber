@@ -134,10 +134,9 @@ class TipTests(unittest.TestCase):
             (report / "ask.json").write_text(json.dumps({file: dict(flaky=flaky, results=[]) for file, flaky in files.items()}))
             self.w.clean_answers(place, report)
             return sorted(json.loads((place.folder / "answers.json").read_text()))
-        with patch.object(self.w, "clean_run", clean_run), patch.object(self.w.line, "leave"), patch.dict(os.environ, NSH_LOOP_OFFER="a test b"), \
+        with patch.object(self.w, "clean_run", clean_run), patch.object(self.w.line, "leave"), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ask("one", a=False, lost=False), ["a"])
-            self.assertNotIn("NSH_LOOP_OFFER", os.environ)
             # A lost file is no answer, and one clean run is none for a file that races.
             self.assertEqual(ask("two", a=False, b=True, lost=False), ["a", "b"])
             self.assertEqual(ask("three", a=True, b=False), ["a", "b"])

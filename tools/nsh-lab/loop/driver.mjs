@@ -151,7 +151,7 @@ export class Side {
     await this.onFrame?.(at)
   }
 
-  /** Does `action` and gives back what it returns. `loop pair --timing` prints how long it took; elsewhere this changes nothing. */
+  /** Does `action` and gives back what it returns. Scenarios name their steps with it. */
   async timed(label, action) {
     const used = await this.busy?.(), began = performance.now()
     const answer = await action()

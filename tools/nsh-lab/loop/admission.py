@@ -4,14 +4,13 @@ Room is what the running commands leave of the memory and the processors right n
 a command takes is learned from the last ones of its kind and from its own copy. A command that fits passes one that does not
 fit yet; only after five minutes, 15 for short commands or one for a new base, room is kept for the one that waits. Every machine decides for itself.
 
-`python3 -B admission.py [HOURS]` prints how long commands waited here, `admission.py --timing` who measures times and who waits for that."""
+`python3 -B admission.py [HOURS]` prints how long commands waited here."""
 
 import atexit
 import bisect
 import collections
 import contextlib
 import fcntl
-from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
@@ -23,28 +22,11 @@ import time
 USUAL = dict(pair=(2.8, 2, 60), probe=(3, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
              test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300), release=(6, 8, 300))
 KNOWN, ENOUGH = 60, 5
-# How many `pair --timing` run at once. They take 10 to 66 minutes. On 26 December eight of them held 18 GiB for an hour, a quarter of the usual
-# commands got through, and the times themselves suffered from the load. They wait in a line of their own, without a reservation.
-TIMINGS = 2
-# The shortest goes first, by its plays and how long one took before. But one that waited so many seconds goes before all shorter ones. On 26
-# December, in the order they came, six short runs stood behind 20 rounds of others for more than three hours.
-OVERTAKEN = 3600
-# Seconds that one play of one app takes with all around it, until this scenario or any other has a history.
-A_PLAY = 60
-# Of each app and scenario, unless the author says another number: PLAYS of timing.mjs.
-PLAYS = 9
-# Fewer rounds than this give no verdict: ENOUGH of timing.mjs. Such a look takes no turn here. It runs as an ordinary pair.
-ENOUGH_PLAYS = 8
-# And for the start or a whole scenario: how many play, and how many have to count, so two may fail. On 26 December 9 plays never settled one
-# of those, and each came again with 20.
-MANY, MANY_ENOUGH = 20, 18
 # GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
 # hours, and one that failed early took little.
 LEAST = {"warm-engine": 7}
-# GiB that all pairs on the build server but `--timing` reserve together: about nine. The second machine went to another project on 26 December, and its
-# 46 pairs an hour came to the 93 here. Without this they could keep compiles and tests out. One that waits for it holds nobody else up. With 16,
-# timings among them, pairs waited 6 minutes at the median while 15 GiB and 20 processors were free. A number in nsh-slots/pair-memory
-# changes it at once.
+# GiB that all pairs reserve together: about nine. Without this they could keep compiles and tests out. One that waits for it holds nobody
+# else up. A number in nsh-slots/pair-memory changes it at once.
 PAIRS = 24
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
 # of 6 while half of the memory was free. Not without end: one after another they could keep it out.
@@ -115,13 +97,11 @@ def holds_me(unit):
 
 
 def limited(row):
-    """Whether this one counts under PAIRS. At most TIMINGS measure times at once, so those have a limit already."""
-    return row.get("kind") == "pair" and not row.get("timed")
+    """Whether this one counts under PAIRS."""
+    return row.get("kind") == "pair"
 
 
 class Line:
-    lent = staticmethod(lambda: False)  # Whether this is the second machine, which lets in only what it was asked for.
-
     def __init__(self, build, left, held, used, freeze, stop):
         """`left` in GiB, `held` the GiB of a unit, `used` its processor seconds.
         `freeze` holds a unit where it is, or lets it go on. `stop` ends units."""
@@ -129,9 +109,6 @@ class Line:
         self.build, self.left, self.held, self.used = build, left, held, used
         self.reserved, self.waiting, self.history = build.SLOTS / "memory-reserved", build.LINE / "room", build.SLOTS / "used"
         self.live, self.load, self.log = build.SLOTS / "memory-live", build.SLOTS / "load.json", build.SLOTS / "waits.jsonl"
-        # Tickets that the second machine has room for, each a file with the ticket's name.
-        self.moved = build.LINE / "moved"
-        self.timings = build.LINE / "timings"
 
     def locked(self):
         return self.build.locked(self.build.SLOTS / "room.lock")
@@ -282,7 +259,7 @@ class Line:
 
     def for_pairs(self, rows):
         """GiB that pairs may still reserve."""
-        return float("inf") if self.lent() else self.pairs() - sum(row.get("need", 0) for row in rows if limited(row))
+        return self.pairs() - sum(row.get("need", 0) for row in rows if limited(row))
 
     def pairs(self):
         with contextlib.suppress(FileNotFoundError, ValueError):
@@ -358,37 +335,27 @@ class Line:
             rank = RECORD
         elif kind in ("tip", "seal"):
             rank = TIP
-        # The second machine lets in what it has room for as such, so there nothing goes first and nothing leaves room.
-        quick = None if self.lent() else rank == ORDINARY and self.quick(kind, size)
+        quick = rank == ORDINARY and self.quick(kind, size)
         need, cores, settles = self.usual(kind, name, size)  # Only kits from before LATER read `settles`.
         return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size, quick=quick,
                     yields=YIELD if rank in (ORDINARY, REPLAY) else PATIENT)
 
-    def fits(self, kind, name="", promised=()):
-        """Whether such a command would start at once, after those that were promised a start."""
-        self.build.SLOTS.mkdir(parents=True, exist_ok=True)
-        with self.locked():
-            return self.turn(self.room(), [*(row for _, row in self.tickets()), *(self.row(other) for other in promised if other in USUAL)], self.row(kind, name))
-
-    def enter(self, kind, place, units, disk=0, enough=lambda: True, offer=None, ask=lambda: None):
+    def enter(self, kind, place, units, disk=0, enough=lambda: True):
         """Waits for room and takes it until this process ends or asks for something else. Not when the `disk` GiB it was let in
-        for are no longer `enough`: then it gives its turn up and returns False. With an `offer`, what to ask the second machine
-        for, it returns None once that has room. Only the first such command in the line calls `ask`, which asks for all."""
+        for are no longer `enough`: then it gives its turn up and returns False."""
         # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
         self.leave(place)
         # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
         place.since = getattr(place, "since", None) or time.time()
         over = False  # Whether only other pairs hold it up.
-        mine, waiting, looks = {**self.row(kind, place.name, place.since, getattr(place, "size", {}).get(kind)), "offer": offer}, self.build.Waiting(), []
+        mine, waiting, looks = self.row(kind, place.name, place.since, getattr(place, "size", {}).get(kind)), self.build.Waiting(), []
         if kind == "test" and getattr(place, "grows", False):
             # One that a pause met in this copy took more than it was promised, and its next try would again.
             steady = max([STEADY, *(min(row["peak"], MOST) for row in self.past(kind) if row["place"] == place.name and row.get("stood"))])
             mine.update(grows=True, bundles=BUNDLES, need=steady, steady=steady)
-        if getattr(place, "timed_turn", None):
-            mine["timed"] = True
         if getattr(place, "early", False):
             mine["early"] = True
-        if getattr(place, "background", False) and not self.lent():
+        if getattr(place, "background", False):
             mine.update(quick=False, yields=PATIENT)
         name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"
         self.waiting.mkdir(parents=True, exist_ok=True)
@@ -413,120 +380,25 @@ class Line:
                             return True
                         over = kind == "pair" and name not in dict(self.in_need())
                         looks.append((1 - self.busy() / os.cpu_count(), room[0] < mine["need"], room[1] < mine["cores"]))
-                    if offer:
-                        with contextlib.suppress(FileNotFoundError):
-                            (self.moved / name).unlink()
-                            self.note(mine, waiting.began, len(tickets), looks, moved=True)
-                            return None
-                        if next(other for other, row in tickets if row.get("offer")) == name:
-                            ask()
                     waiting.say(f"for other comparisons, which all together may reserve {self.pairs():.0f} GiB" if over else "for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
                                 + (f"processors, and {max(0, room[3]):.1f} GiB are left for comparisons" if over else
-                                   f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close")
-                                + (". Comparisons wait longer since 26 December, when the second machine went to another project. Let it wait: starting again loses your place" if kind == "pair" and not self.lent() else ""))
+                                   f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close"))
                     time.sleep(1 + len(ahead) / 20)
             finally:
                 ticket.unlink(missing_ok=True)
 
-    def note(self, mine, began, waiting, looks, moved=False, over=False):
+    def note(self, mine, began, waiting, looks, over=False):
         """What stands here proves that the line works, or that it does not."""
         waited, memory = time.time() - began, sum(short for _, short, _ in looks)
         turn = sum(not short and not slow for _, short, slow in looks)
         idle = sum(idle for idle, *_ in looks) / max(1, len(looks))
-        if waited >= 2 and not moved:
+        if waited >= 2:
             print(f"Started after {waited:.0f}s of waiting, {100 * memory / max(1, len(looks)):.0f}% of it for memory and the rest for processors or a turn", flush=True)
         with contextlib.suppress(FileNotFoundError):
             if self.log.stat().st_size > 5e6:
                 self.log.replace(self.log.with_name("waits-old.jsonl"))
         with self.log.open("a") as log:
-            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), turn=round(turn / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}), **({"pairs": True} if over else {}))) + "\n")
-
-    def timing_line(self):
-        """Every `pair --timing` that runs or waits here, in the order of their turns: the file and what it says, `start` in seconds from now. Those
-        with a `turn` run. A file without a lock was left by a killed one."""
-        found, now = [], time.time()
-        for path in sorted(self.timings.glob("[!.]*")):
-            with contextlib.suppress(FileNotFoundError, ValueError), path.open() as file:
-                try:
-                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    found.append((path.name, json.loads(file.read())))
-                else:
-                    path.unlink(missing_ok=True)
-        past, ends = self.past("timings"), []
-        for _, row in found:
-            alike = [one["play"] for one in past if one["scenario"] == row["scenario"]] or [one["play"] for one in past]
-            row["seconds"] = row["plays"] * (share(alike, 0.5) if alike else A_PLAY)
-        runs = lambda row: bool(row.get("turn") or row.get("began"))
-        # A kit from before the evening of 26 December writes no `turn` and counts who came before it. While one of its commands waits, all keep that order,
-        # or both kits would hand out the same turn, or none.
-        old = any("turn" not in row and not row.get("began") for _, row in found)
-        late = lambda row: old or now - row["since"] >= OVERTAKEN
-        found.sort(key=lambda one: (not runs(one[1]), not late(one[1]), 0 if runs(one[1]) or late(one[1]) else one[1]["seconds"], one[1]["since"]))
-        for _, row in found:
-            row["start"] = 0 if runs(row) or len(ends) < TIMINGS else max(0, ends.pop(ends.index(min(ends))))
-            # One that takes longer than expected ends in a minute, for all we know.
-            ends.append(max(60, row["began"] + row["seconds"] - now) if row.get("began") else row["start"] + row["seconds"])
-        return found
-
-    def timing_turn(self, place, scenario, plays, since=None, look=lambda: None):
-        """Waits until fewer than TIMINGS others measure times and no shorter one waits. The turn lasts until this process ends, also when the command starts
-        again after a pause. `plays` counts those of all apps. One that left to move its copy comes back with its old `since`. `look` may end the wait."""
-        if getattr(place, "timed_turn", None):
-            return
-        self.leave(place)  # What it compiled is done.
-        self.timings.mkdir(parents=True, exist_ok=True)
-        with self.locked():  # Or one that comes later could look before this one is in the line, and both would start.
-            name = f"{time.time():017.3f}-{os.getpid()}"
-            ticket, part = self.timings / name, self.timings / f".{name}"
-            # Locked before anybody can see it, and the same file until the end.
-            own = part.open("w")
-            fcntl.flock(own, fcntl.LOCK_EX)
-            row = dict(place=place.name, scenario=scenario, plays=plays, since=since or time.time(), turn=None)
-            own.write(json.dumps(row))
-            own.flush()
-            part.rename(ticket)
-        place.timed_turn = own, ticket, row
-        atexit.register(ticket.unlink, missing_ok=True)
-        waiting = self.build.Waiting()
-        while True:
-            with self.locked():
-                found = self.timing_line()
-                number = [other for other, _ in found].index(name)
-                if number < TIMINGS:
-                    row["turn"] = time.time()
-                    self.tell_timing(place)
-                    break
-            waiting.say("for a turn to measure times", lambda: f"number {number - TIMINGS + 1} of {len(found) - TIMINGS} in this line, starts in about {found[number][1]['start'] / 60:.0f} min. Shorter ones go before it, but not once it has waited {OVERTAKEN // 60} min. {TIMINGS} "
-                        f"run at once here. It holds no memory meanwhile, but this copy's place: run other commands from another copy. ~/.openchamber-nsh/land/land status shows the line")
-            place.rest()  # It would be unmounted after two hours without a command.
-            look()
-            time.sleep(2)
-        if time.time() - row["since"] >= 2:
-            print(f"Its turn came after {(time.time() - row['since']) / 60:.0f} min", flush=True)
-
-    def timing_began(self, place):
-        """The apps start now. What comes before, a wait for memory above all, says nothing about the next one."""
-        if getattr(place, "timed_turn", None):  # Else it took no turn.
-            place.timed_turn[2]["began"] = time.time()
-            with self.locked():
-                self.tell_timing(place)
-
-    def tell_timing(self, place):
-        own, _, row = place.timed_turn
-        own.seek(0)
-        own.write(json.dumps(row))
-        own.truncate()
-        own.flush()
-
-    def timing_done(self, place):
-        """How long it took, for those that wait for the next ones."""
-        if not getattr(place, "timed_turn", None):
-            return
-        _, _, row = place.timed_turn
-        self.history.mkdir(parents=True, exist_ok=True)
-        with self.locked():
-            self.build.write(self.history / "timings.json", json.dumps([*self.past("timings")[1 - KNOWN:], dict(scenario=row["scenario"], play=round((time.time() - row["began"]) / row["plays"], 1))]))
+            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), turn=round(turn / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"pairs": True} if over else {}))) + "\n")
 
     def reserve(self, place, mine, units):
         self.reserved.mkdir(parents=True, exist_ok=True)
@@ -622,7 +494,7 @@ class Line:
         if row.get("stood"):
             self.go_on(row["units"])
         # A pause is no part of a curve. But a command that took more than it was promised can have caused the pause, and the next one in
-        # the same copy needs more: on 24 December test runs of 12 and 13 GiB had 5. Others don't pay for it: usual() leaves it out for them. A profile or a timing is no example for pairs that would reserve by it.
+        # the same copy needs more: on 24 December test runs of 12 and 13 GiB had 5. Others don't pay for it: usual() leaves it out for them. A profile is no example for pairs that would reserve by it.
         if row["peak"] and row.get("seconds", 0) >= 2 and (not row.get("stood") or row["peak"] > row["need"]) and not (row["kind"] == "pair" and getattr(place, "no_example", False)):
             self.history.mkdir(parents=True, exist_ok=True)
             with self.locked():
@@ -647,16 +519,9 @@ def main(hours):
     for kind, some in sorted(kinds.items()):
         waits, held_up = [row["waited"] for row in some], [row for row in some if row["waited"] >= 2]
         idle = sum(row["idle"] * row["waited"] for row in held_up) / max(1, sum(row["waited"] for row in held_up))
-        moved = sum(row.get("moved", False) for row in some)
-        print(f"{kind:10} {len(some):5} started, {moved:4} of them on the second machine, {len(held_up):4} waited, median {share(waits, 0.5):.0f} s, p90 {share(waits, 0.9):.0f} s, longest {max(waits):.0f} s, "
+        print(f"{kind:10} {len(some):5} started, {len(held_up):4} waited, median {share(waits, 0.5):.0f} s, p90 {share(waits, 0.9):.0f} s, longest {max(waits):.0f} s, "
               f"at most {max(row['line'] for row in some)} in line, processors {100 * idle:.0f}% idle while they waited")
 
 
-def timings():
-    """For `land status`: who measures times here and who waits, as JSON."""
-    build = SourceFileLoader("build", str(Path(__file__).resolve().parents[2] / "nsh-land/build")).load_module()
-    print(json.dumps([{**row, "waits": not (row.get("turn") or row.get("began"))} for _, row in Line(build, None, None, None, None, None).timing_line()]))
-
-
 if __name__ == "__main__":
-    timings() if sys.argv[1:] == ["--timing"] else main(float(sys.argv[1]) if len(sys.argv) > 1 else 1)
+    main(float(sys.argv[1]) if len(sys.argv) > 1 else 1)

@@ -116,7 +116,7 @@ def place_ghostty(repo, home, libraries=LAND / "ghostty"):
             print(f"Not used, because it is damaged: {kept}. Install it again", flush=True)
 
 
-# The tests of the terminal's crate as one program, so that a run without own Rust needs no Cargo, which the second machine lacks. Built
+# The tests of the terminal's crate as one program, so that a run without own Rust needs no Cargo. Built
 # together with the test host: alone the crate gets other features, and Cargo compiled the engine for it for three minutes.
 TERMINAL_TESTS = "target/debug/ghostty-term-tests"
 COMPILE_TERMINAL_TESTS = r"""set -o pipefail
@@ -394,10 +394,10 @@ def drop_replaced(every=3600):
 def drop_old_sources(keep=4, age=7200):
     """The engine and opencode-kit with older patches, as nsh-patches.sh made them for the queue. It makes one again that is asked for, and
     nothing deleted any: on 26 December 91 of them took 6 GiB, and as much again in each base made from nothing, which starts from a copy.
-    Only while no round, warm compile or release reads them: those name a tree by a path that stays the same."""
-    home, release = LAND / "cache/nsh", LAND.parent / "nsh-release"
+    Only while no round or warm compile reads them: those name a tree by a path that stays the same."""
+    home = LAND / "cache/nsh"
     def old():
-        configs = [folder / "packages/nsh/.cargo/config.toml" for folder in (LAND / "repo", LAND / "warm/repo", release / "repo")]
+        configs = [folder / "packages/nsh/.cargo/config.toml" for folder in (LAND / "repo", LAND / "warm/repo")]
         used = "".join(config.read_text() for config in configs if config.exists())
         for top in [*home.glob("nsh-patched-*"), home / "opencode-rune-patched"]:
             trees = [path for path in (top.iterdir() if top.is_dir() else ()) if len(path.name) == 64 and not path.is_symlink()]
@@ -408,7 +408,7 @@ def drop_old_sources(keep=4, age=7200):
         gone = home / ".gone-trees"
         if not gone.exists() and not any(old()):
             return
-        with queue_rests(LAND / "sources.lock", release / "lock") as free:
+        with queue_rests(LAND / "sources.lock") as free:
             if not free:
                 return  # The next one does it.
             gone.mkdir(exist_ok=True)

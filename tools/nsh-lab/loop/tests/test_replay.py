@@ -91,13 +91,10 @@ class Replay(unittest.TestCase):
             (Path(folder) / "scenario").mkdir()
             (Path(folder) / "scenario/a.mjs").write_text("")
             proof = dict(pictures=folder, arguments=["a.mjs"])
-            for code, ending in ((0, 0), (1, 1), (11, 10), (loop.STOPPED, loop.STOPPED), (loop.UNBUILT, loop.UNBUILT), (loop.KILLED, loop.KILLED), (75, 75), (255, 255)):
+            for code, ending in ((0, 0), (1, 1), (11, 10), (loop.STOPPED, loop.STOPPED), (12, 12), (3, 3), (75, 75), (255, 255)):
                 with mock.patch.object(loop, "send", return_value=code), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
                     loop.replay("t" * 40, "p" * 40, "replay_x", "server", proof)
                 self.assertEqual(stopped.exception.code, ending)
-            with mock.patch.object(loop, "has_room", return_value=False), mock.patch.object(loop, "send") as send, self.assertRaises(SystemExit) as stopped:
-                loop.replay("t" * 40, "p" * 40, "replay_x", "second", proof)
-            self.assertEqual((stopped.exception.code, send.called), (14, False))
 
     def test_a_replay_needs_only_what_differs_between_react_and_nsh(self):
         """The receipt also compared the old tip."""

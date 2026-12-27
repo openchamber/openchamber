@@ -15,7 +15,6 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
 | `loop pair SCENARIO --profile` | [which functions take the time](#where-the-time-goes), with their names, on the engine that people get | |
-| `loop pair SCENARIO --timing` | [how long React and NSH take](#how-long-it-takes), on the engine that people get | |
 | `loop probe` | what one step does in React and NSH, for [finding the steps of a scenario](#take-single-steps) | 30 to 45 s to open, 4 to 8 s a step |
 | `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
@@ -34,7 +33,7 @@ Your place stays on its base when other changes land, until [12 hours without a 
 
 The worker compiles Rust, NSH engine patches and opencode-kit changes in separate overlays on the same incremental Cargo cache. After a Rust edit `loop types` takes about 15 s, `loop test FILE` about 24 s and `loop show` about 35 s, measured on BB at load 10. `loop types` refreshes the declarations of the Rust exports, then checks the TypeScript incrementally. After you take a Rust edit back, the place still holds what it compiled, up to several GiB, so `test` and `types` keep asking Cargo. `loop close` ends that, and so does `loop update` to a new tip. Two idle hours free the room, but `test` and `types` still ask Cargo afterwards. `loop show` builds the changed web runtime and stops NSH's packager once the site is whole, before most of its compression ([native.py](native.py)), since the loop serves its pages uncompressed. If the site does not look whole, NSH packages it to the end and `show` says so. A landing verifies and opens a full package, but the replay of your pair afterwards goes through the loop and uses the shortened one. To exercise a Rust unit directly, use `loop sh 'cd packages/nsh && ./scripts/nsh check && cargo test --manifest-path .nsh/rust/Cargo.toml -p openchamber-native --lib FILTER'`.
 
-While you work, name one test file or one scenario; `land finish` makes the full proof once, at the end ([START](../START.md#reproduce-edit-and-prove)). `loop test` selects tests from paths changed since the sealed tip, including deletions, and runs the own tests of the components you edited, or the 40 closest for [shared code](tests/README.md). `loop test --wide` runs every one it selects, and the Rust tests of the terminal (`ext/ghostty-term`), which take no time without Rust of your own. `loop test --all` runs the full NSH suite. These options require a copy with the test runner. Name `packages/ui` test files explicitly.
+While you work, name one test file or one scenario; `land finish` makes the full proof once, at the end ([START](../START.md#2-edit-and-look)). `loop test` selects tests from paths changed since the sealed tip, including deletions, and runs the own tests of the components you edited, or the 40 closest for [shared code](tests/README.md). `loop test --wide` runs every one it selects, and the Rust tests of the terminal (`ext/ghostty-term`), which take no time without Rust of your own. `loop test --all` runs the full NSH suite. These options require a copy with the test runner. Name `packages/ui` test files explicitly.
 
 `loop gate` makes the checks that `land submit` makes before your change enters the queue: `types` and `check:changed` against the tip of your place. The types and the lint of the other packages run only when you changed more than `packages/nsh`, `tools/nsh-lab` and Markdown. Comments in code count as findings. Run it before the last pair, because every fix changes the tree and needs a new one. A tree that passed is not checked again. `loop lint` makes only the part that finds most mistakes: new comments, rules, file sizes, translation keys and the lint of the server, in about 20 s and without waiting in the line. `land finish` begins with it.
 
@@ -74,7 +73,7 @@ The installed kit opens the place and transfers the files, so changes to mountin
 
 ## Where it runs
 
-Since 26 December everything runs on the build server: [the second machine](../DOCUMENTATION.md#the-second-machine) went to another project. So comparisons wait longer. All pairs but `--timing` together reserve at most 24 GiB (`PAIRS` in `admission.py`), about nine at a time, and one that waits for that holds nobody else up. Let it wait: starting it again loses its place. `--on second` ends with an error until there is another one.
+Everything runs on the build server. All pairs together reserve at most 24 GiB (`PAIRS` in `admission.py`), about nine at a time, and one that waits for that holds nobody else up. Let it wait: starting it again loses its place.
 
 ## Scenarios
 
@@ -253,87 +252,15 @@ Not exact, so repeat before you call such a difference one of your edit:
 
 `loop pair SCENARIO --only NAME --profile` records Chrome's CPU profile of each app while the scenario plays, from the moment its page is open. The apps play one after the other. For each it prints how long the page was busy, the browser's own work (mostly style, layout and paint), the engine's time by its parts such as `nsh_core::core::layout_tree` or `nsh_platform_web::text`, and the 25 functions with the most own time. It leaves `NAME.nsh.cpuprofile` and `NAME.react.cpuprofile` beside the pictures. Open them in Chrome under DevTools, Performance, to see what called what.
 
-NSH plays on the engine that the landing queue built for the base of your copy, the one in the preview, with your TypeScript in it. Rust is not compiled for it unless you edited the engine's JavaScript. The command prints the engine's file and its opt-level.
+NSH plays on the loop's own engine, which is compiled fast and runs slowly (`PROFILE` in [land/build](../land/build)). Small functions that disappear in the published one cost time there. Compare its functions with each other, and do not take the milliseconds for those of the app.
 
-Edits of the engine's JavaScript are in it too, as for `--timing`. It takes the loop's own engine instead if you edited Rust, ours or the engine's, and did not run `land engine` for it, if you added `--sides` with `tip` or `before`, or if the queue's package of your base is gone or came without the names. It then prints `UNOPTIMIZED ENGINE` with the reason, at the start and again beside the results, and says when `loop update` helps. That engine is compiled fast and runs slowly (`PROFILE` in [land/build](../land/build)). Small functions that disappear in the optimized one cost time there. Compare its functions with each other, and do not take the milliseconds for those of the app.
+The functions of the engine have their Rust names. The page plays the same wasm files as always, which hold no names. [profile.mjs](profile.mjs) finds them afterwards in the runtime that Cargo linked for this engine, by following the calls from what both files have in common, and gives a name only to a function with the same instructions ([wasm-names.mjs](wasm-names.mjs)). An app compiled from other Rust than your place has, such as `tip` or `before` after a Rust edit, gets `NO NAMES` with the reason, and all its functions stay numbers.
 
-The functions of the engine have their Rust names. The page plays the same wasm files as always, which hold no names. [profile.mjs](profile.mjs) finds them afterwards in the runtime that Cargo linked for this engine, by following the calls from what both files have in common, and gives a name only to a function with the same instructions ([wasm-names.mjs](wasm-names.mjs)). About 2 in 100 functions of the queue's engine stay numbers, mostly those that hold values of JavaScript and what only they call. An app compiled from other Rust than your place has, such as `tip` or `before` after a Rust edit, gets `NO NAMES` with the reason, and all its functions stay numbers.
-
-- Each seal keeps the queue's runtime with the names in `tips/COMMIT/symbols`, compressed, if the queue left one.
-- `NOT IN THESE TIMES` means the same as [for `--timing`](#how-long-it-takes).
 - `Rust's own library` is the time in `core`, `alloc`, hash maps and memory management, whoever called them. The call tree in DevTools shows for whom. NSH draws mostly through the browser, so look for painting in the browser's own work.
 - `the loop itself` marks the scripts with which the scenario reads the screen.
 - Scripts keep the short names of their bundle. Workers are not recorded.
 - A profile costs time, so it gives no landing receipt, and one you already have stays. It runs only on the build server and not with `--held`. Without `--profile` nothing changes.
 - A scenario with a time limit of its own, as in `switch.mjs`, can fail here only because of the profile. The profile is still complete up to there.
-
-## How long it takes
-
-```sh
-loop pair SCENARIO --only NAME --timing            # nine plays of each app, or 20: see below
-```
-
-Two of these run at once on the build server (`TIMINGS` in `admission.py`). The one that takes the shortest goes next, by its plays and how long they took before, and one that waited an hour goes before all shorter ones. A look that gives no verdict (under 8 plays, or under 18 where 18 are needed) takes no turn and starts when an ordinary pair would. The others wait in a line of their own without a memory reservation, print their number and the expected start every 30 s, and start by themselves; `land status` shows the line. Meanwhile the copy's place is taken, so work on in another copy.
-
-**Nine plays or 20.** A question about the start or the whole scenario gets 20 plays at once and a verdict from 18 on: when the landings between the two versions, or your edits, touch the start (`STARTS` and `STARTING` in `worker.py`), or when the scenario marks no `step`. The command says so and why. `--plays 4` still works there for a look, without a verdict. Everything else gets nine.
-
-A timing may hold an old base for 90 minutes, counted from when the base became old, in the line and while it plays. While it only waits in the line, the copy moves to a newer base with your edits, and the timing keeps its place in the line. The copy stays when you edited it since, when it has commits of its own, `loop sh` files or an engine from `land engine`, when your edits overlap with the branch, and with `--release` or `--engine`. After the 90 minutes a timing ends with the round it is in, reports the rounds that it has and names the scenarios that it did not play; one that still waits ends without times. A base is old when two newer versions of compiled Rust exist: only those two stay on the server, and a copy that rested 15 minutes on an older one comes back on the newest base.
-
-An ordinary pair runs NSH on an engine that compiles fast and runs slowly, so its times say nothing about the app. `--timing` runs your code on the engine that the landing queue built for the base of your copy, the same files as in the preview. React and NSH take turns and never play at the same time, and who begins changes from round to round. With `--before`, both versions play one right after the other in every round, each first as often as the other, and React plays in the same run. The table has the middle value of all plays, and the quartiles in brackets: half of the values lie between them.
-
-- `whole scenario`: seconds from opening the page to the last step. The waits that the scenario itself makes count too, so a step says more.
-- `main thread busy`: seconds of processor time that the page's main thread used. It suffers less from a busy server than the clock does.
-- `longest gap between frames`: for each `motion` of the scenario. Pictures and the look at every line are off here, because they cost time themselves.
-- `step`: what the scenario marks itself. In an ordinary pair the mark changes nothing:
-
-```js
-await side.timed("open the chat", async () => { await side.click({ text: "Issues and PRs" }); await side.waitText("first line") })
-```
-
-NSH reads the chats beside the open one ahead, as React does. `--timing` turns that off in NSH (`read-neighbours=off` in the page's address), because it hides how long opening a chat takes; React keeps its own. A scenario that names `read-neighbours` in its address keeps what it says.
-
-`waitText` and `wait` look every 100 ms, so a step that ends with one is up to 100 ms too long.
-
-If you edited the engine's browser JavaScript (`crates/nsh-platform-web/web/nsh.js` and `web/browser/*.js`, through a patch in `packages/nsh/patches/nsh`), the page gets your files with the queue's compiled engine. The loop compiles your copy once for that, about a minute, and the command prints the name of your script. It refuses if your TypeScript needs other parts of the engine than the base's page has, because the scripts have to fit them. To compare with the old scripts, run the same command in a copy without the edit.
-
-**What a landed change won.** Land first, then measure, in any landing copy:
-
-```sh
-loop pair SCENARIO --timing --before COMMIT^ --after COMMIT
-```
-
-COMMIT is your landing. The table has a column for each: `react`, `before` and `nsh`, which is the landing after `--after`, or the base of your copy without it. Both are packages of the landing queue as the preview had them, so nothing is compiled and the app's code of your copy does not count; its servers do. The queue makes a package for the last of the changes that land together, so the command takes the nearest one on each side and lists every landing between the two: their gains and losses are in the difference too. When that is not the package you asked for, the first line says `NOT THE PACKAGE YOU ASKED FOR`. Every package stays for 24 hours after its landing, and the one before the oldest of them (`KEPT_HOURS` in `worker.py`). After that the packages on both sides of the last landings with a new engine or another start (`STARTS`) stay, 12 in all, and those that some base still has. Play a timing on the day of the landing.
-
-**The engine that people get.** The queue compiles its engine, and so the preview's, with settings that compile fast: `opt-level` 1 and no link-time optimization. A release has NSH's own settings, `opt-level` z and full link-time optimization. "Faster than React" is about that one:
-
-```sh
-loop pair SCENARIO --timing --release            # react, queue and release, all of one landing
-loop pair SCENARIO --timing --release previous   # react, the release engine before it, and release
-```
-
-Nothing is compiled, and the app's code of your copy is not in these times. The first line says of which landing the release engine is and how far behind. The lab's owner builds it by hand with [release.sh](release.sh). On 26 December the two engines differed by less than the plays of one engine did, in all steps of the two scenarios below, on a server with a load of 20 to 55. So measure on the queue's engine, and ask for a new release one only if you suspect a difference. The page came from the same machine, so what the smaller file (9.1 MB against 15.6 MB) saves on a slow network is not in these times. `scenarios/bar.mjs` has what users wait for most: a click on a chat, a section of Settings, typing and the context panel. `scenarios/bar-start.mjs` has the start of the page with an empty and a full browser cache.
-
-`--timing --engine release` plays the code of your copy on that engine instead. For that the Rust of your copy has to be the same; otherwise the command names the commit to start a copy from.
-
-**The verdict.** Below the table each line says how NSH compares with the version before and with React: `faster by 24 (9 to 40)`, `slower by`, `inside the noise (16 faster to 16 slower), and not slower by 50 ms`, or `THE TOOL CANNOT TELL`. Report that and not the difference of two medians: on 26 December two runs of the same code gave medians of 52 and 28 ms. It compares round by round, by signed ranks, so one play that stood still for a second does not decide. The brackets hold the true difference in 99 of 100 cases. "Inside the noise" is no proof that nothing changed, only that a difference is not larger than they say. Beside each comparison stand the server's load and free memory during the run.
-
-**`THE TOOL CANNOT TELL`** means that the brackets have room for a loss that would take the landing back. That is a twentieth of what the other version takes, at least 50 ms and at most 300, and the line names it; `--revert MS` sets another. Do not play it again, the server is as busy then. Decide by what the change does, by `--profile`, or leave it.
-
-**The rest of the verdict.** Under 8 rounds there is no verdict, and under 18 none for the start or a whole scenario. A table of 16 lines has one that is wrong by chance about every seventh time, so play again before you report a single surprising line. Numbers of two different runs do not compare at all.
-
-To see the noise itself, play the same code against itself: `--before COMMIT --after COMMIT`. In 20 such rounds of `bar` at a load of 20 to 62 all 16 lines were inside the noise, and of random parts of those rounds with 8 plays 0.7% of the lines were not. The load makes the spread. In 164 runs of 26 December and the days before, the rounds of one scenario lay about 1.3 to 2.5 times further apart at a load of 30 to 46 than at 16 to 28, and inside one run the busier half of its rounds lay further from the middle than the quieter one (4.4% of a play against 2.9%). The page's own processor time grows with the load too, so it is not only waiting for a turn. Neither more processor weight for the timing nor whole cores for the page (core scheduling, 20 rounds) changed that. What is left is what all cores share: the memory, the large caches and the clock speed. That is an inference, not a measurement.
-
-Two cures were weighed on 26 December and not built. Reserved cores: the user's part of the system does not hand out cores (`cpuset` is not delegated), so it takes root and a restart of everything that runs, and it would leave the shared parts shared. Holding new compiles while a timing plays: they are 4 to 6 of about 22 busy processors, comparisons are 10, and timings play almost without a pause, so held compiles would run beside the next timing and everybody would wait for them.
-
-**What goes over the network.** Both apps come as people get them: NSH's files with brotli 11, as its package brings them, React's as its own server packs them. An ordinary pair packs NSH's with 4. The first run after a landing packs what is new, which takes about a minute.
-
-When a step fails, the runner asks the app's own server directly. If that does not answer, the error says so, here and in an ordinary pair, and here the play starts over on a fresh server, up to three times in all. The last lines count these restarts. More than one in 30 openings, or more than one in a short run, is `NO VERDICT`: the plays that did end may have met the same slow server. A play that failed for good, or in which the page ran another engine file, does not count, and the command then ends with 1. If the server ran out of memory and paused the command, none of its times count: it says so and ends with 3.
-
-- Any other edit of the engine or of our Rust needs an engine that the queue compiled for it. Normally land it and measure after that, as above. Only if the numbers decide whether it may land at all, run `~/.openchamber-nsh/land/land engine` in the copy, in the background: [it ends when that engine is ready](../land/README.md#new-rust). Then `--timing` and `--profile` take it by themselves, as long as the Rust of the copy stays the same. TypeScript edits need no new one. Without it `--timing` says so at once and ends with 2.
-- Each seal keeps the queue's package in `tips/COMMIT/timed`. For an older base the command asks for `loop update` once the queue has deleted that package.
-- Your code is bundled as for `loop show`, not linked as in a full package, so the start of the page can differ a little from the preview's.
-- It runs only on the build server, gives no landing receipt and leaves one you have alone. It does not go with `--held`, `--sides` or `--profile`, and `--before` and `--release` go neither together nor with `--engine`.
-- If your code uses a part of the engine that the package lacks, or you changed a picture or a language file, it says `NOT IN THESE TIMES` and names them.
 
 ## How it works
 
