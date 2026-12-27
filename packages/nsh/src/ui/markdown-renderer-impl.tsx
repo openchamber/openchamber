@@ -34,6 +34,8 @@ import { drawnAlertTitle, mayHaveAlerts, REACT_BLOCK_GAP, withAlertTitles } from
 import { documentMediaReaders } from "./markdown-document-readers";
 import { createMarkdownFileReferences } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
+import { drawnDisclosureSpace, mayHaveListDisclosures, withDisclosureSpace } from "./markdown-list-disclosures";
+import { mayEndWithQuote, startsWithQuote } from "./markdown-quote-edges";
 import { fenceExtensions, renderFence } from "./markdown-fences";
 import { MarkdownFileReferencesContext } from "./markdown-link";
 import { MarkdownLinkIcon } from "./markdown-link-icon";
@@ -171,7 +173,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
   });
 
   const renderCustom = (node: TextViewCustomNode, media: MediaDocument): JSX.Element => {
-    const drawn = drawnTableCell(node, props.tableCell) ?? drawnAlertTitle(node);
+    const drawn = drawnTableCell(node, props.tableCell) ?? drawnAlertTitle(node) ?? drawnDisclosureSpace(node);
     if (drawn) return drawn;
     if (node.name === IMAGE_ROW) {
       const images = Array.isArray(node.data) ? (node.data as TextViewImage[]) : [];
@@ -256,23 +258,29 @@ export function MarkdownContent(props: MarkdownContentProps) {
     const rows = mode === "assistant" && (props.settled ?? !isStreaming()) && (text.match(/!\[|<img\b/gi)?.length ?? 0) > 1;
     const videos = mode === "document" && text.includes("://");
     const alerts = mayHaveAlerts(text);
-    if (!rows && !videos && !alerts) return null;
+    const disclosures = !props.literalText && mayHaveListDisclosures(text);
+    if (!rows && !videos && !alerts && !disclosures) return null;
     const parsed = TextView.parse(text, markdownOptions(), [...extensions()]);
     const media = mediaBlocks(parsed.blocks, rows, videos);
+    if (!media && !alerts && !disclosures) return null;
     const document = media ? { ...parsed, blocks: media } : parsed;
-    return alerts ? withAlertTitles(document) : media && document;
+    const titled = alerts ? withAlertTitles(document) : document;
+    return disclosures ? withDisclosureSpace(titled) : titled;
   });
 
-  const shownDocument = computed((): TextViewDocument =>
-    mediaDocumentBlocks() ?? TextView.parse(markdownText(), markdownOptions(), [...extensions()]));
-  const quoteEdges = computed(() => {
-    if (!/^ {0,3}>/m.test(markdownText())) return {};
-    const { blocks, footnotes } = shownDocument();
-    const starts = blocks[0]?.type === "blockquote";
-    const ends = variant() === "assistant" && !footnotes?.length && blocks.at(-1)?.type === "blockquote";
-    return { marginTop: starts ? REACT_BLOCK_GAP : undefined, marginBottom: ends ? REACT_BLOCK_GAP : undefined };
+  const readDocument = (): TextViewDocument =>
+    mediaDocumentBlocks() ?? TextView.parse(markdownText(), markdownOptions(), [...extensions()]);
+  const quoteFirst = computed(() => startsWithQuote(markdownText()));
+  const quoteLast = computed(() => {
+    if (variant() !== "assistant" || !mayEndWithQuote(markdownText())) return false;
+    const { blocks, footnotes } = readDocument();
+    return !footnotes?.length && blocks.at(-1)?.type === "blockquote";
   });
-  effect(() => props.find?.attach(shownDocument));
+  const quoteEdges = computed(() => ({
+    marginTop: quoteFirst() ? REACT_BLOCK_GAP : undefined,
+    marginBottom: quoteLast() ? REACT_BLOCK_GAP : undefined,
+  }));
+  effect(() => props.find?.attach(computed(readDocument)));
   const findMark = () => {
     const mark = props.find?.mark();
     return mark ? { terms: mark.terms, current: mark.current } : undefined;
