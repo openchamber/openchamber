@@ -1225,12 +1225,14 @@ def store(root, source, paths):
 
 
 def compare(name, root, arguments, extra, tree, receipt, reference=None):
-    code = 94 if ASIDE else ending(root, lambda: send(name, root, ["pair", *arguments], extra, tree, reference))
+    # A landing wants to know whether a difference is chance or the branch's own. An author wants to see it.
+    asked = ["pair", *arguments, *(["--settle"] if "NSH_LAND_FINISH" in os.environ and "--sides" not in arguments else []), *(["--shared"] if "NSH_LOOP_SHARED" in os.environ else [])]
+    code = 94 if ASIDE else ending(root, lambda: send(name, root, asked, extra, tree, reference))
     if code == 94:
         isolated = "pair_" + uuid.uuid4().hex
         keep = False
         try:
-            code = send(isolated, root, ["pair", *arguments], extra, tree, reference)
+            code = send(isolated, root, asked, extra, tree, reference)
             sys.exit(evidence(isolated, arguments, code, name, tree, receipt))
         except (Exception, KeyboardInterrupt):
             keep = True

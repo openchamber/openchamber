@@ -26,6 +26,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop inspect ID 'COMMAND'` | run inside a preserved checkout, within the same limits; `$LOOP_WORK` points to that folder. `tests/run.py` and `cargo test` may take 30 minutes here and in `loop sh`, the sweep 90 | |
 | `loop stop` | ends your session's own `loop` and `land` commands of this copy, here and on the worker; pages and probes stay. `land stop` is the same command | |
 | `loop close` | stops your pages and deletes your place | |
+| `NSH_LOOP_SHARED=1 loop pair SCENARIO` | the pair on servers that are up already, whatever `nsh-slots/pair-lanes` says: [below](#a-pair-on-shared-servers) | |
 | `loop --own-kit COMMAND` | the same command, done by the loop kit in your checkout | |
 
 Your place stays on its base when other changes land, until [12 hours without a command](../DOCUMENTATION.md#copy-and-worker-lifetime). `loop update` moves local edits in place to the newest tip that is ready, so nobody waits for one that is being prepared. `loop update --latest` moves them to the branch itself, for a landing you need this minute. A conflict leaves the copy alone. `loop update --marks` then moves the edits too, and only the places that a person has to put together get Git's marks (yours, the branch's and what both started from). Nothing lands from the copy until `git add` says that they are done. The previous worker folder stays available under `loop saved`, without Cargo's output. Worker-only edits stay there. Copy them back to the Mac before the change lands: landing or dropping the copy deletes its archives, and the sweep deletes them after 3 hours, or 24 if you used a shell there. `loop update --archive` keeps the current worker folder even if the tip has not moved. After two idle hours, counted from the end of the last command, the sweep stops the place's processes and drops what Cargo compiled there. It keeps everything else, also a file you made in a shell beside Cargo's folders. Don't put your own files inside `build`, `incremental`, `deps`, `examples` or `.fingerprint` of a Cargo profile, and don't end their names in `.d` there. The next command after a Rust edit then compiles once more: measured 111 s instead of 73 for one test file. After `loop sh`, `pair` uses a separate checkout to prove the exact files on your Mac.
@@ -233,6 +234,12 @@ Choose the root so that it holds one column: a line is named by all text at its 
 `reducedMotion: true` on a scenario plays it for someone who asked the system for less motion.
 
 ### A held clock
+
+### A pair on shared servers
+
+With a number in `nsh-slots/pair-lanes` on the worker, a pair borrows up to that many of the servers of `loop try` and plays its steps on them at the same time. `0`, or no such file, brings back a pair with two servers of its own. That is also what a pair gets with `--sides`, `--before`, `--held` or `--profile`, with an edit of React, the server or the player, on an unlanded kit, or when no shared server is free.
+
+React's answer to each step is kept in `react-answers`, for as long as React, the server, the player, the scenario with its imports and the day of the apps' clock stay the same. The player compares the answers of all steps in one go, so the receipt is the usual one. In `land finish` a step that differs plays once more in React, with your edit and on the branch, and only that step: `again` in the receipt names it.
 
 `loop pair SCENARIO --held` takes the clock away from the server. From the first `motion` of a scenario on, the page's time stands still and passes 16.625 ms at a time, and each step waits until the page has drawn and its requests have answered. Every frame is there, no gap is longer than 17 ms, and a repeat gives the same recording to the byte at any load, except where the app itself depends on real time (see *Not exact*). Use it when a movement is `Unreliable` or `not measured`, or to prove that an edit left a movement alone: compare the `*.json` of two runs. Without `--held` nothing changes.
 

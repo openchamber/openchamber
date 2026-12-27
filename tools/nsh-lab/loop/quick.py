@@ -1,4 +1,4 @@
-"""`loop try`: one step of a scenario on the author's page, seconds after an edit.
+"""`loop try`: one step of a scenario on the author's page, seconds after an edit. `loop pair` plays its steps here too (`compare`).
 
 A pair starts two servers for each command and plays React again. Here a few servers stay up for everybody, each on its own
 place `stage_N`. A command borrows one, shows its own page there and gives it back; the server is put back to the made-up
@@ -19,7 +19,11 @@ import threading
 import time
 
 # How many servers there may be (0.6 GiB each), how many stay without a request, and after how many seconds one of the others goes.
-MOST, WARM, RESTS = 8, 2, 20 * 60
+MOST, WARM, RESTS = 14, 4, 20 * 60
+# Servers that one pair plays on at the same time, servers that pairs leave to `loop try`, and GiB that must be free before a pair starts one more.
+LANES, SPARE, ROOM = 4, 4, 8
+# Another number after a change of how a server here is started.
+MADE = b"2"
 # What the server, React's page and the player are made of. An edit of these needs `loop pair`.
 PARTS = ("packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock", "bun-patches", "scripts/design", "scripts/perf", "scripts/lib")
 PLAYER = ("play.mjs", "side.mjs", "driver.mjs", "motion.mjs", "page-kit.js", "held-clock.js", "proxy.mjs", "pages.mjs")
@@ -39,11 +43,11 @@ def digest(w, tip):
         parts = hashlib.sha256(made).hexdigest()
         with contextlib.suppress(OSError):
             w.build.write(known, parts)
-    return hashlib.sha256(parts.encode() + b"".join((w.KIT / name).read_bytes() for name in ("proxy.mjs", "pages.mjs"))).hexdigest()[:20]
+    return hashlib.sha256(MADE + parts.encode() + b"".join((w.KIT / name).read_bytes() for name in ("proxy.mjs", "pages.mjs"))).hexdigest()[:20]
 
 
-def answer_key(w, tip, scenario, options):
-    """React's answer depends on the scenario with the files it imports, on the player and on React. Not on NSH."""
+def files_of(scenario):
+    """The scenario with the files it imports."""
     seen, left = {}, [scenario]
     while left:
         path = left.pop()
@@ -51,7 +55,15 @@ def answer_key(w, tip, scenario, options):
             continue
         seen[path] = text = path.read_bytes()
         left += [(path.parent / name).resolve() for name in re.findall(r"""["'](\.\.?/[^"']+\.mjs)["']""", text.decode())]
-    parts = [digest(w, tip).encode(), json.dumps(options).encode(), *((w.KIT / name).read_bytes() for name in PLAYER), *(seen[path] for path in sorted(seen))]
+    return seen
+
+
+def answer_key(w, tip, scenario, options):
+    """React's answer depends on the scenario with its files, on the player and on React. Not on NSH."""
+    seen = files_of(scenario)
+    # The apps' clock stands at the last 8:42 UTC (`fixedNow`), and they show dates.
+    day = int((time.time() - (8 * 60 + 42) * 60) // 86400)
+    parts = [digest(w, tip).encode(), str(day).encode(), json.dumps(options).encode(), *((w.KIT / name).read_bytes() for name in PLAYER), *(seen[path] for path in sorted(seen))]
     return hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:32]
 
 
@@ -94,12 +106,15 @@ class Stage:
         subprocess.run(["systemctl", "--user", "set-property", "--runtime", f"{self.place.unit}-stand-nsh.service", "CPUWeight=500"], env=w.user_env(), check=True)
         w.build.write(self.about, json.dumps({"key": digest(w, tip), "tip": tip, "plays": 0}))
 
-    def play(self, site, scenario, options, sides, answers, output, page=None):
-        """Its page is the author's for this one command. `page` is a file that says when that page is bundled."""
+    def play(self, site, scenario, options, sides, answers, output, page=None, tip=None):
+        """Its page is the author's for this one command. `page` is a file that says when that page is bundled, `tip` the branch to show as `tip`."""
         self.taken.touch()
         self.place.rest()
         w, own = self.w, self.place.folder / "site"
         own.unlink(missing_ok=True)
+        beside = self.place.folder / "tip-site"
+        beside.unlink(missing_ok=True)
+        beside.symlink_to(w.TIPS / (tip or self.read()["tip"]) / "site")
         own.symlink_to(site or w.TIPS / self.read()["tip"] / "site")
         w.build.write(self.about, json.dumps({**self.read(), "plays": self.read()["plays"] + 1, "author": author}))
         try:
@@ -126,11 +141,11 @@ def lock(w, stage):
 
 
 @contextlib.contextmanager
-def borrowed(w, tip):
+def borrowed(w, tip, most=MOST, patience=180, starts=lambda: True):
     """A server that is ready, or a new one while there may be more. It is this command's until the end."""
-    key, end, told = digest(w, tip), time.time() + 180, False
-    stages = [Stage(w, number) for number in range(1, MOST + 1)]
-    while time.time() < end:
+    key, end, told = digest(w, tip), time.time() + patience, False
+    stages = [Stage(w, number) for number in range(1, most + 1)]
+    while True:
         for stage in stages:
             if stage.read().get("key") != key:
                 continue
@@ -138,7 +153,7 @@ def borrowed(w, tip):
                 if free and stage.fresh():
                     yield stage
                     return
-        for stage in stages:
+        for stage in stages if starts() else ():
             known = stage.read()
             # One that never came back after a play, one of an older server, or a number nobody uses.
             if known.get("key") == key and stage.runs() and stage.idle() < 90 or known.get("key") not in (None, key) and stage.idle() < 60:
@@ -147,18 +162,21 @@ def borrowed(w, tip):
                 if not free:
                     continue
                 stage.start(tip)
+                late = time.time() + 180
                 while not (stage.stand / "stand.json").exists():
-                    if not stage.runs() or time.time() > end:
+                    if not stage.runs() or time.time() > late:
                         break
                     time.sleep(0.1)
                 else:
                     yield stage
                     return
-        if not told:
+        if time.time() >= end:
+            break
+        if not told and patience >= 180:
             told = True
             print("All servers for loop try are busy or starting. This takes the next one", flush=True)
         time.sleep(0.2)
-    raise SystemExit(f"No server for loop try came up in 3 minutes. See {w.WORK}/stage_*/stands/nsh/pages.log, or use loop pair")
+    raise SystemExit(f"No server for loop try came up in {patience} s. See {w.WORK}/stage_*/stands/nsh/pages.log, or use loop pair")
 
 
 def tend(w):
@@ -236,13 +254,275 @@ def played_for(w, name):
     return [f"{stage.place.unit}_command" for stage in stages if stage.read().get("author") == name]
 
 
+def leave(w, name):
+    """Ends what a command that was broken off still plays here, and lets the next one have the servers."""
+    for stage in (Stage(w, number) for number in range(1, MOST + 1)):
+        if stage.read().get("author") == name and (stage.place.folder / "stage.json").exists():
+            w.stop_unit(f"{stage.place.unit}_command")
+            with lock(w, stage) as free:
+                if free and not stage.fresh():
+                    stage.give_back()
+
+
+def not_ours(place):
+    """Edits of what the servers here, React's page or the player are made of."""
+    return [path for path in json.loads((place.folder / "changes.json").read_text()) if path.startswith(tuple(f"{part}/" for part in PARTS if "." not in part) + ("bun.lock",))]
+
+
+def free_memory():
+    return int(re.search(r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M)[1]) / 2**20
+
+
+class Plays:
+    """The plays of one pair, one step in one app each. Its servers take them from here, and those of the edit wait for its page."""
+    def __init__(self, w, place, tip, scenario, options, wanted, page, most, again=False):  # `options` gives those of a step.
+        self.most, self.again = most, again
+        self.w, self.place, self.tip, self.scenario, self.options, self.page = w, place, tip, scenario, options, page
+        self.left, self.change, self.code, self.said, self.tries, self.took = list(wanted), threading.Condition(), None, "", {}, []
+
+    def folder(self, step, side):
+        return self.place.folder / "plays" / hashlib.sha256(step.encode()).hexdigest()[:16] / side
+
+    def tell(self, page=False, code=None):
+        with self.change:
+            self.page, self.code = self.page or page, self.code if code is None else code
+            self.change.notify_all()
+
+    def take(self):
+        with self.change:
+            while self.left and self.code is None:
+                for one in self.left:
+                    if self.page or one[1] != "nsh":
+                        self.left.remove(one)
+                        return one
+                self.change.wait(1)
+        return None
+
+    def back(self, one, code=None):
+        """A server that went away says nothing about the edit, so the step plays once more on another."""
+        with self.change:
+            self.left.insert(0, one)
+            self.tries[one] = self.tries.get(one, 0) + 1
+            if code is not None and self.tries[one] > 2:
+                self.code = code
+            self.change.notify_all()
+
+    def lane(self, number):
+        with contextlib.suppress(SystemExit):  # No server is free. The others play, or the pair starts its own.
+            with borrowed(self.w, self.tip, MOST - SPARE, 0 if number else 20, lambda: free_memory() > ROOM) as stage:
+                while one := self.take():
+                    ready = time.time() + 60
+                    while not stage.fresh():
+                        if time.time() > ready or not stage.runs():
+                            self.back(one)
+                            return
+                        time.sleep(0.05)
+                    if not self.play(stage, *one):
+                        return
+
+    def play(self, stage, step, side):
+        began, folder, log = time.time(), self.folder(step, side), stage.place.folder / "play.log"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        kept = answer_of(self.w, self.tip, self.scenario, step, self.options(step))
+        with log.open("wb") as output:
+            code = stage.play(self.place.folder / "site" if side == "nsh" else None, self.scenario, ["--only", step, *self.options(step), "--record"], [side], folder, output, tip=self.tip)
+        if not (folder / f"{side}.json").exists() or code not in (0, 11) or code and not stage.runs():
+            self.said = log.read_text(errors="replace")[-4000:]
+            self.back((step, side), code or 11)
+            return False
+        # The day of the apps' clock or the player may have changed meanwhile.
+        if side == "react" and not code and kept == answer_of(self.w, self.tip, self.scenario, step, self.options(step)):
+            keep_answer(self.w, kept, folder, self.again)
+        self.took.append((round(time.time() - began), side, step))
+        return True
+
+    def run(self, meanwhile=None):
+        """Whether every play has its answer. `meanwhile` makes the page."""
+        lanes = [threading.Thread(target=self.lane, args=(number,)) for number in range(min(self.most, len(self.left)))]
+        for lane in lanes:
+            lane.start()
+        try:
+            if meanwhile:
+                meanwhile()
+            self.tell(page=True)
+        except BaseException:
+            self.tell(code=11)
+            raise
+        finally:
+            for lane in lanes:
+                lane.join()
+        return not self.left and self.code is None
+
+    def together(self, steps, sides):
+        """What each app answered to all steps, the way one play of the whole file would have left it."""
+        whole = self.place.folder / "answers"
+        shutil.rmtree(whole, ignore_errors=True)
+        for side in sides:
+            (whole / side).mkdir(parents=True)
+            heard = {}
+            for step in steps:
+                heard |= json.loads((self.folder(step, side) / f"{side}.json").read_text())
+                shutil.copytree(self.folder(step, side) / side, whole / side, dirs_exist_ok=True)
+            self.w.build.write(whole / f"{side}.json", json.dumps(heard))
+        return whole
+
+
+def answer_of(w, tip, scenario, step, options):
+    return w.ROOT / "react-answers" / answer_key(w, tip, scenario, ["--only", step, *options])
+
+
+def keep_answer(w, kept, folder, newer=False):
+    """`newer` after a difference: the kept answer may be the odd one, and everybody would compare with it for days."""
+    with w.build.locked(kept.with_name(f".{kept.name}.lock")):
+        if newer or not (kept / "react.json").exists():
+            shutil.rmtree(part := kept.with_name(f".{kept.name}.part"), ignore_errors=True)
+            shutil.copytree(folder, part)
+            if kept.exists():  # A `loop try` may be reading it. `tend` deletes it.
+                kept.rename(kept.with_name(f".{kept.name}.{time.time_ns()}"))
+            part.rename(kept)
+
+
+def steps_of(w, place, tip, scenario, arguments):
+    """The steps that these arguments mean and whether each is a phone's, or the code of the player that did not take them."""
+    known = w.ROOT / "react-answers" / f"{answer_key(w, tip, scenario, ['--names', *arguments])}-names/names.json"
+    if known.exists():
+        os.utime(known.parent)
+        return json.loads(known.read_text())
+    listed = place.folder / "names.log"
+    with listed.open("wb") as output:
+        code = place.run(f"node {w.KIT}/play.mjs {w.shlex.join([str(scenario), *arguments, '--names'])}", stdout=output)
+    if code:
+        return code
+    known.parent.mkdir(parents=True, exist_ok=True)
+    names = json.loads(listed.read_text().splitlines()[-1])
+    w.build.write(known, json.dumps(names))
+    return names
+
+
+def lanes(w):
+    """How many servers one pair plays on. A number in nsh-slots/pair-lanes changes it at once, and 0 or no such file brings back
+    the pair on servers of its own."""
+    try:
+        return int((w.build.SLOTS / "pair-lanes").read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def compare(w, place, arguments, settle=False, most=LANES):
+    """`loop pair` on the servers that are up: the steps play at the same time, and React's kept answers count. The answers then go
+    through the player's own comparison, so the receipt is the one of a pair on servers of its own. None: this pair needs those."""
+    global author
+    file, *rest = arguments
+    at = rest.index("--receipt") if "--receipt" in rest else len(rest)
+    options = rest[:at] + rest[at + 2:]
+    # An unlanded kit may not write where the servers and answers of everybody are.
+    if most < 1 or w.OWN or place.name.startswith("replay_") or place.read().get("shell") or not_ours(place) or {"--sides", "--before", "--held", "--profile"} & set(options):
+        return None
+    began, tip, scenario, author = time.time(), place.read()["tip"], (place.folder / "scenario" / file).resolve(), place.name
+    steps = steps_of(w, place, tip, scenario, options)
+    if isinstance(steps, int):
+        return steps
+    touch = dict(steps)
+    steps = list(touch)
+    # `--only` splits at a comma. And a scenario that leaves a file for the other app needs both on one server.
+    if any("," in step for step in steps) or any(re.search(rb"\b(LOOP_)?WORK\b", text) for text in files_of(scenario).values()):
+        return None
+    theme = options[(at := options.index("--theme")):at + 2] if "--theme" in options else []
+
+    def of(step):
+        return [*theme, *(["--mouse"] if touch[step] and not all(touch.values()) else [])]
+    shutil.rmtree(place.folder / "plays", ignore_errors=True)
+    wanted, kept = [], 0
+    stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
+    plays = Plays(w, place, tip, scenario, of, [], not stale, most)
+    for step in steps:
+        answer = answer_of(w, tip, scenario, step, of(step))
+        with w.build.locked(answer.with_name(f".{answer.name}.lock")):
+            if found := (answer / "react.json").exists():
+                os.utime(answer)
+                shutil.copytree(answer, plays.folder(step, "react"))
+        kept += found
+        if not found:
+            wanted.append((step, "react"))
+    plays.left = wanted + [(step, "nsh") for step in steps]
+    bundled = []
+
+    def page():
+        if stale:
+            place.at_once = not compiles
+            w.show(place, pages=False, proof=True)
+        bundled.append(time.time() - began)
+    # Cargo needs more memory than the servers leave, and takes minutes in which others can use them.
+    compiles = stale and (w.rust_waits(place) or w.rust_of(place) != w.tip_rust(place))
+    try:
+        if compiles:
+            page()
+            plays.page = True
+        done = plays.run(None if compiles else page)
+    except SystemExit as error:
+        if error.code != 1:
+            raise
+        return w.UNBUILT
+    finally:
+        place.at_once = False
+    if not done:
+        print(f"The shared servers did not play every step, so this pair starts its own.{chr(10) if plays.said else ''}{plays.said}", flush=True)
+        return None
+    w.build.write(place.folder / "compared", place.read()["tree"])
+    played = time.time()
+
+    def verdict(steps, sides, words):
+        return place.run(f"node {w.KIT}/play.mjs {w.shlex.join([str(scenario), *words, '--verdict', '--answers', str(plays.together(steps, sides)), '--sides', ','.join(sides)])}", limits=w.timed(place))
+    code = verdict(steps, ["react", "nsh"], rest)
+    print(f"{time.time() - began:.0f}s on the server: page after {bundled[0]:.0f}, {len(plays.took)} plays until {played - began:.0f} (longest {max(plays.took)[0]}), {kept} of {len(steps)} answers of React were kept", flush=True)
+    if code not in (0, 10, 11, w.KILLED):
+        return None
+    if code == 10 and settle:
+        code = settled(w, place, plays, scenario, theme, verdict)
+    return code
+
+
+def settled(w, place, plays, scenario, theme, verdict):
+    """Plays only the steps that differ once more, in React, with the edit and on the branch without it. That tells chance and what the
+    branch shows too from what the edit does."""
+    out, first = place.folder / "out" / scenario.stem, place.folder / "out/first"
+    proof = json.loads((out / "pair.json").read_text())
+    steps = [step for step in proof["scenarios"] if any(row[0] == step for row in proof["differences"]) or any(row[0] == step and row[4] != "same" for row in proof["motion"])]
+    print(f"\nOnly what differs plays once more, with the branch beside it: {', '.join(steps)}", flush=True)
+    sides = ["react", "nsh", "tip"]
+    again = Plays(w, place, plays.tip, scenario, plays.options, [(step, side) for step in steps for side in sides], True, plays.most, True)
+    if not again.run():
+        return 10  # `land finish` then plays the whole pair with the branch.
+    shutil.rmtree(first, ignore_errors=True)
+    out.rename(first)
+    code = verdict(steps, sides, ["--only", ",".join(steps), *theme])
+    made = json.loads((out / "pair.json").read_text()) if code in (0, 10) else None
+    for path in first.iterdir():
+        if made is None or not (out / path.name).exists():
+            path.replace(out / path.name)
+    shutil.rmtree(first)
+    if code not in (0, 10, 11):
+        return code
+    if made is None:
+        # A step can fail on the branch alone, such as a click on what this change adds.
+        proof["alone"] = True
+        (out / "broke.json").unlink(missing_ok=True)
+    else:
+        for key in ("differences", "motion"):
+            proof[key] = [row for row in proof[key] if row[0] not in steps] + made[key]
+        proof |= {"differs": made["differs"], "again": steps, "sides": sides if made["differs"] else ["react", "nsh"]}
+        proof["motion"] = [row for row in proof["motion"] if row[3] in proof["sides"]]
+    w.build.write(out / "pair.json", json.dumps(proof))
+    return 10 if proof["differs"] else 0
+
+
 def attempt(w, place, arguments):
     global author
     author = place.name
     shutil.rmtree(place.folder / "out/try", ignore_errors=True)
     file, *options = arguments
-    changes = json.loads((place.folder / "changes.json").read_text())
-    if other := [path for path in changes if path.startswith(tuple(f"{part}/" for part in PARTS if "." not in part) + ("bun.lock",))]:
+    if other := not_ours(place):
         print(f"Your edit of {other[0]} changes React, the server or the player, and loop try runs on the ones that landed. Use loop pair.", flush=True)
         return 2
     if w.rust_waits(place):

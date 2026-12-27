@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 import admission
 import literals
 import quick
@@ -1551,7 +1552,7 @@ def free_ports(*names):
 def pages_command(place, ports, out, page="site"):
     before = WORK / (place.read().get("reference") or "_unused") / "site"
     return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "server": REACT_PARTS[1:], "sites": {
-        "nsh": str(place.folder / page), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(before)
+        "nsh": str(place.folder / page), "tip": str(place.folder / "tip-site" if place.name.startswith("stage_") else TIPS / place.read()["tip"] / "site"), "before": str(before)
     }, "out": str(out)})
 
 
@@ -2359,6 +2360,16 @@ def said(engine):
 
 
 def pair(place, arguments):
+    settle, shared = "--settle" in arguments, "--shared" in arguments
+    arguments = [argument for argument in arguments if argument not in ("--settle", "--shared")]
+    try:
+        code = quick.compare(sys.modules[__name__], place, arguments, settle, quick.LANES if shared else quick.lanes(sys.modules[__name__]))
+    except Exception:  # Nobody can land without a pair, so a fault of the short way must not take the long one away.
+        traceback.print_exc()
+        print("The shared servers failed, so this pair starts its own. Tell the owner of the lab", flush=True)
+        code = None
+    if code is not None:
+        return code
     sides = arguments[arguments.index("--sides") + 1].split(",") if "--sides" in arguments[:-1] else ["react", "nsh"]
     if not set(sides) <= set(SIDES) or len(set(sides)) < len(sides):
         sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
@@ -2390,8 +2401,8 @@ def pair(place, arguments):
             if spoiled(place):
                 print("THIS PROFILE DOES NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
                 return KILLED
-            sites, quick = quick_engines(place, sides)
-            name_profile(place, arguments[0], NSH / RUNTIME, sites, f"{quick}\nThe loop builds this engine to compile fast. The published app is optimized, so compare "
+            sites, engines = quick_engines(place, sides)
+            name_profile(place, arguments[0], NSH / RUNTIME, sites, f"{engines}\nThe loop builds this engine to compile fast. The published app is optimized, so compare "
                          "functions with each other here and not with the app")
         if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
             # An app lost its server on the way, so every difference may come from that.
@@ -3468,6 +3479,7 @@ def end_left(place):
             words = (process / "cmdline").read_bytes().decode(errors="replace").split("\0")
             if len(words) > 3 and words[-1] == "" and place.name in words and "close" not in words and any(word.endswith("/worker.py") for word in words):
                 os.kill(int(process.name), signal.SIGTERM)
+    quick.leave(sys.modules[__name__], place.name)
     if place.folder.exists():
         place.stop()
 

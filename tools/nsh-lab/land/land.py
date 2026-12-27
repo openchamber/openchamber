@@ -2794,6 +2794,10 @@ def finish(args):
                 write_json(receipt, first[0])
                 (ROOT / "broke" / receipt.name).unlink(missing_ok=True)
                 WHY["pair"], proof = "own", {**first[0], "sides": ["react", "nsh", "tip"], "alone": True}
+            if proof and proof.get("alone"):
+                WHY["pair"] = "own"
+            elif proof and proof.get("again") and not proof.get("differs"):
+                WHY["pair"] = "chance"
             if proof and proof.get("differs") and not options_sides and not proof.get("alone"):
                 if "tip" not in proof["sides"]:
                     first[:] = [proof]
