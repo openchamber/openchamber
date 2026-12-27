@@ -1,4 +1,4 @@
-import { signal, Text, View, windowSize } from "nsh";
+import { computed, signal, Text, View, windowSize } from "nsh";
 import type { JSX, KeyEvent } from "nsh";
 
 import { normalizePath } from "@/components/chat/composer/attachments/filePaths";
@@ -6,6 +6,7 @@ import type { DraftTargetProject } from "@/components/chat/composer/state/useDra
 import type { DraftMachineOption, MachineTargetOption, MachineWorktreeOption } from "@/components/chat/composer/state/machineTargetOptions";
 import type { CreateMachineWorktree } from "@/components/chat/composer/ui/MachineTargetItems";
 import { useKeybind } from "@/hooks/useKeybind";
+import { spaceIdOfLocation } from "@/lib/locations/location";
 import { matchesRankQuery, rankByQuery } from "@/lib/search/fuzzySearch";
 import { setDraftLead } from "@/sync/session-lead";
 import type { Theme } from "@/types/theme";
@@ -14,19 +15,22 @@ import { t } from "../lib/i18n";
 import { useHook } from "../state/hooks/use-hook";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { Button } from "./button";
+import { ButtonIconSlotProvider } from "./button-icon-slot";
+import { cx } from "./class-names";
 import { Command } from "./command";
 import type { CommandListItem } from "./command";
 import { DraftBranchPicker } from "./draft-branch-picker";
-import { DraftFolderTarget } from "./draft-folder-target";
+import { DraftFolderTarget, useDraftFolderName } from "./draft-folder-target";
 import { DraftKindToggle } from "./draft-kind-toggle";
 import { DraftMachinePicker, MobileDraftMachineSheet, MobileDraftRemoteBranchSections } from "./draft-machine-picker";
-import { ProjectLabel } from "./draft-project-label";
+import { ProjectLabel, projectRowText } from "./draft-project-label";
 import { DraftsHerePicker } from "./drafts-here-picker";
 import { DROPDOWN_MENU_POPUP_CLASS, DROPDOWN_MENU_POPUP_ENDING_CLASS, DROPDOWN_MENU_POPUP_STARTING_CLASS, MenuPopover } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from "./mobile-sheet-list/mobile-sheet-list";
+import { rem } from "./root-size";
 import { Tooltip } from "./tooltip";
 import { takesTooltipPress } from "./tooltip-hold";
 
@@ -96,6 +100,18 @@ export type DraftTargetProps = {
 };
 
 const FIT_LABEL_CLASS = "max-w-[16rem] truncate";
+const FOLDED_LABEL_CLASS = "sr-only max-w-[16rem]";
+const LABEL_CAP = 16;
+const FOLD_ORDER = ["machine", "branch", "project"] as const;
+type FoldPart = typeof FOLD_ORDER[number];
+const NONE: ReadonlySet<FoldPart> = new Set();
+const GAP = 0.375;
+const ROW_PADDING = 0.25;
+const SMALL_GLYPH = 0.875;
+const GLYPH = 1;
+const DOT = 0.375;
+const TRIGGER = 0.375 + GLYPH + 0.375;
+const TOUCH_LABEL = "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const defaultDisplayLabel = (project: { label?: string; path: string }) => project.label?.trim() || project.path;
 
@@ -124,6 +140,46 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
   const displayLabel = (project: { label?: string; path: string }) => (props.projectDisplayLabel ?? defaultDisplayLabel)(project);
   const machine = () => machineStateOf(props);
+  const selectedIsSpace = () => props.selectedIsSpace ?? spaceIdOfLocation(props.selectedDirectory) !== null;
+  const rowWidth = signal(0);
+  const trailingWidth = signal(0);
+  const labelWidths = { machine: signal(0), branch: signal(0), project: signal(0) };
+  const folderName = useDraftFolderName(() => ({}));
+  const labels = {
+    machine: () => props.onMachineChange && (props.machineOptions?.length ?? 0) > 0 ? machine().selectedMachineLabel : null,
+    branch: () => props.showBranchSelector ? props.selectedBranchLabel ?? t("chat.chatInput.branch") : null,
+    project: () => props.selectedProject.kind === "chat" ? t("chat.chatInput.chooseProject") : projectRowText(props.selectedProject),
+  };
+  const chrome = {
+    machine: () => TRIGGER + SMALL_GLYPH + GAP + (machine().selectedMachineOption?.unavailable ? SMALL_GLYPH + GAP : 0),
+    branch: () => TRIGGER + (selectedIsSpace() ? SMALL_GLYPH + GAP : 0) + (props.hasUncommittedChanges ? DOT + GAP : 0),
+    project: () => TRIGGER + (props.selectedProject.kind !== "chat" && props.selectedProject.iconImage ? SMALL_GLYPH : GLYPH) + GAP,
+  };
+  const folded = computed((): ReadonlySet<FoldPart> => {
+    if (rowWidth() <= 0) return NONE;
+    let free = rowWidth() - rem(ROW_PADDING) - trailingWidth() - (folderName() ? rem(GAP) : 0);
+    const room = new Map<FoldPart, number>();
+    for (const key of FOLD_ORDER) {
+      if (labels[key]() === null) continue;
+      const label = Math.min(labelWidths[key](), rem(LABEL_CAP)) + rem(GAP);
+      room.set(key, label - (key === "branch" && !selectedIsSpace() ? rem(SMALL_GLYPH + GAP) : 0));
+      free -= rem(chrome[key]() + GAP) + label;
+    }
+    const result = new Set<FoldPart>();
+    for (const [key, freed] of room) {
+      if (free >= -0.5) break;
+      result.add(key);
+      free += freed;
+    }
+    return result;
+  });
+  const isFolded = (key: FoldPart) => folded().has(key);
+  const labelClass = (key: FoldPart) => isFolded(key) ? FOLDED_LABEL_CLASS : FIT_LABEL_CLASS;
+  const probe = (key: FoldPart, style: string) => (
+    <Text class={cx("shrink-0 whitespace-nowrap", style)} onTextLayout={({ lines }) => labelWidths[key].set(lines[0]?.bounds.size.width ?? 0)}>
+      {labels[key]() ?? ""}
+    </Text>
+  );
   const openProjectPicker = () => {
     projectQuery.set("");
     openPicker.set("project");
@@ -192,30 +248,47 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
           openPicker.set(openPicker() === "project" ? null : "project");
         }}
       >
-        <View class="min-w-0 flex-row items-center gap-1.5">
-          {props.selectedProject.kind === "chat" ? (
-            <View class="min-w-0 flex-row items-center gap-1.5">
-              <Icon name="chat-4" class="size-4 shrink-0 text-muted-foreground" />
-              <Text class={`${FIT_LABEL_CLASS} whitespace-nowrap text-[13.5px] leading-[20px]`}>{t("chat.chatInput.chooseProject")}</Text>
-            </View>
-          ) : (
-            <ProjectLabel project={props.selectedProject} theme={props.theme} labelClassName={FIT_LABEL_CLASS} fitLabel="project" glyphClass="size-4 shrink-0" />
-          )}
-          <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-50" />
-        </View>
+        <ButtonIconSlotProvider value={null}>
+          <View class="min-w-0 flex-row items-center gap-1.5">
+            {props.selectedProject.kind === "chat" ? (
+              <View class="min-w-0 flex-row items-center gap-1.5">
+                <Icon name="chat-4" class="size-4 shrink-0 text-muted-foreground" />
+                {isFolded("project") ? null : (
+                  <Text class={`${FIT_LABEL_CLASS} whitespace-nowrap text-[13.5px] leading-[20px]`}>{t("chat.chatInput.chooseProject")}</Text>
+                )}
+              </View>
+            ) : (
+              <ProjectLabel project={props.selectedProject} theme={props.theme} labelClassName={labelClass("project")} fitLabel="project" glyphClass="size-4 shrink-0" />
+            )}
+            <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-50" />
+          </View>
+        </ButtonIconSlotProvider>
       </Button>
     </Tooltip>
   );
 
   return (
-    <View testID={props.testID} class="mb-1.5 min-w-0 flex-row items-center gap-1.5 overflow-hidden px-0.5">
+    <View
+      testID={props.testID}
+      class="relative mb-1.5 min-w-0 flex-row items-center gap-1.5 overflow-hidden px-0.5"
+      onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}
+    >
+      <View
+        accessibilityElementsHidden
+        class="invisible pointer-events-none absolute inset-0 flex-row items-start text-[13.5px] leading-[20px]"
+      >
+        {probe("machine", "")}
+        {probe("branch", TOUCH_LABEL)}
+        {probe("project", cx("font-medium", props.selectedProject.kind === "chat" ? "" : TOUCH_LABEL))}
+      </View>
       {props.onMachineChange ? (
         <DraftMachinePicker
+          testID={part("machine")}
           options={props.machineOptions ?? []}
           selectedValue={machine().selectedMachineValue}
           selectedLabel={machine().selectedMachineLabel}
           selectedUnavailable={machine().selectedMachineOption?.unavailable}
-          labelClassName={FIT_LABEL_CLASS}
+          labelClassName={labelClass("machine")}
           open={openPicker() === "machine"}
           onOpenChange={(open: boolean, isKeydown: boolean) => {
             keyboardClose = isKeydown;
@@ -300,17 +373,18 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
 
       {props.showBranchSelector ? (
         <DraftBranchPicker
+          testID={part("branch")}
           open={openPicker() === "worktree"}
           onOpenChange={(open: boolean) => openPicker.set(open ? "worktree" : null)}
           selectedValue={props.selectedDirectory ?? props.branchItems[0]?.value ?? normalizePath(props.selectedProject.path) ?? ""}
           selectedDirectory={props.selectedDirectory}
           selectedBranchLabel={props.selectedBranchLabel}
           selectedBranchIsKnown={props.selectedBranchIsKnown}
-          selectedIsSpace={props.selectedIsSpace === true}
+          selectedIsSpace={selectedIsSpace()}
           selectedIsWorktree={selectedIsWorktree()}
           hasUncommittedChanges={props.hasUncommittedChanges}
-          labelFolded={false}
-          labelClass={FIT_LABEL_CLASS}
+          labelFolded={isFolded("branch")}
+          labelClass={labelClass("branch")}
           getComposerInput={props.getComposerInput}
           shortcut={props.shortcuts?.worktreePicker ?? ""}
           projectRootBranchOption={props.projectRootBranchOption}
@@ -331,10 +405,8 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
           onCreateSpace={props.onCreateSpace}
         />
       ) : null}
-      <View class="min-w-0 shrink">
-        <DraftFolderTarget testID={part("folder")} />
-      </View>
-      <View class="ms-auto shrink-0 flex-row items-center gap-2">
+      <DraftFolderTarget inRow testID={part("folder")} />
+      <View class="ms-auto shrink-0 flex-row items-center gap-2" onLayout={({ bounds }) => trailingWidth.set(bounds.size.width)}>
         <DraftsHerePicker />
         <DraftKindToggle testID={part("kind")} setDraftLead={setDraftLead} shortcut={props.shortcuts?.newLead} />
       </View>

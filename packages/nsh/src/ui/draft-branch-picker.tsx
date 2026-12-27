@@ -150,7 +150,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
                 />
               </View>
             ) : null}
-            <Text class={cx("min-w-0 flex-1 truncate", props.labelClass)}>{label()}</Text>
+            {props.labelFolded ? null : <Text class={cx("min-w-0 flex-1 truncate", props.labelClass)}>{label()}</Text>}
             {props.hasUncommittedChanges ? (
               <View
                 testID={part("dirty")}
@@ -159,7 +159,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
                 class="size-1.5 shrink-0 rounded-full bg-status-warning"
               />
             ) : null}
-            <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-50" />
+            <Icon name="arrow-down-s" class="size-4 shrink-0 text-muted-foreground opacity-50" />
           </View>
         )}
       >
