@@ -1076,7 +1076,7 @@ const { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRunti
   dataDir: OPENCHAMBER_DATA_DIR, index: () => sessionIndexRuntime, quiet: quietCompaction, broadcast: broadcastOpenChamberUiEvent,
   readStoredSessionMetadata, updateSessionMetadataWith, persistSessionMetadataPatch,
   pendingRequests: sessionRuntime.getPendingBlockingRequestsSnapshot,
-  pools: (): LeadPools => poolRuntime,
+  pools: (): LeadPools => poolRuntime, readRuns: (sessionId) => workflowRuntime.list({ sessionId }),
   readWatch: (id, after): ReturnType<OverviewSources['readWatch']> => watchRuntime.readQuota(id, after),
   resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
   executeControl: (...args) => openChamberControlService.execute(...args),
@@ -1198,7 +1198,7 @@ const watchRuntime = createWatchServer({
   dataDir: OPENCHAMBER_DATA_DIR, client: openCodeSessionClient, readSettings: readSettingsFromDiskMigrated,
   archiveState: (id) => openChamberSessionService.sessionArchive.archiveState(id),
   recordReport: sessionLead.recordReport, broadcast: broadcastOpenChamberUiEvent,
-  lead: { known: sessionLead.actions.eligible, check: sessionLead.isLead }, readTeam: (id) => dispatchResultsRuntime.readTeam(id),
+  lead: { known: sessionLead.actions.eligible, check: sessionLead.isLead }, readSummary: sessionLead.boardSummary,
 });
 const dispatchResultsRuntime = createDispatchResultsRuntime({
   watchReports: watchRuntime.reports, readRemoteTeam: sessionLead.readRemoteTeam,

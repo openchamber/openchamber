@@ -1,3 +1,4 @@
+import { followUpsOf } from '../work-board/squad-items.js';
 import { z } from 'zod';
 import { assertArea, createAreaMaps, type AreaMaps, type AttachedMaps } from '../area-maps/runtime.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
@@ -228,13 +229,18 @@ export function createPoolRuntime(options: Options) {
     return poolStatus(pool, plans, options.usageOf ?? (() => null), Date.now());
   };
   const access = createWorkerAccess({ store, wake, status, enabled: options.enabled, changed: options.changed, postSynthetic: options.postSynthetic, machines: options.machines });
-  function openStatuses(owner: string) {
-    const open = list(owner).filter(({ state }) => state !== 'done' && state !== 'stopped');
-    const plans = open.length ? store.plans() : [];
-    return open.flatMap(({ poolId }) => {
+  function withStatus(squads: ReturnType<typeof list>) {
+    const plans = squads.length ? store.plans() : [];
+    return squads.flatMap(({ poolId }) => {
       const pool = store.get(poolId);
-      return pool ? [status(pool, plans)] : [];
+      return pool ? [{ pool, status: status(pool, plans) }] : [];
     });
+  }
+  const openStatuses = (owner: string) => withStatus(list(owner).filter(({ state }) => state !== 'done' && state !== 'stopped')).map((squad) => squad.status);
+  function squads(owner: string, id?: string) {
+    const all = list(owner);
+    const wanted = all.filter(({ poolId, closedAt }) => (id ? poolId === id : closedAt === undefined));
+    return { squads: withStatus(wanted), followUps: new Set(all.flatMap(({ poolId }) => { const pool = store.get(poolId); return pool ? followUpsOf(pool) : []; })), closedTasks: all.reduce((sum, { done, closedAt }) => sum + (closedAt === undefined ? 0 : done), 0) };
   }
 
   function schedule(enabled: boolean, maps: ReadonlyMap<string, AttachedMaps>) {
@@ -477,5 +483,5 @@ export function createPoolRuntime(options: Options) {
   const nodes = () => store.plans().flatMap(p => p.workers.flatMap(worker => worker.machine?.nodeId ?? []));
   const executing = (poolId: string) => store.plans(poolId).flatMap(p => p.workers.flatMap(worker =>
     live.has(worker.fence) ? [{ sessionId: worker.sessionId, machine: worker.machine }] : []));
-  return { list, openStatuses, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, details: store.details };
+  return { list, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, details: store.details };
 }

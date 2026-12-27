@@ -127,7 +127,7 @@ constructor retains its existing `Object.assign` behavior.
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
   (`../session-lead/guidance.ts`). `lead.brief` and
-  `lead.digest`, `lead.decisions` and `lead.team` go to `../session-lead/` (`leadActions`).
+  `lead.digest`, `lead.decisions`, `lead.team` and `lead.board` go to `../session-lead/` (`leadActions`).
   The user reads `lead.overview` and `lead.readBrief`, requests `lead.refreshOverview` while viewing
   it and opts into independent review through `lead.strategy`.
 - `session-folders.ts` runs `folder.list`, `folder.create` and `folder.move`

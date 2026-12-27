@@ -25,6 +25,8 @@ import { createStrategy } from './strategy.js';
 import { DEFAULT_LANGUAGE, resolveLanguage, type Language } from '../walkthrough/languages.js';
 import { createLeadTeam, type TeamSources } from './team.js';
 import { createTeamStatus, type TeamStatusSources } from './team-status.js';
+import { createWorkBoard, type BoardSources } from '../work-board/board.js';
+import { observedTeam, ownSessionsSchema } from '../work-board/observe.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
 import type { DispatchResultMessage } from '../dispatch-results/message.js';
 import type { GlobalStreamStatus } from '../event-stream/global-hub.js';
@@ -44,7 +46,7 @@ interface WorkflowApprovalSettings {
   agentWorkflowAutoApproveLeads?: unknown;
 }
 
-interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamStatusSources, Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads' | 'readArchiveOverlay' | 'runInArchiveQueue'> {
+interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamStatusSources, Partial<Pick<BoardSources, 'readSquads' | 'readRuns'>>, Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads' | 'readArchiveOverlay' | 'runInArchiveQueue'> {
   entries: (owner: string) => Iterable<IndexedSession>;
   hide: (id: string) => void;
   complete: () => boolean;
@@ -66,7 +68,7 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, TeamSta
 }
 
 export const createSessionLeadServer = ({
-  hide, readPool, readWaits, readPoolStatus, hasLeads = () => true,
+  hide, readPool, readWaits, readPoolStatus, readSquads = () => ({ squads: [], closedTasks: 0, followUps: new Set() }), readRuns = async () => [], hasLeads = () => true,
   indexed, ready, isQuiet, listPools, readWatch, pendingRequests, broadcast, entries, complete, executing,
   dataDir,
   readSessionMetadata,
@@ -298,12 +300,22 @@ export const createSessionLeadServer = ({
       ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background, { compact }),
     };
   };
+  const readTeam = createTeamStatus({ journal, directions, roster, steps, isHeld: team.isHeld, complete, readWaits, readPoolStatus });
+  const board = createWorkBoard({
+    readSquads, readRuns, createError, database: journal.database,
+    readTeam: async (owner) => {
+      if (await isLead(owner)) return readTeam(owner, readLead(await readSessionMetadata(owner, { directory: '' }))?.digest);
+      const own = ownSessionsSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: owner }));
+      return readTeam(owner, undefined, observedTeam(own, Date.now()));
+    },
+  });
   const actions = createLeadActions({
+    board,
     directions, changedOverview: overviewChanged,
     changedBrief: sessionId => broadcast?.({ type: 'openchamber:lead-brief-changed', properties: { sessionId } }),
     answerAdmitted,
     journal, readPool,
-    readTeam: createTeamStatus({ journal, directions, roster, steps, isHeld: team.isHeld, complete, readWaits, readPoolStatus }),
+    readTeam,
     overview: async (id, digest, before, compact, directionId, locale) => projection(id, digest, before, compact, directionId,
       directionId ? DEFAULT_LANGUAGE : await overviewLanguage(locale)),
     refreshOverview: async (id, directory, digest, compact, locale) => {
@@ -389,6 +401,7 @@ export const createSessionLeadServer = ({
     observeReview: reviews.observe,
     observeDelegations: directions.observeDelegations,
     isLead,
+    boardSummary: board.summary,
     readRemoteTeam: (owner: string) => directions.remoteTeam(owner, team.isBusy),
     inventoryChanged: (change?: SessionIndexChange) => {
       if (change?.before && !change.after) steps.delete(change.before.id);

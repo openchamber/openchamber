@@ -26,11 +26,11 @@ const remoteTeamEvents = new Set(['session.created', 'session.updated', 'session
 type Context = Pick<Knowledge, 'hasProjectActions' | 'isManagedOpenCode' | 'readExternalBridgeToken' | 'readSettings'
   | 'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'isAgentMemoryEnabled' | 'isWorkflowToolEnabled'
   | 'hasMachinesForAgents' | 'openCodeSessionClient'>;
-export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'details' | 'executing' | 'openStatuses'>;
+export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'details' | 'executing' | 'openStatuses' | 'squads'>;
 export type LeadResults = Pick<ReturnType<typeof createDispatchResultsRuntime>, 'load' | 'pending' | 'register'>;
 interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInArchiveQueue' | 'readWorkflowSettings'
   | 'readInstanceSettings' | 'readOverviewLocale' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'resolveSessionDirectory'
-  | 'executeControl' | 'readWatch' | 'pendingRequests' | 'hide'> {
+  | 'executeControl' | 'readRuns' | 'readWatch' | 'pendingRequests' | 'hide'> {
   pools: () => LeadPools;
   dispatchResults: () => LeadResults;
   context: Context;
@@ -56,6 +56,7 @@ export const createSessionContext = ({
     readPool: (...args) => pools().details(...args),
     executing: (poolId) => pools().executing(poolId),
     readPoolStatus: (owner) => pools().openStatuses(owner),
+    readSquads: (owner, id) => pools().squads(owner, id),
     readWaits: async () => {
       await dispatchResults().load();
       return dispatchResults().pending();

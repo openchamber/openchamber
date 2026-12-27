@@ -152,7 +152,7 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
     db.transaction(() => {
       db.run('INSERT OR IGNORE INTO pool_artifact_revocations(pool) SELECT id FROM pools WHERE owner=?', [owner]);
       db.run('DELETE FROM pool_artifacts WHERE pool IN (SELECT id FROM pools WHERE owner=?)', [owner]);
-      for (const table of ['lead_assignments', 'lead_publications', 'lead_objectives', 'lead_directions', 'lead_workers', 'lead_intervals', 'lead_decisions', 'lead_pending_answers', 'lead_facts', 'lead_quota_cursors', 'lead_clocks', 'lead_summaries', 'lead_pool_rows', 'lead_strategy', 'lead_reviews']) db.run(`DELETE FROM ${table} WHERE owner=?`, [owner]);
+      for (const table of ['board_marks', 'lead_assignments', 'lead_publications', 'lead_objectives', 'lead_directions', 'lead_workers', 'lead_intervals', 'lead_decisions', 'lead_pending_answers', 'lead_facts', 'lead_quota_cursors', 'lead_clocks', 'lead_summaries', 'lead_pool_rows', 'lead_strategy', 'lead_reviews']) db.run(`DELETE FROM ${table} WHERE owner=?`, [owner]);
     });
   };
   const rememberObjective = (owner: string, brief: string) => {

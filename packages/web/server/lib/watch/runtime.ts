@@ -6,12 +6,11 @@ import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } fro
 import { controlErrorFields, OpenChamberControlError } from '../openchamber-control/error.js';
 import { configSchema, parseInput, selector, type Batch, type QuotaConfig, type WatchQuery, type WatchReports } from './contracts.js';
 import { openWatchStore, OPENING_LIMIT, type Subscription } from './store.js';
-import { describeTeam, type ReadTeam } from '../dispatch-results/team-standing.js';
-import { quotaNews, readSample, type ProviderReading } from './quota.js';
+import { FAILURES_TOLD, quotaNews, readSample, type ProviderReading } from './quota.js';
 
 interface Options {
   onDeferred?: (owner: string) => void;
-  readTeam?: ReadTeam;
+  readSummary?: (owner: string) => Promise<string | null>;
   dataDir: string;
   now?: () => number;
   archiveState: (owner: string) => Promise<'active' | 'archived' | 'unknown'>;
@@ -24,7 +23,7 @@ interface Options {
 const RETRY = 30_000;
 const failure = (fields: ReturnType<typeof controlErrorFields>) => fields?._tag ?? fields?.status ?? fields?.statusCode;
 
-export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send, readUsage, recordReport, onDeferred, lead, readTeam = async () => null }: Options) => {
+export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send, readUsage, recordReport, onDeferred, lead, readSummary = async () => null }: Options) => {
   let store: ReturnType<typeof openWatchStore> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -78,13 +77,13 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     const value = await reading.then((raw) => readSample(config, raw)).catch(() => null);
     if (stopped) return;
     const notice = !value
-      ? sub.unavailable ? undefined : `Cannot check ${config.providerId} ${config.window}. Check usage access or stop this watch.`
+      ? sub.failures + 1 !== FAILURES_TOLD || sub.unavailable ? undefined : `Cannot check ${config.providerId} ${config.window}. Check usage access or stop this watch.`
       : sub.sample ? quotaNews(config, sub.sample, value) ?? undefined : undefined;
     open().advance(sub, now() + config.minutes * 60_000, notice, value);
   };
   const withOpening = async ({ early, ...batch }: Batch): Promise<Batch> => {
-    const team = early ? await readTeam(batch.sessionID).catch(() => null) : null;
-    return team ? { ...batch, text: `${describeTeam(team, now()).slice(0, OPENING_LIMIT - 1)}\n${batch.text}` } : batch;
+    const summary = early ? await readSummary(batch.sessionID).catch(() => null) : null;
+    return summary ? { ...batch, text: `${summary.slice(0, OPENING_LIMIT - 1)}\n${batch.text}` } : batch;
   };
   const deliver = async (batch: Batch) => {
     const state = await archiveState(batch.sessionID);

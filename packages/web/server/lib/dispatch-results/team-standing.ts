@@ -3,7 +3,7 @@ import type { SessionActivityProbe } from '../opencode/session-activity.js';
 import type { WatchReports } from '../watch/contracts.js';
 import type { WaitNote } from './report.js';
 import type { DispatchEntry } from './runtime.js';
-import { firstEstimate, minutesSince } from './status-delivery.js';
+import { firstEstimate } from './status-delivery.js';
 import { hasSettled } from './store.js';
 
 export interface AgentStanding {
@@ -31,7 +31,6 @@ interface TeamStandingOptions {
   isStopped: () => boolean;
 }
 
-const SHOWN = 8;
 const promptSchema = z.object({ type: z.literal('user') });
 
 const isWorking = ({ state }: AgentStanding) => state === 'working';
@@ -65,11 +64,6 @@ export const createTeamStanding = ({ watchReports, readRemoteTeam, entries, load
     return [...prompted, ...remote];
   };
 
-  const readTeam: ReadTeam = async (parentSessionId) => {
-    const standings = await readStandings(parentSessionId);
-    return standings && withInboxes(standings);
-  };
-
   const flushWhenNobodyWorks = async (parentSessionId: string) => {
     try {
       if (isStopped() || !watchReports?.pendingChildren(parentSessionId).length) return;
@@ -83,25 +77,5 @@ export const createTeamStanding = ({ watchReports, readRemoteTeam, entries, load
     }
   };
 
-  return { readTeam, flushWhenNobodyWorks };
-};
-
-const listed = (label: string, names: string[]) => {
-  if (names.length === 0) return [];
-  const more = names.length > SHOWN ? ` and ${names.length - SHOWN} more` : '';
-  return [`${label}: ${names.slice(0, SHOWN).join(', ')}${more}.`];
-};
-
-export const describeTeam = (team: readonly AgentStanding[], now: number) => {
-  if (team.length === 0) return 'This session runs no agents outside its Squads.';
-  if (team.every(({ state }) => state === 'stopped')) return 'Every agent this session runs has stopped.';
-  const name = ({ sessionId, machine }: AgentStanding) => `${sessionId}${machine ? ` on ${machine}` : ''}`;
-  const named = (state: AgentStanding['state']) => team.filter((agent) => agent.state === state).map((agent) => {
-    const { wait } = agent;
-    if (!wait) return name(agent);
-    const waitingFor = wait.waitingFor.length > 80 ? `${wait.waitingFor.slice(0, 79)}…` : wait.waitingFor;
-    return `${name(agent)} for ${waitingFor.replace(/\s+/g, ' ')} (${minutesSince(wait.since, now)} min so far, first estimate ${wait.first} min)`;
-  });
-  const working = listed('Still working', named('working'));
-  return [...(working.length > 0 ? working : ['No agent this session runs is working.']), ...listed('Stopped', named('stopped')), ...listed('Waiting', named('waiting'))].join(' ');
+  return { flushWhenNobodyWorks };
 };

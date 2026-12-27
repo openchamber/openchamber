@@ -301,7 +301,7 @@ describe('a lead whose reports are batched', () => {
     const sent = [];
     let run;
     const watch = createWatchRuntime({
-      now: () => 1_000, readTeam: (id) => run.runtime.readTeam(id),
+      now: () => 1_000, readSummary: async () => 'The board',
       dataDir, lead: { known: (id) => id === 'ses_parent', check: async (id) => id === 'ses_parent' },
       send: async (batch) => { sent.push(batch); }, archiveState: async () => 'active', recordReport: () => {}, readUsage: async () => undefined, ...watchOverrides,
     });
@@ -365,7 +365,7 @@ describe('a lead whose reports are batched', () => {
     expect(sent).toEqual([]);
     end('ses_two');
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0].text).toMatch(/^Every agent this session runs has stopped\.\n/);
+    expect(sent[0].text).toMatch(/^The board\n/);
     expect(sent[0].metadata.count).toBe(2);
     const line = 'Context: 142k/200k (71%) · 2 compactions';
     expect(sent[0].text).toContain(line);
@@ -393,8 +393,6 @@ describe('a lead whose reports are batched', () => {
     await watch.reconcile();
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].metadata.count).toBe(1);
-    expect(sent[0].text).not.toContain('has stopped');
-    expect(sent[0].text.split('\n')[0]).toBe('No agent this session runs is working. Stopped: ses_one. Waiting: ses_two for make (2 min so far, first estimate 20 min).');
   });
 
   it('counts a session as waiting from its report, while its turn is still open', async () => {
@@ -410,7 +408,7 @@ describe('a lead whose reports are batched', () => {
     const { metadata } = openCode.state.sessions.ses_two;
     metadata.openchamber.report = { state: 'waiting', summary: 'Polling', waitingFor: 'the queue', minutes: 5, at: 900, afterIdleId: '' };
     emit({ type: 'session.metadata.updated', properties: { sessionID: 'ses_two', metadata } });
-    await vi.waitFor(async () => expect((await runtime.readTeam('ses_parent')).find(({ sessionId }) => sessionId === 'ses_two')).toMatchObject({ state: 'waiting', wait: { waitingFor: 'the queue' } }));
+    await vi.waitFor(() => expect(runtime.pending().find((entry) => entry.sessionId === 'ses_two').episode).toMatchObject({ waitingFor: 'the queue' }));
     expect(sent).toEqual([]);
   });
 
@@ -465,21 +463,6 @@ describe('a lead whose reports are batched', () => {
     openCode.state.inbox.ses_one = [];
     await runtime.flushWhenNobodyWorks('ses_parent');
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-  });
-
-  it('says who works at the moment the batch is delivered, not when it was released', async () => {
-    const gate = Promise.withResolvers();
-    const { openCode, sent, child, end, reported } = await start({}, { archiveState: () => gate.promise });
-    await child('ses_one');
-    await child('ses_two');
-    end('ses_one');
-    end('ses_two');
-    await reported(2);
-    await settle();
-    openCode.state.active.ses_two = { type: 'running' };
-    gate.resolve('active');
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0].text.split('\n')[0]).toBe('Still working: ses_two. Stopped: ses_one.');
   });
 
   it('keeps a watch the lead set itself until every session stopped', async () => {

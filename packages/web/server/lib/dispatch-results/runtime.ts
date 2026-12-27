@@ -527,7 +527,7 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const { readTeam, flushWhenNobodyWorks } = createTeamStanding({
+  const { flushWhenNobodyWorks } = createTeamStanding({
     watchReports, readRemoteTeam, entries, load, readInbox,
     readRunning: activityProbe.fetchActiveSessionStatuses,
     isUnsettled: (sessionId) => ticking.has(sessionId) || timers.hasEvent(sessionId),
@@ -787,7 +787,6 @@ export function createDispatchResultsRuntime({
     register,
     noteParentMessage,
     unregister,
-    readTeam,
     flushWhenNobodyWorks,
     processPayload,
     start,

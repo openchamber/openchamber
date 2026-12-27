@@ -233,7 +233,7 @@ the same policy to remote results in `../nodes/result-delivery.ts`.
 A lead's routine reports wait there in a batch. `flushWhenNobodyWorks`
 (`team-standing.ts`) releases it once every session the lead runs stopped. It
 runs after each tick, after `unregister` and after each result from another
-machine. `readTeam` places every session the lead runs in one of three states:
+machine. `readStandings` and `withInboxes` place every session the lead runs in one of three states:
 
 - `stopped`: a local child whose entry owes nothing and that is not active in
   OpenCode;
@@ -250,8 +250,8 @@ its newest report is older than the lead's newest prompt to it, otherwise by
 that report. Its open turn counts as working, because the hub hears a report
 only when the turn ends. A failed read of any part answers null and releases
 nothing; the batch then goes out at its own time. Squads, workflows and native
-subagents are not part of this check. Watch asks `readTeam` again when it
-sends the batch, and `describeTeam` words the first line from that answer.
+subagents are not part of this check. The opening of
+the batch comes from the owner's board (`../work-board/`).
 
 `POST /api/session/:parent/synthetic` with
 `{ id, text, description, metadata, delivery: 'steer', resume }`:

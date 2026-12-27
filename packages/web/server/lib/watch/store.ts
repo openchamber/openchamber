@@ -8,11 +8,11 @@ import { ASKS_LINE, createMessageId, dispatchResultBody, OVER_ESTIMATE_LINE, typ
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { batchSchema, DEFAULT_MINUTES, eventSchema, LEAD_WATCH, page, parseInput, storedConfigSchema } from './contracts.js';
 import type { Batch, Config, SquadNote, WatchEvent, WatchQuery } from './contracts.js';
-import { sampleSchema, type Sample } from './quota.js';
+import { FAILURES_TOLD, sampleSchema, type Sample } from './quota.js';
 
 const subscriptionSchema = z.object({
   owner: z.string(), watchId: z.string(), revision: z.string(), config: storedConfigSchema,
-  due: z.number().nullable(), sample: sampleSchema.nullable(), unavailable: z.boolean(),
+  due: z.number().nullable(), sample: sampleSchema.nullable(), unavailable: z.boolean(), failures: z.number().int().nonnegative().default(0),
 });
 export type Subscription = z.infer<typeof subscriptionSchema>;
 const json = <T>(schema: z.ZodType<T>, value: SQLOutputValue | undefined) => schema.parse(JSON.parse(z.string().parse(value)));
@@ -61,7 +61,7 @@ export const openWatchStore = (directory: string, now: () => number) => {
     db.run('INSERT INTO watch_subscriptions VALUES(?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET due=excluded.due,payload=excluded.payload', [sub.owner, sub.watchId, sub.due, JSON.stringify(sub)]);
   };
   const create = (owner: string, watchId: string, config: Config, due: number | null = null, sample: Sample | null = null) => {
-    const sub: Subscription = { owner, watchId, config, revision: randomUUID(), sample, due, unavailable: false };
+    const sub: Subscription = { owner, watchId, config, revision: randomUUID(), sample, due, unavailable: false, failures: 0 };
     save(sub);
     return sub;
   };
@@ -178,9 +178,10 @@ export const openWatchStore = (directory: string, now: () => number) => {
   const advance = (sub: Subscription, due: number | null, notice?: string, sample?: Sample | null) => db.transaction(() => {
     const current = list(sub.owner).find((s) => s.watchId === sub.watchId);
     if (!current || current.revision !== sub.revision || current.due !== sub.due) return;
-    if (sub.config.mode !== 'quota') enqueue(sub, 'batch', sub.watchId === LEAD_WATCH ? { opening: true } : {});
+    if (sub.config.mode !== 'quota') enqueue(sub, 'batch', { opening: true });
     else if (notice) enqueue(sub, 'quota', { notice });
-    save({ ...sub, due, sample: sample ?? sub.sample, unavailable: sample === null });
+    const failures = sample === null ? sub.failures + 1 : 0;
+    save({ ...sub, due, sample: sample ?? sub.sample, failures, unavailable: sample === null && (sub.unavailable || failures >= FAILURES_TOLD) });
   });
   const readQuota = (owner: string, afterSeq: number) => db.all(
     `SELECT seq,payload FROM watch_events WHERE owner=? AND seq>? AND json_extract(payload,'$.source')='quota' ORDER BY seq ASC LIMIT 40`,

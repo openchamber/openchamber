@@ -1,0 +1,51 @@
+# Work board
+
+The `lead.board` action: one text about all work a session started. It is a
+projection over what other modules store. The only thing it owns is the
+`board_marks` table in `<dataDir>/openchamber.sqlite` (`../orchestrator/`).
+
+## Invariants
+
+- An item is a squad task (`<squadId>/<key>`), an `ownWork` session (its
+  session ID) or a workflow run (its run ID). IDs are stable, agents keep them
+  between calls.
+- States: `planned` (a dependency is unmet), `ready` (waits only for a slot, a
+  lock or a pause), `working` (also while it waits on its own build or timer),
+  `submitted`, `needs decision`, `stopped` (ended without a result or failed),
+  `landed`, `dropped`. A stuck item is `working` with `stuck: true`, listed
+  with the stopped ones.
+- Sessions come from `lead.team`'s projection
+  (`../session-lead/team-status.ts`). A session that is not a lead has no
+  roster or recorded reports, so `observe.ts` feeds the same projection from
+  `session.list { mine: true }`. That list has no report for a session on
+  another machine, so one that is not running shows as finished, with a pointer
+  to its transcript.
+- A squad task is judged when the squad accepted it, which happens by itself
+  for a pass without `requireAcceptance` or a check. Rework, new work and
+  archive take an item out of `submitted` because its source changes, without
+  a mark. `judged` marks the rest. A blocked task and a pass that waits for
+  acceptance cannot be marked (`settledBy`): only the squad call releases the
+  work behind them.
+- A mark holds through the time of the result it saw (`through`). A newer
+  result puts the item back.
+- A follow-up task takes over only the attempt it names, also from a closed
+  squad.
+- Tasks of a closed squad are only counted. `item` still opens one by its ID.
+- The board text stays within 6,000 characters. Each section leaves room for
+  the ones after it and ends with how many it left out. The summary that opens
+  a wake message (`../watch/`) stays within 1,500.
+- A source that cannot be read is named in the answer. The other sources still
+  show. `complete: false` from the team is said too.
+
+## Decisions
+
+### Why the board is text and not data
+
+A lead read full JSON from several actions and opened transcripts to put it
+together. The board answers what to do next in one read. Scripts that need
+fields use `lead.team` and `squad.status`.
+
+### Why a mark stores a time and not a flag
+
+A reused session and a retried task keep their ID. A flag would hide their
+next result.

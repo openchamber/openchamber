@@ -13,10 +13,10 @@ let now;
 let runtime;
 let sent;
 let leads;
-let team;
+let summary;
 const lead = { known: (id) => leads.has(id), check: async (id) => leads.has(id) };
 const start = (send = async (batch) => sent.push(batch), onDeferred) => createWatchRuntime({
-  onDeferred, lead, readTeam: async () => team,
+  onDeferred, lead, readSummary: async () => summary,
   dataDir: directory, now: () => now, send, archiveState: async () => 'active',
   recordReport: async () => {}, readUsage: async () => null,
 });
@@ -25,7 +25,7 @@ beforeEach(async () => {
   now = Date.now();
   sent = [];
   leads = new Set();
-  team = [{ sessionId: 'ses_child', state: 'stopped' }];
+  summary = 'The board';
   runtime = start();
 });
 afterEach(async () => {
@@ -67,6 +67,27 @@ it('keeps the quota feed separate from scheduled reviews and continues after the
   expect(events).toHaveLength(2);
   expect(runtime.readQuota(owner, events[0].seq)).toEqual([events[1]]);
   expect(runtime.readQuota('ses_other', 0)).toEqual([]);
+});
+
+it('tells of a usage window it cannot read only after three failed readings in a row', async () => {
+  runtime.stop();
+  let works = true;
+  runtime = createWatchRuntime({
+    dataDir: directory, now: () => now, archiveState: async () => 'active', lead,
+    send: async (batch) => { sent.push(batch); }, recordReport: () => {},
+    readUsage: async () => (works ? { ok: true, fetchedAt: now, usage: { windows: { day: { remainingPercent: 80 } } } } : undefined),
+  });
+  await runtime.execute(owner, 'watch.start', { mode: 'quota', providerId: 'p', window: 'day', minutes: 1, remainingPercent: 50 });
+  const readings = async (...results) => {
+    for (works of results) {
+      now += 60_000;
+      await runtime.reconcile();
+    }
+  };
+  await readings(false, false, true, false, false);
+  expect(sent).toEqual([]);
+  await readings(false, false, false, false);
+  expect(sent.map(({ text }) => text)).toEqual(['Cannot check p day. Check usage access or stop this watch.']);
 });
 
 it('retries a frozen batch across restart without consuming the next results or replaying acknowledged input', async () => {
@@ -291,7 +312,7 @@ describe('a lead that started no watch', () => {
     runtime.reports.flush(owner, { everyoneStopped: true });
     await drained();
     expect(sent).toHaveLength(1);
-    expect(sent[0].text).toMatch(/^Every agent this session runs has stopped\.\n/);
+    expect(sent[0].text).toMatch(/^The board\n/);
     expect(runtime.subscriptions(owner)[0].nextDueAt).toBeNull();
   });
 });

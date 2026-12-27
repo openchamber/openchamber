@@ -49,10 +49,11 @@ questions go out at once.
   reconciles the scheduler.
 - `flush(owner, { everyoneStopped })` releases pending batches early once
   every session the lead runs stopped.
-- The first line of a lead's default batch, and of any early one, is written at each send from `readTeam`:
-  who still works, who stopped, who waits for what and how long. When that
-  cannot be read the line is left out. 1,600 of the 8,000 characters are kept
-  free for it.
+- A batch that goes out at its due time or on `flush` opens with the summary of
+  the owner's board (`../work-board/`), read at each send: counts to judge,
+  stopped, needing a decision and working, then the items that need the owner.
+  It names any part of the board it could not read. 1,600 of the
+  8,000 characters are kept free for it.
 - Starting `immediate` for named children releases their pending reports and
   leaves the others in their batch.
 - Reports in a batch share its 8,000 characters. A short one leaves its unused
@@ -77,7 +78,8 @@ questions go out at once.
   reads require the usage tool setting and only read the requested provider.
   Thresholds fire on downward crossings. A reset requires a newer reading past
   the old deadline with a new deadline. An unavailable reading preserves the
-  baseline and reports the outage once.
+  baseline. The outage is reported once, after the third failed reading in a
+  row, because the first readings after a restart can fail.
 - A newly committed deferred report sends `openchamber:watch-changed` on the
   existing UI event stream with only the owner session ID. A replay sends
   nothing. The client parses the event, and no view subscribes to it.
@@ -93,7 +95,7 @@ With those gone the length of the window hardly matters: replayed on the same
 history, 2 minutes save another 1.2% and 20 minutes 5.1%. Two minutes merge
 agents that stop together without keeping a result from the work it unblocks.
 
-### Why intercept before### Why intercept before synthetic delivery
+### Why intercept before synthetic delivery
 
 Even `resume: false` adds a report to the model's next turn. The owner accepts
 deferred results before the POST and before the remote reader acknowledges
@@ -106,9 +108,9 @@ response could include newer reports under an already accepted message ID.
 The frozen prompt is temporary, while the original activity remains the single
 source for reads and replay decisions.
 
-### Why the first line of a batch is not frozen with it
+### Why the opening of a batch is not frozen with it
 
-The line used to be fixed when the batch was released, and the lead read that
+It used to be fixed when the batch was released, and the lead read that
 everyone had stopped after it had already given one of them new work. It says
 how things stand now, so it is read when the message leaves. A retry may word
 it differently under the same ID: if the first attempt landed, OpenCode

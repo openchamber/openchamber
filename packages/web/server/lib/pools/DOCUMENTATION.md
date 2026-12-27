@@ -98,7 +98,8 @@ past 15 seconds. Live spend comes from the local session index; a worker on
 another machine shows `missing` until its turn arrives. What `status.ts`
 computes stays out of `projection()`, which is saved as the summary.
 `openStatuses` gives the same view of an owner's unfinished squads to
-`lead.team` (`../session-lead/`).
+`lead.team` (`../session-lead/`), and `squads` adds the finished ones that are
+not closed for the board (`../work-board/`).
 
 ## Decisions
 

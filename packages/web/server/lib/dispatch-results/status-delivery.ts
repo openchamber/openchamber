@@ -140,7 +140,7 @@ const placeReport = (entry: DispatchEntry, report: SessionReport, turns: Followe
 
 const REMINDER = `You ended your turn without a status. Call ${REPORT_TOOL} with state done, waiting, needs-decision or failed, then end your turn. If you do not have that tool, end your turn again and your answer goes out as it is.`;
 
-export const minutesSince = (from: number, now: number) => Math.max(0, Math.round((now - from) / MINUTE_MS));
+const minutesSince = (from: number, now: number) => Math.max(0, Math.round((now - from) / MINUTE_MS));
 
 export const overdueAfterMs = (minutes: number) => Math.max(minutes * 1.5, minutes + 10) * MINUTE_MS;
 

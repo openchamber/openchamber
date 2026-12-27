@@ -160,6 +160,19 @@ const leadFields = (input: Fields) => {
   return input;
 };
 
+const BOARD_ITEM_NAMES = ['id', 'itemId', 'sessionId', 'squadId', 'runId'];
+
+const boardFields = (input: Fields) => {
+  rename(input, 'items', 'judged');
+  rename(input, 'ids', 'judged');
+  const judged = parsed(input.judged);
+  const named = BOARD_ITEM_NAMES.find((name) => isString(input[name]));
+  if (named && input.item === undefined && judged === undefined) rename(input, named, 'item');
+  if (Array.isArray(input.item) && input.item.length === 1) [input.item] = input.item;
+  if (judged !== undefined) input.judged = isString(judged) ? judged.split(/[\s,]+/).filter(Boolean) : judged;
+  return input;
+};
+
 const waitFields = (input: Fields) => {
   rename(input, 'kind', 'source');
   const args = parsed(input.args);
@@ -224,6 +237,7 @@ const watchFields = (input: Fields) => {
 };
 
 const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
+  'lead.board': boardFields,
   'lead.brief': leadFields,
   'lead.digest': leadFields,
   'wait.start': waitFields,

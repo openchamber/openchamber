@@ -72,20 +72,26 @@ export function openOrchestrator(directory: string) {
     db.exec('PRAGMA journal_mode=WAL');
     const initialized = () => {
       const version = db.get('PRAGMA user_version')?.user_version;
-      if (Number.isInteger(version) && Number(version) >= 0 && Number(version) < 10) return false;
-      if (version !== 10) throw new Error('Unsupported openchamber.sqlite version');
+      if (Number.isInteger(version) && Number(version) >= 0 && Number(version) < 11) return false;
+      if (version !== 11) throw new Error('Unsupported openchamber.sqlite version');
       return true;
     };
     if (!initialized()) db.transaction(() => {
       if (initialized()) return;
-      if (db.get('PRAGMA user_version')?.user_version !== 9) upgradeToNine(db, directory, open);
-      db.exec(`${areaMapsSchema} PRAGMA user_version=10`);
+      if (db.get('PRAGMA user_version')?.user_version !== 10) upgradeToTen(db, directory, open);
+      db.exec(`CREATE TABLE board_marks(owner TEXT NOT NULL,item TEXT NOT NULL,through INTEGER NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(owner,item));
+        PRAGMA user_version=11`);
     });
     return db;
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+function upgradeToTen(db: SqliteConnection, directory: string, open: SqliteOpener) {
+  if (db.get('PRAGMA user_version')?.user_version !== 9) upgradeToNine(db, directory, open);
+  db.exec(`${areaMapsSchema} PRAGMA user_version=10`);
 }
 
 function upgradeToNine(db: SqliteConnection, directory: string, open: SqliteOpener) {

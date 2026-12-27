@@ -78,3 +78,21 @@ it('rolls back failed imports, keeps the event cursor and never replays retained
   expect(original.get('SELECT id FROM deliveries').id).toBe('pending');
   original.close();
 });
+
+it('adds the board marks to a version 10 file and keeps its records', () => {
+  const journal = createLeadJournal(directory, Error);
+  journal.add('owner', { topic: 'Schedule', decision: 'Wait', reason: 'Review' }, 1);
+  journal.close();
+  const old = loadSqliteOpener()(join(directory, 'openchamber.sqlite'));
+  old.exec('DROP TABLE board_marks; PRAGMA user_version=10');
+  old.close();
+  const upgraded = createLeadJournal(directory, Error);
+  try {
+    expect(upgraded.page('owner').decisions[0].decision).toBe('Wait');
+    upgraded.database().run("INSERT INTO board_marks VALUES('owner','ses_a',1,1)");
+    upgraded.remove('owner');
+    expect(upgraded.database().all('SELECT * FROM board_marks')).toEqual([]);
+  } finally {
+    upgraded.close();
+  }
+});

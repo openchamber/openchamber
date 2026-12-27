@@ -103,7 +103,9 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 ### The team as the lead reads it
 
-`lead.team` (`team-status.ts`) answers only the calling lead, about itself. It
+`lead.board` (`../work-board/`) is what the lead reads. `lead.team`
+(`team-status.ts`) is the data under its sessions, for scripts and the wake
+guard. It answers only the calling lead, about itself. It
 is a projection over injected reads: `inventory` and `held` requests, the live
 roster, recorded reports and assignments, the dispatch entries and the open
 Squads. It writes nothing and calls no model.
@@ -511,7 +513,7 @@ no history that the mark would re-frame, and the user asked for it. Marking an e
 would hand an agent the choice of who directs work, so that stays in the
 session menu.
 
-### Why the lead reads its team and not its reports
+### Why the lead reads its board and not only its reports
 
 A report says what an agent claims at the end of its turn. An agent that
 stands idle, a wait that outgrew its estimate and spend without a result
@@ -680,7 +682,7 @@ work should be organized, proved or supervised, so a team of twelve met the
 same broken build path one by one. The rules now state the role (own the
 goal, organize, judge), have the lead design the organization before
 anything starts, in proportion to the goal, and supervise that organization
-from `lead.team`. Particular lessons (time the proof path, one owner per
+from `lead.board`. Particular lessons (time the proof path, one owner per
 shared part, hand out chores) are left out on purpose: they follow from
 "design how results are proved and who owns what is shared", and a list of
 them would fit one kind of work only. What to do when something arrives is
@@ -772,7 +774,7 @@ agents' turn ends. Now an agent wakes it in two cases: it stopped, or it needs a
 decision (`../watch/`). A decision comes at once; agents and squads that stop
 within 2 minutes arrive as one message that says who left no result.
 What reports cannot show (idleness, the age of a wait, spend) the lead reads
-in `lead.team` when woken and at moments it sets with a timer wait. The
+in `lead.board` when woken and at moments it sets with a timer wait. The
 server still checks in with a child whose wait runs long
 (`../dispatch-results/`), so the lead needs no watchdog over single agents.
 Conditions across them (a queue that grows, a landing that idles, finished work

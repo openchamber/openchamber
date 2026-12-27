@@ -55,6 +55,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'work.name': ['sessionId', 'title', 'branch'],
   'lead.brief': [...session, 'brief', 'edits', 'strands'],
   'lead.publish': [],
+  'lead.board': ['item', 'judged'],
   'lead.team': [],
   'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'directionId', 'before'],
   'lead.digest': [...session, 'questions', 'tracks', 'news', 'suggestions'],

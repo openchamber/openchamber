@@ -2,7 +2,8 @@
 
 `database.ts` owns `<dataDir>/openchamber.sqlite` on the server. Watch,
 lead history, Squad and area maps open separate connections lazily and close only their
-own connection. `schema.ts` reserves `watch_`, `lead_`, `pools`, `pool_` and `area_map`.
+own connection. `schema.ts` reserves `watch_`, `lead_`, `pools`, `pool_`, `area_map` and
+`board_`.
 Search can rebuild `message-search.sqlite` independently. OpenCode owns
 its own database.
 
@@ -42,3 +43,6 @@ removes the bytes and records the affected squad IDs in
 
 Version 10 adds the empty `area_maps` and `area_map_sessions` tables
 (`../area-maps/`) and changes no existing row.
+
+Version 11 adds `board_marks`, what an owner has judged on its board
+(`../work-board/`). It starts empty.
