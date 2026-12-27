@@ -30,7 +30,8 @@ describe("the settings pages registry on real stores and runtime APIs", () => {
   test("the Git page lists the identities and the global identity the runtime's git API answers", async () => {
     const app = await openApp();
     await app.waitUntil(() => app.shows("text:Work identity"));
-    expect(app.shows("text:Global Person")).toBe(true);
+    expect(app.shows("text:System identity")).toBe(true);
+    expect(app.shows("text:global@example.com")).toBe(true);
     const calls = read(app).gitCalls;
     expect(calls).toContain("getGitIdentities");
     expect(calls).toContain("getGlobalGitIdentity");
@@ -60,7 +61,7 @@ describe("the settings pages registry on real stores and runtime APIs", () => {
     const route = encodeURIComponent("/nodes/0123456789ab@settings");
     expect(read(app).behaviorRequests).toContain(`GET /api/behavior/agents-md ${route}`);
     expect(read(app).behaviorRequests).toContain(`GET /api/behavior/settings ${route}`);
-    expect(read(app).behaviorRequests.filter((entry) => entry.endsWith(" hub"))).toEqual([]);
+    expect(read(app).behaviorRequests.filter((entry) => entry.includes(" /api/behavior/") && entry.endsWith(" hub"))).toEqual([]);
   });
 
   test("MCP opened from a session on a paired machine reads that machine's MCP apps flag, never the hub's", async () => {

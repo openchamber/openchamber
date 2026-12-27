@@ -1,11 +1,10 @@
-import "../../src/host/install";
+import { CHATS } from "./chats-home";
 import { installScreenProviders } from "./screen-providers";
 
 import { effect, host, mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
 import { ensureChatsRootDirectory } from "@/lib/chatDirectories";
-import { FS_HOME_ROUTE } from "@/lib/filesystemHomeInfo";
 import type { Session } from "@/lib/opencode/model";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -21,16 +20,9 @@ import { select } from "../../src/state/bind";
 
 const ALPHA = "/work/alpha";
 const BETA = "/work/beta";
-const CHATS = "/home/me/.config/openchamber/chats";
 const CHAT = `${CHATS}/one`;
 
 installScreenProviders(ALPHA);
-Object.assign(globalThis, {
-  fetch: async (request: RequestInfo | URL) => {
-    if (!String(request instanceof Request ? request.url : request).includes(FS_HOME_ROUTE)) throw new Error("offline");
-    return Response.json({ home: "/home/me", chatsRoot: CHATS });
-  },
-});
 
 const session = (id: string, title: string, directory: string, archived?: number): Session => ({
   id, projectID: "oc", directory, title, cost: 0,

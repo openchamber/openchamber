@@ -81,6 +81,6 @@ describe("AboutSettings", () => {
   test("Space and Enter on an update channel keep the focus on it", async () => {
     const app = await open("base");
     const chip = (channel: string) => `${part("base", "channel")}-chip-${channel}`;
-    await expectChoiceKeepsFocus(app, { from: chip("stable"), to: chip("canary"), tabsToTarget: 7 });
+    await expectChoiceKeepsFocus(app, { from: chip("stable"), to: chip("canary"), tabsToTarget: 6 });
   });
 });

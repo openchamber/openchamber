@@ -1,11 +1,10 @@
-import "../../src/host/install";
+import { CHATS } from "./chats-home";
 import { installScreenProviders } from "./screen-providers";
 
 import { mount, platform, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
 import { ensureChatsRootDirectory } from "@/lib/chatDirectories";
-import { FS_HOME_ROUTE } from "@/lib/filesystemHomeInfo";
 import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { parseNodeMarks, useNodesStore } from "@/lib/locations/nodes-store";
 import { opencodeClient } from "@/lib/opencode/client";
@@ -24,19 +23,12 @@ const KEPT = "/work/kept";
 const LOST = "/work/lost";
 const LOST_PART = `${KEPT}/removed-part`;
 const ELSEWHERE = "/elsewhere/removed";
-const CHATS = "/home/me/.config/openchamber/chats";
 const PLAIN = `${CHATS}/one`;
 const NODE = "abcdef012345";
 const REMOTE = `/nodes/${NODE}/srv/gamma`;
 const REMOTE_PART = `${REMOTE}/removed-part`;
 
 installScreenProviders(KEPT);
-Object.assign(globalThis, {
-  fetch: async (request: RequestInfo | URL) => {
-    if (!String(request instanceof Request ? request.url : request).includes(FS_HOME_ROUTE)) throw new Error("offline");
-    return Response.json({ home: "/home/me", chatsRoot: CHATS });
-  },
-});
 await Promise.all([readFilesystemHome(status().server), ensureChatsRootDirectory()]);
 useNodesStore.getState().applyMarks(parseNodeMarks([{
   id: NODE, name: "Build server", hubName: "Laptop", state: "complete", reach: "online",

@@ -14,7 +14,7 @@ const action = (state: AccountWindowAction["state"]): AccountWindowAction => ({ 
 
 export const accountWindowNoticeStates: readonly AccountWindowNoticeState[] = [
   { id: "account-window-notice-connecting", width: 320, direction: "ltr", props: { action: action({ machineId: "m1", phase: "connecting" }), name: "Studio Mac" } },
-  { id: "account-window-notice-approval", width: 320, direction: "ltr", props: { action: action({ machineId: "m1", phase: "approval" }), name: "Studio Mac" } },
+  { id: "account-window-notice-approval", width: 360, direction: "ltr", props: { action: action({ machineId: "m1", phase: "approval" }), name: "Studio Mac" } },
   { id: "account-window-notice-failed", width: 320, direction: "ltr", props: { action: action({ machineId: "m1", phase: "failed", problem: "failed" }), name: "Studio Mac" } },
   { id: "account-window-notice-refused", width: 320, direction: "ltr", props: { action: action({ machineId: "m1", phase: "failed", problem: "route_refused" }), name: "Studio Mac" } },
   { id: "account-window-notice-idle", width: 320, direction: "ltr", props: { action: action(null), name: "Studio Mac" } },
