@@ -1,8 +1,8 @@
 # Orchestrator storage
 
 `database.ts` owns `<dataDir>/openchamber.sqlite` on the server. Watch,
-lead history and Squad open separate connections lazily and close only their
-own connection. `schema.ts` reserves `watch_`, `lead_`, `pools` and `pool_`.
+lead history, Squad and area maps open separate connections lazily and close only their
+own connection. `schema.ts` reserves `watch_`, `lead_`, `pools`, `pool_` and `area_map`.
 Search can rebuild `message-search.sqlite` independently. OpenCode owns
 its own database.
 
@@ -39,3 +39,6 @@ attachments, including on connections with SQLite foreign keys disabled.
 An owner deletion can precede the last worker report. The same transaction
 removes the bytes and records the affected squad IDs in
 `pool_artifact_revocations` so late reports cannot recreate the files.
+
+Version 10 adds the empty `area_maps` and `area_map_sessions` tables
+(`../area-maps/`) and changes no existing row.

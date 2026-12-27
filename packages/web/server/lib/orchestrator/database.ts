@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadSqliteOpener, type SqliteConnection, type SqliteOpener } from '../message-search/sqlite.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { importInlineKnowledge } from '../pools/knowledge.js';
-import { directionSchema, schema } from './schema.js';
+import { areaMapsSchema, directionSchema, schema } from './schema.js';
 
 const file = 'openchamber.sqlite';
 const sources = {
@@ -72,14 +72,25 @@ export function openOrchestrator(directory: string) {
     db.exec('PRAGMA journal_mode=WAL');
     const initialized = () => {
       const version = db.get('PRAGMA user_version')?.user_version;
-      if (Number.isInteger(version) && Number(version) >= 0 && Number(version) < 9) return false;
-      if (version !== 9) throw new Error('Unsupported openchamber.sqlite version');
+      if (Number.isInteger(version) && Number(version) >= 0 && Number(version) < 10) return false;
+      if (version !== 10) throw new Error('Unsupported openchamber.sqlite version');
       return true;
     };
     if (!initialized()) db.transaction(() => {
       if (initialized()) return;
-      if (db.get('PRAGMA user_version')?.user_version !== 8) upgradeToEight(db, directory, open);
-      db.exec(`CREATE TABLE pool_artifacts(
+      if (db.get('PRAGMA user_version')?.user_version !== 9) upgradeToNine(db, directory, open);
+      db.exec(`${areaMapsSchema} PRAGMA user_version=10`);
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function upgradeToNine(db: SqliteConnection, directory: string, open: SqliteOpener) {
+  if (db.get('PRAGMA user_version')?.user_version !== 8) upgradeToEight(db, directory, open);
+  db.exec(`CREATE TABLE pool_artifacts(
           id TEXT PRIMARY KEY, pool TEXT NOT NULL, task TEXT NOT NULL, metadata TEXT NOT NULL, content BLOB NOT NULL);
         CREATE INDEX pool_artifact_owner ON pool_artifacts(pool);
         CREATE TABLE pool_artifact_revocations(pool TEXT PRIMARY KEY);
@@ -88,12 +99,6 @@ export function openOrchestrator(directory: string) {
           DELETE FROM pool_artifact_revocations WHERE pool=OLD.id;
         END;
         PRAGMA user_version=9`);
-    });
-    return db;
-  } catch (error) {
-    db.close();
-    throw error;
-  }
 }
 
 function upgradeToEight(db: SqliteConnection, directory: string, open: SqliteOpener) {

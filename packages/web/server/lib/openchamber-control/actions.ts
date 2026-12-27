@@ -1,3 +1,4 @@
+import { AREA_PARAMETER_PROPERTIES, mapActions } from '../area-maps/actions.js';
 import { squadActions } from '../pools/actions.js';
 
 export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
@@ -6,6 +7,7 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'watch.read', title: 'Read watch activity', description: 'Full reports for this session, oldest first. Optional watchId and limit, at most 100. Pass the returned cursor to continue.' },
   { action: 'watch.stop', title: 'Stop watching', description: 'Stop watchId or all watches in this session. Pending scheduled results arrive together. History remains readable.' },
   ...squadActions,
+  ...mapActions,
   { action: 'projects.list', title: 'List session destinations', description: 'Projects and Chats on the target machine, by default the one running this agent' },
   { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models on the target machine, by default the one running this agent' },
   { action: 'models.search', title: 'Search models', description: 'The model catalog, favorites and recent models first; optional query, provider, all, limit, offset' },
@@ -215,6 +217,7 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
   directionId: { type: 'string', description: 'session.create (ownWork), session.send and session.fork with returnResult: attribute this prompt to an open lead.digest track. lead.decisions: related track id.' },
   before: { type: 'integer', minimum: 1, description: 'lead.decisions: nextBefore from the previous page' },
   squadId: { type: 'string', description: 'The squad returned by squad.create' },
+  ...AREA_PARAMETER_PROPERTIES,
   squad: { type: 'object', description: 'Squad inputs as described by the action', additionalProperties: true },
   url: { type: 'string', description: 'session.unlink: the address of the link to remove' },
   identifier: { type: 'string', description: 'session.unlink: the identifier of the link to remove, when no url' },

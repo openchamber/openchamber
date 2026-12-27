@@ -14,7 +14,7 @@ const PAGE_MAX = 50;
 const SQUAD_ROUTING = ['action', 'squadId', 'squad', 'directory', 'projectId', 'sessionId', 'directionId'];
 const SQUAD_ACTIONS_WITHOUT_INPUT = ['squad.list', 'squad.status', 'squad.pause', 'squad.resume', 'squad.stop', 'squad.close'];
 const ADDRESSES = ['task', 'tasks', 'agent', 'role', 'group'];
-const TASK_FIELDS = ['key', 'brief', 'title', 'role', 'worker', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp'];
+const TASK_FIELDS = ['key', 'brief', 'title', 'role', 'worker', 'area', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp'];
 const WAIT_ARGS = ['minutes', 'hours', 'code', 'note', 'url'];
 const USAGE_PROVIDERS = new Map(Object.entries({ 'claude-agent': 'claude', anthropic: 'claude', openai: 'codex' }));
 
@@ -51,6 +51,7 @@ const asLines = (value: Value) => (Array.isArray(value) && value.every(isString)
 
 const taskFields = (fields: Fields) => {
   if (fields.acceptance !== undefined) fields.acceptance = asLines(fields.acceptance);
+  for (const name of ['areas', 'areaId', 'map']) rename(fields, name, 'area');
   if (isString(fields.dependsOn)) fields.dependsOn = [fields.dependsOn];
   return fields;
 };
@@ -91,6 +92,48 @@ const nestSquad = (action: string, given: Fields): AcceptedInput => {
   if (action !== 'squad.create' || input.directionId === undefined) return { input };
   const { directionId } = take(input, ['directionId']);
   return { input, note: `The squad is not linked to a track yet. Link it with lead.digest tracks:[{id:${JSON.stringify(directionId)},squadIds:["<squadId>"]}].` };
+};
+
+const MAP_FIELDS = ['title', 'files', 'rules', 'run', 'traps', 'commit', 'replace'];
+
+const mapFile = (file: JsonValue): JsonValue => {
+  if (!isString(file)) return isFields(file) ? renamed(file, 'description', 'what') : file;
+  const split = file.indexOf(': ');
+  return split < 0 ? file : { path: file.slice(0, split), what: file.slice(split + 2) };
+};
+
+const renamed = (fields: Fields, from: string, to: string) => {
+  const next = { ...fields };
+  rename(next, from, to);
+  return next;
+};
+
+const mapFields = (input: Fields) => {
+  for (const name of ['areaId', 'areas', 'id']) rename(input, name, 'area');
+  const map = parsed(input.map);
+  if (map !== undefined && !isFields(map)) return input;
+  const merged = { ...take(input, MAP_FIELDS), ...map };
+  const files = parsed(merged.files);
+  if (Array.isArray(files)) merged.files = files.map(mapFile);
+  if (merged.run !== undefined) merged.run = asLines(merged.run);
+  if (isString(merged.traps)) merged.traps = [merged.traps];
+  if (Object.keys(merged).length > 0) input.map = merged;
+  return input;
+};
+
+const areaFields = (input: Fields) => {
+  for (const name of ['areaId', 'areas']) rename(input, name, 'area');
+  input.area = parsed(input.area);
+  if (input.area === undefined) delete input.area;
+  return input;
+};
+
+const reportFields = (input: Fields) => {
+  const map = parsed(input.map);
+  if (!isFields(map)) return input;
+  const learned = { ...map };
+  for (const name of ['missing', 'wrong']) if (isString(learned[name])) learned[name] = [learned[name]];
+  return { ...input, map: learned };
 };
 
 const closing = (fields: Fields) => {
@@ -188,7 +231,10 @@ const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
   'work.name': nameFields,
   'usage.read': usageFields,
   'session.messages': messageFields,
-  'session.create': modelFields,
+  'session.create': (input) => modelFields(areaFields(input)),
+  'map.write': mapFields,
+  'map.read': areaFields,
+  'report.send': reportFields,
   'session.send': modelFields,
   'session.fork': modelFields,
   'memory.save': memoryFields,

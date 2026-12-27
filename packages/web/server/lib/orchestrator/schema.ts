@@ -1,3 +1,8 @@
+export const areaMapsSchema = `
+CREATE TABLE area_maps(project TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project,id));
+CREATE TABLE area_map_sessions(session TEXT PRIMARY KEY, project TEXT NOT NULL, areas TEXT NOT NULL, at INTEGER NOT NULL);
+`;
+
 export const directionSchema = `
 CREATE TABLE lead_directions(owner TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,id));
 CREATE TABLE lead_workers(owner TEXT NOT NULL,member TEXT NOT NULL,parent TEXT NOT NULL,session TEXT NOT NULL,

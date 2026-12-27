@@ -6,7 +6,8 @@ import type { ControlInput, ControlOptions } from './contracts.js';
 import { OpenChamberControlError } from './error.js';
 import { ACTIONS_BY_TOOL } from './actions.js';
 
-export type SquadControl = Pick<ReturnType<typeof createPoolServer>, 'executeAction' | 'readCaller'>;
+export type SquadControl = Pick<ReturnType<typeof createPoolServer>, 'executeAction' | 'readCaller'>
+  & { [Key in 'areaMaps' | 'mailbox']?: ReturnType<typeof createPoolServer>[Key] };
 
 const workTools = ['openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_image',
   'openchamber_usage', 'openchamber_terminal', 'openchamber_actions'];

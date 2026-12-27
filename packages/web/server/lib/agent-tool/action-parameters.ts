@@ -26,6 +26,9 @@ export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeou
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : action === 'squad.create' ? ['squad'] : ['squadId', 'squad']])),
+  'map.write': [...project, 'area', 'map'],
+  'map.read': [...project, 'area'],
+  'map.list': project,
   'projects.list': ['target'],
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
@@ -34,7 +37,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],
   'session.track': ['sessionId'],
-  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'lead', 'target'],
+  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'lead', 'area', 'target'],
   'session.send': [...session, ...dispatch],
   'session.fork': [...session, ...dispatch, 'messageId'],
   'session.status': session,
@@ -115,7 +118,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'workflow.save': ['script', 'overwrite'],
   'workflow.list': [],
   'workflow.answer': ['answer'],
-  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver'],
+  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver', 'map'],
 }));
 
 const DISPATCH_ACTIONS = new Set(['session.create', 'session.send', 'session.fork']);

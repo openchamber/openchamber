@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+import { AREA_PARAMETER_PROPERTIES, LEARNED_PARAMETER } from '../area-maps/actions.js';
 import { workerReport } from '../pools/contracts.js';
 import { workerActions, workerGuidance } from '../pools/worker-policy.js';
 import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
@@ -26,6 +27,7 @@ export const REPORT_PARAMETER_PROPERTIES = {
   minutes: { type: 'integer', minimum: 1, maximum: REPORT_MAX_MINUTES, description: 'waiting: how long that should take' },
   question: { type: 'string', description: 'needs-decision: the decision you need, in plain text' },
   waitOver: { type: 'boolean', description: 'waiting, needs-decision: true when what you reported waiting for before has come or is no longer needed. Left out, that wait goes on with its first report time and first estimate, also across a question and its answer' },
+  map: LEARNED_PARAMETER,
 };
 
 export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands as the last call of every turn. The owner may defer routine results. Decisions and failures go through immediately. A mismatch says what to fix, so call again until accepted, then end your turn.';
@@ -36,9 +38,10 @@ const workerControl = {
   properties: {
     action: { type: 'string', enum: workerActions },
     parameters: {
-      type: 'object', required: ['squadId'],
+      type: 'object',
       properties: {
-        squadId: { type: 'string' },
+        squadId: { type: 'string', description: 'Required for every squad action' },
+        area: { type: 'string', description: 'map.write, map.read: the area id' }, map: AREA_PARAMETER_PROPERTIES.map,
         squad: { type: 'object', description: 'squad.status gives a short overview. squad.result returns all results or accepts {key?,attempt?,after?,limit?}. For squad.message use {to:{task:"pin"},text} even for a finished unnamed worker, or {to:{tasks:["pin","pill"]},text}. Read squad.messages with {after?,limit?}. Use squad.knowledge with {knowledge?,query?,after?,limit?}.' },
       },
     },
@@ -56,7 +59,7 @@ export const SQUAD_REPORT_HOOK = `
         if (!report) return
         draft.tools.openchamber_report = {
           ...report,
-          description: "Include state and summary. For progress or waiting add only evidence; waiting also accepts minutes (estimated duration, 1–1440). Send knowledge and tasks in the final report. Knowledge is only for a rule, path or measured number another task needs. What landed, status and commit messages go in summary or evidence. With needs-decision use question for a decision or help:{task,reason} to ask the owner for another worker. A help request ends your turn and starts nobody. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
+          description: "Include state and summary. For progress or waiting add only evidence; waiting also accepts minutes (estimated duration, 1–1440). Send knowledge and tasks in the final report. Knowledge is only for a rule, path or measured number another task needs. What landed, status and commit messages go in summary or evidence. When your prompt came with an area map, the final report says in map:{missing,wrong} what it lacked or had wrong. With needs-decision use question for a decision or help:{task,reason} to ask the owner for another worker. A help request ends your turn and starts nobody. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
           input: { type: "object", properties: { parameters: ${JSON.stringify(squadParameters)} }, required: ["parameters"] },
         }
       } else if (report?.input?.properties?.parameters) {

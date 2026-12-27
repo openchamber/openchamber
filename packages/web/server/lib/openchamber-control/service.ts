@@ -21,6 +21,7 @@ import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOp
 import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS } from '../nodes/agent-actions.js';
 import { createAgentToolGate } from './agent-tool-gate.js';
 import { createWaitingOn } from './waiting-on.js';
+import { withAreaMaps } from '../area-maps/control.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
 import { readWorkSettings } from '../session-work/settings.js';
@@ -170,7 +171,6 @@ const SCHEDULE_TASK_ID_ACTIONS = new Set([
   'schedule.delete',
   'schedule.toggle',
 ]);
-
 
 const normalizeWaitTimeoutMs = (value: ControlInput['timeout']) => {
   const seconds = value === undefined || value === null ? DEFAULT_WAIT_TIMEOUT_SECONDS : Number(value);
@@ -895,9 +895,9 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const worker = createWorkerGate(poolRuntime);
   const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => {
     await worker.assertAllowed(action, options);
-    return withAssignment(action, input, options, leadActions, now, async () => machineWork && !options.hubCaller
-      ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
-      : executeHere(action, input, contextDirectory, options));
+    return withAreaMaps(action, input, contextDirectory, options, { squads: poolRuntime, projectPath: async (id) => (await projects()).find((project) => project.id === id)?.path }, (given) => withAssignment(action, given, options, leadActions, now, async () => machineWork && !options.hubCaller
+      ? machineWork.route(action, given, contextDirectory, options, (next = given, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
+      : executeHere(action, given, contextDirectory, options)));
   };
 
   const agentTools = createAgentToolGate(dependencies);

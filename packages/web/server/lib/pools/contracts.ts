@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { areaIds, learnedSchema } from '../area-maps/contracts.js';
 import { contextLine } from '../dispatch-results/context.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { parseJsonAnswer } from '../workflows/json-schema.js';
@@ -21,7 +22,7 @@ const role = z.strictObject({
 const task = z.strictObject({
   key, brief: text, role: key.default('execute'), dependsOn: z.array(key).max(200).default([]),
   dependencyConditions: z.record(key, z.enum(['result', 'pass', 'accepted'])).optional(),
-  title, worker, resources, acceptance: text.optional(), requireAcceptance: z.boolean().optional(),
+  title, worker, area: areaIds.optional(), resources, acceptance: text.optional(), requireAcceptance: z.boolean().optional(),
   phases: z.array(z.strictObject({ name: key, brief: text, resources })).min(1).max(16).optional(),
   verifies: key.optional(), maxRework: z.number().int().min(0).max(8).optional(),
   followUp: z.strictObject({ squadId: key, key, attempt: z.number().int().positive(), findingId: key }).optional(),
@@ -54,7 +55,7 @@ export const answerInput = z.union([
   z.strictObject({ key, answer: text }),
   helpDecision.extend({ decision: z.literal('decline') }),
   helpDecision.extend({ decision: z.literal('approve'), helper: task.pick({
-    key: true, title: true, brief: true, role: true, resources: true, acceptance: true,
+    key: true, title: true, brief: true, role: true, area: true, resources: true, acceptance: true,
   }).optional() }),
 ]);
 export const decisionInput = z.strictObject({ key, reason: text });
@@ -73,7 +74,7 @@ export const report = z.strictObject({
 export const helpPrefix = '[squad-help]';
 export const workerReport = report.extend({
   help: z.strictObject({ task: text.max(3900), reason: text.max(3900) }).optional(),
-  artifacts: artifactInputs.optional(), knowledge: facts.optional(), tasks: tasks.optional(),
+  artifacts: artifactInputs.optional(), map: learnedSchema.optional(), knowledge: facts.optional(), tasks: tasks.optional(),
 }).superRefine((value, context) => {
   if (value.help && (value.state !== 'needs-decision' || value.question || value.target || value.tasks?.length || value.outcome)) {
     context.addIssue({ code: 'custom', message: 'Request help with state needs-decision, summary and help:{task,reason}. Only the owner can assign the helper.' });

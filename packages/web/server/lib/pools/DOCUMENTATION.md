@@ -24,7 +24,8 @@ turn ends. A lost connection never authorizes a second writer.
 `squad.status`, `squad.result`, `squad.messages`, `squad.message` and
 `squad.knowledge` accept the owner or a worker on this squad. A local worker
 must match the session and attempt. A remote call also matches the assigned
-machine and task. Only knowledge calls from older single-use sessions can
+machine and task. `map.*` goes to `../area-maps/` by session, without a squad
+id. Only knowledge calls from older single-use sessions can
 omit the plugin's fence. The worker loses access on its final report or
 turn result. Only the owner can read a finished squad or change settings.
 Workers can inspect every task's brief, criteria, summaries and evidence
@@ -298,7 +299,8 @@ The queue snapshot only stages new facts. Saving it also commits them to
 `pool_facts`, unique by squad and trimmed text, keeping the first author's
 task, session and attempt. Opening a pre-table store moves existing inline
 facts in order in one transaction. A new claim includes up to 20 recent
-entries within 5,000 characters, each cut at 800 with a pointer to the whole. The archive stays searchable by source or
+entries within 5,000 characters, each cut at 800 with a pointer to the whole. A task with `area` gets the newest
+20 that name its area or one of its files instead. The archive stays searchable by source or
 text. `after` is the last returned id for that query, including when the
 response budget ends the page before the requested limit.
 
@@ -375,3 +377,15 @@ Test and measurement data are plain text. Other files are downloads.
 Both machines check `remoteMachineFiles` on remote submission and again
 on each cross-machine read, including files saved before a policy change.
 The user can still open the queue and task details without fetching bytes.
+
+### Why area maps are read before the claim
+
+`claim` runs inside the SQLite write lock, and comparing a map with HEAD starts
+git. A pass that meets a task whose map is not read yet skips the rest of that
+squad's queue, which keeps its order, and serves the other squads. Then
+`areas.ts` reads the maps outside the transaction and starts another pass with
+them. Reading before every pass was rejected: one hung git would stop deliveries,
+stops and squads without maps. After 15 seconds, or when git fails, the task
+starts with one line that tells the worker to use `map.read`. The owner's actions check that a named area exists before anything is
+saved. A task a remote worker reports skips that check, so a missing map shows up
+in the prompt of its worker as one line with the known areas.

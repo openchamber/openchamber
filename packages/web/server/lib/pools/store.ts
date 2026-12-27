@@ -197,7 +197,7 @@ export function createPoolStore(dataDir: string) {
   return { active, owned, get, transaction, details, plans,
     saveArtifacts: (poolId: string, key: string, inputs: Parameters<typeof saveArtifacts>[3], captured: Parameters<typeof saveArtifacts>[4]) =>
       saveArtifacts(open(), poolId, key, inputs, captured),
-    latest: (id: string) => latest(open(), id),
+    latest: (id: string, terms?: string[]) => latest(open(), id, terms),
     page: (id: string, input: Parameters<typeof page>[2]) => page(open(), id, input),
     exists, close() { connection?.close(); connection = undefined; checkedBodies.clear(); } };
 }

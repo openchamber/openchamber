@@ -458,9 +458,11 @@ constructor retains its existing `Object.assign` behavior.
   and current fence. Control takes the squad id from that link and passes the
   message and call ids as one retry key. The queue checks the active claim
   again when writing. Ordinary `report.send` stays with `session-report.ts`.
+- `map.*`, `area` on `session.create` and `map` in an ordinary report are handled
+  before routing by `../area-maps/control.ts`, so maps stay on the calling machine.
 - Before routing a tool call to another machine or starting an assignment,
-  check the calling session. Squad workers have five Squad actions and the
-  report tool. Their other work tools follow session permissions. Project
+  check the calling session. Squad workers have five Squad actions, the
+  three `map.*` actions and the report tool. Their other work tools follow session permissions. Project
   actions run outside control and use the same check before dispatch.
 
 - A directory whose OpenCode configuration runs untrusted code requires the

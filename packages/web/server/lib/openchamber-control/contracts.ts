@@ -85,6 +85,8 @@ export interface ControlInput {
   selectedKey?: unknown;
   squadId?: unknown;
   squad?: unknown;
+  area?: unknown;
+  map?: unknown;
   name?: unknown;
   title?: unknown;
   model?: unknown;

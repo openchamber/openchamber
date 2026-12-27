@@ -650,7 +650,7 @@ describe('managed agent tool runtime', () => {
     const { openchamber_report: report } = await loadTools(dataDir, 'report-tool');
     expect(report.options).toEqual({ codemode: false });
     const parameters = report.input.properties.parameters.properties;
-    expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver']);
+    expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver', 'map']);
     expect(parameters.state.enum).toContain('progress');
     expect(managedPermissionRules({ includeControl: true, includeWorkflow: true })).toEqual([
       { action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' },
@@ -781,7 +781,7 @@ describe('managed agent tool runtime', () => {
       draft.tools.opencode_worktree_remove = {};
       await hooks.context(draft);
       expect(draft.tools).not.toHaveProperty('opencode_worktree_remove');
-      expect(draft.tools.openchamber.input.properties.action.enum).toEqual(['squad.status', 'squad.result', 'squad.knowledge', 'squad.message', 'squad.messages']);
+      expect(draft.tools.openchamber.input.properties.action.enum).toEqual(['squad.status', 'squad.result', 'squad.knowledge', 'squad.message', 'squad.messages', 'map.read', 'map.write', 'map.list']);
       expect(draft.tools.openchamber_report.description).toContain('minutes');
       expect(draft.tools.openchamber_report.input.properties.parameters.properties.minutes.maximum).toBe(1440);
       expect(tools.openchamber.input.properties.action.enum).toContain('session.create');

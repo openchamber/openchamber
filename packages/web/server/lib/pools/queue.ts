@@ -255,7 +255,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
           continue;
         }
         pool.tasks[index] = { ...task, worker: undefined, title: undefined, phases: undefined, phaseIndex: undefined,
-          verifies: undefined, followUp: undefined, linkedFinding: undefined, maxRework: undefined, requireAcceptance: undefined,
+          verifies: undefined, area: undefined, followUp: undefined, linkedFinding: undefined, maxRework: undefined, requireAcceptance: undefined,
           dependencyConditions: undefined, acceptance: undefined, ...replacement };
       }
       if (input.limit) pool.limit = input.limit;
@@ -391,7 +391,7 @@ function finish(pool: Pool) {
     text: completionNote(pool) });
 }
 
-function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string) {
+function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string, areaText: string) {
   const phase = item.phases?.[item.phaseIndex ?? 0];
   const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
   return [
@@ -410,9 +410,10 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     `Goal: ${pool.goal}`, `Role: ${profile.name}. ${profile.instructions ?? ''}`,
     `Available roles: ${pool.roles.map(r => r.name).join(', ')}. Existing keys: ${pool.tasks.map(t => t.key).join(', ')}`,
     `Task ${item.key}: ${item.brief}`, `Acceptance: ${item.acceptance ?? 'Report evidence of your result.'}`,
+    areaText,
     `Owner answer: ${item.answer ?? ''}`, taskInputs(pool, item),
-    `Shared facts: ${JSON.stringify(recent)}`,
-    `During this task use openchamber squad.knowledge with squadId "${shownId(pool.poolId)}" and squad:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. Active workers receive batched updates. Write a fact only if it is a rule, path or measured number another task needs. Query for it first and skip it if someone already wrote it. An empty knowledge list is fine.`,
+    `Shared facts${areaText ? ' about your area' : ''}: ${JSON.stringify(recent)}`,
+    `During this task use openchamber squad.knowledge with squadId "${shownId(pool.poolId)}" and squad:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.newest}. When hasMore use the returned after. Active workers receive batched updates. Write a fact only if it is a rule, path or measured number another task needs. Query for it first and skip it if someone already wrote it. An empty knowledge list is fine.`,
   ].filter(Boolean).join('\n');
 }
 
@@ -464,12 +465,12 @@ export function* eligibleTasks(pool: Pool, held: Held, candidate?: Item) {
   }
 }
 
-export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof latest> = () => ({ facts: [], newest: 0, omitted: 0 }), candidate?: Item) {
+export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof latest> = () => ({ facts: [], newest: 0, omitted: 0 }), candidate?: Item, areaText = '') {
   for (const { item, profile } of eligibleTasks(pool, held, candidate)) {
     const facts = recent();
     const fence = randomUUID();
     item.attempt = { fence, profile, ...resumeWorker(pool, item, profile), knowledgeAfter: facts.newest,
-      prompt: prompt(pool, item, profile, facts, fence), admitted: false, claimedAt: Date.now() };
+      prompt: prompt(pool, item, profile, facts, fence, areaText), admitted: false, claimedAt: Date.now() };
     if (item.history?.at(-1)?.requestedHelp) delete item.answer;
     delete item.continueAfterQuestion;
     item.state = 'running';

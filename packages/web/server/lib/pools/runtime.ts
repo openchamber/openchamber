@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assertArea, createAreaMaps, type AreaMaps, type AttachedMaps } from '../area-maps/runtime.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
@@ -15,10 +16,12 @@ import type { SquadNote } from '../watch/contracts.js';
 import { shown, shownId, shownNote, storedId } from './names.js';
 import { poolStatus, type UsageOf } from './status.js';
 import { createPoolStore, type PoolPlan } from './store.js';
+import { areasNamed, areaKey, prepareAreas } from './areas.js';
 import { createSupervision, recordReport, type PoolEvents } from './supervision.js';
 
 interface Options {
   dataDir: string;
+  areaMaps?: AreaMaps | undefined;
   local: WorkflowAgentSessions;
   machines: () => MachineAgentPort | null;
   postSynthetic: (session: string, body: SyntheticMessage) => Promise<void>;
@@ -46,11 +49,13 @@ function elsewhere(pool: { pid?: number | undefined }) {
 
 export function createPoolRuntime(options: Options) {
   const store = createPoolStore(options.dataDir);
+  const { areaMaps = createAreaMaps({ dataDir: options.dataDir }) } = options;
   const agents = createWorkflowAgentRouter(options);
   const live = new Map<string, AbortController>();
   const delivering = new Set<string>();
   const rotatedNotes = new Set<string>();
   let closed = false;
+  let preparing = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const list = store.owned;
   function later() {
@@ -232,8 +237,9 @@ export function createPoolRuntime(options: Options) {
     });
   }
 
-  function schedule(enabled: boolean) {
-    if (closed) return;
+  function schedule(enabled: boolean, maps: ReadonlyMap<string, AttachedMaps>) {
+    if (closed) return false;
+    const unprepared = new Set<Pool>();
     const active = store.transaction(save => {
       const plans = store.plans();
       const held = heldResources(plans);
@@ -253,10 +259,16 @@ export function createPoolRuntime(options: Options) {
         pool.pid = process.pid;
       }
       if (enabled) {
-        const candidates = ours.flatMap(pool => [...eligibleTasks(pool, held)].map(({ item }) => ({ pool, item })));
+        const candidates = ours.flatMap(pool => [...eligibleTasks(pool, held)].map(({ item, profile }) => ({ pool, item, profile })));
         candidates.sort((a, b) => (a.item.queuedAt ?? 0) - (b.item.queuedAt ?? 0));
-        for (const { pool, item } of candidates) {
-          if (!claim(pool, held, () => store.latest(pool.poolId), item)) continue;
+        for (const { pool, item, profile } of candidates) {
+          if (unprepared.has(pool)) continue;
+          const map = item.area?.length ? maps.get(areaKey(pool, item, profile)) : undefined;
+          if (item.area?.length && !map) {
+            unprepared.add(pool);
+            continue;
+          }
+          if (!claim(pool, held, () => store.latest(pool.poolId, map?.terms), item, map?.text)) continue;
           if (item.attempt) item.attempt.reportRequired = true;
           changed.add(pool);
           for (const id of resourcesFor(item)) held.set(id, { poolId: pool.poolId, key: item.key });
@@ -287,11 +299,25 @@ export function createPoolRuntime(options: Options) {
       if (enabled) access.flush(pool);
       for (const note of pool.outbox) void deliver(pool, note);
     }
+    return unprepared.size > 0;
   }
 
-  function wake() {
+  function prepare() {
+    if (preparing) return;
+    preparing = true;
+    void prepareAreas(store, areaMaps, elsewhere).finally(() => { preparing = false; }).then(pass, (error) => {
+      console.warn('[squad] Could not read area maps:', reason(error));
+      later();
+    });
+  }
+
+  function wake() { pass(new Map()); }
+
+  function pass(maps: ReadonlyMap<string, AttachedMaps>) {
     if (closed || !store.exists()) return;
-    void options.enabled().then(schedule).catch(error => {
+    void options.enabled().then((enabled) => {
+      if (schedule(enabled, maps)) prepare();
+    }).catch(error => {
       console.warn('[squad] Could not schedule:', reason(error));
       later();
     });
@@ -315,10 +341,11 @@ export function createPoolRuntime(options: Options) {
   }
 
   function receiveReport(session: string, id: string, input: ReturnType<typeof readWorkerReport>, remote?: Remote, poolFence?: string, poolReportId?: string) {
-    const { artifacts, help, ...body } = input;
+    const { artifacts, help, map, ...body } = input;
     const fence = remote?.fence ?? z.string().min(1).parse(poolFence);
     const reportId = z.string().min(1).max(512).optional().parse(remote?.reportId ?? poolReportId);
     let duplicate = false;
+    let learned: { directory: string; areas: string[]; source: string } | undefined;
     const accepted = update(id, pool => {
       const task = pool.tasks.find(t => t.state === 'running' && t.attempt?.fence === fence);
       const attempt = task?.attempt;
@@ -330,7 +357,9 @@ export function createPoolRuntime(options: Options) {
       }
       if (attempt.report) throw new OpenChamberControlError('Your final report for this attempt is already accepted. Nothing more to send, end your turn.', 409);
       if (attempt.delivered || attempt.resolution) return false;
+      if (map) assertArea(task.area ?? [], map);
       attempt.sessionId = session;
+      learned = { directory: pool.directory, areas: task.area ?? [], source: `${shownId(id)}/${task.key}` };
       if (reportId) (attempt.reportIds ??= []).push(reportId);
       const report: Report = { ...body, knowledge: body.knowledge ?? [], tasks: body.tasks ?? [] };
       if (help) {
@@ -364,6 +393,12 @@ export function createPoolRuntime(options: Options) {
     if (!accepted) throw new OpenChamberControlError('Only the active worker may report for this attempt', 403);
     supervision.reported(fence);
     if (!remote && artifacts?.length) discardStagedArtifacts(fence, artifacts);
+    if (map && learned) {
+      void areaMaps.learn(learned.directory, learned.areas, map, learned.source).then((refused) => {
+        if (refused) console.warn(`[squad] ${refused}`);
+      }).catch((error) => console.warn('[squad] Could not save map corrections:', reason(error)));
+      if (!map.area && !learned.areas.length) return { accepted: true, note: 'map was not saved: this task had no area map.' };
+    }
     return { accepted: true };
   }
 
@@ -374,7 +409,11 @@ export function createPoolRuntime(options: Options) {
   async function executeAction(action: string, input: { squad?: unknown; squadId?: unknown; poolFence?: unknown; poolReportId?: unknown }, owner?: string | null) {
     if (!owner || !await options.enabled()) throw new OpenChamberControlError('A squad needs an enabled control tool and a calling session', 403);
     const id = () => storedId(z.string().min(1).parse(input.squadId));
+    const checkAreas = async (directory: string | undefined) => {
+      if (directory) await areaMaps.assertKnown(directory, areasNamed(z.json().optional().parse(input.squad)));
+    };
     if (['squad.knowledge', 'squad.message', 'squad.messages', 'squad.status', 'squad.result', 'report.send'].includes(action)) {
+      if (action === 'report.send') await checkAreas(store.get(id())?.directory);
       return workerAction(owner, id(), action, z.json().parse(input.squad ?? {}), undefined,
         z.string().optional().parse(input.poolFence), z.string().optional().parse(input.poolReportId));
     }
@@ -386,6 +425,7 @@ export function createPoolRuntime(options: Options) {
       if (!pool || pool.owner !== owner) throw new OpenChamberControlError('Squad not found for this owner', 404);
       return pool;
     };
+    await checkAreas(action === 'squad.create' ? directory : owned().directory);
     const result = store.transaction(save => {
       if (action === 'squad.create') {
         const pool = create(owner, directory, parseSquadInput(action, createInput, input.squad));
@@ -431,6 +471,7 @@ export function createPoolRuntime(options: Options) {
       }
     });
     supervision.shutdown();
+    areaMaps.close();
     store.close();
   }
   const nodes = () => store.plans().flatMap(p => p.workers.flatMap(worker => worker.machine?.nodeId ?? []));
