@@ -93,6 +93,25 @@ const steps = {
       socket.onclose = () => say(`closed:${kind}`);
     }
   },
+  burst: () => {
+    const got: number[] = [];
+    let waiting = 0;
+    const write = async (frame: Uint8Array) => {
+      if (waiting === 8) throw new Error("WebSocket command queue is full");
+      waiting += 1;
+      await turn();
+      waiting -= 1;
+      got.push(frame[0]!);
+    };
+    Object.assign(Routes, { terminalSocket: async () => ({ write, read: () => new Promise(() => undefined), close: async () => { got.push(-1); } }) });
+    const socket = openConnectedSocket("ws://first.test/socket", "terminal");
+    socket.onerror = () => say("burst:lost");
+    socket.onclose = () => say(`burst:${got.join(" ")}`);
+    socket.onopen = () => {
+      for (let letter = 0; letter < 40; letter += 1) socket.send(new Uint8Array([letter]));
+      socket.close();
+    };
+  },
   "space-port": () => void tunnelCommands("w").get("desktop_dev_tunnel_open")?.({ baseUrl: FIRST, port: 3000, spaceId: "0123456789ab" })
     .then(() => say("space-port"), (error: Error) => say(`space-port:${error.message}`)),
   "two-steps": () => {

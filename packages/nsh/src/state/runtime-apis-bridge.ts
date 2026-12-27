@@ -93,6 +93,7 @@ export function openConnectedSocket(url: string, kind: SocketKind): RelayTunnelW
   let connection: Awaited<ReturnType<typeof Routes.terminalSocket>> | null = null;
   let state = 0;
   let phase = "upgrade";
+  let written = Promise.resolve();
   const finish = (code: number, reason = "") => {
     if (state === 3) return;
     state = 3;
@@ -118,7 +119,9 @@ export function openConnectedSocket(url: string, kind: SocketKind): RelayTunnelW
       const frame = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data)
         ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
         : data;
-      const sending = connection.write(frame);
+      const open = connection;
+      const sending = written.then(() => open.write(frame));
+      written = sending;
       const inputTrace = kind === "terminal" ? terminalTrace() : undefined;
       if (inputTrace && isTerminalWriteFrame(frame)) {
         inputTrace.inputSeen = true;
@@ -135,7 +138,8 @@ export function openConnectedSocket(url: string, kind: SocketKind): RelayTunnelW
       if (state >= 2) return;
       state = 2;
       if (!connection) { finish(code, reason); return; }
-      void connection.close(code, reason).then(() => finish(code, reason), () => finish(1006));
+      const open = connection;
+      void written.catch(() => undefined).then(() => open.close(code, reason)).then(() => finish(code, reason), () => finish(1006));
     },
   };
   const forgetInstanceEnd = subscribeRuntimeInstanceEnded(() => socket.close());

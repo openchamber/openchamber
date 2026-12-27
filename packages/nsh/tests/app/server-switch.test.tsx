@@ -308,6 +308,13 @@ describe("switching servers while the app runs", () => {
     expect(lines(app).filter((line) => /^(up|down)/.test(line))).toEqual(["up:local:http://first.test", "down:local:now local", "up:host:b:http://b.test"]);
   });
 
+  test("letters typed faster than the socket sends them all arrive in order, before it closes", async () => {
+    const app = await start();
+    await app.press("id:burst");
+    await app.waitUntil(() => lines(app).some((line) => line.startsWith("burst:")));
+    expect(lines(app).filter((line) => line.startsWith("burst:"))).toEqual([`burst:${[...Array(40).keys(), -1].join(" ")}`]);
+  });
+
   test("a socket asked for on an earlier connection is refused", async () => {
     const app = await start();
     await app.press("id:a");
