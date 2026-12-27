@@ -4,7 +4,7 @@
 //! the row and the id changes, they follow it.
 
 use nsh_base::{
-    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewLink, TextViewLinkLooks, TextViewLinkPressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
+    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewFormulaSizes, TextViewLink, TextViewLinkLooks, TextViewLinkPressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
     TextViewBlockWindow, TextViewGrowth, TextViewImageContext, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
@@ -254,6 +254,19 @@ fn task_text(prose_size: f32, indent: f32) -> impl Fn() -> Points + Copy + 'stat
     move || px(TASK_BOX + ((0.35 + SPACE_EM) * prose_size - indent) * interface_scale())
 }
 
+/// The points per em of a formula in the text of `part`: KaTeX's stylesheet
+/// sets formulas 1.21 times the size of the text around them.
+fn formula_size(part: TextViewPart, prose_size: f32) -> f32 {
+    let text = match part {
+        TextViewPart::Heading1 => 20.0,
+        TextViewPart::Heading2 => 18.0,
+        TextViewPart::Heading3 => 16.0,
+        TextViewPart::Heading4 | TextViewPart::Heading5 | TextViewPart::Heading6 | TextViewPart::TableCell => 14.0,
+        _ => prose_size,
+    };
+    text * 1.21
+}
+
 fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, plain_code_links: bool, folded: impl Fn() -> bool + Copy + 'static) -> TextViewParts {
     let unfolded = move |size: f32| move || if folded() { px(0.0) } else { rem(size)() };
     let (prose_line, block_line) = (line_of(prose_size), line_of(block_line_size(prose_size, phone)));
@@ -497,6 +510,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     if kind.as_ref() == "user" {
         provide_context(MarkdownPlugins::new().with(LinkChips(move |href: &str| is_session(href) || is_reference(href))));
     }
+    provide_context(TextViewFormulaSizes::new(move |part| formula_size(part, prose) * interface_scale()));
     let link_keys = ImageKeys::default();
     provide_context(TextViewLinkLooks::new(move |link: &TextViewLink| {
         part_links::look(link, &link_keys, props.file_links, props.render_link_icon, props.render_install_link, move |press| cx.emit(PartTextEvent::FileLinkPress(press)))

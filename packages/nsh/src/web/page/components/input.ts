@@ -22,6 +22,8 @@ const OWN = new Set([...CONFIG, ...EVENTS, "value", "defaultValue", "decorations
 const APP_NAMES = new Map([["onChangeText", "onChange"], ["onSubmitEditing", "onSubmit"]]);
 const RESIZES = ["value", "class", "style", "onContentSizeChange"];
 
+const ownDirection = (props: Values): Value => fieldsOf(props.style).writingDirection ?? "auto";
+
 const orElse = (value: Value, otherwise: Value): Value => value ?? otherwise;
 
 function configOf(props: Values): Values {
@@ -42,6 +44,7 @@ function configOf(props: Values): Values {
     pasteMaxSize: props.pasteMaxSize,
     selectTextOnFocus: props.selectTextOnFocus === true,
     noIndicator: props.scrollbar === false || isRecord(props.scrollbar),
+    direction: ownDirection(props),
   };
 }
 
@@ -234,7 +237,7 @@ export function createInput(tools: PieceKit): () => PageElement {
       props = next;
       const changed = new Set([...Object.keys(before), ...Object.keys(next)].filter((name) => before[name] !== next[name]));
       const drawn = current;
-      if (first || [...changed].some((name) => CONFIG.has(name))) {
+      if (first || [...changed].some((name) => CONFIG.has(name)) || ownDirection(before) !== ownDirection(next)) {
         field.config(configOf(next), inline());
         dress(current!);
       }

@@ -1,0 +1,680 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 8f602bd..b7f6930 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -11968,6 +11968,9 @@ impl<M: TextEngine> Core<M> {
+                         node.rtl && !node.text_style.text_align_physical,
+                     );
+                     config.rtl = node.text_style.writing_direction.unwrap_or(node.rtl);
++                    config.direction_set = node.text_style.writing_direction.is_some();
++                    config.logical_align = (!node.text_style.text_align_physical)
++                        .then(|| node.text_style.text_align.unwrap_or_default());
+                     config.locale = Some(self.components.shaping_locale);
+                     // A built-in bar takes the indicator's place.
+                     config.scrollbar_visible =
+diff --git a/crates/nsh-core/src/js/host.rs b/crates/nsh-core/src/js/host.rs
+index e7f9f00..b2c3463 100644
+--- a/crates/nsh-core/src/js/host.rs
++++ b/crates/nsh-core/src/js/host.rs
+@@ -753,6 +753,8 @@ export interface InputDecoration {
+   maxWidth?: number;
+   /** The icon keeps its document's colors, untinted. */
+   iconOriginal?: boolean;
++  /** On the web: the range reads left to right apart from the text around it, whatever its line's direction (code, a path). */
++  ltr?: boolean;
+ }
+ 
+ /** A decoration of an input's text was pressed (`onDecorationPress`). */
+diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
+index f3a91a4..c21f1c0 100644
+--- a/crates/nsh-core/src/js/host_values.rs
++++ b/crates/nsh-core/src/js/host_values.rs
+@@ -828,7 +828,7 @@ pub(crate) fn selection<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop>
+ /// borderRadius, height, fontWeight, fontStyle, fontScale, spaceAfter, icon,
+ /// iconColor, iconInset, iconSize, label, labelInset, underline,
+ /// strikethrough, hidden, collapsed, atomic, block, key, cursor,
+-/// borderStyle, margin, maxWidth, iconOriginal }]`,
++/// borderStyle, margin, maxWidth, iconOriginal, ltr }]`,
+ /// sorted by `start`; an entry without a range, or with an empty one, is
+ /// left out.
+ pub(crate) fn decorations<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
+@@ -905,6 +905,7 @@ fn decoration<I: HostInput>(item: &I) -> Option<crate::InputDecoration> {
+     d.margin = number("margin").unwrap_or(0.0).max(0.0) as f32;
+     d.max_width = number("maxWidth").unwrap_or(0.0).max(0.0) as f32;
+     d.icon_original = flag("iconOriginal");
++    d.ltr = flag("ltr");
+     Some(d)
+ }
+ 
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+index cd4545f..fe2bcd9 100644
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -722,6 +722,9 @@ pub struct InputDecoration {
+     pub max_width: f32,
+     /// The icon keeps the colors of its document (a file type's), untinted.
+     pub icon_original: bool,
++    /// The range reads left to right apart from the text around it, whatever
++    /// its line's direction: code, a path (web).
++    pub ltr: bool,
+ }
+ 
+ /// Everything about a text input except its text.
+@@ -780,6 +783,12 @@ pub struct InputConfig {
+     pub auto_fill: crate::ops::AutoFill,
+     /// The text runs right to left.
+     pub rtl: bool,
++    /// `rtl` is the app's (`writingDirection`), not the layout's: a text of
++    /// another direction keeps it.
++    pub direction_set: bool,
++    /// The alignment before the layout's direction moved it, where left is
++    /// the start and right the end; `None` for one that names a side.
++    pub logical_align: Option<TextAlign>,
+     /// Active BCP 47 locale for platform glyph selection (such as CJK Han unification variants).
+     pub locale: Option<crate::platform::Locale>,
+     /// No caret is drawn (`caret={false}`).
+@@ -853,6 +862,8 @@ impl Default for InputConfig {
+             caret_color: None,
+             auto_fill: crate::ops::AutoFill::Default,
+             rtl: false,
++            direction_set: false,
++            logical_align: Some(TextAlign::Auto),
+             locale: None,
+             caret_hidden: false,
+             accessory_id: None,
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index e8be4f8..e1ec488 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1047,19 +1047,26 @@ fn input_json(c: &InputConfig) -> String {
+     if c.select_text_on_focus {
+         s.push_str(",\"selectTextOnFocus\":true");
+     }
++    if !c.direction_set {
++        s.push_str(",\"direction\":\"auto\"");
++    }
+     s.push('}');
+     s
+ }
+ 
+-/// The CSS of a field's text: its style, alignment, line height, the
+-/// placeholder's color (`--ph`) and the caret's.
++/// The CSS of a field's text: its style, direction, alignment, line height,
++/// the placeholder's color (`--ph`) and the caret's.
+ fn field_css(c: &InputConfig) -> String {
+     let mut css = text_css(&c.style, None, false);
+-    match c.align {
+-        nsh_core::TextAlign::Center => css.push_str("text-align:center;"),
+-        nsh_core::TextAlign::Right => css.push_str("text-align:right;"),
+-        _ => css.push_str("text-align:left;"),
+-    }
++    css.push_str(if c.rtl { "direction:rtl;" } else { "direction:ltr;" });
++    // `start` and `end` follow the text where it reads the other way.
++    css.push_str(match (c.logical_align, c.align) {
++        (_, nsh_core::TextAlign::Center) => "text-align:center;",
++        (Some(nsh_core::TextAlign::Right), _) => "text-align:end;",
++        (Some(_), _) => "text-align:start;",
++        (None, nsh_core::TextAlign::Right) => "text-align:right;",
++        (None, _) => "text-align:left;",
++    });
+     if c.style.line_height.0 > 0.0 {
+         let _ = write!(css, "line-height:{}px;", c.style.line_height.0);
+     }
+diff --git a/crates/nsh-platform-web/src/encode/input.rs b/crates/nsh-platform-web/src/encode/input.rs
+index b934002..5c3558a 100644
+--- a/crates/nsh-platform-web/src/encode/input.rs
++++ b/crates/nsh-platform-web/src/encode/input.rs
+@@ -110,6 +110,7 @@ pub(crate) fn decorations_json(
+         flag(&mut s, "pointer", d.pointer && d.key.is_some());
+         flag(&mut s, "dashed", d.border_dashed);
+         flag(&mut s, "iconOriginal", d.icon_original);
++        flag(&mut s, "ltr", d.ltr);
+         s.push('}');
+     }
+     s.push(']');
+@@ -162,6 +163,7 @@ mod tests {
+         code.start = 30;
+         code.end = 36;
+         code.weight = Some(600);
++        code.ltr = true;
+         // A pointer without a key hears nothing: none is sent.
+         code.pointer = true;
+         // As `encode.rs` writes colors.
+@@ -180,7 +182,7 @@ mod tests {
+                 r##"[{"start":4,"end":21,"backgroundColor":"#f7f6f4","borderColor":"rgba(228,225,223,0.525)","borderRadius":6,"##,
+                 r##""height":15.925,"fontScale":0.875,"margin":1,"maxWidth":288,"label":"retry \"ts\"","key":"chip-0","##,
+                 r##""atomic":true,"pointer":true,"dashed":true,"iconOriginal":true},"##,
+-                r##"{"start":30,"end":36,"fontWeight":600}]"##,
++                r##"{"start":30,"end":36,"fontWeight":600,"ltr":true}]"##,
+             ),
+         );
+         assert_eq!(decorations_json(&[], css_color), "[]");
+diff --git a/crates/nsh-platform-web/web/inline-input-browser.test.mjs b/crates/nsh-platform-web/web/inline-input-browser.test.mjs
+index a65b439..5a46940 100644
+--- a/crates/nsh-platform-web/web/inline-input-browser.test.mjs
++++ b/crates/nsh-platform-web/web/inline-input-browser.test.mjs
+@@ -294,6 +294,166 @@ test('inline chip editing keeps the real value through clipboard, caret movement
+   });
+ });
+ 
++test('each line reads from the side of most of its words', { skip: !chromium }, async () => {
++  await withPage(async ({ evaluate, key, send }) => {
++    const insert = async (text) => { await send('Input.insertText', { text }); await sleep(60); };
++    const enter = async () => {
++      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
++      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
++      await sleep(60);
++    };
++    const text = () => evaluate('t.field.value');
++    const range = () => evaluate('[t.field.selectionStart, t.field.selectionEnd]');
++    // Per word: where it stands in the field, from its left edge.
++    const words = () => evaluate(`(() => {
++      const out = {}, box = t.field.getBoundingClientRect(), range = document.createRange();
++      const walk = document.createTreeWalker(t.field, 4);
++      while (walk.nextNode()) for (const m of walk.currentNode.data.matchAll(/[\\p{L}\\d.]+/gu)) {
++        range.setStart(walk.currentNode, m.index); range.setEnd(walk.currentNode, m.index + m[0].length);
++        const r = range.getBoundingClientRect();
++        out[m[0]] = [Math.round(r.left - box.left), Math.round(box.right - r.right), Math.round(r.top - box.top)];
++      }
++      return out;
++    })()`);
++    const caret = () => evaluate('(() => { const [x, , , h] = t.player.caretBounds(t.el, t.field); return [Math.round(x), h > 0]; })()');
++    // `page`: the direction of the layout, which the field's own rule carries.
++    const reset = async (direction, page = 'ltr') => {
++      await evaluate(`t.player.apply([['css', 'i1f', 'direction:${page};text-align:start;'],
++        ['in', 1, { ...t.config, direction: ${JSON.stringify(direction)} }, 'i1f'], ['iv', 1, '', t.field._count]]); t.field.focus()`);
++      await sleep(30);
++    };
++    await evaluate(`t.config = { multiline: true, editable: true, submit: 'newline', placeholder: '', autoCorrect: false, autoCapitalize: 'none' }`);
++    await reset('auto');
++
++    await insert('then run it');
++    assert.equal(await evaluate('t.field.innerHTML'), 'then run it', 'Latin text gets no elements');
++    assert.equal((await words()).then[0], 6);
++    await reset('auto');
++
++    await insert('إصلاح في retry.ts ثم');
++    let at = await words();
++    assert.equal(at['إصلاح'][1], 6);
++    assert.ok(at['retry.ts'][0] < at['في'][0] && at['ثم'][0] < at['retry.ts'][0], JSON.stringify(at));
++    assert.ok((await caret())[0] <= at['ثم'][0] + 1, 'the caret follows the last letter');
++    await key('Home', 'Home', 36);
++    await insert('x');
++    assert.equal(await text(), 'xإصلاح في retry.ts ثم');
++    assert.equal(await evaluate('t.field.dataset.lines'), 'rtl');
++    assert.ok((await words())['ثم'][0] < (await words())['في'][0]);
++    await key('End', 'End', 35);
++
++    await enter();
++    assert.equal(await evaluate('t.field.dataset.lines'), 'mixed', 'an empty line is left to right');
++    assert.ok((await caret())[0] < 12, `caret of the empty line: ${await caret()}`);
++    at = await words();
++    assert.ok(at['ثم'][0] < at['في'][0], 'the mark keeps the first line right to left');
++    await insert('then test');
++    at = await words();
++    assert.equal(at.then[0], 6);
++    assert.ok(at['ثم'][0] < at['في'][0] && at['في'][1] < 60, JSON.stringify(at));
++    assert.equal(await text(), 'xإصلاح في retry.ts ثم\nthen test');
++    assert.deepEqual(await range(), [31, 31]);
++    assert.equal(await evaluate(`t.field.querySelectorAll('.nsh-line').length`), 1);
++
++    await enter();
++    await insert('run الاختبار الآن');
++    assert.equal(await text(), 'xإصلاح في retry.ts ثم\nthen test\nrun الاختبار الآن');
++    at = await words();
++    assert.ok(at.run[1] <= 6 && at['الآن'][0] < at['الاختبار'][0], `the third line reads from the right: ${JSON.stringify(at)}`);
++    await insert('!');
++    assert.equal(await text(), 'xإصلاح في retry.ts ثم\nthen test\nrun الاختبار الآن!');
++
++    const seen = [await text()];
++    for (let i = 0; i < 12 && await text(); i++) {
++      await evaluate(`document.execCommand('undo')`);
++      await sleep(30);
++      if (seen.at(-1) !== await text()) seen.push(await text());
++    }
++    assert.equal(await text(), '');
++    assert.ok(seen.every((value) => seen[0].startsWith(value) || value.startsWith('إصلاح')), JSON.stringify(seen));
++
++    // A chip and code stand apart, each from its own left.
++    await reset('auto');
++    await insert('اختبر `f(a) b` في @file الآن');
++    await evaluate(`t.player.apply([['idc', 1, ${JSON.stringify([
++      { start: 6, end: 7, ltr: true, color: '#888' }, { start: 7, end: 13, ltr: true, fontWeight: 600 },
++      { start: 13, end: 14, ltr: true, color: '#888' }, chip(18, 23, 'file', 'file.ts', { ltr: true }),
++    ])}]])`);
++    await sleep(60);
++    assert.equal(await text(), 'اختبر `f(a) b` في @file الآن');
++    at = await words();
++    assert.ok(at.f[0] < at.a[0] && at.a[0] < at.b[0] && at.b[0] < at['اختبر'][0], JSON.stringify(at));
++    assert.equal(await evaluate(`t.field.querySelectorAll('.nsh-ltr').length`), 1);
++    assert.equal(await evaluate(`getComputedStyle(t.field.querySelector('.nsh-input-chip')).direction`), 'ltr');
++
++    // What follows code stands outside it, though the browser puts it into the code's own text.
++    await reset('auto');
++    const code = `t.player.apply([['idc', 1, ${JSON.stringify([
++      { start: 6, end: 7, ltr: true, color: '#888' }, { start: 7, end: 10, ltr: true, fontWeight: 600 },
++      { start: 10, end: 11, ltr: true, color: '#888' },
++    ])}]])`;
++    await insert('اختبر `run`');
++    await evaluate(code);
++    for (const letter of ' الآن ثم') {
++      await insert(letter);
++      await evaluate(code);
++    }
++    await sleep(60);
++    assert.equal(await text(), 'اختبر `run` الآن ثم');
++    assert.deepEqual(await range(), [19, 19]);
++    assert.equal(await evaluate(`t.field.querySelector('.nsh-ltr').textContent`), '`run`');
++    at = await words();
++    assert.ok(at['ثم'][0] < at['الآن'][0] && at['الآن'][0] < at.run[0], JSON.stringify(at));
++
++    // In a right-to-left page.
++    await reset('auto', 'rtl');
++    assert.ok((await caret())[0] > 400, 'an empty field keeps the direction of the page');
++    await insert('then run it');
++    assert.equal((await words()).then[0], 6);
++    await reset('auto', 'rtl');
++    await insert('إصلاح في');
++    await enter();
++    assert.ok((await caret())[0] < 12, 'the empty line is left to right here too');
++
++    // The app's own direction stays.
++    await reset(undefined);
++    await insert('إصلاح في');
++    assert.equal(await evaluate('getComputedStyle(t.field).direction'), 'ltr');
++    assert.equal(await evaluate('t.field.dataset.lines ?? null'), null);
++
++    // A plain field, by its first letter.
++    for (const multiline of [false, true]) {
++      const plain = await evaluate(`(() => {
++        const el = document.createElement('div');
++        el.className = 'nsh-v'; el._id = 2; el._events = new Set();
++        el.style.cssText = 'left:20px;top:200px;width:420px;height:60px;font:14px Arial;line-height:22px';
++        document.body.append(el);
++        t.player.views.set(2, el);
++        const config = { ...t.config, multiline: ${multiline}, direction: 'auto' };
++        t.player.apply([['in', 2, config, null]]);
++        const f = el._field, out = [];
++        f.style.cssText = 'width:420px;text-align:start';
++        for (const value of ['abc def', 'إصلاح في']) {
++          f.value = value; f.setSelectionRange(value.length, value.length);
++          out.push(Math.round(t.player.caretBounds(el, f)[0]));
++          f.setSelectionRange(0, 0);
++          out.push(Math.round(t.player.caretBounds(el, f)[0]));
++        }
++        const set = getComputedStyle(f).unicodeBidi;
++        t.player.apply([['in', 2, { ...config, direction: undefined }, null]]);
++        const kept = getComputedStyle(f).unicodeBidi;
++        el.remove();
++        return { out, set, kept };
++      })()`);
++      const [latinEnd, latinStart, arabicEnd, arabicStart] = plain.out;
++      assert.ok(latinStart <= 2 && latinEnd > 30 && latinEnd < 80, JSON.stringify(plain));
++      assert.ok(arabicStart >= 416 && arabicEnd > 340 && arabicEnd < 400, JSON.stringify(plain));
++      assert.equal(plain.set, 'plaintext');
++      assert.notEqual(plain.kept, 'plaintext');
++    }
++  });
++});
++
+ test('menu and keyboard Undo walk the same steps after a pause in typing', { skip: !chromium }, async () => {
+   await withPage(async ({ evaluate, send }) => {
+     const type = async (text) => {
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index dd7525c..274c6c6 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -156,7 +156,7 @@ function withinView(el, e) {
+ // What lays out a field's text, copied to the hidden copy that finds its
+ // caret (`caretBounds`).
+ const CARET_STYLE = [
+-  "direction", "boxSizing", "width", "height", "borderTopWidth", "borderRightWidth", "borderBottomWidth",
++  "direction", "unicodeBidi", "boxSizing", "width", "height", "borderTopWidth", "borderRightWidth", "borderBottomWidth",
+   "borderLeftWidth", "borderStyle", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "fontStyle",
+   "fontVariant", "fontWeight", "fontStretch", "fontSize", "lineHeight", "fontFamily", "fontFeatureSettings", "textAlign",
+   "textTransform", "textIndent", "letterSpacing", "wordSpacing", "tabSize",
+@@ -499,6 +499,17 @@ img.nsh-fill { pointer-events: none; }
+ .nsh-inline-editor:has(> .nsh-editor-end:only-child)::before {
+   content: attr(data-placeholder); position: absolute; color: var(--ph, GrayText); pointer-events: none;
+ }
++/* A field reads as its text does. An empty one keeps the page's direction,
++   where its placeholder stands. */
++.nsh-field[data-direction="auto"]:not(:placeholder-shown) { unicode-bidi: plaintext; }
++/* An inline editor's lines (directLines): all one way, or each its own.
++   They outweigh the direction of the field's own rule. */
++.nsh-field.nsh-inline-editor[data-lines] { direction: ltr; }
++.nsh-field.nsh-inline-editor[data-lines="rtl"] { direction: rtl; }
++.nsh-inline-editor[data-lines="mixed"] { unicode-bidi: plaintext; }
++.nsh-line[data-side="rtl"]::before { content: "\u200F"; }
++.nsh-line[data-side="ltr"]::before { content: "\u200E"; }
++.nsh-ltr { direction: ltr; unicode-bidi: isolate; }
+ .nsh-input-chip { position: relative; display: inline-block; box-sizing: border-box; overflow: hidden;
+   vertical-align: middle; white-space: nowrap; text-overflow: ellipsis; }
+ .nsh-input-chip-source { font-size: 0; color: transparent; }
+@@ -1623,6 +1634,31 @@ function parseCssColor(value) {
+   return [p[0] / 255, p[1] / 255, p[2] / 255, p.length > 3 ? p[3] : 1];
+ }
+ 
++const RTL_SCRIPTS = ["Arabic", "Hebrew", "Syriac", "Thaana", "Nko", "Adlam", "Samaritan", "Mandaic"]
++  .map((name) => `\\p{Script=${name}}`).join("");
++const RTL_LETTER = new RegExp(`(?=\\p{L})[${RTL_SCRIPTS}]`, "u");
++const STRONG = /[\p{L}\u200e\u200f\u061c]/u;
++
++/** The side a line reads from: that of most of its words, a tie right to
++ * left. Code and addresses do not count, a line without words is `ltr`. */
++function lineSide(text) {
++  if (!RTL_LETTER.test(text)) return "ltr";
++  let words = 0, rtl = 0;
++  for (const token of text.replace(/`[^`\n]*`|https?:\/\/\S+/g, " ").split(/\s+/)) {
++    const first = token.match(/\p{L}/u)?.[0];
++    if (!first) continue;
++    words++;
++    if (RTL_LETTER.test(first)) rtl++;
++  }
++  return words && rtl * 2 >= words ? "rtl" : "ltr";
++}
++
++/** The side `unicode-bidi: plaintext` gives a line: its first letter's. */
++function plaintextSide(text) {
++  const first = text.replace(/[\u2066-\u2068][^\u2069]*\u2069?/g, "").match(STRONG)?.[0];
++  return first && (first === "\u200f" || first === "\u061c" || RTL_LETTER.test(first)) ? "rtl" : "ltr";
++}
++
+ // Inline replacements need to participate in the browser's editing layout.
+ // Keep the source in the DOM and in history; widget labels are paint only.
+ let inlineHighlightId = 0;
+@@ -1653,6 +1689,7 @@ class InlineInput {
+     const positions = new Map();
+     const leaves = [];
+     const block = (node) => node?.nodeName === "DIV" || node?.nodeName === "P";
++    const ends = (node) => !node.nextSibling && (node.parentNode === this.field || block(node.parentNode) || ends(node.parentNode));
+     const walk = (parent) => {
+       const offsets = [text.length];
+       for (const [i, child] of Array.from(parent.childNodes).entries()) {
+@@ -1667,7 +1704,7 @@ class InlineInput {
+         const start = text.length;
+         if (widget || child.nodeType === 3 || br) {
+           const source = widget?.source ?? (br
+-            ? (child.nextSibling && !child.classList.contains("nsh-editor-end") ? "\n" : "")
++            ? (!ends(child) && !child.classList.contains("nsh-editor-end") ? "\n" : "")
+             : this.hasLineEndText(child) ? child.data.slice(0, -1) : child.data);
+           text += source;
+           leaves.push({ child, parent, i, start, end: text.length, widget, br });
+@@ -1701,11 +1738,85 @@ class InlineInput {
+   }
+ 
+   hasLineEndText(node) {
+-    return this.lineEndText.has(node) && node === this.field.lastChild && node.data.endsWith("\n");
++    return this.lineEndText.has(node) && node === this.lastNode() && node.data.endsWith("\n");
++  }
++
++  /** The editor's last node, inside the elements that direct its line. */
++  lastNode() {
++    let node = this.field.lastChild;
++    while (node?.classList?.contains("nsh-line") || node?.classList?.contains("nsh-ltr")) node = node.lastChild;
++    return node;
++  }
++
++  /** Each line's range and side. */
++  lines() {
++    if (this.lineList?.text !== this.text) {
++      let start = 0;
++      const lines = this.text.split("\n").map((line) => {
++        const at = start;
++        start += line.length + 1;
++        return { start: at, end: at + line.length, side: lineSide(line) };
++      });
++      this.lineList = { text: this.text, lines };
++    }
++    return this.lineList.lines;
++  }
++
++  sideAt(offset) {
++    if (this.side !== "mixed") return getComputedStyle(this.field).direction;
++    return this.lines().findLast(({ start }) => start <= offset).side;
++  }
++
++  /** Lays each line out from the side it reads from. Lines of one side take
++   * it from the field; else each goes by its first letter, and one that most
++   * of its words send the other way gets a mark (`lineMarks`). */
++  directLines() {
++    const sides = this.ownDirection && this.text ? new Set(this.lines().map(({ side }) => side)) : null;
++    this.side = !sides ? null : sides.size > 1 ? "mixed" : [...sides][0];
++    this.bidi = !!sides?.has("rtl") || (!!sides && RTL_LETTER.test(this.text));
++    if (!this.side) delete this.field.dataset.lines;
++    else if (this.field.dataset.lines !== this.side) this.field.dataset.lines = this.side;
++  }
++
++  lineMarks() {
++    if (this.side !== "mixed") return [];
++    const chip = (d) => d.label != null || d.collapsed;
++    const apart = this.list.filter((d) => d.ltr || chip(d));
++    return this.lines().flatMap(({ start, end, side }) => {
++      let at = start;
++      let outside = "";
++      let from = start;
++      for (const d of apart) {
++        if (d.end <= start || d.start >= end) continue;
++        if (chip(d) && d.start <= at) at = Math.max(at, d.end);
++        outside += this.text.slice(from, Math.max(from, d.start));
++        from = Math.max(from, d.end);
++      }
++      outside += this.text.slice(from, Math.max(from, end));
++      return at < end && plaintextSide(outside) !== side ? [{ at, side }] : [];
++    });
++  }
++
++  /** Whether the text still stands in the elements that direct it. */
++  directed() {
++    const drawn = [...this.field.querySelectorAll(".nsh-line")];
++    if (!this.bidi && !drawn.length) return true;
++    const { positions, leaves } = this.layout();
++    const marks = drawn.map((node) => ({ at: positions.get(node)[0], side: node.dataset.side }));
++    if (JSON.stringify(marks) !== JSON.stringify(this.lineMarks())) return false;
++    return leaves.every(({ child, start, end, widget }) => widget
++      ? child.style.direction === this.chipDirection(widget.d, start)
++      : start === end || !this.bidi || this.list.some((d) => d.ltr && d.start <= start && end <= d.end)
++        === !!child.parentElement.closest(".nsh-ltr"));
++  }
++
++  /** A chip's own direction, "" for the field's. */
++  chipDirection(d, start) {
++    return d.ltr ? "ltr" : this.side === "mixed" && this.sideAt(start) === "rtl" ? "rtl" : "";
+   }
+ 
+   preserveLineEndText(value) {
+-    const tail = this.field.lastChild;
++    const tail = this.lastNode();
+     if (value.endsWith("\n") && tail?.nodeType === 3 && tail.data.endsWith("\n")
+         && !this.hasLineEndText(tail) && this.layout().text === value + "\n") {
+       // The browser keeps a visual filler LF in the same text node it edited.
+@@ -1809,17 +1920,18 @@ class InlineInput {
+     const leaf = this.layout().leaves.find(({ start, end }) => start <= p && p <= end);
+     if (leaf?.child.nodeType === 1) {
+       const box = leaf.child.getBoundingClientRect();
+-      const rtl = getComputedStyle(this.field).direction === "rtl";
++      const rtl = this.sideAt(p) === "rtl";
+       const x = (p === leaf.start) !== rtl ? box.left : box.right;
+       return this.bounds({ left: x, top: box.top, width: 1, height: box.height });
+     }
+     const box = this.field.getBoundingClientRect();
+     const style = getComputedStyle(this.field);
+-    return this.bounds({ left: box.left + parseFloat(style.paddingLeft), top: box.top + parseFloat(style.paddingTop),
++    const left = style.direction === "rtl" ? box.right - parseFloat(style.paddingRight) - 1 : box.left + parseFloat(style.paddingLeft);
++    return this.bounds({ left, top: box.top + parseFloat(style.paddingTop),
+       width: 1, height: parseFloat(style.lineHeight) || parseFloat(style.fontSize) });
+   }
+ 
+-  widget(d, source) {
++  widget(d, source, direction) {
+     const node = document.createElement("span");
+     node.className = "nsh-input-chip";
+     node.contentEditable = "false";
+@@ -1831,6 +1943,7 @@ class InlineInput {
+     node.append(raw);
+     if (d.label == null && d.collapsed) return node;
+     const style = node.style;
++    if (direction) style.direction = direction;
+     style.height = d.height > 0 ? `${d.height}px` : "1em";
+     style.marginInline = `${d.margin ?? 0}px`;
+     style.paddingInlineStart = `${d.labelInset ?? 0}px`;
+@@ -1875,10 +1988,33 @@ class InlineInput {
+ 
+   paint(native = false) {
+     const scroll = [this.field.scrollLeft, this.field.scrollTop];
++    this.directLines();
+     const children = [];
+     const text = this.text;
++    const marks = new Map(this.lineMarks().map(({ at, side }) => [at, side]));
++    let ltr = null;
++    // Code in a text of the other direction stands apart, a line at a time.
++    const add = (node, start, own) => {
++      if (!own || !this.bidi) ltr = null;
++      else if (ltr && text[start - 1] !== "\n") return ltr.append(node);
++      else {
++        ltr = document.createElement("span");
++        ltr.className = "nsh-ltr";
++        ltr.append(node);
++        node = ltr;
++      }
++      if (marks.has(start)) {
++        const line = document.createElement("span");
++        line.className = "nsh-line";
++        line.dataset.side = marks.get(start);
++        line.append(node);
++        node = line;
++      }
++      children.push(node);
++    };
+     const list = this.list.filter(({ start, end }) => start >= 0 && start < end && end <= text.length);
+-    const edges = [...new Set([0, text.length, ...list.flatMap(({ start, end }) => [start, end])])].sort((a, b) => a - b);
++    const edges = [...new Set([0, text.length, ...list.flatMap(({ start, end }) => [start, end]),
++      ...marks.keys(), ...(this.bidi && list.some((d) => d.ltr) || marks.size ? this.lines().flatMap(({ start, end }) => [start, end]) : [])])].sort((a, b) => a - b);
+     let active = [];
+     let next = 0;
+     for (let i = 0; i < edges.length - 1; i++) {
+@@ -1890,15 +2026,16 @@ class InlineInput {
+       }
+       const chip = active.find((d) => d.start === start && (d.label != null || d.collapsed));
+       if (chip) {
+-        children.push(this.widget(chip, text.slice(start, chip.end)));
++        ltr = null;
++        children.push(this.widget(chip, text.slice(start, chip.end), this.chipDirection(chip, start)));
+         while (edges[i + 1] < chip.end) i++;
+       } else if (active.length) {
+         const span = document.createElement("span");
+         for (const d of active) this.style(span, d);
+         span.textContent = text.slice(start, edges[i + 1]);
+-        children.push(span);
++        add(span, start, active.some((d) => d.ltr));
+       } else {
+-        children.push(document.createTextNode(text.slice(start, edges[i + 1])));
++        add(document.createTextNode(text.slice(start, edges[i + 1])), start, false);
+       }
+     }
+     if (!text || text.endsWith("\n")) {
+@@ -1916,7 +2053,7 @@ class InlineInput {
+     if (filler && tail?.nodeName === "BR") tail.className = "nsh-editor-end";
+     // Equal as text the editor reads: the browser may hold a line break
+     // as a <br> where the layout would write "\n", or split a text node.
+-    const same = inlineRuns(children) === inlineRuns(current, this.hasLineEndText(tail) ? tail : null);
++    const same = inlineRuns(children) === inlineRuns(current, this.hasLineEndText(this.lastNode()) ? this.lastNode() : null);
+     this.mapping = null;
+     if (same) {
+       const widgets = [...current].filter((node) => node.nodeType === 1 && node.classList.contains("nsh-input-chip"));
+@@ -2102,7 +2239,7 @@ class InlineInput {
+   /** The text after a history step; `from` is the stack it came from. */
+   historyText(from) {
+     this.mapping = null;
+-    const tail = this.field.lastChild;
++    const tail = this.lastNode();
+     const raw = this.layout().text;
+     // WebKit may recreate the native filler text node on Redo. Recognize
+     // its extra LF only when we saw this exact state with a filler before.
+@@ -2252,7 +2389,12 @@ class InlineInput {
+     // A native history entry may briefly outlive the DOM editing host.
+     // It must never publish text or a selection to its replacement.
+     if (this.view._field !== this.field) return;
+-    this.lineEndValue = this.hasLineEndText(this.field.lastChild);
++    this.lineEndValue = this.hasLineEndText(this.lastNode());
++    this.directLines();
++    if (!this.directed()) {
++      this.decorationDeferred = true;
++      this.paintSoon();
++    }
+     this.player.textChanged(this.view, this.field);
+     this.player.selectionChanged(this.view, this.field);
+   }
+@@ -2491,7 +2633,13 @@ class InlineInput {
+  * text nodes and line breaks merge, a chip is its markup. */
+ function inlineRuns(nodes, lineEndText) {
+   const runs = [];
+-  const add = (key, text) => {
++  addInlineRuns(runs, nodes, lineEndText, "");
++  return JSON.stringify(runs.filter((r) => r.key || r.text));
++}
++
++function addInlineRuns(runs, nodes, lineEndText, within) {
++  const add = (own, text) => {
++    const key = within + own;
+     const last = runs.at(-1);
+     if (last && last.key === key) last.text += text;
+     else runs.push({ key, text });
+@@ -2502,9 +2650,10 @@ function inlineRuns(nodes, lineEndText) {
+     else if (node.classList?.contains("nsh-input-chip")) {
+       add(`chip:${node.outerHTML}`, "");
+       runs.push({ key: "", text: "" });
++    } else if (node.classList?.contains("nsh-line") || node.classList?.contains("nsh-ltr")) {
++      addInlineRuns(runs, node.childNodes, lineEndText, `${within}${node.className} ${node.dataset.side ?? ""}:`);
+     } else add(`span:${node.getAttribute?.("style") ?? ""}`, node.textContent);
+   }
+-  return JSON.stringify(runs.filter((r) => r.key || r.text));
+ }
+ 
+ // Equal characters on either side of an edit can make a string diff
+@@ -8745,6 +8894,7 @@ class Player {
+         });
+         field.setSelectionRange = (start, end) => editor.selectForApp(start, end);
+         editor.text = value;
++        editor.ownDirection = config.direction === "auto";
+         if (reset?.decorations) {
+           editor.list = reset.decorations;
+         } else if (reset) {
+@@ -8787,7 +8937,11 @@ class Player {
+       field.enterKeyHint = { done: "done", go: "go", next: "next", search: "search", send: "send" }[config.returnKey] ?? "enter";
+     } else field.removeAttribute("enterkeyhint");
+     field.readOnly = !config.editable;
++    if (!inline && config.direction === "auto") field.dataset.direction = "auto";
++    else if (!inline && field.dataset) delete field.dataset.direction;
+     if (field._inline) {
++      field._inline.ownDirection = config.direction === "auto";
++      field._inline.directLines();
+       field.contentEditable = config.editable ? "plaintext-only" : "false";
+       field.dataset.placeholder = config.placeholder;
+       setAriaAttribute(field, "aria-placeholder", config.placeholder);
+@@ -9226,10 +9380,23 @@ class Player {
+     // Something to measure, even at the end of the text.
+     marker.firstChild.data = field.value.slice(end) || ".";
+     if (!mirror.isConnected) document.body.appendChild(mirror);
++    const border = (side) => parseFloat(style[`border${side}Width`]) || 0;
++    // Right to left the text continues from the right side of its letter.
++    let right = 0;
++    if (style.direction === "rtl" || RTL_LETTER.test(field.value)) {
++      const next = marker.firstChild.data.match(/^[^]/u)[0];
++      const line = field.value.slice(before.lastIndexOf("\n") + 1).split("\n", 1)[0];
++      const rtl = STRONG.test(next) ? RTL_LETTER.test(next)
++        : style.unicodeBidi === "plaintext" ? plaintextSide(line) === "rtl" : style.direction === "rtl";
++      const range = document.createRange();
++      range.setStart(marker.firstChild, 0);
++      range.setEnd(marker.firstChild, next.length);
++      const box = range.getBoundingClientRect();
++      right = (rtl ? box.right : box.left) - mirror.getBoundingClientRect().left - marker.offsetLeft - border("Left");
++    }
+     const fontSize = parseFloat(style.fontSize) || 16;
+     const height = parseFloat(style.lineHeight) || fontSize * 1.2;
+-    const border = (side) => parseFloat(style[`border${side}Width`]) || 0;
+-    let x = marker.offsetLeft + border("Left") - field.scrollLeft;
++    let x = marker.offsetLeft + right + border("Left") - field.scrollLeft;
+     // A single line is centered in its box.
+     let y = area
+       ? marker.offsetTop + border("Top") - field.scrollTop

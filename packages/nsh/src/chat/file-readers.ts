@@ -8,6 +8,8 @@ import { toastContextFileOpenFailure } from "@/lib/contextFileOpenGuard";
 import { directoryKeyOn, locationOf } from "@/lib/locations/location";
 import { isFilePathWithinDirectory, normalizeFilePath } from "@/lib/path-utils";
 import { runtimeFetch } from "@/lib/runtime-fetch";
+import { getLanguageFromExtension } from "@/lib/toolHelpers";
+import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { captureRuntimeInstance } from "../state/runtime-switch";
@@ -150,6 +152,53 @@ export const transcriptFileReaders: MarkdownFileReaders = {
   openFile,
 };
 
+const SURPRISES_KEY = "openchamber.nsh.file-name-surprises";
+const SURPRISES_MAX = 300;
+const surprisesStored = z.array(z.string());
+let surprises: Set<string> | undefined;
+
+const knownSurprises = (): Set<string> => {
+  if (surprises) return surprises;
+  let stored: string[] = [];
+  try {
+    stored = surprisesStored.safeParse(JSON.parse(getDeferredSafeStorage().getItem(SURPRISES_KEY) ?? "[]")).data ?? [];
+  } catch {
+    stored = [];
+  }
+  surprises = new Set(stored);
+  return surprises;
+};
+
+const endsAsFile = (path: string) => getLanguageFromExtension(path) !== null;
+
+const likelyFile = (directory: string, path: string) => endsAsFile(path) !== knownSurprises().has(`${directory}\0${path}`);
+
+const saidNoFile = async (directory: string, path: string, resolvedPath: string): Promise<boolean> => {
+  if (await checks.get(`${directory}\0${resolvedPath}`) !== "missing") return false;
+  if (/[\\/]/.test(path)) return true;
+  const found = await names.get(`${directory}\0${path}`);
+  return found !== undefined && found !== null && found.length !== 1;
+};
+
+const learnFiles = (directory: string, answers: ReadonlyArray<{ path: string; file: boolean }>) => {
+  const known = knownSurprises();
+  let changed = false;
+  for (const { path, file } of answers) {
+    const key = `${directory}\0${path}`;
+    const surprise = endsAsFile(path) !== file;
+    if (known.has(key) === surprise) continue;
+    changed = true;
+    if (surprise) known.add(key);
+    else known.delete(key);
+  }
+  if (!changed) return;
+  for (const oldest of known) {
+    if (known.size <= SURPRISES_MAX) break;
+    known.delete(oldest);
+  }
+  getDeferredSafeStorage().setItem(SURPRISES_KEY, JSON.stringify([...known]));
+};
+
 /**
  * React's useConfirmedInlineFile for a transcript part: once the part settles, the inline code that names
  * a file in the session's directory is confirmed and becomes pressable; a press opens the file.
@@ -184,10 +233,26 @@ export function createPartFileLinks(input: { partId: () => string; directory: ()
       if (untracked(pressable).join("\0") !== codes.join("\0")) pressable.set(codes);
       return;
     }
+    const directory = untracked(input.directory) ?? "";
+    const named = NativeTranscript.inlineCodes(partId).flatMap((raw) => {
+      const reference = current.resolve(raw, "probe", "path");
+      return reference ? [{ raw, path: reference.path, resolvedPath: reference.resolvedPath }] : [];
+    });
+    const show = (codes: string[]) => {
+      if (untracked(pressable).join("\0") !== codes.join("\0")) pressable.set(codes);
+    };
+    show(named.filter(({ path }) => likelyFile(directory, path)).map(({ raw }) => raw));
     let live = true;
-    void current.confirmInlineCodes(NativeTranscript.inlineCodes(partId)).then((codes) => {
-      if (live && untracked(pressable).join("\0") !== codes.join("\0")) pressable.set(codes);
-    }, () => undefined);
+    void current.confirmInlineCodes(named.map(({ raw }) => raw)).then(async (codes) => {
+      if (!live) return;
+      show(codes);
+      const files = new Set(codes);
+      const answers = await Promise.all(named.map(async ({ raw, path, resolvedPath }) => {
+        const file = files.has(raw);
+        return file || await saidNoFile(directory, path, resolvedPath) ? [{ path, file }] : [];
+      }));
+      learnFiles(directory, answers.flat());
+    }, () => { if (live) show([]); });
     cleanup(() => {
       live = false;
     });

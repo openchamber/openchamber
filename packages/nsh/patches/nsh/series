@@ -239,3 +239,5 @@ web-image-right-click.patch
 web-undrawn-layout-animation.patch
 web-text-start-and-middle-ellipsis.patch
 web-mouse-events-name-the-pointer.patch
+web-field-direction.patch
+text-view-formula-sizes.patch

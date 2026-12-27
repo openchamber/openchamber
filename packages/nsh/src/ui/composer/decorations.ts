@@ -42,6 +42,9 @@ const STYLE_COLOR = new Map([
 
 const inFence = (style: string) => style === "codeFence" || style === "codeText" || style.startsWith("syntax");
 
+const TECHNICAL = new Set(["code", "path", "linkUrl", "mentionFile", "mentionAgent", "mentionCommand", "mentionSnippet"]);
+const technical = (segment: Segment) => TECHNICAL.has(segment.style) || inFence(segment.style);
+
 function segmentDecoration(segment: Segment): InputDecoration {
   const d: InputDecoration = { start: segment.start, end: segment.end };
   const color = STYLE_COLOR.get(segment.style);
@@ -54,6 +57,7 @@ function segmentDecoration(segment: Segment): InputDecoration {
   if (segment.style === "link") d.underline = true;
   if (segment.style === "attention" || segment.strong) d.fontWeight = 600;
   if (segment.emphasis) d.fontStyle = "italic";
+  if (technical(segment)) d.ltr = true;
   return d;
 }
 
@@ -175,14 +179,18 @@ function reactChipDecoration(chip: Chip, index: number, text: string, style: Chi
 
 export function decorationsFor(reading: Reading, text: string, style: ChipStyle): InputDecoration[] {
   const out: InputDecoration[] = [];
+  const technicalChips = new Set<number>();
   let chip = 0;
   for (const segment of reading.segments) {
     while (chip < reading.chips.length && reading.chips[chip].end <= segment.start) chip += 1;
     const inside = chip < reading.chips.length && reading.chips[chip].start <= segment.start && segment.end <= reading.chips[chip].end;
     if (!inside) out.push(segmentDecoration(segment));
+    else if (technical(segment)) technicalChips.add(chip);
   }
   reading.chips.forEach((c, index) => {
-    out.push(CHIPS_LIKE_REACT ? reactChipDecoration(c, index, text, style) : chipDecoration(c, text, style));
+    const d = CHIPS_LIKE_REACT ? reactChipDecoration(c, index, text, style) : chipDecoration(c, text, style);
+    if (technicalChips.has(index)) d.ltr = true;
+    out.push(d);
   });
   out.sort((a, b) => a.start - b.start);
   return out;

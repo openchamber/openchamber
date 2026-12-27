@@ -32,6 +32,7 @@ declare module "nsh/base" {
     margin?: number;
     maxWidth?: number;
     iconOriginal?: boolean;
+    ltr?: boolean;
   }
 
   interface DecorationPressEvent {

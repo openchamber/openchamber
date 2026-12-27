@@ -5,6 +5,7 @@ import type { Chip } from "openchamber-native";
 
 import { isMentionEntryInText } from "@/components/chat/composer/language/mentions";
 import { reservedComposerCommandNames } from "@/components/chat/composer/submit/guestCommands";
+import { hasRightToLeftText } from "@/lib/i18n/textDirection";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { reportFocus } from "../../host/focus";
@@ -189,6 +190,13 @@ export function createComposerEditing(props: ComposerProps) {
   let lastTypingEnd: number | null = null;
   const decorate = (text: string, typingEnd: number | null) => {
     lastTypingEnd = typingEnd;
+    if (untracked(shell) && hasRightToLeftText(text)) {
+      plainPrefix = "";
+      chipPointer.replaceChips([]);
+      decorations.set([{ start: 0, end: text.length, ltr: true }]);
+      props.onDecorations?.(untracked(decorations));
+      return;
+    }
     const scanFrom = text.startsWith(plainPrefix) ? Math.max(0, plainPrefix.length - 1) : 0;
     if (!/[@`\[*_!#>~$¥￥＄+/-]|[0-9][.)]/.test(text.slice(scanFrom))) {
       plainPrefix = text;

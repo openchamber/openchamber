@@ -1,0 +1,213 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -267,7 +267,7 @@
+         TextViewCodeAction, TextViewCodeActionEvent, TextViewCodeBlockLinks, TextViewCodeBlockSlot, TextViewCodePressEvent,
+         TextViewCodeRange, TextViewContextMenuSelectEvent,
+         TextViewElement, TextViewEvent, TextViewGrowth, TextViewImageContext, TextViewImageLink,
+-        TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
++        TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewFormulaSizes, TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+         TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+         TextViewStyles, TextViewTaskPressEvent, text_view,
+     },
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -35,7 +35,7 @@
+         ParseContext, Parser, mdast,
+     },
+     markdown::MarkdownStream,
+-    parts::{PartStyle, TextViewBlockWindow, TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewPart, TextViewParts, TextViewStyles},
++    parts::{PartStyle, TextViewBlockWindow, TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewFormulaSizes, TextViewPart, TextViewParts, TextViewStyles},
+     search::{TextViewSearch, TextViewSearchMatch},
+     selection::{TextSelectionFormat, TextSelectionOptions},
+     view::{
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -535,6 +535,26 @@
+     }
+ }
+ 
++/// Lets a Rust view size the formulas of the [`super::TextView`] below it:
++/// given with `provide_context`, and asked for each formula as its row is
++/// made. What it reads makes only the rows with formulas again.
++#[derive(Clone)]
++pub struct TextViewFormulaSizes(pub(crate) Rc<dyn Fn(TextViewPart) -> f32>);
++
++impl TextViewFormulaSizes {
++    /// `size` gives the points per em of a formula in the text of a part:
++    /// `Heading1` to `Heading6`, `TableCell`, or `Paragraph` for the rest.
++    pub fn new(size: impl Fn(TextViewPart) -> f32 + 'static) -> Self {
++        Self(Rc::new(size))
++    }
++}
++
++impl std::fmt::Debug for TextViewFormulaSizes {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("TextViewFormulaSizes").finish_non_exhaustive()
++    }
++}
++
+ /// The style of a row that shows `height` of its block, its lower edge
+ /// fading over `feather`.
+ pub(crate) fn window_style(shown: Option<(f32, f32)>) -> Style {
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -21,7 +21,7 @@
+     direction,
+     markdown::{Incremental, Parsed, SharedBlock},
+     merge_styles,
+-    parts::{TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewPart as Part, TextViewParts, TextViewStyles, window_style},
++    parts::{TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewFormulaSizes, TextViewPart as Part, TextViewParts, TextViewStyles, window_style},
+     search::{
+         CodeMarks, Counter, FoundMatch, Mark, Marking, MatchStarts, TextViewSearch,
+         TextViewSearchMatch, find, marked_spans, runs,
+@@ -1178,6 +1178,10 @@
+     /// The line height of the text being made, which images in it are
+     /// sized by.
+     line: std::cell::Cell<f32>,
++    /// The part whose text a formula lies in: a heading, a table's cell, or
++    /// a paragraph for the rest.
++    formula_in: std::cell::Cell<Part>,
++    formula_sizes: Option<TextViewFormulaSizes>,
+     /// The URL and title of the link the content being made is in: a press
+     /// on an image there is the link's, and its hint the link's.
+     link: std::cell::RefCell<Option<LinkTo>>,
+@@ -1273,6 +1277,8 @@
+             task_text: std::cell::Cell::new(None),
+             task: std::cell::Cell::new(0),
+             line: std::cell::Cell::new(BODY_SIZE * BODY_LINE),
++            formula_in: std::cell::Cell::new(Part::Paragraph),
++            formula_sizes: use_context::<TextViewFormulaSizes>(),
+             link: std::cell::RefCell::new(None),
+             links: props.links.get(),
+             link_looks: use_context::<TextViewLinkLooks>(),
+@@ -1564,7 +1570,7 @@
+                 },
+             ));
+         }
+-        match self.formula(tex, true, BODY_SIZE * 1.1) {
++        match self.formula(tex, true, self.formula_size(BODY_SIZE * 1.1)) {
+             Some(formula) => column.child(self.centered_formula(tex, formula, Some(format!("$${tex}$$")))),
+             None => column.child(
+                 text("")
+@@ -1733,7 +1739,7 @@
+                 let dress = |t: Text| aligned(read_in(t, reads), *align);
+                 let edge = BODY_SIZE - BLOCK_GAP;
+                 let parted = self.with_line(h.size * h.line, || {
+-                    self.parted(content, key, tail, (edge, edge), &dress)
++                    self.formulas_in(part, || self.parted(content, key, tail, (edge, edge), &dress))
+                 });
+                 if let Some(column) = parted {
+                     self.strong_in.set(strong_in);
+@@ -1747,7 +1753,9 @@
+                     return self.parts(el, &[Part::Heading, part]).into_element();
+                 }
+                 let el = self
+-                    .with_line(h.size * h.line, || dress(self.paragraph(content, key, tail)))
++                    .with_line(h.size * h.line, || {
++                        self.formulas_in(part, || dress(self.paragraph(content, key, tail)))
++                    })
+                     .font_weight(FontWeight::SEMIBOLD)
+                     .text_size(px(h.size))
+                     .line_height(px(h.size * h.line))
+@@ -1832,7 +1840,7 @@
+                 // the view. In a text, as the one thing in its line, so a
+                 // selection takes it in as it does an inline formula
+                 // (#2121).
+-                None if let Some(formula) = self.formula(tex, true, BODY_SIZE * 1.1) => {
++                None if let Some(formula) = self.formula(tex, true, self.formula_size(BODY_SIZE * 1.1)) => {
+                     self.centered_formula(tex, formula, None).into_element()
+                 }
+                 // TeX it cannot read: in a box as a code block's, as gpui-kit
+@@ -2852,7 +2860,7 @@
+             return self.table_cells(table, key, tail);
+         }
+         self.with_line(TABLE_SIZE * TABLE_LINE, || {
+-            self.table_grid(table, key, tail)
++            self.formulas_in(Part::TableCell, || self.table_grid(table, key, tail))
+         })
+     }
+ 
+@@ -3174,6 +3182,7 @@
+         let key = row.with_untracked(|r| r.index.to_string());
+         let cx = self.clone();
+         cx.line.set(TABLE_SIZE * TABLE_LINE);
++        cx.formula_in.set(Part::TableCell);
+         let rows = each(
+             projection,
+             |r| r.index,
+@@ -3779,7 +3788,7 @@
+                     .into_element(),
+                 // Typeset in the line, its middle on the text's; a copy
+                 // of the text keeps its source in place.
+-                None => match self.formula(tex, false, BODY_SIZE) {
++                None => match self.formula(tex, false, self.formula_size(BODY_SIZE)) {
+                     Some(formula) => self
+                         .part(
+                             view()
+@@ -3851,6 +3860,21 @@
+         out
+     }
+ 
++    /// What `f` makes, its formulas lying in the text of `part`.
++    fn formulas_in<R>(&self, part: Part, f: impl FnOnce() -> R) -> R {
++        let outer = self.formula_in.replace(part);
++        let out = f();
++        self.formula_in.set(outer);
++        out
++    }
++
++    /// The points per em of a formula made now: the app's, else `size`.
++    fn formula_size(&self, size: f32) -> f32 {
++        self.formula_sizes
++            .as_ref()
++            .map_or(size, |sizes| (sizes.0)(self.formula_in.get()))
++    }
++
+     /// How the app shows the link to `url`.
+     fn link_look(&self, url: &SharedString, content: &[Inline]) -> TextViewLinkLook {
+         self.link_looks.as_ref().map_or_else(TextViewLinkLook::default, |looks| {
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -3479,3 +3479,37 @@
+         );
+     }
+ }
++
++/// Formulas in a heading, a paragraph, a table and on a line of their own.
++#[component]
++fn SizedFormulas() -> impl IntoElement {
++    use nsh_base::TextViewFormulaSizes;
++
++    let asked = use_context::<Arc<Mutex<Vec<TextViewPart>>>>().unwrap_or_default();
++    let shown = Arc::clone(&asked);
++    let read = signal(String::new());
++    provide_context(TextViewFormulaSizes::new(move |part| {
++        asked.lock().unwrap().push(part);
++        20.0
++    }));
++    view()
++        .child(text_view().markdown("## Of $a$\n\nSome $b$.\n\n| $c$ |\n|---|\n| $d$ |\n\n$$\ne\n$$\n"))
++        .child(text("Read").on_press(move || {
++            let mut parts: Vec<String> = shown.lock().unwrap().iter().map(|part| format!("{part:?}")).collect();
++            parts.sort();
++            parts.dedup();
++            read.set(parts.join(" "));
++        }))
++        .child(text(move || format!("Asked: {}", read.get())))
++}
++
++#[test]
++fn an_app_sizes_formulas_by_the_text_they_lie_in() {
++    let mut config = EngineConfig::new(nsh_testing::windowed_root::<SizedFormulas>());
++    config.environment.os = Os::MacOs;
++    config.environment.idiom = Idiom::Desktop;
++    let mut app = Headless::start(config).unwrap();
++    app.wait_for("Read").unwrap();
++    app.press("Read").unwrap();
++    app.wait_for("Asked: Heading2 Paragraph TableCell").unwrap();
++}
