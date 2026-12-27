@@ -128,3 +128,16 @@ test("text typed for one server never reaches another", () => {
     expect(texts("draft", "other")).toEqual(["for the first server", ""]);
   } finally { switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: before }); }
 });
+
+test("a new chat the reader opens starts empty even for a composer that hears of it first", () => {
+  let hears = () => {};
+  const stop = useSessionUIStore.subscribe((state, previous) => {
+    if (state.newSessionDraft.draftId !== previous.newSessionDraft.draftId) hears();
+  });
+  const { drafts, shows, texts } = start();
+  drafts.edit("draft", "typed at the start", []);
+  hears = () => shows("own");
+  store().openNewSessionDraft();
+  stop();
+  expect(texts("draft", "own")).toEqual(["typed at the start", ""]);
+});

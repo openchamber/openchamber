@@ -64,13 +64,16 @@ export function createPlaces() {
   let asked = getAdmissionNavigationRevision();
   let known = sessions().newSessionDraft.draftId;
   let own: number | null = null;
-  const stop = useSessionUIStore.subscribe(({ newSessionDraft: { open, draftId } }) => {
+  const follow = () => {
+    const { open, draftId } = sessions().newSessionDraft;
     const revision = getAdmissionNavigationRevision();
     if (open && draftId !== known && revision !== asked) own = draftId;
     known = draftId;
     asked = revision;
-  });
+  };
+  const stop = useSessionUIStore.subscribe(follow);
   const ownDraft = () => {
+    follow();
     const { open, draftId } = sessions().newSessionDraft;
     return open && draftId === own ? draftId : null;
   };

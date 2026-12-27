@@ -83,6 +83,8 @@ useConfigStore.setState({
   currentModelId: "auto",
   ...(nestedDirectory ? { ...catalogFor("original"), activeDirectoryKey: DIRECTORY } : {}),
   ...(holdAttachment ? { ...catalogFor("original"), agentSelectionSource: "manual" as const, selectionSource: "manual" as const } : {}),
+  // Opening a draft picks the default model from the catalog, and most cases here have none.
+  applyDefaultModelAgentSelection: nestedDirectory || holdAttachment ? useConfigStore.getState().applyDefaultModelAgentSelection : () => {},
   activateDirectory: async (directory, options) => {
     probe(`config:${directory}:${options?.preserveManualModel}`)();
     if (directory === nestedDirectory) {
@@ -219,14 +221,9 @@ useSessionUIStore.subscribe((state, previous) => {
 });
 
 const openFolderDraft = (directory: string) => {
-  useSessionUIStore.setState((state) => ({
-    currentSessionId: null,
-    newSessionDraft: {
-      ...state.newSessionDraft, draftId: state.newSessionDraft.draftId + 1, open: true,
-      target: "project", selectedProjectId: "p1", directoryOverride: directory,
-      pendingWorktreeRequestId: null, bootstrapPendingDirectory: null, preserveDirectoryOverride: false,
-    },
-  }));
+  useSessionUIStore.getState().openNewSessionDraft({ target: "project", selectedProjectId: "p1", directoryOverride: directory });
+  // The stand keeps one draft per folder, so it has none of its own identity.
+  useSessionUIStore.setState((state) => ({ newSessionDraft: { ...state.newSessionDraft, workDraftId: undefined } }));
   opened.set(null);
 };
 
