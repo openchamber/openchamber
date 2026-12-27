@@ -251,7 +251,7 @@ export function SshInstanceEditor(props: { model: SshEditorData; close: () => vo
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.close(); }}>
-      <DialogContent testID={props.testID} accessibilityLabel={props.model.title} class={`sm:max-w-4xl max-h-[${Math.round(windowSize().height * 0.9)}px]`}>
+      <DialogContent ownScroll testID={props.testID} accessibilityLabel={props.model.title} class={`sm:max-w-4xl max-h-[${Math.round(windowSize().height * 0.9)}px]`}>
         <ScrollableOverlay outerClass="min-h-0 shrink" disableHorizontal>
           <View class="gap-4">
             <View class="mb-6 gap-1 px-1">
@@ -366,7 +366,7 @@ function Logs(props: { model: NonNullable<SshEditorData["logs"]>; title: string;
         </View>
         {props.model.loading ? <Text class={`${META} text-muted-foreground`}>{t("settings.remoteInstances.page.logsDialog.loading")}</Text>
           : props.model.error ? <Text class={`${META} text-status-error`}>{props.model.error}</Text>
-            : <ScrollableOverlay outerClass="max-h-[55%] bg-tile-inset rounded-md" class="p-3" disableHorizontal><Text class={`${MICRO} whitespace-pre-wrap text-foreground`}>{text() || t("settings.remoteInstances.page.logsDialog.empty")}</Text></ScrollableOverlay>}
+            : <ScrollableOverlay outerClass={`max-h-[${Math.round(windowSize().height * 0.55)}px] bg-tile-inset rounded-md`} class="p-3" disableHorizontal><Text class={`${MICRO} whitespace-pre-wrap text-foreground`}>{text() || t("settings.remoteInstances.page.logsDialog.empty")}</Text></ScrollableOverlay>}
       </DialogContent>
     </Dialog>
   );

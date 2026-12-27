@@ -45,7 +45,7 @@ export function InstallConflictsDialog(props: InstallConflictsDialogProps) {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent testID={props.testID} backdropTestID={id("backdrop")} class="max-w-2xl">
+      <DialogContent ownScroll testID={props.testID} backdropTestID={id("backdrop")} class="max-w-2xl">
         <Scroll class="min-h-0 shrink" contentClass="gap-4">
           <DialogHeader>
             <DialogTitle testID={id("title")}>{t("settings.skills.catalog.conflicts.title")}</DialogTitle>

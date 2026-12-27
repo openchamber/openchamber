@@ -322,7 +322,7 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
   return (
     <>
       <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-        <DialogContent testID={part(id, "dialog")} class={`max-w-xl max-h-[${Math.round(windowSize().height * 0.85)}px] p-0`} initialFocus={() => (isGlobalProfile() ? null : nameField)}>
+        <DialogContent ownScroll testID={part(id, "dialog")} class={`max-w-xl max-h-[${Math.round(windowSize().height * 0.85)}px] p-0`} initialFocus={() => (isGlobalProfile() ? null : nameField)}>
           <ScrollableOverlay outerClass="min-h-0 shrink" contentClass="gap-4 p-5" reserveScrollbar={false} disableHorizontal>
             <DialogHeader>
               <DialogTitle testID={part(id, "title")}>{title()}</DialogTitle>

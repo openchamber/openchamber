@@ -49,6 +49,7 @@ export function FileTreeMoveDialog(props: FileTreeMoveDialogProps) {
   return (
     <Dialog open={props.pendingMove !== null} onOpenChange={(open) => { if (!open) props.onCancel(); }}>
       <DialogContent
+        ownScroll
         testID={props.testID}
         backdropTestID={id("backdrop")}
         layerStyle={{ direction: direction() }}

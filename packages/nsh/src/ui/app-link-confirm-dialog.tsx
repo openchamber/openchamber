@@ -43,6 +43,7 @@ export function AppLinkConfirmDialog(props: AppLinkConfirmDialogProps) {
       }}
     >
       <DialogContent
+        ownScroll
         testID={props.testID}
         backdropTestID={id("backdrop")}
         layerStyle={{ direction: direction() }}

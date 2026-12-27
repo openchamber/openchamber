@@ -412,6 +412,7 @@ export function BranchIntegrationSection(props: BranchIntegrationSectionProps) {
         </View>
         <Dialog open={dialogOpen()} onOpenChange={(open) => { if (!open) close(); }}>
           <DialogContent
+            ownScroll
             testID={id("dialog")}
             class="max-w-md"
             sheet={props.sheet}

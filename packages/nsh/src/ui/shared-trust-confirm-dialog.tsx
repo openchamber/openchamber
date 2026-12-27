@@ -70,6 +70,7 @@ export function SharedTrustConfirmDialog(props: SharedTrustConfirmDialogProps = 
       }}
     >
       <DialogContent
+        ownScroll
         testID={props.testID}
         backdropTestID={id("backdrop")}
         layerClass="z-[70]"

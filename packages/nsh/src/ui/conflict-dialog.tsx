@@ -140,6 +140,7 @@ export function ConflictDialog(props: ConflictDialogProps) {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
+        ownScroll
         testID={props.testID}
         backdropTestID={id("backdrop")}
         class="max-w-md"

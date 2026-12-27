@@ -12,12 +12,13 @@ import { WINDOW_CORNERS, WINDOW_CORNERS_TOP, WINDOW_RADIUS } from "../window-cor
 
 import { Button } from "../button";
 import type { ButtonProps } from "../button";
-import { t } from "../../lib/i18n";
+import { direction, t } from "../../lib/i18n";
 import { areaHeldByMenu, MenuHeldArea } from "../dropdown-menu/menu-held-area";
 import { Edge } from "../edge";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { InputEscapeAction } from "../input/input";
+import { OverlayScroll } from "../overlay-scrollbar/overlay-scrollbar";
 import { focusedButton, releaseButtonFocus, returnButtonFocus } from "../press-focus";
 import { SettingsButtons } from "../settings-buttons";
 
@@ -93,6 +94,7 @@ export type DialogContentProps = {
   fullWindow?: boolean;
   sheet?: boolean;
   ownPadding?: boolean;
+  ownScroll?: boolean;
   heldToTop?: boolean;
   role?: "dialog" | "alertdialog";
   /** Unset, the dialog focuses as React's does as it opens: `initialFocus`, else a
@@ -139,9 +141,16 @@ const LAYER_TOP = "justify-start";
 const LAYER_SHEET = "justify-end pt-3 px-0 pb-0";
 
 const POPUP =
-  "relative w-full max-w-lg max-h-full gap-4 p-5 bg-background text-foreground antialiased shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0,0,0,0.107),0_32px_72px_-12px_rgba(0,0,0,0.16)] dark:shadow-[0_2px_6px_-1px_rgba(0,0,0,0.3),0_12px_28px_-6px_rgba(0,0,0,0.45),0_32px_72px_-12px_rgba(0,0,0,0.6)]";
+  "relative w-full max-w-lg max-h-full bg-background text-foreground antialiased shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0,0,0,0.107),0_32px_72px_-12px_rgba(0,0,0,0.16)] dark:shadow-[0_2px_6px_-1px_rgba(0,0,0,0.3),0_12px_28px_-6px_rgba(0,0,0,0.45),0_32px_72px_-12px_rgba(0,0,0,0.6)]";
 const POPUP_SHEET = `w-full sm:w-full max-w-lg sm:max-w-lg ${WINDOW_CORNERS_TOP}`;
 const SHEET_PADDING = "px-4 pt-4 pb-4";
+const CONTENT = "gap-4 p-5";
+const OWN_OVERFLOW = /(?:^|\s)overflow-(?:hidden|visible)(?:\s|$)/;
+const SPACING = /^(?:\S+:)?(?:p[xytbse]?|gap(?:-[xy])?)-/;
+
+function spacingOf(classes: string, wanted: boolean) {
+  return classes.split(/\s+/).filter((name) => name && SPACING.test(name) === wanted).join(" ");
+}
 
 const CLOSE =
   "pointer-events-auto absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -167,8 +176,11 @@ export function DialogContent(props: DialogContentProps) {
   const heldArea = Symbol("dialog");
   const corners = () => (sheet() ? WINDOW_CORNERS_TOP : props.fullWindow ? "" : WINDOW_CORNERS);
   const shadowRim = () => !sheet() && !props.fullWindow && props.rim === "shadow";
+  const scrolls = computed(() => !(props.ownScroll ?? (props.ownPadding === true || props.heldToTop === true || OWN_OVERFLOW.test(props.class ?? ""))));
+  const padding = () => (props.ownPadding ? "p-0" : sheet() && SHEET_PADDING);
+  const contentClass = () => ["relative", CONTENT, spacingOf(props.class ?? "", true), padding()].filter(Boolean).join(" ");
   const popupClass = () =>
-    [POPUP, areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto", !sheet() && corners(), shadowRim() && "ring-[0.5px] ring-oc-elevation-ring", props.class, sheet() && POPUP_SHEET, props.ownPadding ? "p-0" : sheet() && SHEET_PADDING].filter(Boolean).join(" ");
+    [POPUP, !scrolls() && CONTENT, areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto", !sheet() && corners(), shadowRim() && "ring-[0.5px] ring-oc-elevation-ring", scrolls() ? spacingOf(props.class ?? "", false) : props.class, sheet() && POPUP_SHEET, !scrolls() && padding()].filter(Boolean).join(" ");
   // The focus as it opens, as React's DialogContent (Base UI's initial focus): a field
   // left focused under the dialog would otherwise keep the keys (macOS gives a focused
   // field Escape before the dialog hears it).
@@ -239,6 +251,11 @@ export function DialogContent(props: DialogContentProps) {
     props.onCancel?.();
     if (props.closeOnEscape !== false && root.open()) root.setOpen(false);
   };
+  const closeButton = () => props.showCloseButton === false ? null : (
+    <View testID={props.closeTestID} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={() => root?.setOpen(false)} class={props.closeClass ? `${CLOSE} ${props.closeClass}` : CLOSE}>
+      <Icon name="close" />
+    </View>
+  );
   return (
     <BaseDialog
       open={root?.open() ?? true}
@@ -274,17 +291,20 @@ export function DialogContent(props: DialogContentProps) {
             <DialogCollisionBoundary.Provider value={props.clipsPopups === false ? null : boundary}>
               <MenuHeldArea.Provider value={heldArea}>
                 <SettingsButtons.Provider value={() => false}>
-                  <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+                  <SurfaceContext.Provider value={surface}>
+                    {scrolls() ? (
+                      <OverlayScroll fitContent class="shrink" contentClass={contentClass()} rtl={direction() === "rtl"}>
+                        {props.children}
+                        {closeButton()}
+                      </OverlayScroll>
+                    ) : props.children}
+                  </SurfaceContext.Provider>
                 </SettingsButtons.Provider>
               </MenuHeldArea.Provider>
             </DialogCollisionBoundary.Provider>
           </DialogFocusScopeContext.Provider>
         </InputEscapeAction.Provider>
-        {props.showCloseButton === false ? null : (
-          <View testID={props.closeTestID} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={() => root?.setOpen(false)} class={props.closeClass ? `${CLOSE} ${props.closeClass}` : CLOSE}>
-            <Icon name="close" />
-          </View>
-        )}
+        {scrolls() ? null : closeButton()}
         {sheet() || props.fullWindow || shadowRim() ? null : <Edge radius={WINDOW_RADIUS} outside class="border-oc-elevation-ring corner-squircle" />}
         <NestedDialogShade root={root} corners={corners()} testID={props.testID ? `${props.testID}-shade` : undefined} />
       </View>

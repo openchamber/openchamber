@@ -85,4 +85,20 @@ describe("WorkStatusSectionsDialog", () => {
     const handle = app.accessibility(`id:${ID}-handle-session`);
     expect({ role: handle?.role, label: handle?.label }).toEqual({ role: "button", label: "Drag Session to reorder" });
   });
+
+  test("in a window lower than the list, scrolling reaches the last section and Show all", async () => {
+    const app = await openUnit("work-status-sections-dialog", { platform: "ios", width: 844, height: 390 });
+    const popup = app.layout(`id:${ID}`);
+    if (!popup) throw new Error("popup missing");
+    const bottom = popup.y + popup.height;
+    expect(bottom).toBeLessThanOrEqual(390);
+    expect(app.layout(`id:${ID}-show-all`)?.y ?? 0).toBeGreaterThan(bottom);
+    await app.scroll(`id:${ID}-list`, 1000);
+    const last = app.layout(`id:${ID}-row-pinned`);
+    const showAll = app.layout(`id:${ID}-show-all`);
+    expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThanOrEqual(showAll?.y ?? 0);
+    expect((showAll?.y ?? 0) + (showAll?.height ?? 0)).toBeLessThanOrEqual(bottom);
+    await app.press(`id:${ID}-show-all`);
+    await app.waitFor(`id:${ID}-footer`, { state: "gone" });
+  });
 });

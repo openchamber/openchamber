@@ -90,6 +90,7 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
   return (
     <Dialog open={props.open} onOpenChange={changeOpen}>
       <DialogContent
+        ownScroll
         testID={props.testID}
         backdropTestID={id("backdrop")}
         class="max-w-md"

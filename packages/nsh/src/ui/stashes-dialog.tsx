@@ -205,6 +205,7 @@ export function StashesDialog(props: StashesDialogProps) {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
+        ownScroll
         testID={props.testID}
         layerStyle={{ direction: direction() }}
         class={`max-w-[672px] max-h-[${maxHeight()}px]`}

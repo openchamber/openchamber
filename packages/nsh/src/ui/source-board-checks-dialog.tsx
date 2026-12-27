@@ -95,7 +95,7 @@ export function SourceBoardChecksDialog(props: SourceBoardChecksDialogProps) {
     const error = props.entry?.error;
     return (
       <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-        <DialogContent testID={props.testID} accessibilityLabel={title} class={`w-[${Math.min(640, windowSize().width - 32)}px] max-h-[${Math.min(768, windowSize().height * 0.8)}px] max-w-[672px]`}>
+        <DialogContent ownScroll testID={props.testID} accessibilityLabel={title} class={`w-[${Math.min(640, windowSize().width - 32)}px] max-h-[${Math.min(768, windowSize().height * 0.8)}px] max-w-[672px]`}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {details ? <View class={`flex-row items-center gap-1.5 ${META} text-muted-foreground`}>

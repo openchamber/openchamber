@@ -83,7 +83,10 @@ describe("OpenCodeTrustDialog", () => {
     ]) expect(app.texts()).toContain(label);
     const scroll = selector(`${id}-scroll`);
     expect(app.layout(scroll)?.height).toBe(320);
-    await app.scroll(scroll, 400);
+    const paused = selector(`${id}-paused`);
+    const before = app.layout(paused)?.y ?? 0;
+    await app.scroll(paused, 400);
+    expect(app.layout(paused)?.y ?? 0).toBeLessThan(before);
     expect(app.texts().join("\n")).toContain("Agent review");
   });
 

@@ -572,7 +572,7 @@ export function SpaceAccessDialog(props: SpaceAccessDialogProps) {
             if (!next) close();
           }}
         >
-          <DialogContent testID={props.testID} class={`flex max-w-lg flex-col max-h-[${Math.round(windowSize().height * 0.8)}px]`}>
+          <DialogContent ownScroll testID={props.testID} class={`flex max-w-lg flex-col max-h-[${Math.round(windowSize().height * 0.8)}px]`}>
             <DialogHeader>
               <DialogTitle testID={id("title")} icon="key" class="min-w-0 truncate">{title()}</DialogTitle>
             </DialogHeader>

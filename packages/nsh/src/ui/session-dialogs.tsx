@@ -275,7 +275,7 @@ export function SessionDialogs(props: SessionDialogsProps = {}) {
         </MobileOverlayPanel>
       ) : (
         <Dialog open={Boolean(request())} onOpenChange={(open) => { if (!open) close(); }}>
-          <DialogContent testID={props.testID} role="dialog" closeOnEscape={!processing()} closeOnBackdropPress={!processing()} class={worktree() ? `max-w-xl max-h-[${Math.round(windowSize().height * 0.7)}px] gap-3` : "max-w-[520px] gap-6 pb-2"}>
+          <DialogContent ownScroll={worktree()} testID={props.testID} role="dialog" closeOnEscape={!processing()} closeOnBackdropPress={!processing()} class={worktree() ? `max-w-xl max-h-[${Math.round(windowSize().height * 0.7)}px] gap-3` : "max-w-[520px] gap-6 pb-2"}>
             <DialogHeader>
               <DialogTitle testID={id("title")} icon={worktree() ? "delete-bin" : undefined}>{title()}</DialogTitle>
               <DialogDescription testID={id("description")}>{description()}</DialogDescription>

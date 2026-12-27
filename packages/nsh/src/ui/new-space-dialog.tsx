@@ -578,7 +578,7 @@ export function NewSpaceDialog(props: NewSpaceDialogProps) {
       when={isMobile()}
       else={(
         <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-          <DialogContent testID={id("popup")} class="h-[480px] max-w-3xl flex-col">
+          <DialogContent ownScroll testID={id("popup")} class="h-[480px] max-w-3xl flex-col">
             <DialogHeader testID={id("header")}>
               <DialogTitle testID={id("title")} icon="instance">{t("spaces.create.title")}</DialogTitle>
               <DialogDescription testID={id("description")}>{t("spaces.create.description")}</DialogDescription>

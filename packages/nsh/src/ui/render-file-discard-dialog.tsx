@@ -35,6 +35,7 @@ export function renderFileDiscardDialog(props: FileDiscardDialogProps) {
   return (
     <Dialog open={confirmDiscardOpen() || closingDrafts()}>
       <DialogContent
+        ownScroll
         testID={props.testID}
         backdropTestID={id("backdrop")}
         accessibilityLabel={title()}
