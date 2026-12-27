@@ -43,6 +43,7 @@ window.fetch = async (input, init) => {
   return Response.json({ metadata: {} });
 };
 const openClosedComposer = signal(false);
+const sideFolder = signal<string | null>(null);
 let closed: ComposerApi | null = null;
 const report = (id: string) => recordProbe(`linked:${id}:${readLinkedReferences(identity(id)).map((entry) => (entry.kind === "repository-issue" ? entry.number : entry.kind)).join(",")}`);
 
@@ -80,6 +81,13 @@ mount(() => (
     <Button testID="hand-here" label="Here" onPress={() => usePendingComposerReferences.getState().push([issue(21)], { kind: "session", sessionId: session() })} />
     <Button testID="hand-second" label="Second" onPress={() => usePendingComposerReferences.getState().push([issue(22)], { kind: "session", sessionId: "ses_2" })} />
     <Button testID="guest" label="Guest" onPress={() => useInputStore.getState().setPendingGuestIssue({ providerId: "tasks", id: "T-1", title: "Task", url: "https://tasks.example/T-1", text: "Task body" })} />
+    <Button testID="show-side" label="Side" onPress={() => sideFolder.set(DIRECTORY)} />
+    <Button testID="show-side-elsewhere" label="Side elsewhere" onPress={() => {
+      const { agents, agentsLoaded, providers, providersLoaded } = catalogFor("other");
+      useConfigStore.setState((state) => ({ directoryScoped: { ...state.directoryScoped, "/work/other": { ...state.directoryScoped["/work/other"], agents, agentsLoaded, providers, providersLoaded } } }));
+      sideFolder.set("/work/other");
+    }} />
+    <Button testID="guest-side" label="Guest side" onPress={() => useInputStore.getState().setPendingGuestIssue({ providerId: "tasks", id: "T-3", title: "Task", url: "https://tasks.example/T-3", text: "Task body" }, "ses_2")} />
     <Button testID="closed" label="Closed" onPress={() => openClosedComposer.set(true)} />
     {() => openClosedComposer() ? <Composer bare inputShown={false} testID="closed-composer" onReady={(api) => { closed = api; }} /> : null}
     <Button testID="put-link" label="Put link" onPress={() => {
@@ -96,6 +104,7 @@ mount(() => (
     }} />
     <MachineChip />
     <Toaster />
-    <ComposerHost sessionId={session()} directory={DIRECTORY} draft={false} />
+    <View testID="main-chat"><ComposerHost sessionId={session()} directory={DIRECTORY} draft={false} /></View>
+    {() => sideFolder() ? <View testID="side-chat"><ComposerHost pinned testID="side" sessionId="ses_2" directory={sideFolder() ?? DIRECTORY} draft={false} /></View> : null}
   </View>
 ));

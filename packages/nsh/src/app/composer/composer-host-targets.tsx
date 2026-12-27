@@ -24,10 +24,9 @@ import { btwActions } from "../btw/btw-actions";
 import { btwPendingComposerKey, forgetStartedFork, noteStartedFork } from "../btw/btw-state";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { picksOfBtw } from "./btw-selection";
-import { storePicks } from "./composer-choices";
 import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
 import type { ComposerHostDraft } from "./composer-host-draft";
-import { btwFailure, drafts, hasMessage, sessionKey } from "./composer-host-model";
+import { btwFailure, hasMessage, sessionKey } from "./composer-host-model";
 import type { ComposerHostProps } from "./ComposerHost";
 import { createDraftTargetRow } from "./draft-target-row";
 import { createFollowUpSend } from "./follow-up-send";
@@ -40,14 +39,14 @@ import { reviewLoopRunning } from "./session-wait-strips";
 
 export function createComposerTargets(draftState: ComposerHostDraft, props: ComposerHostProps, { hasContext }: { hasContext: () => boolean }) {
   const {
-    draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
+    drafts, PINNED, MAILBOX, draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
     blocked, checks, btwSelection, btwPanel, show, btwDirectory, draftTargetState, target, targetDirectory, theme, exiting,
     prepareTypedChat, api, btwOn,
   } = draftState;
 
   const targets = { draftIdentity: () => untracked(draftIdentity), inlineTarget: () => untracked(inlineTarget), referenceTarget: () => untracked(referenceTarget) };
   const queue = createMessageQueue({
-    ...targets, drafts, choices, sessionKey, directory: () => props.directory,
+    ...targets, drafts, choices, sessionKey, mailbox: MAILBOX, directory: () => props.directory,
     sessionId: () => (props.draft || btwActive() ? null : props.sessionId),
   });
   const pageWaiting = useHook(() => useIsPageWaiting(props.sessionId ?? null));
@@ -55,8 +54,8 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
   const working = () => busy() && !held();
   const reviewing = reviewLoopRunning(props);
   const followUp = createFollowUpSend({
-    ...targets, drafts, choices, sessionKey, queue, working, reviewing, pageWaiting, asking: requests.asking, directory: () => props.directory,
-    lacksModel: () => lacksModel(storePicks().model),
+    ...targets, drafts, choices, sessionKey, mailbox: MAILBOX, queue, working, reviewing, pageWaiting, asking: requests.asking, directory: () => props.directory,
+    lacksModel: () => lacksModel(choices.shown().model),
     key, isShell: () => composerMode() === "shell", isShown: (from) => draftState.mounted && key() === from,
     waiting: requests.waitingOnSend,
     recordHistory: promptHistory.record,
@@ -243,6 +242,7 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
     draft: () => props.draft,
     directory: targetDirectory,
     rows: () => listed().items,
+    pinned: PINNED,
     btw: () => (btwActive() && props.sessionId ? { parentId: props.sessionId, forkId: btwPanel().btwSessionId } : null),
   });
 

@@ -250,7 +250,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       case "chat": {
         const sessionId = getSessionIDFromDedupeKey(dedupeKey);
         return sessionId
-          ? <ChatSurface sessionId={sessionId} directory={targetDirectory ?? untracked(home().directory)} panelDirectory={() => home().directory()} testID={homeTestID("chat")} />
+          ? <ChatSurface sessionId={sessionId} directory={targetDirectory ?? untracked(home().directory)} panelDirectory={() => home().directory()} readOnly={() => tab().readOnly === true} testID={homeTestID("chat")} />
           : null;
       }
       case "diff": return props.diff?.({ tab, visible }) ?? null;

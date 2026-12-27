@@ -1,7 +1,6 @@
 import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh";
 
 import { useDraftLinkedReferences } from "@/components/chat/composer/linkedReferenceDrafts";
-import { appendInlineText, appendWithLineBreaks, withLeadingSlashCommand } from "@/components/chat/composer/text";
 import { getCycledPrimaryAgentName, type MobileControlsPanel } from "@/components/chat/mobileControlsUtils";
 import type { ResolvedStarter } from "@/components/chat/useDraftStarters";
 import { agentLabel } from "@/lib/agentLabel";
@@ -10,10 +9,9 @@ import { useTabletLayout } from "@/lib/device";
 import { stopPendingResends } from "@/lib/opencode/prompt-resend";
 import { isAutoModel } from "@/lib/routing/autoModel";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
-import { selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
+import { useConfigStore } from "@/stores/useConfigStore";
 import { useInlineCommentDraftStore, type InlineCommentDraft } from "@/stores/useInlineCommentDraftStore";
 import { useUIStore } from "@/stores/useUIStore";
-import { useInputStore } from "@/sync/input-store";
 
 import { stagedReverts } from "../../chat/staged-reverts";
 import { t, template } from "../../lib/i18n";
@@ -29,16 +27,17 @@ import { MobileModelButton } from "../../ui/mobile-model-button";
 import { ModelControls } from "../../ui/model-controls";
 import { toast } from "../../ui/toast";
 import { createAttachmentPreview } from "./attachment-preview";
-import { markOutsideComposerPick, storePicks } from "./composer-choices";
+import { markOutsideComposerPick } from "./composer-choices";
 import { createComposerDictationHost } from "./composer-dictation-host";
 import { bindComposerAddress, bindComposerFocus } from "./composer-focus";
 import type { ComposerHostDraft } from "./composer-host-draft";
-import { drafts, failure, hasMessage } from "./composer-host-model";
+import { failure, hasMessage } from "./composer-host-model";
 import type { ComposerHostTargets } from "./composer-host-targets";
 import type { ComposerHostProps } from "./ComposerHost";
+import { takeHandedInput } from "./handed-input";
 import { createModelPickerHost } from "./model-picker-host";
 import { createParallelRun } from "./parallel-run";
-import { addPendingFiles, showPendingRestore } from "./pending-draft";
+import { pickPinnedAgent } from "./pinned-choices";
 import { createPhoneHeight } from "./phone-height";
 import { returnPrompt } from "./returned-prompts";
 import { lacksModel } from "./send-failure";
@@ -46,7 +45,7 @@ import { stopSession } from "./stop-take-back";
 
 export function createComposerSending(draftState: ComposerHostDraft, targetState: ComposerHostTargets, props: ComposerHostProps) {
   const {
-    choices, IS_MOBILE, btwActive, btwComposerId, newDraft, api, key, blocked, composerSession, draftDirectory, focusEditor,
+    drafts, PINNED, MAILBOX, pinnedSelection, pinnedCatalog, choices, IS_MOBILE, btwActive, btwComposerId, newDraft, api, key, blocked, composerSession, draftDirectory, focusEditor,
     draftDefaultsPending, referenceTarget, inlineTarget, btwBusy, btwDirectory, busy, row, agentPick, agentSaved, agentPromptName,
     agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog, agentRoutedByAuto, draftIdentity, checks,
   } = draftState;
@@ -73,7 +72,24 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
     mobilePanel: { get: () => mobilePanel(), enumerable: true },
     onMobilePanelChange: { value: (panel: MobileControlsPanel) => mobilePanel.set(panel), enumerable: true },
   });
+  if (pinnedCatalog) Object.defineProperties(modelControlsProps, {
+    catalogDirectory: { get: () => pinnedCatalog().folder },
+    modelsReadiness: { get: () => pinnedCatalog().models },
+    agentsReadiness: { get: () => pinnedCatalog().agentsReadiness },
+    agents: { get: () => pinnedCatalog().agents },
+    favoriteModels: { get: () => pinnedCatalog().lists.favoriteModelsList },
+    recentModels: { get: () => pinnedCatalog().lists.recentModelsList },
+    hiddenModels: { get: () => pinnedCatalog().hiddenModels },
+  });
   const cycleAgent = (direction: 1 | -1 = 1) => {
+    if (pinnedSelection) {
+      const { agent, model } = untracked(pinnedSelection);
+      const id = props.sessionId;
+      if (!id || (model && isAutoModel(model.providerId, model.modelId))) return;
+      const following = getCycledPrimaryAgentName(modelControlsProps.agents ?? [], agent, direction, useUIStore.getState().favoriteAgents);
+      if (following) pickPinnedAgent(id, following, pinnedSelection);
+      return;
+    }
     const config = useConfigStore.getState();
     if (isAutoModel(config.currentProviderId, config.currentModelId)) return;
     const next = getCycledPrimaryAgentName(modelControlsProps.agents ?? [], modelControlsProps.currentAgentName ?? config.currentAgentName, direction, useUIStore.getState().favoriteAgents);
@@ -96,7 +112,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
     </View>
   );
   const parallelRun = createParallelRun({
-    enabled: !IS_MOBILE,
+    enabled: !IS_MOBILE && !PINNED,
     draftOpen: () => props.draft && newDraft().open && newDraft().target !== "chat",
     projectId: () => newDraft().selectedProjectId ?? null, draftId: () => newDraft().draftId,
     editor: api,
@@ -110,7 +126,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
 
   const submitPreset = (text: string, type: "command" | "skill") => {
     const editor = draftState.composer;
-    if (!editor || (!blocked() && (checks.refuses(() => submitPreset(text, type)) || lacksModel(storePicks().model)))) return;
+    if (!editor || (!blocked() && (checks.refuses(() => submitPreset(text, type)) || lacksModel(choices.shown().model)))) return;
     const typed = editor.text().trim();
     const preset = typed ? `${text}${type === "command" ? " " : "\n"}${typed}` : text;
     setEditorText(editor, preset);
@@ -118,82 +134,14 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
   };
   const startStarter = (starter: ResolvedStarter) => submitPreset(starter.submitText, starter.ref.type);
 
-  // What other surfaces hand the composer through the input store, taken once by the composer on
-  // screen (React's usePendingComposerText, the attachment intake and useComposerExternalSubmits):
-  // into the shown session's or draft's editor, so a send in flight keeps its own snapshot.
-  const pendingText = select(useInputStore, (state) => state.pendingInputText);
-  const pendingTarget = select(useInputStore, (state) => state.pendingInputTarget);
-  const sessionRestores = select(useInputStore, (state) => state.pendingSessionRestores);
-  const composerRestore = select(useInputStore, (state) => state.pendingComposerRestore);
-  const pendingFiles = select(useInputStore, (state) => state.attachedFiles);
-  const pendingPreset = select(useInputStore, (state) => state.pendingPresetSubmit);
-  const pendingDraftSubmit = select(useInputStore, (state) => state.pendingDraftSubmit);
-
-  effect(() => {
-    const editor = api();
-    pendingText();
-    pendingTarget();
-    sessionRestores();
-    const restore = composerRestore();
-    key();
-    const sessionId = props.sessionId;
-    if (!editor) return;
-    untracked(() => {
-      const store = useInputStore.getState();
-      const composerId = props.draft ? composerSession() : sessionId;
-      if (restore && composerId) {
-        showPendingRestore({ restore, composerId, directory: props.draft ? draftDirectory() : props.directory, key: key(), drafts, editor });
-      }
-      const restored = sessionId ? store.consumePendingSessionRestore(sessionId) : null;
-      if (restored !== null) setEditorText(editor, restored);
-      const pending = store.consumePendingInputText(null);
-      if (pending?.text) {
-        const current = editor.text();
-        if (pending.mode === "append") {
-          if (pending.text.trim()) setEditorText(editor, appendWithLineBreaks(current, pending.text));
-        } else if (pending.mode === "append-inline") setEditorText(editor, appendInlineText(current, pending.text));
-        else if (pending.mode === "slash-command") setEditorText(editor, withLeadingSlashCommand(current, pending.text));
-        else setEditorText(editor, pending.text);
-      }
-      if (restored !== null || pending?.text) setTimeout(focusEditor, 0);
-    });
-  });
-
-  effect(() => {
-    const editor = api();
-    const files = pendingFiles();
-    if (!editor || files.length === 0 || parallelRun.holdsFiles()) return;
-    untracked(() => {
-      useInputStore.getState().setAttachedFiles([]);
-      addPendingFiles({ files, key: key(), drafts, editor });
-    });
-  });
-
-  effect(() => {
-    const editor = api();
-    if (!editor || pendingPreset() === null) return;
-    untracked(() => {
-      const preset = useInputStore.getState().consumePendingPresetSubmit();
-      if (preset) submitPreset(preset.text, preset.type);
-    });
-  });
-
-  effect(() => {
-    const editor = api();
-    const pending = pendingDraftSubmit();
-    const draftId = props.draft ? newDraft().draftId : null;
-    if (!editor || pending === null) return;
-    if (draftId === pending.draftId && (!choices.catalogLoaded() || !choices.modelPicked() || draftDefaultsPending())) return;
-    untracked(() => {
-      const text = useInputStore.getState().consumePendingDraftSubmit(draftId);
-      if (!text) return;
-      if (editor.controls.hasContent()) {
-        setEditorText(editor, appendWithLineBreaks(editor.text(), text));
-        return;
-      }
-      setEditorText(editor, text);
-      if (!blocked()) editor.send();
-    });
+  takeHandedInput({
+    pinned: MAILBOX, api, key, drafts, focusEditor, setEditorText, submitPreset, blocked,
+    sessionId: () => props.sessionId,
+    composerId: () => props.draft ? composerSession() : props.sessionId,
+    directory: () => props.draft ? draftDirectory() : props.directory,
+    draftId: () => props.draft ? newDraft().draftId : null,
+    draftReady: () => choices.catalogLoaded() && choices.modelPicked() && !draftDefaultsPending(),
+    holdsFiles: () => parallelRun.holdsFiles(),
   });
   const linkedPages = useHook(() => useDraftLinkedReferences(referenceTarget()).filter((reference) => reference.kind === "shared-page"));
   const allInlineDrafts = select(useInlineCommentDraftStore, (state) => state.drafts);
@@ -202,13 +150,14 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
     const target = inlineTarget();
     return target ? useInlineCommentDraftStore.getState().getDrafts(target) : [];
   };
-  bindComposerAddress(inlineTarget, referenceTarget);
+  if (!PINNED) bindComposerAddress(inlineTarget, referenceTarget);
 
   const hasContext = computed(() => inlineDrafts().length > 0 || linkedPages().length > 0);
 
   bindComposerFocus({
     api,
     mobile: IS_MOBILE,
+    pinned: MAILBOX,
     chatOpen: () => !props.draft && Boolean(props.sessionId),
     draftOpen: () => props.draft === true && newDraft().open,
     focusEditor: () => focusEditor(),
@@ -309,7 +258,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
       || agentFollowed() !== recorded
       || Boolean(saved && saved !== prompt && (!agentCatalogLoaded() || agentCatalog().some((agent) => agent.name === saved))));
     if (reconciling) return undefined;
-    const catalog = selectConfigAgentsForDirectory(useConfigStore.getState(), undefined);
+    const catalog = agentCatalog();
     const agent = agentLabel(catalog.find((entry) => entry.name === prompt) ?? { name: prompt, displayName: "" }, template);
     return agentRoutedByAuto()
       ? t("chat.chatInput.agentStatus.selected", { agent })
@@ -318,13 +267,14 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
 
   const classes = IS_MOBILE ? composerFooterClasses.mobile : composerFooterClasses.desktop;
   const dictation = createComposerDictationHost({
-    mobile: IS_MOBILE, classes, mobileShell, drafts, blocked, promptReadOnly: () => props.promptReadOnly?.() === true, aside: btwActive, editor: () => draftState.composer, setText: setEditorText, shortcut: () => shortcut("toggle_dictation"),
+    mobile: IS_MOBILE, classes, mobileShell, drafts, blocked, promptReadOnly: () => props.promptReadOnly?.() === true, aside: btwActive, pinned: PINNED, editor: () => draftState.composer, setText: setEditorText, shortcut: () => shortcut("toggle_dictation"),
     place: () => ({ newSessionDraftId: props.draft ? newDraft().draftId : null, identity: draftIdentity() }),
   });
+  const usedHere = (focused: boolean) => dictation.setFocused(focused && !btwActive());
   const controls = () => api()?.controls;
 
   return {
-    dictation, hasContext, phoneHeight, parallelRun, inlineDrafts, attachmentPreview, largePasteOffer, editorFocused, mobileShell,
+    usedHere, dictation, hasContext, phoneHeight, parallelRun, inlineDrafts, attachmentPreview, largePasteOffer, editorFocused, mobileShell,
     composing, controls, modelControlsProps, mobilePanel, classes, canStop, stop, linkedPages, agentStatusText, applySuggestion,
     mobileModelAgentRow, startStarter,
   };

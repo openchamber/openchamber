@@ -2,12 +2,18 @@ import { messages, shell } from "./side-search-native";
 
 import { mount, Text, View } from "nsh";
 
+import { probe } from "../../harness/probe";
+
 import { useUIStore } from "@/stores/useUIStore";
 
-import { SideMessages } from "../../src/app/btw/LiveBtwBody";
+import { BtwMessages } from "../../src/app/btw/LiveBtwBody";
+import { createSideSearch } from "../../src/app/btw/side-search";
+import { createSideTranscript } from "../../src/app/btw/side-session";
 import { createChatSearch } from "../../src/app/chat/chat-search";
+import { redirectKeyToComposer, setComposerKeyRedirect, setPinnedKeyRedirect } from "../../src/app/composer/composer-key-redirect";
 import { forgetPressedSurface } from "../../src/host/pressed-surface";
 import { initializeLocale } from "../../src/lib/i18n";
+import { typedKey } from "../../src/lib/typing-keys";
 
 void initializeLocale();
 useUIStore.setState({ messageSearchEnabled: true });
@@ -38,12 +44,45 @@ function MainChat() {
   );
 }
 
+const column = { tailReserve: () => 0, floor: () => null, waiting: () => false, onAtEndChange: () => undefined };
+
+function SideChat() {
+  const store = createSideTranscript(shell.id, null, false);
+  const search = createSideSearch(store, shell.id, "/work/app", "side");
+  return (
+    <View class="min-h-0 flex-1 flex-col" focusable={false} {...search.surface}>
+      <BtwMessages
+        testID="side"
+        store={store}
+        requests={{ permissions: () => [], forms: () => [] }}
+        sessionId={shell.id}
+        directory="/work/app"
+        working={false}
+        column={column}
+        refetch={async () => undefined}
+        onView={search.onView}
+        onUserScroll={search.onUserScroll}
+        history={search.history}
+        overlay={search.bar}
+      />
+    </View>
+  );
+}
+
+const typesInto = (column: string) => () => {
+  probe(`typed:${column}`)();
+  return true;
+};
+setComposerKeyRedirect({ takes: typesInto("main"), shows: () => "session", add: () => undefined, replaces: () => undefined });
+setPinnedKeyRedirect(shell.id, typesInto("side"));
+
 mount(() => (
   <View class="flex-1 flex-row bg-background" onTouchStartCapture={forgetPressedSurface}>
     <View testID="outside" class="w-[80px]" onPress={() => undefined}><Text>Outside</Text></View>
+    <View testID="type-a" class="w-[80px]" onPress={() => redirectKeyToComposer(typedKey("a", false))}><Text>Type</Text></View>
     <MainChat />
     <View class="flex-1">
-      <SideMessages testID="side" fill search sessionId={shell.id} directory="/work/app" boundaryMessageID={null} working={false} />
+      <SideChat />
     </View>
   </View>
 ));

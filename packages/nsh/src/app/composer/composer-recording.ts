@@ -28,12 +28,16 @@ const LEFT_BEHIND_MS = 1000;
 
 const view = signal<FieldRecordingView>(IDLE);
 const downloadPercent = signal<number | null>(null);
-const toggle = signal<DictationToggleRequest | null>(null);
+const toggle = signal<(DictationToggleRequest & { target: RecordingComposer | null }) | null>(null);
 type OriginSlot = { current: DictationOrigin | null };
 
 const origin: OriginSlot = { current: null };
 let controls: ReturnType<typeof useDictation> | null = null;
 let composer: RecordingComposer | null = null;
+const owner = signal<RecordingComposer | null>(null);
+const waiting: RecordingComposer[] = [];
+const asides = new WeakSet<RecordingComposer>();
+let focusedComposer: RecordingComposer | null = null;
 let keepForOrigin: RecordingComposer["keep"] | null = null;
 let sendTarget: DictationOrigin | null = null;
 let sendOrigin: DictationOrigin | null = null;
@@ -78,6 +82,7 @@ function Recorder() {
   useLayoutEffect(() => downloadPercent.set(percent), [percent]);
   const seenActive = useRef(false);
   useLayoutEffect(() => {
+    if (status === "idle" && seenActive.current) give(nextComposer());
     if (status !== "idle") seenActive.current = true;
     else if (seenActive.current && error && errorReason !== "model_download_in_progress") {
       seenActive.current = false;
@@ -141,26 +146,63 @@ const recordingActions: DictationStatusActions = { finish: () => confirm("insert
 
 export const recordingDownloadPercent = () => downloadPercent();
 export const recordingActive = () => view().status !== "idle";
-export const recordingToggle = () => toggle();
+export const recordingToggle = (own: RecordingComposer) => {
+  const request = toggle();
+  return request && (request.target === null || request.target === own) ? request : null;
+};
 
-export const composerRecording = () =>
-  recordingActive() ? { ownerId: "composer", slotId: "composer", view: view(), actions: recordingActions } : null;
+export const mainComposerRecording = () =>
+  recordingActive() && !recordedAside() ? { ownerId: "composer", slotId: "composer", view: view(), actions: recordingActions } : null;
+
+const recordedAside = () => {
+  const recording = owner();
+  return recording !== null && asides.has(recording);
+};
 
 export function requestRecordingToggle(startOnly = false) {
-  toggle.set({ id: (untracked(toggle)?.id ?? 0) + 1, startOnly });
+  toggle.set({ id: (untracked(toggle)?.id ?? 0) + 1, startOnly, target: composer });
 }
 
 export function followMovedRecording(draftId: number, identity: ChatDraftIdentity | null) {
   followMovedNewSessionDraft(origin, { newSessionDraftId: draftId, identity });
 }
 
-export function showRecordingComposer(shown: RecordingComposer) {
-  composer = shown;
+export const ownsRecorder = (own: RecordingComposer) => owner() === own;
+
+const give = (next: RecordingComposer | null) => {
+  composer = next;
+  owner.set(next);
+};
+const nextComposer = () => (focusedComposer && waiting.includes(focusedComposer) ? focusedComposer : waiting.at(-1) ?? null);
+
+export function takeRecorder(next: RecordingComposer) {
+  if (!untracked(recordingActive) && waiting.includes(next)) give(next);
+}
+
+export function focusRecordingComposer(shown: RecordingComposer, focused: boolean) {
+  if (focused) focusedComposer = shown;
+  else if (focusedComposer === shown) focusedComposer = null;
+  else return;
+  if (!untracked(recordingActive)) give(nextComposer());
+}
+
+export function showRecordingComposer(shown: RecordingComposer, aside = false) {
+  if (aside) {
+    asides.add(shown);
+    waiting.unshift(shown);
+  } else waiting.push(shown);
+  if (!untracked(recordingActive)) give(nextComposer());
+  else if (!aside && !(composer && asides.has(composer))) give(shown);
   cleanup(() => {
+    waiting.splice(waiting.indexOf(shown), 1);
     if (composer !== shown) return;
-    composer = null;
+    const next = untracked(recordingActive) ? null : nextComposer();
+    give(next);
+    if (next) return;
     setTimeout(() => {
-      if (composer === null && view().status === "recording") confirm("insert");
+      if (composer !== null) return;
+      if (view().status === "recording") confirm("insert");
+      give(nextComposer());
     }, LEFT_BEHIND_MS);
   });
 }

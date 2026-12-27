@@ -8,7 +8,8 @@ import type { ChatDraftIdentity } from "@/lib/chatDraftPersistence";
 
 import { createComposerDictationHost } from "../../src/app/composer/composer-dictation-host";
 import {
-  composerRecording, composerRecordingEngine as engine, followMovedRecording, recordingActive, recordingDownloadPercent, showRecordingComposer,
+  mainComposerRecording, composerRecordingEngine as engine, focusRecordingComposer, followMovedRecording, ownsRecorder, recordingActive, recordingDownloadPercent, showRecordingComposer, takeRecorder,
+  type RecordingComposer,
 } from "../../src/app/composer/composer-recording";
 import { connectedDictationClient } from "../../src/lib/dictation/connected-client";
 import { installSpeakingCapture } from "../helpers/fake-capture";
@@ -66,7 +67,7 @@ afterEach(async () => {
 
 test("a recording goes into the composer it was started in", async () => {
   await record();
-  expect(composerRecording()?.view.status).toBe("recording");
+  expect(mainComposerRecording()?.view.status).toBe("recording");
   engine.confirmDictation("insert");
   await hear("fix the tests");
   expect(calls).toEqual(["insert fix the tests"]);
@@ -157,4 +158,56 @@ test("the note about the speech model's download goes once the model has arrived
     start = started;
     globalThis.fetch = fetched;
   }
+});
+
+test("a chat beside the main one records into its own field once it is used, and not during another recording", async () => {
+  const aside: RecordingComposer = {
+    place: () => session("ses_side"),
+    insert: (text) => calls.push(`side insert ${text}`),
+    send: (text) => calls.push(`side send ${text}`),
+    keep: (kept, text) => calls.push(`side keep ${kept.sessionId} ${text}`),
+  };
+  showRecordingComposer(aside, true);
+  expect(ownsRecorder(aside)).toBe(false);
+  await record();
+  takeRecorder(aside);
+  expect(ownsRecorder(aside)).toBe(false);
+  engine.confirmDictation("insert");
+  await hear("for the main chat");
+  takeRecorder(aside);
+  expect(ownsRecorder(aside)).toBe(true);
+  await record();
+  engine.confirmDictation("insert");
+  await hear("for the side chat");
+  expect(calls).toEqual(["insert for the main chat", "side insert for the side chat"]);
+});
+
+test("a field shown or left during the side chat's recording takes nothing from it, and the main field is next", async () => {
+  const field = (name: string): RecordingComposer => ({
+    place: () => session(name),
+    insert: (text) => calls.push(`${name} insert ${text}`),
+    send: (text) => calls.push(`${name} send ${text}`),
+    keep: (kept, text) => calls.push(`${name} keep ${kept.sessionId} ${text}`),
+  });
+  const side = field("side");
+  const main = field("main");
+  showRecordingComposer(side, true);
+  focusRecordingComposer(side, true);
+  expect(ownsRecorder(side)).toBe(true);
+  await record();
+  showRecordingComposer(main);
+  focusRecordingComposer(side, false);
+  focusRecordingComposer(main, true);
+  expect(ownsRecorder(side)).toBe(true);
+  expect(mainComposerRecording()).toBeNull();
+  engine.confirmDictation("insert");
+  await hear("for the side chat");
+  expect(ownsRecorder(main)).toBe(true);
+  await record();
+  expect(mainComposerRecording()?.view.status).toBe("recording");
+  engine.cancelDictation();
+  await settle();
+  focusRecordingComposer(main, false);
+  expect(ownsRecorder(main)).toBe(true);
+  expect(calls).toEqual(["side insert for the side chat"]);
 });

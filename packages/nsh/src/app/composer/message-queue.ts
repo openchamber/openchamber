@@ -20,19 +20,20 @@ import { getRuntimeKey } from "../../state/runtime-switch";
 import type { ComposerMessage } from "../../ui/composer/Composer";
 import { toast } from "../../ui/toast";
 import { takeGoalArm } from "../goals/armed-goal";
-import { storePicks, type StorePicks } from "./composer-choices";
+import type { StorePicks } from "./composer-choices";
 import { contextItems, takeComposerContext } from "./composer-context";
 import { holdPendingParts, takePendingParts } from "./held-parts";
 import { MentionReadError, prepareMentionAttachments } from "./mention-attachments";
 import { readOutgoingText } from "./outgoing-text";
 import { promptFiles } from "./prompt-files";
 import { composerFiles, queuedFile } from "./queued-files";
+import { splitModel } from "./send-parts";
 import { runtimeGuard, type ComposerTargets, type QueuedSend, type SessionPromptHost } from "./session-prompt";
 import { trackSend } from "./unconfirmed-sends";
 
 type Origin = { identity: ChatDraftIdentity | null; inline: InlineCommentDraftTarget | null; runtimeKey: string };
 
-export type MessageQueueHost = ComposerTargets & Pick<SessionPromptHost, "drafts" | "choices" | "sessionKey"> & {
+export type MessageQueueHost = ComposerTargets & Pick<SessionPromptHost, "drafts" | "choices" | "sessionKey" | "mailbox"> & {
   sessionId: () => string | null;
   directory: () => string;
 };
@@ -40,12 +41,12 @@ export type MessageQueueHost = ComposerTargets & Pick<SessionPromptHost, "drafts
 const store = () => useMessageQueueStore.getState();
 const NONE: readonly QueuedMessage[] = [];
 
-function sendConfigOf(picks: StorePicks): QueuedMessageSendConfig | undefined {
-  const shown = picks.model === null ? storePicks() : picks;
-  const slash = shown.model?.indexOf("/") ?? -1;
-  if (!shown.model || slash <= 0) return undefined;
+function sendConfigOf(picks: StorePicks, store: StorePicks): QueuedMessageSendConfig | undefined {
+  const shown = picks.model === null ? store : picks;
+  const model = splitModel(shown.model);
+  if (!model) return undefined;
   const config: QueuedMessageSendConfig = {
-    providerID: shown.model.slice(0, slash), modelID: shown.model.slice(slash + 1), agent: shown.agent ?? undefined, variant: shown.variant ?? undefined,
+    ...model, agent: shown.agent ?? undefined, variant: shown.variant ?? undefined,
   };
   if (picks.model === null) config.keepSessionModel = true;
   if (picks.agent === null) config.keepSessionAgent = true;
@@ -96,7 +97,7 @@ export function createMessageQueue(host: MessageQueueHost) {
   const enqueue = (id: string, message: ComposerMessage): boolean => {
     const queue = target();
     const picks = choices.picks(id);
-    const sendConfig = sendConfigOf(picks);
+    const sendConfig = sendConfigOf(picks, choices.shown());
     if (!queue) return false;
     const { agents } = useConfigStore.getState();
     const agentNames = agents.map((agent) => agent.name);
@@ -105,7 +106,7 @@ export function createMessageQueue(host: MessageQueueHost) {
     const { token, owner } = drafts.sentAlongside(sendKey);
     const unconfirmed = trackSend(from.identity, message);
     const context = takeComposerContext(from.inline, host.referenceTarget(), message.text);
-    const pending = takePendingParts();
+    const pending = takePendingParts(host.mailbox);
     const arm = takeGoalArm(message.text);
     const resume = prepareUserMessageResume(id, from.runtimeKey);
     const { isCurrent, assertRuntime } = runtimeGuard();

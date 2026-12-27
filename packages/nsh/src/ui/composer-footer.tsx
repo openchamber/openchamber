@@ -254,6 +254,8 @@ export function ComposerFooter(props: ComposerFooterProps) {
     }
     if (mode === "pinned") {
       return <ModelControls className="flex-1 min-w-0 justify-end" sessionId={props.sessionId} selection={props.pinnedSelection ?? undefined} rememberVariantPicks
+        catalogDirectory={model()?.catalogDirectory} modelsReadiness={model()?.modelsReadiness} agentsReadiness={model()?.agentsReadiness} agents={model()?.agents}
+        favoriteModels={model()?.favoriteModels} recentModels={model()?.recentModels} hiddenModels={model()?.hiddenModels}
         agentColor={model()?.agentColor} restingAgentColor={model()?.restingAgentColor} />;
     }
     return (

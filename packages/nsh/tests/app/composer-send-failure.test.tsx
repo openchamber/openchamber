@@ -66,6 +66,30 @@ describe("a message that fails to send", () => {
     await app.waitUntil(() => app.value(INPUT) === "Typed since\n\nFirst");
   });
 
+  test("returns to the field that sent it and leaves what another field of the same chat holds", async () => {
+    const { app } = await openComposer(() => {}, { fields: "2" });
+    const main = `id:composer-host >> ${INPUT}`;
+    const other = `id:other-host >> ${INPUT}`;
+    await app.type(other, "Written beside");
+    await app.press("id:hold-prompt");
+    await app.type(main, "First");
+    await app.waitUntil(() => app.enabled(`id:composer-host >> ${SEND}`));
+    await app.press(`id:composer-host >> ${SEND}`);
+    await app.waitUntil(() => shows(app, "pending First"));
+    await app.press("id:refuse-prompt");
+    await app.waitUntil(() => app.value(main) === "First");
+    expect(app.value(other)).toBe("Written beside");
+
+    await app.press("id:hold-prompt");
+    await app.waitUntil(() => app.enabled(`id:composer-host >> ${SEND}`));
+    await app.press(`id:composer-host >> ${SEND}`);
+    await app.waitUntil(() => shows(app, "pending First"));
+    await app.type(other, "Written since");
+    await app.press("id:refuse-prompt");
+    await app.waitUntil(() => app.value(main) === "First");
+    expect(app.value(other)).toBe("Written besideWritten since");
+  });
+
   test("can fail twice and keeps one copy of its text", async () => {
     const { app, sent } = await openComposer(() => { throw new Error("refused"); });
     await send(app, "Again");

@@ -1,5 +1,5 @@
 import { platform } from "nsh";
-import { Data } from "openchamber-native";
+import { Data, type PermissionAsk } from "openchamber-native";
 import { describeSavePatterns, canSavePermission } from "@/components/chat/permissionSummary";
 import { formatPathForDisplay } from "@/lib/directoryDisplay";
 import type { PermissionRequest } from "@/lib/opencode/model";
@@ -41,10 +41,10 @@ export function livePermissionHints() {
   };
 }
 
-export function livePermissionActions() {
+export function livePermissionActions(source: () => { items: readonly PermissionAsk[] } = asks) {
   const shortcutsOf = livePermissionShortcuts();
   return (session: string, id: string): PermissionActionsState | null => {
-    const ask = asks().items.find((item) => item.session === session && item.id === id);
+    const ask = source().items.find((item) => item.session === session && item.id === id);
     if (!ask) return null;
     const offline = chatActionUnavailable();
     const patterns = describeSavePatterns(ask.action, ask.save).map((pattern) => formatPathForDisplay(pattern, filesystemHome()?.home));

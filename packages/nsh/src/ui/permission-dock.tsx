@@ -20,6 +20,7 @@ export type PermissionDockProps = {
   sessionId: string | null;
   directory?: string;
   hidden: boolean;
+  aside?: boolean;
   permissions?: readonly PermissionRequest[];
   subscribeReveal?: (ids: readonly string[], onReveal: (id: string) => void) => () => void;
   respond?: (permission: PermissionRequest, response: PermissionReply, note?: string) => Promise<void>;
@@ -79,6 +80,7 @@ export function PermissionDock(props: PermissionDockProps) {
   };
   let known: ReadonlySet<string> = new Set();
   const keys = answerPermissionKeys({
+    aside: props.aside,
     permission: () => (props.shortcutHints && props.respond && !props.hidden ? current() : undefined),
     unavailable: () => props.offline === true || responding().has(current()?.id ?? ""),
     arrivedNow: () => !known.has(current()?.id ?? ""),

@@ -67,6 +67,7 @@ export function createComposerReferences(options: {
   target: () => ChatDraftIdentity | null;
   key: () => string;
   aside: () => boolean;
+  pinned?: boolean;
   shell: () => boolean;
   api: () => ComposerApi | null;
 }) {
@@ -126,10 +127,10 @@ export function createComposerReferences(options: {
       const sessionId = untracked(options.sessionId);
       const workDraftId = untracked(options.workDraftId);
       const targets = resolveComposerReferenceHandoffTargets({
-        columnPinned: false, btwActive: false, currentSessionId: sessionId, draftOpen: sessionId === null, workDraftId, runtimeKey: getRuntimeKey(), columnId: null,
+        columnPinned: options.pinned ?? false, btwActive: false, currentSessionId: sessionId, draftOpen: sessionId === null, workDraftId, runtimeKey: getRuntimeKey(), columnId: null,
       });
       add(here(), usePendingComposerReferences.getState().consumeForComposer(targets, null));
-      const issue = useInputStore.getState().consumePendingGuestIssue(null);
+      const issue = useInputStore.getState().consumePendingGuestIssue(options.pinned ? sessionId : null);
       if (issue) attachGuestIssue(issue);
     });
   });

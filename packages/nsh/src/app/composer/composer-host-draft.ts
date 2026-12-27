@@ -37,6 +37,7 @@ import { sessions as listed } from "../../sources/desktop-data";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
+import { draftsOfField, type DraftField } from "../../chat/live-drafts";
 import type { ComposerApi, ComposerMessage } from "../../ui/composer/Composer";
 import type { SessionEntry } from "../../ui/composer/suggestions";
 import { toast } from "../../ui/toast";
@@ -47,7 +48,7 @@ import { createBtwSelection } from "./btw-selection";
 import { createChatRequests } from "./chat-requests";
 import { createComposerAutocomplete } from "./composer-autocomplete";
 import { createComposerChoices, hydrateDraftDefaults } from "./composer-choices";
-import { drafts, draftSendKey, failure, folderDraftKey, noop, sessionKey } from "./composer-host-model";
+import { drafts as sharedDrafts, draftSendKey, failure, folderDraftKey, noop, sessionKey } from "./composer-host-model";
 import type { ComposerHostProps } from "./ComposerHost";
 import { createDraftLanguage } from "./draft-language";
 import { createDraftTargetState } from "./draft-target-state";
@@ -57,6 +58,7 @@ import { createComposerSession } from "./composer-session";
 import { createLatestReplyChoice } from "./latest-reply-choice";
 import { createMissingAttachments } from "./missing-attachments";
 import { createPanelClearance } from "./panel-clearance";
+import { createPinnedCatalog, createPinnedSelection, pinnedChoices } from "./pinned-choices";
 import { createComposerPromptHistory } from "./prompt-history";
 import { useReturnedPrompts } from "./returned-prompts";
 import { createSendChecks } from "./send-checks";
@@ -66,15 +68,22 @@ import { followShownDraft } from "./shown-draft";
 import { createStartText } from "./start-text";
 import { recoverInterruptedSends } from "./unconfirmed-sends";
 
-const startText = createStartText(drafts);
+const startText = createStartText(sharedDrafts);
 
 export function createComposerDraft(props: ComposerHostProps, { openBtw, followDictation }: { openBtw: (parentId: string, argument: string, attachments: ComposerMessage["attachments"], clearEditor: boolean) => boolean; followDictation: Parameters<typeof createFirstSend>[0]["followMoved"] }) {
   const IS_MOBILE = untracked(phoneSurface);
+  const PINNED = untracked(() => props.pinned === true);
+  const MAILBOX = PINNED ? untracked(() => props.sessionId) : null;
   // React's useComposerExpansion: the store's expanded input, never beside an active /btw
   // composer. Off phones it fills the column (ChatColumn); the expand_input shortcut owns the key.
   const expandedInput = select(useUIStore, (state) => state.isExpandedInput);
-  const expandedComposer = () => !IS_MOBILE && !btwActive() && expandedInput();
+  const expandedComposer = () => !IS_MOBILE && !PINNED && !btwActive() && expandedInput();
   let composer: ComposerApi | undefined;
+  const field: DraftField = {
+    key: () => mounted ? key() : "",
+    shown: () => composer ? { text: composer.text(), attachments: composer.attachments(), confirmedMentions: composer.mentions() } : null,
+  };
+  const drafts = draftsOfField(sharedDrafts, field);
   const api = signal<ComposerApi | null>(null);
   const focusEditor = focusContextPanelOwner(() => composer?.focus());
 
@@ -111,6 +120,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   const requests = untracked(() => props.requests) ?? createChatRequests({
     sessionId: () => props.draft ? null : props.sessionId,
     directory: () => props.directory,
+    pinned: PINNED,
     onClearanceChange: publishClearance,
   });
 
@@ -154,7 +164,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     transcript: () => {
       if (props.draft) return null;
       const id = btwActive() ? btwPanel().btwSessionId : props.sessionId ?? null;
-      return id && !isSessionBeingCreated(id) ? { sessionId: id, side: btwActive(), directory: (btwActive() ? btwPanel().btwDirectory : null) ?? (targetDirectory() || null) } : null;
+      return id && !isSessionBeingCreated(id) ? { sessionId: id, side: PINNED || btwActive(), directory: (btwActive() ? btwPanel().btwDirectory : null) ?? (targetDirectory() || null) } : null;
     },
     directory: () => targetDirectory() || null, inputMode: () => btwActive() ? "normal" : composerMode(),
     composer: () => api(), onClearanceChange: (value) => publishClearance("history", value) });
@@ -174,23 +184,26 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   const sessionFolder = createSessionFolder(() => (props.draft ? null : props.directory || null));
   const starting = () => props.draft && (exiting() || drafts.isSending(draftSendKey(newDraft().draftId)) || drafts.isSending(key()));
   const completedWorktree = computed(() => desktopDraft() && newDraft().bootstrapPendingDirectory ? targetDirectory() : null);
-  const latestReply = createLatestReplyChoice(() => (props.draft || btwActive() ? null : props.sessionId ?? null));
-  const choices = createComposerChoices(
+  const latestReply = createLatestReplyChoice(() => (props.draft || PINNED || btwActive() ? null : props.sessionId ?? null));
+  const configChoices = createComposerChoices(
     targetDirectory,
-    () => (props.draft ? `draft:${targetDirectory()}` : props.sessionId ?? ""),
-    () => (props.draft ? null : row()),
+    () => PINNED ? "" : (props.draft ? `draft:${targetDirectory()}` : props.sessionId ?? ""),
+    () => (props.draft || PINNED ? null : row()),
     latestReply,
     completedWorktree,
   );
+  const pinnedSelection = PINNED ? createPinnedSelection(() => props.sessionId, targetDirectory) : null;
+  const pinnedCatalog = PINNED ? createPinnedCatalog(targetDirectory) : null;
+  const choices = pinnedSelection ? pinnedChoices(configChoices, pinnedSelection) : configChoices;
   // The agent notice's inputs, read as signals so the row follows a pick (a Tab cycle) the way React's
   // component state does; getState() reads in the row getter would never re-render it.
-  const agentPromptName = select(useConfigStore, (state) => state.currentAgentName ?? null);
+  const agentPromptName = pinnedSelection ? () => pinnedSelection().agent ?? null : select(useConfigStore, (state) => state.currentAgentName ?? null);
   const agentPick = select(useSelectionStore, (state) => (props.sessionId ? state.getSessionAgentPick(props.sessionId) : null));
   const agentSaved = select(useSelectionStore, (state) => (props.sessionId ? state.getSessionAgentSelection(props.sessionId) : null));
   const agentFollowed = select(useSelectionStore, (state) => (props.sessionId ? state.sessionFollowedAgents.get(props.sessionId) ?? null : null));
-  const agentCatalogLoaded = select(useConfigStore, (state) => state.agentsLoaded);
-  const agentCatalog = select(useConfigStore, (state) => state.agents ?? []);
-  const agentRoutedByAuto = select(useConfigStore, (state) => state.currentProviderId === AUTO_PROVIDER_ID);
+  const agentCatalogLoaded = pinnedCatalog ? () => pinnedCatalog().agentsReadiness.isLoaded : select(useConfigStore, (state) => state.agentsLoaded);
+  const agentCatalog = pinnedCatalog ? () => pinnedCatalog().listed : select(useConfigStore, (state) => state.agents ?? []);
+  const agentRoutedByAuto = pinnedSelection ? () => pinnedSelection().model?.providerId === AUTO_PROVIDER_ID : select(useConfigStore, (state) => state.currentProviderId === AUTO_PROVIDER_ID);
   const agentContextHydrated = select(useContextStore, (state) => state.hasHydrated);
 
   const completions = createComposerAutocomplete({
@@ -311,10 +324,10 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     const id = key();
     const again = seenReturns.startsWith(`${id}\n`) && current !== seenReturns;
     seenReturns = current;
-    if (again) untracked(() => show(id));
+    if (again && drafts.returnedTo(id, field)) untracked(() => show(id));
   });
 
-  effect(() => {
+  if (!PINNED) effect(() => {
     const runtimeKey = getRuntimeKey();
     untracked(() => recoverInterruptedSends(runtimeKey, { shown: () => untracked(draftIdentity), restore: drafts.recover }));
   });
@@ -397,7 +410,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     target: () => props.draft
       ? { requestId: newDraft().pendingWorktreeRequestId ?? null, directory: newDraft().directoryOverride }
       : props.sessionId ? { requestId: null, directory: props.directory || null } : null,
-    shownModel: () => btwActive() ? toSendModel(btwSelection().model) : toSendModel({ providerId: shownProvider(), modelId: shownModel() }),
+    shownModel: () => btwActive() ? toSendModel(btwSelection().model) : pinnedSelection ? toSendModel(pinnedSelection().model) : toSendModel({ providerId: shownProvider(), modelId: shownModel() }),
   });
 
   const start = createFirstSend({
@@ -409,7 +422,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   });
 
   return {
-    draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
+    drafts, PINNED, MAILBOX, pinnedSelection, pinnedCatalog, draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
     blocked, checks, btwSelection, btwComposerId, btwPanel, show, btwDirectory, draftTargetState, target, targetDirectory, theme, exiting,
     prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, composerSession, draftDirectory, focusEditor, draftDefaultsPending, btwBusy,
     row, agentPick, agentSaved, agentPromptName, agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog,

@@ -6,6 +6,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { focusedField } from "../../host/focus";
 import { pressSurface, surfaceTakesShortcut } from "../../host/pressed-surface";
+import { rememberChatColumn } from "../composer/composer-key-redirect";
 import { toNshChord } from "../../host/shortcut-bridge";
 import { select } from "../../state/bind";
 import { trace } from "../../testbuild/trace";
@@ -16,6 +17,7 @@ import type { SearchScrollNode } from "./search-scroll-node";
 export function createChatSearch(input: {
   sessionId: Accessor<string | null>;
   active: Accessor<boolean>;
+  besideSession?: string;
   scrollNode: SearchScrollNode;
   onTakeViewport: () => void;
   testID?: string;
@@ -47,9 +49,15 @@ export function createChatSearch(input: {
 
   return {
     surface: {
-      onFocusIn: () => focused.set(true),
+      onFocusIn: () => {
+        rememberChatColumn(input.besideSession ?? null);
+        focused.set(true);
+      },
       onFocusOut: () => focused.set(false),
-      onTouchStartCapture: () => pressSurface(surface),
+      onTouchStartCapture: () => {
+        rememberChatColumn(input.besideSession ?? null);
+        pressSurface(surface);
+      },
     },
     bar: () => {
       const sessionId = input.sessionId();

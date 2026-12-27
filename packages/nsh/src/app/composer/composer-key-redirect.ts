@@ -8,10 +8,13 @@ import type { KeyEvent } from "nsh";
  * The composer declines by itself when it is not visible or already has the focus, exactly as
  * redirectKey does in React.
  */
-type ComposerKeys = { takes: (event: KeyEvent) => boolean; shows: () => "draft" | "session" | null; add: (text: string) => void; replaces: (from: string, to: string) => void };
+type Redirect = (event: KeyEvent) => boolean;
+type ComposerKeys = { takes: Redirect; shows: () => "draft" | "session" | null; add: (text: string) => void; replaces: (from: string, to: string) => void };
 
 let shown: ComposerKeys | null = null;
 let held: (() => boolean) | null = null;
+const pinned = new Map<string, Redirect>();
+let lastPinned: string | null = null;
 
 export const setComposerKeyRedirect = (next: ComposerKeys | null): void => {
   shown = next;
@@ -26,4 +29,16 @@ export const holdTypedKeys = (next: () => boolean): (() => void) => {
   };
 };
 
-export const redirectKeyToComposer = (event: KeyEvent): boolean => !held?.() && (shown?.takes(event) ?? false);
+export const setPinnedKeyRedirect = (sessionId: string, redirect: Redirect): (() => void) => {
+  pinned.set(sessionId, redirect);
+  return () => {
+    if (pinned.get(sessionId) === redirect) pinned.delete(sessionId);
+  };
+};
+
+export const rememberChatColumn = (sessionId: string | null): void => {
+  lastPinned = sessionId;
+};
+
+export const redirectKeyToComposer = (event: KeyEvent): boolean =>
+  !held?.() && (((lastPinned !== null && pinned.get(lastPinned)) || shown?.takes)?.(event) ?? false);

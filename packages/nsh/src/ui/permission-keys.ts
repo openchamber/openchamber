@@ -7,24 +7,28 @@ import type { PermissionReply, PermissionRequest } from "@/types/permission";
 
 import { memo } from "../state/bind";
 
-type AnsweringCard = { request: string; buttonFocused: Accessor<boolean> };
+type AnsweringCard = { request: string; aside: boolean; buttonFocused: Accessor<boolean> };
 
 export type PermissionKeysInput = {
   permission: () => PermissionRequest | undefined;
+  aside?: boolean;
   unavailable: () => boolean;
   arrivedNow?: () => boolean;
   respond: (permission: PermissionRequest, reply: PermissionReply) => void;
 };
 
+export const sideChatFocused = signal(false);
 const cards = signal<readonly AnsweringCard[]>([]);
 const focusedNotes = signal<ReadonlySet<object>>(new Set());
 const owner = computed(() => {
-  const last = cards().at(-1);
-  return cards().find((card) => card.buttonFocused() && card.request === last?.request) ?? last;
+  const column = cards().filter((card) => card.aside === sideChatFocused());
+  const last = column.at(-1);
+  return column.find((card) => card.buttonFocused() && card.request === last?.request) ?? last;
 });
 
 export function answerPermissionKeys(input: PermissionKeysInput) {
   const buttonFocused = signal(false);
+  const aside = input.aside ?? false;
   const noteHolder = {};
   const mine = signal<AnsweringCard | null>(null);
   const request = memo(() => {
@@ -35,9 +39,9 @@ export function answerPermissionKeys(input: PermissionKeysInput) {
   effect(() => {
     const id = request();
     if (id === null) return;
-    const card: AnsweringCard = { request: id, buttonFocused };
+    const card: AnsweringCard = { request: id, aside, buttonFocused };
     untracked(() => {
-      const twin = input.arrivedNow?.() ? cards().findIndex((other) => other.request === id) : -1;
+      const twin = input.arrivedNow?.() ? cards().findIndex((other) => other.aside === aside && other.request === id) : -1;
       cards.set(twin < 0 ? [...cards(), card] : cards().toSpliced(twin, 0, card));
       mine.set(card);
     });

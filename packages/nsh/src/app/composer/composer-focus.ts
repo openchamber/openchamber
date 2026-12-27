@@ -7,7 +7,7 @@ import type { ComposerApi } from "../../ui/composer/Composer";
 import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
 import { renamingSession } from "../../ui/session-row-rename";
 import { pageHoldsFocus } from "../../web/page/start/first-focus";
-import { setComposerKeyRedirect } from "./composer-key-redirect";
+import { setComposerKeyRedirect, setPinnedKeyRedirect } from "./composer-key-redirect";
 
 export function bindComposerAddress(inline: () => ComposerAddress["inline"], attachments: () => ComposerAddress["attachments"]) {
   effect(() => {
@@ -20,6 +20,7 @@ export function bindComposerAddress(inline: () => ComposerAddress["inline"], att
 export function bindComposerFocus(options: {
   api: () => ComposerApi | null;
   mobile: boolean;
+  pinned: string | null;
   chatOpen: () => boolean;
   draftOpen: () => boolean;
   focusEditor: () => void;
@@ -27,6 +28,15 @@ export function bindComposerFocus(options: {
 }) {
   const { api } = options;
   const visible = KeepAliveVisible();
+
+  const { pinned } = options;
+  if (pinned !== null) {
+    effect(() => {
+      const editor = api();
+      if (editor) return setPinnedKeyRedirect(pinned, (event) => editor.redirectKey(event));
+    });
+    return;
+  }
 
   effect(() => {
     if (api()) setComposerFocusForwarder(options.focusEditor);

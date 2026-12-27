@@ -39,6 +39,7 @@ export type PermissionControlInput = {
   /** The composer's directory: the session's, or the folder the draft starts in. */
   directory: () => string;
   rows: () => readonly ListedRow[];
+  pinned?: boolean;
   /** The btw composer while it shows: its parent, and its fork once that exists. */
   btw?: () => { parentId: string; forkId: string | null } | null;
 };
@@ -196,7 +197,7 @@ export function createPermissionControl(input: PermissionControlInput) {
   });
 
   // React's useKeybind('toggle_permission_auto_accept'), the shortcut the control's tooltip names.
-  cleanup(shortcutRegistry.register("toggle_permission_auto_accept", () => {
+  if (!input.pinned) cleanup(shortcutRegistry.register("toggle_permission_auto_accept", () => {
     if (!untracked(interactive)) return false;
     onCycle();
   }));

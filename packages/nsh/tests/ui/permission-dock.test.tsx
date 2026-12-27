@@ -1,9 +1,10 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 
 import { permissionDockStates } from "../../src/ui/permission-dock.states";
 import reactDark from "../../units/permission-dock/react.dark.layout.json";
 import reactLight from "../../units/permission-dock/react.light.layout.json";
+import { PROBE_KEY } from "../../harness/probe";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...permissionDockStates];
@@ -144,4 +145,14 @@ describe("a reason for refusing a permission", () => {
     expect(app.count(`id:${several}-actions-note-field`)).toBe(0);
     expect(app.count(`id:${several}-actions-add-note`)).toBe(1);
   });
+});
+
+test("the keys answer the main chat's request unless the side chat has the focus", async () => {
+  const app = await open("./permission-columns-app.tsx", { platform: "macos", width: 1280, height: 1600 });
+  const answers = () => (app.storage()[PROBE_KEY] ?? "").split("\n").filter((line) => /^(main|side):/.test(line));
+  await app.keyboard.press("alt+enter");
+  expect(answers()).toEqual(["main:once"]);
+  await app.type("id:side-field", "a");
+  await app.keyboard.press("alt+enter");
+  expect(answers()).toEqual(["main:once", "side:once"]);
 });

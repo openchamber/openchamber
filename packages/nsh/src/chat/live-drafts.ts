@@ -69,6 +69,23 @@ function merge(kept: LiveDraft, incoming: LiveDraft): LiveDraft {
   return { text, confirmedMentions: [...new Set([...(kept.confirmedMentions ?? []), ...(incoming.confirmedMentions ?? [])])], attachments: [...keptFiles, ...additions] };
 }
 
+export type DraftField = { key: () => string; shown: () => LiveDraft | null };
+
+const sameDraft = (one: LiveDraft, other: LiveDraft) => one.text === other.text
+  && one.attachments.length === other.attachments.length && one.attachments.every((file, index) => file.id === other.attachments[index].id);
+
+export function draftsOfField(drafts: ReturnType<typeof createLiveDrafts>, field: DraftField): ReturnType<typeof createLiveDrafts> {
+  return {
+    ...drafts,
+    edit: (session, text, attachments, entries) => drafts.edit(session, text, attachments, entries, field),
+    sent: (session, owner = session) => drafts.sent(session, owner, field),
+    sentAlongside: (session) => drafts.sentAlongside(session, field),
+    restore: (session, message, token, owner = session) => drafts.restore(session, message, token, owner, field),
+    failed: (session, message, error, token, owner = session) => drafts.failed(session, message, error, token, owner, field),
+    recover: (identity, text, confirmedMentions, attachments = []) => drafts.recover(identity, text, confirmedMentions, attachments, field),
+  };
+}
+
 export function createLiveDrafts() {
   const drafts = new Map<string, LiveDraft>();
   const identities = new Map<string, ChatDraftIdentity>();
@@ -93,6 +110,7 @@ export function createLiveDrafts() {
     flush(session);
     identities.set(session, identity);
     const outgoing = drafts.get(session);
+    writers.delete(session);
     const saved = readChatDraftClaimingFolderDraft(identity);
     if (saved.text) drafts.set(session, merge({
       text: saved.text, confirmedMentions: [...saved.confirmedMentions], attachments: [],
@@ -113,10 +131,23 @@ export function createLiveDrafts() {
     }
   });
   const errors = signal<ReadonlyMap<string, string>>(new Map());
-  const returns = signal<ReadonlyMap<string, number>>(new Map());
-  const noteReturn = (session: string) => {
-    const counts = untracked(returns);
-    returns.set(new Map(counts).set(session, (counts.get(session) ?? 0) + 1));
+  const returns = signal<ReadonlyMap<string, { count: number; field: DraftField | null; writer: DraftField | undefined; before: LiveDraft }>>(new Map());
+  const writers = new Map<string, DraftField>();
+  const wrote = (session: string, field?: DraftField) => {
+    if (field && untracked(field.key) === session) writers.set(session, field);
+    else writers.delete(session);
+  };
+  const noteReturn = (session: string, before: LiveDraft, field?: DraftField) => {
+    const noted = untracked(returns);
+    returns.set(new Map(noted).set(session, {
+      count: (noted.get(session)?.count ?? 0) + 1, field: field && untracked(field.key) === session ? field : null, writer: writers.get(session), before,
+    }));
+    wrote(session, field);
+  };
+  const heldBy = (session: string, field?: DraftField): LiveDraft => {
+    const stored = drafts.get(session) ?? empty();
+    const writer = writers.get(session);
+    return field && writer && writer !== field && untracked(field.key) === session ? untracked(field.shown) ?? stored : stored;
   };
   const sending = signal<ReadonlyMap<string, { token: number; scope: string; owner: string }>>(new Map());
   let nextToken = 0;
@@ -136,10 +167,10 @@ export function createLiveDrafts() {
     next.delete(session);
     errors.set(next);
   };
-  const restore = (session: string, message: LiveDraft, token: number, owner = session): LiveDraft | null => {
+  const restore = (session: string, message: LiveDraft, token: number, owner = session, field?: DraftField): LiveDraft | null => {
     if (untracked(sending).get(owner)?.token !== token) return null;
     // As React restores a failed send: what was typed since, then the sent message.
-    const draft = merge(drafts.get(session) ?? empty(), message);
+    const draft = merge(heldBy(session, field), message);
     if (!isEmpty(draft)) drafts.set(session, draft);
     persist(session);
     return draft;
@@ -157,7 +188,8 @@ export function createLiveDrafts() {
     draft(session: string): LiveDraft {
       return drafts.get(session) ?? empty();
     },
-    edit(session: string, text: string, attachments: Attachment[], entries = drafts.get(session)?.confirmedMentions ?? []): void {
+    edit(session: string, text: string, attachments: Attachment[], entries = drafts.get(session)?.confirmedMentions ?? [], field?: DraftField): void {
+      wrote(session, field);
       if (text.length === 0 && attachments.length === 0) drafts.delete(session);
       else drafts.set(session, { text, attachments, confirmedMentions: entries.filter((entry) => isMentionEntryInText(entry, text)) });
       clearTimeout(timers.get(session));
@@ -169,6 +201,8 @@ export function createLiveDrafts() {
       const moved = drafts.get(from);
       if (moved) {
         drafts.set(to, merge(drafts.get(to) ?? empty(), moved));
+        writers.delete(from);
+        writers.delete(to);
         drafts.delete(from);
         persist(to);
         persist(from);
@@ -186,6 +220,8 @@ export function createLiveDrafts() {
       const within = (part: Pick<LiveDraft, "text" | "attachments">): LiveDraft =>
         ({ text: part.text, attachments: [...part.attachments], confirmedMentions: (source.confirmedMentions ?? []).filter((entry) => isMentionEntryInText(entry, part.text)) });
       drafts.set(to, merge(drafts.get(to) ?? empty(), within(handed)));
+      writers.delete(from);
+      writers.delete(to);
       const rest = within(left);
       if (isEmpty(rest)) drafts.delete(from);
       else drafts.set(from, rest);
@@ -195,7 +231,8 @@ export function createLiveDrafts() {
     isSending(session: string): boolean {
       return sending().has(session);
     },
-    sentAlongside(session: string) {
+    sentAlongside(session: string, field?: DraftField) {
+      wrote(session, field);
       const token = ++nextToken;
       const owner = `${session}\n${token}`;
       drafts.delete(session);
@@ -204,9 +241,10 @@ export function createLiveDrafts() {
       sending.set(new Map(untracked(sending)).set(owner, { token, scope: owner, owner }));
       return { token, owner };
     },
-    sent(session: string, owner = session): number | null {
+    sent(session: string, owner = session, field?: DraftField): number | null {
       const pending = untracked(sending);
       if (pending.has(owner) || pending.has(session)) return null;
+      wrote(session, field);
       const token = ++nextToken;
       drafts.delete(session);
       persist(session);
@@ -217,22 +255,24 @@ export function createLiveDrafts() {
     },
     settled,
     restore,
-    failed(session: string, message: LiveDraft, error: string | null, token: number, owner = session): LiveDraft | null {
-      const draft = restore(session, message, token, owner);
+    failed(session: string, message: LiveDraft, error: string | null, token: number, owner = session, field?: DraftField): LiveDraft | null {
+      const before = drafts.get(session) ?? empty();
+      const draft = restore(session, message, token, owner, field);
       if (!draft) return null;
       if (error !== null) errors.set(new Map(untracked(errors)).set(session, error));
-      noteReturn(session);
+      noteReturn(session, before, field);
       settled(owner, token);
       return draft;
     },
-    recover(identity: ChatDraftIdentity, text: string, confirmedMentions: Iterable<string>, attachments: Attachment[] = []): void {
+    recover(identity: ChatDraftIdentity, text: string, confirmedMentions: Iterable<string>, attachments: Attachment[] = [], field?: DraftField): void {
       const identityKey = getChatDraftIdentityKey(identity);
       const open = [...identities].find(([, bound]) => getChatDraftIdentityKey(bound) === identityKey)?.[0];
       const incoming = { text, confirmedMentions: [...confirmedMentions], attachments };
       if (open !== undefined) {
-        drafts.set(open, merge(drafts.get(open) ?? empty(), incoming));
+        const before = drafts.get(open) ?? empty();
+        drafts.set(open, merge(heldBy(open, field), incoming));
         persist(open);
-        noteReturn(open);
+        noteReturn(open, before, field);
         return;
       }
       const saved = readChatDraft(identity);
@@ -240,7 +280,15 @@ export function createLiveDrafts() {
       writeChatDraft(identity, draft.text, draft.confirmedMentions ?? []);
     },
     returned(session: string): number {
-      return returns().get(session) ?? 0;
+      return returns().get(session)?.count ?? 0;
+    },
+    returnedTo(session: string, field: DraftField): boolean {
+      const last = untracked(returns).get(session);
+      if (!last) return false;
+      if (last.field) return last.field === field;
+      if (!last.writer || last.writer === field) return true;
+      const shown = untracked(field.shown);
+      return shown === null || sameDraft(shown, last.before);
     },
     error(session: string): string | null {
       return errors().get(session) ?? null;

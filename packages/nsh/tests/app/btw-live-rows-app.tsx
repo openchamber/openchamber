@@ -3,9 +3,14 @@ import "../../src/host/install";
 import { host, mount, View } from "nsh";
 import { Transcript, type MessageShell } from "openchamber-native";
 
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+
 import { SideMessages } from "../../src/app/btw/LiveBtwBody";
+import { ChatSurface } from "../../src/app/context-panel/chat-surface";
 import { initializeLocale } from "../../src/lib/i18n";
 import { fixtureSource } from "../../src/sources/transcript-source";
+import { installComposerContextProviders } from "./composer-context-providers";
+import { installComposerSync } from "./composer-sync";
 
 void initializeLocale();
 
@@ -25,8 +30,21 @@ Object.assign(Transcript, {
   subscribeSide: recorded.subscribe,
 });
 
+// `side`: the same chat in the context panel, as an ordinary chat or as another session's child.
+const side = host.params.side;
+if (side !== "no") {
+  installComposerContextProviders();
+  installComposerSync("/work/app");
+}
+if (side === "child") {
+  const session = { id: shell.id, title: "Child", projectID: "project", parentID: "ses_parent", directory: "/work/app", time: { created: 1, updated: 1 } };
+  useGlobalSessionsStore.setState({ entityById: new Map([[shell.id, session]]) });
+}
+
 mount(() => (
   <View class="flex-1 justify-end bg-background">
-    <SideMessages testID="btw" sessionId={shell.id} directory="/work/app" boundaryMessageID={null} working={false} fill={host.params.fill === "yes"} />
+    {side === "no"
+      ? <SideMessages testID="btw" sessionId={shell.id} directory="/work/app" boundaryMessageID={null} working={false} />
+      : <ChatSurface testID="side" sessionId={shell.id} directory="/work/app" panelDirectory={() => "/work/app"} />}
   </View>
 ));

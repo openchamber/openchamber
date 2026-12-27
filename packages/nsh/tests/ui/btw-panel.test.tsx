@@ -81,29 +81,43 @@ test("loading, working and absent panels keep distinct content", async () => {
   expect(busy.texts()).toContain("Working…");
 });
 
-const openLive = (fill: boolean, upTo = "end") => open("../app/btw-live-rows-app.tsx", {
+const openLive = (side: "no" | "chat" | "child", upTo = "end") => open("../app/btw-live-rows-app.tsx", {
   platform: "macos", width: 700, height: 800,
-  host: { params: { fixtures: "tests/fixtures/transcript-small", fill: fill ? "yes" : "no", upTo } },
+  host: { params: { fixtures: "tests/fixtures/transcript-small", side, upTo } },
 });
 
-for (const [name, fill] of [["the live panel leaves a session notice out", false], ["the side panel's chat shows a session notice", true]] as const) {
+for (const [name, side, list] of [
+  ["the live panel leaves a session notice out", "no", "btw"],
+  ["the side panel's chat shows a session notice", "chat", "side-messages"],
+] as const) {
   test(name, async () => {
-    const app = await openLive(fill, "notice");
-    await app.waitFor("id:btw-body");
+    const app = await openLive(side, "notice");
+    await app.waitFor(`id:${list}-body`);
     await app.wait(300);
     const seen = new Set(app.texts());
     let atTop = false;
     for (let jump = 0; jump < 10 && !atTop; jump += 1) {
-      atTop = await app.scroll("id:btw-transcript", -3000).then(() => false, (error) => String(error).includes("it is at 0 of"));
+      atTop = await app.scroll(`id:${list}-transcript`, -3000).then(() => false, (error) => String(error).includes("it is at 0 of"));
       for (const text of app.texts()) seen.add(text);
     }
     expect(atTop).toBe(true);
-    expect(seen.has("Plugin notice")).toBe(fill);
+    expect(seen.has("Plugin notice")).toBe(side === "chat");
   });
 }
 
+test("the side panel's chat has a message field, and a child session has the read-only banner instead", async () => {
+  const chat = await openLive("chat");
+  await chat.waitFor("id:side-messages-body");
+  expect(chat.count("id:composer-form")).toBe(1);
+  expect(chat.count("id:side-composer-read-only")).toBe(0);
+  const child = await openLive("child");
+  await child.waitFor("id:side-messages-body");
+  expect(child.count("id:side-composer-read-only")).toBe(1);
+  expect(child.count("id:composer-form")).toBe(0);
+});
+
 test("the live panel folds and opens a finished turn's work", async () => {
-  const app = await openLive(false);
+  const app = await openLive("no");
   const worked = "text:Worked ·";
   await app.waitFor("id:btw-body");
   for (let step = 0; step < 40 && !app.layout(worked); step += 1) await app.scroll("id:btw-transcript", -120);

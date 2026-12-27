@@ -41,6 +41,16 @@ describe("search in the side panel's chat", () => {
     await app.waitUntil(() => !app.shows("id:side-search"));
   });
 
+  test("letters typed outside a field go to the chat pressed last", async () => {
+    const app = await openChats();
+    await app.press(PROMPT);
+    await app.press("id:type-a");
+    expect([probeCount(app, "typed:side"), probeCount(app, "typed:main")]).toEqual([1, 0]);
+    await app.press("id:main-body");
+    await app.press("id:type-a");
+    expect([probeCount(app, "typed:side"), probeCount(app, "typed:main")]).toEqual([1, 1]);
+  });
+
   test("the shortcut searches the chat pressed last, and none after a press elsewhere", async () => {
     const app = await openChats();
     await app.press(PROMPT);

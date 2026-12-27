@@ -20,6 +20,7 @@ import type { FormDockProps } from "../../ui/form-dock";
 import type { PermissionDockProps } from "../../ui/permission-dock";
 import { permissionRequestOf } from "../btw/btw-requests";
 import { filesystemHome } from "../../sources/filesystem-home";
+import { sidePermissions as sideAsks } from "../../sources/native-signals";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { liveForms } from "./live-forms";
 import { liveSourceCommands } from "./permission-source";
@@ -29,6 +30,7 @@ type Prepare = (id: string, directory: string) => Promise<() => void>;
 export type ChatRequestsInput = {
   sessionId: () => string | null;
   directory: () => string;
+  pinned?: boolean;
   transcriptShown?: () => boolean;
   readingHistory?: () => boolean;
   onClearanceChange?: (panel: "permission" | "form", clearance: FloatingPanelClearance | null) => void;
@@ -52,15 +54,17 @@ export function createChatRequests(input: ChatRequestsInput): ChatRequests {
   let prepare: Prepare | null = null;
   const questionsInChat = select(useUIStore, (state) => state.questionsInChat);
   const formsInChat = computed(() => resolveFormsInChat({
-    questionsInChat: questionsInChat(), pinned: false, transcriptShown: input.transcriptShown?.() ?? false,
+    questionsInChat: questionsInChat(), pinned: input.pinned ?? false, transcriptShown: input.transcriptShown?.() ?? false,
   }));
   const { dock: formDock, childPermissions, refreshPermissions, sendDismissable, ownForms } = liveForms(input.sessionId, input.directory, () => prepare, {
+    pinned: input.pinned,
     get mode() { return resolveFormDockMode(formsInChat(), input.readingHistory?.() ?? false); },
     onClearanceChange: (clearance) => input.onClearanceChange?.("form", clearance),
   });
-  const permissionActions = livePermissionActions();
+  const asks = input.pinned ? sideAsks : pendingPermissions;
+  const permissionActions = livePermissionActions(asks);
   const shortcutHints = livePermissionHints();
-  const ownAsks = () => pendingPermissions().items.filter((ask) => ask.session === input.sessionId());
+  const ownAsks = () => asks().items.filter((ask) => ask.session === input.sessionId());
   const permissions = computed(() => [...ownAsks().map(permissionRequestOf), ...childPermissions()]);
   const sourceCommand = liveSourceCommands(permissions, input.directory);
   const forms = () => formDock.forms ?? [];
@@ -87,6 +91,7 @@ export function createChatRequests(input: ChatRequestsInput): ChatRequests {
     recovered: () => formDock.recovered ?? [],
     formDock,
     permissionDock: {
+      aside: input.pinned,
       get permissions() { return permissions(); },
       get offline() { return chatActionUnavailable(); },
       isFromSubagent: (id) => id !== input.sessionId(),

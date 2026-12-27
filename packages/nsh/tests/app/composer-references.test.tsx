@@ -82,3 +82,24 @@ test("an item's chip in another machine's chat never opens this computer's exten
   await app.waitUntil(() => app.texts().some((text) => text.includes("not available here")));
   expect(calls(app).filter((call) => call.startsWith("opened-here:"))).toEqual(["opened-here:false"]);
 });
+
+test("an item goes to the chat it was meant for when a side chat is open beside the main one", async () => {
+  const app = await openApp();
+  await app.press("id:show-side");
+  await app.press("id:guest");
+  await app.waitUntil(async () => (await linked(app))[0] === "linked:ses_1:guest");
+  expect(await linked(app)).toEqual(["linked:ses_1:guest", "linked:ses_2:"]);
+  await app.press("id:guest-side");
+  await app.waitUntil(async () => (await linked(app))[1] === "linked:ses_2:guest");
+  expect(await linked(app)).toEqual(["linked:ses_1:guest", "linked:ses_2:guest"]);
+});
+
+test("a side chat from another folder offers that folder's agents", async () => {
+  const app = await openApp();
+  await app.press("id:show-side-elsewhere");
+  await app.waitUntil(() => app.count("other-agent") === 1);
+  const mainOnly = app.count("live-agent");
+  await app.press("other-agent");
+  await app.waitUntil(() => app.count("other-agent") === 2);
+  expect(app.count("live-agent")).toBe(mainOnly);
+});

@@ -27,6 +27,7 @@ export function createSideSearch(store: TranscriptStore, sessionId: string, dire
   };
   const search = createChatSearch({
     sessionId: () => sessionId,
+    besideSession: sessionId,
     active: () => true,
     scrollNode: createSearchScrollNode({
       transcript: store,

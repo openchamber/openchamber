@@ -81,6 +81,7 @@ mount(() => (
     {() => visible() ? untracked(() => (
       <ComposerHost sessionId={SESSION} directory={DIRECTORY} draft={false} testID="composer-host" />
     )) : null}
+    {host.params.fields === "2" ? <ComposerHost sessionId={SESSION} directory={DIRECTORY} draft={false} testID="other-host" /> : null}
     <Button testID="toggle-composer" label="Toggle composer" onPress={() => visible.update((shown) => !shown)} />
     <Button testID="add-comment" label="Add comment" onPress={addComment} />
     <Button testID="fail-note" label="Fail next note" onPress={() => { failNextNote = true; }} />

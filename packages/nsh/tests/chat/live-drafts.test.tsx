@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 
-import { createLiveDrafts } from "../../src/chat/live-drafts";
+import { createLiveDrafts, draftsOfField, type DraftField } from "../../src/chat/live-drafts";
 import type { Attachment } from "../../src/ui/composer/attachments";
 
 const image = (id: number, filename = "image.png", bytes = [id]): Attachment => ({
@@ -41,6 +41,45 @@ test("a second send is refused while the first is pending, in that session only"
 
   expect(drafts.failed("a", { text: "first", attachments: first }, "down", token!)?.text).toBe("first");
   expect(drafts.sent("a")).not.toBe(null);
+});
+
+test("of two fields that show one chat, the one that sent gets its message back", () => {
+  const shared = createLiveDrafts();
+  const open = (session: string) => {
+    const state = { session, text: "" };
+    const field: DraftField = { key: () => state.session, shown: () => ({ text: state.text, attachments: [] }) };
+    return { state, field, drafts: draftsOfField(shared, field) };
+  };
+  const main = open("a"), side = open("a");
+  side.state.text = "beside";
+  side.drafts.edit("a", "beside", []);
+  let token = main.drafts.sent("a")!;
+  expect(main.drafts.failed("a", { text: "sent", attachments: [] }, null, token)?.text).toBe("sent");
+  expect([main, side].map(({ field }) => shared.returnedTo("a", field))).toEqual([true, false]);
+
+  main.drafts.settled("a", token);
+  token = main.drafts.sent("a")!;
+  side.drafts.edit("a", "beside", []);
+  expect(main.drafts.failed("a", { text: "sent", attachments: [] }, null, token)?.text).toBe("sent");
+  expect(shared.returnedTo("a", side.field)).toBe(false);
+
+  token = main.drafts.sent("a")!;
+  main.state.session = "b";
+  main.drafts.failed("a", { text: "sent", attachments: [] }, null, token);
+  expect(shared.returnedTo("a", side.field)).toBe(false);
+  side.state.text = "";
+  expect(shared.returnedTo("a", side.field)).toBe(true);
+});
+
+test("text that moved into the shown chat before its editor drew it is kept when a send fails", () => {
+  const shared = createLiveDrafts();
+  const field: DraftField = { key: () => "draft", shown: () => ({ text: "", attachments: [] }) };
+  const drafts = draftsOfField(shared, field);
+  const token = drafts.sent("draft")!;
+  shared.edit("session", "typed since", []);
+  drafts.move("session", "draft");
+  expect(drafts.failed("draft", { text: "sent", attachments: [] }, null, token)?.text).toBe("typed since\n\nsent");
+  expect(shared.returnedTo("draft", field)).toBe(true);
 });
 
 test("a settled send lets the session send again", () => {

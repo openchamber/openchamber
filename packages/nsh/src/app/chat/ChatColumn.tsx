@@ -9,7 +9,7 @@ import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import type { ChatRequests } from "../composer/chat-requests";
-import { composerRecording } from "../composer/composer-recording";
+import { mainComposerRecording } from "../composer/composer-recording";
 import { LeadStrip } from "../lead/lead-strip";
 import { isPromptMoving } from "../composer/stop-take-back";
 import { QuoteHighlights } from "../../chat/quote-highlights";
@@ -397,7 +397,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               userOwnsScroll={!atEnd()}
               promptReadOnly={promptReadOnly()}
               messageSelectionActive={selection.active()}
-              selectionBar={selection.bar} recording={composerRecording()}
+              selectionBar={selection.bar} recording={mainComposerRecording()}
               currentSessionId={props.sessionId}
               directory={props.directory ?? undefined}
               isMobile={platform.idiom === "phone"}

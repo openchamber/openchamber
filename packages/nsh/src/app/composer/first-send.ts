@@ -84,7 +84,7 @@ export function createFirstSend(host: FirstSendHost) {
     const sameRuntime = captureRuntimeInstance();
     const base = getRuntimeApiBaseUrl();
     const sentIdentity = untracked(draftIdentity);
-    const pendingParts = shellSend ? [] : takePendingParts();
+    const pendingParts = shellSend ? [] : takePendingParts(null);
     const goal = shellSend ? null : takeArmedGoal(message.text, () => sameRuntime() && getRuntimeApiBaseUrl() === base);
     const stillOwnsDraft = () => {
       const current = useSessionUIStore.getState().newSessionDraft;

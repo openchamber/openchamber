@@ -75,6 +75,7 @@ export type ComposerHostProps = {
    * chat column's.
    */
   btw?: boolean;
+  pinned?: boolean;
   /** How far the open floating panel (the history search or the btw panel) reaches above the composer, for the column's fade, tail and riders. */
   onFloatingPanelClearance?: (clearance: FloatingPanelClearance | null) => void;
   requests?: ChatRequests;
@@ -106,7 +107,7 @@ export function ComposerHost(props: ComposerHostProps) {
   const quoteHighlights = QuoteHighlights();
   const draftState = createComposerDraft(props, { openBtw: (...args) => openBtw(...args), followDictation: (...args) => dictation.followMoved(...args) });
   const {
-    inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder, blocked, checks,
+    PINNED, pinnedSelection, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder, blocked, checks,
     btwComposerId, btwPanel, show, target, targetDirectory, exiting, prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, draftDirectory, focusEditor,
     btwBusy, agentPromptName, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,
     starting, missingAttachments, editKey, sessionCommands, btwPanels, submitGuest, start, publishClearance, btwVisible, draftCentered,
@@ -120,13 +121,13 @@ export function ComposerHost(props: ComposerHostProps) {
 
   const sendingState = createComposerSending(draftState, targetState, props);
   const {
-    dictation, hasContext, phoneHeight, parallelRun, inlineDrafts, attachmentPreview, largePasteOffer, editorFocused, mobileShell,
+    usedHere, dictation, hasContext, phoneHeight, parallelRun, inlineDrafts, attachmentPreview, largePasteOffer, editorFocused, mobileShell,
     composing, controls, modelControlsProps, mobilePanel, classes, canStop, stop, linkedPages, agentStatusText, applySuggestion,
     mobileModelAgentRow, startStarter,
   } = sendingState;
 
   const references = createComposerReferences({
-    directory: targetDirectory, target: referenceTarget, key, aside: btwActive, api,
+    directory: targetDirectory, target: referenceTarget, key, aside: btwActive, pinned: PINNED, api,
     sessionId: () => props.draft ? null : props.sessionId,
     workDraftId: () => props.draft ? newDraft().workDraftId ?? null : null,
     shell: () => composerMode() === "shell",
@@ -140,7 +141,7 @@ export function ComposerHost(props: ComposerHostProps) {
       mobile={IS_MOBILE}
       heightLimit={phoneHeight?.limit}
       expanded={IS_MOBILE ? undefined : expandedComposer()}
-      onExpandedChange={IS_MOBILE ? undefined : (next) => useUIStore.getState().setExpandedInput(next)}
+      onExpandedChange={IS_MOBILE || PINNED ? undefined : (next) => useUIStore.getState().setExpandedInput(next)}
       placeholder={!btwActive() && composerMode() === "shell" ? t("chat.chatInput.placeholder.shell") : btwActive() ? t("chat.btw.mainComposerPlaceholder") : props.placeholder ?? t(IS_MOBILE ? "chat.chatInput.placeholder.chatCompact" : "chat.chatInput.placeholder.chat")}
       agents={agentEntries()}
       sessions={sessionEntries()}
@@ -175,23 +176,23 @@ export function ComposerHost(props: ComposerHostProps) {
         composerMode.set(mode);
         return true;
       }}
-      onFocusChange={(focused) => { editorFocused.set(focused); promptHistory.setFocused(focused); mobileShell?.onFocusChange(focused); }}
+      onFocusChange={(focused) => { editorFocused.set(focused); usedHere(focused); promptHistory.setFocused(focused); mobileShell?.onFocusChange(focused); }}
       history={promptHistory.source}
       onCompositionChange={(text) => composing.set(text !== null)}
       onReady={(ready) => {
         draftState.composer = ready;
         api.set(ready);
         ready.resetDraft();
-        show(key(), !btwActive());
+        show(key(), !btwActive() && !PINNED);
       }}
       onDraftChange={(text, entries) => {
         const id = editKey();
-        drafts.edit(id, text, drafts.draft(id).attachments, entries);
+        draftState.drafts.edit(id, text, drafts.draft(id).attachments, entries);
         prepareTypedChat(text);
       }}
       onAttachmentsChange={(attachments) => {
         const id = editKey();
-        drafts.edit(id, draftState.composer?.text() ?? drafts.draft(id).text, attachments);
+        draftState.drafts.edit(id, draftState.composer?.text() ?? drafts.draft(id).text, attachments);
       }}
       onSend={(message, how) => {
         const id = props.sessionId;
@@ -393,6 +394,7 @@ export function ComposerHost(props: ComposerHostProps) {
       return btwOn() ? btwPanelProps : undefined;
     },
     onPickLocalFiles: pickFiles,
+    columnPinned: PINNED,
     onRunInParallel: parallelRun.open,
     get parallel() {
       return parallelRun.strip();
@@ -461,6 +463,7 @@ export function ComposerHost(props: ComposerHostProps) {
         onOpenGuestAttach: references.openGuestAttach,
         onOpenAttachSheet: openAttachSheet,
         btwSelection: btwSelection(),
+        pinnedSelection: pinnedSelection?.(),
         modelSessionId: btwComposerId(),
         waitingForOpenCode: false,
         modelControlsProps,

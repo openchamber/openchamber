@@ -59,6 +59,7 @@ export type ComposerApi = EditorFilesApi & {
   text: () => string;
   editorHeight: () => number;
   attachments: () => Attachment[];
+  mentions: () => string[];
   /** What a footer drawn outside the editor reads and calls (`ComposerProps.bare`). */
   controls: ComposerFooterControls;
   /** The history search's first query (the selected text), null while an autocomplete or a large-paste offer holds the keys (React's guards, tracked); its pick (React's jumpTo), false when the entry moved. */
@@ -325,6 +326,7 @@ export function Composer(props: ComposerProps) {
     },
     text: () => untracked(draft),
     attachments: () => untracked(pool),
+    mentions: mentionEntries,
     attach: (incoming) => files.attach(incoming),
     addCitedFiles: files.addCitedFiles,
     controls: footerControls,

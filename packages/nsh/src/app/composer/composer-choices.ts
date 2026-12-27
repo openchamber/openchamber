@@ -632,7 +632,7 @@ export function createComposerChoices(
   };
   const worktreePicks = (target: string) => worktreeCatalog(target) === "waiting" ? SESSION_DEFAULTS : scopedWorktreePicks(target);
 
-  return { choices, readiness, controls, picks, sent, agents, modelPicked, catalogLoaded, worktreeCatalog, worktreePicks };
+  return { choices, readiness, controls, shown: () => storePicks(), picks, sent, agents, modelPicked, catalogLoaded, worktreeCatalog, worktreePicks };
 }
 
 export type ComposerChoices = ReturnType<typeof createComposerChoices>;

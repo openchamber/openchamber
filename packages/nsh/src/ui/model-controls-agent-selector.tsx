@@ -62,7 +62,7 @@ export function createAgentSelector(controls: ModelControlsState, modelParts: Mo
   };
 
   const variantSelector = () => {
-    if (!isReady() || !hasVariants() || isAutoSelected()) return null;
+    if (!isReady() || !hasVariants() || isAutoSelected() || (!isCompact() && !fit().variantTrigger)) return null;
     if (!isCompact()) {
       return (
         <ThinkingLevelMenu
@@ -77,7 +77,7 @@ export function createAgentSelector(controls: ModelControlsState, modelParts: Mo
               testID={part("variant-trigger")}
               role="button"
               accessibilityLabel={variantTooltipText()}
-              class={cx("group shrink-0 flex-row items-center gap-1 overflow-hidden", buttonHeight(), !fit().variantTrigger && "hidden")}
+              class={cx("group shrink-0 flex-row items-center gap-1 overflow-hidden", buttonHeight())}
             >
               {variantTriggerContent()}
             </View>

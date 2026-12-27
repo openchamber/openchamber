@@ -57,7 +57,7 @@ async function prepareChild(id: string, directory: string, runtimeKey: string) {
   return settle;
 }
 
-export function liveForms(session: () => string | null, location: () => string, prepare: () => ((id: string, directory: string) => Promise<() => void>) | null, panel: Pick<FormDockProps, "mode" | "onClearanceChange">): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void; sendDismissable: () => ReadonlySet<string>; ownForms: () => readonly FormRequest[] } {
+export function liveForms(session: () => string | null, location: () => string, prepare: () => ((id: string, directory: string) => Promise<() => void>) | null, panel: Pick<FormDockProps, "mode" | "onClearanceChange"> & { pinned?: boolean }): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void; sendDismissable: () => ReadonlySet<string>; ownForms: () => readonly FormRequest[] } {
   const scope = computed(() => ({ id: session(), directory: location(), key: getRuntimeKey(), current: captureRuntimeInstance() }));
   const place = memo(() => {
     const { id, directory, key, current } = scope();
@@ -255,11 +255,13 @@ export function liveForms(session: () => string | null, location: () => string, 
     },
   };
   const ownForms = () => groupedForms()[scope().id ?? ""] ?? [];
-  effect(() => {
-    const { id } = scope();
-    openForms.set(id ? { sessionId: id, forms: ownForms() } : null);
-  });
-  cleanup(() => openForms.set(null));
+  if (!panel.pinned) {
+    effect(() => {
+      const { id } = scope();
+      openForms.set(id ? { sessionId: id, forms: ownForms() } : null);
+    });
+    cleanup(() => openForms.set(null));
+  }
   return {
     dock, childPermissions, refreshPermissions: () => refreshPermissions(),
     sendDismissable: () => computeSendDismissableSubtreeIds(tree(), scope().id ?? ""),
