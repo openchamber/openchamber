@@ -2,12 +2,13 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { changed, commit, installDependencies, newFolder, nsh, packaging, patchedCompiler, quick, run, serverPayload, sha256, step, timings } from "./packaging.mjs";
+import { changed, commit, installDependencies, newFolder, nsh, packagedTerminal, packaging, patchedCompiler, quick, run, serverPayload, sha256, step, timings } from "./packaging.mjs";
 import { splitCode } from "./split-code.mjs";
 
 const APP_ID = "dev.openchamber.nsh.testbuild";
 
 const out = await newFolder("darwin", "package-macos.mjs");
+const terminal = await packagedTerminal(process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin");
 const compiler = await step("compiler", patchedCompiler);
 await step("dependencies", installDependencies);
 const payload = await step("server", serverPayload);
@@ -33,6 +34,7 @@ try {
     changed: Boolean(changed),
     quick,
     compiler,
+    terminal,
     app: basename(app),
     executableSha256: await sha256(join(app, "Contents/MacOS", executable)),
     archiveSha256: await sha256(archive),

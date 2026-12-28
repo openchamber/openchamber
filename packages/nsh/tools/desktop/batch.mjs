@@ -15,7 +15,7 @@ const option = (name, fallback) => {
   return at < 0 ? fallback : args[at + 1];
 };
 if (args.includes("--help")) {
-  console.log("Usage: node batch.mjs [--min-landings <n>] [--commit <ref>] [--build-only | --click-only] [--quick] [--attended] [--microphone]\n--build-only packages and stops; --click-only clicks through the package a build left on the Mac.\n--commit tries another commit of the landing repository and leaves the history alone.\n--quick, with --commit, compiles only what changed in the engine and skips its link-time optimization: for clicks, never for times.\n--attended runs while somebody may be at the Mac.\n--microphone, with --click-only, dictates through the real microphone after somebody at the Mac allows it.");
+  console.log("Usage: node batch.mjs [--min-landings <n>] [--commit <ref>] [--build-only | --click-only] [--quick] [--allow-builtin-terminal] [--attended] [--microphone]\n--build-only packages and stops; --click-only clicks through the package a build left on the Mac.\n--commit tries another commit of the landing repository and leaves the history alone.\n--quick, with --commit, compiles only what changed in the engine and skips its link-time optimization: for clicks, never for times.\n--allow-builtin-terminal packages NSH's simpler terminal when the Mac has no Ghostty library. Without it the build stops.\n--attended runs while somebody may be at the Mac.\n--microphone, with --click-only, dictates through the real microphone after somebody at the Mac allows it.");
   process.exit(0);
 }
 const host = process.env.OPENCHAMBER_NSH_MAC || "iivashko@192.168.1.116";
@@ -54,7 +54,7 @@ const environment = [
   `export PATH="$(ls -d "$RUSTUP_HOME"/toolchains/1.100*/bin | head -1):$HOME/oc-workers/bin/node24/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"`,
   `unset NSH_RUNTIME`,
 ].join("; ");
-const built = args.includes("--click-only") ? { failed: false, busy: null, output: "Built before" } : admitted("build", [6, 8, 60], `cd "$R/repo" && git checkout -q -f --detach ${commit} && rm -rf "$HOME/${pass}" && node packages/nsh/tools/desktop/package-macos.mjs --out "$HOME/${pass}"${quick ? " --quick" : ""}`);
+const built = args.includes("--click-only") ? { failed: false, busy: null, output: "Built before" } : admitted("build", [6, 8, 60], `cd "$R/repo" && git checkout -q -f --detach ${commit} && rm -rf "$HOME/${pass}" && node packages/nsh/tools/desktop/package-macos.mjs --out "$HOME/${pass}"${quick ? " --quick" : ""}${args.includes("--allow-builtin-terminal") ? " --allow-builtin-terminal" : ""}`);
 if (built.busy) done(`The Mac is not free: ${built.busy}`);
 const buildSeconds = Math.round((Date.now() - from) / 1000);
 

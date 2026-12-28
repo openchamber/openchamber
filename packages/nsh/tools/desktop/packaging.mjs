@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { archiveServerModules } from "./server-archive.mjs";
+import { terminalLibrary } from "./terminal-library.mjs";
 
 const NODE_VERSION = "24.14.1";
 const NODE_SHA256 = {
@@ -35,7 +36,8 @@ const home = process.env.OPENCHAMBER_NSH_HOME || join(homedir(), ".openchamber-n
 const electron = join(repo, "packages/electron");
 const web = join(repo, "packages/web");
 export const timings = {};
-export const packaging = { ...process.env, OPENCHAMBER_NSH_HOME: home.replaceAll("\\", "/"), OPENCHAMBER_NSH_TEST_BUILD: "1", NSH_COMPILER_REQUIRED: "1" };
+const allowBuiltIn = process.argv.includes("--allow-builtin-terminal");
+export const packaging = { ...process.env, OPENCHAMBER_GHOSTTY_REQUIRED: allowBuiltIn ? "0" : "1", OPENCHAMBER_NSH_HOME: home.replaceAll("\\", "/"), OPENCHAMBER_NSH_TEST_BUILD: "1", NSH_COMPILER_REQUIRED: "1" };
 export const quick = process.argv.includes("--quick");
 export const archived = !quick || process.argv.includes("--archive");
 for (const name of ["OPENCHAMBER_NSH_ONE_TREE", "OPENCHAMBER_NSH_IN_PARTS"]) {
@@ -51,7 +53,7 @@ export async function newFolder(system, name) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--out");
   if (process.platform !== system || args.includes("--help") || at < 0 || !args[at + 1]) {
-    console.error(`Usage, on ${windows ? "Windows" : "a Mac"}: node packages/nsh/tools/desktop/${name} --out <new folder> [--quick [--archive]] [--allow-changes]\n--quick compiles only the parts of the engine that changed since the last quick package, without link-time optimization. For clicks, never for times or a package somebody keeps. On Windows it makes app.zip only with --archive.`);
+    console.error(`Usage, on ${windows ? "Windows" : "a Mac"}: node packages/nsh/tools/desktop/${name} --out <new folder> [--quick [--archive]] [--allow-changes] [--allow-builtin-terminal]\n--quick compiles only the parts of the engine that changed since the last quick package, without link-time optimization. For clicks, never for times or a package somebody keeps. On Windows it makes app.zip only with --archive.\n--allow-builtin-terminal packages NSH's simpler terminal when the Ghostty library is not on this machine. Without it the package stops.`);
     process.exit(args.includes("--help") ? 0 : 2);
   }
   const out = resolve(args[at + 1]);
@@ -60,6 +62,12 @@ export async function newFolder(system, name) {
   await mkdir(home, { recursive: true });
   await mkdir(dirname(out), { recursive: true });
   return out;
+}
+
+export async function packagedTerminal(target) {
+  const terminal = await terminalLibrary({ nsh, home, folder: process.env.OPENCHAMBER_GHOSTTY_DIR, target, allowBuiltIn });
+  if (terminal === "built-in") console.warn("The Ghostty library is missing: this package gets NSH's simpler terminal, as --allow-builtin-terminal says.");
+  return terminal;
 }
 
 export const installDependencies = () => run("bun", ["install", "--frozen-lockfile"], { cwd: repo });

@@ -2,9 +2,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { archived, changed, commit, installDependencies, move, newFolder, nsh, patchedCompiler, quick, run, script, serverPayload, sha256, step, timings } from "./packaging.mjs";
+import { archived, changed, commit, installDependencies, move, newFolder, nsh, packagedTerminal, patchedCompiler, quick, run, script, serverPayload, sha256, step, timings } from "./packaging.mjs";
 
 const out = await newFolder("win32", "package-windows.mjs");
+const terminal = await packagedTerminal(process.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc");
 const compiler = await step("compiler", patchedCompiler);
 await step("dependencies", installDependencies);
 const payload = await step("server", serverPayload);
@@ -30,6 +31,7 @@ try {
     changed: Boolean(changed),
     quick,
     compiler,
+    terminal,
     app: name,
     executableSha256: await sha256(join(app, `${name}.exe`)),
     archiveSha256: archived ? await sha256(archive) : null,

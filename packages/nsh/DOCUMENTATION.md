@@ -281,14 +281,35 @@ sealed recipe, target manifests and `objects.json` to compare a rebuild with.
 That recipe records the SDK minima and static patch hash. Its output
 `SHA256SUMS` hashes to
 `f1b99acb3d6d74a93abf6fab7d1c79b203403f41617da4092306000ac37562fb`.
+The `aarch64-apple-darwin` archive is [on the build
+machine](../../tools/nsh-lab/land/README.md#build-worker) too: a Mac that
+packages gets it from there.
 
-The two Windows archives come from the separate `ghostty-archives-win`
-packet. Its `Build.ps1` runs Zig 0.17.0 on a Windows machine with native
-MSVC **14.44.35207** and Windows SDK **10.0.26100.0**. It passes the installed
-target-specific MSVC and UCRT paths to Zig and builds without SIMD. Both COFF
-archives passed an MSVC `/WHOLEARCHIVE` link check. Keep this packet and its
-output too; its `SHA256SUMS` hashes to
-`09edbae420b8b5ae7e81b719a671836eb389c7b4d335b1575526f89bab6b3086`.
+The `x86_64-pc-windows-msvc` archive comes from a build of 28 December 2026 on
+a Windows machine, because the one pinned before was lost too.
+[`Build.ps1`](ext/ghostty-term/scripts/Build.ps1) makes it with Zig 0.17.0, native
+MSVC **14.44.35207** and Windows SDK **10.0.26100.0**, without SIMD. It checks
+the inputs, passes the installed MSVC and UCRT paths to Zig, and links the whole
+archive with MSVC, exporting all 38 functions `ffi.rs` calls. That link needs the
+C runtime. The run behind this archive stopped at the C library paths and was
+resumed with `-Resume` after a fix, so the script has not yet made an archive in
+one run from start to finish. The archive, its manifest, logs and script are in
+`~/.openchamber-nsh/evidence/bohdan-build/ghostty-archives-win/rebuilt-20261228`
+on the maintainer's Mac, and the archive is [on the build
+machine](../../tools/nsh-lab/land/README.md#build-worker).
+
+To build it again, copy the script to an empty folder `<run>\inputs` on Windows,
+because it writes to `work` and `out` beside its folder. Put the source tarball
+and `packages` from `fetch-inputs.sh` into `<run>\inputs\files`, and get
+`zig-x86_64-windows-0.17.0.zip` from ziglang.org. The script refuses another file.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File <run>\inputs\Build.ps1 -Zig <zip> -Ffi <checkout>\packages\nsh\ext\ghostty-term\src\ffi.rs
+```
+
+The `aarch64-pc-windows-msvc` row is of the older `ghostty-archives-win` packet,
+made with the same versions. The maintainer's Mac and the build machine no
+longer have that archive, and `Build.ps1` makes x64 only.
 
 Keep the source inputs and verified output together outside the repository.
 Copy the tested target's SHA-256 and byte count from the build output into
@@ -305,7 +326,11 @@ bytes from Cargo's `OUT_DIR`. App builds need no Zig or network for Ghostty.
 A present archive that fails verification always stops the build. Without
 an archive the build warns and uses NSH's built-in `VtEmulator`, which is also
 the fallback if Ghostty cannot initialize. Set `OPENCHAMBER_GHOSTTY_REQUIRED=1`
-for builds and tests that require Ghostty.
+for builds and tests that require Ghostty. The desktop packagers set it, and
+check the library before they build anything: a missing or different one stops
+the package. `--allow-builtin-terminal` lets a missing one pass, a different
+one never. `build.json` says which terminal the package has: `terminal` is the
+library's SHA-256 or `built-in`. Packages for the web keep the warning.
 
 ### Why a missing archive watches its directory and not the archive path
 
