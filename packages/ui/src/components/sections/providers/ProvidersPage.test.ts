@@ -177,6 +177,23 @@ describe('provider credential state helpers', () => {
       hasCredentials: false,
     })).toBe(true);
   });
+
+  test('harness providers list models without provider credentials or custom provider config', () => {
+    expect(shouldShowModelsSection({
+      modelCount: 2,
+      integrationsLoaded: true,
+      hasCredentials: false,
+      isHarnessProvider: true,
+    })).toBe(true);
+    expect(providerPageSections({
+      canBeConfigDefined: false,
+      isEditableCustomProvider: false,
+      isHarnessProvider: true,
+      sources: 'loading',
+      canUploadLogo: true,
+      locked: false,
+    })).toEqual({ logo: false, models: true });
+  });
 });
 
 describe('getProviderCardStatus', () => {

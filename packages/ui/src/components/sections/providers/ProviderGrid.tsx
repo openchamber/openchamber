@@ -17,6 +17,7 @@ import {
   SettingsCardToolbar,
   type SettingsCardTone,
 } from '@/components/sections/shared/SettingsCards';
+import { isHarnessProviderId } from '@/lib/harness/adapt';
 import { getProviderCardStatus, readProviderApiKeySetting, usesMachineCredentials, type ProviderCardStatus } from './providerAuth';
 import { SETTINGS_CALLOUT_TITLE_CLASS, SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
@@ -129,7 +130,7 @@ const useProjectProviderIds = (providers: readonly GridProvider[], directory: st
   React.useEffect(() => {
     let cancelled = false;
     const query = directory ? `?directory=${encodeURIComponent(directory)}` : '?machineOnly=1';
-    void Promise.all(providers.map(async (provider) => {
+    void Promise.all(providers.filter((provider) => !isHarnessProviderId(provider.id)).map(async (provider) => {
       try {
         const response = await runtimeFetch(`/api/provider/${encodeURIComponent(provider.id)}/source${query}`, {
           method: 'GET',

@@ -1,23 +1,13 @@
 import { useLocalProviderLogoPlan } from './useLocalProviderLogoPlan';
-import { rankByQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
-import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { selectSettingsOnlyProvidersForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { BusyButton } from '@/components/sections/BusyButton';
-import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
-import { Icon } from "@/components/icon/Icon";
-import type { IconName } from "@/components/icon/icons";
-import { cn } from '@/lib/utils';
-import { useDeviceInfo } from '@/lib/device';
-import type { ModelMetadata } from '@/types';
 import { useI18n } from '@/lib/i18n';
-import { formatCompactNumber } from '@/lib/numberFormat';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useProviderModelVisibility } from '@/hooks/useProviderModelVisibility';
 import { listCanonicalProviders, listConnectableProviders } from './connectableProviders';
@@ -64,6 +54,8 @@ import { MachineProviderLogoControl } from './MachineProviderLogoControl';
 import { MachineProviderDiscovery } from './MachineProviderDiscovery';
 import { MachineProviderLabels } from './MachineProviderLabels';
 import { providerCreationAttempt } from './provider-creation-attempt';
+import { isHarnessProviderId } from '@/lib/harness/adapt';
+import { ProviderModelsSection } from './ProviderModelsSection';
 import { useMachineProviderLogo } from '@/hooks/useMachineProviderLogo';
 import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
 import { persistCustomProvider } from './custom-provider-persistence';
@@ -84,23 +76,11 @@ import {
 } from './custom-provider-form';
 import { connectProviderKey, removeProviderCredentials } from './provider-key-writes';
 
-const formatTokens = (value?: number | null) => {
-  if (typeof value !== 'number' || Number.isNaN(value)) {
-    return null;
-  }
-  if (value === 0) {
-    return '0';
-  }
-  const formatted = formatCompactNumber(value);
-  return formatted.endsWith('.0') ? formatted.slice(0, -2) : formatted;
-};
-
 const ADD_PROVIDER_ID = '__add_provider__';
 const CLASSIFICATION_PAGE_ID = '__classification__';
 
 export const ProvidersPage: React.FC = () => {
   const { t } = useI18n();
-  const { isMobile } = useDeviceInfo();
   const settingsDirectory = useSettingsDirectory();
   const nodeId = nodeIdOfLocation(settingsDirectory);
   const remote = Boolean(nodeId);
@@ -132,7 +112,6 @@ export const ProvidersPage: React.FC = () => {
     setSelectedProvider(openRequested);
     setOpenRequested(null);
   }, [openRequested, setOpenRequested]);
-  const getModelMetadata = useConfigStore((state) => state.getModelMetadata);
   const visibility = useProviderModelVisibility(settingsDirectory);
   const customProviderIcons = useUIStore((state) => state.customProviderIcons);
   const setCustomProviderIcon = useUIStore((state) => state.setCustomProviderIcon);
@@ -175,7 +154,6 @@ export const ProvidersPage: React.FC = () => {
   }, [loadProviders, setSelectedProvider, settingsDirectory, t, updateDisabledProvider]);
   const authLoading = catalog === null && !integrationsLoadFailed;
   const [authBusyKey, setAuthBusyKey] = React.useState<string | null>(null);
-  const [modelQuery, setModelQuery] = React.useState('');
   const [candidateProviderId, setCandidateProviderId] = React.useState('');
   const [providerSources, setProviderSources] = React.useState<Record<string, ProviderSources>>({});
   const [storedProviderConfigs, setStoredProviderConfigs] = React.useState<Record<string, StoredProviderSource | null>>({});
@@ -247,7 +225,7 @@ export const ProvidersPage: React.FC = () => {
   }, [selectedProviderId, editingCustomProviderId]);
 
   React.useEffect(() => {
-    if (!selectedProviderId || selectedProviderId === ADD_PROVIDER_ID || selectedProviderId === CLASSIFICATION_PAGE_ID) {
+    if (!selectedProviderId || selectedProviderId === ADD_PROVIDER_ID || selectedProviderId === CLASSIFICATION_PAGE_ID || isHarnessProviderId(selectedProviderId)) {
       return;
     }
 
@@ -500,6 +478,7 @@ export const ProvidersPage: React.FC = () => {
   );
 
   const providerModels = Array.isArray(selectedProvider.models) ? selectedProvider.models : [];
+  const selectedIsHarnessProvider = isHarnessProviderId(selectedProvider.id);
   const canHideModels = visibility.ready && !settingsOnlyProviders.includes(selectedProvider);
   const signInMethods = getSignInMethods(
     findIntegrationForProvider(integrations ?? [], getSignInIntegrationId(selectedProvider.id)),
@@ -517,6 +496,7 @@ export const ProvidersPage: React.FC = () => {
   });
   const sections = providerPageSections({
     canBeConfigDefined: isCustomOpenAICompatibleProvider(selectedProvider), isEditableCustomProvider,
+    isHarnessProvider: selectedIsHarnessProvider,
     sources: sourcesLoaded ? 'loaded' : sourcesFailedFor === selectedProvider.id ? 'failed' : 'loading',
     canUploadLogo: providerLogoUploadSupported(), locked: enterpriseLocked,
   });
@@ -524,6 +504,7 @@ export const ProvidersPage: React.FC = () => {
     modelCount: providerModels.length, integrationsLoaded,
     hasCredentials,
     isEditableCustomProvider,
+    isHarnessProvider: selectedIsHarnessProvider,
   });
   const providerConnections = getProviderConnections(integrations ?? [], selectedProvider.id) ?? [];
   const usedIntegrationId = selectedProvider.integrationID ?? selectedProvider.id;
@@ -566,11 +547,6 @@ export const ProvidersPage: React.FC = () => {
   const modelCountAccessory = (
     <span className="typography-micro text-muted-foreground font-normal">({providerModels.length})</span>
   );
-
-  const filteredModels = rankByQuery(providerModels, modelQuery, (model) => [
-    typeof model?.name === 'string' ? model.name : '',
-    typeof model?.id === 'string' ? model.id : '',
-  ]);
 
   if (isCustomEditMode && remote && settingsDirectory && isEditableCustomProvider && !enterpriseLocked && canDisableProviders(disabledProviders)) {
     return <SettingsPageLayout title={selectedProvider.name || selectedProvider.id} titleLeading={providerTitleLeading} showSaveStatus={false}>
@@ -620,6 +596,7 @@ export const ProvidersPage: React.FC = () => {
       description={providerDescription}
       showSaveStatus={false}
     >
+      {!selectedIsHarnessProvider ? (
       <SettingsSection
         title={t('settings.providers.accounts.title')}
         info={t('settings.providers.accounts.info')}
@@ -708,6 +685,7 @@ export const ProvidersPage: React.FC = () => {
           <p className="typography-meta text-muted-foreground">{machineLock && `${machineLock}: `}{t('settings.providers.enterpriseMode')}</p>
         ) : null}
       </SettingsSection>
+      ) : null}
 
       {remote && settingsDirectory && isEditableCustomProvider && !enterpriseLocked && canDisableProviders(disabledProviders) && (
         <MachineProviderDiscovery key={JSON.stringify([runtimeKey, settingsDirectory, selectedProvider.id])} directory={settingsDirectory} providerId={selectedProvider.id} />
@@ -740,141 +718,12 @@ export const ProvidersPage: React.FC = () => {
       ) : null}
 
       {showModelsSection ? (
-      <SettingsSection
-        title={t('settings.providers.page.models.title')}
-        titleAccessory={modelCountAccessory}
-        headerAction={canHideModels ? (
-          <div className="flex items-center gap-1">
-            <BusyButton
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const allIds = providerModels
-                  .map((model) => (typeof model?.id === 'string' ? model.id : ''))
-                  .filter((id) => id.length > 0);
-                void visibility.set(selectedProvider.id, allIds, 'replace');
-              }}
-              busy={visibility.saving}
-            >
-              {t('settings.providers.page.actions.hideAll')}
-            </BusyButton>
-            <BusyButton
-              variant="outline"
-              size="sm"
-              onClick={() => void visibility.set(selectedProvider.id, [], 'replace')}
-              busy={visibility.saving}
-            >
-              {t('settings.providers.page.actions.showAll')}
-            </BusyButton>
-          </div>
-        ) : undefined}
-        settingsItem="providers.models"
-      >
-            {visibility.saveFailed ? <p role="alert" className="typography-meta text-muted-foreground">{t('settings.common.status.saveFailed')}</p> : null}
-            <div className="relative mb-2">
-              <Icon name="search" className="absolute inset-s-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-              <Input
-                value={modelQuery}
-                onChange={(event) => setModelQuery(event.target.value)}
-                placeholder={t('settings.providers.page.models.filterPlaceholder')}
-                className="ps-8 w-full"
-                inputSize="compact"
-              />
-            </div>
-
-            {filteredModels.length === 0 ? (
-              <p className="typography-meta text-muted-foreground py-4 text-center">{t('settings.providers.page.models.noModelsMatchFilter')}</p>
-            ) : (
-              <div className="divide-y divide-[var(--surface-subtle)]">
-                {filteredModels.map((model) => {
-                  const modelId = typeof model?.id === 'string' ? model.id : '';
-                  const modelName = typeof model?.name === 'string' ? model.name : modelId;
-                  const metadata = modelId ? getModelMetadata(selectedProvider.id, modelId) as ModelMetadata | undefined : undefined;
-                  const isHidden = canHideModels && visibility.hiddenModels.some(
-                    (item) => item.providerID === selectedProvider.id && item.modelID === modelId
-                  );
-
-                  const contextTokens = formatTokens(metadata?.limit?.context);
-                  const outputTokens = formatTokens(metadata?.limit?.output);
-                  const tokenSummary = [
-                    contextTokens ? `${contextTokens} ${t('settings.providers.page.models.tokenBadge.context')}` : null,
-                    outputTokens ? `${outputTokens} ${t('settings.providers.page.models.tokenBadge.output')}` : null,
-                  ].filter(Boolean).join(' · ');
-
-                  const capabilityIcons: Array<{ key: string; icon: IconName; label: string }> = [];
-                  if (metadata?.tool_call) capabilityIcons.push({ key: 'tools', icon: "tools", label: t('settings.providers.page.models.capability.toolCalling') });
-                  if (metadata?.reasoning) capabilityIcons.push({ key: 'reasoning', icon: "brain-ai-3", label: t('settings.providers.page.models.capability.reasoning') });
-                  if (metadata?.attachment) capabilityIcons.push({ key: 'image', icon: "file-image", label: t('settings.providers.page.models.capability.imageInput') });
-
-                  return (
-                    <div key={modelId} className="py-1.5">
-                      <div
-                        className={cn(
-                          "flex items-center gap-3",
-                          isHidden && 'opacity-50',
-                        )}
-                      >
-                      <span className="typography-meta font-medium text-foreground truncate flex-1 min-w-0">
-                        {modelName}
-                      </span>
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        {isMobile ? (
-                          (tokenSummary || capabilityIcons.length > 0) ? (
-                            <SettingsInfoHint className="h-6 w-6">
-                              <div className="space-y-1.5">
-                                {tokenSummary ? <div className="font-medium">{tokenSummary}</div> : null}
-                                {capabilityIcons.map(({ key, icon: iconName, label }) => (
-                                  <div key={key} className="flex items-center gap-1.5">
-                                    <Icon name={iconName} className="h-3.5 w-3.5" />
-                                    {label}
-                                  </div>
-                                ))}
-                              </div>
-                            </SettingsInfoHint>
-                          ) : null
-                        ) : (
-                          <>
-                        {tokenSummary ? (
-                          <span className="typography-micro text-muted-foreground flex-shrink-0 oc-tile-inset px-1.5 py-0.5 rounded">
-                            {tokenSummary}
-                          </span>
-                        ) : null}
-                        {capabilityIcons.length > 0 && (
-                          <div className="flex items-center gap-1 flex-shrink-0">
-                            {capabilityIcons.map(({ key, icon: iconName, label }) => (
-                              <span
-                                key={key}
-                                className="flex h-5 w-5 rounded items-center justify-center text-muted-foreground oc-tile-inset"
-                                title={label}
-                                aria-label={label}
-                              >
-                                <Icon name={iconName} className="h-3 w-3" />
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                          </>
-                        )}
-                        {canHideModels ? (
-                        <button
-                          type="button"
-                          onClick={() => void visibility.set(selectedProvider.id, [modelId], isHidden ? 'show' : 'hide')}
-                          disabled={visibility.saving}
-                          className="oc-control-focus flex h-6 w-6 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground"
-                          title={isHidden ? t('settings.providers.page.models.actions.showModelInSelectors') : t('settings.providers.page.models.actions.hideModelFromSelectors')}
-                          aria-label={isHidden ? t('settings.providers.page.models.actions.showModel') : t('settings.providers.page.models.actions.hideModel')}
-                        >
-                          {isHidden ? <Icon name="eye-off" className="h-3.5 w-3.5" /> : <Icon name="eye" className="h-3.5 w-3.5" />}
-                        </button>
-                        ) : null}
-                      </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-      </SettingsSection>
+        <ProviderModelsSection
+          providerId={selectedProvider.id}
+          models={providerModels}
+          canHideModels={canHideModels}
+          visibility={visibility}
+        />
       ) : null}
     </SettingsPageLayout>
   );

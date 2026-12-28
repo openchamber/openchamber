@@ -27,7 +27,7 @@ The harness layer runs non-OpenCode agents beside the existing OpenCode proxy an
 - A session lazily starts its runtime on the first prompt and resumes through the stored persistence handle after a server restart. Claude and Codex keep their native thread/session IDs; ACP uses `session/load` where advertised and falls back to a new native session with a notice; OMP stores its session file path; Muse stores its session ID.
 - Normal prompts during an active turn return `SESSION_BUSY`; steering sends input to the active turn on adapters that support it (Pi, OMP, Codex, Muse). Interrupt cancels the active turn and waits for the provider to settle.
 - Events are published through the global event hub as `openchamber:harness-session-event` with `contractVersion: 1`.
-- The Settings General page includes harness configuration, availability, diagnostics, command prefills for unconfigured catalog providers, and documentation links.
+- The Settings General page includes harness configuration, availability, diagnostics, command prefills for unconfigured catalog providers, and documentation links. Harness providers also appear in the Providers settings page, where their models can be listed, filtered, shown, or hidden with the same model visibility controls as other providers.
 - Session creation accepts an optional caller-minted `hses_` id so draft flows can reuse the normal session lifecycle. Configuration can also rename a session and change model, mode, and thinking option while idle.
 - Session metadata and timelines survive service restarts. Snapshot entries include the effective command for settings editing.
 
