@@ -232,7 +232,7 @@ describe('external-plugin-bridge', () => {
       expect(bigPickleDraft.system[0].text).toBe('Native title');
       expect(bigPickleDraft.messages.at(-1).content.at(-1).text).toBe(styledTitleSystem);
 
-      // 3. Settings change disables image tool -> reload fires and image builtin is no longer removed.
+      // 3. Settings change disables image tool -> reload fires and the image builtin stays removed.
       const reloadsBeforeToggle = mock.getReloadCounts().toolReloads;
       settings = { ...settings, agentImageToolEnabled: false };
       await runtime.syncBridge();
@@ -242,7 +242,8 @@ describe('external-plugin-bridge', () => {
       const afterToggle = mock.runToolTransform();
       expect(afterToggle.added).toHaveProperty('openchamber');
       expect(afterToggle.added).not.toHaveProperty('openchamber_image');
-      expect(afterToggle.removed).not.toContain('experimental_image_generate');
+      expect(afterToggle.removed).toContain('experimental_image_generate');
+      expect(afterToggle.removed).toContain('generate_image');
 
       // 4. Managed OpenCode child env suppresses external plugin even while bridge file exists.
       const savedUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;

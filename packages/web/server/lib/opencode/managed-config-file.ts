@@ -67,9 +67,7 @@ interface ManagedConfigFile {
 
 export { MANAGED_CONFIG_FILE_NAME };
 
-const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.codemode-agents'];
-
-const BUILTIN_IMAGE_PLUGIN = '-opencode.tool.image-generate';
+const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.image-generate'];
 
 const BUILTIN_AUTOMATION_PLUGIN = '-opencode.tool.automation';
 
@@ -178,7 +176,6 @@ export const createManagedConfigRuntime = ({
     directories.push(await materializeShellDescriptionPlugin({ fsPromises, path, instanceDir: targetDir }));
     const disabled = [
       ...DISABLED_BUILTIN_PLUGINS,
-      ...(includeImage ? [BUILTIN_IMAGE_PLUGIN] : []),
       ...(agentToolRuntime && (includeSchedule || includeControl) ? [BUILTIN_AUTOMATION_PLUGIN] : []),
     ];
     const authoring = await materializeAuthoring(targetDir);

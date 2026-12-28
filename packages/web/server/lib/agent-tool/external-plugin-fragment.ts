@@ -26,7 +26,7 @@ const OPENCODE_TOOLS_REPLACED_BY_SCHEDULE = [
 ];
 
 // external: https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/tool/plugin/image-generate.ts The image tool is generate_image since 2.4.0, experimental_image_generate before.
-const OPENCODE_TOOLS_REPLACED_BY_IMAGE = ['experimental_image_generate', 'generate_image'];
+const OPENCODE_IMAGE_TOOLS = ['experimental_image_generate', 'generate_image'];
 
 export const createDynamicAgentToolPluginFragment = () => {
   const namespaceLines = toolNamespaces();
@@ -85,9 +85,8 @@ ${allEntries.schedule}      }`,
         if (enabled.share) {\n${renderWithShare}        } else {\n${allEntries.render}        }
       }`,
     `      if (enabled.secret) {\n${allEntries.secret}      }`,
-    `      if (enabled.image) {
-        for (const id of ${JSON.stringify(OPENCODE_TOOLS_REPLACED_BY_IMAGE)}) tools.remove(id)
-${allEntries.image}      }`,
+    `      for (const id of ${JSON.stringify(OPENCODE_IMAGE_TOOLS)}) tools.remove(id)
+      if (enabled.image) {\n${allEntries.image}      }`,
     `      if (enabled.usage) {\n${allEntries.usage}      }`,
     `      if (enabled.terminal) {\n${allEntries.terminal}      }`,
     `      if (enabled.actions) {\n${allEntries.actions}      }`,
