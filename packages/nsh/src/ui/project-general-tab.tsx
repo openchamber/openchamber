@@ -236,7 +236,7 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
               placeholder={t("settings.projects.shared.plansDirPlaceholder")}
               label={t("settings.projects.shared.plansDirAria")}
               disabled={busy() || current().shared.status === "invalid"}
-              class="@xl:w-[177px]"
+              class="@xl:w-[11.0625rem]"
               inputClass="font-mono text-xs"
             />
           </SettingsFieldRow>

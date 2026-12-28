@@ -167,7 +167,7 @@ export function PullDetailRows(props: {
               <Icon name="arrow-right-s" class="size-3.5 opacity-60" />
             </Button>
           ) : (
-            <View testID={part(props.testID, "checks")} class={`flex-row items-center gap-1.5 ${touchType() ? "pb-px" : "pb-[3px]"}`}>
+            <View testID={part(props.testID, "checks")} class={`flex-row items-center gap-1.5 ${touchType() ? "pb-px" : "pb-[0.1875rem]"}`}>
               <ChecksSummaryLine checks={checks.value} />
             </View>
           )}

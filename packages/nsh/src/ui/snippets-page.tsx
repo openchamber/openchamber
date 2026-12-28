@@ -327,7 +327,7 @@ function SnippetEditor(props: {
               </ScrollableOverlay>
             )
           }
-          <View class="flex-row pt-[13.5px]">
+          <View class="flex-row pt-[0.84375rem]">
             <Button
               testID={part(props.testID, "save")}
               onPress={() => void handleSave()}

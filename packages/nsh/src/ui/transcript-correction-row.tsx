@@ -39,7 +39,7 @@ export function TranscriptCorrectionRow(props: TranscriptCorrectionRowProps = {}
         info={t("settings.voice.page.field.correctTranscriptInfo")}
       />
       {enabled() ? (
-        <Text testID={props.testID && `${props.testID}-footer`} class={`${SETTINGS_HELPER_CLASS} ps-[22px]`}>
+        <Text testID={props.testID && `${props.testID}-footer`} class={`${SETTINGS_HELPER_CLASS} ps-[1.375rem]`}>
           {props.smallModel === "unavailable" ? `${t("settings.voice.page.field.correctTranscriptUnavailable")} ` : null}
           <SettingsInlineLink testID={props.testID && `${props.testID}-model`} onClick={openSmallModelSettings}>
             {t("settings.voice.page.field.correctTranscriptModelLink")}

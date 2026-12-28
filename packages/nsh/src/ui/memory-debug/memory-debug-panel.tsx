@@ -643,7 +643,7 @@ export function MemoryDebugPanel(props: MemoryDebugPanelProps) {
   return (
     <View
       testID={ids?.panel}
-      class="absolute bottom-4 end-4 w-[448px] gap-6 rounded-xl border border-border bg-debug-panel-bg p-4 text-surface-elevated-foreground antialiased"
+      class="absolute bottom-4 end-4 w-[28rem] gap-6 rounded-xl border border-border bg-debug-panel-bg p-4 text-surface-elevated-foreground antialiased"
     >
       <View class="mb-3 flex-row items-center justify-between gap-2">
         <View class="flex-row items-center gap-2">

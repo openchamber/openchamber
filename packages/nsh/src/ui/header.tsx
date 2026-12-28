@@ -32,6 +32,7 @@ import { TooltipPressable } from "./tooltip-hold";
 import { useSessionMarkdownExport } from "./use-session-markdown-export";
 import { WindowsWindowControls } from "./windows-window-controls";
 import { registerWorkStatusToggle } from "./work-status-toggles";
+import { scaled } from "./root-size";
 
 export type HeaderSessionLabel = { title: string | null; directory: string | null; archived?: boolean };
 
@@ -181,7 +182,7 @@ export function Header(props: HeaderProps = {}) {
   const showMeta = () => !props.isChatContext && !props.workStatus?.visible
     && Boolean(project() || props.branch || props.hasLocationMark || (!draft() && props.worktreeBadge));
   const titlebar = (): NonNullable<HeaderProps["titlebar"]> =>
-    props.titlebar ?? { height: 40, startInset: direction() === "rtl" ? 10 : 12, headerEnd: direction() === "rtl" ? 12 : 10, controlsAtEnd: null, drag: false };
+    props.titlebar ?? { height: scaled(40), startInset: scaled(direction() === "rtl" ? 10 : 12), headerEnd: scaled(direction() === "rtl" ? 12 : 10), controlsAtEnd: null, drag: false };
   const workActive = () => Boolean((props.workStatus?.enabled && props.workStatus.fits) || props.workStatus?.overlayOpen);
   const workHint = () => {
     const work = props.workStatus;
@@ -318,7 +319,7 @@ export function Header(props: HeaderProps = {}) {
         value={titleDraft()}
         placeholder={t("sessions.sidebar.session.menu.rename")}
         accessibilityLabel={t("sessions.sidebar.session.menu.rename")}
-        class={cx("w-[202px] min-w-0 flex-1 bg-transparent placeholder:text-muted-foreground", className)}
+        class={cx("w-[12.625rem] min-w-0 flex-1 bg-transparent placeholder:text-muted-foreground", className)}
         onChange={({ value }) => titleDraft.set(value)}
         onFocus={() => { renameFocused = true; }}
         onCompositionChange={({ composing: value }) => { composing = value; }}
@@ -418,8 +419,8 @@ export function Header(props: HeaderProps = {}) {
         style={{ height: titlebar().height, paddingEnd: titlebar().headerEnd }}
         onLayout={({ bounds }) => props.onHeaderHeight?.(bounds.size.height)}
       >
-        <View class="shrink-0 self-stretch" style={{ width: props.sidebarOpen ? 12 : titlebar().startInset }} />
-        <View desktop={{ windowDrag: false }} class="shrink-0 self-stretch" style={{ width: props.sidebarOpen ? 0 : (titlebar().controlsWidth ?? 88) + 8 }} />
+        <View class="shrink-0 self-stretch" style={{ width: props.sidebarOpen ? scaled(12) : titlebar().startInset }} />
+        <View desktop={{ windowDrag: false }} class="shrink-0 self-stretch" style={{ width: props.sidebarOpen ? 0 : (titlebar().controlsWidth ?? 88) + scaled(8) }} />
         <View class="min-w-0 flex-1 flex-row items-center">
           {main()}
           {props.activeSurface || !tabs() ? <View class="flex-1" /> : null}

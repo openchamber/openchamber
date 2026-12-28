@@ -27,7 +27,7 @@ export function SettingsLegacyFormatNote(props: SettingsLegacyFormatNoteProps) {
         testID={props.testID ? `${props.testID}-icon` : undefined}
         src={icons.information}
         accessibilityElementsHidden
-        class="mt-[2.5px] size-3.5 shrink-0 tint-current opacity-70"
+        class="mt-[0.15625rem] size-3.5 shrink-0 tint-current opacity-70"
       />
       <Text
         testID={props.testID ? `${props.testID}-text` : undefined}

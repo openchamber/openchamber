@@ -1498,7 +1498,7 @@
     },
     "loop/scenarios/interface-size.mjs": {
       "executable": false,
-      "sha256": "d362f2e24f374855c03bf4c36fdf1944e79c488e517159af5457f5085f567e56"
+      "sha256": "1a4b5a219ad71505658fb37d4218691d7f95245453e8dff7bf6d5648c0a089fe"
     },
     "loop/scenarios/json-and-voices.mjs": {
       "executable": false,

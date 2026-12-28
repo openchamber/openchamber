@@ -58,7 +58,7 @@ export function DraftProjectName(props: DraftProjectNameProps) {
           </Text>
         ) : null}
       </View>
-      {parts().words?.trim() ? <Text class={`min-w-0 shrink ${/^\s/.test(parts().words ?? "") ? "ms-[7.5px]" : ""}`}>{parts().words?.trimStart()}</Text> : null}
+      {parts().words?.trim() ? <Text class={`min-w-0 shrink ${/^\s/.test(parts().words ?? "") ? "ms-[0.46875rem]" : ""}`}>{parts().words?.trimStart()}</Text> : null}
     </>
   );
 }

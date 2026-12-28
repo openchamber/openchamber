@@ -152,7 +152,7 @@ function inline(node: TableNode["children"][number], wrap: boolean): JSX.Element
   if (node.tagName === "br") return "\n";
   const children = node.children.map((child) => inline(child, wrap));
   switch (node.tagName) {
-    case "code": return <Text class={`rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-[12px] leading-[15px] text-markdown-inline-code ${wrap ? "" : "whitespace-nowrap"}`}>{children}</Text>;
+    case "code": return <Text class={`rounded-[6px] bg-markdown-inline-code-chip px-[0.35rem] py-[0.1rem] font-mono text-[12px] leading-[15px] text-markdown-inline-code ${wrap ? "" : "whitespace-nowrap"}`}>{children}</Text>;
     case "strong": return <Text class="font-semibold">{children}</Text>;
     case "em": return <Text class="italic">{children}</Text>;
     case "a": return <Text class="text-markdown-link">{children}</Text>;
@@ -221,7 +221,7 @@ function TableControl(props: {
       accessibilityLabel={props.label}
       accessibilityState={{ pressed: props.pressed }}
       onPress={props.onPress}
-      class={`h-6 w-[26px] shrink-0 flex-row items-center justify-center rounded-[5px] ${props.pressed
+      class={`h-6 w-[1.625rem] shrink-0 flex-row items-center justify-center rounded-[5px] ${props.pressed
         ? `${PRESSED} focus-visible:bg-interactive-selection`
         : "text-btn-ghost-fg hover:bg-btn-ghost-bg-hover focus-visible:bg-btn-ghost-bg-hover"}`}
       tooltip={rowTooltip(props.label, { testID: props.id ? `${props.id}-tooltip` : undefined })}
@@ -397,7 +397,7 @@ export function MarkdownTable(props: MarkdownTableProps) {
   return (
     <View
       testID={props.testID}
-      class="max-w-full min-w-0 flex-col items-start gap-2 my-[10.4px]"
+      class="max-w-full min-w-0 flex-col items-start gap-2 my-[0.65rem]"
       style={{ width: canExpand() ? measurement()?.available : frameWidth(), direction: direction() }}
     >
       {!props.purpose ? (

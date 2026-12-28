@@ -329,7 +329,7 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
             nothingFound={query().trim().length > 0 && visibleTabs().every((id) => count(id) === 0)} focusRequest={searchFocus()} onClose={closeSearch} />
         </View> : null}
           {split() || entryOpen() ? (
-            <View class={`h-full min-h-0 min-w-0 overflow-hidden ${split() ? "pe-[6px]" : "p-3 pe-[18px]"}`}>
+            <View class={`h-full min-h-0 min-w-0 overflow-hidden ${split() ? "pe-[6px]" : "p-3 pe-[calc(0.75rem+6px)]"}`}>
               {body()}
             </View>
           ) : (

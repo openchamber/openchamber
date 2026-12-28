@@ -35,7 +35,7 @@ export function LongErrorText(props: LongErrorTextProps) {
           accessibilityLabel={label()}
           accessibilityState={{ expanded: expanded() }}
           onPress={() => expandedText.set(expanded() ? null : props.text)}
-          class={`self-start mt-[1.5px] h-6 flex-row items-center justify-center rounded-[5px] px-2 text-btn-link-fg hover:underline ${props.buttonMarginClass ?? "-ms-2"}`}
+          class={`self-start mt-[0.09375rem] h-6 flex-row items-center justify-center rounded-[5px] px-2 text-btn-link-fg hover:underline ${props.buttonMarginClass ?? "-ms-2"}`}
         >
           <Text class="text-[12px] leading-[17px] font-medium">{label()}</Text>
         </View>

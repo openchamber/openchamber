@@ -235,7 +235,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           />
         ) : (
           <>
-            <Text testID={id(`tile-${index}-name`)} class="max-h-[32px] overflow-hidden text-start text-[12.5px] leading-tight text-foreground">
+            <Text testID={id(`tile-${index}-name`)} class="max-h-[2rem] overflow-hidden text-start text-[12.5px] leading-tight text-foreground">
               {fileName}
             </Text>
             <View class="min-w-0 flex-row items-center gap-1">

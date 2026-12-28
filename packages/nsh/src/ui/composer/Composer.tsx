@@ -388,7 +388,7 @@ export function Composer(props: ComposerProps) {
         <View
           testID="chat-input"
           onTouchStart={() => { if (untracked(externalTrigger)) props.autocomplete?.onKey("Escape"); }}
-          class={`relative pt-4 ${props.bare ? `min-h-[52px] ${props.mobile ? "pb-2.5" : expanded() ? "pb-4" : "pb-2"}` : "pb-[15px]"} pl-3 ${expanded() ? props.bare ? "flex min-h-0 flex-1 flex-col" : "flex-1" : ""}`}>
+          class={`relative pt-4 ${props.bare ? `min-h-[52px] ${props.mobile ? "pb-2.5" : expanded() ? "pb-4" : "pb-2"}` : "pb-[0.9375rem]"} pl-3 ${expanded() ? props.bare ? "flex min-h-0 flex-1 flex-col" : "flex-1" : ""}`}>
           <If when={usesDefaultPlaceholder()}>
             <View accessibilityElementsHidden class="invisible pointer-events-none absolute inset-0 flex-row items-start">
               <Text
@@ -408,7 +408,7 @@ export function Composer(props: ComposerProps) {
             )}
           </If>
           <If when={platform.os === "web" && draft() === ""}>
-            <Text class={`pointer-events-none absolute start-[13px] top-4 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} text-muted-foreground/60`}>
+            <Text class={`pointer-events-none absolute start-[calc(0.75rem+1px)] top-4 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} text-muted-foreground/60`}>
               {placeholder()}
             </Text>
           </If>

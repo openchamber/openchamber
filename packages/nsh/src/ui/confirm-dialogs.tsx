@@ -100,7 +100,7 @@ function ConfirmationDialog(props: {
         backdropTestID={id("backdrop")}
         showCloseButton={false}
         sheet={sheet()}
-        class="max-w-[384px]"
+        class="max-w-[24rem]"
         ownPadding
         layerStyle={{ direction: direction() }}
       >

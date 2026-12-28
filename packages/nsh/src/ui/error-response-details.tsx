@@ -27,7 +27,7 @@ export function ErrorResponseDetails(props: ErrorResponseDetailsProps) {
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   return (
-    <View testID={props.testID} class={`pt-[1.5px] ${props.class ?? ""}`}>
+    <View testID={props.testID} class={`pt-[0.09375rem] ${props.class ?? ""}`}>
       <View
         testID={partID("trigger")}
         role="button"

@@ -47,7 +47,7 @@ export function MobileQrScannerOverlay(props: MobileQrScannerOverlayProps) {
         />
         <View
           testID={partID("hint")}
-          class="max-w-[384px] rounded-[16px] border border-oc-edge bg-background px-4 py-3 shadow-sm"
+          class="max-w-[24rem] rounded-[16px] border border-oc-edge bg-background px-4 py-3 shadow-sm"
         >
           <Text class="text-center text-[14px] leading-[21px] text-foreground">
             {t("mobile.connect.welcome.scanHint", {
@@ -61,7 +61,7 @@ export function MobileQrScannerOverlay(props: MobileQrScannerOverlayProps) {
         testID={partID("cancel")}
         variant="outline"
         size="lg"
-        class="mx-auto min-h-12 w-full max-w-[384px] px-3.5"
+        class="mx-auto min-h-12 w-full max-w-[24rem] px-3.5"
         accessibilityLabel={t("mobile.instances.cancelEdit")}
         onPress={() => props.onCancel()}
       >

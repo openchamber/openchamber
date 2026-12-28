@@ -77,7 +77,7 @@ export function SaveProjectPlanDialog(props: SaveProjectPlanDialogProps) {
               frameTestID={id("preview-frame")}
               testID={id("preview")}
               outerClass="max-h-40 rounded-[9px] border border-oc-edge bg-surface-subtle"
-              class="max-h-[158px]"
+              class="max-h-[9.875rem]"
               contentClass="px-3 py-2"
               fillContainer={false}
             >

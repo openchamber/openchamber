@@ -38,7 +38,7 @@ export function IntegrateCommitsDialog(props: IntegrateCommitsDialogProps) {
   };
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent testID={props.testID} class="max-w-2xl min-h-[416px]">
+      <DialogContent testID={props.testID} class="max-w-2xl min-h-[26rem]">
         <DialogHeader testID={id("header")}>
           <DialogTitle testID={id("title")}>{t("gitView.integrate.title")}</DialogTitle>
           <If when={props.source} else={<View testID={id("description")} />}>

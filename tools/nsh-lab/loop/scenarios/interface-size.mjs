@@ -25,5 +25,10 @@ export const scenarios = [{ name: "interface size", height: 1500, query, run: as
   const [reply, link, title] = [at("Готово."), at("Issues and PRs"), at("Повтор запиту", ({ y }) => y < 45)]
   note("reply and sidebar start", [Math.round(reply.x / 4), Math.round(link.x / 4)])
   note("title in the middle of a 52 px bar", title ? Math.abs(title.y + title.h / 2 - 26) <= 2 : "missing")
+  const work = all.find(({ text, box }) => text.trim() === "Session" && box.x > 1000)?.box
+  const footer = all.filter(({ text, box }) => text.trim() === "Build" && box.y > 1300).at(-1)?.box
+  const near = (value) => value === undefined ? "missing" : Math.round(value / 4)
+  note("title and work status start", [near(title?.x), near(work?.x)])
+  note("gap under the composer", near(footer && 1500 - footer.y - footer.h / 2))
   await shot("chat at 130%")
 } }]

@@ -124,7 +124,7 @@ export function createCatalogBrowse(catalog: IntegrationsCatalog, props: Integra
             onChange={(next) => query.set(next)}
             placeholder={t("integrationsCatalog.search.placeholder")}
             label={t("integrationsCatalog.search.placeholder")}
-            inputClass="ps-[22px]"
+            inputClass="ps-[1.375rem]"
           />
           <View accessibilityElementsHidden class="pointer-events-none absolute start-2.5 top-0 bottom-0 justify-center">
             <Icon name="search" class="size-3.5 text-muted-foreground" />

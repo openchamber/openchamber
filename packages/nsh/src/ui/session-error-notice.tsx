@@ -152,7 +152,7 @@ export function SessionErrorNotice(props: SessionErrorNoticeProps) {
               )}
             />
             <If when={!notice()?.hasDetails && props.diagnosticDialogAvailable === true && props.onShowOpenCodeStatus !== undefined}>
-              <View class="items-start ps-[1.375rem] pt-[1.5px]">
+              <View class="items-start ps-[1.375rem] pt-[0.09375rem]">
                 <Button
                   testID={partID("status")}
                   variant="link"

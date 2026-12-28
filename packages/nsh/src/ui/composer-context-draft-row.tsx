@@ -284,7 +284,7 @@ export function DraftRow(props: DraftRowProps) {
                   onTouchEndCapture={releaseFocus}
                   onTouchCancelCapture={releaseFocus}
                 >
-                  <FileTypeIcon filePath={String(screenshot())} class="h-[13.475px] w-[13.475px] shrink-0" />
+                  <FileTypeIcon filePath={String(screenshot())} class="h-[0.8421875rem] w-[0.8421875rem] shrink-0" />
                   <Text class="min-w-0 truncate leading-normal">{String(screenshot())}</Text>
                 </View>
                 <View

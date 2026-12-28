@@ -404,7 +404,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
                 testID={id("clear-search")}
                 variant="ghost"
                 size="xs"
-                class="w-[26px] !font-normal"
+                class="w-[1.625rem] !font-normal"
                 accessibilityLabel={t("settings.common.sidebar.clearSearch")}
                 onPress={() => {
                   keyFilterChords.set([]);
@@ -419,7 +419,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
               testID={id("find-by-key")}
               variant="ghost"
               size="xs"
-              class={cx("w-[26px] !font-normal", recordingKey() && "bg-interactive-selection text-primary-base")}
+              class={cx("w-[1.625rem] !font-normal", recordingKey() && "bg-interactive-selection text-primary-base")}
               pressed={recordingKey()}
               accessibilityLabel={t("settings.openchamber.keyboardShortcuts.findByKey.button")}
               onPress={startRecording}

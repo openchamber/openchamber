@@ -8,6 +8,7 @@ import { longPressTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
 import { Tooltip, TooltipContent, useKeyboardHint } from "./tooltip";
+import { scaled } from "./root-size";
 
 type RevertedMessage = { id: string; text?: string };
 
@@ -26,7 +27,7 @@ export type RevertedMessagesStripProps = {
 
 const EMPTY: readonly RevertedMessage[] = [];
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
-const rowHeight = () => (touch && windowSize().width <= 1024 ? 40 : 32);
+const rowHeight = () => (touch && windowSize().width <= 1024 ? scaled(40) : scaled(32));
 const ROW = `flex-row min-w-0 items-center gap-2 ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`;
 const PREVIEW = "min-w-0 flex-1 truncate text-sm text-muted-foreground";
 
@@ -145,7 +146,7 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
           <ScrollableOverlay
             testID={id("list")}
             ref={(ref) => list.set(ref)}
-            outerClass={`h-[${Math.min(160, rowHeight() * items().length)}px]`}
+            outerClass={`h-[${Math.min(scaled(160), rowHeight() * items().length)}px]`}
             disableHorizontal
           >
             <Each of={items()} key={(item) => item.id}>

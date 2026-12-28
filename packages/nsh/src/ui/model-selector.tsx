@@ -374,7 +374,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             {props.compact ? null : (
               <Text
                 testID={part(props.testID, "label")}
-                class={cx(META, "max-w-[256px] truncate text-start font-medium", props.providerId && props.modelId ? "text-foreground" : "text-muted-foreground")}
+                class={cx(META, "max-w-[16rem] truncate text-start font-medium", props.providerId && props.modelId ? "text-foreground" : "text-muted-foreground")}
               >
                 {triggerLabel()}
               </Text>

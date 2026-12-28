@@ -236,7 +236,7 @@ function Header(props: { layout: VSCodeLayoutProps; title: string; chat?: boolea
       /> : null}
       {props.chat && usage ? <ContextUsageDisplay reading={toContextUsageReading(usage)} contextLimit={usage.contextLimit} outputLimit={usage.outputLimit ?? 0}
         cost={(layout.cost ?? 0) > 0 ? layout.cost : null} class="h-9 shrink-0 ps-1 pe-1" valueClass="font-semibold leading-none"
-        hideIcon showPercentIcon percentIconClass="size-[18px]" strings={contextStrings()}
+        hideIcon showPercentIcon percentIconClass="size-[1.125rem]" strings={contextStrings()}
       /> : null}
     </View>;
   };

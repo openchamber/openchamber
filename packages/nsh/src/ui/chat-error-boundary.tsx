@@ -39,7 +39,7 @@ function ErrorDetails(props: { label: string; error: unknown; defaultOpen?: bool
         onPress={() => open.set(!open())}
         class={`flex-row items-start cursor-pointer hover:bg-interactive-hover/80 ${FOCUS_FILL}`}
       >
-        <View class="h-4 w-[12.7px] shrink-0 justify-center">
+        <View class="h-4 w-[0.79375rem] shrink-0 justify-center">
           <Icon name="play" class={open() ? "size-3 rotate-90" : "size-3 rtl:-scale-x-100"} />
         </View>
         <Text class="min-w-0 shrink">{props.label}</Text>

@@ -196,7 +196,7 @@ function FileRow(props: FileRowProps) {
       disabled={!hasMenuActions()}
       triggerTestID={props.testID}
       triggerFocusable={false}
-      triggerClass="group relative h-[26px] flex-row items-center text-[12.5px] leading-[18px]"
+      triggerClass="group relative h-[1.625rem] flex-row items-center text-[12.5px] leading-[18px]"
       popupClass="min-w-[180px]"
       trigger={
         <>

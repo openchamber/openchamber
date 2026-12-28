@@ -82,7 +82,7 @@ export function HandToLeadMenu(props: HandToLeadMenuProps) {
     return (
       <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.handToLead")}>
         <Sub testID={props.testID} label={t("sessions.sidebar.session.menu.handToLead")}>
-          <View class="min-w-[192px] max-w-[312px]">
+          <View class="min-w-[12rem] max-w-[19.5rem]">
             {targets.leads().map((lead) => {
               const avatar = getLeadAvatar(lead);
               const title = lead.title || t("sessions.sidebar.session.untitled");

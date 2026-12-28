@@ -90,7 +90,7 @@ function TaskDetails(props: { queue: Queue; directory: string; task: Task }) {
                   <Each of={data().evidence} key="index">
                     {(entry) => (
                       <View class="flex-row">
-                        <View class="ms-px me-[11px] mt-2 size-1 shrink-0 rounded-full bg-foreground" accessibilityElementsHidden />
+                        <View class="ms-px me-[0.6875rem] mt-2 size-1 shrink-0 rounded-full bg-foreground" accessibilityElementsHidden />
                         <Text class={cx(LEAD_META, "min-w-0 flex-1 text-foreground")} style={AUTO}>{entry()}</Text>
                       </View>
                     )}

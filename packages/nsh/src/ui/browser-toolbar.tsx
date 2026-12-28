@@ -192,7 +192,7 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
             role="image"
             accessibilityLabel={props.addressMark.label}
             tooltip={<Text>{props.addressMark.label}</Text>}
-            class="pointer-events-none absolute start-2.5 top-[7px] text-muted-foreground"
+            class="pointer-events-none absolute start-2.5 top-[0.4375rem] text-muted-foreground"
           >
             <Icon name={props.addressMark.icon} class="size-3.5" />
           </View>
@@ -221,7 +221,7 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
                 role="button"
                 accessibilityLabel={t("contextPanel.browser.zoomReset")}
                 onPress={() => props.onZoomReset?.()}
-                class="h-[18px] justify-center rounded-full bg-foreground/8 px-1.5 text-muted-foreground hover:text-foreground"
+                class="h-[1.125rem] justify-center rounded-full bg-foreground/8 px-1.5 text-muted-foreground hover:text-foreground"
               >
                 <Text class="text-[12px] leading-[17px] tabular-nums">{`${zoomPercent()}%`}</Text>
               </TooltipPressable>

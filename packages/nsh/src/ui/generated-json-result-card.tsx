@@ -124,7 +124,7 @@ export function GeneratedJsonResultCard(props: GeneratedJsonResultCardProps) {
                 void handleCopy();
               }}
               accessibilityLabel={copyLabel()}
-              class={`w-[26px] px-1.5 text-muted-foreground hover:text-foreground transition duration-150 ease-out ${windowSize().width >= 768 ? "opacity-0 group-hover:opacity-100" : ""}`}
+              class={`w-[1.625rem] px-1.5 text-muted-foreground hover:text-foreground transition duration-150 ease-out ${windowSize().width >= 768 ? "opacity-0 group-hover:opacity-100" : ""}`}
             >
               <Icon name={copied() ? "check" : "file-copy"} testID={id(copied() ? "copied" : "copy-icon")} accessibilityElementsHidden class="pointer-events-none size-3.5" />
             </Button>

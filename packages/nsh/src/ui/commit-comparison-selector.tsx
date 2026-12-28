@@ -17,6 +17,7 @@ import { DropdownTriggerEdges, dropdownTriggerVariants, SHEET_TRIGGER_FILL } fro
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { rowTooltip } from "./row-tooltip";
+import { scaled, textLine } from "./root-size";
 
 export type CommitComparisonSelectorProps = {
   commits: readonly GitLogEntry[];
@@ -33,7 +34,7 @@ export type CommitComparisonSelectorProps = {
 
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
-const rowHeight = () => phoneSurface() || (platform.idiom === "pad" && windowSize().width <= 1024) ? 58 : 50;
+const rowHeight = () => phoneSurface() || (platform.idiom === "pad" && windowSize().width <= 1024) ? scaled(12) + textLine(23) * 2 : scaled(12) + textLine(20) + textLine(18);
 const COMMAND_NAVIGATION = { ...DROPDOWN_NAVIGATION_KEYS, "ctrl+j": "down", "ctrl+k": "up" } as const;
 
 function commitDateFormatter(locale: string, preference: TimeFormatPreference) {
@@ -124,12 +125,12 @@ export function CommitComparisonSelector(props: CommitComparisonSelectorProps) {
       releaseKeys = keymap.bind(bindings, { when: "always", forFocus: true, overFocused: true, repeat: true });
     };
     const maxListHeight = () => props.mobile
-      ? Math.min(windowSize().height * 0.45, 384, windowSize().height - 160)
-      : Math.min(600, windowSize().height - 160);
+      ? Math.min(windowSize().height * 0.45, scaled(384), windowSize().height - scaled(160))
+      : Math.min(600, windowSize().height - scaled(160));
     const height = () => {
-      if (status()) return 32;
+      if (status()) return scaled(32);
       const count = rows().length;
-      return 32 + Math.min(Math.max(0, maxListHeight()), count ? count * rowHeight() + 8 : 76);
+      return scaled(32) + Math.min(Math.max(0, maxListHeight()), count ? count * rowHeight() + scaled(8) : scaled(76));
     };
     return (
       <View

@@ -52,7 +52,7 @@ export function createModelSelector(controls: ModelControlsState, props: ModelCo
       >
         {/* React keeps the space after the slash inside the separator ("/ "); the framework trims a
             trailing space in a Text, so the same 3 px comes from padding-end and the chips line up. */}
-        <Text accessibilityElementsHidden class="pe-[3px] opacity-60">/</Text>
+        <Text accessibilityElementsHidden class="pe-[0.1875rem] opacity-60">/</Text>
         <Text>{label}</Text>
       </View>
     );

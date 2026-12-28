@@ -127,7 +127,7 @@ function UsageBody(props: BodyProps) {
             if (!tightest) {
               return (
                 <View class="flex-row items-center gap-x-3">
-                  <Text class="w-[112px] shrink-0 truncate text-foreground">{name}</Text>
+                  <Text class="w-[7rem] shrink-0 truncate text-foreground">{name}</Text>
                   <Text class="min-w-0 flex-1 truncate text-muted-foreground" tooltip={provider.error ? <Text>{provider.error}</Text> : undefined}>
                     {provider.ok ? t("chat.toolPart.openchamber.usage.noLimit") : provider.error ?? t("chat.toolPart.openchamber.usage.failed")}
                   </Text>
@@ -141,12 +141,12 @@ function UsageBody(props: BodyProps) {
             const caption = [windowLabel, reset ? t("settings.usage.card.resetsAt", { time: reset }) : undefined].filter(Boolean).join(" · ");
             return (
               <View class="flex-row items-center gap-x-3">
-                <Text class="w-[112px] shrink-0 truncate text-foreground">{name}</Text>
-                <View class="min-w-[48px] flex-1">
+                <Text class="w-[7rem] shrink-0 truncate text-foreground">{name}</Text>
+                <View class="min-w-[3rem] flex-1">
                   {percent === null ? <View class="h-1.5" /> : <UsageProgressBar percent={percent} tonePercent={window.usedPercent} className="h-1.5" />}
                 </View>
                 <Text class="text-end tabular-nums text-foreground">{props.formatQuotaRowValue?.(window, percent) ?? ""}</Text>
-                <Text class="max-w-[192px] truncate text-muted-foreground" tooltip={<Text>{caption}</Text>}>
+                <Text class="max-w-[12rem] truncate text-muted-foreground" tooltip={<Text>{caption}</Text>}>
                   {reset ?? ""}
                 </Text>
               </View>

@@ -113,7 +113,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
             testID={part(id, "display")}
             label={t("settings.usage.sidebar.field.display")}
             value={displayMode()}
-            popupClass="w-[164px]"
+            popupClass="w-[10.25rem]"
             options={[
               { value: "usage", title: displayLabel("usage") },
               { value: "remaining", title: displayLabel("remaining") },

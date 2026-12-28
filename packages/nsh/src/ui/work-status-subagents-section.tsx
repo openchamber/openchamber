@@ -73,7 +73,7 @@ export function WorkStatusSubagentsSection(props: WorkStatusSubagentsSectionProp
           ) : undefined
         }
       >
-        <ScrollableOverlay outerClass="max-h-[336px]" disableHorizontal fillContainer={false}>
+        <ScrollableOverlay outerClass="max-h-[21rem]" disableHorizontal fillContainer={false}>
           {list.map((row) => {
             const label = row.child.title?.trim() || t("chat.workStatus.subagent.untitled");
             return (

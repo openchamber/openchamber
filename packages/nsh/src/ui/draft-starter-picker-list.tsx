@@ -13,6 +13,7 @@ import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { InputEscapeAction } from "./input/input";
 import { TooltipContent } from "./tooltip";
+import { scaled, textLine } from "./root-size";
 
 const PICKER_SECTIONS = [
   { key: "built-in", headingKey: "chat.draftStarters.sectionBuiltIn" },
@@ -51,8 +52,6 @@ const MOBILE_SEARCH_HEIGHT = 36;
 const EMPTY_HEIGHT = 68;
 const GROUP_HEIGHT = 40;
 const GROUP_SEPARATOR_HEIGHT = 4;
-const ROW_HEIGHT = 30;
-const MOBILE_ROW_HEIGHT = 35;
 const ACTION_ROW_HEIGHT = 36;
 const LIST_PADDING_BOTTOM = 4;
 
@@ -199,16 +198,16 @@ export function StarterPickerList(props: StarterPickerListProps) {
   // the cap instead of asking the dialog for more than the window holds.
   const naturalHeight = () => {
     const visible = shown();
-    const searchHeight = props.mobile ? MOBILE_SEARCH_HEIGHT : SEARCH_HEIGHT;
-    if (visible.length === 0) return searchHeight + EMPTY_HEIGHT;
-    let height = searchHeight + LIST_PADDING_BOTTOM;
+    const searchHeight = scaled(props.mobile ? MOBILE_SEARCH_HEIGHT : SEARCH_HEIGHT);
+    if (visible.length === 0) return searchHeight + scaled(EMPTY_HEIGHT);
+    let height = searchHeight + scaled(LIST_PADDING_BOTTOM);
     let previousGroup: string | undefined;
     for (const row of visible) {
       if (row.group !== previousGroup) {
-        height += GROUP_HEIGHT + (previousGroup === undefined ? 0 : GROUP_SEPARATOR_HEIGHT);
+        height += scaled(GROUP_HEIGHT + (previousGroup === undefined ? 0 : GROUP_SEPARATOR_HEIGHT));
         previousGroup = row.group;
       }
-      height += "starter" in row.source ? ACTION_ROW_HEIGHT : props.mobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT;
+      height += "starter" in row.source ? scaled(ACTION_ROW_HEIGHT) : scaled(12) + textLine(props.mobile ? 23 : 18);
     }
     return height;
   };

@@ -40,7 +40,7 @@ export function SettingsSidebarSearch(props: SettingsSidebarSearchProps) {
         testID={props.testID ? `${props.testID}-icon` : undefined}
         src={icons.search}
         accessibilityElementsHidden
-        class="pointer-events-none absolute start-2 top-[9px] size-3.5 tint-current text-muted-foreground max-[1025px]:pointer-coarse:top-[11px]"
+        class="pointer-events-none absolute start-2 top-[0.5625rem] size-3.5 tint-current text-muted-foreground max-[1025px]:pointer-coarse:top-[0.6875rem]"
       />
     </View>
   );

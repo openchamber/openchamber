@@ -174,13 +174,13 @@ function MarkdownCodeBlock(props: MarkdownCodeProps & { command: RenderedCommand
     const purpose = presentation().purpose;
     const runButton = props.command !== null;
     return (
-      <View testID={props.testID} class="my-[10.4px] w-full min-w-0">
+      <View testID={props.testID} class="my-[0.65rem] w-full min-w-0">
         <View
           class="relative w-full min-w-0 flex-col overflow-hidden rounded-[16px] border border-border/80 bg-surface-elevated text-surface-elevated-foreground"
           style={{ direction: "ltr" }}
         >
           <View
-            class={`min-h-8 w-full flex-row items-center justify-between border-b border-border/70 py-1.5 ps-3 ${runButton ? "pe-[116px]" : "pe-[84px]"} text-[13px] leading-[17.33px] text-surface-foreground`}
+            class={`min-h-8 w-full flex-row items-center justify-between border-b border-border/70 py-1.5 ps-3 ${runButton ? "pe-[7.25rem]" : "pe-[5.25rem]"} text-[13px] leading-[17.33px] text-surface-foreground`}
           >
             <Text class="font-mono lowercase">{headerLabel()}</Text>
           </View>
@@ -211,7 +211,7 @@ function CodeLine(props: { tokens: readonly HighlightToken[]; number: number; wr
   return (
     <View class="flex-row">
       <View class="w-11 shrink-0 flex-row">
-        <Text class={`w-[19px] text-end tabular-nums text-muted-foreground/45 ${CODE_TEXT}`}>{String(props.number)}</Text>
+        <Text class={`w-[1.1875rem] text-end tabular-nums text-muted-foreground/45 ${CODE_TEXT}`}>{String(props.number)}</Text>
       </View>
       <Text class={`${props.wrap ? "min-w-0 flex-1" : "shrink-0 whitespace-nowrap"} ${CODE_TEXT}`}>
         {empty() ? "" : props.tokens.map((token) => (
@@ -235,7 +235,7 @@ function MarkdownCodeBody(props: {
 }) {
   const lines = () => props.lines ?? props.source.split("\n").map((content) => [{ content }]);
   const code = () => (
-    <View class="py-2.5 ps-3 pe-[22px] pointer-coarse:pe-3" selectable>
+    <View class="py-2.5 ps-3 pe-[calc(0.75rem+10px)] pointer-coarse:pe-3" selectable>
       {lines().map((tokens, index) => (
         <CodeLine tokens={tokens} number={index + 1} wrap={props.wrap} onFilePress={props.onFilePress} />
       ))}

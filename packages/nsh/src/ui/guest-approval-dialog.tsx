@@ -59,7 +59,7 @@ function DetailList(props: { id?: string; entries: readonly string[]; bullets?: 
     <View role="list" class={`gap-0.5 ${props.bullets ? "ps-4" : ""} ${props.class ?? ""}`}>
       {props.entries.map((entry, index) => (
         <View class="relative">
-          {props.bullets ? <View class="absolute start-[-11px] top-[8px] size-[3px] rounded-full bg-foreground" /> : null}
+          {props.bullets ? <View class="absolute start-[-0.6875rem] top-[0.5rem] size-[0.1875rem] rounded-full bg-foreground" /> : null}
           <Text testID={part(props.id, `item-${index + 1}`)} class={`${META} ${props.mono ? CODE : ""}`}>{entry}</Text>
         </View>
       ))}

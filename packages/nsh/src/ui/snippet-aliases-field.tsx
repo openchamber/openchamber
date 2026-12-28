@@ -91,7 +91,7 @@ export function SnippetAliasesField(props: SnippetAliasesFieldProps) {
         ref={(node) => { input = node; }}
         testID={id("input")}
         accessibilityLabel={t("settings.snippets.page.field.aliases")}
-        class="h-6 min-w-[64px] flex-1 bg-transparent px-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground placeholder:text-muted-foreground"
+        class="h-6 min-w-[4rem] flex-1 bg-transparent px-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground placeholder:text-muted-foreground"
         value={draft()}
         placeholder={props.aliases.length === 0 ? t("settings.snippets.page.field.aliasPlaceholder") : undefined}
         autoComplete="off"

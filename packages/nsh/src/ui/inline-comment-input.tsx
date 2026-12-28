@@ -293,7 +293,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
           outerClass={floating() ? "min-w-0 flex-1" : "w-full"}
           class={cx(
             `min-w-0 max-h-[${MAX_FIELD_HEIGHT_PX}px] text-sm leading-5`,
-            floating() ? "py-1.5 px-0" : cx("px-3 pb-1 pt-2", isMobile() ? "min-h-[60px]" : "min-h-[52px]"),
+            floating() ? "py-1.5 px-0" : cx("px-3 pb-1 pt-2", isMobile() ? "min-h-[3.75rem]" : "min-h-[3.25rem]"),
             isMobile() && "text-[16px] leading-[24px]",
           )}
         />

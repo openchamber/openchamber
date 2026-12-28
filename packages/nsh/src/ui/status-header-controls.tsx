@@ -66,7 +66,7 @@ function HeaderControl(props: Pick<Props, "onActivate" | "touch" | "testID"> & {
         if (!suppressPress) props.onActivate(props.control.id);
         suppressPress = false;
       }}
-      class={`focus-visible:bg-btn-ghost-bg-hover ${props.touch ? "h-9 max-w-[128px] px-3" : "max-w-[80px]"} ${isSelect() ? "px-1.5" : ""}`}
+      class={`focus-visible:bg-btn-ghost-bg-hover ${props.touch ? "h-9 max-w-[8rem] px-3" : "max-w-[5rem]"} ${isSelect() ? "px-1.5" : ""}`}
     >
       <Text testID={id() && `${id()}-label`} class="min-w-0 shrink overflow-hidden" style={{ numberOfLines: 1, textOverflow: "ellipsis", writingDirection: "auto" }}>
         {label()}
@@ -75,7 +75,7 @@ function HeaderControl(props: Pick<Props, "onActivate" | "touch" | "testID"> & {
     </Button>
   );
   return (
-    <View class={`min-w-0 items-start ${props.touch ? "" : "pt-[1.5px]"}`}>
+    <View class={`min-w-0 items-start ${props.touch ? "" : "pt-[0.09375rem]"}`}>
       <View
         testID={id() && `${id()}-anchor`}
         class="self-start max-w-full"

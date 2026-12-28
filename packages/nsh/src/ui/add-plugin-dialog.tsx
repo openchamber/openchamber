@@ -32,8 +32,8 @@ const SCOPES = ["user", "project"] as const;
 const FILENAME_PATTERN = /^[a-z0-9][a-z0-9-_.]*\.(js|ts|mjs|cjs)$/;
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
-const OPTIONS_HEIGHT = "h-[145px]";
-const CONTENT_HEIGHT = "h-[376px]";
+const OPTIONS_HEIGHT = "h-[9.0625rem]";
+const CONTENT_HEIGHT = "h-[23.5rem]";
 
 const pluginOptions = z.custom<PluginOptions>(
   (parsed) => parsed !== null && parsed !== undefined && Object.getPrototypeOf(parsed) === Object.prototype,

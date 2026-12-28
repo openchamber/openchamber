@@ -134,7 +134,7 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
               onChange={({ value }) => commitMessage.set(value)}
               onSubmit={commit}
               submitBehavior="submit"
-              class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${dialogSheetSurface() ? "h-5 text-[14px] leading-5" : "h-[18px] text-[12.5px] leading-[18px]"}`}
+              class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${dialogSheetSurface() ? "h-5 text-[14px] leading-5" : "h-[1.125rem] text-[12.5px] leading-[18px]"}`}
             />
             <Tooltip
               testID={id("generate-tooltip")}

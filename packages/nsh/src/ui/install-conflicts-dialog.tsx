@@ -104,7 +104,7 @@ export function InstallConflictsDialog(props: InstallConflictsDialogProps) {
                         options={options()}
                         align="end"
                         triggerClass="w-fit"
-                        popupClass="min-w-[128px]"
+                        popupClass="min-w-[8rem]"
                         renderValue={(option) => <Text class="min-w-0 shrink whitespace-nowrap capitalize">{option?.title}</Text>}
                         onValueChange={(value) => {
                           if (value === "skip" || value === "overwrite") {

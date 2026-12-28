@@ -226,7 +226,7 @@ function ResizeHandle(props: { id?: string; width: () => number; rtl: boolean; c
     active.set(false);
   };
   cleanup(stop);
-  return <View {...edgePress} class="absolute inset-y-0 -start-1.5 z-10 w-[13px]">
+  return <View {...edgePress} class="absolute inset-y-0 -start-1.5 z-10 w-[0.8125rem]">
     <View
       testID={props.id}
       {...edgePress}
@@ -596,7 +596,7 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
         {preview}
         {() => dropdown() ? <>
           <View accessible={false} class="absolute inset-0 z-10" onPress={() => listOpen.set(false)} />
-          <View testID={id("dropdown")} class="absolute inset-x-2 top-1 z-20 h-[448px] max-h-[75%] overflow-hidden rounded-xl bg-popover">
+          <View testID={id("dropdown")} class="absolute inset-x-2 top-1 z-20 h-[28rem] max-h-[75%] overflow-hidden rounded-xl bg-popover">
             <ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="min-h-0 flex-1" contentClass="min-h-full" disableHorizontal>{list}</ScrollableOverlay>
           </View>
         </> : null}

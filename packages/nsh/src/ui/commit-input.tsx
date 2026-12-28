@@ -5,6 +5,7 @@ import { Input } from "nsh/base";
 import { t } from "../lib/i18n";
 import { FieldEdges } from "./input/input";
 import { followsSpellcheckSetting } from "./spelling";
+import { scaled } from "./root-size";
 
 export type CommitInputProps = {
   value: string;
@@ -26,7 +27,7 @@ export function CommitInput(props: CommitInputProps) {
   const autoCorrect = followsSpellcheckSetting(() => props.isMobile || props.hasTouchInput);
   const focused = signal(false);
   const textHeight = signal(0);
-  const contentHeight = () => Math.ceil(textHeight()) + VERTICAL_PADDING;
+  const contentHeight = () => Math.ceil(textHeight()) + scaled(VERTICAL_PADDING);
   const height = () => Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, contentHeight()));
   const placeholder = () => props.placeholder ?? t("gitView.commit.messagePlaceholder");
 

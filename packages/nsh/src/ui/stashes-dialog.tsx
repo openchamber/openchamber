@@ -208,7 +208,7 @@ export function StashesDialog(props: StashesDialogProps) {
         ownScroll
         testID={props.testID}
         layerStyle={{ direction: direction() }}
-        class={`max-w-[672px] max-h-[${maxHeight()}px]`}
+        class={`max-w-[42rem] max-h-[${maxHeight()}px]`}
       >
         <DialogHeader>
           <View testID={id("title")} class="flex-row items-center gap-2">

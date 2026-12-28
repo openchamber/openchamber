@@ -57,7 +57,7 @@ const SCHEMES = [
 
 const SIDES = ["width", "height"] as const;
 const PRESETS = VIEWPORT_PRESETS.map(({ id, label }) => ({ value: id, title: label }));
-const SIZE_INPUT = "h-[18px] w-11 min-w-0 bg-transparent text-center text-[12.5px] leading-[18px] tabular-nums text-foreground placeholder:text-muted-foreground";
+const SIZE_INPUT = "h-[1.125rem] w-11 min-w-0 bg-transparent text-center text-[12.5px] leading-[18px] tabular-nums text-foreground placeholder:text-muted-foreground";
 const SELECTED = "bg-btn-outline-bg hover:bg-btn-outline-bg focus-visible:bg-btn-outline-bg-hover active:bg-surface-background dark:active:bg-surface-elevated text-foreground inset-ring-[0.5px] inset-ring-foreground/16 dark:inset-ring-foreground/14 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] active:shadow-none";
 const UNSELECTED = "text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:bg-interactive-hover";
 const scaleNumber = new NumberFormat("en-US", { useGrouping: false });
@@ -84,7 +84,7 @@ export function BrowserDeviceBar(props: BrowserDeviceBarProps) {
 
   return (
     <View testID={props.testID} class="min-w-0 flex-row items-center gap-1.5 px-2 pb-1.5">
-      <View class="min-w-0 max-w-[192px] shrink">
+      <View class="min-w-0 max-w-[12rem] shrink">
         <Select
           testID={id("preset")}
           options={[{ value: RESPONSIVE, title: t("contextPanel.browser.device.responsive") }, ...PRESETS]}

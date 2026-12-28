@@ -13,6 +13,7 @@ import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { chatColumnWidth } from "./chat-column-width";
+import { scaled, textLine } from "./root-size";
 
 type PromptEntry = { turnId: string; preview: string };
 
@@ -42,8 +43,8 @@ const PREVIEW_LENGTH = 160;
 const SEARCH_THRESHOLD = 20;
 const SHOW_DELAY = 120;
 const HIDE_DELAY = 160;
-const ROW_HEIGHT = 30;
-const LIST_PADDING = 4;
+const rowHeight = () => scaled(12) + textLine(18);
+const listPadding = () => scaled(4);
 const ROW_TEXT = "truncate text-start text-[12.5px] leading-[18px]";
 
 function plainPreview(parts: Part[]): string {
@@ -96,8 +97,8 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
   const activeIndex = computed(() => filtered().findIndex(({ turnId }) => turnId === props.activeTurnId));
   const currentIndex = () => activeIndex() >= 0 ? activeIndex() : filtered().length - 1;
   const listHeight = computed(() => {
-    const height = Math.min(384, railSize().height) - (searchShown() ? 32 : 0) - (props.canLoadEarlier ? 34 : 0);
-    return Math.max(0, Math.min(height, Math.max(1, filtered().length) * ROW_HEIGHT + LIST_PADDING * 2));
+    const height = Math.min(scaled(384), railSize().height) - (searchShown() ? scaled(32) : 0) - (props.canLoadEarlier ? scaled(34) : 0);
+    return Math.max(0, Math.min(height, Math.max(1, filtered().length) * rowHeight() + listPadding() * 2));
   });
 
   const clearTimers = () => {
@@ -140,7 +141,7 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
   effect(syncActiveDescendant);
 
   const scrollTo = (y: number) => {
-    offset = Math.max(0, Math.min(y, filtered().length * ROW_HEIGHT + LIST_PADDING * 2 - listHeight()));
+    offset = Math.max(0, Math.min(y, filtered().length * rowHeight() + listPadding() * 2 - listHeight()));
     scroller?.scrollTo({ y: offset, animated: false });
   };
   let previousFirst: string | undefined;
@@ -158,7 +159,7 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
           highlighted.set(nextIndex >= 0 ? nextIndex : next.length ? 0 : null);
         }
         const anchor = next.findIndex(({ turnId }) => turnId === previousRows[0]?.turnId);
-        if (open() && anchor > 0) scrollTo(offset + anchor * ROW_HEIGHT);
+        if (open() && anchor > 0) scrollTo(offset + anchor * rowHeight());
       });
     }
     previousFirst = first;
@@ -185,9 +186,9 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
     if (!filtered().length) return;
     const next = Math.max(0, Math.min(filtered().length - 1, index));
     highlighted.set(next);
-    const top = LIST_PADDING + next * ROW_HEIGHT;
+    const top = listPadding() + next * rowHeight();
     if (top < offset) scrollTo(top);
-    else if (top + ROW_HEIGHT > offset + listHeight()) scrollTo(top + ROW_HEIGHT - listHeight());
+    else if (top + rowHeight() > offset + listHeight()) scrollTo(top + rowHeight() - listHeight());
   };
   const step = (delta: number) => moveHighlight((highlighted() ?? currentIndex()) + delta);
   const changeQuery = (value: string) => {
@@ -282,7 +283,7 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
               class={`${FIELD_SURFACE} h-7 w-full min-w-0 pe-2.5 ps-8 text-[13.5px] leading-[20px] placeholder:text-muted-foreground selection:bg-interactive-selection`}
             />
             <FieldEdges radius={7} />
-            <Icon name="search" class="pointer-events-none absolute start-2.5 top-[7px] size-3.5 text-muted-foreground" />
+            <Icon name="search" class="pointer-events-none absolute start-2.5 top-[0.4375rem] size-3.5 text-muted-foreground" />
           </View>
         ) : null}
         {props.canLoadEarlier ? (
@@ -291,7 +292,8 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
             role="button"
             accessibilityLabel={t("chat.promptNavigator.loadMore")}
             focusable={false}
-            class={`group mx-1 mt-1 h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-lg px-2 text-muted-foreground ${props.isLoadingOlder ? "cursor-wait" : ""}`}
+            class={`group mx-1 mt-1 shrink-0 flex-row items-center gap-1.5 rounded-lg px-2 text-muted-foreground ${props.isLoadingOlder ? "cursor-wait" : ""}`}
+            style={{ height: rowHeight() }}
             disabled={props.isLoadingOlder}
             onPress={() => { if (!props.isLoadingOlder) props.onLoadEarlier(); }}
           >
@@ -316,7 +318,7 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
           onLayout={({ bounds }) => {
             if (centered || bounds.size.height <= 0 || !scroller) return;
             centered = true;
-            scrollTo(LIST_PADDING + initialIndex * ROW_HEIGHT - (bounds.size.height - ROW_HEIGHT) / 2);
+            scrollTo(listPadding() + initialIndex * rowHeight() - (bounds.size.height - rowHeight()) / 2);
           }}
         >
           <ScrollableOverlay
@@ -343,7 +345,8 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
                   accessibilityState={{ selected: selected(), current: active() || undefined }}
                   focusable={false}
                   tooltip={<Text>{active() ? `${t("chat.promptNavigator.currentPrompt")}: ${text()}` : text()}</Text>}
-                  class={`h-[30px] shrink-0 cursor-pointer justify-center overflow-hidden rounded-lg px-2 ${active() ? "bg-interactive-selection text-interactive-selection-foreground" : selected() ? "text-surface-elevated-foreground" : "text-oc-title-rest"}`}
+                  class={`shrink-0 cursor-pointer justify-center overflow-hidden rounded-lg px-2 ${active() ? "bg-interactive-selection text-interactive-selection-foreground" : selected() ? "text-surface-elevated-foreground" : "text-oc-title-rest"}`}
+                  style={{ height: rowHeight() }}
                   onMouseMove={() => highlighted.set(index)}
                   onPress={() => selectCurrent(index)}
                 >

@@ -13,6 +13,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Tooltip, TooltipContent, TooltipView, useWebHeaderTooltip } from "./tooltip";
 import { WindowsWindowControls } from "./windows-window-controls";
+import { scaled } from "./root-size";
 
 export type DesktopWindowControlsLayout = {
   usesFramelessChrome: boolean;
@@ -100,7 +101,7 @@ export function TitlebarLeftControls(props: TitlebarLeftControlsProps) {
       class={cx("absolute start-0 top-0 z-30 flex-row items-center pe-2", isSidebarOpen() && props.leftSidebarWidth === undefined && "max-w-full")}
       style={{
         height: props.height ?? 48,
-        paddingStart: props.startInset ?? 12,
+        paddingStart: props.startInset ?? scaled(12),
         maxWidth: isSidebarOpen() ? props.leftSidebarWidth : undefined,
       }}
     >

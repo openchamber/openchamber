@@ -20,7 +20,7 @@ export function ToolTodoList(props: {
             : item.status === "in_progress" ? "text-status-info" : "text-muted-foreground";
           return (
             <View testID={props.itemTestID?.(index)} class="min-w-0 flex-row items-start gap-2">
-              <View class="h-[18px] shrink-0 flex-row items-center">
+              <View class="h-[1.125rem] shrink-0 flex-row items-center">
                 <Icon name={TODO_STATUS_ICON[item.status].name} class={`size-3.5 ${color}`} />
               </View>
               <Text class={`min-w-0 flex-1 ${TOOL_SURFACE_META_TEXT} ${settled ? "text-muted-foreground line-through" : "text-foreground"}`}>

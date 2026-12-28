@@ -44,7 +44,7 @@ export type PaletteMessages = {
 
 const LRM = "\u200E";
 const GROUP_CLASS = "pt-2";
-const LIST_CLASS = "-mt-1 pl-2 pr-[14px]";
+const LIST_CLASS = "-mt-1 pl-2 pr-[calc(0.5rem+6px)]";
 const GROUP_HEADING_CLASS = "px-2 pt-2 pb-1 text-[11px] leading-[16px] font-medium text-muted-foreground";
 type Group = "openFiles" | "commands" | "settings" | "sessions" | "archivedSessions" | "files" | "projects" | "messages" | "archivedMessages";
 export type ViewMode = "all" | "messages";
@@ -162,7 +162,7 @@ function PaletteBody(props: Props) {
       <View style={{ height: Math.min(440, windowSize().height * 0.6) + 32 }}>
         <Command items={rows()} shouldFilter={false} autoFocus loop leavesKeys={props.toggleKeys} query={query()} onQueryChange={query.set}
           testID="omni" accessibilityLabel={props.labels.title} onCancel={() => mode() === "messages" ? back() : props.onOpenChange(false)}
-          groupClass={GROUP_CLASS} groupHeadingClass={GROUP_HEADING_CLASS} listClass={mode() === "messages" ? "mt-[37px] pr-1.5" : LIST_CLASS} separatorClass="hidden"
+          groupClass={GROUP_CLASS} groupHeadingClass={GROUP_HEADING_CLASS} listClass={mode() === "messages" ? "mt-[2.3125rem] pr-1.5" : LIST_CLASS} separatorClass="hidden"
           empty={loading() ? props.labels.loading : remote().status ?? props.labels.empty}
           emptyClass="mt-1"
           placeholder={mode() === "messages" ? props.labels.messagePlaceholder : props.labels.placeholder}
@@ -172,7 +172,7 @@ function PaletteBody(props: Props) {
             return entry.render ? entry.render() : <PaletteRow entry={entry} />;
           }} />
         {mode() === "messages" ? (
-          <View class="absolute top-8 inset-x-0 h-[37px] flex-row items-center border-b border-border px-2.5">
+          <View class="absolute top-8 inset-x-0 h-[2.3125rem] flex-row items-center border-b border-border px-2.5">
             <Button variant="ghost" size="xs" accessibilityLabel={props.labels.back} onPress={back}>
               <Icon name="arrow-left" class="size-4" />
               <Text>{props.labels.back}</Text>

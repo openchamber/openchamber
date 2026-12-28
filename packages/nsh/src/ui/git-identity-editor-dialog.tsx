@@ -449,7 +449,7 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
                             />
                             <Button size="sm" variant="outline" class="shrink-0" disabled label={t("settings.sourceControl.ssh.discover")} />
                           </View>
-                          <Text accessibilityElementsHidden class={`${SETTINGS_HELPER_CLASS} min-h-[18px]`}>
+                          <Text accessibilityElementsHidden class={`${SETTINGS_HELPER_CLASS} min-h-[1.125rem]`}>
                             {""}
                           </Text>
                         </View>

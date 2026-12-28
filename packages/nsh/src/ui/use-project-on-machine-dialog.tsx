@@ -457,7 +457,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
           testID={testID("status")}
          
           accessibilityLiveRegion="polite"
-          class={`min-h-[18px] ${META} ${failureText() ? "text-destructive" : "text-muted-foreground"}`}
+          class={`min-h-[1.125rem] ${META} ${failureText() ? "text-destructive" : "text-muted-foreground"}`}
         >
           {failureText() ? <Text>{failureText()}</Text> : busy() && machine() ? <Text>{t("machineWork.send.sending", { machine: machine()?.name ?? "" })}</Text> : null}
         </View>

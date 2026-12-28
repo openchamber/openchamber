@@ -119,7 +119,7 @@ export function CanonicalProviderPicker(props: CanonicalProviderPickerProps) {
           onOpenChange={(next) => changeOpen(next)}
           align="start"
           sideOffset={6}
-          contentClass={`flex max-h-[384px] min-w-[16rem] flex-col overflow-hidden p-0 ${anchorWidth() > 0 ? `w-[${anchorWidth()}px]` : ""}`}
+          contentClass={`flex max-h-[24rem] min-w-[16rem] flex-col overflow-hidden p-0 ${anchorWidth() > 0 ? `w-[${anchorWidth()}px]` : ""}`}
           trigger={
             <DropdownTrigger
               testID={props.testID}

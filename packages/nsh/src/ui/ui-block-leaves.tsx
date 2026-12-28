@@ -261,7 +261,7 @@ export function Steps(props: NodeProps) {
           <View role="list">
             {items.map((item, index) => (
               <View class="flex-row gap-2.5">
-                <View class={cx("items-center pt-[3px]", index < items.length - 1 && "min-h-[41px]")}>
+                <View class={cx("items-center pt-[3px]", index < items.length - 1 && "min-h-[2.5625rem]")}>
                   <StepMark status={item.status} index={index} />
                   {index < items.length - 1 ? <View class="my-1 min-h-3 w-px flex-1 bg-edge" /> : null}
                 </View>

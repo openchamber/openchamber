@@ -285,7 +285,7 @@ export function NewWorktreeBranchPicker(props: NewWorktreeBranchPickerProps) {
           }
           align="start"
           sideOffset={6}
-          contentClass="max-h-[384px] min-w-[256px] flex-col overflow-hidden p-0"
+          contentClass="max-h-[24rem] min-w-[16rem] flex-col overflow-hidden p-0"
         >
           {open() ? (
             <View

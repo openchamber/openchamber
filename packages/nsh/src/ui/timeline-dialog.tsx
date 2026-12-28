@@ -311,7 +311,7 @@ function TimelineBody(body: {
           }}
           onFocus={bindKeys} onBlur={releaseKeys}
           onSubmit={submit}
-          inputClass="h-full ps-[26px]" class="w-full" />
+          inputClass="h-full ps-[1.625rem]" class="w-full" />
         <View class="absolute start-3 top-2 size-4 pointer-events-none">
           <Icon name="search" class="text-muted-foreground" />
         </View>

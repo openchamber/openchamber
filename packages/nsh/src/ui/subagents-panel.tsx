@@ -62,7 +62,7 @@ function Details(props: {
   return (
     <>
       <If when={forms().length > 0 || permissions().length > 0}>
-        <View testID={part("requests")} class="mb-1.5 ms-[25px] gap-2" onLayout={({ bounds }) => requestsWidth.set(bounds.size.width)} style={{ paddingHorizontal: chatColumnPadding(requestsWidth()) }}>
+        <View testID={part("requests")} class="mb-1.5 ms-[1.5625rem] gap-2" onLayout={({ bounds }) => requestsWidth.set(bounds.size.width)} style={{ paddingHorizontal: chatColumnPadding(requestsWidth()) }}>
           <Each of={forms()} key={(form) => form.id}>
             {(form) => <FormCard {...props.details?.formPropsFor?.(form())} testID={part(`form-${form().id}`)} form={form()} directory={props.directory ?? undefined} />}
           </Each>
@@ -71,7 +71,7 @@ function Details(props: {
           </Each>
         </View>
       </If>
-      <View testID={part("details")} class="mb-1.5 ms-[25px] gap-2.5 rounded-lg bg-oc-tile px-3 py-2.5">
+      <View testID={part("details")} class="mb-1.5 ms-[1.5625rem] gap-2.5 rounded-lg bg-oc-tile px-3 py-2.5">
         <View class="gap-1">
           <Text role="header" class={`${MICRO} font-medium text-muted-foreground`}>{t("subagents.panel.report")}</Text>
           {output().trim() ? (

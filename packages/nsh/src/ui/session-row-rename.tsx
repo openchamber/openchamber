@@ -78,7 +78,7 @@ export function SessionRowRename(props: SessionRowRenameProps) {
         form = node ?? null;
         if (props.formRef) props.formRef.current = node ?? null;
       }}
-      class="h-[20px] w-full flex-row items-center gap-2 text-[13.5px] leading-[20px]"
+      class="h-[1.25rem] w-full flex-row items-center gap-2 text-[13.5px] leading-[20px]"
     >
       <InputEscapeAction.Provider value={() => props.onCancel()}>
         <Input
@@ -91,7 +91,7 @@ export function SessionRowRename(props: SessionRowRenameProps) {
           selectOnOpen
           placeholder={t("sessions.sidebar.session.menu.rename")}
           label={t("sessions.sidebar.session.menu.rename")}
-          class="h-[20px] min-w-0 flex-1 px-0"
+          class="h-[1.25rem] min-w-0 flex-1 px-0"
           inputClass="text-[13.5px]"
         />
       </InputEscapeAction.Provider>

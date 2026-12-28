@@ -77,7 +77,7 @@ export function VoiceApiKeyField(props: VoiceApiKeyFieldProps) {
           testID={props.testID ? `${props.testID}-remove` : undefined}
           disabled={isSaving()}
           accessibilityLabel={t("settings.voice.page.field.apiKeyRemove")}
-          class={`absolute inset-e-2 top-[9px] size-3.5 text-muted-foreground hover:text-foreground ${FOCUS_FILL}`}
+          class={`absolute inset-e-2 top-[0.5625rem] size-3.5 text-muted-foreground hover:text-foreground ${FOCUS_FILL}`}
           onPress={() => void save(null)}
         >
           <Icon name="close" class="size-3.5" />

@@ -50,7 +50,7 @@ export function createExplorerResults(folders: ExplorerListing, actions: Explore
         onFocus={() => highlightedIndex.set(row.index)}
         onPress={row.onActivate}
         onLayout={({ bounds }) => rowBoxes.set(row.index, { y: bounds.origin.y, height: bounds.size.height })}
-        class={`w-full flex-row items-center gap-2 rounded-lg px-2.5 text-start transition-colors ${isMobile() ? "min-h-11" : "h-[30px]"} ${
+        class={`w-full flex-row items-center gap-2 rounded-lg px-2.5 text-start transition-colors ${isMobile() ? "min-h-11" : "h-[1.875rem]"} ${
           isActive() && !isMobile() ? "bg-interactive-selection text-interactive-selection-foreground" : ""
         }`}
       >

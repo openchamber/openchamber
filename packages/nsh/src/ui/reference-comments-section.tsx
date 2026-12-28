@@ -130,7 +130,7 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
             trigger={(
               <DropdownTrigger
                 testID={testID("filter")}
-                class="min-w-0 max-w-[224px] font-normal"
+                class="min-w-0 max-w-[14rem] font-normal"
                 accessibilityLabel={`${t("references.picker.preview.activityFilter.label")}: ${triggerLabel()}`}
               >
                 <Text class="min-w-0 truncate">{triggerLabel()}</Text>

@@ -13,6 +13,7 @@ import { StarterPickerList, type OverflowActions } from "./draft-starter-picker-
 import { Icon } from "./icon";
 import { icons } from "./icons";
 import { TooltipContent, TooltipPressable, TooltipView } from "./tooltip";
+import { scaled } from "./root-size";
 
 export type DraftPresetChipsProps = {
   onSubmit: (starter: ResolvedStarter) => void;
@@ -86,7 +87,7 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
     const width = rowWidth();
     if (isMobile() || width === 0) return [];
     const measured = boxes();
-    const fit = countFittingStarters(all.map((item) => measured.get(item.id)?.width ?? 0), width, ROW_GAP, addWidth());
+    const fit = countFittingStarters(all.map((item) => measured.get(item.id)?.width ?? 0), width, scaled(ROW_GAP), addWidth());
     return fit === null ? [] : all.slice(fit);
   });
   const overflowed = computed(() => new Set(overflow().map((item) => item.id)));

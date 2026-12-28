@@ -9,9 +9,10 @@ import { edgePress } from "./edge-press";
 import { FieldEdges, useFieldEscape } from "./input/input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
+import { scaled } from "./root-size";
 
 const TEXTAREA_MIN_HEIGHT = 82;
-const fieldLineHeight = () => (touchType() ? 23 : 21);
+const fieldLineHeight = () => scaled(touchType() ? 23 : 21);
 const ROWS_FIELD_TOP_PADDING = 10;
 const ROWS_FIELD_MIN_HEIGHT = 40;
 
@@ -90,7 +91,7 @@ export function Textarea(props: TextareaProps) {
   };
   const rowsFieldHeight = () => {
     const count = rows();
-    return count === undefined ? undefined : Math.max(count * (props.lineHeight ?? fieldLineHeight()) + ROWS_FIELD_TOP_PADDING, ROWS_FIELD_MIN_HEIGHT);
+    return count === undefined ? undefined : Math.max(count * (props.lineHeight ?? fieldLineHeight()) + scaled(ROWS_FIELD_TOP_PADDING), ROWS_FIELD_MIN_HEIGHT);
   };
   const fieldMinHeight = () => props.fieldMinHeight ?? TEXTAREA_MIN_HEIGHT;
   const minHeight = () => fieldMinHeight() + Math.max(0, frame().wrapper - frame().field);

@@ -149,7 +149,7 @@ export function AutoReviewStrip(props: AutoReviewStripProps) {
 
     return (
       <View testID={props.testID} accessibilityLiveRegion="polite" class="min-w-0 border-b border-oc-edge">
-        <View class={`${ROW} ${running ? "h-[31px] max-[1025px]:pointer-coarse:h-[39px]" : "h-8 max-[1025px]:pointer-coarse:h-10"}`}>
+        <View class={`${ROW} ${running ? "h-[1.9375rem] max-[1025px]:pointer-coarse:h-[2.4375rem]" : "h-8 max-[1025px]:pointer-coarse:h-10"}`}>
           {result ? (
             <View accessibilityElementsHidden class="size-3.5 shrink-0">
               <Icon name={result.icon} class={`size-3.5 ${result.class}`} />

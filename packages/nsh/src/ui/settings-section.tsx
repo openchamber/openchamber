@@ -17,13 +17,13 @@ import { isText, part, SETTINGS_HELPER_CLASS, Content } from "./settings-section
 export { SETTINGS_RAISED_CLASS, settingsChipClassName, SettingsChipGroup } from "./settings-chip-group";
 export { SETTINGS_OPTION_STACK_CLASS, SETTINGS_HELPER_CLASS } from "./settings-section-classes";
 export { SettingsRadioOption, SettingsRadioGroup } from "./settings-radio-group";
-const SETTINGS_TRIGGER_WIDTH_CLASS = "w-fit max-w-[216px]";
+const SETTINGS_TRIGGER_WIDTH_CLASS = "w-fit max-w-[13.5rem]";
 
 export const SETTINGS_SELECT_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
 
 export const SETTINGS_SELECT_ROW_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
 
-export const SETTINGS_NUMBER_INPUT_CLASS = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] w-[131px] max-[1025px]:pointer-coarse:w-[138px]";
+export const SETTINGS_NUMBER_INPUT_CLASS = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] w-[8.1875rem] max-[1025px]:pointer-coarse:w-[8.625rem]";
 
 export const SETTINGS_ICON_BUTTON_CLASS = "h-8 w-8 px-0 text-muted-foreground hover:text-foreground";
 
@@ -49,7 +49,7 @@ export const SETTINGS_CALLOUT_TITLE_CLASS = "text-[12.5px] leading-[18px] max-[1
 
 export const SETTINGS_BRAND_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px]:pointer-coarse:text-[15px] font-semibold text-foreground";
 
-const FIELD_LABEL_CLIP_ROOM_CLASS = "py-[3.375px] -my-[3.375px] max-[1025px]:pointer-coarse:py-[3.5px] max-[1025px]:pointer-coarse:-my-[3.5px]";
+const FIELD_LABEL_CLIP_ROOM_CLASS = "py-[0.2109375rem] -my-[0.2109375rem] max-[1025px]:pointer-coarse:py-[0.21875rem] max-[1025px]:pointer-coarse:-my-[0.21875rem]";
 
 const FIELD_ROW_LABEL_CLASS = "text-[13.5px] leading-[16.1875px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[16.796875px] font-normal text-foreground";
 

@@ -16,10 +16,11 @@ import { WorktreeCreateActions, type CreateMachineWorktree } from "./machine-tar
 import { createPopupSide } from "./popup-side";
 import { TooltipContent, TooltipView } from "./tooltip";
 import { takesTooltipPress } from "./tooltip-hold";
+import { scaled, textLine } from "./root-size";
 
 const ACTION_CLASS = "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-[13.5px] leading-[20px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 const META = "text-[12.5px] leading-[18px]";
-const ROW_HEIGHT = 32;
+const rowHeight = () => scaled(12) + textLine(20);
 const MAX_LIST_HEIGHT = 600;
 const FULLY_SHOWN = { itemVisibleThreshold: 1 };
 const POPUP_OFFSET = 4;
@@ -280,8 +281,8 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
     return (current !== null && list.some((row) => row.value === current) ? current : list[0]?.value) ?? null;
   };
   const indexOf = (value: string | null) => items().findIndex((item) => item.kind === "row" && item.row.value === value);
-  const listHeight = () => Math.min(MAX_LIST_HEIGHT, windowSize().height - 160);
-  const virtual = computed(() => items().length * ROW_HEIGHT > MAX_LIST_HEIGHT);
+  const listHeight = () => Math.min(MAX_LIST_HEIGHT, windowSize().height - scaled(160));
+  const virtual = computed(() => items().length * rowHeight() > MAX_LIST_HEIGHT);
   const reveal = (index: number) => {
     const list = items();
     const shown = fullyShown.filter((row) => list[row.index]?.key === row.key);
@@ -391,7 +392,7 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
       testID={part("list")}
       role="listbox"
       accessibilityLabel={t("chat.chatInput.branch")}
-      estimatedItemSize={ROW_HEIGHT}
+      estimatedItemSize={rowHeight()}
       initialScrollIndex={untracked(() => Math.max(0, indexOf(activeRow())))}
       viewabilityConfig={FULLY_SHOWN}
       onViewableItemsChange={({ viewableItems }) => { fullyShown = viewableItems; }}

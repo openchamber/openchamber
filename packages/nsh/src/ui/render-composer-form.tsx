@@ -35,7 +35,7 @@ import { ModelControls } from "./model-controls";
 import { ParallelComposerStrip } from "./parallel-composer-strip";
 import { PermissionDock } from "./permission-dock";
 import { PromptHistorySearchPanel } from "./prompt-history-search-panel";
-import { rem } from "./root-size";
+import { rem, scaled } from "./root-size";
 import { inputColumnWidth } from "./chat-column-width";
 import { typography } from "./typography";
 
@@ -222,7 +222,7 @@ function ComposerForm(props: ComposerFormProps) {
       testID={props.testID} ref={props.ref}
       onLayout={({ bounds }) => parentWidth.set(bounds.size.width)}
       class={`relative w-full ${expanded() ? props.expansion === "desktop" ? "flex h-full min-h-0 flex-1 flex-col pt-4" : "h-full min-h-0 flex-col pt-2" : ""}`}
-      style={{ paddingBottom: props.isMobile ? props.keyboardOpen ? 12 : 16 + appBottomSafe() : 16, marginBottom: props.isMobile ? props.inputBarOffset ?? 0 : 0 }}
+      style={{ paddingBottom: props.isMobile ? props.keyboardOpen ? scaled(12) : scaled(16) + appBottomSafe() : scaled(16), marginBottom: props.isMobile ? props.inputBarOffset ?? 0 : 0 }}
       onFocusIn={props.claimAttachmentSlot}
       onTouchStartCapture={() => props.claimAttachmentSlot?.()}
       onContextMenu={props.invalidateLargePasteGesture}

@@ -98,7 +98,7 @@ function DecisionRow(props: { item: Decision; last: boolean; open: (messageId: s
   return (
     <View class={cx("relative items-start gap-1 ps-8 pe-2", props.last ? "pb-1" : "pb-4")}>
       <If when={!props.last}><View class="absolute start-4 top-2.5 -bottom-2.5 w-px bg-interactive-border" accessibilityElementsHidden /></If>
-      <View class="absolute start-[13.5px] top-[7px] size-1.5 rounded-full bg-muted-foreground" accessibilityElementsHidden />
+      <View class="absolute start-[0.84375rem] top-[0.4375rem] size-1.5 rounded-full bg-muted-foreground" accessibilityElementsHidden />
       <Text role="header" class={cx(LEAD_META, "font-semibold text-foreground")} style={AUTO}>{props.item.topic}</Text>
       <Text class={cx(LEAD_MICRO, "text-muted-foreground")}>
         {[

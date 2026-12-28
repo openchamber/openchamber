@@ -44,7 +44,7 @@ export function PromptOriginLink(props: PromptOriginLinkProps) {
     return (
       <View class="min-w-0 shrink flex-row items-center whitespace-pre">
         {before ? (
-          <Text testID={props.testID && `${props.testID}-before`} class={`shrink-0 whitespace-pre${before.endsWith(" ") ? " me-[3px]" : ""}`}>
+          <Text testID={props.testID && `${props.testID}-before`} class={`shrink-0 whitespace-pre${before.endsWith(" ") ? " me-[0.1875rem]" : ""}`}>
             {before}
           </Text>
         ) : null}

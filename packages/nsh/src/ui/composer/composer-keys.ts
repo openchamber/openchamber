@@ -3,7 +3,7 @@ import { effect, keymap, untracked } from "nsh";
 import { getOrderedListContinuationEdit } from "@/components/chat/composer/text";
 
 import { useShortcutChordCapture } from "../../host/focus";
-import { AUTOCOMPLETE_ROW_HEIGHT } from "./autocomplete-overlay";
+import { autocompleteRowHeight } from "./autocomplete-overlay";
 import type { ComposerProps } from "./Composer";
 import type { ComposerEditing } from "./composer-editing";
 import type { ComposerCompletion } from "./composer-model";
@@ -123,8 +123,8 @@ export function createComposerKeys(editing: ComposerEditing, props: ComposerProp
     const next = (untracked(highlighted) + delta + count) % count;
     highlighted.set(next);
     const placement = untracked(suggestionPlacement);
-    if (placement && count * AUTOCOMPLETE_ROW_HEIGHT > placement.listHeight) {
-      editing.suggestionScroll?.scrollTo({ y: Math.max(0, (next + 1) * AUTOCOMPLETE_ROW_HEIGHT - placement.listHeight), animated: false });
+    if (placement && count * autocompleteRowHeight() > placement.listHeight) {
+      editing.suggestionScroll?.scrollTo({ y: Math.max(0, (next + 1) * autocompleteRowHeight() - placement.listHeight), animated: false });
     }
   };
 

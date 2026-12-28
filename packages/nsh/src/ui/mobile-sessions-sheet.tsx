@@ -252,7 +252,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
       if (current.at <= at && at < current.start) return 56;
       return 0;
     };
-    return <View class={`h-[50px] flex-row items-center gap-1 rounded-2xl border border-edge bg-surface-elevated p-1.5 ${active() ? "z-10 shadow-lg" : ""} transition-colors`}
+    return <View class={`h-[3.125rem] flex-row items-center gap-1 rounded-2xl border border-edge bg-surface-elevated p-1.5 ${active() ? "z-10 shadow-lg" : ""} transition-colors`}
       style={{ transform: [{ translateY: shift() }] }}>
       <View {...pan.panHandlers} testID={id(`drag-${key()}`)} role="button" accessibilityLabel={t("mobile.sessions.dragHandleAria", { label: row.project.label })}
         accessibilityState={{ pressed: active() }} class="size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -415,7 +415,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
     <View class="min-h-0 flex-1 flex-col">
       {!sort() && !isEmpty() && searchShown() ? <View class={`shrink-0 px-2 pb-1 ${drawer() ? "pt-1" : "pt-2"}`}>
         <SessionSearchInput testID={id("search")} value={query()} onSearch={changeQuery} onClose={drawer() ? undefined : toggleSearch} active={props.open} mobile
-          class={drawer() ? "min-h-[45px]" : undefined}
+          class={drawer() ? "min-h-[2.8125rem]" : undefined}
           placeholder={t("mobile.sessions.search.placeholder")} clearLabel={t("mobile.sessions.clearSearchAria")}
           trailing={query() ? <><SearchStatusMark status={status()} scope={scope()} /><SearchInMenu mobile scope={scope()} scopes={props.searchScopes} onChange={scope.set} /></> : undefined} />
         {query() && props.searchFailure ? <Text accessibilityLiveRegion="polite" class={`px-2.5 pt-1 ${typography("micro")} text-muted-foreground`}>{props.searchFailure}</Text> : null}

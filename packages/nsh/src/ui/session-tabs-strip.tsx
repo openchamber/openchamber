@@ -110,7 +110,7 @@ type TabItemProps = {
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const TITLE_CLASS = "max-w-full text-start text-[13px] font-medium leading-[16px]";
-const TITLE_BOX = "-my-[3.25px] py-[3.25px]";
+const TITLE_BOX = "-my-[0.203125rem] py-[0.203125rem]";
 const RTL_TEXT = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
 const LTR_TEXT = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]/;
 

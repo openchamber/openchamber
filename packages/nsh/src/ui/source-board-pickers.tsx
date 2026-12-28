@@ -35,7 +35,7 @@ type PickerSize = "toolbar" | "inline";
 type Item = { id: string; label: string };
 
 const triggerClass = (size: PickerSize) => `min-w-0 self-start justify-start gap-1 ${
-  size === "toolbar" ? "max-w-[256px] px-2 font-medium" : "max-w-[224px] px-1.5! text-[12.5px] leading-[18px]"
+  size === "toolbar" ? "max-w-[16rem] px-2 font-medium" : "max-w-[14rem] px-1.5! text-[12.5px] leading-[18px]"
 }`;
 
 function PickerTrigger(props: {

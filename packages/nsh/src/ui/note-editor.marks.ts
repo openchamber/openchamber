@@ -14,9 +14,9 @@ export const NOTE_FONT_SIZE = 14;
 const CODE_FONT_SIZE = NOTE_FONT_SIZE * 0.9;
 const HIDDEN_MARKS = new Set(["HeaderMark", "EmphasisMark", "CodeMark", "StrikethroughMark", "LinkMark", "URL", "QuoteMark"]);
 const HEADINGS = [
-  { scale: 1.5, lineClass: "pt-[8.4px]" },
-  { scale: 1.3, lineClass: "pt-[5.46px]" },
-  { scale: 1.15, lineClass: "pt-[3.22px]" },
+  { scale: 1.5, lineClass: "pt-[0.525rem]" },
+  { scale: 1.3, lineClass: "pt-[0.34125rem]" },
+  { scale: 1.15, lineClass: "pt-[0.20125rem]" },
   { scale: 1, lineClass: null },
 ];
 
@@ -74,19 +74,19 @@ export function noteDecorations(syntax: NoteMarkdownSyntax, active: ReadonlySet<
       const fenced = name === "FencedCode";
       if (fenced) fencedEnd = to;
       const decoration = fenced
-        ? { lineClass: "bg-surface-muted px-[11.34px]", fontFamily: token("font-mono"), fontSize: CODE_FONT_SIZE }
-        : { class: "text-muted-foreground", lineClass: "border-s-2 border-interactive-border ps-[10.5px]" };
+        ? { lineClass: "bg-surface-muted px-[0.70875rem]", fontFamily: token("font-mono"), fontSize: CODE_FONT_SIZE }
+        : { class: "text-muted-foreground", lineClass: "border-s-2 border-interactive-border ps-[0.65625rem]" };
       for (let blockLine = line; blockLine <= position(to).line; blockLine += 1) {
         decorateLine(blockLine, decoration);
       }
     } else if (name === "InlineCode") {
       marks.push({
         range: range(from, to),
-        class: "rounded-md bg-markdown-inline-code-bg/50 px-[4.9px] text-markdown-inline-code/90",
+        class: "rounded-md bg-markdown-inline-code-bg/50 px-[0.30625rem] text-markdown-inline-code/90",
       });
     } else if (!active.has(line)) {
       if (name === "ListMark" && /^[-*+]$/.test(value.slice(from, to))) {
-        marks.push({ range: range(from, to), label: "•", labelClass: "pe-[1.4px] text-muted-foreground" });
+        marks.push({ range: range(from, to), label: "•", labelClass: "pe-[0.0875rem] text-muted-foreground" });
       } else if (HIDDEN_MARKS.has(name) && (name !== "URL" || parent === "Link")) {
         const trailingSpace = (name === "HeaderMark" || name === "QuoteMark") && value[to] === " ";
         marks.push({ range: range(from, to + Number(trailingSpace)), label: "" });

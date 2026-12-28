@@ -79,7 +79,7 @@ function JsonTree(props: { node: JsonNode; testID?: string }) {
           const id = partID(testID, `item-${index}`);
           return (
             <View testID={id} class={`relative ${META}`}>
-              <View class="absolute start-[-12px] top-[7px] size-[4px] rounded-full bg-foreground" />
+              <View class="absolute start-[-0.75rem] top-[0.4375rem] size-[0.25rem] rounded-full bg-foreground" />
               <JsonTree node={item} testID={id} />
             </View>
           );

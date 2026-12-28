@@ -384,7 +384,7 @@ export function TimePill(props: TimePillProps) {
 }
 
 const POPUP =
-  `relative min-w-[128px] overflow-hidden rounded-[12px] bg-dropdown-popup-bg backdrop-blur-[22px] dark:backdrop-blur-[26px] text-surface-elevated-foreground antialiased ${FLOATING_SHADOW}`;
+  `relative min-w-[8rem] overflow-hidden rounded-[12px] bg-dropdown-popup-bg backdrop-blur-[22px] dark:backdrop-blur-[26px] text-surface-elevated-foreground antialiased ${FLOATING_SHADOW}`;
 
 export type DatePickerProps = {
   value: string;

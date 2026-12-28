@@ -6,7 +6,7 @@ import { chatText, rem } from "./root-size";
 
 export type MarkdownVariant = "assistant" | "tool" | "reasoning";
 
-const HEADING = "font-semibold text-foreground mt-[9.6px] first:mt-0";
+const HEADING = "font-semibold text-foreground mt-[0.6rem] first:mt-0";
 
 export const PROSE = {
   assistant: "text-[14px] leading-[23px]",
@@ -61,8 +61,8 @@ const proseType = (variant: MarkdownVariant, phone: boolean) => (phone ? PHONE_P
 export const tableHeadingScale = (variant: MarkdownVariant, phone: boolean) => Number.parseFloat(proseType(variant, phone).slice("text-[".length)) / 14;
 
 const PAGE_ORDERED_GUTTER = {
-  desktop: { assistant: "ps-[8px]", tool: "ps-[5px]", reasoning: "ps-[5px]" },
-  phone: { assistant: "ps-[12px]", tool: "ps-[8px]", reasoning: "ps-[8px]" },
+  desktop: { assistant: "ps-[0.5rem]", tool: "ps-[0.3125rem]", reasoning: "ps-[0.3125rem]" },
+  phone: { assistant: "ps-[0.75rem]", tool: "ps-[0.5rem]", reasoning: "ps-[0.5rem]" },
 } satisfies Record<"desktop" | "phone", Record<MarkdownVariant, string>>;
 
 const FORMULA_LINE = {
@@ -82,19 +82,19 @@ function listClasses(variant: MarkdownVariant, phone: boolean): TextViewClasses 
   if (inPage()) {
     return {
       orderedList: PAGE_ORDERED_GUTTER[phone ? "phone" : "desktop"][variant],
-      listItem: cx("ps-[20px]", PROSE_COLOR[variant]),
+      listItem: cx("ps-[1.25rem]", PROSE_COLOR[variant]),
       listMarker: "text-current",
-      taskMarker: `-ms-[20px] ${TASK_BOX}`,
+      taskMarker: `-ms-[1.25rem] ${TASK_BOX}`,
     };
   }
   const prose = proseType(variant, phone);
   const own = Object.entries(LISTS_BY_LINE).find(([line]) => prose.endsWith(line))?.[1] ?? LISTS_BY_LINE["leading-[23px]"];
   return {
     ...own,
-    looseList: "gap-[10.4px]",
-    looseListItemContent: "gap-[10.4px]",
+    looseList: "gap-[0.65rem]",
+    looseListItemContent: "gap-[0.65rem]",
     listItem: PROSE_COLOR[variant],
-    unorderedListItem: "ps-[20px]",
+    unorderedListItem: "ps-[1.25rem]",
     listMarker: `${own.listMarker} text-current tabular-nums`,
     taskMarker: `absolute start-0 pe-0 ${own.taskMarker} ${TASK_BOX}`,
   };
@@ -180,7 +180,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
   const tableLine = prose.slice(prose.indexOf("leading-"));
   const tableColor = variant === "reasoning" ? PROSE_COLOR.reasoning : undefined;
   return {
-    root: cx("min-w-0 w-full gap-[10.4px]", prose, PROSE_COLOR[variant]),
+    root: cx("min-w-0 w-full gap-[0.65rem]", prose, PROSE_COLOR[variant]),
     paragraph: tight ? "mb-0" : undefined,
     heading1: cx(heading, h1, "tracking-normal"),
     heading2: cx(heading, h2, "tracking-normal"),
@@ -188,25 +188,25 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     heading4: cx(heading, h4, "tracking-normal"),
     heading5: cx(heading, h4, "tracking-normal"),
     heading6: cx(heading, h4, "tracking-normal"),
-    list: "gap-[4px]",
+    list: "gap-[0.25rem]",
     ...listClasses(variant, phone),
     taskMarkerChecked: "bg-foreground/10 dark:bg-foreground/45",
     taskCheckmark: "border-black/75",
-    blockquote: cx("gap-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
-    alert: cx("flex-col gap-[10.4px] rounded-none border-0 border-s-2 bg-transparent ps-[12.8px] pe-0 py-0", variant !== "reasoning" && "text-foreground"),
+    blockquote: cx("gap-[0.65rem] border-s-2 border-markdown-blockquote-border ps-[0.8rem]", color.quote),
+    alert: cx("flex-col gap-[0.65rem] rounded-none border-0 border-s-2 bg-transparent ps-[0.8rem] pe-0 py-0", variant !== "reasoning" && "text-foreground"),
     alertIcon: "hidden",
     alertNote: "border-status-info",
     alertTip: "border-status-success",
     alertImportant: "border-status-info",
     alertWarning: "border-status-warning",
     alertCaution: "border-status-error",
-    code: cx("rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-markdown-inline-code", inlineCodeType),
+    code: cx("rounded-[6px] bg-markdown-inline-code-chip px-[0.35rem] py-[0.1rem] font-mono text-markdown-inline-code", inlineCodeType),
     codeLink: cx("font-mono text-markdown-link underline hover:text-markdown-link-hover", inlineCodeType),
     codeBlock: "rounded-[16px] border border-border/80 bg-surface-elevated",
     codeBlockHeader: "h-8 border-b border-border/70 ps-3 pe-1.5",
     codeBlockAction: "rounded-[5px]",
     codeBlockLanguage: "font-mono text-[13px] leading-[17.33px] text-surface-foreground",
-    codeBlockCode: cx("font-mono ps-3 pe-[22px] pointer-coarse:pe-3 py-2.5 text-foreground", codeType),
+    codeBlockCode: cx("font-mono ps-3 pe-[calc(0.75rem+10px)] pointer-coarse:pe-3 py-2.5 text-foreground", codeType),
     codeBlockLineNumbers: "w-11",
     codeBlockLineNumber: cx("font-mono mt-2.5 pe-3 text-markdown-code-line-number", codeType),
     strong: cx(variant === "reasoning" ? "font-normal" : "font-bold", color.strong),

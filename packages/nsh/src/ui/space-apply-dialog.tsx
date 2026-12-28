@@ -15,6 +15,7 @@ import { Radio } from "./radio";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
+import { scaled, textLine } from "./root-size";
 
 export type ApplyRefusal =
   | Exclude<SpaceApplyRefusal, { kind: "other" }>
@@ -95,7 +96,7 @@ function PathList(props: { label: string; reported: SpaceReportedPaths; testID?:
   return (
     <View class="gap-1">
       <Text testID={id("heading")} class={WARNING}>{props.label}</Text>
-      <View role="list" style={{ height: Math.min(PATH_LIST_MAX_HEIGHT, props.reported.paths.length * PATH_LINE_HEIGHT) }}>
+      <View role="list" style={{ height: Math.min(scaled(PATH_LIST_MAX_HEIGHT), props.reported.paths.length * textLine(PATH_LINE_HEIGHT)) }}>
         <ScrollableOverlay outerClass="h-full" disableHorizontal>
           {props.reported.paths.map((path, index) => (
             <Text testID={id(index)} class={`${MUTED} truncate font-mono`}>{path}</Text>

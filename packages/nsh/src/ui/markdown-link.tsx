@@ -55,7 +55,7 @@ const part = (testID: string | undefined, name: string) => (testID ? `${testID}-
 
 const textOf = (children: JSX.Element | undefined): string => (children === String(children) ? String(children) : "");
 
-const INLINE_CODE_CHIP = "rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-[12px] text-markdown-inline-code";
+const INLINE_CODE_CHIP = "rounded-[6px] bg-markdown-inline-code-chip px-[0.35rem] py-[0.1rem] font-mono text-[12px] text-markdown-inline-code";
 
 export type MarkdownInlineCodeProps = {
   children?: JSX.Element;

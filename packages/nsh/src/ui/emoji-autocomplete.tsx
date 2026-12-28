@@ -7,6 +7,7 @@ import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { animateHeightOn } from "./size-morph";
+import { scaled, textLine } from "./root-size";
 
 export type EmojiAutocompleteHandle = InlinePickerHandle;
 
@@ -25,8 +26,8 @@ export type EmojiAutocompleteProps = {
   testID?: string;
 };
 
-export const ROW_HEIGHT = 32;
-const LIST_PADDING = 4;
+const rowHeight = () => scaled(12) + textLine(20);
+const listPadding = () => scaled(4);
 const NOT_LOADED: EmojiTableLoad = { loaded: false, failed: false };
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
@@ -49,8 +50,8 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
   });
 
   effect(() => {
-    const top = LIST_PADDING + selectedIndex() * ROW_HEIGHT;
-    const bottom = top + ROW_HEIGHT;
+    const top = listPadding() + selectedIndex() * rowHeight();
+    const bottom = top + rowHeight();
     if (!scroller || viewport === 0) return;
     if (top < scrollY) scroller.scrollTo({ y: top, animated: false });
     else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom - viewport, animated: false });

@@ -73,7 +73,7 @@ export function SettingsSidebarItem(props: SettingsSidebarItemProps) {
           ) : null}
         </View>
         {props.metadata ? (
-          <Text testID={id("metadata")} class="min-w-0 truncate py-[3px] -my-[3px] text-start text-[12px] leading-[15px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[20px] text-muted-foreground">
+          <Text testID={id("metadata")} class="min-w-0 truncate py-[0.1875rem] -my-[0.1875rem] text-start text-[12px] leading-[15px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[20px] text-muted-foreground">
             {props.metadata}
           </Text>
         ) : null}

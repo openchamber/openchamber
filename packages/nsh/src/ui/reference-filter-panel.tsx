@@ -18,6 +18,7 @@ import { DropdownTriggerEdges, dropdownTriggerVariants } from "./dropdown-trigge
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from "./mobile-sheet-list/mobile-sheet-list";
+import { scaled, textLine } from "./root-size";
 import { TooltipContent } from "./tooltip";
 import type { ReferenceFilterLabelSection, ReferenceFilterLabelChoices, Ids } from "./reference-filter-model";
 import { ProviderLabelSection, LocalLabelSection, LiveProviderLabels } from "./reference-filter-labels";
@@ -52,14 +53,14 @@ export type ReferenceFilterPanelProps = {
 };
 type FilterOption = ReferenceFilterGroup["options"][number];
 const DEFAULT_MAX_FILTER_LABELS = 20;
-const DESKTOP_SAVED_FILTER_ROW_HEIGHT = 30;
-const MOBILE_SAVED_FILTER_ROW_HEIGHT = 31;
-const TOUCH_SAVED_FILTER_ROW_HEIGHT = 44;
+const desktopSavedFilterRow = () => scaled(12) + textLine(18);
+const mobileSavedFilterRow = () => scaled(31);
+const touchSavedFilterRow = () => scaled(44);
 const SAVED_FILTER_LIST_MAX = 192;
 const PRESSED_CLASS =
   "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection hover:text-interactive-selection-foreground active:bg-interactive-selection";
 
-const savedFilterListHeight = (count: number, rowHeight: number) => Math.min(SAVED_FILTER_LIST_MAX, 8 + count * rowHeight);
+const savedFilterListHeight = (count: number, rowHeight: number) => Math.min(scaled(SAVED_FILTER_LIST_MAX), scaled(8) + count * rowHeight);
 
 function savedFilters(group: ReferenceFilterGroup, query: string) {
   const named = group.options.filter((option) => option.value !== "");
@@ -145,10 +146,10 @@ function DesktopSavedFilterGroup(props: { ids: Ids; index: number; group: Refere
         ref={(ref) => list.set(ref)}
         each={options()}
         keyExtractor={(_option, index) => String(index)}
-        estimatedItemSize={DESKTOP_SAVED_FILTER_ROW_HEIGHT}
+        estimatedItemSize={desktopSavedFilterRow()}
         role="listbox"
         accessibilityLabel={props.group.label}
-        style={{ height: savedFilterListHeight(options().length, DESKTOP_SAVED_FILTER_ROW_HEIGHT) }}
+        style={{ height: savedFilterListHeight(options().length, desktopSavedFilterRow()) }}
         contentClass="py-1"
       >
         {(option, index) => {
@@ -208,10 +209,10 @@ function MobileSavedFilterGroup(props: { ids: Ids; index: number; group: Referen
           testID={id("list")}
           each={shown()}
           keyExtractor={(option) => option.value}
-          estimatedItemSize={MOBILE_SAVED_FILTER_ROW_HEIGHT}
+          estimatedItemSize={mobileSavedFilterRow()}
           role="group"
           accessibilityLabel={props.group.label}
-          class={`h-[${height(MOBILE_SAVED_FILTER_ROW_HEIGHT)}px] pointer-coarse:h-[${height(TOUCH_SAVED_FILTER_ROW_HEIGHT)}px]`}
+          class={`h-[${height(mobileSavedFilterRow())}px] pointer-coarse:h-[${height(touchSavedFilterRow())}px]`}
           contentClass="py-1"
         >
           {(option, index) => (
@@ -265,7 +266,7 @@ export function ReferenceFilterPanel(props: ReferenceFilterPanelProps) {
         accessibilityState={{ expanded: props.mobile ? undefined : open(), hasPopup: true }}
         tooltip={<TooltipContent><Text>{tooltip()}</Text></TooltipContent>}
         onPress={onOpen}
-        class={cx(dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" }), "min-w-0 shrink-0", props.mobile ? "max-w-[45%]" : "max-w-[288px]")}
+        class={cx(dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" }), "min-w-0 shrink-0", props.mobile ? "max-w-[45%]" : "max-w-[18rem]")}
       >
         <DropdownTriggerEdges />
         <View class="min-w-0 shrink flex-row items-center gap-1.5">
@@ -345,7 +346,7 @@ export function ReferenceFilterPanel(props: ReferenceFilterPanelProps) {
         trigger={trigger()}
         align="end"
         contentClass={cx(
-          props.appearance === "icon" ? `max-h-[${Math.min(windowSize().height * 0.6, 384)}px]` : "max-h-[448px]",
+          props.appearance === "icon" ? `max-h-[${Math.min(windowSize().height * 0.6, 384)}px]` : "max-h-[28rem]",
           props.labelSection ? "w-64" : "w-56",
         )}
       >

@@ -47,7 +47,7 @@ export function SafetyCodeSection(props: SafetyCodeSectionProps) {
             accessibilityLabel={t("settings.account.storage.safetyCode.qrAlt")}
             class="size-28 shrink-0 rounded-md bg-white p-1"
           >
-            <Image src={qrUrl() ?? undefined} class="size-[104px]" accessibilityElementsHidden fadeDuration={0} />
+            <Image src={qrUrl() ?? undefined} class="size-[6.5rem]" accessibilityElementsHidden fadeDuration={0} />
           </View>
         ) : null}
         <View class="min-w-0 shrink flex-row flex-wrap items-center gap-x-2">

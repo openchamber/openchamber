@@ -10,7 +10,7 @@ export const ROW_ACTION_CLASS =
   "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-interactive-hover hover:text-foreground";
 
 export const SCREENSHOT_CHIP_CLASS =
-  "mx-px h-[16px] max-w-full flex-row items-center gap-1 whitespace-nowrap rounded-md border border-edge bg-background/50 px-1.5 text-[12.25px] leading-none text-foreground cursor-pointer transition-colors hover:border-foreground/40";
+  "mx-px h-[1rem] max-w-full flex-row items-center gap-1 whitespace-nowrap rounded-md border border-edge bg-background/50 px-1.5 text-[12.25px] leading-none text-foreground cursor-pointer transition-colors hover:border-foreground/40";
 export type RowView = {
   icon: IconName;
   iconClass?: string;

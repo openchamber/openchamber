@@ -9,7 +9,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Input } from "./input/input";
 import type { ModelPickerKeyEvent } from "./model-picker-key";
-import { ROW_HEIGHTS, rowSizeKind, rowsHeight } from "./model-picker-rows";
+import { ROW_HEIGHTS, rowSizeKind, rowsHeight, stickyHeaderHeight } from "./model-picker-rows";
 import { ModelPickerSectionRail } from "./model-picker-section-rail";
 import { alwaysShowScrollbars } from "./overlay-scrollbar/overlay-scrollbar";
 import { TooltipContent } from "./tooltip";
@@ -158,7 +158,7 @@ export function ModelPickerList(props: ModelPickerListProps) {
         <List
           each={model().rows}
           keyExtractor={(row) => row.key}
-          estimatedItemSize={ROW_HEIGHTS.model}
+          estimatedItemSize={ROW_HEIGHTS.model()}
           ref={listRef.set}
           onScroll={(event) => scrolled.set(event.offset.y)}
           onScrollDragStart={() => pinned.set(null)}

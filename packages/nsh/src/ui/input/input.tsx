@@ -169,7 +169,7 @@ export function Input(props: InputProps) {
         onBlur={visit.onBlur}
         onCompositionChange={({ composing }) => props.onComposingChange?.(composing)}
         onEscape={props.onEscape}
-        class={`h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
+        class={`h-[1.3125rem] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
       />
     </View>
   );

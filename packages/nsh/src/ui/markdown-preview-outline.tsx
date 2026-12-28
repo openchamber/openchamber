@@ -101,7 +101,7 @@ function OpenOutline(props: Omit<MarkdownPreviewOutlineProps, "open">) {
     <View class="absolute start-3 end-3 top-3 z-40 items-start" style={{ pointerEvents: "box-none" }}>
       <View
         testID={props.testID}
-        class={`w-full max-w-[448px] overflow-hidden rounded-xl border border-interactive-border bg-surface-elevated shadow-lg ${props.class ?? ""}`}
+        class={`w-full max-w-[28rem] overflow-hidden rounded-xl border border-interactive-border bg-surface-elevated shadow-lg ${props.class ?? ""}`}
         onFocusIn={bindKeys}
         onFocusOut={releaseKeys}
       >

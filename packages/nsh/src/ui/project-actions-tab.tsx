@@ -93,7 +93,7 @@ function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState
           {t("settings.projects.shared.invalid", { path: props.setup.shared.path, reason: props.setup.shared.reason ?? "" })}
         </Text>
       </If>
-      <View testID={id("list")} class="max-w-[704px] overflow-hidden rounded-xl border border-interactive-border">
+      <View testID={id("list")} class="max-w-[44rem] overflow-hidden rounded-xl border border-interactive-border">
         <Each of={entries()} key={(entry) => `${entry.source}:${entry.action.id}`}>
           {(entry, index) => {
             const rowID = (part?: string) => id(part ? `action-${entry().action.id}-${part}` : `action-${entry().action.id}`);

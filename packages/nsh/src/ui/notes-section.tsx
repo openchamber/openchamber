@@ -142,14 +142,14 @@ function NoteCard(props: NoteActions & { splitTitle?: SplitTitle; selected: bool
       {content().rest ? (
         phoneSurface() ? (
           <Scroll
-            class="w-full min-w-0 max-h-[103.5px] text-muted-foreground text-[16px] leading-[23px]"
+            class="w-full min-w-0 max-h-[6.46875rem] text-muted-foreground text-[16px] leading-[23px]"
             style={{ maskImage: content().rest.length > 180 || content().rest.split("\n").length > 4 ? "linear-gradient(to bottom, black 55%, transparent)" : undefined }}
           >
             <SimpleMarkdownRenderer content={content().rest} className="text-[16px] leading-[26px]" enableFileReferences={false} />
           </Scroll>
         ) : (
           <View
-            class="overflow-hidden max-h-[81px] text-muted-foreground text-[12.5px] leading-[18px]"
+            class="overflow-hidden max-h-[5.0625rem] text-muted-foreground text-[12.5px] leading-[18px]"
             style={{ maskImage: content().rest.length > 180 || content().rest.split("\n").length > 4 ? "linear-gradient(to bottom, black 55%, transparent)" : undefined }}
           >
             <SimpleMarkdownRenderer content={content().rest} className="text-[12.5px] leading-[18px]" enableFileReferences={false} />

@@ -330,7 +330,7 @@ function UpdatePanel(props: {
         ref={(node) => { box = node; }}
         testID="update-dialog"
         focusable
-        class={`relative max-h-full w-full max-w-[896px] ${WINDOW_CORNERS} bg-background text-foreground antialiased ${FLOATING_CAST_SHADOW}`}
+        class={`relative max-h-full w-full max-w-[56rem] ${WINDOW_CORNERS} bg-background text-foreground antialiased ${FLOATING_CAST_SHADOW}`}
       >
         <SurfaceEdges radius={WINDOW_RADIUS} />
         <Scroll testID="update-scroll" class="min-h-0 shrink" contentClass="gap-4 p-5">

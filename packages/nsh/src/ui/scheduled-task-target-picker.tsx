@@ -14,6 +14,7 @@ import { DropdownTriggerEdges, dropdownTriggerVariants } from "./dropdown-trigge
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow, MobileSheetSearch } from "./mobile-sheet-list/mobile-sheet-list";
+import { scaled, textLine } from "./root-size";
 
 export type ScheduledTaskTargetResults = {
   selected: ScheduledTaskTargetRow | null;
@@ -111,9 +112,9 @@ export function ScheduledTaskTargetPicker(props: ScheduledTaskTargetPickerProps)
   })));
   const commandHeight = () => {
     const listHeight = status()
-      ? EMPTY_HEIGHT
-      : rows().reduce((height, row) => height + (row.subagent ? 48 : 30), 0);
-    return Math.min(SEARCH_HEIGHT + listHeight, MAX_POPUP_HEIGHT - (moreHint() ? MORE_HEIGHT : 0));
+      ? scaled(EMPTY_HEIGHT)
+      : rows().reduce((height, row) => height + scaled(12) + textLine(18) * (row.subagent ? 2 : 1), 0);
+    return Math.min(scaled(SEARCH_HEIGHT) + listHeight, scaled(MAX_POPUP_HEIGHT - (moreHint() ? MORE_HEIGHT : 0)));
   };
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
@@ -211,7 +212,7 @@ export function ScheduledTaskTargetPicker(props: ScheduledTaskTargetPickerProps)
         trigger={trigger()}
         align="start"
         sideOffset={6}
-        contentClass="max-h-[384px] min-w-0 flex-col overflow-hidden p-0"
+        contentClass="max-h-[24rem] min-w-0 flex-col overflow-hidden p-0"
       >
         <View class="min-h-0 flex-col" style={{ width: Math.min(Math.max(352, triggerWidth()), Math.max(0, windowSize().width - 32)) }}>
           <View

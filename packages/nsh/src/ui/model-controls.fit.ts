@@ -1,6 +1,14 @@
 import { signal } from "nsh";
 
-import { rem } from "./root-size";
+import { rem, scaled } from "./root-size";
+
+const MODEL_LIST_MAX_HEIGHT = 400;
+const MODEL_MENU_CHROME_HEIGHT = 64;
+const MODEL_LIST_MIN_HEIGHT = 120;
+
+export const modelListHeight = (room: number | null): number => room === null
+  ? MODEL_LIST_MAX_HEIGHT
+  : Math.max(MODEL_LIST_MIN_HEIGHT, Math.min(MODEL_LIST_MAX_HEIGHT, room - scaled(MODEL_MENU_CHROME_HEIGHT)));
 
 export type ModelControlsSize = "mobile" | "vscode" | "default";
 

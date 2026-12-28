@@ -14,6 +14,7 @@ import { AutocompleteRowDetail, autocompleteRowHeight, autocompleteRowText } fro
 import { FLOATING_SHADOW } from "./elevation";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { animateHeightOn } from "./size-morph";
+import { scaled, textLine } from "./root-size";
 
 type CommandSource = "openchamber" | "opencode" | "extension";
 
@@ -75,8 +76,6 @@ const START_COMMANDS = [
 ] as const;
 
 const CLASSIC_COMMANDS = new Set(["compact", "init", "redo", "timeline", "undo"]);
-const FOOTER_HEIGHT = 31;
-const LIST_PADDING = 4;
 
 function localCommand([name, description]: typeof SESSION_COMMANDS[number] | typeof START_COMMANDS[number] | readonly ["handoff-review", "handoffReviewDescription"]): CommandInfo {
   const isBuiltIn = CLASSIC_COMMANDS.has(name);
@@ -248,9 +247,9 @@ export function CommandAutocomplete(props: CommandAutocompleteProps) {
       maxWidth: length(style?.maxWidth) ?? 560,
     };
   };
-  const footerHeight = signal(FOOTER_HEIGHT);
-  const naturalHeight = () => Math.max(1, commands().length) * autocompleteRowHeight(mobile()) + LIST_PADDING * 2 + (mobile() ? 0 : footerHeight());
-  const maxHeight = () => props.style?.maxHeight === undefined ? props.mobileMaxHeight ?? 256 : length(props.style.maxHeight);
+  const footerHeight = signal(scaled(12) + textLine(18) + 1);
+  const naturalHeight = () => Math.max(1, commands().length) * autocompleteRowHeight(mobile()) + scaled(8) + (mobile() ? 0 : footerHeight());
+  const maxHeight = () => props.style?.maxHeight === undefined ? props.mobileMaxHeight ?? scaled(256) : length(props.style.maxHeight);
   const boxHeight = () => {
     const fixed = dimension(props.style?.height);
     if (fixed !== undefined && typeof fixed !== "number") return fixed;
@@ -295,7 +294,8 @@ export function CommandAutocomplete(props: CommandAutocompleteProps) {
               onMouseMove={({ pointerType }) => {
                 if (pointerType !== "touch" && selectedIndex() !== index) selectIndex(index);
               }}
-              class={`${mobile() ? "h-[35px]" : "h-8"} shrink-0 flex-row items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg ${autocompleteRowText(mobile())} ${selectedIndex() === index ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
+              class={`shrink-0 flex-row items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg ${autocompleteRowText(mobile())} ${selectedIndex() === index ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
+              style={{ height: autocompleteRowHeight(mobile()) }}
             >
               <Text class="max-w-[60%] shrink-0 truncate font-medium">{`/${command.name}`}</Text>
               <AutocompleteRowDetail scope={scope()} extension={command.extensionName} description={command.description} />

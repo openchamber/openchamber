@@ -56,14 +56,14 @@ export type AssistantTurnActionButtonsProps = {
   testID?: string;
 };
 
-const ROW_ACTION = "size-[26px] text-muted-foreground bg-transparent hover:bg-transparent hover:text-foreground active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
+const ROW_ACTION = "size-[1.625rem] text-muted-foreground bg-transparent hover:bg-transparent hover:text-foreground active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
 const ICON_BUTTON = "h-6 w-6 bg-transparent hover:bg-transparent active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
-const FOOTER_SIZE = "size-[26px]";
+const FOOTER_SIZE = "size-[1.625rem]";
 const FOOTER_ICON = "size-[0.8125rem]";
 const ITEM_TEXT = "text-[12.5px] leading-[18px]";
 const TAKES_POINTER = { pointerEvents: "auto" } as const;
 const IGNORES_POINTER = { pointerEvents: "none" } as const;
-const MENU_ITEM = `h-[26px] ${ITEM_TEXT}`;
+const MENU_ITEM = `h-[1.625rem] ${ITEM_TEXT}`;
 
 const STEER_ACTIONS = [
   { action: "edit", label: "chat.pendingSteer.action.edit", icon: "edit" },
@@ -330,7 +330,7 @@ export function TranscriptRowActions(props: {
   const inSheet = computed(() => touchType() || (!props.prompt && touch));
   return (
     <If when={inSheet()} else={
-      <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-[26px] min-w-0 shrink-0 flex-row items-center"}>
+      <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-[1.625rem] min-w-0 shrink-0 flex-row items-center"}>
         <View
           {...reveal}
           onFocusIn={() => focused.set(true)}
@@ -384,7 +384,7 @@ export function TranscriptRowActions(props: {
             </Tooltip>
           ) : null}
           <DropdownMenu align="end" open={menu()} onOpenChange={openFrom(menu)} trigger={trigger("more", t("chat.messageBody.actions.moreActions"))}
-            contentClass={props.prompt ? undefined : "min-w-[136px]"}>
+            contentClass={props.prompt ? undefined : "min-w-[8.5rem]"}>
             {props.prompt ? (
               <>
                 {props.steer ? STEER_ACTIONS.map(({ action, label, icon }) => (
@@ -402,7 +402,7 @@ export function TranscriptRowActions(props: {
     }>
       <View class={props.prompt ? `flex-row items-start justify-end ${phoneSurface() ? "h-11" : "h-8 pt-2"}` : "min-h-7 min-w-0 shrink-0 flex-row items-center"}>
         {selecting() ? null : (
-          <Button ref={(node: ViewRef) => { sheetButton = node; }} variant="ghost" size="icon" class={`${props.prompt ? "h-[26px] w-[26px]" : "h-7 w-7"} shrink-0 text-muted-foreground`} accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
+          <Button ref={(node: ViewRef) => { sheetButton = node; }} variant="ghost" size="icon" class={`${props.prompt ? "h-[1.625rem] w-[1.625rem]" : "h-7 w-7"} shrink-0 text-muted-foreground`} accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
             <Icon name="more" class={props.prompt ? "size-[13px]" : "size-4"} />
           </Button>
         )}

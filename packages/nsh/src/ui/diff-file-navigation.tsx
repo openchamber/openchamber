@@ -36,7 +36,7 @@ export type FileTreeProps = FileListProps & {
 };
 
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
-const MICRO = "h-[17px] max-[1025px]:pointer-coarse:h-[23px] text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold";
+const MICRO = "h-[1.0625rem] max-[1025px]:pointer-coarse:h-[23px] text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold";
 const ACTIVE = "bg-interactive-selection text-interactive-selection-foreground";
 const FOCUS = "focus-visible:bg-interactive-hover focus-visible:text-foreground";
 

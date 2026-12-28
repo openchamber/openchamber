@@ -190,7 +190,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
     const toolContent = (): JSX.Element => {
       if (hasFilePreviews) {
         return (
-          <ScrollableOverlay frameTestID={part(props.testID, "previews")} outerClass="max-h-[480px]" class={TOOL_SURFACE}>
+          <ScrollableOverlay frameTestID={part(props.testID, "previews")} outerClass={`max-h-[${windowSize().height * 0.6}px]`} class={TOOL_SURFACE}>
             {filePreviews.map((file) => <DiffPreview diff={file.patch} filePath={file.file} />)}
           </ScrollableOverlay>
         );
@@ -203,9 +203,9 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
           <>
             {description ? <Text testID={part(props.testID, "description")} class={cx(META_TEXT, "mb-2 text-muted-foreground")}>{description}</Text> : null}
             {workingDir ? (
-              <View testID={part(props.testID, "working-directory")} class="mb-2 flex-row flex-wrap items-center gap-x-[3.25px]">
+              <View testID={part(props.testID, "working-directory")} class="mb-2 flex-row flex-wrap items-center gap-x-[0.203125rem]">
                 <Text class={cx(META_TEXT, "font-semibold text-muted-foreground")}>{t("chat.permissionCard.workingDirectory")}</Text>
-                <Text class={cx(META_TEXT, "-my-[0.5px] rounded bg-muted/30 px-1 py-[0.5px] font-mono text-muted-foreground")}>{workingDir}</Text>
+                <Text class={cx(META_TEXT, "-my-[0.03125rem] rounded bg-muted/30 px-1 py-[0.03125rem] font-mono text-muted-foreground")}>{workingDir}</Text>
               </View>
             ) : null}
             {timeout ? (
@@ -227,7 +227,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
           <>
             {replaceAll ? <Text testID={part(props.testID, "replace-all")} class={cx(META_TEXT, "mb-2 font-semibold text-muted-foreground")}>{t("chat.permissionCard.replaceAll")}</Text> : null}
             {changes ? (
-              <ScrollableOverlay frameTestID={part(props.testID, "diff")} outerClass="max-h-[480px]" class={TOOL_SURFACE}>
+              <ScrollableOverlay frameTestID={part(props.testID, "diff")} outerClass={`max-h-[${windowSize().height * 0.6}px]`} class={TOOL_SURFACE}>
                 <DiffPreview diff={changes} filePath={filePath} />
               </ScrollableOverlay>
             ) : null}
@@ -238,7 +238,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
         const content = firstMeta(metadata, ["content", "text", "data"]);
         if (!content) return null;
         return (
-          <ScrollableOverlay frameTestID={part(props.testID, "write")} outerClass="max-h-[480px]" class={TOOL_SURFACE}>
+          <ScrollableOverlay frameTestID={part(props.testID, "write")} outerClass={`max-h-[${windowSize().height * 0.6}px]`} class={TOOL_SURFACE}>
             <WritePreview content={content} filePath={firstMeta(metadata, PATH_KEYS)} />
           </ScrollableOverlay>
         );
@@ -367,11 +367,11 @@ function DenyNote(props: Pick<PermissionActionsProps, "denyReason" | "onDenyReas
   let input: InputRef | undefined;
   cleanup(() => props.onNoteFocusChange?.(false));
   return (
-    <View testID={part(props.testID, "note")} class={cx(FIELD_SURFACE, "h-[30px] w-full rounded-[9px] max-[1025px]:pointer-coarse:h-9", props.disabled && "opacity-50")}>
+    <View testID={part(props.testID, "note")} class={cx(FIELD_SURFACE, "h-[1.875rem] w-full rounded-[9px] max-[1025px]:pointer-coarse:h-9", props.disabled && "opacity-50")}>
       <Input
         bare
-        class="h-[30px] rounded-[9px] opacity-100 max-[1025px]:pointer-coarse:h-9"
-        inputClass="h-[18px] text-[12.5px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px]"
+        class="h-[1.875rem] rounded-[9px] opacity-100 max-[1025px]:pointer-coarse:h-9"
+        inputClass="h-[1.125rem] text-[12.5px] max-[1025px]:pointer-coarse:h-[1.4375rem] max-[1025px]:pointer-coarse:text-[16px]"
         testID={part(props.testID, "note-field")}
         inputRef={(node) => {
           input = node;

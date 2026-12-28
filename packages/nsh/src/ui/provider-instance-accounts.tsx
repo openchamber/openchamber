@@ -42,7 +42,7 @@ export type ProviderAccountsAPI = Pick<
   | "authSetCliDisabled"
 >;
 
-const INPUT_CLASS = "w-full min-w-0 @xl:w-[222px] @xl:shrink";
+const INPUT_CLASS = "w-full min-w-0 @xl:w-[13.875rem] @xl:shrink";
 
 export type ProviderInstanceAccountsProps = {
   descriptor: SourceControlProviderDescriptor;

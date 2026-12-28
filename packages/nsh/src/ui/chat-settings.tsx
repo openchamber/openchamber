@@ -452,7 +452,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           layoutMode="fit"
           variant="active-pill"
           pillSize="form"
-          class="h-8 max-w-[448px]"
+          class="h-8 max-w-[28rem]"
         />
       </View>
       <View class="flex-col">

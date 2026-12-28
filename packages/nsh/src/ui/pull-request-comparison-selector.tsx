@@ -23,6 +23,7 @@ import { Spinner } from "./spinner";
 import { rowTooltip } from "./row-tooltip";
 import { TooltipPressable, TooltipView } from "./tooltip-hold";
 import { template } from "../lib/i18n";
+import { scaled } from "./root-size";
 
 export type PullRequestSource = Extract<WalkthroughSource, { kind: "pr" }>;
 
@@ -130,8 +131,8 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
 
   const maxListHeight = () => {
     const { height } = windowSize();
-    const list = mobile() ? Math.min(height * 0.45, 384) : POPUP_MAX_HEIGHT - SEARCH_HEIGHT;
-    return Math.floor(Math.max(0, Math.min(list, height - 160) - footerHeight()));
+    const list = mobile() ? Math.min(height * 0.45, scaled(384)) : scaled(POPUP_MAX_HEIGHT - SEARCH_HEIGHT);
+    return Math.floor(Math.max(0, Math.min(list, height - scaled(160)) - footerHeight()));
   };
 
   const picker = () => {

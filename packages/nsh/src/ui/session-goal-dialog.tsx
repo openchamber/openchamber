@@ -205,7 +205,7 @@ function SessionGoalForm(props: SessionGoalFormProps) {
               accessibilityLabel={t("chat.goal.dialog.objectivePlaceholder")}
               resizeLabel={t("textarea.resizeHandleAria")}
               class="text-[14px] leading-[21px]"
-              outerClass="h-[124px] focus-within:hover:!bg-field-bg"
+              outerClass="h-[7.75rem] focus-within:hover:!bg-field-bg"
             />
           </View>
           <View class="flex-row items-center gap-8">

@@ -159,7 +159,7 @@ export function ArchivedWorktreeRow(props: ArchivedWorktreeRowProps) {
 
   return () => props.touch ? (
     <View testID={props.testID} class="min-w-0 flex-row items-center gap-2 py-1 ps-3 pe-1">
-      <Icon name="worktree" class="size-3.5 self-start mt-[3px] text-muted-foreground" />
+      <Icon name="worktree" class="size-3.5 self-start mt-[0.1875rem] text-muted-foreground" />
       <View class="min-w-0 flex-1">
         <Text testID={partID("label")} class={TITLE} style={{ writingDirection: "auto" }}>{label()}</Text>
         {metadata("")}

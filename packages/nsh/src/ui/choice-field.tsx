@@ -93,7 +93,7 @@ export function Choice(props: ChoiceProps) {
                 testID={part(props.testID, "note-toggle")}
                 variant="ghost"
                 size="xs"
-                class="-my-1 w-[22px] text-muted-foreground hover:bg-transparent hover:text-foreground"
+                class="-my-1 w-[1.375rem] text-muted-foreground hover:bg-transparent hover:text-foreground"
                 accessibilityLabel={t("chat.uiBlock.note.addTo", { question })}
                 onPress={() => {
                   noteOpen.set(true);

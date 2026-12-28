@@ -125,7 +125,7 @@ export function createTableCells(grid: TableGridState, props: TableGridProps) {
           select(stepFrom(current, 1, 0));
         }}
         onBlur={() => finishEditing(true)}
-        class="-me-2 h-[18px] flex-1 bg-transparent font-mono text-[12.5px] leading-[18px] text-foreground"
+        class="-me-2 h-[1.125rem] flex-1 bg-transparent font-mono text-[12.5px] leading-[18px] text-foreground"
       />
     );
   };

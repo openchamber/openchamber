@@ -24,6 +24,7 @@ import {
   type ReferenceFilterLabelSection,
 } from "./reference-filter-model";
 import { ReferenceLabelChips } from "./reference-picker-row";
+import { scaled, textLine } from "./root-size";
 
 function LabelLimitNote(props: { ids: Ids; applied: readonly string[]; max: number }) {
   return () =>
@@ -114,7 +115,7 @@ function DesktopLabelChoices(props: LabelChoicesProps & { tall: boolean }) {
     () => props.onDismiss(),
   );
   const byID = computed(() => new Map(props.shown.map((label) => [labelItemID(label.name), label])));
-  const height = (touch: boolean) => 32 + Math.min(props.shown.length * (touch ? 44 : props.tall ? 32 : 30) + (props.applied.length > 0 ? (touch ? 44 : 30) : 0), props.tall ? (touch ? 308 : 224) : 192);
+  const height = (touch: boolean) => scaled(32) + Math.min(props.shown.length * (touch ? scaled(44) : scaled(12) + textLine(props.tall ? 20 : 18)) + (props.applied.length > 0 ? (touch ? scaled(44) : scaled(12) + textLine(18)) : 0), scaled(props.tall ? (touch ? 308 : 224) : 192));
   return () => (
     <>
     <View class={`min-h-0 shrink-0 flex-col h-[${height(false)}px] pointer-coarse:h-[${height(true)}px]`} onFocusIn={keys.onFocusIn} onFocusOut={keys.onFocusOut}>
@@ -141,7 +142,7 @@ function DesktopLabelChoices(props: LabelChoicesProps & { tall: boolean }) {
             props.onChange(toggledLabel(props.applied, label.name));
           }
         }}
-        listClass={props.tall ? "max-h-[224px] pointer-coarse:max-h-[308px]" : "max-h-[192px]"}
+        listClass={props.tall ? "max-h-[14rem] pointer-coarse:max-h-[19.25rem]" : "max-h-[12rem]"}
         renderItem={(item) => {
           if (item.id === CLEAR_LABELS_ID) {
             return (

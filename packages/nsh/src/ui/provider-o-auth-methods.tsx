@@ -530,7 +530,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
                       label={t("settings.providers.page.actions.complete")}
                     />
                   </View>
-                  <Text testID={methodID("redirect-error")} class={`${META_CLASS} min-h-[18px] text-status-error`}>{redirectSubmit().error ?? ""}</Text>
+                  <Text testID={methodID("redirect-error")} class={`${META_CLASS} min-h-[1.125rem] text-status-error`}>{redirectSubmit().error ?? ""}</Text>
                 </View>
               </If>
             </View>

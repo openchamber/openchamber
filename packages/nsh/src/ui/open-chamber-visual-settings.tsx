@@ -279,7 +279,7 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
       <SettingsSection title={t("settings.openchamber.visual.section.densityAndType")} contentClass={SETTINGS_FIELDS_STACK_CLASS}>
         {interfaceFont || terminal ? <SettingsTwoColumn>
           {interfaceFont ? <FontPicker
-            testID={part(props.testID, "interface-font")} value={uiFont()} defaultValue={DEFAULT_UI_FONT} options={UI_FONT_OPTIONS} popupClass="min-w-[194px]"
+            testID={part(props.testID, "interface-font")} value={uiFont()} defaultValue={DEFAULT_UI_FONT} options={UI_FONT_OPTIONS} popupClass="min-w-[12.125rem]"
             label={t("settings.openchamber.visual.field.interfaceFont")} selectLabel={t("settings.openchamber.visual.field.selectInterfaceFontAria")}
             resetLabel={t("settings.openchamber.visual.actions.resetInterfaceFontAria")} settingsItem="appearance.interface-font-size"
             onChange={onUiFont} custom={settings().customUiFont} onCustomChange={settings().setCustomUiFont} blocked={blocked}

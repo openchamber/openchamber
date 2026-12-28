@@ -317,7 +317,7 @@ export function BrowserEmptyState(props: BrowserEmptyStateProps) {
               testID={id("show-hidden")}
               variant="link"
               size="xs"
-              class={`mt-2 ${touchType() ? "h-[23px]" : "h-[17px]"} shrink-0 self-start px-2 py-0 ${MICRO} text-muted-foreground`}
+              class={`mt-2 ${touchType() ? "h-[1.4375rem]" : "h-[1.0625rem]"} shrink-0 self-start px-2 py-0 ${MICRO} text-muted-foreground`}
               label={showHiddenLabel()}
               onPress={() => {
                 if (props.hiddenPorts === undefined) hidden.set([]);

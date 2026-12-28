@@ -67,7 +67,7 @@ export function ReceivedPageCard(props: ReceivedPageCardProps) {
           tooltip={
             <Text
               testID={id("title-hint")}
-              class="max-w-[360px] rounded bg-surface-elevated px-2 py-1 text-[12px] text-surface-elevated-foreground"
+              class="max-w-[22.5rem] rounded bg-surface-elevated px-2 py-1 text-[12px] text-surface-elevated-foreground"
             >
               {title()}
             </Text>

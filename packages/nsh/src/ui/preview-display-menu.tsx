@@ -85,7 +85,7 @@ export function PreviewDisplayMenu(props: PreviewDisplayMenuProps) {
           <DropdownMenuCheckboxItem
             testID={props.testID ? `${props.testID}-${id}` : undefined}
             label={t(key)}
-            class="items-center ps-[30px]"
+            class="items-center ps-[1.875rem]"
             checked={props[field] ?? display()[field] ?? false}
             closeOnSelect={false}
             onCheckedChange={(checked) => change(field, checked)}

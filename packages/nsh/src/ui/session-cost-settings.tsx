@@ -44,7 +44,7 @@ function ThresholdInput(props: ThresholdInputProps) {
         decreaseLabel={t("numberInput.actions.decreaseAria")}
         increaseLabel={t("numberInput.actions.increaseAria")}
         mobile={props.mobile}
-        class={props.mobile ? "w-[217px]" : "w-[191px]"}
+        class={props.mobile ? "w-[13.5625rem]" : "w-[11.9375rem]"}
       />
       <Text
         testID={props.testID ? `${props.testID}-unit` : undefined}

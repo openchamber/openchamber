@@ -6,6 +6,7 @@ import { t } from "../lib/i18n";
 import marker from "./mcp-command-textarea-marker.svg";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Textarea } from "./textarea";
+import { scaled, textLine } from "./root-size";
 
 export type CommandTextareaProps = {
   value: string[];
@@ -29,7 +30,7 @@ function CommandPreview(props: CommandTextareaProps) {
   const open = () => props.previewOpen ?? ownOpen();
   const label = () => props.preview(props.value.length);
   const viewportHeight = () =>
-    16 + PREVIEW_LINE_HEIGHT * props.value.reduce((count, arg) => count + arg.split("\n").length, 0);
+    scaled(16) + textLine(PREVIEW_LINE_HEIGHT) * props.value.reduce((count, arg) => count + arg.split("\n").length, 0);
 
   return (
     <View class="gap-1">
@@ -48,7 +49,7 @@ function CommandPreview(props: CommandTextareaProps) {
         <Image
           src={marker}
           accessibilityElementsHidden
-          class={`mt-1 size-[9px] shrink-0 tint-current ${open() ? "rotate-90" : "rtl:rotate-180"}`}
+          class={`mt-1 size-[0.5625rem] shrink-0 tint-current ${open() ? "rotate-90" : "rtl:rotate-180"}`}
         />
         <Text class="min-w-0 shrink text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{label()}</Text>
       </View>
@@ -71,7 +72,7 @@ function CommandPreview(props: CommandTextareaProps) {
               >
                 <Text
                   testID={partID(props.testID, `arg-${index}-index`)}
-                  class="mt-[1.5px] h-[14px] shrink-0 select-none text-muted-foreground"
+                  class="mt-[0.09375rem] h-[0.875rem] shrink-0 select-none text-muted-foreground"
                 >
                   {`[${index}]`}
                 </Text>
@@ -90,7 +91,7 @@ export function CommandTextarea(props: CommandTextareaProps) {
   const text = signal(previous.join("\n"));
   const resizedHeight = signal<number | null>(null);
   const minFieldHeight = () => resizedHeight() === null
-    ? 10 + Math.max(4, props.value.length + 1) * FIELD_LINE_HEIGHT
+    ? scaled(10) + Math.max(4, props.value.length + 1) * textLine(FIELD_LINE_HEIGHT)
     : 80;
 
   effect(() => {

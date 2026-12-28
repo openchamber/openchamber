@@ -183,7 +183,7 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
           <View class={SETTINGS_NUMBER_STEPPER_ROW_CLASS}>
             <NumberInput
               testID={id("days")}
-              class={isMobile() ? "w-[214px]" : "w-[190px]"}
+              class={isMobile() ? "w-[13.375rem]" : "w-[11.875rem]"}
               value={autoDeleteAfterDays()}
               onValueChange={(value) => settings().setAutoDeleteAfterDays(value)}
               min={1}

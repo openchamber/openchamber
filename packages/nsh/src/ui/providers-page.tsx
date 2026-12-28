@@ -119,7 +119,7 @@ const CONNECT_TARGET: PageTarget = { kind: "connect", id: "" };
 const CUSTOM = "__custom_provider__";
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 // React sets the provider subtitle with typography-settings-description (line-height 1.5 = 18.75px).
-// pt-[4px]: the engine puts a 12.5px line at the top of its 18.75px box; React's description sits 4px lower.
+// pt-[0.25rem]: the engine puts a 12.5px line at the top of its 18.75px box; React's description sits 4px lower.
 const DESCRIPTION = "text-[12.5px] leading-[18.75px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[21px] pt-[4px] text-muted-foreground";
 
 function fallbackAuth(id: string): AuthResult {

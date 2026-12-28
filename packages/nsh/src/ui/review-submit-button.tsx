@@ -42,7 +42,7 @@ export type ReviewSubmitButtonProps = {
   testID?: string;
 };
 
-const POPUP_CLASS = `${DROPDOWN_MENU_POPUP_CLASS.replace("p-1", "p-3")} w-[544px]`;
+const POPUP_CLASS = `${DROPDOWN_MENU_POPUP_CLASS.replace("p-1", "p-3")} w-[34rem]`;
 const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);

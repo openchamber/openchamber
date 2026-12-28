@@ -66,7 +66,7 @@ export function MarkdownBlockquote(props: MarkdownBlockquoteProps) {
         selectable
         accessibilityLabel={props["aria-label"]}
         accessibilityElementsHidden={props["aria-hidden"] === true || props["aria-hidden"] === "true"}
-        class={`min-w-0 gap-[10.4px] border-s-2 ps-[12.8px] text-[14px] leading-[23px] ${colors ? `${colors.edge} text-foreground` : "border-markdown-blockquote-border text-markdown-blockquote"} ${props.className ?? ""}`}
+        class={`min-w-0 gap-[0.65rem] border-s-2 ps-[0.8rem] text-[14px] leading-[23px] ${colors ? `${colors.edge} text-foreground` : "border-markdown-blockquote-border text-markdown-blockquote"} ${props.className ?? ""}`}
         style={[{ direction }, props.style]}
       >
         {kind ? (

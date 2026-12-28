@@ -113,7 +113,7 @@ function SheetChanges(props: SheetChangesProps) {
           class={`shrink-0 justify-center border-b border-oc-edge-muted px-2 py-1 ${header ? "font-medium text-muted-foreground" : BODY_COLORS[index]}`}
           style={{ width: widths()[index] }}
         >
-          <Text class="min-h-[18px] text-start">{value}</Text>
+          <Text class="min-h-[1.125rem] text-start">{value}</Text>
         </View>
       ))}
     </View>

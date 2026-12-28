@@ -172,10 +172,10 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
           class={cx(
             fieldText(),
             phoneSurface()
-              ? multiline() ? "max-h-[280px]" : "max-h-[142px]"
+              ? multiline() ? "max-h-[17.5rem]" : "max-h-[8.875rem]"
               : isMobile()
-                ? multiline() ? "max-h-[220px]" : "max-h-[112px]"
-                : multiline() ? "max-h-[256px]" : "max-h-[130px]",
+                ? multiline() ? "max-h-[13.75rem]" : "max-h-[7rem]"
+                : multiline() ? "max-h-[16rem]" : "max-h-[8.125rem]",
             "min-h-6 w-full min-w-0 bg-transparent py-0.5 text-foreground placeholder:text-muted-foreground",
           )}
         />

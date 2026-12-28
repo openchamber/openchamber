@@ -52,7 +52,7 @@ export function AccountConsentPrompt(props: AccountConsentPromptProps = {}) {
           testID={part("status")}
           accessibilityLiveRegion="polite"
           accessibilityLabel={failure()}
-          class={sheet() ? "min-h-[20px] text-[14px] leading-[20px] text-destructive" : "min-h-[18px] text-[12.5px] leading-[18px] text-destructive"}
+          class={sheet() ? "min-h-[1.25rem] text-[14px] leading-[20px] text-destructive" : "min-h-[1.125rem] text-[12.5px] leading-[18px] text-destructive"}
         >
           {failure() ? <Text>{failure()}</Text> : null}
         </View>

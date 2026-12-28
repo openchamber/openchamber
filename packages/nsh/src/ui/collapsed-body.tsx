@@ -8,6 +8,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
+import { scaled } from "./root-size";
 
 const MARKDOWN_CLASS = "[&_img]:max-w-full [&_img]:h-auto";
 const MAX_BODY_HEIGHT_PX = 208;
@@ -70,7 +71,7 @@ export function CollapsedBody(props: CollapsedBodyProps) {
   const overflowing = signal(true);
   const contentHeight = signal(0);
   const clipping = () => props.collapsed && !expanded();
-  const cap = () => Math.min(MAX_BODY_HEIGHT_PX, windowSize().height * 0.6);
+  const cap = () => Math.min(scaled(MAX_BODY_HEIGHT_PX), windowSize().height * 0.6);
   const measure = (height: number) => {
     contentHeight.set(height);
     if (clipping()) overflowing.set(height > cap() + CLIP_EPSILON);
@@ -79,7 +80,7 @@ export function CollapsedBody(props: CollapsedBodyProps) {
     if (!clipping()) return undefined;
     if (!overflowing()) return { maxHeight: cap() };
     const height = Math.min(contentHeight(), cap());
-    return { maxHeight: cap(), maskImage: `linear-gradient(to bottom, #000 ${Math.max(0, height - FADE_PX)}px, transparent ${height}px)` };
+    return { maxHeight: cap(), maskImage: `linear-gradient(to bottom, #000 ${Math.max(0, height - scaled(FADE_PX))}px, transparent ${height}px)` };
   };
 
   const control = (expand: boolean) => (

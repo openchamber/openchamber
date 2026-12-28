@@ -79,7 +79,7 @@ function SecretInput(props: {
         onSubmit={props.onSubmit} submitBehavior="submit" placeholder={props.placeholder ?? t("chat.secretRequest.placeholder")}
         accessibilityLabel={props.label} masked={!revealed()} disabled={props.disabled} readonly={props.disabled}
         autoComplete="off" autoCorrect={false} autoCapitalize="none"
-        class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground" />
+        class="h-[1.3125rem] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground" />
       <View class="absolute end-1 top-0.5" tooltip={rowTooltip(actionLabel())}>
         <Button testID={childID(props.testID, "reveal")} variant="ghost" size="icon" class="size-7 text-muted-foreground hover:text-foreground"
           accessibilityLabel={actionLabel()} pressed={revealed()} disabled={props.disabled} onPress={() => revealed.set(!revealed())}>

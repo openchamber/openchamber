@@ -181,7 +181,7 @@ function CategoryRow(props: {
               onChange={(value) => props.onChange({ description: limited(value, DESCRIPTION_MAX) })}
               accessibilityLabel={t("settings.routing.category.description")}
               resizeLabel={t("textarea.resizeHandleAria")}
-              class="min-h-[110px] w-full"
+              class="min-h-[6.875rem] w-full"
             />
           </SettingsStackedField>
           <View class="flex-row flex-wrap items-center gap-2">
@@ -436,7 +436,7 @@ export function RoutingPage(props: RoutingPageProps) {
                       onSubmit={addCategory}
                       placeholder={t("settings.routing.categories.addPlaceholder")}
                       label={t("settings.routing.categories.addLabel")}
-                      class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[226px] @xl:flex-none max-[1025px]:pointer-coarse:min-h-9 @xl:max-[1025px]:pointer-coarse:w-[255px]"
+                      class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[14.125rem] @xl:flex-none max-[1025px]:pointer-coarse:min-h-9 @xl:max-[1025px]:pointer-coarse:w-[255px]"
                     />
                     <Button
                       testID={part("add-category")}

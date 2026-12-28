@@ -118,7 +118,7 @@ function ArgField(props: ArgFieldProps) {
           placeholder={text()}
           onValueChange={(next) => props.onText(next)}
           triggerClass={`w-fit max-w-full ${text() && !options.some(({ value }) => value === text()) ? "text-foreground" : ""}`}
-          popupClass="min-w-[128px]"
+          popupClass="min-w-[8rem]"
         />
       ) : isTextArea(props.spec) ? (
         <Textarea

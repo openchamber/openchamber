@@ -19,7 +19,7 @@ export default function ChatEmptyState(props: ChatEmptyStateProps) {
         <OpenChamberLogo width={140} height={140} label={t("openChamberLogo.aria.logo")} />
       </View>
       {props.initError ? (
-        <View class="w-full max-w-[448px] items-center gap-2 px-4">
+        <View class="w-full max-w-[28rem] items-center gap-2 px-4">
           <Text
             testID={props.testID && `${props.testID}-error-title`}
             class="max-w-full text-center text-[16px] leading-[24px] font-medium text-destructive"

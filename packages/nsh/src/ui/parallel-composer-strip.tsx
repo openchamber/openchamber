@@ -72,7 +72,7 @@ function LaunchSettingsDialog(props: {
             <DialogTitle>{t("chat.parallel.settings.title")}</DialogTitle>
           </DialogHeader>
           <View class="flex-row flex-wrap gap-x-10 gap-y-6">
-            <View class="min-w-[280px] flex-1 flex-col gap-5">
+            <View class="min-w-[17.5rem] flex-1 flex-col gap-5">
               <SettingsColumnBlock title={t("chat.parallel.settings.whereTitle")}>
                 <SettingsRadioGroup accessibilityLabel={t("chat.parallel.settings.whereTitle")}>
                   <SettingsRadioOption
@@ -116,7 +116,7 @@ function LaunchSettingsDialog(props: {
                 />
               </SettingsColumnBlock>
             </View>
-            <View class="min-w-[280px] flex-1 flex-col gap-5">
+            <View class="min-w-[17.5rem] flex-1 flex-col gap-5">
               <SettingsColumnBlock title={t("chat.parallel.settings.fusionTitle")}>
                 <SettingsRadioGroup accessibilityLabel={t("chat.parallel.settings.fusionTitle")}>
                   <SettingsRadioOption

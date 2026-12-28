@@ -226,9 +226,9 @@ export function WorkStatusSectionsDialog(props: WorkStatusSectionsDialogProps) {
             accessibilityLabel={t("chat.workStatus.sections.reorder", { label: label() })}
             class="shrink-0 text-muted-foreground hover:bg-transparent"
           >
-            <View accessibilityElementsHidden class="pointer-events-none h-[10.667px] flex-col justify-between">
+            <View accessibilityElementsHidden class="pointer-events-none h-[0.6666875rem] flex-col justify-between">
               {[0, 1, 2].map(() => (
-                <View class="flex-row gap-[2.667px]">
+                <View class="flex-row gap-[0.1666875rem]">
                   <View class="size-0.5 rounded-full bg-muted-foreground" />
                   <View class="size-0.5 rounded-full bg-muted-foreground" />
                 </View>

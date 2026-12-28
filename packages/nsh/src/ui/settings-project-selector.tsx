@@ -32,7 +32,7 @@ export type SettingsProjectSelectorProps = {
 
 const GLOBAL_PROJECT_ID = "machine-only";
 const GLYPH = "size-4 shrink-0";
-const VALUE = "min-w-0 shrink pb-[3px]";
+const VALUE = "min-w-0 shrink pb-[0.1875rem]";
 
 export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
   const mobile = select(useUIStore, (state) => state.isMobile);
@@ -72,7 +72,7 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
                 class={`w-full min-w-0 ${FOCUS_FILL}`}
                 expanded={open()}
               >
-                <View class="min-w-0 flex-1 pb-[3px] text-[13.5px] leading-[20px] font-medium max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{projectLabel(active())}</View>
+                <View class="min-w-0 flex-1 pb-[0.1875rem] text-[13.5px] leading-[20px] font-medium max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{projectLabel(active())}</View>
               </DropdownTrigger>
               <ProjectPickerSheet
                 testID={props.testID ? `${props.testID}-sheet` : undefined}

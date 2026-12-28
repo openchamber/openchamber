@@ -139,7 +139,7 @@ export function TableGrid(props: TableGridProps) {
                     placeholder={t("filesView.artifact.table.search")}
                     accessibilityLabel={t("filesView.artifact.table.search")}
                     onChange={({ value }) => query.set(value)}
-                    class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection"
+                    class="h-[1.3125rem] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection"
                   />
                 </View>
               </InputEscapeAction.Provider>

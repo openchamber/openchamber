@@ -75,7 +75,7 @@ export type UserMessageBodyProps = {
 };
 
 const NO_PARTS: ReadonlySet<Part> = new Set();
-const ICON_BUTTON = "size-[26px] text-muted-foreground bg-transparent hover:text-foreground hover:bg-transparent active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
+const ICON_BUTTON = "size-[1.625rem] text-muted-foreground bg-transparent hover:text-foreground hover:bg-transparent active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
 const ACTION_ICON = "size-[0.8125rem]";
 // React reveals on `[@media(hover:none)]` and `has-[[data-popup-open]]` too; NSH has no such variants, so a
 // coarse pointer reveals it here, and an open menu through `menuOpen`.

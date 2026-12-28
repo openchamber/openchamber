@@ -233,7 +233,7 @@ function ReadyGitView(props: { view: GitViewReadyState; visible: boolean; testID
             if (update && (open || !update.operating)) update.onOpenChange(open);
           }}>
             <DialogContent
-              class="min-h-[416px] max-w-[672px]"
+              class="min-h-[26rem] max-w-[42rem]"
               accessibilityDescription={`${t("gitView.branch.updateDescriptionPrefix")} ${branch()?.currentBranch ?? ""}.`}
             >
               <DialogHeader>

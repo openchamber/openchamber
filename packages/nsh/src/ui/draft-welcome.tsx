@@ -33,7 +33,7 @@ const renderDraftTitle = (heading: string, projectLabel: string | null, testID: 
     <View class={`flex-row flex-wrap items-baseline justify-center ${HEADING}`}>
       {/* The spaces beside the project are margins (a quarter of the 30px heading), not characters:
           NSH does not measure a text's edge spaces, so "in" and the project ran together. */}
-      <Text class={`min-w-0 shrink ${/\s$/.test(heading.slice(0, projectIndex)) ? "me-[7.5px]" : ""}`}>{heading.slice(0, projectIndex).trimEnd()}</Text>
+      <Text class={`min-w-0 shrink ${/\s$/.test(heading.slice(0, projectIndex)) ? "me-[0.46875rem]" : ""}`}>{heading.slice(0, projectIndex).trimEnd()}</Text>
       <DraftProjectName
         testID={testID}
         label={isolateInsertedText(projectLabel, hasRightToLeftText(heading))}

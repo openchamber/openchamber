@@ -6,6 +6,7 @@ import type { TextViewBlock, TextViewDocument, TextViewFootnote, TextViewInline,
 import { hasRightToLeftText } from "@/lib/i18n/textDirection";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
 import { cx } from "./class-names";
+import { scaled } from "./root-size";
 
 export type MarkdownContentProps = {
   content: string;
@@ -28,7 +29,7 @@ const MARKS = {
   subscript: "align-sub text-sm",
   small: "text-sm",
 } as const;
-const CODE = "rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] font-mono text-[12px] leading-[12px] text-markdown-inline-code";
+const CODE = "rounded-[6px] bg-markdown-inline-code-chip px-[0.35rem] font-mono text-[12px] leading-[12px] text-markdown-inline-code";
 const PADDED = /(?:^|\s)p[ybt]?-/;
 const REMOTE_IMAGE = /^https?:/i;
 const LINK_WITH_SCHEME = /^[^/?#]*:/;
@@ -219,7 +220,7 @@ function renderBlock(block: TextViewBlock, id: string | undefined, context: Rend
       );
     }
     case "blockquote":
-      return <View testID={id} class="border-s-2 border-markdown-blockquote-border ps-[12.8px] text-markdown-blockquote">
+      return <View testID={id} class="border-s-2 border-markdown-blockquote-border ps-[0.8rem] text-markdown-blockquote">
         {renderBlocks(block.children, id, { ...context, quoted: true })}
       </View>;
     case "codeBlock": return <MarkdownCode block={block} id={id} />;
@@ -232,7 +233,7 @@ function renderBlock(block: TextViewBlock, id: string | undefined, context: Rend
             const itemID = partID(id, index);
             const mark = block.ordered ? `${formatNumberToLocaleString((block.start ?? 1) + index, "en", { useGrouping: false })}.` : "•";
             return (
-              <View testID={itemID} class={cx("flex-row", index > 0 && (block.loose ? "mt-[10.4px]" : "mt-1"))}>
+              <View testID={itemID} class={cx("flex-row", index > 0 && (block.loose ? "mt-[0.65rem]" : "mt-1"))}>
                 {item.checked === undefined ? (
                   <Text accessibilityElementsHidden class={cx(BODY, "shrink-0 pe-2 text-end", block.ordered ? "min-w-7" : "w-5", !context.quoted && "text-markdown-prose")}>
                     {mark}
@@ -240,7 +241,7 @@ function renderBlock(block: TextViewBlock, id: string | undefined, context: Rend
                 ) : (
                   <View testID={partID(itemID, "task")} role="checkbox" disabled
                     accessibilityState={{ disabled: true, checked: item.checked }}
-                    class="me-[7px] mt-[4.7px] size-[13px] shrink-0 items-center justify-center rounded-[2px] border border-border bg-muted">
+                    class="me-[7px] mt-[0.29375rem] size-[13px] shrink-0 items-center justify-center rounded-[2px] border border-border bg-muted">
                     {item.checked && <Text accessibilityElementsHidden class="text-[11px] leading-[11px]">✓</Text>}
                   </View>
                 )}
@@ -270,14 +271,14 @@ function MarkdownDisclosure({ block, id, context }: {
         <Text accessibilityElementsHidden class={cx(BODY, "me-1")}>{open() ? "▾" : "▸"}</Text>
         <Text class={cx(BODY, "font-medium")}>{inline(block.summary, partID(id, "summary"), context)}</Text>
       </View>
-      {open() ? <View class="pt-[10.4px]">{renderBlocks(block.children, id, context)}</View> : null}
+      {open() ? <View class="pt-[0.65rem]">{renderBlocks(block.children, id, context)}</View> : null}
     </View>
   );
 }
 
 function renderBlocks(blocks: TextViewBlock[], id: string | undefined, context: RenderContext, tightList = false) {
   return blocks.map((block, index) =>
-    <View class="min-w-0" style={{ marginTop: index === 0 || (tightList && block.type === "list") ? 0 : block.type === "heading" ? 20 : 10.4 }}>
+    <View class="min-w-0" style={{ marginTop: index === 0 || (tightList && block.type === "list") ? 0 : block.type === "heading" ? scaled(20) : scaled(10.4) }}>
       {renderBlock(block, tightList && block.type === "paragraph" ? undefined : partID(id, index), context)}
     </View>);
 }
@@ -303,10 +304,10 @@ export function MarkdownContent(props: MarkdownContentProps) {
   const context = { activate: (href: string) => props.onLinkPress?.(href) };
   return (
     <View testID={props.testID} selectable class={cx("w-full", BODY, "break-words", props.className)}>
-      <View class={cx("min-w-0", PADDED.test(props.className ?? "") && "py-[10.4px]")}>
+      <View class={cx("min-w-0", PADDED.test(props.className ?? "") && "py-[0.65rem]")}>
         {renderBlocks(parsed().blocks, props.testID, context)}
         {parsed().footnotes?.length ? (
-          <View testID={partID(props.testID, parsed().blocks.length)} role="list" class="mt-[10.4px]">
+          <View testID={partID(props.testID, parsed().blocks.length)} role="list" class="mt-[0.65rem]">
             {parsed().footnotes?.map((footnote, index) => (
               <View class="min-w-0">
                 {renderBlocks(footnoteBlocks(footnote), partID(partID(props.testID, parsed().blocks.length), index), context)}

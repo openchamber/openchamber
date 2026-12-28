@@ -9,6 +9,7 @@ import { t } from "../lib/i18n";
 import { inPage } from "../web/page/seam";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
+import { scaled } from "./root-size";
 
 const ALERT_TITLE = "oc-alert-title";
 const ALERT_MARKER = /\[!(?:note|tip|important|warning|caution)\]/i;
@@ -73,5 +74,5 @@ export function summaryMarker(open: boolean) {
 
 export function drawnAlertTitle(node: TextViewCustomNode) {
   const kind = node.name === ALERT_TITLE ? markdownAlertKind(node.attributes?.kind) : null;
-  return kind && <AlertTitle kind={kind} marginBottom={inPage() ? 0 : REACT_BLOCK_GAP - ENGINE_QUOTE_GAP} />;
+  return kind && <AlertTitle kind={kind} marginBottom={inPage() ? 0 : scaled(REACT_BLOCK_GAP - ENGINE_QUOTE_GAP)} />;
 }

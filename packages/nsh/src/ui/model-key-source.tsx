@@ -90,7 +90,7 @@ export function ModelKeySource(props: ModelKeySourceProps) {
             placeholder={labelOf(props.choice.source)}
             label={t("spaces.create.access.sourceAria", { provider: props.provider.name })}
             triggerClass="max-w-full text-foreground"
-            popupClass="min-w-[128px]"
+            popupClass="min-w-[8rem]"
           />
         </View>
         {props.provider.storedLogin ? (

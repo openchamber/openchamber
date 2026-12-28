@@ -193,7 +193,7 @@ export function MoveSessionToMachineDialog(props: MoveSessionToMachineDialogProp
           <DialogDescription testID={id("description")} class="truncate">{props.title}</DialogDescription>
         </DialogHeader>
         {body()}
-        <View testID={id("status")} accessibilityLiveRegion="polite" accessibilityLabel={failureText() ?? undefined} class={`min-h-[18px] ${META} text-destructive`}>
+        <View testID={id("status")} accessibilityLiveRegion="polite" accessibilityLabel={failureText() ?? undefined} class={`min-h-[1.125rem] ${META} text-destructive`}>
           {failureText() ? <Text testID={id("failure")} style={{ writingDirection: "auto" }}>{failureText()}</Text> : null}
         </View>
         <DialogFooter>

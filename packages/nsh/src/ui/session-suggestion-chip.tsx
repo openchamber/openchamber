@@ -72,7 +72,7 @@ function SuggestionAction(props: SuggestionActionProps) {
           testID={props.testID ? `${props.testID}-tooltip` : undefined}
           side="top"
           sideOffset={props.apply ? 0 : 6}
-          class={props.apply ? "max-w-[384px] whitespace-pre-wrap" : undefined}
+          class={props.apply ? "max-w-[24rem] whitespace-pre-wrap" : undefined}
           open={reason() !== null}
           onOpenChange={(open) => {
             if (reason() === null || reason() === "hover") reason.set(open ? "hover" : null);

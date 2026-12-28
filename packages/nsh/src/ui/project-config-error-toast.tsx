@@ -50,7 +50,7 @@ export function ProjectConfigErrorToast(props: ProjectConfigErrorToastProps = {}
           accessibilityLabel={[t("projectConfigError.toast.title"), error()?.path ?? t("projectConfigError.toast.unknownFile"), error()?.message, t("projectConfigError.toast.hint")].filter(Boolean).join(". ")}
           onDismissRequest={close}
           swipeDirection={direction() === "rtl" ? "left" : "right"}
-          class="relative w-[356px] max-w-full gap-2 rounded-xl bg-surface-elevated px-3.5 py-3 text-foreground antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_8px_-2px_rgba(0,0,0,0.08),0_12px_20px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_1px_-0.5px_rgba(0,0,0,0.22),0_3px_3px_-1.5px_rgba(0,0,0,0.20),0_6px_6px_-3px_rgba(0,0,0,0.16)]"
+          class="relative w-[22.25rem] max-w-full gap-2 rounded-xl bg-surface-elevated px-3.5 py-3 text-foreground antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_8px_-2px_rgba(0,0,0,0.08),0_12px_20px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_1px_-0.5px_rgba(0,0,0,0.22),0_3px_3px_-1.5px_rgba(0,0,0,0.20),0_6px_6px_-3px_rgba(0,0,0,0.16)]"
         >
           <View class="pointer-events-none absolute inset-x-3 top-0 h-px bg-white/80 dark:bg-white/12" />
           <Edge radius={12} class="border border-black/4 dark:border-white/8" />

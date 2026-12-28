@@ -109,7 +109,7 @@ export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
         </View>
       </View>
       <View class="flex-col">
-        <Text testID={part(id, "check-label")} class="relative top-[1.5px] text-[12.5px] leading-6 text-muted-foreground">
+        <Text testID={part(id, "check-label")} class="relative top-[0.09375rem] text-[12.5px] leading-6 text-muted-foreground">
           {t("settings.account.storage.kit.checkLabel")}
         </Text>
         <View class="flex-row flex-wrap items-center gap-2">

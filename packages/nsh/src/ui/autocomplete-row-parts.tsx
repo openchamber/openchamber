@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import { Spinner } from "./spinner";
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
+import { scaled, textLine } from "./root-size";
 
 export type AutocompleteLoadingRowProps = {
   testID?: string;
@@ -19,8 +20,8 @@ export type AutocompleteScope = 'user' | 'project' | 'opencode' | 'openchamber';
 
 /** React's `typography-ui-label` on a phone: the root 16px with a 23px line (`round(1.45em)`), so a 6px-padded row is 35px tall. Elsewhere 13.5/20, a 32px row. */
 export const autocompleteRowText = (mobile: boolean) => (mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]");
-export const autocompleteRowLineHeight = (mobile: boolean) => (mobile ? "h-[23px]" : "h-5");
-export const autocompleteRowHeight = (mobile: boolean) => (mobile ? 35 : 32);
+export const autocompleteRowLineHeight = (mobile: boolean) => (mobile ? "h-[1.4375rem]" : "h-5");
+export const autocompleteRowHeight = (mobile: boolean) => scaled(12) + textLine(mobile ? 23 : 20);
 
 const SCOPE_TONE = {
   project: "bg-status-info/12 text-status-info/70 border-status-info/24",

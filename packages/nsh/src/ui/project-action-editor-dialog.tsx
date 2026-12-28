@@ -117,7 +117,7 @@ export function ProjectActionEditorDialog(props: ProjectActionEditorDialogProps)
     <DropdownMenu
       testID={partID("icon-menu")}
       align="start"
-      contentClass="w-[300px] p-2"
+      contentClass="w-[18.75rem] p-2"
       trigger={
         <Button
           testID={partID("icon")}
@@ -212,7 +212,7 @@ export function ProjectActionEditorDialog(props: ProjectActionEditorDialogProps)
               label={t("settings.projects.actionEditor.savedIn")}
               descriptionPlacement="after"
               description={
-                <View testID={partID("source-hint")} class="min-h-[36px]">
+                <View testID={partID("source-hint")} class="min-h-[2.25rem]">
                   <Text>{sourceHint()}</Text>
                 </View>
               }

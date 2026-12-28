@@ -320,7 +320,7 @@ export function createProviderSections(state: ProviderFormState, props: CustomPr
         testID={partID("add-model")}
         variant="outline"
         size="xs"
-        class="mt-[1.5px] max-[1025px]:pointer-coarse:mt-0 self-start font-normal"
+        class="mt-[0.09375rem] max-[1025px]:pointer-coarse:mt-0 self-start font-normal"
         label={t("settings.providers.page.custom.models.add")}
         onPress={() => {
           const row = addRow();
@@ -388,7 +388,7 @@ export function createProviderSections(state: ProviderFormState, props: CustomPr
         testID={partID("add-header")}
         variant="outline"
         size="xs"
-        class="mt-[1.5px] max-[1025px]:pointer-coarse:mt-0 self-start font-normal"
+        class="mt-[0.09375rem] max-[1025px]:pointer-coarse:mt-0 self-start font-normal"
         label={t("settings.providers.page.custom.headers.add")}
         onPress={() => {
           update((previous) => ({ ...previous, headers: [...previous.headers, createHeaderRow()] }));

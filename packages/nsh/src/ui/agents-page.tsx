@@ -81,7 +81,7 @@ export function AgentsPage(props: AgentsPageProps) {
         </If>
         <If when={!isNewAgent() && storedAt()?.source === "none"}>
           <View testID={id("runtime-note")} class={`mb-4 flex flex-row items-start gap-1.5 ${SETTINGS_HELPER_CLASS}`}>
-            <Icon name="information" class="mt-[2.5px] h-3.5 w-3.5 shrink-0 opacity-70" />
+            <Icon name="information" class="mt-[0.15625rem] h-3.5 w-3.5 shrink-0 opacity-70" />
             <Text class="min-w-0 flex-1">{t("settings.agents.page.runtimeProvided.note")}</Text>
           </View>
         </If>

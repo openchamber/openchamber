@@ -81,7 +81,7 @@ export function ReferenceLabelChips(props: { labels: ChipLabel[]; max?: number; 
     return (
       <View testID={props.testID} class="min-w-0 shrink flex-row flex-wrap items-center gap-1">
         {shown.map((label, index) => (
-          <View testID={part(props.testID, `label-${index}`)} class="max-w-[144px] min-w-0 flex-row items-center">
+          <View testID={part(props.testID, `label-${index}`)} class="max-w-[9rem] min-w-0 flex-row items-center">
             <View class="me-1 size-1.5 rounded-full" style={{ backgroundColor: label.color ?? token("surface-muted-foreground") }} />
             <Text class={cx(rowMeta(props.mobile), "min-w-0 shrink truncate")}>{label.name}</Text>
           </View>
@@ -106,7 +106,7 @@ function SubIssueCount(props: { progress: TrackerProgress; testID?: string; mobi
 
 export function DiscussionCategory(props: { category: RepositoryDiscussionReference["category"]; testID?: string; mobile?: boolean }) {
   return (
-    <View testID={props.testID} class="min-w-0 max-w-[192px] flex-row items-center gap-1">
+    <View testID={props.testID} class="min-w-0 max-w-[12rem] flex-row items-center gap-1">
       {props.category.emoji ? <Text accessibilityElementsHidden class={cx(rowMeta(props.mobile), "shrink-0")}>{props.category.emoji}</Text> : null}
       <Text class={cx(rowMeta(props.mobile), "truncate")}>{props.category.name}</Text>
     </View>

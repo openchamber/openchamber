@@ -26,7 +26,7 @@ export type RepositoryListing = {
 
 const META = "text-[12.5px] leading-[18px]";
 const MICRO = "text-[12px] leading-[17px]";
-const ROW_CLASS = `group relative h-[26px] w-full min-w-0 flex-row items-center rounded-md ${META}`;
+const ROW_CLASS = `group relative h-[1.625rem] w-full min-w-0 flex-row items-center rounded-md ${META}`;
 const TOGGLE_CLASS = "size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover";
 const PICK_CLASS = "min-w-0 flex-1 flex-row items-center gap-1.5 self-stretch";
 const NESTED_ROW_CLASS = "ps-6";

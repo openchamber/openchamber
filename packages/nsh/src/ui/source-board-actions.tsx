@@ -388,15 +388,15 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
             );
           })}
           {openPull && !openPull.draft && unmet.length > 0 ? (
-            <Text testID={id("submit-note")} class="min-w-0 max-w-[256px] truncate whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={id("submit-note")} class="min-w-0 max-w-[16rem] truncate whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">
               {t("sourceBoard.submit.needs", { requirements: unmetText })}
             </Text>
           ) : openPull && !openPull.draft && submitHold ? (
-            <Text testID={id("submit-note")} class="min-w-0 max-w-[256px] truncate whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={id("submit-note")} class="min-w-0 max-w-[16rem] truncate whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">
               {t(submitHold === "unreadable" ? "sourceBoard.submit.unreadable" : "sourceBoard.submit.notSubmittable")}
             </Text>
           ) : openPull && !openPull.draft && submitsBelow ? (
-            <Text testID={id("submit-note")} class="min-w-0 max-w-[256px] truncate whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={id("submit-note")} class="min-w-0 max-w-[16rem] truncate whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">
               {submitsBelow}
             </Text>
           ) : null}

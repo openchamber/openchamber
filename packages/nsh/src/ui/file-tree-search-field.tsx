@@ -129,16 +129,16 @@ export function FileTreeSearchField(props: FileTreeSearchFieldProps) {
                       value={value}
                       label={t(label)}
                       closeOnSelect
-                      class="items-center ps-[30px]"
+                      class="items-center ps-[1.875rem]"
                     />
-                    <Icon name={icon} class="pointer-events-none absolute inset-s-2 top-[7px] size-3.5 text-surface-elevated-foreground" />
+                    <Icon name={icon} class="pointer-events-none absolute inset-s-2 top-[0.4375rem] size-3.5 text-surface-elevated-foreground" />
                   </View>
                 ))}
               </DropdownMenuRadioGroup>
             </DropdownMenu>
           </View>
         ) : (
-          <Icon name="search" class="pointer-events-none absolute inset-s-2 top-[7px] size-3.5 text-muted-foreground" />
+          <Icon name="search" class="pointer-events-none absolute inset-s-2 top-[0.4375rem] size-3.5 text-muted-foreground" />
         )}
         <Input
           testID={id("input")}

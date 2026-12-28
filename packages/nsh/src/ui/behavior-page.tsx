@@ -297,7 +297,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
             placeholder={t("settings.behavior.page.field.systemPromptPlaceholder")}
             accessibilityLabel={t("settings.behavior.page.section.systemPrompt")}
             disabled={isLoading()}
-            outerClass={`h-[256px] max-[1025px]:pointer-coarse:h-[316px] min-h-[160px] max-h-[${windowSize().height * 0.7}px]`}
+            outerClass={`h-[16rem] max-[1025px]:pointer-coarse:h-[316px] min-h-[160px] max-h-[${windowSize().height * 0.7}px]`}
             class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
           />
         </SettingsSection>
@@ -341,7 +341,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
             placeholder={t("settings.behavior.page.responseStyle.customPlaceholder")}
             accessibilityLabel={t("settings.behavior.page.section.responseStyle")}
             disabled={isLoading() || !responseStyleEnabled() || responseStylePreset() !== "custom"}
-            outerClass="h-[130px] max-[1025px]:pointer-coarse:h-[155px] min-h-[120px]"
+            outerClass="h-[8.125rem] max-[1025px]:pointer-coarse:h-[155px] min-h-[120px]"
             class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
           />
         </SettingsSection>

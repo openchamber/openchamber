@@ -57,7 +57,7 @@ export function IntegrationCatalogCard(props: IntegrationCatalogCardProps) {
           <View class="min-w-0 flex-1 flex-col gap-0.5">
             <Text testID={part("name")} class="truncate text-[14px] leading-[20px] font-semibold text-foreground">{props.name}</Text>
             <If when={showDescription()}>
-              <Text testID={part("description")} class="truncate py-[3px] -my-[3px] text-[12px] leading-[16.5px] text-muted-foreground">
+              <Text testID={part("description")} class="truncate py-[0.1875rem] -my-[0.1875rem] text-[12px] leading-[16.5px] text-muted-foreground">
                 {props.description}
               </Text>
             </If>

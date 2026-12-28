@@ -33,6 +33,7 @@ import { SettingsChipGroup } from "./settings-section";
 import { Spinner } from "./spinner";
 import { TooltipContent, TooltipView } from "./tooltip";
 import { Section } from "./usage-stats-section";
+import { scaled } from "./root-size";
 
 const GLOBAL_PROJECT_KEY = "global";
 const CHATS_PROJECT_KEY = "chats";
@@ -175,7 +176,7 @@ function HistoryChart(props: {
         ? formats.day.format(parseDay(bar.start))
         : `${formats.day.format(parseDay(bar.start))} – ${formats.day.format(parseDay(bar.end))}`;
     const labelTop = (value: number) => {
-      const top = (1 - axisFraction(value)) * CHART_HEIGHT;
+      const top = (1 - axisFraction(value)) * scaled(CHART_HEIGHT);
       if (value === scale.top) return top;
       if (value === 0) return top - axisLineHeight();
       return top - axisLineHeight() / 2;
@@ -199,7 +200,7 @@ function HistoryChart(props: {
               {scale.ticks.map((value) => (
                 <View
                   class={cx("absolute inset-x-0 border-t border-edge", value === 0 ? "opacity-70" : "opacity-40")}
-                  style={{ bottom: axisFraction(value) * CHART_HEIGHT }}
+                  style={{ bottom: axisFraction(value) * scaled(CHART_HEIGHT) }}
                 />
               ))}
             </View>

@@ -192,7 +192,7 @@ function ProviderCard(props: SourceControlProviderCardProps & { sourceControl: S
           <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-col gap-2 @xl:flex-row @xl:items-center`}>
             <Input
               testID={part(id, "instance-input")}
-              class="h-8 w-full min-w-0 shrink rounded-md @xl:w-[222px]"
+              class="h-8 w-full min-w-0 shrink rounded-md @xl:w-[13.875rem]"
               value={instanceInput()}
               onChange={(next) => instanceInput.set(next)}
               onSubmit={() => void applyInstance()}

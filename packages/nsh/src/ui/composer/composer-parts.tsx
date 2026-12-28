@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 
+import { autocompleteRowHeight } from "./autocomplete-overlay";
 import { Icon, type IconName } from "../icon";
 import { rowTooltip } from "../row-tooltip";
 import type { Suggestion } from "./suggestions";
@@ -50,7 +51,8 @@ export function SuggestionRow(props: { item: Suggestion; selected: boolean; onPi
       focusable={false}
       onPress={props.onPick}
       onMouseEnter={props.onHover}
-      class={`h-8 flex-row items-center gap-2 rounded-[6px] px-2 ${props.selected ? "bg-interactive-selection" : ""}`}
+      class={`flex-row items-center gap-2 rounded-[6px] px-2 ${props.selected ? "bg-interactive-selection" : ""}`}
+      style={{ height: autocompleteRowHeight() }}
     >
       {icon ? <Icon name={icon} class={TINT.muted} /> : null}
       <Text class="shrink-0 text-[13px] leading-[18px] text-popover-foreground whitespace-nowrap">{props.item.label}</Text>

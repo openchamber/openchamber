@@ -77,7 +77,7 @@ function PhaseStrip(props: { run: WorkflowRun; groups: PhaseGroup[]; testID?: st
             const span = phaseSpan(group.agents);
             const current = (props.run.state === "running" || props.run.state === "waiting") && props.run.currentPhase === group.title;
             return (
-              <View class="min-w-[120px] flex-1 rounded-lg bg-surface-elevated px-2.5 py-2">
+              <View class="min-w-[7.5rem] flex-1 rounded-lg bg-surface-elevated px-2.5 py-2">
                 <Text class={cx("truncate text-foreground", META, current && "font-semibold")}>{group.title ?? ""}</Text>
                 <View class={`mt-0.5 flex-row items-center gap-1.5 text-muted-foreground ${MICRO}`}>
                   {total > 0 ? <Text class="tabular-nums">{`${finished}/${total}`}</Text> : <Text>{t("workflows.panel.phase.waiting")}</Text>}
@@ -244,7 +244,7 @@ function AgentRow(props: {
         }}
         {props.agent.replayed ? <Text class={`shrink-0 text-muted-foreground ${MICRO}`}>{t("chat.workflow.agent.reused")}</Text> : null}
         {props.showModel && model() ? (
-          <Text onMouseEnter={() => onModel.set(true)} onMouseLeave={() => onModel.set(false)} tooltip={rowTooltip(model())} class={`max-w-[144px] shrink-0 truncate rounded-full bg-muted px-1.5 text-muted-foreground ${MICRO}`} style={{ direction: "ltr" }}>
+          <Text onMouseEnter={() => onModel.set(true)} onMouseLeave={() => onModel.set(false)} tooltip={rowTooltip(model())} class={`max-w-[9rem] shrink-0 truncate rounded-full bg-muted px-1.5 text-muted-foreground ${MICRO}`} style={{ direction: "ltr" }}>
             {shortModel(model() ?? "")}
           </Text>
         ) : null}

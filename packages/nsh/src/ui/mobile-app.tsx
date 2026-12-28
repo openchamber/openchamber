@@ -434,7 +434,7 @@ function MobileRoot(props: MobileAppProps) {
     if (!state.fontsReady) return splash(true, state.native && state.hasRuntimeEndpoint ? unavailable() : null);
     if (state.native && (!state.hasRuntimeEndpoint || (!connected() && !reconnecting()))) {
       if (state.hasRuntimeEndpoint) return splash(!state.showRecovery, <>{unavailable()}{state.showRecovery ? recovery(true) : null}</>);
-      if (!state.autoConnectDone) return splash(true, state.autoConnectLabel ? <View class="absolute top-1/2 mt-[84px] items-center gap-0.5 px-6">
+      if (!state.autoConnectDone) return splash(true, state.autoConnectLabel ? <View class="absolute top-1/2 mt-[5.25rem] items-center gap-0.5 px-6">
         <Text class="text-muted-foreground">{t("mobile.connect.splash.connectingTo")}</Text>
         <View class="flex-row items-center"><Text>{state.autoConnectLabel}</Text><BusyDots /></View>
       </View> : null);

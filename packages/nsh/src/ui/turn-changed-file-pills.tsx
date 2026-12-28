@@ -62,7 +62,7 @@ function ChangedFileOverflow(props: { expanded: boolean; hiddenCount: number; on
       >
         <View class={cx(CHIP, CHIP_HOVER)}>
           {props.expanded ? (
-            <View class="h-[16px] flex-row items-center">
+            <View class="h-[1rem] flex-row items-center">
               <Icon name="arrow-up-s" class="h-3.5 w-3.5" />
             </View>
           ) : <Text>{`+${props.hiddenCount}`}</Text>}

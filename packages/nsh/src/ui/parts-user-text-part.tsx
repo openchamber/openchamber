@@ -32,6 +32,7 @@ import { ReferenceLinkChipsContext, withReferenceLinkChips, type ReferenceLinkCh
 import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SessionMentionChipsContext, withSessionMentionChips, type SessionMentionChips } from "./session-mention-chips";
+import { scaled } from "./root-size";
 
 const LINE_HEIGHT = 24;
 const BODY = "text-[14px] leading-[24px]";
@@ -127,8 +128,8 @@ export default function UserTextPart(props: UserTextPartProps) {
 
   const measure = (height: number) => {
     if (!collapsible() || props.messageExpanded) return;
-    truncated.set(height > LINE_HEIGHT * 2 + 0.5);
-    collapsedLines.set(height > LINE_HEIGHT * 1.5 ? 2 : 1);
+    truncated.set(height > scaled(LINE_HEIGHT) * 2 + 0.5);
+    collapsedLines.set(height > scaled(LINE_HEIGHT) * 1.5 ? 2 : 1);
   };
 
   const expand = () => {
@@ -166,7 +167,7 @@ export default function UserTextPart(props: UserTextPartProps) {
       style={{ direction: "ltr" }}
       onPress={() => openSkill(skillName)}
     >
-      <Icon name="book-open" class="h-[15px] w-[15px] shrink-0" />
+      <Icon name="book-open" class="h-[0.9375rem] w-[0.9375rem] shrink-0" />
       <Text class={REFERENCE_CHIP_LABEL_CLASS}>{skillName}</Text>
     </View>
   );
@@ -252,7 +253,7 @@ export default function UserTextPart(props: UserTextPartProps) {
         <View
           testID={part("text")}
           class={cx("overflow-hidden", collapsible() && truncated() && !props.messageExpanded && "cursor-pointer")}
-          style={collapsed() ? { maxHeight: LINE_HEIGHT * 2 } : undefined}
+          style={collapsed() ? { maxHeight: scaled(LINE_HEIGHT) * 2 } : undefined}
           onPress={expand}
         >
           <View onLayout={({ bounds }) => measure(bounds.size.height)}>

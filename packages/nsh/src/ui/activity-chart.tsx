@@ -17,6 +17,7 @@ import { SettingsChipGroup } from "./settings-section";
 import { Spinner } from "./spinner";
 import { touchType } from "../host/touch-type";
 import { Section } from "./usage-stats-section";
+import { scaled } from "./root-size";
 
 type ActivityMetric = "steps" | "tokens";
 
@@ -88,7 +89,7 @@ export function activityPlotModel(values: readonly { state: ActivityBarState; va
   const rows = values.map(({ state, value }): ActivityPlotRow => {
     if (state === "loading") return { ...NO_BAR, pending: top * 0.08 };
     if (state === "failed") return { ...NO_BAR, failed: top * 0.08 };
-    if (value <= 0 || !scale || scale.top <= 0) return { ...NO_BAR, empty: top / CHART_HEIGHT };
+    if (value <= 0 || !scale || scale.top <= 0) return { ...NO_BAR, empty: top / scaled(CHART_HEIGHT) };
     return { ...NO_BAR, filled: Math.max(top * 0.04, value) };
   });
   return { rows, domain: [0, top], ticks: scale?.ticks ?? [] };
@@ -180,7 +181,7 @@ export function ActivityChart(props: ActivityChartProps) {
     const gridLines = plot.ticks.filter((tick) => tick !== 0);
     const axisFraction = (tick: number) => (plot.domain[1] > 0 ? tick / plot.domain[1] : 0);
     const labelTop = (tick: number) => {
-      const top = (1 - axisFraction(tick)) * CHART_HEIGHT;
+      const top = (1 - axisFraction(tick)) * scaled(CHART_HEIGHT);
       if (tick === plot.domain[1]) return top;
       if (tick === 0) return top - axisLineHeight();
       return top - axisLineHeight() / 2;

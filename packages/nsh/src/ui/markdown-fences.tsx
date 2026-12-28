@@ -32,7 +32,7 @@ export function fenceExtensions(props: { content: string; uiBlocks: boolean; svg
 
 export function MarkdownProposal(props: { code: string; language: string; isIncomplete: boolean }) {
   return (
-    <View class="-my-[10.4px] w-full min-w-0">
+    <View class="-my-[0.65rem] w-full min-w-0">
       <MarkdownCode
         className={`language-${props.language}`}
         node={{ children: [{ type: "text", value: `${props.code}\n` }] }}
@@ -49,7 +49,7 @@ export function renderFence(node: TextViewCustomNode, isIncomplete: boolean, dir
   if (node.name === "mermaid") return <MermaidDiagram {...diagram()} code={code} language={node.name} isIncomplete={isIncomplete} />;
   if (node.name === "openui-lang") {
     return (
-      <View class="-my-[10.4px] w-full min-w-0">
+      <View class="-my-[0.65rem] w-full min-w-0">
         <MarkdownUiBlock code={code} language={node.name} isIncomplete={isIncomplete} directory={directory} replyUiBlockComponent={replyUiBlockRenderer()} />
       </View>
     );

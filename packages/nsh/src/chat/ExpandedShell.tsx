@@ -13,7 +13,7 @@ export function ExpandedShell(props: { row: () => Extract<Row, { kind: "tool" }>
   const canCopy = () => props.row().status === "completed" && NativeTranscript.hasCopyableToolOutput(partId());
   const copyOutput = () => NativeTranscript.copyableToolOutput(partId());
   return (
-    <View class="ms-2 min-w-0 gap-2 border-s border-tools-border pt-1 pb-2 ps-[11px]">
+    <View class="ms-2 min-w-0 gap-2 border-s border-tools-border pt-1 pb-2 ps-[0.6875rem]">
       <If when={command()}>
         {(value) => <ToolScrollableSection maxHeightClass="max-h-60"><Text class="select-text whitespace-pre-wrap break-words font-mono text-[12px] leading-[22px] text-muted-foreground">{value()}</Text></ToolScrollableSection>}
       </If>

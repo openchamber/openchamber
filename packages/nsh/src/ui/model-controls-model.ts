@@ -86,9 +86,6 @@ export type ModelControlsProps = {
 };
 
 export const READY: ModelControlsReadiness = { isReady: true, isLoaded: true, isUnavailable: false };
-export const MODEL_LIST_MAX_HEIGHT = 400;
-export const MODEL_MENU_CHROME_HEIGHT = 64;
-export const MODEL_LIST_MIN_HEIGHT = 120;
 
 export const NO_ENTRIES: ModelPickerEntry[] = [];
 export const NO_HIDDEN: { providerID: string; modelID: string }[] = [];

@@ -134,7 +134,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
   );
 
   const renameForm = () => (
-    <View testID={id("rename")} class="flex h-[20px] w-full min-w-0 flex-row items-center gap-1">
+    <View testID={id("rename")} class="flex h-[1.25rem] w-full min-w-0 flex-row items-center gap-1">
       <Input
         testID={id("rename-input")}
         bare
@@ -145,7 +145,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
         onSubmit={() => void saveRename()}
         onEscape={() => renaming.set(false)}
         label={t("multirun.overview.rename.aria")}
-        class="min-w-0 flex-1 h-[20px] px-0"
+        class="min-w-0 flex-1 h-[1.25rem] px-0"
         inputClass="text-[13.5px] text-foreground"
       />
       <View

@@ -13,8 +13,8 @@ export function markdownPartClasses(variant: string, phone: boolean, folded: boo
     taskMarker: cx(base.taskMarker, "-ms-[1.5px]"),
     paragraph: undefined,
     outerSummary: base.outerSummary && "text-foreground/90",
-    blockquote: cx("first:mt-[10.4px]", base.blockquote),
-    codeBlock: cx("first:mt-[10.4px]", base.codeBlock),
+    blockquote: cx("first:mt-[0.65rem]", base.blockquote),
+    codeBlock: cx("first:mt-[0.65rem]", base.codeBlock),
     codeLink: "font-mono text-[12px] leading-[15px] text-markdown-inline-code underline underline-offset-2",
   };
   if (!folded) return classes;

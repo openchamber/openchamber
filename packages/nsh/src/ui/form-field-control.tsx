@@ -14,6 +14,7 @@ import { cx } from "./class-names";
 import { FormMarkdown } from "./form-markdown";
 import { Icon } from "./icon";
 import { Radio } from "./radio";
+import { scaled } from "./root-size";
 
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
@@ -59,7 +60,7 @@ function AutoGrowTextarea(props: {
       accessibilityState={{ disabled: props.disabled }}
       scrollbar={contentHeight() > height()}
       style={{ height: height() }}
-      onContentSizeChange={(event) => contentHeight.set(event.size.height + TEXTAREA_PADDING)}
+      onContentSizeChange={(event) => contentHeight.set(event.size.height + scaled(TEXTAREA_PADDING))}
       onChange={({ value }) => {
         localValue.set(value);
         props.onValueChange(value);

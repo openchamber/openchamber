@@ -89,7 +89,7 @@ export function createCatalogDetail(catalog: IntegrationsCatalog, props: Integra
                   autoCorrect={false}
                   autoCapitalize="none"
                   masked
-                  submitBehavior="submit" class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground"
+                  submitBehavior="submit" class="h-[1.3125rem] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground"
                 />
               </View>,
               component.tokenHelpUrl ? <LinkText testID={part(props.testID, "token-help")} href={component.tokenHelpUrl} label={t("integrationsCatalog.token.getToken")} class="text-muted-foreground" /> : undefined,

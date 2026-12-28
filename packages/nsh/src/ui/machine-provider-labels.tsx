@@ -192,7 +192,7 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
                     const text = () => t(field === "context" ? "settings.providers.page.custom.models.contextWindow" : "settings.providers.page.custom.models.maxOutputTokens");
                     const saved = () => draft()?.limits?.[id]?.[field];
                     return (
-                      <View class="w-[222px] min-w-auto shrink gap-2">
+                      <View class="w-[13.875rem] min-w-auto shrink gap-2">
                         <Text class={SETTINGS_FIELD_LABEL_CLASS}>{text()}</Text>
                         <View class="w-0 min-w-full">
                           <Input

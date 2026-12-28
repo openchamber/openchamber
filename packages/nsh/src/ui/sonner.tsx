@@ -15,6 +15,7 @@ import errorIcon from "./toast-icons/error.svg";
 import infoIcon from "./toast-icons/info.svg";
 import successIcon from "./toast-icons/success.svg";
 import warningIcon from "./toast-icons/warning.svg";
+import { scaled } from "./root-size";
 
 const MIRRORED = {
   "top-left": "top-right",
@@ -116,7 +117,7 @@ function ToastItem(props: {
   const hasIcon = () => Boolean(content().icon) || content().kind !== "default";
   const textWidth = () => {
     if (banner()) return "flex-1";
-    const iconPlace = hasIcon() ? "ps-[30px]" : "";
+    const iconPlace = hasIcon() ? "ps-[1.875rem]" : "";
     if (hasIcon() && !buttons()) return `flex-1 ${iconPlace}`;
     return `max-w-full ${content().cancel ? "w-full" : "shrink"} ${iconPlace}`;
   };
@@ -259,7 +260,7 @@ export function Toaster(props: ToasterProps) {
     >
       <ToastStack
         placement={ANCHOR[position()]}
-        style={{ width: WIDTH, maxWidth: "100%" }}
+        style={{ width: scaled(WIDTH), maxWidth: "100%" }}
         onExpandedChange={({ expanded }) => setToasterExpanded(toaster, expanded)}
         closeOnEscape={false}
       >

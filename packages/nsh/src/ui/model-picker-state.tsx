@@ -38,7 +38,6 @@ import {
   move,
   RAIL_TOOLTIP_EXTRA,
   ROW_TOOLTIP_OFFSET,
-  STICKY_HEADER_OFFSET,
   TRAILING_ACTION_SLOT,
   type ModelPickerEntry,
   type ModelPickerSectionsState,
@@ -47,7 +46,7 @@ import {
   type RowGroup,
   type SectionKind,
 } from "./model-picker-model";
-import { ROW_HEIGHTS, rowReveal, rowsHeight } from "./model-picker-rows";
+import { ROW_HEIGHTS, rowReveal, rowsHeight, stickyHeaderHeight } from "./model-picker-rows";
 import { fadeMask, scrollEdges } from "./scroll-shadow";
 
 export function createModelPicker(props: ModelPickerListProps) {
@@ -231,7 +230,7 @@ export function createModelPicker(props: ModelPickerListProps) {
     const rowIndex = navToRow[navIndex];
     const list = listRef();
     if (rowIndex === undefined || !list) return;
-    const covered = props.stickyHeaders !== false ? STICKY_HEADER_OFFSET : 0;
+    const covered = props.stickyHeaders !== false ? stickyHeaderHeight() : 0;
     const edge = rowReveal(rows, rowIndex, { offset: scrolled(), height: listHeight(), covered });
     if (edge) list.scrollToIndex({ index: rowIndex, viewPosition: edge === "start" ? 0 : 1, viewOffset: edge === "start" ? covered : 0, animated: false });
   };
@@ -391,7 +390,7 @@ export function createModelPicker(props: ModelPickerListProps) {
       onPanResponderRelease: (_event, gesture) =>
         finishDrag(() => {
           const favorites = model().filteredFavorites;
-          const target = Math.min(favorites.length - 1, Math.max(0, row.sectionIndex + Math.round(gesture.dy / ROW_HEIGHTS.model)));
+          const target = Math.min(favorites.length - 1, Math.max(0, row.sectionIndex + Math.round(gesture.dy / ROW_HEIGHTS.model())));
           const over = favorites[target];
           if (over && target !== row.sectionIndex) props.onReorderFavorite?.(row.entry, over);
         }),
@@ -407,7 +406,7 @@ export function createModelPicker(props: ModelPickerListProps) {
         finishDrag(() => {
           const headers = model().rows.filter((candidate): candidate is Extract<PickerRow, { kind: "header" }> => candidate.kind === "header" && candidate.providerId !== undefined);
           const from = headers.findIndex((header) => header.providerId === providerId);
-          const target = Math.min(headers.length - 1, Math.max(0, from + Math.round(gesture.dy / ROW_HEIGHTS["header-spaced"])));
+          const target = Math.min(headers.length - 1, Math.max(0, from + Math.round(gesture.dy / ROW_HEIGHTS["header-spaced"]())));
           const over = headers[target]?.providerId;
           if (over) reorderProviderIds(providerId, over);
         }),

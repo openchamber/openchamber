@@ -12,6 +12,7 @@ import { track } from "../state/bind";
 import { Checkbox } from "./checkbox";
 import { Icon } from "./icon";
 import { toast } from "./toast";
+import { scaled } from "./root-size";
 
 export type PlanTodosProps = {
   projectRef: ProjectRef;
@@ -129,12 +130,12 @@ export function PlanTodos(props: PlanTodosProps) {
           testID={id("list")}
           role="list"
           class="mt-1"
-          style={{ maxHeight: LIST_MAX_HEIGHT }}
+          style={{ maxHeight: scaled(LIST_MAX_HEIGHT) }}
           scrollbar={LIST_SCROLLBAR}
           contentClass={gutter() ? "w-full pe-2.5" : "w-full"}
           onLayout={({ bounds }) => listWidth.set(bounds.size.width)}
         >
-          <View onLayout={({ bounds }) => gutter.set(bounds.size.height > LIST_MAX_HEIGHT)}>
+          <View onLayout={({ bounds }) => gutter.set(bounds.size.height > scaled(LIST_MAX_HEIGHT))}>
             <Each of={linked()} key={(todo: ProjectTodoItem) => todo.id}>
               {(todo) => <PlanTodoRow todo={todo()} byId={byId()} toggle={toggle} testID={id(`row-${todo().id}`)} />}
             </Each>

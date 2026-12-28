@@ -468,7 +468,7 @@ function RunOverviewContent(props: { runKey: string; data: RunOverviewData; test
                       }}
                       label={t("multirun.overview.rename.aria")}
                       class="h-auto w-full rounded-md border border-border px-1.5 py-0.5 focus-within:ring-2 focus-within:ring-ring"
-                      inputClass="h-[24px] text-[16px] leading-[24px]"
+                      inputClass="h-[1.5rem] text-[16px] leading-[24px]"
                     />
                   </InputEscapeAction.Provider>
                 ) : (

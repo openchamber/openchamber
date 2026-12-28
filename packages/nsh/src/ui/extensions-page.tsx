@@ -482,7 +482,7 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
             placeholder={t("settings.extensions.add.placeholder")}
             label={t("settings.extensions.add.label")}
             class="h-8 min-w-0 flex-1 rounded-md ps-3"
-            inputClass={nativePaths() ? "pe-[48px]" : "pe-[24px]"}
+            inputClass={nativePaths() ? "pe-[3rem]" : "pe-[1.5rem]"}
             disabled={busy()}
           />
           <View class="absolute end-1 flex-row items-center gap-0.5">

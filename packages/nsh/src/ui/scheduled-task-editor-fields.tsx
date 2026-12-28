@@ -56,7 +56,7 @@ export function ScheduledTaskCheckField(props: ScheduledTaskCheckFieldProps) {
         placeholder={CHECK_COMMAND_EXAMPLE}
         accessibilityLabel={t(CHECK_LABEL)}
         resizeLabel={t("textarea.resizeHandleAria")}
-        class="h-[52px] min-h-[52px] max-h-[160px] font-mono text-[12.5px] leading-[18px]"
+        class="h-[3.25rem] min-h-[52px] max-h-[160px] font-mono text-[12.5px] leading-[18px]"
       />
       <Text testID={part("hint")} class="text-start text-[12.5px] leading-[18px] text-muted-foreground">
         {t("sessions.scheduledTasks.editor.check.hint")}

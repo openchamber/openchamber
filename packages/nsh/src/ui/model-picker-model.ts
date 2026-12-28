@@ -51,7 +51,6 @@ export type PickerRow =
   | { kind: "header"; key: string; group: RowGroup; sectionKey: string; spaced: boolean; collapsed: boolean; providerId?: string }
   | { kind: "model"; key: string; group: RowGroup | null; section: SectionKind; entry: ModelPickerEntry; navIndex: number; sectionIndex: number };
 
-export const STICKY_HEADER_OFFSET = 32;
 export const DEFAULT_MAX_HEIGHT = 400;
 export const LIST_FADE_SIZE = 12;
 export const CARD_DELAY = 450;

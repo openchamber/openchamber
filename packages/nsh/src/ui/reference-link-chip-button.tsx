@@ -41,7 +41,7 @@ export function ReferenceLinkChipButton(props: ReferenceLinkChipButtonProps) {
       accessibilityLabel={label().trim() || title()}
       accessibilityDescription={label().trim() ? title() || undefined : undefined}
       style={{ direction: "ltr", verticalAlign: "middle", height: em(1.3), marginVertical: em(-0.2) }}
-      class={`mx-px -my-[2.45px] h-[15.925px] min-h-0 min-w-0 max-w-full shrink flex-row items-center gap-1 whitespace-nowrap rounded-[7px] border border-oc-edge bg-background/50 px-1.5 text-[12.25px] leading-none ${props.linkColor ? "text-primary" : "text-foreground"} cursor-pointer transition-colors hover:border-foreground/40 ${FOCUS_FILL}`}
+      class={`mx-px -my-[0.153125rem] h-[0.9953125rem] min-h-0 min-w-0 max-w-full shrink flex-row items-center gap-1 whitespace-nowrap rounded-[7px] border border-oc-edge bg-background/50 px-1.5 text-[12.25px] leading-none ${props.linkColor ? "text-primary" : "text-foreground"} cursor-pointer transition-colors hover:border-foreground/40 ${FOCUS_FILL}`}
       tooltip={tooltip()}
       onPress={(event) => {
         if (props.openTrackerItem) {
@@ -54,7 +54,7 @@ export function ReferenceLinkChipButton(props: ReferenceLinkChipButtonProps) {
     >
       {(() => {
         const name = props.chip.icon;
-        return isRegisteredIcon(name) ? <Icon name={name} class={props.fontSize === undefined ? "size-[13.475px]" : `size-[${em(1.1)}px]`} /> : null;
+        return isRegisteredIcon(name) ? <Icon name={name} class={props.fontSize === undefined ? "size-[0.8421875rem]" : `size-[${em(1.1)}px]`} /> : null;
       })()}
       <Text class="min-w-0 shrink truncate leading-[18px]" style={{ writingDirection: "ltr", fontSize: em(1), lineHeight: em(1.5) }}>
         {label()}

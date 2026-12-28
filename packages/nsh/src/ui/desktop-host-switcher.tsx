@@ -287,12 +287,12 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
           <View class="flex-row items-center justify-between gap-3">
             <View class="min-w-0 flex-row items-baseline gap-1.5 text-[13.5px] leading-[20px]">
               <Text class="font-medium text-foreground">{t("desktopHostSwitcher.header.current")}</Text>
-              <Text class="max-w-[144px] truncate text-muted-foreground">{props.currentLabel ?? ""}</Text>
+              <Text class="max-w-[9rem] truncate text-muted-foreground">{props.currentLabel ?? ""}</Text>
               {props.defaultLabel != null ? (
                 <>
                   <Text class="text-muted-foreground/50">•</Text>
                   <Text class="font-medium text-foreground">{t("desktopHostSwitcher.header.default")}</Text>
-                  <Text class="max-w-[144px] truncate text-muted-foreground">{props.defaultLabel}</Text>
+                  <Text class="max-w-[9rem] truncate text-muted-foreground">{props.defaultLabel}</Text>
                 </>
               ) : null}
             </View>
@@ -424,7 +424,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
         else props.onSwitchModalClose?.();
       }}
     >
-      <DialogContent testID={part("switch-dialog")} class="w-[448px] max-w-none">
+      <DialogContent testID={part("switch-dialog")} class="w-[28rem] max-w-none">
         <DialogHeader>
           <View class="flex-row items-center gap-2">
             {modal().error ? <Icon name="loader-4" class="size-4" /> : <Spinner class="size-4" />}
@@ -459,7 +459,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
         </View>
       ) : (
         <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-          <DialogContent testID={props.testID} class={`w-[672px] max-w-none max-h-[${maxHeight()}px] flex-col gap-3 overflow-hidden`}>
+          <DialogContent testID={props.testID} class={`w-[42rem] max-w-none max-h-[${maxHeight()}px] flex-col gap-3 overflow-hidden`}>
             {content()}
           </DialogContent>
         </Dialog>

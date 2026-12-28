@@ -179,7 +179,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           autoFocus={false}
           accessibilityLabel={t("directoryExplorerDialog.actions.addProject")}
           accessibilityDescription={t("directoryExplorerDialog.description")}
-          class={`h-[576px] max-h-[${Math.round(windowSize().height * 0.8)}px] w-[720px] max-w-full flex-row gap-0 overflow-hidden p-0`}
+          class={`h-[36rem] max-h-[${Math.round(windowSize().height * 0.8)}px] w-[45rem] max-w-full flex-row gap-0 overflow-hidden p-0`}
         >
           <View testID={part(props.testID, "places")} class="w-44 shrink-0 flex-col gap-0.5 bg-oc-tile p-2 max-sm:w-32">
             <DialogTitle class="px-2 pb-2.5 pt-1.5">{t("directoryExplorerDialog.actions.addProject")}</DialogTitle>
@@ -191,7 +191,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
                 accessibilityLabel={place.label}
                 accessibilityState={{ pressed: place.pressed }}
                 onPress={place.onSelect}
-                class={`h-[30px] shrink-0 flex-row items-center gap-2 rounded-lg px-2 transition-colors ${place.startsGroup ? "mt-3" : ""} ${
+                class={`h-[1.875rem] shrink-0 flex-row items-center gap-2 rounded-lg px-2 transition-colors ${place.startsGroup ? "mt-3" : ""} ${
                   place.pressed ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground"
                 }`}
               >

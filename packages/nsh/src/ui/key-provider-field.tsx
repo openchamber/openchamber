@@ -96,7 +96,7 @@ function KeyProviderField(props: KeyProviderFieldProps) {
         info={t("settings.voice.page.providerKey.info")}
         descriptionPlacement="after"
         description={
-          <View testID={id ? `${id}-status` : undefined} accessibilityLiveRegion="polite" class="min-h-[18px] flex-row items-start gap-2">
+          <View testID={id ? `${id}-status` : undefined} accessibilityLiveRegion="polite" class="min-h-[1.125rem] flex-row items-start gap-2">
             <Text class="min-w-0 flex-1">{line}</Text>
             {action ? (
               <View class="shrink-0">

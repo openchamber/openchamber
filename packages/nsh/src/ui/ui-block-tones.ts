@@ -50,9 +50,9 @@ export const surroundingText = {
 
 export const BADGE = "w-fit self-start flex-row items-center rounded-full font-medium whitespace-nowrap";
 export const badgeSize = {
-  reply: "px-[5.69px] py-[0.71px] text-[11.375px] leading-[16.49px]",
-  phoneReply: "px-[6.5px] py-[0.81px] text-[13px] leading-[18.85px]",
-  document: "px-[6.5px] py-[0.81px] text-[13px] leading-[18.85px]",
+  reply: "px-[0.355625rem] py-[0.044375rem] text-[11.375px] leading-[16.49px]",
+  phoneReply: "px-[0.40625rem] py-[0.050625rem] text-[13px] leading-[18.85px]",
+  document: "px-[0.40625rem] py-[0.050625rem] text-[13px] leading-[18.85px]",
 } satisfies Record<BlockSurface, string>;
 export const SurfaceContext = context<BlockSurface>("document");
 

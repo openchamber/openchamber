@@ -36,7 +36,7 @@ export function LeadSection(props: {
         accessibilityLabel={t(section().title)}
         accessibilityState={{ expanded: expanded() }}
         onPress={() => expanded.set(!expanded())}
-        class="min-h-[40.8px] w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-interactive-hover/50 focus-visible:bg-interactive-hover/50 pointer-coarse:min-h-11"
+        class="min-h-[2.55rem] w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-interactive-hover/50 focus-visible:bg-interactive-hover/50 pointer-coarse:min-h-11"
       >
         <Icon name={section().icon} class="size-4 shrink-0 text-muted-foreground" />
         <Text class={cx(LEAD_META, "font-semibold text-foreground")}>{t(section().title)}</Text>

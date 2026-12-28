@@ -283,7 +283,7 @@ export function IntegrateCommitsSection(props: IntegrateCommitsSectionProps) {
                   />
                 </View>
                 {branches().length ? null : (
-                  <View class="absolute inset-x-0 top-[100px] ps-1 pe-2.5 py-1">
+                  <View class="absolute inset-x-0 top-[6.25rem] ps-1 pe-2.5 py-1">
                     <Text testID={id(`branches-group-${groupLabel()}`)} class="px-2 py-1.5 text-[16px] leading-[24px] font-medium text-muted-foreground">
                       {groupLabel()}
                     </Text>

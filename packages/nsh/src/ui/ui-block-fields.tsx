@@ -133,7 +133,7 @@ export function Slider(props: NodeProps) {
               const settled = Number(next.toPrecision(12));
               if (settled !== position()) form().setValue(value.name, String(settled));
             }}
-            class="absolute inset-x-0 -top-[5px] h-4 px-2"
+            class="absolute inset-x-0 -top-[0.3125rem] h-4 px-2"
             trackClass="h-4 w-full justify-center"
             indicatorClass="h-1.5 bg-transparent"
             rangeClass="bg-transparent"

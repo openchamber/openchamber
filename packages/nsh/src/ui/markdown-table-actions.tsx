@@ -17,7 +17,7 @@ type DownloadFormat = Exclude<TableFormat, "tsv">;
 const COPY_FORMATS = ["csv", "tsv", "md"] as const;
 const DOWNLOAD_FORMATS = ["csv", "md"] as const;
 const COPIED_FOR = 2000;
-export const TABLE_CONTROL = "h-6 w-[26px] shrink-0 flex-row items-center justify-center rounded-[5px] pointer-coarse:h-9 pointer-coarse:w-9";
+export const TABLE_CONTROL = "h-6 w-[1.625rem] shrink-0 flex-row items-center justify-center rounded-[5px] pointer-coarse:h-9 pointer-coarse:w-9";
 export const PRESSED_TABLE_CONTROL = "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection hover:text-interactive-selection-foreground active:bg-interactive-selection";
 
 const escapeCell = (text: string) => text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");

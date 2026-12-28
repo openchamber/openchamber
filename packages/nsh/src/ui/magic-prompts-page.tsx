@@ -13,6 +13,7 @@ import { textDirection } from "./composer-context-model";
 import { ProjectLabel } from "./draft-target-selectors";
 import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
+import { scaled } from "./root-size";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SettingsChipGroup, SettingsSection, SettingsStackedField } from "./settings-section";
 import { Textarea } from "./textarea";
@@ -472,7 +473,7 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
           accessibilityLabel={translate(block.titleKey)}
           value={draft()}
           fieldMinHeight={touchType() ? undefined : 220}
-          outerClass="h-[250px] max-[1025px]:pointer-coarse:h-[86px]"
+          outerClass={`h-[${220 + scaled(30)}px] max-[1025px]:pointer-coarse:h-[86px]`}
           class="text-start font-mono text-sm leading-[20px] min-h-[220px] max-[1025px]:pointer-coarse:min-h-[56px]"
           onChange={(value) => setDraft(target, block.id, value)}
         />

@@ -88,7 +88,7 @@ function EndpointField(props: {
             autoCapitalize="none"
             disabled={props.disabled}
             readonly={props.disabled}
-            class="h-[21px] flex-1 bg-transparent text-[13.5px] text-surface-elevated-foreground selection:bg-interactive-selection"
+            class="h-[1.3125rem] flex-1 bg-transparent text-[13.5px] text-surface-elevated-foreground selection:bg-interactive-selection"
           />
         </View>
       </SettingsStackedField>

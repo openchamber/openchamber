@@ -43,8 +43,8 @@ const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 const INSET = {
   "inset-e-1": "end-1",
-  "inset-e-[calc(1.625rem*var(--padding-scale,1))]": "end-[26px]",
-  "inset-e-[calc(2.625rem*var(--padding-scale,1))]": "end-[42px]",
+  "inset-e-[calc(1.625rem*var(--padding-scale,1))]": "end-[1.625rem]",
+  "inset-e-[calc(2.625rem*var(--padding-scale,1))]": "end-[2.625rem]",
 } satisfies Record<SessionRowActionsProps["layout"]["actionsInsetClass"], string>;
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);

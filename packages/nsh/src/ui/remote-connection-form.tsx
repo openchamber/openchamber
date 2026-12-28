@@ -301,14 +301,14 @@ export function RemoteConnectionForm(props: RemoteConnectionFormProps) {
                 <View class="gap-4">
                   <View>
                     <View class="h-6 pt-1">
-                      <Text testID={id("url-caption")} class={`${BODY} h-[17px] self-start text-foreground`}>{t("onboarding.remoteConnection.field.serverAddress")}</Text>
+                      <Text testID={id("url-caption")} class={`${BODY} h-[1.0625rem] self-start text-foreground`}>{t("onboarding.remoteConnection.field.serverAddress")}</Text>
                     </View>
                     <Input testID={id("url")} label={t("onboarding.remoteConnection.field.serverAddress")} value={url()} disabled={testing()}
                       placeholder={t("onboarding.remoteConnection.field.serverAddressPlaceholder")} onChange={changeUrl} />
                   </View>
                   <View>
                     <View class="h-6 pt-1">
-                      <Text testID={id("label-caption")} class={`${BODY} h-[17px] self-start text-foreground`}>{t("onboarding.remoteConnection.field.nameOptional")}</Text>
+                      <Text testID={id("label-caption")} class={`${BODY} h-[1.0625rem] self-start text-foreground`}>{t("onboarding.remoteConnection.field.nameOptional")}</Text>
                     </View>
                     <Input testID={id("label")} label={t("onboarding.remoteConnection.field.nameOptional")} value={label()} disabled={testing()}
                       placeholder={t("onboarding.remoteConnection.field.namePlaceholder")} onChange={(value) => label.set(value)} />

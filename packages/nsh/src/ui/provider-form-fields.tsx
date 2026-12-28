@@ -55,7 +55,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
   const renderField = (field: () => FormField) => {
     const first = untracked(field);
     const fieldLabelText = () => (
-      <View class="min-h-6 pt-[3px]">
+      <View class="min-h-6 pt-[0.1875rem]">
         <Text testID={partID(first, "label")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
           {label(field())}
         </Text>
@@ -175,7 +175,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
                 onChange={setValue}
                 placeholder={placeholder() ?? t("settings.providers.page.auth.field.otherPlaceholder")}
                 label={label(field())}
-                class="max-w-[384px]"
+                class="max-w-[24rem]"
                 inputClass="text-xs"
                 autoFocus
               />
@@ -189,7 +189,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
             onChange={setValue}
             placeholder={placeholder()}
             label={label(field())}
-            class="max-w-[384px]"
+            class="max-w-[24rem]"
             inputClass="text-xs"
           />
         </If>

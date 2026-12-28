@@ -6,16 +6,9 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { touchType } from "../host/touch-type";
 import { select } from "../state/bind";
-import { currentTheme, setChatTextScale, setRootSize, type GroupText, type InterfaceSizes, type TailwindTheme } from "../ui/root-size";
+import { currentTheme, setChatTextScale, setRootSize, type GroupText, type InterfaceSizes, type TailwindTheme, SNAPPED_LINES } from "../ui/root-size";
 
 const ROOT_FONT_SIZE = 16;
-const SNAPPED_LINES = [
-  { line: 17, text: 12, ratio: 1.45 },
-  { line: 18, text: 12.5, ratio: 1.45 },
-  { line: 20, text: 13.5, ratio: 1.45 },
-  { line: 23, text: 16, ratio: 1.45 },
-  { line: 26, text: 16, ratio: 1.625 },
-];
 const CHAT_TEXT = [12, 12.5, 13.5, 14];
 const CHAT_LINES = [
   ...SNAPPED_LINES.filter(({ line }) => line < 23),

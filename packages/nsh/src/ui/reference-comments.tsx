@@ -127,7 +127,7 @@ function ThreadRest(props: {
     if (view() === "editing") return props.body();
     if (view() === "folded") {
       return (
-        <View tooltip={rowTooltip(t("contextTooltips.tracker.showThread"))} class="min-h-[26px] flex-row items-start">
+        <View tooltip={rowTooltip(t("contextTooltips.tracker.showThread"))} class="min-h-[1.625rem] flex-row items-start">
           <View
             testID={part(props.testID, "show")}
             role="button"

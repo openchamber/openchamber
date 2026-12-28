@@ -130,7 +130,7 @@ export function DesktopConnectionRecovery(props: DesktopConnectionRecoveryProps)
 
   return (
     <View testID={props.testID} class="h-full flex-col items-center justify-center p-8">
-      <View class="w-full max-w-[448px] gap-6">
+      <View class="w-full max-w-[28rem] gap-6">
         <View class="items-center gap-3 text-center">
           <View testID={id("badge")} accessibilityElementsHidden class="rounded-full bg-status-warning p-3 text-status-warning opacity-15">
             <Icon name={remote() ? "server" : "macbook"} class="size-8" />
@@ -138,7 +138,7 @@ export function DesktopConnectionRecovery(props: DesktopConnectionRecoveryProps)
           <Text testID={id("title")} role="header" accessibilityLevel={1} accessibilityLabel={title()} class="text-[20px] leading-[28px] font-semibold text-foreground">
             {title()}
           </Text>
-          <Text testID={id("description")} class="max-w-[384px] text-center text-[14px] leading-[20px] text-muted-foreground">
+          <Text testID={id("description")} class="max-w-[24rem] text-center text-[14px] leading-[20px] text-muted-foreground">
             {description()}
           </Text>
         </View>

@@ -128,7 +128,7 @@ export function LeadScope(props: {
     return (
       <View class="gap-4">
         <If when={overall && intro()}>
-          <View testID={id("intro")} class="gap-2 rounded-[10.4px] bg-oc-tile px-4 py-[14.4px]">
+          <View testID={id("intro")} class="gap-2 rounded-[10.4px] bg-oc-tile px-4 py-[0.9rem]">
             <View class="flex-row items-center gap-2">
               <If when={!(props.summaryTab && presentation().summary)}>
                 <Text role="header" class={cx(LEAD_META, "font-semibold text-foreground")}>{introTitle()}</Text>

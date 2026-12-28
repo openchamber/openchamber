@@ -143,7 +143,7 @@ export function SkillAutocomplete(props: SkillAutocompleteProps) {
             })}
           </View>
         ) : props.skillsLoading ? (
-          <View class={`${mobile() ? "min-h-[35px]" : "min-h-8"} justify-center`}><AutocompleteLoadingRow mobile={mobile()} /></View>
+          <View class={`${mobile() ? "min-h-[2.1875rem]" : "min-h-8"} justify-center`}><AutocompleteLoadingRow mobile={mobile()} /></View>
         ) : (
           <Text class={`px-2 py-1.5 ${autocompleteRowText(mobile())} text-muted-foreground`}>{t("chat.autocomplete.skillsEmpty")}</Text>
         )}

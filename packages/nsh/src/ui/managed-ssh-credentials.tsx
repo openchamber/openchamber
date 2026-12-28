@@ -282,7 +282,7 @@ export function ManagedSshCredentials(props: ManagedSshCredentialsProps) {
         role={statusLine()?.tone === "error" ? "alert" : undefined}
         accessibilityLiveRegion={statusLine()?.tone === "error" ? "assertive" : "polite"}
         tooltip={statusLine()?.text ? <TooltipContent><Text>{statusLine()?.text}</Text></TooltipContent> : undefined}
-        class={cx(SETTINGS_HELPER_CLASS, "min-h-[18px] truncate", statusLine() && STATUS_TONE_CLASS[statusLine()!.tone])}
+        class={cx(SETTINGS_HELPER_CLASS, "min-h-[1.125rem] truncate", statusLine() && STATUS_TONE_CLASS[statusLine()!.tone])}
       >
         {statusLine()?.text ?? ""}
       </Text>

@@ -138,7 +138,7 @@ export function InProgressOperationBanner(props: InProgressOperationBannerProps)
           <Text testID={id("description")} class={`break-words ${MICRO}`}>{description()}</Text>
         </View>
         <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text testID={id("hint")} class={`min-w-[192px] flex-1 ${MICRO}`}>
+          <Text testID={id("hint")} class={`min-w-[12rem] flex-1 ${MICRO}`}>
             {t(conflicts() ? "gitView.operation.resolveConflictsHint" : "gitView.operation.readyToContinueHint")}
           </Text>
           <View class="shrink-0 flex-row items-center gap-1.5">

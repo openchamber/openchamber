@@ -177,7 +177,7 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
       <Image
         src={loaded.src}
         accessibilityLabel={alt || name}
-        class={mode === "document" ? "object-fill" : props.fill || (gallery && natural()) ? "w-full rounded-lg" : "max-h-[480px] max-w-full rounded-lg"}
+        class={mode === "document" ? "object-fill" : props.fill || (gallery && natural()) ? "w-full rounded-lg" : "max-h-[30rem] max-w-full rounded-lg"}
         // Read in the prop's own JSX expression, so a size arriving restyles the image instead of making it again.
         style={mode === "document" ? documentSize() || undefined : aspect()}
         onLoad={(event: { size: MediaSize }) => {
@@ -239,7 +239,7 @@ export function MarkdownImageRow(props: { media: MediaDocument; images: readonly
     return { flexGrow: ratio, flexShrink: 1, flexBasis: 0, minWidth: 128 * ratio, maxWidth: Math.min(size.width, 480 * ratio) };
   };
   return (
-    <View class={cx(props.class, "flex-row flex-wrap items-start", ready() ? "gap-2" : "gap-x-[3px]")} style={rowStyle()}>
+    <View class={cx(props.class, "flex-row flex-wrap items-start", ready() ? "gap-2" : "gap-x-[0.1875rem]")} style={rowStyle()}>
       {props.images.map((image, index) => (
         <View class={ready() ? undefined : "max-w-full"} style={itemStyle(index)}>
           <MarkdownMedia media={props.media} image={image} linked={false} fill={ready()} onSize={(size) => report(index, size)} />

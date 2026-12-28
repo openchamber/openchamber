@@ -115,7 +115,7 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
       open={open()}
       onOpenChange={changeOpen}
       align="start"
-      contentClass={`max-h-96 flex-col overflow-hidden p-0 ${props.onPickCustom ? "min-w-64" : "w-[368px]"}`}
+      contentClass={`max-h-96 flex-col overflow-hidden p-0 ${props.onPickCustom ? "min-w-64" : "w-[23rem]"}`}
       trigger={trigger()}
     >
       <View class="min-h-0 flex-1 flex-col">
@@ -124,7 +124,7 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
           items={items()}
           shouldFilter={false}
           fitContent
-          listClass="max-h-[313px] p-1"
+          listClass="max-h-[19.5625rem] p-1"
           autoFocus
           placeholder={searchLabel()}
           accessibilityLabel={searchLabel()}

@@ -145,7 +145,7 @@ function TableRows(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?:
               onPress={detail ? () => toggle(index) : undefined}
             >
               {props.columns.map((column, columnIndex) => (
-                <View class={cx("min-w-0 flex-1 px-2 py-1.5", column.numeric && columnIndex > 0 && "items-end", columnIndex > 0 && column.badges && row.cells[column.key] && "pb-[11px]")}>
+                <View class={cx("min-w-0 flex-1 px-2 py-1.5", column.numeric && columnIndex > 0 && "items-end", columnIndex > 0 && column.badges && row.cells[column.key] && "pb-[0.6875rem]")}>
                   {columnIndex === 0 ? (
                     <View class="min-w-0 flex-row items-start gap-1">
                       {detail ? (
@@ -260,7 +260,7 @@ function ResultTree(props: { node: ResultNode; compact?: boolean; path?: readonl
         <View class={`flex-col gap-0.5 ps-4 ${META}`}>
           {node.items.map((item) => (
             <View class="relative min-w-0">
-              <View class="absolute start-[-14px] top-[7px] size-[4px] rounded-full bg-foreground" />
+              <View class="absolute start-[-0.875rem] top-[0.4375rem] size-[0.25rem] rounded-full bg-foreground" />
               <ResultTree node={item} compact />
             </View>
           ))}

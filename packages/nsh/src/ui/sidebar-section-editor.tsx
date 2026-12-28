@@ -257,7 +257,7 @@ export function SectionEditor(props: { model: Model; initial: CustomSidebarSecti
               testID={model.partID(`add-${category}-menu`)}
               side="bottom"
               align="start"
-              contentClass="max-h-[320px] min-w-[200px]"
+              contentClass="max-h-[20rem] min-w-[200px]"
               trigger={
                 <View testID={model.partID(`add-${category}`)} role="button" accessibilityLabel={addLabel()} class={ADD_VALUE_CLASS}>
                   <Icon name="add" class="size-3" />
@@ -326,7 +326,7 @@ export function SectionEditor(props: { model: Model; initial: CustomSidebarSecti
               testID={model.partID("add-condition-menu")}
               side="bottom"
               align="start"
-              contentClass="max-h-[320px] min-w-[180px]"
+              contentClass="max-h-[20rem] min-w-[180px]"
               trigger={
                 <View
                   testID={model.partID("add-condition")}

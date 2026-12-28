@@ -13,6 +13,7 @@ import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { InlineDictationButton } from "./inline-dictation-button";
 import { Tooltip } from "./tooltip";
+import { scaled } from "./root-size";
 
 export type SelectionCommentInputProps = {
   value: string;
@@ -108,7 +109,7 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
         <View
           class={cx("col-start-1", dictating() ? "row-start-2" : "row-start-1", stacked() ? "col-span-full pe-3" : dictating() && "col-span-2")}
           onLayout={(event) => {
-            if (props.value && !untracked(wraps) && event.bounds.size.height - FIELD_PADDING > LINE_HEIGHT * 1.5) wraps.set(true);
+            if (props.value && !untracked(wraps) && event.bounds.size.height - scaled(FIELD_PADDING) > scaled(LINE_HEIGHT) * 1.5) wraps.set(true);
           }}
         >
           <CommentTextEditor

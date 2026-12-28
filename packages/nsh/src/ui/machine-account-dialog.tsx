@@ -240,7 +240,7 @@ export function MachineAccountDialog(props: MachineAccountDialogProps) {
             testID={id("status")}
             accessibilityLiveRegion="polite"
             accessibilityLabel={[jobFailure(), requestFailure()].filter(Boolean).join(" ") || undefined}
-            class={`min-h-[18px] max-[1025px]:pointer-coarse:min-h-[23px] text-destructive ${META}`}
+            class={`min-h-[1.125rem] max-[1025px]:pointer-coarse:min-h-[1.4375rem] text-destructive ${META}`}
           >
             <If when={error()}><Text testID={id("job-error")} style={{ writingDirection: "auto" }}>{jobFailure()}</Text></If>
             <If when={requestFailure()}><Text testID={id("request-error")} style={{ writingDirection: "auto" }}>{requestFailure()}</Text></If>

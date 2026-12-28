@@ -23,7 +23,7 @@ export type AssistantTextPartProps = {
 
 type TextLikePart = Extract<Part, { type: "text" | "reasoning" }>;
 
-const continuedGap = (text: string) => (/^\s*(#{1,6}\s|[^\n]+\n(=+|-+)\s*(\n|$))/.test(text) ? "mt-5" : "mt-[10.4px]");
+const continuedGap = (text: string) => (/^\s*(#{1,6}\s|[^\n]+\n(=+|-+)\s*(\n|$))/.test(text) ? "mt-5" : "mt-[0.65rem]");
 
 const textPart = (part: Part): TextLikePart | null => (part.type === "text" || part.type === "reasoning" ? part : null);
 

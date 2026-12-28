@@ -378,7 +378,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
         onSelect={renaming() ? undefined : select}
         chevron={chevron()}
         firstLine={renaming()
-          ? renameForm(() => 0, `h-[20px] pe-0 ${LABEL}`)
+          ? renameForm(() => 0, `h-[1.25rem] pe-0 ${LABEL}`)
           : (
             <>
               {leadMarker()}

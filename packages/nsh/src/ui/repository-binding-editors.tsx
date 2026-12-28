@@ -329,7 +329,7 @@ export function AuxiliaryBindingSettings(props: AuxiliaryBindingSettingsProps) {
                 placeholder={t("settings.sourceControl.transport.remoteLabel")}
                 disabled={!read?.binding || busy || blocked}
                 options={readyRemotes.map((entry) => ({ value: entry.name, title: entry.name }))}
-                triggerClass="w-fit max-w-[216px]"
+                triggerClass="w-fit max-w-[13.5rem]"
                 onValueChange={(value) => {
                   parentRemote.set(value);
                   selectedRequirement.set("");
@@ -348,7 +348,7 @@ export function AuxiliaryBindingSettings(props: AuxiliaryBindingSettingsProps) {
                   placeholder={t("gitView.hydration.chooseEndpoint")}
                   disabled={busy}
                   options={requirements.map((entry) => ({ value: keyOf(entry), title: `${entry.path} · ${kindLabel(entry.kind)} · ${entry.endpoint.displayUrl}` }))}
-                  triggerClass="w-fit max-w-[216px]"
+                  triggerClass="w-fit max-w-[13.5rem]"
                   onValueChange={(value) => selectedRequirement.set(value)}
                 />
               </SettingsStackedField>

@@ -18,7 +18,7 @@ import { ContextPanelHeaderSlotProvider, createContextPanelHeaderSlot, useInCont
 import type { ContextPanelHeaderSlot } from "./context-panel-header-slot";
 import { ContextPanelRevealMenuItem } from "./context-panel-reveal-menu-item";
 import type { ContextPanelRevealMenuItemProps } from "./context-panel-reveal-menu-item";
-import { CLOSED_ZONE_SIZE, clampContextZoneSize, contextZoneSize, draggedTreeWidth } from "./context-panel-size";
+import { clampContextZoneSize, closedZoneSize, contextZoneSize, draggedTreeWidth } from "./context-panel-size";
 import { ContextPanelContent } from "./context-sidebar-tab";
 import { ContextZoneWindowButtons } from "./context-zone-window-buttons";
 import { edgePress } from "./edge-press";
@@ -40,6 +40,7 @@ import { WorkflowsPanel } from "./workflows-panel";
 import { ZoneMoveMenuItems } from "./zone-move-menu-items";
 import { PageRoot } from "../web/page/page-root";
 import type { TabDragOut } from "./zone-drag";
+import { scaled } from "./root-size";
 
 type PanelTab = { tab: ContextPanelTab; item: SortableTabsStripProps["items"][number] };
 
@@ -181,20 +182,20 @@ export function ContextPanel(props: ContextPanelProps) {
     });
   };
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
-  const closedSize = () => props.variant ? 0 : CLOSED_ZONE_SIZE[zone()];
+  const closedSize = () => props.variant ? 0 : closedZoneSize(zone());
   const startMargin = () => {
     if (center() || (zone() !== "right" && props.besideSidebar)) return 0;
-    if (zone() === "left") return 6;
-    return zone() === "bottom" && props.leftZoneShown ? 0 : 8;
+    if (zone() === "left") return scaled(6);
+    return zone() === "bottom" && props.leftZoneShown ? 0 : scaled(8);
   };
-  const endMargin = () => zone() === "left" ? 8 : 6;
+  const endMargin = () => scaled(zone() === "left" ? 8 : 6);
   let lastOpenSize = untracked(size);
   const cardSize = computed(() => {
     if (open()) lastOpenSize = size();
     return lastOpenSize;
   });
   const bodyWidth = () => vertical() ? undefined : Math.max(0, cardSize() - startMargin() - endMargin());
-  const bodyHeight = () => vertical() && !center() ? Math.max(0, cardSize() - 16) : undefined;
+  const bodyHeight = () => vertical() && !center() ? Math.max(0, cardSize() - scaled(16)) : undefined;
   const visible = () => open() && props.exposed !== false;
 
   const layoutAnimations = select(useUIStore, (state) => state.layoutAnimations);

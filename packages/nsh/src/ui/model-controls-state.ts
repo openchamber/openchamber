@@ -24,15 +24,12 @@ import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { MainCollisionBoundary } from "./dropdown-menu/main-collision-boundary";
 import {
-  MODEL_LIST_MAX_HEIGHT,
-  MODEL_LIST_MIN_HEIGHT,
-  MODEL_MENU_CHROME_HEIGHT,
   READY,
   type ModelControlsModelSelectOptions,
   type ModelControlsProps,
   type ProviderModel,
 } from "./model-controls-model";
-import { createModelControlsFit } from "./model-controls.fit";
+import { createModelControlsFit, modelListHeight } from "./model-controls.fit";
 import { createOpenWhenReady } from "./open-when-ready";
 import { createPopupSide, onPopupClosed } from "./popup-side";
 
@@ -79,10 +76,7 @@ export function createModelControls(props: ModelControlsProps) {
   const agentSelectionReady = () => Boolean(uiAgentName()) || (selection() ? canSelectAgent() : defaultsLoaded() && agentsResolved());
 
   const modelMenuRoom = signal<number | null>(null);
-  const modelListMaxHeight = () => {
-    const room = modelMenuRoom();
-    return room === null ? MODEL_LIST_MAX_HEIGHT : Math.max(MODEL_LIST_MIN_HEIGHT, Math.min(MODEL_LIST_MAX_HEIGHT, room - MODEL_MENU_CHROME_HEIGHT));
-  };
+  const modelListMaxHeight = () => modelListHeight(modelMenuRoom());
   const localSelectorOpen = signal(false);
   const isModelSelectorOpen = () =>
     selection() ? props.modelSelectorOpen ?? localSelectorOpen() : globalSelectorOpen();
@@ -138,7 +132,7 @@ export function createModelControls(props: ModelControlsProps) {
   const { sizeVariant, measure: measureControls, fit } = createModelControlsFit(() => (isMobile() ? "mobile" : props.isVSCodeRuntime ? "vscode" : "default"));
   const buttonHeight = () => (sizeVariant() === "mobile" ? "h-9" : sizeVariant() === "vscode" ? "h-6" : "h-8 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9");
   const controlIconSize = () => (sizeVariant() === "mobile" ? "size-5" : "size-4");
-  const providerLogoSize = () => (sizeVariant() === "mobile" ? "size-[21px]" : "size-[1.0625rem]");
+  const providerLogoSize = () => (sizeVariant() === "mobile" ? "size-[1.3125rem]" : "size-[1.0625rem]");
   const controlTextSize = () => `${isCompact() ? "text-[12px] leading-[17px]" : "text-[12.5px] leading-[18px]"} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`;
   const inlineGapClass = () => (sizeVariant() === "mobile" ? "gap-x-1" : sizeVariant() === "vscode" ? "gap-x-2" : "gap-x-4");
 

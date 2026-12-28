@@ -112,7 +112,7 @@ function VoiceModelRow(props: Actions & { row: Accessor<ModelRow> }) {
         )}
       </View>
       {expanded() && detailed() ? (
-        <View class={cx("gap-2 pb-3 pt-1", props.onSelect ? "ps-11" : "ps-[22px]")}>
+        <View class={cx("gap-2 pb-3 pt-1", props.onSelect ? "ps-11" : "ps-[1.375rem]")}>
           {model().accuracy ? (
             <Text class={SETTINGS_HELPER_CLASS}>{`${t("settings.voice.page.stt.meta.accuracy")} ${formatNumberToLocaleString(model().accuracy ?? 0)}/5 · ${t("settings.voice.page.stt.meta.speed")} ${formatNumberToLocaleString(model().speed ?? 0)}/5`}</Text>
           ) : null}

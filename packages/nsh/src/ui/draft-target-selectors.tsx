@@ -33,13 +33,14 @@ import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from "./mobile-
 import { rem } from "./root-size";
 import { Tooltip } from "./tooltip";
 import { takesTooltipPress } from "./tooltip-hold";
+import { scaled, textLine } from "./root-size";
 
 export { ProjectIcon, ProjectLabel } from "./draft-project-label";
 
 const ADD_PROJECT_ITEM = "__add_project__";
 const LOCAL_MACHINE = "local";
 const PROJECT_SEARCH_HEIGHT = 32;
-const PROJECT_ROW_HEIGHT = 30;
+const projectRowHeight = () => scaled(12) + textLine(18);
 const PROJECT_EMPTY_HEIGHT = 68;
 const PROJECT_POPUP_MAX_HEIGHT = 600;
 
@@ -204,8 +205,8 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
   const projectPopupHeight = () => {
     const rows = projectItems().length;
     // React's cap: min(600px, 100vh - 10rem).
-    const cap = Math.max(PROJECT_SEARCH_HEIGHT + PROJECT_ROW_HEIGHT, Math.min(PROJECT_POPUP_MAX_HEIGHT, windowSize().height - 160));
-    return Math.min(PROJECT_SEARCH_HEIGHT + (rows > 0 ? rows * PROJECT_ROW_HEIGHT + 8 : PROJECT_EMPTY_HEIGHT), cap);
+    const cap = Math.max(scaled(PROJECT_SEARCH_HEIGHT) + projectRowHeight(), Math.min(PROJECT_POPUP_MAX_HEIGHT, windowSize().height - scaled(160)));
+    return Math.min(scaled(PROJECT_SEARCH_HEIGHT) + (rows > 0 ? rows * projectRowHeight() + scaled(8) : scaled(PROJECT_EMPTY_HEIGHT)), cap);
   };
   const projectItems = (): CommandListItem[] => [
     ...filteredProjects().map((project) => ({ id: project.id, label: displayLabel(project), checked: project.id === props.selectedProject.id })),
@@ -362,7 +363,7 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
               const project = filteredProjects().find((entry) => entry.id === item.id);
               return (
                 <View class="min-w-0 flex-1 flex-row items-center gap-2">
-                  <View class="min-h-[22px] min-w-0 flex-1 justify-center">{project ? <ProjectLabel project={project} theme={props.theme} glyphClass="size-4 shrink-0" /> : null}</View>
+                  <View class="min-h-[1.375rem] min-w-0 flex-1 justify-center">{project ? <ProjectLabel project={project} theme={props.theme} glyphClass="size-4 shrink-0" /> : null}</View>
                   {item.checked ? <Icon name="check" class="size-4 shrink-0 text-muted-foreground" /> : null}
                 </View>
               );

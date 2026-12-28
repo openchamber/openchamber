@@ -15,7 +15,7 @@ import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { TooltipView } from "./tooltip-hold";
 
-const ROW_CLASS = "group relative h-[26px] flex-row items-center text-[12.5px] leading-[18px]";
+const ROW_CLASS = "group relative h-[1.625rem] flex-row items-center text-[12.5px] leading-[18px]";
 const ROW_END_CLASSNAME = "justify-end pe-2";
 const REVIEWED_ROW_END_CLASSNAME = "justify-end pe-1";
 const GROUP_HOVER_ROW = "group-hover:bg-interactive-hover group-hover:text-foreground";

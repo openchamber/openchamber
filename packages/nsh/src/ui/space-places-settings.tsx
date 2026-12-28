@@ -50,7 +50,7 @@ type Mutation<T> = { kind: "idle" } | { kind: "working" } | { kind: "done"; valu
 const SSH_PLACE = "docker-ssh";
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const STATUS = `flex-row items-start gap-1.5 ${META}`;
-const FIELD = "min-w-[224px] max-w-[384px] flex-1";
+const FIELD = "min-w-[14rem] max-w-[24rem] flex-1";
 
 function readOnChange<T>(load: (abort: AbortSignal) => Promise<T> | undefined) {
   const turn = signal(0);

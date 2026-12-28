@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useId, useState } from "react";
 import type { InputRef, Size } from "nsh";
+import { scaled } from "../../ui/root-size";
 
 const LINE_HEIGHT = 20;
 const VERTICAL_PADDING = 12;
@@ -53,7 +54,7 @@ export function useQuoteCommentEditor(
   const onContentSizeChange = ({ size }: { size: Size }) => {
     if (!editing) return;
     setContentHeight(Math.max(LINE_HEIGHT, Math.ceil(size.height)));
-    if (hasText && size.height > LINE_HEIGHT * 1.5) setStacked(true);
+    if (hasText && size.height > scaled(LINE_HEIGHT) * 1.5) setStacked(true);
   };
 
   return {
@@ -62,7 +63,7 @@ export function useQuoteCommentEditor(
     fieldKey,
     dictating: options.dictating ?? false,
     stacked: hasText && stacked,
-    height: Math.min(contentHeight + VERTICAL_PADDING, MAX_FIELD_HEIGHT),
+    height: Math.min(contentHeight + scaled(VERTICAL_PADDING), MAX_FIELD_HEIGHT),
     onContentSizeChange,
   };
 }

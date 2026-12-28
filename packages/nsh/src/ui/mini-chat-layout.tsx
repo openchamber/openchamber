@@ -152,7 +152,7 @@ function MiniChatHeader(props: MiniChatLayoutProps) {
         return usage ? (
           <ContextUsageDisplay testID={part(props.testID, "usage")} reading={toContextUsageReading(usage)}
             contextLimit={usage.contextLimit} outputLimit={usage.outputLimit ?? 0} hideIcon showPercentIcon
-            class="h-9 shrink-0 ps-1 pe-1" valueClass="font-semibold leading-none" percentIconClass="size-[18px]" strings={contextStrings()} />
+            class="h-9 shrink-0 ps-1 pe-1" valueClass="font-semibold leading-none" percentIconClass="size-[1.125rem]" strings={contextStrings()} />
         ) : null;
       })()}
       <Tooltip content={<Text>{t(pinned() ? "miniChat.actions.unpin" : "miniChat.actions.pin")}</Text>}>

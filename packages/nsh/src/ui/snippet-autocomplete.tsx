@@ -13,6 +13,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { animateHeightOn } from "./size-morph";
+import { scaled, textLine } from "./root-size";
 
 export type SnippetAutocompleteHandle = { takesTab: () => boolean; handleKeyDown: (key: string) => boolean };
 
@@ -38,7 +39,7 @@ const NO_ROW = -1;
 
 type PickerAction = { id: string; label: string; icon: IconName; run: () => void };
 
-const LIST_PADDING = 4;
+const listPadding = () => scaled(4);
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
@@ -102,11 +103,11 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
   };
 
   effect(() => {
-    const top = LIST_PADDING + selectedIndex() * autocompleteRowHeight(mobile());
+    const top = listPadding() + selectedIndex() * autocompleteRowHeight(mobile());
     const bottom = top + autocompleteRowHeight(mobile());
     if (selectedIndex() === NO_ROW || !scroller || viewport === 0) return;
-    if (top < scrollY) scroller.scrollTo({ y: top - LIST_PADDING, animated: false });
-    else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom + LIST_PADDING - viewport, animated: false });
+    if (top < scrollY) scroller.scrollTo({ y: top - listPadding(), animated: false });
+    else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom + listPadding() - viewport, animated: false });
   });
 
   const chooseSnippet = (snippet: Snippet) => {

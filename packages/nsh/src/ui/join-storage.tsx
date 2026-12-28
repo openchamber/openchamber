@@ -113,7 +113,7 @@ function CodeBlock(props: { enrolment: Enrolment; qr: string | null; testID?: st
           testID={part(props.testID, "show-typed")}
           size="xs"
           variant="ghost"
-          class="mt-[1.5px] px-0 max-[1025px]:pointer-coarse:mt-0"
+          class="mt-[0.09375rem] px-0 max-[1025px]:pointer-coarse:mt-0"
           onPress={() => typed.set(true)}
           label={t("settings.account.storage.code.showTyped")}
         />
@@ -208,7 +208,7 @@ export function JoinStorage(props: JoinStorageProps) {
       </View>
       {withKit() ? (
         <View>
-          <Text testID={part(props.testID, "kit-label")} class={`pt-[4.5px] pb-[1.5px] ${META}`}>
+          <Text testID={part(props.testID, "kit-label")} class={`pt-[0.28125rem] pb-[0.09375rem] ${META}`}>
             {t("settings.account.storage.join.kitLabel")}
           </Text>
           <View class="flex-row flex-wrap items-center gap-2">
@@ -219,7 +219,7 @@ export function JoinStorage(props: JoinStorageProps) {
               onSubmit={restore}
               label={t("settings.account.storage.join.kitLabel")}
               placeholder={t("settings.account.storage.join.kitPlaceholder")}
-              class="w-[416px] max-w-full"
+              class="w-[26rem] max-w-full"
               inputClass="font-mono uppercase"
             />
             <Button

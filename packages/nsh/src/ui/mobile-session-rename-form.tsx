@@ -113,7 +113,7 @@ export function MobileSessionRenameForm(props: MobileSessionRenameFormProps) {
         onSubmit={({ text }) => {
           if (!composing()) commit(text);
         }}
-        class="h-[23px] min-w-0 min-h-0 flex-1 bg-transparent text-[16px] leading-[23px] text-foreground outline-none placeholder:text-muted-foreground"
+        class="h-[1.4375rem] min-w-0 min-h-0 flex-1 bg-transparent text-[16px] leading-[23px] text-foreground outline-none placeholder:text-muted-foreground"
       />
       {props.aiRename ? (
         <RenameAction

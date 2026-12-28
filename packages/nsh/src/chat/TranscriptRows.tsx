@@ -80,7 +80,7 @@ function SelectionMark(props: { kind: "prompt" | "answer"; selection?: () => Row
     return (
       <>
       {cover}
-      <View class={`absolute -start-9 z-10 size-5 items-center justify-center ${props.kind === "prompt" ? "top-[15px]" : "top-[3px]"}`}>
+      <View class={`absolute -start-9 z-10 size-5 items-center justify-center ${props.kind === "prompt" ? "top-[0.9375rem]" : "top-[0.1875rem]"}`}>
         <Checkbox
           checked={props.selection?.()?.selected ?? false}
           onChange={() => toggle()}

@@ -95,7 +95,7 @@ function SignInForm(props: {
               autoCorrect={false}
               accessibilityLabel={passwordLabel()}
               submitBehavior="submit"
-              class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground selection:bg-interactive-selection"
+              class="h-[1.3125rem] flex-1 bg-transparent text-[14px] text-foreground selection:bg-interactive-selection"
               value={password()}
               onChange={({ value }) => password.set(value)}
               onSubmit={submit}

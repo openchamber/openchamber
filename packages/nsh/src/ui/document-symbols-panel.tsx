@@ -175,7 +175,7 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
       <View
         ref={(node) => panel.set(node)}
         testID={props.testID}
-        class="absolute start-3 end-3 top-3 z-40 max-w-[448px] overflow-hidden rounded-xl border border-interactive-border bg-surface-elevated shadow-lg"
+        class="absolute start-3 end-3 top-3 z-40 max-w-[28rem] overflow-hidden rounded-xl border border-interactive-border bg-surface-elevated shadow-lg"
         onFocusIn={bind}
         onFocusOut={release}
       >
