@@ -12,16 +12,19 @@ export const useComposerDraftVisit = ({ identity, draft, preparationsRef }: Scop
     const draftId = draft?.draftId ?? null;
     const draftTarget = draft?.target ?? null;
     const workDraftId = draft?.workDraftId ?? null;
-    const visitRef = React.useRef(Symbol());
+    const visits = React.useRef(new Map<string | null, symbol>());
+    const visitOf = React.useCallback((draftKey: string | null) => {
+        let visit = visits.current.get(draftKey);
+        if (!visit) {
+            visit = Symbol();
+            visits.current.set(draftKey, visit);
+        }
+        return visit;
+    }, []);
     React.useLayoutEffect(() => {
-        const visit = visitRef.current;
+        visits.current.delete(key);
         const preparations = preparationsRef.current;
-        return () => {
-            visitRef.current = Symbol();
-            for (const [key, preparation] of preparations) {
-                if (preparation.draftVisit === visit) preparations.delete(key);
-            }
-        };
+        if (preparations.get(key)?.draftVisit) preparations.delete(key);
     }, [draftId, draftTarget, key, preparationsRef, workDraftId]);
-    return { draftKey: key, draftVisitRef: visitRef };
+    return { draftKey: key, visitOf };
 };

@@ -1429,6 +1429,35 @@ test('a send that waits for a file keeps what the user typed in its draft before
   }
 });
 
+test('a send that waits for a file stops when the user leaves its draft and opens it again', async () => {
+  // Switching the draft target replaces the store's state object, so a spy on it would stay behind for the next tests.
+  const { sendMessage } = useSessionUIStore.getState();
+  const sent: string[] = [];
+  useSessionUIStore.setState({ sendMessage: async (text) => { sent.push(text); } });
+  const image = holdImageRead();
+  const openFolder = (directory: string) => act(async () => useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: 'project', directoryOverride: directory }));
+  try {
+    await withComposer(async (composer) => {
+      const { view, type } = composer;
+      await sendWithImage(composer, image.reading);
+      await openFolder(`${DIRECTORY}/other`);
+      await settle();
+      await openFolder(DIRECTORY);
+      await settle();
+      await type('and more');
+      const typed = view.state.doc.toString();
+      await image.release();
+      await settle();
+      await settle();
+      expect(sent).toEqual([]);
+      expect(view.state.doc.toString()).toBe(typed);
+    }, { startDirectory: DIRECTORY });
+  } finally {
+    image.restore();
+    useSessionUIStore.setState({ sendMessage });
+  }
+});
+
 test('a send that waits for a file sends what it took and keeps what the user types meanwhile in the open draft', async () => {
   const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   const image = holdImageRead();

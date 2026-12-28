@@ -48,26 +48,33 @@ preferences are inputs to these owners.
 - A send or queue that resumes through a handler ref after a wait (files still
   being read, held files being saved, a space starting, open permissions or
   forms being dismissed before a send turns into a queue) passes the draft key
-  it started in (`startedInDraft`). Send also keeps a composer-local visit:
-  leaving and returning to the same key cannot resume the earlier send, clear
-  the returning draft's attachments or report its late read failure. The ref
-  then holds the handler of the draft on screen, and a handler for another
-  draft drops the call. The first draft keeps its text; nothing is sent until
-  the user presses Enter again (#8013, #9700).
+  it started in (`startedInDraft`). The ref then holds the handler of the draft
+  on screen, and a handler for another draft drops the call, so opening another
+  session during the wait never sends that session's unfinished draft. The
+  first draft keeps its text; nothing is sent until the user presses Enter
+  again (#8013). A send also carries the current visit of its draft key from
+  when it started. Entering the same key again, such as returning to No project
+  after a project draft, or opening a new draft under it, is a new visit. A send
+  from before it stops at its next check: it sends nothing, leaves the returning
+  draft's attachments alone, reports no late read failure and gives back what it
+  had taken (#9700).
+  Leaving a draft starts no visit, so a send that waited on a file read still
+  finishes for its own draft (see the decision on visits below).
 - A draft has one send or queue write in preparation at a time. A second Enter
   or Send in it is ignored from before the pending-input, attachment and
   held-file waits until the draft is taken (#8939). Waits resume through
   `submitComposerRef` or `queueComposerRef` inside the same preparation. A send
   that becomes a queue write, or a queued command that becomes a send, ends its
   preparation right before the handoff, or the other side would ignore it.
-  Leaving the draft releases its send preparation, so an explicit Send after
-  returning can start while the old read is still pending. Another draft
-  prepares and sends on its own, and so does each queued row's Send. Command
-  work that runs after the draft was taken holds nothing.
+  Entering a draft again releases its send preparation, so an explicit Send in
+  it can start while the old read is still pending, and the old send stops at
+  its next check. Another draft prepares and sends on its own, and so does each
+  queued row's Send. Command work that runs after the draft was taken holds
+  nothing.
 - A guest slash command that already took its draft still restores or attaches
   its result to that owner after navigation. A magic prompt that stops after
-  taking the draft restores it and settles its unconfirmed record so a reload
-  cannot restore it a second time.
+  taking the draft, because its draft was entered again, restores it and
+  settles its unconfirmed record so a reload cannot restore it a second time.
 - A preset that arrives while its draft is being prepared, from a starter or a
   ready Start and Send, goes into the composer text. The waiting send takes it
   along if it has not read the draft yet; otherwise it stays for the user.
@@ -363,12 +370,27 @@ The guard is a ref because a second Enter can arrive before a render, and
 wait for its turn: it already carries the draft's text, so sending it after the
 first send would deliver that text twice.
 
-The persistent key is not a visit. No project can reuse the same Chats-bucket
-key after a project draft, and returning to an existing session reuses its key
-too. The composer rotates a local token when it leaves; a resumed send must
-still own that visit, and an explicit Send after returning can start a new
-preparation while the old read is pending. Queued-row Send keeps its captured
-target and does not use this draft-visit guard.
+### Why a draft key counts a new visit when it is entered and not when it is left
+
+A draft key outlives its draft. No project reuses the same Chats-bucket key
+after a project draft, and returning to a session reuses that session's key. A
+check that the draft on screen has the send's key therefore cannot tell a send
+from this visit from one that started before the user left and came back, and
+the late send would submit or clear what the user is editing now (#9700). The
+composer keeps one token per draft key and renews it each time the key is
+entered, which includes a new draft opened under the same key (New chat while
+No project is shown): the text stays in the composer, and the old send cannot
+clear the files the user attaches to the fresh draft. A send stops at its next
+check once its token is no longer the key's.
+
+Leaving renews nothing. A send captures its session before any wait, so a later
+session switch cannot redirect it. One that waited on a file read finishes for
+the session it started in and clears its own draft only while it still holds
+the text it took (#8541). A token renewed on leave would stop that send whenever
+the user merely opened another session. For the same reason the token belongs to
+the key: a composer-wide token renews when any key is entered, so opening
+another session would stop the send in the key it left. Queued-row Send keeps
+its captured target and does not use the token.
 
 ### Why hooks and render helpers share the composer instance
 

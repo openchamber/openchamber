@@ -957,7 +957,7 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
         }
     });
 
-    test('a magic prompt that resolves after leaving settles its unconfirmed send and restores its own draft', async () => {
+    test('a magic prompt that resolves after returning settles its unconfirmed send and restores its own draft', async () => {
         const started = deferred<void>();
         const result = deferred<Response>();
         const realFetch = globalThis.fetch.bind(globalThis);
@@ -981,11 +981,12 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
             expect(liveText.get()).toBe('');
             expect(unconfirmedFor('/summary').length).toBeGreaterThan(0);
             renderProbe({ ...props, text: 'draft B', sessionId: OTHER_ID });
+            renderProbe({ ...props, text: 'edited draft' });
             result.resolve(Response.json({ version: 1, overrides: {} }));
             await act(async () => { await send; });
             expect(restored).toEqual([{ owner: PARENT_ID, text: '/summary' }]);
             expect(unconfirmedFor('/summary')).toEqual([]);
-            expect(liveText.get()).toBe('draft B');
+            expect(liveText.get()).toBe('edited draft');
             expect(sentCalls).toEqual([]);
         } finally {
             network.mockRestore();

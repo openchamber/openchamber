@@ -172,7 +172,7 @@ export function useComposerSubmission({
         setPendingSpaceSend(null);
         if (send) void handleSubmitRef.current({ ...pending.options, startedInDraft: pending.draftKey });
     }, [handleSubmitRef]);
-    const { draftKey, draftVisitRef } = useComposerDraftVisit({ identity: chatDraftIdentity, draft: newSessionDraftOpen ? newSessionDraft : null, preparationsRef });
+    const { draftKey, visitOf } = useComposerDraftVisit({ identity: chatDraftIdentity, draft: newSessionDraftOpen ? newSessionDraft : null, preparationsRef });
     const shownModel = toSendModel(isBtwActive ? effectiveBtwSelection.model : { providerId: currentProviderId, modelId: currentModelId });
     const pendingSpaceModel = pendingSpaceSend?.options?.queuedOnly ? pendingSpaceSend.model : shownModel;
     const readShown = useSendWhenSpaceReady(pendingSpaceSend, {
@@ -184,8 +184,8 @@ export function useComposerSubmission({
     const getSubmitErrorMessage = createComposerSubmitErrorMessage(t);
     const keepPreset = (options?: SubmitOptions) => keepPresetText(options, { own: chatDraftIdentity, shown: currentChatDraftIdentityRef.current, text: () => getCurrentInputSnapshot().message, setMessage, updateAwayDraft });
     const submitComposer = async (options: SubmitOptions | undefined, endPreparation: () => void) => {
-        const draftVisit = options?.queuedOnly ? undefined : options?.draftVisit ?? draftVisitRef.current;
-        const ownsDraft = () => draftVisit === undefined || draftVisit === draftVisitRef.current;
+        const draftVisit = options?.queuedOnly ? undefined : options?.draftVisit ?? visitOf(draftKey);
+        const ownsDraft = () => draftVisit === undefined || draftVisit === visitOf(draftKey);
         if (!ownsDraft()) return;
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         if (newSessionDraftOpen && newSessionDraft.target !== 'chat' && unavailableMachineOf(useNodesStore.getState().nodes, useNodesStore.getState().loaded, newSessionDraft.directoryOverride, '') !== null) return;
@@ -792,7 +792,7 @@ export function useComposerSubmission({
     submitComposerRef.current = submitComposer;
 
     const handleSubmit = (options?: SubmitOptions) => submitWithDraftVisit(options, {
-        draftKey, currentVisit: draftVisitRef.current, preparations: preparationsRef.current, keepPreset, submit: submitComposer,
+        draftKey, currentVisit: visitOf(draftKey), preparations: preparationsRef.current, keepPreset, submit: submitComposer,
     });
 
     return { handleSubmit };
