@@ -70,6 +70,14 @@ export const LFS_DISCOVERY_LIMITS = Object.freeze({
   maxRemoteUrls: 256,
 });
 
+export const LFS_CHECKOUT_LIMITS = Object.freeze({
+  ...LFS_DISCOVERY_LIMITS,
+  maxBatchBytes: 2 * 1024 * 1024,
+  fileBatchSize: 8_192,
+  maxAttributesBytes: 2 * 1024 * 1024,
+  maxAttributeRecords: 8_192,
+});
+
 const CONTROL_PATTERN = /[^\x20-\x7e\u0080-\uffff]/;
 const OID_PATTERN = /^sha256:([0-9a-f]{64})$/;
 const SIZE_PATTERN = /^(0|[1-9][0-9]*)$/;
@@ -173,7 +181,7 @@ const readSmallBlobs = async <Candidate extends BlobCandidate>(query: LfsQuery, 
 };
 
 export function createLfsFileScanner(query: LfsQuery, gitlinkPaths: string[] = []) {
-  const limits = LFS_DISCOVERY_LIMITS;
+  const limits = LFS_CHECKOUT_LIMITS;
   const gitlinks = new Set(gitlinkPaths);
   const attributes: string[] = [];
   let attributesBytes = 0;
@@ -187,7 +195,7 @@ export function createLfsFileScanner(query: LfsQuery, gitlinkPaths: string[] = [
     for (const value of files) {
       const file = validateRepositoryPath(value);
       const bytes = Buffer.byteLength(file) + 32;
-      if (bytes > limits.maxBatchBytes) throw lfsError('Tracked path exceeds its byte limit', 'LFS_DISCOVERY_LIMIT_EXCEEDED');
+      if (bytes > LFS_DISCOVERY_LIMITS.maxBatchBytes) throw lfsError('Tracked path exceeds its byte limit', 'LFS_DISCOVERY_LIMIT_EXCEEDED');
       if (batch.length >= limits.fileBatchSize || batchBytes + bytes > limits.maxBatchBytes) {
         await scanBatch(batch, objects);
         batch.length = 0;
@@ -204,7 +212,15 @@ export function createLfsFileScanner(query: LfsQuery, gitlinkPaths: string[] = [
       if (!entry) throw lfsError('Tracked file has no object id');
       return entry;
     });
-    const output = await query(['check-attr', '--stdin', '-z', 'filter'], Buffer.from(`${batch.join('\0')}\0`));
+    let output: Buffer;
+    try {
+      output = await query(['check-attr', '--stdin', '-z', 'filter'], Buffer.from(`${batch.join('\0')}\0`));
+    } catch (error) {
+      if (batch.length < 2 || !(error instanceof Error) || !('code' in error) || error.code !== 'LFS_DISCOVERY_LIMIT_EXCEEDED') throw error;
+      const middle = Math.floor(batch.length / 2);
+      await scanBatch(batch.slice(0, middle), objects);
+      return scanBatch(batch.slice(middle), objects);
+    }
     const selected = parseAttributes(output, limits);
     const fields = output.toString('utf8').split('\0');
     if (fields.length !== batch.length * 3 + 1 || batch.some((file, index) => fields[index * 3] !== file)) {
@@ -213,7 +229,7 @@ export function createLfsFileScanner(query: LfsQuery, gitlinkPaths: string[] = [
     for (const file of selected) {
       const record = `${file}\0filter\0lfs\0`;
       const recordBytes = Buffer.byteLength(record);
-      if (attributes.length >= limits.maxPublicRecords || attributesBytes + recordBytes > limits.maxAttributesBytes) break;
+      if (attributes.length >= limits.maxPublicRecords || attributesBytes + recordBytes > LFS_DISCOVERY_LIMITS.maxAttributesBytes) break;
       attributesBytes += recordBytes;
       attributes.push(record);
     }

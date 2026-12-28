@@ -1,5 +1,5 @@
 import fsSync from 'node:fs';
-import { LFS_DISCOVERY_LIMITS } from './lfs-discovery.js';
+import { LFS_CHECKOUT_LIMITS, LFS_DISCOVERY_LIMITS } from './lfs-discovery.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -2029,6 +2029,8 @@ process.exit(safe ? 0 : 1);
       repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
     })).resolves.toMatchObject({ status: 'not-needed' });
     expect(onCheckoutHydrated).not.toHaveBeenCalled();
+    // Planning and revalidation each inspect the index. An empty checkout needs no execution scan.
+    expect(setupValue.calls.filter(({ args }) => args.includes('ls-files'))).toHaveLength(2);
     expect(auditStore.plan).toHaveBeenCalledWith(expect.objectContaining({
       repositoryId: 'repo_one', providerAccountId: null, transportReference: null,
       target: { kind: 'git-network', operation: 'checkout-hydration', remotes: [], auxiliaries: [] },
@@ -3563,6 +3565,20 @@ process.exit(safe ? 0 : 1);
     expect(setupValue.calls.some((call) => call.args.includes('clone'))).toBe(false);
   });
 
+  it('rejects a changed HEAD even when both inspections find nothing to hydrate', async () => {
+    let reads = 0;
+    const fixture = setup({
+      spawnResponder: ({ args }) => {
+        if (args.includes('rev-parse') && args.includes('HEAD')) {
+          return { code: 0, stdout: ++reads <= 2 ? SHA : 'b'.repeat(40) };
+        }
+      },
+    });
+    await expect(fixture.service.hydrateBoundCheckout({ directory: '/repository' }))
+      .rejects.toMatchObject({ code: 'STALE_CONFIG' });
+    expect(fixture.calls.filter(({ args }) => args.includes('ls-files'))).toHaveLength(2);
+  });
+
   it('checks local content before requiring a parent fetch authority', async () => {
     const setupValue = setup();
     const result = await setupValue.service.hydrateBoundCheckout({
@@ -3571,7 +3587,7 @@ process.exit(safe ? 0 : 1);
     });
     expect(result).toMatchObject({ status: 'not-needed' });
     expect(setupValue.validateGitTransportContext).not.toHaveBeenCalled();
-    expect(setupValue.calls).toHaveLength(13);
+    expect(setupValue.calls).toHaveLength(10);
     expect(setupValue.credentialResolver.resolve).not.toHaveBeenCalled();
   });
 
@@ -4042,9 +4058,9 @@ process.exit(safe ? 0 : 1);
     });
 
     expect(result).toEqual({ status: 'not-needed', submodules: [], lfs: [{ path: '.', status: 'not-needed' }] });
-    const filesPerBatch = Math.floor(LFS_DISCOVERY_LIMITS.maxBatchBytes / (pathLength + 32));
+    const filesPerBatch = Math.floor(LFS_CHECKOUT_LIMITS.maxBatchBytes / (pathLength + 32));
     expect(setupValue.calls.filter((call) => call.args.includes('check-attr')))
-      .toHaveLength(3 * Math.ceil(files.length / filesPerBatch));
+      .toHaveLength(2 * Math.ceil(files.length / filesPerBatch));
   }, 30_000);
 
   it('rejects an incomplete attribute response instead of reporting not-needed', async () => {
@@ -4138,7 +4154,7 @@ process.exit(safe ? 0 : 1);
       expect((await fs.readdir(destination)).filter((name) => name !== '.git')).toHaveLength(count);
     }
     expect(calls.filter((args) => args.includes('show'))).toHaveLength(0);
-    expect(calls.length).toBeLessThanOrEqual(3 * Math.ceil(count / LFS_DISCOVERY_LIMITS.fileBatchSize) + 12);
+    expect(calls.length).toBeLessThanOrEqual(3 * Math.ceil(count / LFS_CHECKOUT_LIMITS.fileBatchSize) + 12);
   }, 90_000);
 
   it.each(['CANCELLED', 'CANCELLED_ACTIVE', 'TIMEOUT', 'overflow'])('stops LFS discovery across batches on %s without publication', async (interruption) => {
@@ -4146,7 +4162,7 @@ process.exit(safe ? 0 : 1);
     temporaryDirectories.push(parent);
     const destination = path.join(parent, 'checkout');
     // Enough files for three discovery batches, so the interruption lands between them.
-    const files = Array.from({ length: 2 * LFS_DISCOVERY_LIMITS.fileBatchSize + 1 }, (_, index) => `file-${index}`);
+    const files = Array.from({ length: 2 * LFS_CHECKOUT_LIMITS.fileBatchSize + 1 }, (_, index) => `file-${index}`);
     const content = 'ordinary';
     let metadataBatches = 0;
     let plan;
@@ -4168,7 +4184,7 @@ process.exit(safe ? 0 : 1);
           const batch = child.stdin.read().toString().trim().split('\n');
           child.stdout.write(batch.map(() => `${SHA} blob ${content.length}\n${content}\n`).join(''));
           if (metadataBatches !== 2) return;
-          if (interruption === 'overflow') child.stdout.write(Buffer.alloc(256 * 1024));
+          if (interruption === 'overflow') child.stdout.write(Buffer.alloc(LFS_CHECKOUT_LIMITS.maxBatchBytes));
           else if (interruption === 'TIMEOUT') vi.setSystemTime(Date.now() + 10_001);
           else if (interruption === 'CANCELLED_ACTIVE') operation.service.cancel(plan.operationId);
           else child.once('close', () => operation.service.cancel(plan.operationId));

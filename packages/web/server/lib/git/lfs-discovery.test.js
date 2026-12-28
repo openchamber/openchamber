@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLfsFileScanner, discoverLfs, parseLfsPointer, scanLfsPushObjects, resolveLfsPushConfig, LFS_DISCOVERY_LIMITS } from './lfs-discovery.js';
+import { createLfsFileScanner, discoverLfs, parseLfsPointer, scanLfsPushObjects, resolveLfsPushConfig, LFS_CHECKOUT_LIMITS, LFS_DISCOVERY_LIMITS } from './lfs-discovery.js';
 
 const OID = 'a'.repeat(64);
 const pointer = (size = 42) => [
@@ -48,8 +48,9 @@ const scanFixture = (files, { attribute = () => 'unspecified', transform = (_arg
         return [Buffer.from(`${oid} blob ${content.length}\n`), content, Buffer.from('\n')];
       }));
     }
-    expect(output.length).toBeLessThanOrEqual(LFS_DISCOVERY_LIMITS.maxBatchBytes);
-    return transform(args, output, calls.length);
+    const response = transform(args, output, calls.length);
+    expect(response.length).toBeLessThanOrEqual(LFS_CHECKOUT_LIMITS.maxBatchBytes);
+    return response;
   };
   // Stage-zero index entries name an object id but no size, as `ls-files --stage` does.
   const indexEntries = new Map([...byPath].map(([path, { oid }]) => [path, { oid, type: 'blob' }]));
@@ -206,7 +207,7 @@ describe('incremental LFS file discovery', () => {
     const scanner = createLfsFileScanner(query);
     await scanner.scanBatch(files.map((file) => file.path), fixture.indexEntries);
     expect(scanner.result().pointerSamples.map((sample) => sample.path)).toEqual(['late-pointer']);
-    expect(inputs).toHaveLength(Math.ceil(files.length / LFS_DISCOVERY_LIMITS.fileBatchSize));
+    expect(inputs).toHaveLength(Math.ceil(files.length / LFS_CHECKOUT_LIMITS.fileBatchSize));
     const asked = inputs.join('').split('\n').filter(Boolean);
     expect(asked).toEqual(files.map((file) => fixture.indexEntries.get(file.path).oid));
     expect(asked.some((ref) => ref.startsWith('HEAD:'))).toBe(false);
@@ -222,13 +223,14 @@ describe('incremental LFS file discovery', () => {
   it('covers 10000 ordinary paths with bounded batches and no retained samples', async () => {
     const fixture = scanFixture(Array.from({ length: 10_000 }, (_, index) => ({ path: `file-${index}`, content: `ordinary ${index}` })));
     expect(await fixture.run()).toEqual({ attributesOutput: '', pointerSamples: [], pointerScanComplete: true });
-    expect(fixture.calls).toHaveLength(3 * Math.ceil(10_000 / LFS_DISCOVERY_LIMITS.fileBatchSize));
-    expect(fixture.calls.every((call) => call.bytes <= LFS_DISCOVERY_LIMITS.maxBatchBytes)).toBe(true);
+    expect(fixture.calls.length).toBeLessThanOrEqual(6);
+    expect(fixture.calls.every((call) => call.bytes <= LFS_CHECKOUT_LIMITS.maxBatchBytes)).toBe(true);
   });
 
   it.each([false, true])('finds a late unattributed pointer among binary and large blobs, attributes=%s', async (withAttributes) => {
-    const files = Array.from({ length: 1_025 }, (_, index) => ({
-      path: `file ${index}`, content: index % 2 ? Buffer.from([0, 255, 254, 10, 0]) : Buffer.alloc(32 * 1024, 120),
+    const large = Buffer.alloc(32 * 1024, 120);
+    const files = Array.from({ length: LFS_CHECKOUT_LIMITS.fileBatchSize + 1 }, (_, index) => ({
+      path: `file ${index}`, content: index % 2 ? Buffer.from([0, 255, 254, 10, 0]) : large,
     }));
     files.push({ path: 'late-pointer', content: pointer() });
     const fixture = scanFixture(files, { attribute: (file) => withAttributes && file === 'file 0' ? 'lfs' : 'unspecified' });
@@ -236,8 +238,25 @@ describe('incremental LFS file discovery', () => {
     expect(result.needed).toBe(true);
     expect(result.pointers).toEqual([{ path: 'late-pointer', oid: OID, size: 42 }]);
     expect(result.attributePaths).toEqual(withAttributes ? ['file 0'] : []);
-    // Two file batches (1024 + 2), three Git calls each: attributes, sizes, small blob contents.
+    // Two file batches, three Git calls each: attributes, sizes, small blob contents.
     expect(fixture.calls).toHaveLength(6);
+  });
+
+  it('splits oversized attribute responses and still checks the last blob', async () => {
+    const files = Array.from({ length: 6_316 }, (_, index) => ({
+      path: String(index).padStart(300, 'x'), content: index === 6_315 ? pointer() : 'ordinary',
+    }));
+    const fixture = scanFixture(files, {
+      attribute: (file) => 'a'.repeat(Number(file.slice(-4)) >= 6312 ? 100 : 23),
+      transform: (args, output) => {
+        if (args[0] === 'check-attr' && output.length > LFS_CHECKOUT_LIMITS.maxBatchBytes) {
+          throw Object.assign(new Error('Output too large'), { code: 'LFS_DISCOVERY_LIMIT_EXCEEDED' });
+        }
+        return output;
+      },
+    });
+    expect((await fixture.run()).pointerSamples.map(({ path }) => path)).toEqual([files.at(-1).path]);
+    expect(fixture.calls.filter(({ args }) => args[0] === 'check-attr')).toHaveLength(3);
   });
 
   it('treats an empty filter value from `filter=` as not LFS', async () => {
