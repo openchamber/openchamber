@@ -102,6 +102,35 @@ describe('createGuestPackageWatch', () => {
     expect(changes).toEqual([root]);
   });
 
+  test('a tool frame page and its script count', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-guest-watch-tool-'));
+    roots.push(root);
+    await write(root, 'package.json', JSON.stringify({
+      name: 'metrics-view',
+      version: '1.0.0',
+      openchamber: {
+        apiVersion: 1,
+        contributes: {
+          panel: { id: 'metrics-view', name: 'Metrics View', icon: 'bar-chart-line' },
+          tools: [{ match: 'metrics_*', output: 'frame', frame: { entry: 'tool/index.html' } }],
+        },
+      },
+    }));
+    await write(root, 'tool/index.html', '<script src="main.js"></script>');
+    await write(root, 'tool/main.js', 'one');
+    installed = [root];
+    const changes = [];
+    const clock = folderWatchHarness();
+    const packageWatch = createGuestPackageWatch({ listFolderInstalls: async () => installed, onChange: (changed) => changes.push(changed), pollMs: POLL_MS, fsWatch: clock.fsWatch, timers: clock.timers });
+    watches.push(packageWatch);
+    await packageWatch.sync();
+
+    await write(root, 'tool/main.js', 'two two');
+    clock.watchers.at(-1)?.signal();
+    await clock.advance(POLL_MS * 2);
+    expect(changes).toEqual([root]);
+  });
+
   test('a new pack manifest and its details count when the files appear', async () => {
     const iconPack = { id: 'painted', name: 'Painted', icons: { cat: 'cat.png' }, details: { cat: 'details/cat.png' } };
     const { root, changes, settle } = await folderInstall({ iconPack });

@@ -70,3 +70,53 @@ test('adding workflow reads requires a fresh server approval', async () => {
   await request(app).put('/api/guests/app-links/capabilities').send({ ...approval, granted: [...requested, 'workflows'] }).expect(200);
   expect(await grants(app)).toContain('workflows');
 });
+
+const writeToolFrameManifest = (packageRoot, matches) => fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+  name: 'metrics-view',
+  version: '1.0.0',
+  openchamber: {
+    apiVersion: 1,
+    contributes: {
+      panel: { id: 'metrics-view', name: 'Metrics View', icon: 'bar-chart-line' },
+      tools: matches.map((match) => ({ match, output: 'frame', frame: { entry: 'tool/index.html' } })),
+    },
+  },
+}));
+
+const installedToolFrame = async (matches = ['metrics_*']) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-tool-frame-approval-')); roots.push(root);
+  const packageRoot = path.join(root, 'package');
+  await fs.mkdir(path.join(packageRoot, 'tool'), { recursive: true });
+  await writeToolFrameManifest(packageRoot, matches);
+  await fs.writeFile(path.join(packageRoot, 'tool', 'index.html'), '<script src="main.js"></script>');
+  await fs.writeFile(path.join(packageRoot, 'tool', 'main.js'), 'void 0;');
+  const app = express();
+  registerGuestRoutes(app, { openchamberDataDir: root, resolveGitBinaryForSpawn: () => 'git' });
+  const guest = (await request(app).post('/api/guests').send({ path: packageRoot }).expect(201)).body.guest;
+  return { app, packageRoot, requested: guest.capabilities.requested };
+};
+
+test('toolFrames approval records shown patterns, allows withdrawal, and rejects stale pattern lists with 409', async () => {
+  const { app, packageRoot, requested } = await installedToolFrame(['metrics_*']);
+  expect(requested).toEqual(['toolFrames']);
+
+  await request(app).put('/api/guests/metrics-view/capabilities').send({ granted: requested }).expect(409, { error: 'stale-approval' });
+  await request(app).put('/api/guests/metrics-view/capabilities').send({ granted: requested, toolFrames: ['other_*'] }).expect(409, { error: 'stale-approval' });
+  await request(app).put('/api/guests/metrics-view/capabilities').send({ granted: requested, toolFrames: ['metrics_*'] }).expect(200);
+  expect(await grants(app)).toEqual(['toolFrames']);
+
+  await writeToolFrameManifest(packageRoot, ['metrics_*', 'chart_*']);
+  invalidateGuestCatalog();
+  const before = await grants(app);
+  expect(before).not.toContain('toolFrames');
+
+  await request(app).put('/api/guests/metrics-view/capabilities').send({ granted: requested, toolFrames: ['metrics_*'] }).expect(409, { error: 'stale-approval' });
+  await request(app).put('/api/guests/metrics-view/capabilities').send({ granted: requested }).expect(409, { error: 'stale-approval' });
+  expect(await grants(app)).toEqual(before);
+
+  await request(app).put('/api/guests/metrics-view/capabilities').send({ granted: requested, toolFrames: ['chart_*', 'metrics_*'] }).expect(200);
+  expect(await grants(app)).toEqual(['toolFrames']);
+
+  await request(app).put('/api/guests/metrics-view/capabilities').send({ granted: [] }).expect(200);
+  expect(await grants(app)).toEqual([]);
+});

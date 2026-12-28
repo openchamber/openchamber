@@ -12,6 +12,7 @@ import {
   GUEST_GENERATE_PROMPT_MAX,
   GUEST_GENERATE_SYSTEM_MAX,
   GUEST_GENERATE_TIMEOUT_MS,
+  GUEST_TOOL_PAYLOAD_MAX,
   isGuestAttachItem,
   readHostMessage,
   type JsonValue,
@@ -1265,5 +1266,81 @@ describe('statusSummary protocol', () => {
       expect(normalizeGuestStatusSummary(empty)).toEqual({ ok: true, summary: null });
     }
     expect(normalizeGuestStatusSummary('s'.repeat(GUEST_STATUS_SUMMARY_MAX + 1)).ok).toBe(false);
+  });
+});
+
+describe('tool surface protocol', () => {
+  const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION } as const;
+
+  test('ready accepts surface "tool" with completed and error tool call payloads', () => {
+    const completed = {
+      callId: 'call-1',
+      tool: 'metrics_query',
+      status: 'completed' as const,
+      input: { metric: 'latency_p95', window: '1h' },
+      output: '{"series":[12,18,15]}',
+      metadata: { durationMs: 42 },
+      error: null,
+    };
+    const completedReady = {
+      ...envelope,
+      type: 'ready' as const,
+      payload: { ...readyPayload, surface: 'tool' as const, tool: completed },
+    };
+    expect(parseHostMessage(completedReady)).toEqual(completedReady);
+    expect(readHostMessage(completedReady)).toEqual(completedReady);
+
+    const errored = {
+      callId: 'call-2',
+      tool: 'metrics_query',
+      status: 'error' as const,
+      input: null,
+      output: null,
+      metadata: null,
+      error: 'Query timed out after 5s',
+    };
+    const erroredReady = {
+      ...envelope,
+      type: 'ready' as const,
+      payload: { ...readyPayload, surface: 'tool' as const, tool: errored },
+    };
+    expect(parseHostMessage(erroredReady)).toEqual(erroredReady);
+    expect(readHostMessage(erroredReady)).toEqual(erroredReady);
+
+    const withoutTool = {
+      ...envelope,
+      type: 'ready' as const,
+      payload: { ...readyPayload, surface: 'tool' as const },
+    };
+    expect(parseHostMessage(withoutTool)).toEqual(withoutTool);
+  });
+
+  test('ready rejects malformed, non-terminal, unknown-key, and oversize tool payloads', () => {
+    const base = {
+      callId: 'call-1',
+      tool: 'metrics_query',
+      status: 'completed',
+      input: { query: 'cpu' },
+      output: 'ok',
+      metadata: null,
+      error: null,
+    };
+    for (const tool of [
+      { ...base, status: 'pending' },
+      { ...base, status: 'running' },
+      { ...base, callId: '' },
+      { ...base, tool: '' },
+      { ...base, output: 123 },
+      { ...base, error: 404 },
+      { ...base, truncated: false },
+      { ...base, output: 'a'.repeat(GUEST_TOOL_PAYLOAD_MAX) },
+      { ...base, output: '\u20ac'.repeat(Math.ceil(GUEST_TOOL_PAYLOAD_MAX / 3)) },
+    ]) {
+      expect(hostMessageSchema.safeParse({
+        ...envelope,
+        type: 'ready',
+        payload: { ...readyPayload, surface: 'tool', tool },
+      }).success).toBe(false);
+    }
   });
 });

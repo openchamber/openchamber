@@ -54,6 +54,7 @@ Showing a panel and reading which project and session are open needs no permissi
 - **Add to what agents read**: text in the instructions of your sessions, and skills offered to every agent while the extension is on.
 - **Add a plugin to OpenCode**: the package's plugin is loaded into your OpenCode while the extension is on. Plugin code runs inside OpenCode with your full access, like a local service, so allow it only if you trust the author.
 - **Recognise its links in chats**: identifiers like `DEMO-12` and links to the extension's site become clickable in your chat messages. The dialog lists which ones and says whether a click opens them in the extension or attaches them to your message. Links OpenChamber already knows, such as GitHub pull requests and Linear issues, keep their usual behavior.
+- **Render inline frames for tool calls**: draws its own sandboxed page inside expanded tool calls matching the tool patterns listed in the dialog, receiving those calls' input, output, and metadata. Adding or changing a matched tool pattern asks for your approval again. In enterprise mode, an extension using this permission installs only from a repository your administrator listed.
 - **Show marks in the sidebar**: small icons with a tooltip on the sessions and worktrees the extension names, such as a failed check on a branch. The dialog says whether a click opens the extension's panel or a link the extension gives.
 
 A local service can also keep running while OpenChamber runs, or wake on a schedule. The dialog says so under **Run a local service**, and it says when what you type after `@` goes to the service. An extension can add its own rows to the `@` menu and its own blocks to agent replies. Pausing the extension takes all of this away.
@@ -74,7 +75,7 @@ Besides its panel on the rail, an extension can add to places you already use:
 
 - **Menus**: the actions on a chat message, the menu of a session, text you select in a message, a file in Files, and lines you select in a diff.
 - **The chat box**: the **+** menu, slash commands like `/task ABC-12` that attach something without opening anything, and its own rows in the `@` menu.
-- **The chat**: blocks an agent draws in its reply, such as a chart or a ticket card, and its own icon, title, and output layout for its tools, the way OpenChamber's built-in tools have.
+- **The chat**: blocks an agent draws in its reply, such as a chart or a ticket card, and its own icon, title, output layout, or inline frame for its tools, the way OpenChamber's built-in tools have.
 - **Work Status**: a section of its own in the panel next to the chat.
 - **Files**: its own editor for a file type, such as a drawing or a spreadsheet.
 - **The sidebar**: small marks on session and worktree rows.
@@ -92,6 +93,7 @@ What OpenChamber draws itself from an extension shows on every phone: links in c
 These parts of an extension also show without anything more from its author:
 
 - blocks in agent replies
+- inline frames for its tool calls in the chat
 - its section in the **Work status** tab of the workspace
 - its file editor, when you open a matching file in the **Files** tab
 - slash commands in the chat box

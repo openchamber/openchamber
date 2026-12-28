@@ -9,7 +9,7 @@ type ServiceScope = NonNullable<CapabilityScope['service']>;
 type OptionalScope<T> = T | null | undefined;
 type ScopedContributions = Pick<OpenChamberManifest['contributes'],
   'filesystem' | 'origins' | 'urlSchemes' | 'integration' | 'service' | 'sourceControl' | 'sessionEvents'
-  | 'notifications' | 'tracker' | 'quota' | 'mentions' | 'sessionControl' | 'links' | 'inlineWidgets' | 'waits'>;
+  | 'notifications' | 'tracker' | 'quota' | 'mentions' | 'sessionControl' | 'links' | 'inlineWidgets' | 'tools' | 'waits'>;
 
 export const guestGrantScope = (guest: ScopedContributions) => {
   const scope: CapabilityScope = {};
@@ -21,6 +21,12 @@ export const guestGrantScope = (guest: ScopedContributions) => {
   }
   if (Array.isArray(guest.urlSchemes) && guest.urlSchemes.length > 0) {
     scope.urlSchemes = sortedUnique(guest.urlSchemes);
+  }
+  if (Array.isArray(guest.tools)) {
+    const toolFrames = guest.tools.filter((tool) => Boolean(tool.frame)).map((tool) => tool.match);
+    if (toolFrames.length > 0) {
+      scope.toolFrames = sortedUnique(toolFrames);
+    }
   }
   if (guest.integration) {
     const api = resolveIntegrationApi(guest.integration);
@@ -173,6 +179,9 @@ export const effectiveGrants = (granted: GuestCapability[], stored: CapabilitySc
   }
   if (capability === 'urlSchemes') {
     return !!stored?.urlSchemes && sameList(stored.urlSchemes, current.urlSchemes ?? []);
+  }
+  if (capability === 'toolFrames') {
+    return !!stored?.toolFrames && sameList(stored.toolFrames, current.toolFrames ?? []);
   }
   if (capability === 'wake') {
     return !!stored?.wake && sameList(stored.wake, current.wake ?? []);

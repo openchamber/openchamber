@@ -59,6 +59,63 @@ function installGuestScrollbarActivity(doc) {
   }, { capture: true, passive: true });
 }
 var GUEST_SCROLLBAR_SCRIPT = `(${installGuestScrollbarActivity.toString()})(document);`;
+// packages/sdk/src/contract.ts
+var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
+var GUEST_TOOL_PAYLOAD_MAX = 4 * 1024 * 1024;
+var GUEST_GENERATE_LATE_KEEP_MS = 60 * 60000;
+var HOST_REQUEST_ERROR_CODES = [
+  "HOST_UNAVAILABLE",
+  "HOST_TIMEOUT",
+  "HOST_REJECTED",
+  "DISCONNECTED",
+  "DISABLED",
+  "BAD_PATH",
+  "NO_INTEGRATION",
+  "NO_SERVICE",
+  "SERVICE_FAILED",
+  "REQUEST_FAILED",
+  "RESPONSE_TOO_LARGE",
+  "NO_SESSION",
+  "SESSION_BUSY",
+  "NOT_GRANTED",
+  "NO_DIRECTORY",
+  "NOT_FOUND",
+  "FILE_TOO_LARGE",
+  "DENIED",
+  "NO_MODEL",
+  "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
+  "UNSUPPORTED"
+];
+var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
+var hostRequestErrorCodeSet = new Set(HOST_REQUEST_ERROR_CODES);
+var serviceStatusSet = new Set(SERVICE_STATUS_VALUES);
+var fileStatKindSet = new Set(GUEST_FILE_STAT_KINDS);
+var HOST_PUSH_TYPES = new Set([
+  "workspace",
+  "shells",
+  "knowledge",
+  "workflow-runs",
+  "ready",
+  "directory",
+  "session",
+  "connection",
+  "settings",
+  "opencode-plugin-options",
+  "session-lifecycle",
+  "item",
+  "resolve",
+  "action",
+  "service-event",
+  "status-control-event",
+  "popover-closed",
+  "file-open",
+  "file-snapshot",
+  "file-saved",
+  "generate-late",
+  "microphone-audio",
+  "microphone-ended"
+]);
 // packages/sdk/src/manifest.ts
 var GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
 var TRACKER_URL_TOKENS = ["{id}", "{segment}", "{segments+}"];
@@ -178,62 +235,6 @@ var createServiceHost = ({ env }) => {
 var patternExpressions = new Map;
 // packages/sdk/src/opencode-plugin.ts
 var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
-// packages/sdk/src/contract.ts
-var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
-var GUEST_GENERATE_LATE_KEEP_MS = 60 * 60000;
-var HOST_REQUEST_ERROR_CODES = [
-  "HOST_UNAVAILABLE",
-  "HOST_TIMEOUT",
-  "HOST_REJECTED",
-  "DISCONNECTED",
-  "DISABLED",
-  "BAD_PATH",
-  "NO_INTEGRATION",
-  "NO_SERVICE",
-  "SERVICE_FAILED",
-  "REQUEST_FAILED",
-  "RESPONSE_TOO_LARGE",
-  "NO_SESSION",
-  "SESSION_BUSY",
-  "NOT_GRANTED",
-  "NO_DIRECTORY",
-  "NOT_FOUND",
-  "FILE_TOO_LARGE",
-  "DENIED",
-  "NO_MODEL",
-  "MODEL_FAILED",
-  "TOO_MANY_NOTIFICATIONS",
-  "UNSUPPORTED"
-];
-var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
-var hostRequestErrorCodeSet = new Set(HOST_REQUEST_ERROR_CODES);
-var serviceStatusSet = new Set(SERVICE_STATUS_VALUES);
-var fileStatKindSet = new Set(GUEST_FILE_STAT_KINDS);
-var HOST_PUSH_TYPES = new Set([
-  "workspace",
-  "shells",
-  "knowledge",
-  "workflow-runs",
-  "ready",
-  "directory",
-  "session",
-  "connection",
-  "settings",
-  "opencode-plugin-options",
-  "session-lifecycle",
-  "item",
-  "resolve",
-  "action",
-  "service-event",
-  "status-control-event",
-  "popover-closed",
-  "file-open",
-  "file-snapshot",
-  "file-saved",
-  "generate-late",
-  "microphone-audio",
-  "microphone-ended"
-]);
 // packages/sdk/src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [
   "browser.open",

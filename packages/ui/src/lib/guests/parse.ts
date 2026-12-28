@@ -39,7 +39,7 @@ import {
   isOpenCodeProviderId,
   linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestBlockArgNamesSchema, guestIconPacksSchema, guestInlineWidgetTemplateSchema, guestSettingsSectionsSchema, guestToolAccentsSchema, guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
+import { guestBlockArgNamesSchema, guestIconPacksSchema, guestInlineWidgetTemplateSchema, guestSettingsSectionsSchema, guestToolAccentsSchema, guestToolCardSchema, guestToolFrameSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -164,6 +164,7 @@ const guestToolSchema = z.object({
   language: z.string().trim().min(1).optional(),
   columns: z.array(z.string().trim().min(1)).optional(),
   card: guestToolCardSchema.optional(),
+  frame: guestToolFrameSchema.optional(),
 });
 
 const guestFileEditorSchema = z.object({

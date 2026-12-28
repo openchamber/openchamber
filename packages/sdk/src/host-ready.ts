@@ -1,7 +1,8 @@
-import type { HostReadyContext } from './contract.ts';
+import type { GuestToolCall, HostReadyContext } from './contract.ts';
 
 export type GuestLocaleClient = {
   onLocale?: (listener: (locale: string) => void) => () => void;
+  onTool: (listener: (call: GuestToolCall) => void) => () => void;
 };
 
 type ReadyListener = (context: HostReadyContext) => void;
@@ -23,5 +24,8 @@ export const guestReadyCalls = (listeners: Set<ReadyListener>, lastReady: () => 
       listener(context.locale);
     });
   };
-  return { onReady, onLocale };
+  const onTool = (listener: (call: GuestToolCall) => void) => onReady((context) => {
+    if (context.tool) listener(context.tool);
+  });
+  return { onReady, onLocale, onTool };
 };

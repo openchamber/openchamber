@@ -1,13 +1,12 @@
 import { z } from 'zod';
 
+import { guestHtmlEntrySchema, guestInlineFrameHeightSchema } from './inline-frame-schemas.ts';
 import {
   GUEST_BLOCK_ARG_NAME,
   GUEST_BLOCK_ARGS_MAX,
   GUEST_BLOCK_DESCRIPTION_MAX,
-  GUEST_BLOCK_HEIGHT_MAX,
   GUEST_BLOCK_NAME,
   GUEST_BLOCKS_MAX,
-  isSafeAssetPath,
 } from './manifest.ts';
 
 export const guestBlockArgNamesSchema = z.array(z.string().trim().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX)
@@ -18,8 +17,8 @@ const blockSchema = z.object({
   description: z.string().trim().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
   args: guestBlockArgNamesSchema,
   jsonArgs: guestBlockArgNamesSchema.optional(),
-  entry: z.string().trim().refine((value) => isSafeAssetPath(value) && value.toLowerCase().endsWith('.html')),
-  height: z.number().int().min(24).max(GUEST_BLOCK_HEIGHT_MAX).optional(),
+  entry: guestHtmlEntrySchema,
+  height: guestInlineFrameHeightSchema.optional(),
   answers: z.boolean().optional(),
 }).strict().refine((block) => block.jsonArgs?.every((arg) => block.args.includes(arg)) ?? true, {
   path: ['jsonArgs'],

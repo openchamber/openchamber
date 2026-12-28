@@ -99,8 +99,8 @@ import { usePluginPaneActionBinding } from '@/hooks/usePluginPaneActionBinding';
 import { useGuestPaneSession } from '@/hooks/useGuestPaneSession';
 import { useGuestStatusSummary } from '@/hooks/useGuestStatusSummary';
 import { isForegroundShellStopping } from '@/components/chat/message/parts/foregroundShellStop';
-import { GuestPopover } from './GuestPopover';
-import { GuestPopoverSheet } from './GuestPopoverSheet';
+import { GuestPopover } from './GuestPopover'; import { GuestPopoverSheet } from './GuestPopoverSheet'; import { useNotifyLoadError } from '@/hooks/useNotifyLoadError';
+import { isInlineFrameSurface, type GuestToolFrameBinding } from './inlineFrameSurface';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
 type PluginPaneProps = {
@@ -113,7 +113,7 @@ type PluginPaneProps = {
   onDismiss?: () => void;
   onAttach?: (issue: AttachIssueRequest) => void;
   onSessionStarted?: () => void;
-  block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> };
+  block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> }; tool?: GuestToolFrameBinding; onLoadError?: () => void;
   onResize?: (height: number) => void;
   onStatusControls?: (binding: GuestStatusControlBinding | null) => void;
   onStatusSummary?: GuestStatusSummaryHandler;
@@ -141,7 +141,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   onDismiss,
   onAttach,
   onSessionStarted,
-  block,
+  block, tool, onLoadError,
   onResize,
   onStatusControls,
   onStatusSummary,
@@ -205,12 +205,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     connection,
     settings,
     item,
-    ...(block ? { block: block.call } : {}),
+    ...(block ? { block: block.call } : {}), ...(tool && { tool: tool.payload }),
     popover: popoverHost?.context ?? popover,
     features: buildGuestReadyFeatures({ surface, headless, isPopover, hasStorageId: Boolean(guest?.storageId), hasStatusControls: Boolean(onStatusControls), hasStatusSummary }),
     ...(hasStatusSummary ? { statusScope } : {}),
     device,
-  }), [block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, hasStatusSummary, headless, isPopover, item, locale, settings, onStatusControls, popover, popoverHost, baseSessionSnapshot, statusScope, surface]);
+  }), [block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, hasStatusSummary, headless, isPopover, item, locale, settings, onStatusControls, popover, popoverHost, baseSessionSnapshot, statusScope, surface, tool]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === 'file' && fileEditor
@@ -218,20 +218,20 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     : null;
   const approvedOrigins = guest?.capabilities.granted.includes('origins') ? guest.origins ?? [] : [];
   const revision = surface === 'file' ? 0 : guest?.revision ?? 0;
-  const frameKey = `${guestId}:${guest?.storageId ?? ''}:${guest?.version ?? ''}:rev-${revision}:${guestEnabled}:grants-${guest?.capabilities.granted.join(',') ?? ''}:service-${guest?.service?.granted ? '1' : '0'}:origins-${approvedOrigins.join(',')}:${guest?.entry ?? ''}:${guest?.backgroundEntry ?? ''}:${guest?.statusEntry ?? ''}:${guest?.pageEntry ?? ''}:${guest?.attachEntry ?? ''}:${fileEditorEntry ?? ''}:${block?.entry ?? ''}:popover-${popoverHost?.context.id ?? popover?.id ?? ''}`;
+  const frameKey = `${guestId}:${guest?.storageId ?? ''}:${guest?.version ?? ''}:rev-${revision}:${guestEnabled}:grants-${guest?.capabilities.granted.join(',') ?? ''}:service-${guest?.service?.granted ? '1' : '0'}:origins-${approvedOrigins.join(',')}:${guest?.entry ?? ''}:${guest?.backgroundEntry ?? ''}:${guest?.statusEntry ?? ''}:${guest?.pageEntry ?? ''}:${guest?.attachEntry ?? ''}:${fileEditorEntry ?? ''}:${block?.entry ?? ''}:${tool?.entry ?? ''}:popover-${popoverHost?.context.id ?? popover?.id ?? ''}`;
 
   const guestEntry = popoverHost?.entry ?? (guest
     ? headless ? guest.backgroundEntry ?? guest.entry ?? null
       : surface === 'page' ? guest.pageEntry ?? null
         : surface === 'status' ? guest.statusEntry ?? null
-        : surface === 'block' ? block?.entry ?? null
+        : surface === 'block' ? block?.entry ?? null : surface === 'tool' ? tool?.entry ?? null
         : surface === 'file' ? fileEditorEntry
         : surface === 'dialog' && guest.attachEntry ? guest.attachEntry : guest.entry ?? null
     : null);
   const { src, srcDoc, status: frameStatus, retry: retryFrame, recoverExpiredNavigation, acknowledgeHandshake } = useGuestFrameUrl({
-    requiresSettings: Boolean(guest?.settings),
-    guestId, entry: guestEntry, instanceKey: frameKey, enabled: guestEnabled, origins: approvedOrigins, reuseDocument: surface === 'block' || headless,
+    requiresSettings: Boolean(guest?.settings), guestId, entry: guestEntry, instanceKey: frameKey, enabled: guestEnabled, origins: approvedOrigins, reuseDocument: isInlineFrameSurface(surface) || headless,
   });
+  useNotifyLoadError(frameStatus === 'error' || (!guest && (catalogStatus === 'ready' || catalogStatus === 'error')), onLoadError);
   const readyRef = React.useRef(hostState);
   readyRef.current = hostState;
   const postItemRef = React.useRef(postItem);
@@ -968,7 +968,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   }, [pushHostState, postToGuest, ready, directory, sessionSnapshot]);
 
   React.useEffect(() => {
-    if (headless || surface === 'status' || surface === 'file' || surface === 'popover' || surface === 'block' || surface === 'page' || catalogStatus !== 'ready' || guest?.entry) {
+    if (headless || surface === 'status' || surface === 'file' || surface === 'popover' || isInlineFrameSurface(surface) || surface === 'page' || catalogStatus !== 'ready' || guest?.entry) {
       return;
     }
     closeGuestTabsEverywhere(mode);
@@ -994,7 +994,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       <div className="flex h-full items-center justify-center gap-3 px-6 text-sm text-muted-foreground">
         {guest && frameStatus === 'loading'
           ? t('common.loading')
-          : t(surface === 'block' ? 'contextPanel.plugin.blockLoadFailed' : 'contextPanel.plugin.loadFailed')}
+          : t(isInlineFrameSurface(surface) ? 'contextPanel.plugin.blockLoadFailed' : 'contextPanel.plugin.loadFailed')}
         {guest && frameStatus === 'error' ? (
           <Button type="button" variant="outline" size="sm" onClick={retryFrame}>{t('terminalView.actions.tryAgain')}</Button>
         ) : null}
@@ -1100,7 +1100,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       style={{ colorScheme: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light' }}
       className={cn(
         'h-full w-full min-h-0 min-w-0 border-0 overflow-hidden',
-        surface === 'dialog' || surface === 'status' || surface === 'popover' || surface === 'block' ? 'bg-transparent' : 'bg-[var(--surface-background)]',
+        surface === 'dialog' || surface === 'status' || surface === 'popover' || isInlineFrameSurface(surface) ? 'bg-transparent' : 'bg-[var(--surface-background)]',
       )}
       onLoad={() => {
         if (!popoverHost && !popover) closeActivePopover('owner');

@@ -43,6 +43,16 @@ describe('enterpriseBlockedCapabilities', () => {
     expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/acme/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual([]);
   });
 
+  test('refuses tool frames from untrusted sources in enterprise mode', () => {
+    const guest = { tools: [{ match: 'metrics_*', output: 'frame', frame: { entry: 'tool/index.html' } }] };
+    expect(enterpriseBlockedCapabilities(guest, { source: 'zip' }, enterprise())).toEqual(['toolFrames']);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'path' }, enterprise())).toEqual(['toolFrames']);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'path' }, { ...enterprise(), allowLocalExtensions: true })).toEqual([]);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/acme/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual([]);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'zip' }, { enterpriseMode: false, allowedExtensions: [] })).toEqual([]);
+    expect(enterpriseBlockedCapabilities({ tools: [{ match: 'metrics_*', output: 'json' }] }, { source: 'zip' }, enterprise())).toEqual([]);
+  });
+
   test('allows a listed repository however its URL is spelled', () => {
     const guest = { origins: ['https://api.acme.test'] };
     const policy = enterprise(['https://github.com/acme/ext']);

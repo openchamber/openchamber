@@ -64,6 +64,26 @@ describe('effectiveGrants', () => {
     expect(effectiveGrants(['urlSchemes'], undefined, approved)).toEqual([]);
   });
 
+  test('tool frame matches are pinned sorted and unique, and any change revokes approval', () => {
+    const baseTools = [
+      { match: 'metrics_*', output: 'frame', frame: { entry: 'tool/metrics.html' } },
+      { match: 'chart_*', output: 'frame', frame: { entry: 'tool/chart.html' } },
+      { match: 'chart_*', output: 'frame', frame: { entry: 'tool/chart-alt.html' } },
+      { match: 'plain_tool', output: 'json' },
+    ];
+    const approved = guestGrantScope({ tools: baseTools });
+    expect(approved).toEqual({ toolFrames: ['chart_*', 'metrics_*'] });
+    expect(guestGrantScope({ tools: [{ match: 'plain_tool', output: 'json' }] })).toEqual({});
+    expect(effectiveGrants(['toolFrames'], approved, guestGrantScope({ tools: baseTools }))).toEqual(['toolFrames']);
+    expect(effectiveGrants(['toolFrames'], approved, guestGrantScope({
+      tools: [...baseTools, { match: 'trace_*', output: 'frame', frame: { entry: 'tool/trace.html' } }],
+    }))).toEqual([]);
+    expect(effectiveGrants(['toolFrames'], approved, guestGrantScope({
+      tools: [{ match: 'metrics_*', output: 'frame', frame: { entry: 'tool/metrics.html' } }],
+    }))).toEqual([]);
+    expect(effectiveGrants(['toolFrames'], undefined, approved)).toEqual([]);
+  });
+
   test('never counts a scoped grant without a recorded scope', () => {
     expect(effectiveGrants(granted, undefined, guestGrantScope(guest))).toEqual(['prompt']);
   });

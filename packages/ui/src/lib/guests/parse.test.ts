@@ -665,3 +665,36 @@ describe('inline widgets on a catalog row', () => {
     }
   });
 });
+
+describe('tool frames on a catalog row', () => {
+  test('parses tools[].frame and toolFrames capability and rejects invalid frame entries', () => {
+    const valid = {
+      guest: {
+        id: 'metrics-viewer',
+        name: 'Metrics Viewer',
+        icon: 'bar-chart-2',
+        capabilities: { requested: ['toolFrames'], granted: ['toolFrames'] },
+        tools: [{
+          match: 'metrics_*',
+          output: 'frame',
+          frame: { entry: 'tool/index.html', height: 240 },
+        }],
+      },
+    };
+    const parsed = parseInstalledGuestJson(JSON.stringify(valid));
+    expect(parsed?.capabilities.granted).toEqual(['toolFrames']);
+    expect(parsed?.tools?.[0]?.frame).toEqual({ entry: 'tool/index.html', height: 240 });
+
+    const bad = {
+      guest: {
+        ...valid.guest,
+        tools: [{
+          match: 'metrics_*',
+          output: 'frame',
+          frame: { entry: '../escape.html' },
+        }],
+      },
+    };
+    expect(parseInstalledGuestJson(JSON.stringify(bad))).toBeNull();
+  });
+});

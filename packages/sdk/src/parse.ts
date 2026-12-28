@@ -764,7 +764,7 @@ export const openChamberManifestSchema = z.object({
       });
       return;
     }
-    if (hasStatusFrame(contributes) || contributes.fileEditors || contributes.blocks || hasPageFrame(contributes)) {
+    if (hasStatusFrame(contributes) || contributes.fileEditors || contributes.blocks || hasPageFrame(contributes) || contributes.tools?.some((tool) => Boolean(tool.frame))) {
       const needsFrame = [];
       if (contributes.page === true) needsFrame.push('page');
       if (contributes.attach !== undefined && contributes.attach !== false) needsFrame.push('attach');
@@ -772,7 +772,7 @@ export const openChamberManifestSchema = z.object({
       if (contributes.commands !== undefined) needsFrame.push('commands');
       if (needsFrame.length > 0) ctx.addIssue({
         code: 'custom', path: ['panel'],
-        message: `${needsFrame.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; a status section, file editor or block only hosts itself.`,
+        message: `${needsFrame.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; a status section, file editor, block or tool frame only hosts itself.`,
       });
       return;
     }
@@ -930,7 +930,7 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
   }
   if (path.startsWith('contributes.toolAccents')) return fail('invalid-tools', `${fieldPath(issue.path)}: ${toolAccentIssue}`);
   if (path.startsWith('contributes.tools')) {
-    const specific = segments.includes('inputCode') || segments.includes('hideInputPreview') || (issue.code === 'custom' && segments.includes('card'));
+    const specific = segments.includes('inputCode') || segments.includes('hideInputPreview') || segments.includes('frame') || (issue.code === 'custom' && segments.includes('card'));
     return fail('invalid-tools', specific ? `${fieldPath(issue.path)}: ${issue.message}` : toolRuleSummary);
   }
   if (path.startsWith('contributes.iconPacks')) {

@@ -92,4 +92,30 @@ describe('the approval dialog for an extension that ships an OpenCode plugin or 
     expect(text).toContain('Add a plugin to OpenCode');
     expect(text).toContain("Loads this package's plugin into your OpenCode while the extension is on. Plugin code runs inside OpenCode with your full access, like the extension's service.");
   });
+
+  test('lists the exact matched tool patterns for toolFrames and omits non-frame tools', async () => {
+    const toolFramesGuest: InstalledGuest = {
+      id: 'metrics-viewer',
+      name: 'Metrics Viewer',
+      icon: 'bar-chart-2',
+      source: 'path',
+      enabled: true,
+      version: '1.0.0',
+      tools: [
+        { match: 'charts_*', output: 'frame', frame: { entry: 'charts.html', height: 240 } },
+        { match: 'metrics_query', output: 'frame', frame: { entry: 'metrics.html' } },
+        { match: 'plain_status', output: 'text' },
+      ],
+      capabilities: { requested: ['toolFrames'], granted: [] },
+    };
+
+    await render(null);
+    await render(toolFramesGuest);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Show custom views for tool calls');
+    expect(text).toContain("When you expand a matching tool call, its page receives the call's input, output, and metadata:");
+    expect(text).toContain('charts_*');
+    expect(text).toContain('metrics_query');
+    expect(text).not.toContain('plain_status');
+  });
 });

@@ -245,12 +245,25 @@ export const setGuestFolders = async (id: string, folders: readonly string[]): P
   }
 };
 
-export const approveGuestCapabilities = async (guest: Pick<InstalledGuest, 'id' | 'urlSchemes'>, granted: readonly GuestCapability[]): Promise<'ok' | 'stale' | 'failed'> => {
+export const guestToolFrameMatches = (guest: Pick<InstalledGuest, 'tools'> | null | undefined): string[] => (
+  [...new Set((guest?.tools ?? []).filter((tool) => Boolean(tool.frame)).map((tool) => tool.match))].sort()
+);
+
+type CapabilityGrantBody = {
+  granted: readonly GuestCapability[];
+  urlSchemes?: string[];
+  toolFrames?: string[];
+};
+
+export const approveGuestCapabilities = async (guest: Pick<InstalledGuest, 'id' | 'urlSchemes' | 'tools'>, granted: readonly GuestCapability[]): Promise<'ok' | 'stale' | 'failed'> => {
   try {
+    const body: CapabilityGrantBody = { granted };
+    if (granted.includes('urlSchemes')) body.urlSchemes = guest.urlSchemes ?? [];
+    if (granted.includes('toolFrames')) body.toolFrames = guestToolFrameMatches(guest);
     const response = await runtimeFetch(`/api/guests/${guest.id}/capabilities`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ granted, ...(granted.includes('urlSchemes') ? { urlSchemes: guest.urlSchemes ?? [] } : {}) }),
+      body: JSON.stringify(body),
     });
     if (response.ok) return 'ok';
     if (response.status === 409) {

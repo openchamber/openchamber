@@ -14,6 +14,7 @@ import {
   GUEST_TRACKER_TIMEOUT_MS,
   type GuestMessage,
   type GuestRequestResult,
+  type GuestToolCall,
   type HostMessage,
   type HostReadyContext,
   type SessionSnapshot,
@@ -1701,5 +1702,75 @@ describe('setStatusSummary', () => {
     frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: refusedPosted.id, ok: false, code: 'DISABLED', error: 'Inactive' } }));
     await expect(refused).rejects.toMatchObject({ code: 'DISABLED', message: 'Inactive' });
     host.dispose();
+  });
+});
+
+describe('onTool', () => {
+  const completedCall: GuestToolCall = {
+    callId: 'call-1',
+    tool: 'metrics_query',
+    status: 'completed',
+    input: { metric: 'cpu' },
+    output: '{"value":42}',
+    metadata: { elapsedMs: 18 },
+    error: null,
+  };
+  const errorCall: GuestToolCall = {
+    callId: 'call-2',
+    tool: 'metrics_query',
+    status: 'error',
+    input: { metric: 'cpu' },
+    output: null,
+    metadata: null,
+    error: 'Upstream timeout',
+  };
+
+  test('fires for completed and error tool calls and replays immediately for late listeners', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    const received: GuestToolCall[] = [];
+    const unsubscribe = host.onTool((call) => received.push(call));
+
+    frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'tool' } } }));
+    expect(received).toEqual([]);
+
+    frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'tool', tool: completedCall } } }));
+    expect(received).toEqual([completedCall]);
+
+    const late: GuestToolCall[] = [];
+    host.onTool((call) => late.push(call));
+    expect(late).toEqual([completedCall]);
+
+    frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'tool', tool: errorCall } } }));
+    expect(received).toEqual([completedCall, errorCall]);
+    expect(late).toEqual([completedCall, errorCall]);
+
+    unsubscribe();
+    frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'tool', tool: completedCall } } }));
+    expect(received).toEqual([completedCall, errorCall]);
+    expect(late).toEqual([completedCall, errorCall, completedCall]);
+
+    host.dispose();
+    frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'tool', tool: errorCall } } }));
+    expect(late).toEqual([completedCall, errorCall, completedCall]);
+  });
+
+  test('isolates throwing onTool listeners from subsequent listeners', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    const received: GuestToolCall[] = [];
+    const originalError = console.error;
+    console.error = () => undefined;
+    try {
+      host.onTool(() => {
+        throw new Error('listener boom');
+      });
+      host.onTool((call) => received.push(call));
+      frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'tool', tool: completedCall } } }));
+      expect(received).toEqual([completedCall]);
+    } finally {
+      console.error = originalError;
+      host.dispose();
+    }
   });
 });

@@ -36,6 +36,7 @@ const capabilityScopeSchema = z.object({
   filesystem: z.array(z.string().min(1)).optional(),
   origins: z.array(z.string().min(1)).optional(),
   urlSchemes: z.array(z.string().min(1)).optional(),
+  toolFrames: z.array(z.string().min(1)).optional(),
   wake: z.array(z.string().min(1)).optional(),
   apiOrigin: z.string().min(1).optional(),
   oauth: z.object({

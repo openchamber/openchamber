@@ -255,8 +255,18 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
   if (parsed.manifest.contributes.commands?.length) {
     guest.commands = parsed.manifest.contributes.commands.map((command) => ({ ...command }));
   }
-  if (parsed.manifest.contributes.tools?.length) {
-    guest.tools = parsed.manifest.contributes.tools.map((tool) => ({ ...tool }));
+  const tools = parsed.manifest.contributes.tools ?? [];
+  for (const tool of tools) {
+    if (!tool.frame) continue;
+    if (!await resolveGuestAssetPath(packageRoot, tool.frame.entry)) {
+      return { ok: false, code: 'invalid-manifest' };
+    }
+    if (!await guestBuiltScriptsReady(packageRoot, tool.frame.entry)) {
+      return { ok: false, code: 'missing-build' };
+    }
+  }
+  if (tools.length > 0) {
+    guest.tools = tools.map((tool) => (tool.frame ? { ...tool, frame: { ...tool.frame } } : { ...tool }));
   }
   if (parsed.manifest.contributes.toolAccents) {
     guest.toolAccents = parsed.manifest.contributes.toolAccents;
@@ -352,7 +362,8 @@ const withSource = (guest: GuestPackage, source: string, displayPath: string | n
 export const hasGuestFrame = (guest: GuestPackage) => Boolean(
   guest.entry || guest.backgroundEntry || guest.pageEntry || guest.statusEntry
     || (Array.isArray(guest.fileEditors) && guest.fileEditors.length > 0)
-    || (Array.isArray(guest.blocks) && guest.blocks.length > 0),
+    || (Array.isArray(guest.blocks) && guest.blocks.length > 0)
+    || Boolean(guest.tools?.some((tool) => Boolean(tool.frame))),
 );
 
 const configurationNotes = new Map<string, string>();
@@ -480,7 +491,7 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
     row.fileEditors = guest.fileEditors.map((editor) => ({ ...editor, match: [...editor.match] }));
   }
   if (Array.isArray(guest.tools) && guest.tools.length > 0) {
-    row.tools = guest.tools.map((tool) => ({ ...tool }));
+    row.tools = guest.tools.map((tool) => (tool.frame ? { ...tool, frame: { ...tool.frame } } : { ...tool }));
   }
   if (guest.toolAccents) row.toolAccents = guest.toolAccents;
   if (toolLinkSettings && Object.keys(toolLinkSettings).length > 0) {

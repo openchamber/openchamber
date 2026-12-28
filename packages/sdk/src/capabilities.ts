@@ -1,6 +1,6 @@
 import type { GuestActionContribution, GuestServiceProvides, OpenChamberContributes, ServiceContribution } from './manifest.ts';
 
-export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'workflows', 'microphone', 'notify', 'conversation', 'service', 'network', 'filesystem', 'origins', 'urlSchemes', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'links', 'inlineWidgets', 'wake', 'marks', 'providerAccounts'] as const;
+export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'workflows', 'microphone', 'notify', 'conversation', 'service', 'network', 'filesystem', 'origins', 'urlSchemes', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'links', 'inlineWidgets', 'toolFrames', 'wake', 'marks', 'providerAccounts'] as const;
 export type GuestCapability = (typeof GUEST_CAPABILITIES)[number];
 
 export const DECLARED_GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'workflows', 'microphone', 'notify'] as const;
@@ -21,7 +21,7 @@ export type PublicGuestCapabilities = {
 };
 
 export const requestedGuestCapabilities = (
-  contributes: Pick<OpenChamberContributes, 'capabilities' | 'integration' | 'service' | 'filesystem' | 'actions' | 'origins' | 'urlSchemes' | 'sessionEvents' | 'sessionControl' | 'instructions' | 'skills' | 'opencodePlugin' | 'links' | 'inlineWidgets' | 'waits' | 'marks' | 'providerAccounts'>,
+  contributes: Pick<OpenChamberContributes, 'capabilities' | 'integration' | 'service' | 'filesystem' | 'actions' | 'origins' | 'urlSchemes' | 'sessionEvents' | 'sessionControl' | 'instructions' | 'skills' | 'opencodePlugin' | 'links' | 'inlineWidgets' | 'tools' | 'waits' | 'marks' | 'providerAccounts'>,
 ): GuestCapability[] => {
   const declared = new Set<GuestCapability>(contributes.capabilities ?? []);
   if (guestActionsNeedConversation(contributes.actions)) declared.add('conversation');
@@ -39,6 +39,7 @@ export const requestedGuestCapabilities = (
   if (contributes.opencodePlugin) declared.add('opencodePlugin');
   if (contributes.links) declared.add('links');
   if (contributes.inlineWidgets && contributes.inlineWidgets.length > 0) declared.add('inlineWidgets');
+  if (contributes.tools?.some((tool) => Boolean(tool.frame))) declared.add('toolFrames');
   if (contributes.waits && contributes.waits.length > 0) declared.add('wake');
   if (contributes.marks) declared.add('marks');
   if (contributes.providerAccounts) declared.add('providerAccounts');

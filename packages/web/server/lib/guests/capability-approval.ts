@@ -1,4 +1,4 @@
-import { GUEST_CAPABILITIES, GUEST_URL_SCHEMES_MAX, requestedGuestCapabilities, type GuestCapability } from '@openchamber/sdk';
+import { GUEST_CAPABILITIES, GUEST_TOOLS_MAX, GUEST_TOOL_MATCH_MAX, GUEST_URL_SCHEMES_MAX, requestedGuestCapabilities, type GuestCapability } from '@openchamber/sdk';
 import { z } from 'zod';
 
 import { listInstalledGuests } from './catalog.js';
@@ -12,9 +12,10 @@ type GrantResult =
 export const capabilityGrantSchema = z.object({
   granted: z.array(z.enum(GUEST_CAPABILITIES)).max(GUEST_CAPABILITIES.length),
   urlSchemes: z.array(z.string().max(64)).max(GUEST_URL_SCHEMES_MAX).optional(),
+  toolFrames: z.array(z.string().max(GUEST_TOOL_MATCH_MAX)).max(GUEST_TOOLS_MAX).optional(),
 });
 
-type ShownGrantScope = { urlSchemes?: string[] | undefined };
+type ShownGrantScope = { urlSchemes?: string[] | undefined; toolFrames?: string[] | undefined };
 
 const sameShownList = (shown: string[] | undefined, current: string[] | undefined) => {
   const a = [...new Set(shown ?? [])].sort();
@@ -33,6 +34,9 @@ export const recordGuestCapabilityGrants = (persistPath: string, id: string, gra
   if (granted.length > 0 && !matchesRequest) return { ok: false, status: 400, body: { error: 'invalid-request' } };
   const scope = guestGrantScope(guest);
   if (granted.includes('urlSchemes') && (!shown.urlSchemes || !sameShownList(shown.urlSchemes, scope.urlSchemes))) {
+    return { ok: false, status: 409, body: { error: 'stale-approval' } };
+  }
+  if (granted.includes('toolFrames') && (!shown.toolFrames || !sameShownList(shown.toolFrames, scope.toolFrames))) {
     return { ok: false, status: 409, body: { error: 'stale-approval' } };
   }
   const previousScope = (await readExtensionStore(persistPath)).capabilityScopes?.[guest.id];
