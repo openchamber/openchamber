@@ -42,6 +42,7 @@ import { runtimeRoutingFailureOf, validateRuntimeResponse } from "./runtime-rout
 import { normalizePath } from "@/lib/pathNormalization"
 import { PART_SHELLS_HEADER, PART_SHELLS_VERSION } from "./toolContentShells"
 import { isAutoModel } from "@/lib/routing/autoModel"
+import { backgroundShellRevision, replaceDirectoryShells } from "@/sync/background-shells"
 import { activeSessionSnapshotSchema, hostSessionStatusSnapshotSchema, type HostSessionStatusSnapshot } from "./session-status"
 import {
   compact,
@@ -1547,12 +1548,42 @@ class OpencodeService {
     shells: readonly [ShellToStop, ...ShellToStop[]]
   }): Promise<void> {
     const ownsRuntime = captureRuntimeInstance()
-    const note = shellCancellationNote(params.shells)
-    // external: https://github.com/anomalyco/opencode/blob/v2.4.1/packages/protocol/src/groups/job.ts job.cancel (2.4.0) reports an agent's command as cancelled; a command the user ran is no job, and a server without job.list (before 2.3) or job.cancel (before 2.4) gets its shells removed.
-    const jobs = await this.clientFor(params.sessionDirectory).experimental.job.list({ status: "running" })
-      .then((running) => new Set(running.map((job) => job.id)), () => new Set<string>())
     const ensureRuntime = () => { if (!ownsRuntime()) throw new Error("Commands were not stopped because the runtime changed.") }
+    const since = backgroundShellRevision()
+    const directories = this.uniqueDirectories(params.shells.map((shell) => shell.shellDirectory))
+    // external: https://github.com/anomalyco/opencode/blob/v2.4.1/packages/protocol/src/groups/job.ts job.cancel (2.4.0) reports an agent's command as cancelled; a command the user ran is no job, and a server without job.list (before 2.3) or job.cancel (before 2.4) gets its shells removed.
+    const [jobs, listedByDirectory] = await Promise.all([
+      this.clientFor(params.sessionDirectory).experimental.job.list({ status: "running" })
+        .then((running) => new Set(running.map((job) => job.id)), () => new Set<string>()),
+      Promise.all(
+        directories.map(async (directory) => {
+          try {
+            const listed = await this.listRunningShells(directory)
+            return { directory, listed } as const
+          } catch {
+            return { directory, listed: null } as const
+          }
+        }),
+      ),
+    ])
     ensureRuntime()
+    const runningByDirectory = new Map<string, Set<string>>()
+    for (const { directory, listed } of listedByDirectory) {
+      if (!listed) continue
+      replaceDirectoryShells(listed.directory, listed.shells, since)
+      const ids = new Set(listed.shells.map((shell) => shell.id))
+      runningByDirectory.set(directory, ids)
+      const resolved = this.normalizeCandidatePath(listed.directory)
+      if (resolved) runningByDirectory.set(resolved, ids)
+    }
+    const activeShells = params.shells.filter((shell) => {
+      const dir = this.normalizeCandidatePath(shell.shellDirectory) ?? shell.shellDirectory
+      const running = runningByDirectory.get(dir)
+      return running === undefined || running.has(shell.shellID)
+    })
+    if (activeShells.length === 0) return
+    const [firstActive, ...restActive] = activeShells
+    const note = shellCancellationNote([firstActive, ...restActive])
     await call("session.synthetic", () =>
       this.clientFor(params.sessionDirectory).session.synthetic({
         sessionID: params.sessionID,
@@ -1564,7 +1595,7 @@ class OpencodeService {
     )
     ensureRuntime()
     const remove = async (shell: ShellToStop) => { ensureRuntime(); return call("shell.remove", () => this.clientFor(shell.shellDirectory).shell.remove({ id: shell.shellID })) }
-    const removals = await Promise.allSettled(params.shells.map((shell) => (jobs.has(shell.shellID)
+    const removals = await Promise.allSettled(activeShells.map((shell) => (jobs.has(shell.shellID)
       ? this.clientFor(shell.shellDirectory).experimental.job.cancel({ id: shell.shellID, quiet: true }).catch(() => remove(shell))
       : remove(shell))))
     const failure = removals.find((result) => result.status === "rejected")
