@@ -91,7 +91,7 @@ mount(() => (
     <Button testID="closed" label="Closed" onPress={() => openClosedComposer.set(true)} />
     {() => openClosedComposer() ? <Composer bare inputShown={false} testID="closed-composer" onReady={(api) => { closed = api; }} /> : null}
     <Button testID="put-link" label="Put link" onPress={() => {
-      closed?.setDraft({ text: "look at", attachments: [] }, true);
+      closed?.setDraft({ text: "look at", attachments: [] });
       closed?.insertInline("https://github.com/acme/app/issues/40");
     }} />
     <Button testID="closed-text" label="Closed text" onPress={() => recordProbe(`closed:${closed?.text().trim()}`)} />

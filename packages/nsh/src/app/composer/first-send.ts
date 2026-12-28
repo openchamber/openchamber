@@ -18,7 +18,7 @@ import { captureRuntimeInstance, getRuntimeApiBaseUrl } from "../../state/runtim
 import type { ComposerMessage } from "../../ui/composer/Composer";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { deliverMessage } from "./deliver-message";
-import { holdFirstSend, holdSessionCreation, keepCaretIn } from "./first-sends";
+import { holdFirstSend, holdSessionCreation } from "./first-sends";
 import { reopenDraft } from "./reopen-draft";
 import { removeUnusedChatFolder, type PreparedChat } from "./prepared-chat";
 import { currentModel, keepSelectionOfNewSession, pickedSelection } from "./send-parts";
@@ -101,7 +101,6 @@ export function createFirstSend(host: FirstSendHost) {
     const openBeforeCreation = (id: string, resolved: string) => {
       Data.openNewSession(id, resolved);
       openPendingSessionTranscript(id, resolved);
-      keepCaretIn(id);
       host.onSent({ sessionId: id, started: true, directory: resolved });
     };
     const worktreeDirectory = async (): Promise<string> => {

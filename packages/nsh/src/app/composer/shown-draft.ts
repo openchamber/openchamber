@@ -10,7 +10,7 @@ import { takeFirstKeys } from "./composer-key-redirect";
 import { flushOnLeaving } from "./flush-on-leaving";
 import type { createStartText } from "./start-text";
 
-type ShownDraft = { id: string; draftId: number | null; runtimeKey: string; directory: string; btw: boolean };
+type ShownDraft = { id: string; draftId: number | null; runtimeKey: string; directory: string };
 
 export function followShownDraft(options: {
   drafts: ReturnType<typeof createLiveDrafts>;
@@ -20,11 +20,10 @@ export function followShownDraft(options: {
   draftId: () => number | null;
   directory: () => string;
   session: () => string | null;
-  btw: () => boolean;
   composer: () => ComposerApi | null;
   onOtherDraft: () => void;
   onShown: () => void;
-  show: (id: string, selectText?: boolean) => void;
+  show: (id: string) => void;
 }) {
   const { drafts, show } = options;
   let shown: ShownDraft | null = null;
@@ -34,9 +33,8 @@ export function followShownDraft(options: {
     const runtimeKey = getRuntimeKey();
     const directory = options.directory();
     const session = options.session();
-    const btw = options.btw();
     const previous = shown;
-    shown = { id, draftId, runtimeKey, directory, btw };
+    shown = { id, draftId, runtimeKey, directory };
     const showOther = () => {
       if (previous) drafts.flush(previous.id);
       drafts.bind(id, createChatDraftIdentity(runtimeKey, directory, session));
@@ -57,12 +55,12 @@ export function followShownDraft(options: {
       };
       if (options.startText && options.newChat()) options.startText.showsDraft(id, moveHere);
       else moveHere();
-      const typedAtStart = !options.newChat() && session !== null && options.startText?.showsChat(id, session) === true;
+      if (!options.newChat() && session !== null) options.startText?.showsChat(id, session);
       const composer = options.composer();
       const carried = previous?.id === id || sameNewChat ? composer?.text() ?? "" : "";
       if (carried !== "" && carried === drafts.draft(id).text) return;
       composer?.resetDraft();
-      show(id, !typedAtStart && carried === "" && !btw && !previous?.btw);
+      show(id);
       if (previous) takeFirstKeys();
     };
     untracked(() => {

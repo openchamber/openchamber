@@ -183,7 +183,7 @@ export function ComposerHost(props: ComposerHostProps) {
         draftState.composer = ready;
         api.set(ready);
         ready.resetDraft();
-        show(key(), !btwActive() && !PINNED);
+        show(key());
       }}
       onDraftChange={(text, entries) => {
         const id = editKey();

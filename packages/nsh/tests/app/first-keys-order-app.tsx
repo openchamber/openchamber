@@ -17,7 +17,7 @@ import { createComposerEditing } from "../../src/ui/composer/composer-editing";
 // The test host's own field has no caret, it types at the end. This one has one, as the platforms' fields do.
 const text = signal(String(host.params.saved ?? ""));
 let end = text().length;
-let start = host.params.selected === "1" ? 0 : end;
+let start = end;
 const quiet = host.params.quiet === "1";
 const late = host.params.late === "1";
 
@@ -62,22 +62,22 @@ const Composer = () => {
     insert(String(typed));
     if (!quiet) tell();
   });
-  const load = (loaded: string, selected: boolean) => {
+  const load = (loaded: string) => {
     editing.forgetFirstTyped();
     text.set(loaded);
     end = loaded.length;
-    start = selected ? 0 : end;
+    start = end;
     tell();
   };
   if (host.params.chats === "1") {
-    const shown: Pick<ComposerApi, "text" | "resetDraft"> = { text, resetDraft: () => load("", false) };
+    const shown: Pick<ComposerApi, "text" | "resetDraft"> = { text, resetDraft: () => load("") };
     // SAFETY: following the shown draft calls only the methods of `shown`.
     const api = shown as ComposerApi;
     followShownDraft({
       drafts, composer: () => api, key: chat, session: chat, startText: null,
-      newChat: () => false, draftId: () => null, directory: () => DIRECTORY, btw: () => false,
+      newChat: () => false, draftId: () => null, directory: () => DIRECTORY,
       onOtherDraft: () => undefined, onShown: () => undefined,
-      show: (id, selected = false) => load(drafts.draft(id).text, selected),
+      show: (id) => load(drafts.draft(id).text),
     });
   }
   setComposerKeyRedirect({ takes: () => false, shows: () => "session", add: () => undefined, replaces: () => undefined, types: editing.typeFirst });

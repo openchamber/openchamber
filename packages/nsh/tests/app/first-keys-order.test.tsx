@@ -36,8 +36,8 @@ for (const platform of ["macos", "windows"] as const) {
   }
 
   for (const when of ["before", "after"]) {
-    test(`letters typed into a selected draft while a click holds the handover back keep the draft, early ones typed ${when} the message field, on ${platform}`, async () => {
-      const app = await start({ saved: "kept ", selected: "1" });
+    test(`letters typed into a saved draft while a click holds the handover back keep the draft, early ones typed ${when} the message field, on ${platform}`, async () => {
+      const app = await start({ saved: "kept " });
       if (when === "before") await app.type(EARLY, "zq");
       await app.dragAndHold("id:plain", { x: 0, y: 0 });
       await app.host.send("composer");
@@ -69,13 +69,13 @@ for (const platform of ["macos", "windows"] as const) {
   });
 
   for (const click of ["a", "no"]) {
-    test(`a selected draft stays selected with ${click} click when nothing was typed early on ${platform}`, async () => {
-      const app = await start({ saved: "kept ", selected: "1" });
+    test(`the first letter goes after a saved draft with ${click} click when nothing was typed early on ${platform}`, async () => {
+      const app = await start({ saved: "kept " });
       if (click === "a") await app.dragAndHold("id:plain", { x: 0, y: 0 });
       await app.host.send("composer");
       await app.waitFor("text:composer|");
       await app.host.send("type", "n");
-      await app.waitFor("text:field:n|");
+      await app.waitFor("text:field:kept n|");
     });
   }
 

@@ -1,7 +1,10 @@
 import "../../src/host/install";
 
 import { host, mount, signal, Text, untracked, View } from "nsh";
+import type { InputRef } from "nsh";
+import { Input } from "nsh/base";
 
+import { createChatDraftIdentity, writeChatDraft } from "@/lib/chatDraftPersistence";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { clearLastActiveSession, persistLastActiveSession } from "@/sync/last-session-cache";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -31,6 +34,23 @@ useDirectoryStore.getState().setDirectory(DIRECTORY, { showOverlay: false });
 activateCatalog();
 if (host.params.last === "1") persistLastActiveSession(getRuntimeKey(), { sessionId: SESSION, directory: null });
 
+const saved = String(host.params.saved ?? "");
+if (saved) writeChatDraft(createChatDraftIdentity(getRuntimeKey(), DIRECTORY, SESSION), saved, []);
+
+// The test host's fields have no caret, so the app shows where the last one was put.
+const selected = signal("none");
+let watched = false;
+const watchSelections = (field: InputRef | null) => {
+  if (!field || watched) return;
+  watched = true;
+  const fields: InputRef = Object.getPrototypeOf(field);
+  const place = fields.setSelection;
+  fields.setSelection = function (this: InputRef, start, end = start) {
+    selected.set(`${start}-${end}`);
+    place.call(this, start, end);
+  };
+};
+
 const store = () => useSessionUIStore.getState();
 const session = select(useSessionUIStore, (state) => state.currentSessionId);
 const draftOpen = select(useSessionUIStore, (state) => state.newSessionDraft.open);
@@ -55,6 +75,7 @@ const Center = () => <>{() => {
 mount(() => (
   <View class="flex-1 bg-background">
     <FirstKeys />
+    {saved ? <><Input testID="watched" ref={watchSelections} /><Text>{`selected ${selected()}`}</Text></> : null}
     <RestOfWindow>{() => <>{shell() ? <View class="flex-1"><Text>{draftOpen() ? "Draft" : `Chat ${session()}`}</Text><Center /></View>
       : <StartupScreen failure="" onRestart={() => undefined} />}</>}</RestOfWindow>
   </View>

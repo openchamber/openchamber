@@ -68,7 +68,7 @@ test("an issue handed to a collapsed phone composer lands in its text", async ()
   expect(await linked(app)).toEqual(["linked:ses_1:21", "linked:ses_2:"]);
 });
 
-test("a link put into a composer without its field keeps the draft that was opened selected", async () => {
+test("a link put into a composer without its field keeps the draft that was opened", async () => {
   const app = await openApp();
   await app.press("id:closed");
   await app.press("id:put-link");

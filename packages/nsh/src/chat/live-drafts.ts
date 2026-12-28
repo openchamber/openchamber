@@ -35,9 +35,10 @@ const renameCitations = (text: string, renamed: ReadonlyMap<string, string>) =>
 /**
  * `kept` with `incoming` added: incoming attachments it lacks, renamed (and their citations in the
  * incoming text) where a name is taken, and the incoming text after its own with a blank line
- * between, unless the two are the same (React's `restoreDraft` in `useComposerDraft.ts`).
+ * between, unless the two are the same (React's `restoreDraft` in `useComposerDraft.ts`). With
+ * `goesOn` the incoming text is typing that continues the kept text, so it follows it directly.
  */
-function merge(kept: LiveDraft, incoming: LiveDraft): LiveDraft {
+function merge(kept: LiveDraft, incoming: LiveDraft, goesOn = false): LiveDraft {
   const keptFiles = citationsIn(kept.text, kept.attachments);
   const incomingFiles = citationsIn(incoming.text, incoming.attachments);
   if (isEmpty(kept)) return { ...incoming, attachments: incomingFiles };
@@ -46,7 +47,7 @@ function merge(kept: LiveDraft, incoming: LiveDraft): LiveDraft {
     file.documentId !== undefined && incomingFiles.findIndex((other) => other.documentId === file.documentId) !== index);
   const namedInDocument = new Set(pictures.map((picture) => key(picture.filename)));
   if (keptFiles.some((file) => namedInDocument.has(key(file.filename)) && !pictures.some((picture) => picture.id === file.id))) {
-    return merge(renameFiles({ ...kept, attachments: keptFiles }, namedInDocument, incomingFiles), incoming);
+    return merge(renameFiles({ ...kept, attachments: keptFiles }, namedInDocument, incomingFiles), incoming, goesOn);
   }
   const present = new Set(keptFiles.map((attachment) => attachment.id));
   const used = keptFiles.map((attachment) => attachment.filename);
@@ -63,7 +64,7 @@ function merge(kept: LiveDraft, incoming: LiveDraft): LiveDraft {
     additions.push({ ...attachment, filename });
   }
   const incomingText = renameCitations(incoming.text, renamed);
-  const text = kept.text.trim().length > 0 && kept.text !== incomingText
+  const text = goesOn ? kept.text + incomingText : kept.text.trim().length > 0 && kept.text !== incomingText
     ? [kept.text, incomingText].filter((part) => part.trim().length > 0).join("\n\n")
     : incomingText;
   return { text, confirmedMentions: [...new Set([...(kept.confirmedMentions ?? []), ...(incoming.confirmedMentions ?? [])])], attachments: [...keptFiles, ...additions] };
@@ -219,7 +220,7 @@ export function createLiveDrafts() {
       const source = drafts.get(from) ?? empty();
       const within = (part: Pick<LiveDraft, "text" | "attachments">): LiveDraft =>
         ({ text: part.text, attachments: [...part.attachments], confirmedMentions: (source.confirmedMentions ?? []).filter((entry) => isMentionEntryInText(entry, part.text)) });
-      drafts.set(to, merge(drafts.get(to) ?? empty(), within(handed)));
+      drafts.set(to, merge(drafts.get(to) ?? empty(), within(handed), true));
       writers.delete(from);
       writers.delete(to);
       const rest = within(left);

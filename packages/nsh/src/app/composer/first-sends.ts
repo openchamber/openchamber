@@ -19,11 +19,6 @@ export const isSessionBeingCreated = (sessionId: string): boolean => creating().
 export const holdFirstSend = (sessionId: string) => hold(pending, sessionId);
 export const holdSessionCreation = (sessionId: string) => hold(creating, sessionId);
 
-let caretOwner: string | number | null = null;
-
-export const keptCaretOwner = () => caretOwner;
-export const keepCaretIn = (sessionOrDraftId: string | number | null) => { caretOwner = sessionOrDraftId; };
-
 export function creatingRowShown(waiting: Accessor<boolean>): Accessor<boolean> {
   const shown = signal(false);
   effect(() => {

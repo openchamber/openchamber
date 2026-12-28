@@ -53,7 +53,7 @@ import type { ComposerHostProps } from "./ComposerHost";
 import { createDraftLanguage } from "./draft-language";
 import { createDraftTargetState } from "./draft-target-state";
 import { createFirstSend } from "./first-send";
-import { isFirstSendPending, isSessionBeingCreated, keepCaretIn, keptCaretOwner } from "./first-sends";
+import { isFirstSendPending, isSessionBeingCreated } from "./first-sends";
 import { createComposerSession } from "./composer-session";
 import { createLatestReplyChoice } from "./latest-reply-choice";
 import { createMissingAttachments } from "./missing-attachments";
@@ -282,14 +282,9 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     return composerKey || props.draft ? createChatDraftIdentity(getRuntimeKey(), directory, composerKey) : null;
   };
 
-  let caretKeptIn: string | null = null;
-  const show = (id: string, selectText = false) => {
+  const show = (id: string) => {
     if (key() !== id) return;
-    if (selectText && keptCaretOwner() !== null && keptCaretOwner() === (props.draft ? newDraft().draftId : props.sessionId)) {
-      caretKeptIn = id;
-      keepCaretIn(null);
-    }
-    composer?.setDraft(drafts.draft(id), selectText && caretKeptIn !== id);
+    composer?.setDraft(drafts.draft(id));
     // React's immediateBtwSubmitRef: `/btw <question>` sends the question once its composer shows it.
     const immediate = btwImmediate;
     btwImmediate = null;
@@ -308,7 +303,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   };
 
   followShownDraft({
-    drafts, key, show, startText: isMiniChatWindow() ? null : startText, newChat: () => props.draft, session: composerSession, btw: btwActive,
+    drafts, key, show, startText: isMiniChatWindow() ? null : startText, newChat: () => props.draft, session: composerSession,
     draftId: () => props.draft ? defaultsDraftId() : null,
     directory: () => props.draft ? draftDirectory() : targetDirectory(),
     composer: () => composer ?? null,
