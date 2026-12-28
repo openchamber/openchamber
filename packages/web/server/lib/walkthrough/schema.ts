@@ -22,6 +22,9 @@ export type WalkthroughChapter = {
 }
 
 export type Walkthrough = {
+  story?: string;
+  references?: Record<string, string>;
+  diagram?: { from: string; to: string; when: string }[];
   title: string;
   focus: string;
   chapters: WalkthroughChapter[];
@@ -39,7 +42,21 @@ const isModelString = (value: ModelJson | undefined): value is string => typeof 
 
 export const WALKTHROUGH_VERSION = 1;
 
-export const PROMPT_VERSION = 5;
+export const PROMPT_VERSION = 9;
+
+function readDiagram(value: ModelJson | undefined) {
+  if (!isModelArray(value) || value.length < 1 || value.length > 9) return;
+  const edges = [];
+  for (const edge of value) {
+    if (!isModelObject(edge) || !isModelString(edge.when)) return;
+    const from = asString(edge.from);
+    const to = asString(edge.to);
+    const when = asString(edge.when);
+    if (!from || !to || from === to || from.length > 60 || to.length > 60 || when.length > 45) return;
+    edges.push({ from, to, when });
+  }
+  return edges;
+}
 
 export const MAX_CHAPTERS = 6;
 export const MAX_STOPS = 16;
@@ -61,6 +78,16 @@ export const responseSchema = {
   type: 'object',
   properties: {
     title: { type: 'string' },
+    story: { type: 'string' },
+    diagram: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { from: { type: 'string' }, to: { type: 'string' }, when: { type: 'string' } },
+        required: ['from', 'to', 'when'],
+        additionalProperties: false,
+      },
+    },
     focus: { type: 'string' },
     chapters: {
       type: 'array',
@@ -114,7 +141,7 @@ export const responseSchema = {
       },
     },
   },
-  required: ['title', 'focus', 'chapters', 'routine'],
+  required: ['title', 'story', 'diagram', 'focus', 'chapters', 'routine'],
   additionalProperties: false,
 };
 
@@ -194,12 +221,27 @@ export function normalizeWalkthrough(raw: ModelJson, idByAlias: Map<string, stri
     );
   }
 
-  return {
+  const story = asString(raw.story);
+  const references: Record<string, string> = {};
+  for (const match of story.matchAll(/\]\(#(h\d+(?:,\s*h\d+)*)\)/g)) {
+    for (const alias of match[1]?.split(/,\s*/) ?? []) {
+      const id = idByAlias.get(alias);
+      if (id) references[alias] = id;
+    }
+  }
+  const diagram = readDiagram(raw.diagram);
+  const result: Walkthrough = {
     title: asString(raw.title) || 'Change walkthrough',
     focus: asString(raw.focus),
     chapters,
     routine: normalizeRoutine(raw.routine, digestFiles, idByAlias, usedIds),
   };
+  if (story) {
+    result.story = story;
+    result.references = references;
+  }
+  if (diagram) result.diagram = diagram;
+  return result;
 }
 
 function normalizeRoutine(rawRoutine: ModelJson | undefined, digestFiles: RoutineDigestFile[], idByAlias: Map<string, string>, usedIds: Set<string>) {

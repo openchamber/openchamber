@@ -44,6 +44,7 @@ import { UnreviewedFilesToggle } from '../UnreviewedFilesToggle';
 import { WalkthroughBlocker } from './WalkthroughBlocker';
 import { WalkthroughStages } from './WalkthroughStages';
 import { WalkthroughStream } from './WalkthroughStream';
+import { ReadingMode, WalkthroughStory } from './WalkthroughStory';
 import { WalkthroughToc } from './WalkthroughToc';
 import {
   WalkthroughBanners,
@@ -275,10 +276,10 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
   });
 
   const findInWalkthrough = useWalkthroughFind({
-    view,
+    view: review.story ? null : view,
     hiddenPaths: unreviewedOnly ? walkthroughState.reviewedPaths : undefined,
     renderSideBySide,
-    visible,
+    visible: visible && !review.story,
     rootRef,
     selectStop: review.handleSelectStop,
     markStopActive: review.handleActiveStopChange,
@@ -502,7 +503,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
               <WalkthroughModelPicker review={review} className="walkthrough-header__option walkthrough-header__model h-7 min-w-0 max-w-48" />
             </>
           )}
-          {view && (
+          {view && !review.story && (
             <>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -549,7 +550,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
               labelClassName="walkthrough-header__label"
             />
           )}
-          {view && <UnreviewedFilesToggle compact enabled={unreviewedOnly} onChange={setUnreviewedOnly} />}
+          {view && !review.story && <UnreviewedFilesToggle compact enabled={unreviewedOnly} onChange={setUnreviewedOnly} />}
           <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
             <Tooltip disabled={moreOpen}>
               <TooltipTrigger asChild>
@@ -580,7 +581,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                     hasView={Boolean(view)}
                     onOpenChanges={isPrScope && selectedPr ? openChanges : undefined}
                     allStopsCollapsed={walkthroughState.allStopsCollapsed}
-                    onToggleAllStopsCollapsed={walkthroughState.toggleAllStopsCollapsed}
+                    onToggleAllStopsCollapsed={review.story ? undefined : walkthroughState.toggleAllStopsCollapsed}
                     onActed={() => setMoreOpen(false)}
                   />
                   <GlassRedrawGuard />
@@ -594,7 +595,10 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
 
       {!prDiffUnavailable && <WalkthroughBanners review={review} view={view} />}
 
-      <div className={cn('flex min-h-0 flex-1', showToc ? 'flex-row' : 'flex-col')}>
+      {view && !review.showStages && !review.blocked && !prDiffUnavailable && (view.walkthrough.story
+        ? <ReadingMode story={review.story} selectStory={review.selectStory} />
+        : <p className="typography-meta px-4 py-2 text-muted-foreground">{t('walkthrough.oldStory')}</p>)}
+      <div className={cn('flex min-h-0 flex-1', showToc && !review.story ? 'flex-row' : 'flex-col')}>
         {prDiffUnavailable ? (
           <ChangeRequestDiffUnavailable provider={prComparison.provider} className="p-8" />
         ) : prNeedsSelection ? (
@@ -633,6 +637,9 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
             <WalkthroughStages progress={review.stageProgress} />
           </div>
+        ) : view && review.story ? (
+          <WalkthroughStory key={JSON.stringify([directory, target, review.entry.result?.generatedAt])}
+            view={view} questions={review.questions} directory={directory} commentOrigin={commentOrigin} />
         ) : view ? (
           <>
             {showToc && (
@@ -678,6 +685,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 />
               )}
               <WalkthroughStream
+                key={JSON.stringify([directory, target, review.entry.result?.generatedAt])}
                 view={view}
                 unreviewedOnly={unreviewedOnly}
                 allFilesReviewed={walkthroughState.totalFileCount > 0 && walkthroughState.reviewedPaths.size === walkthroughState.totalFileCount}

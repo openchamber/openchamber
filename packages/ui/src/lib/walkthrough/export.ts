@@ -1,6 +1,8 @@
 import { type I18nKey, type I18nParams, type Locale, LOCALES, getLocaleDirection } from '@/lib/i18n';
-import { buildWalkthroughView, mergeRunPatch, walkthroughFileIdentity } from './model';
-import type { WalkthroughHunk, WalkthroughObservationKind, WalkthroughResult } from './types';
+import { buildWalkthroughView, groupHunksByFile, mergeRunPatch, walkthroughFileIdentity } from './model';
+import type { WalkthroughEdge, WalkthroughHunk, WalkthroughObservationKind, WalkthroughResult } from './types';
+import { diagramSource } from './diagram';
+import { resolveCitation, storyBlocks, type StoryBlock } from './story';
 
 export type WalkthroughExportFormat = 'markdown' | 'html';
 
@@ -25,6 +27,8 @@ interface ExportStop {
 interface ExportDocument {
   title: string;
   focus: string;
+  story: StoryBlock[];
+  diagram?: WalkthroughEdge[];
   staleNotice: string[];
   chapters: Array<{ title: string; blurb: string; stops: ExportStop[] }>;
   uncovered: { title: string; runs: ExportRun[] } | null;
@@ -39,27 +43,9 @@ const OBSERVATION_LABEL_KEY = {
   unproven: 'walkthrough.observation.unproven',
 } as const satisfies Record<WalkthroughObservationKind, I18nKey>;
 
-const patchHeader = (patch: string): string => {
-  const end = patch.indexOf('\n@@');
-  return end === -1 ? patch : patch.slice(0, end);
-};
-
-const groupHunksByPatch = (hunks: WalkthroughHunk[]): Array<{ path: string; hunks: WalkthroughHunk[] }> => {
-  const runs: Array<{ path: string; hunks: WalkthroughHunk[] }> = [];
-  for (const hunk of hunks) {
-    const last = runs.at(-1)?.hunks.at(-1);
-    if (last && walkthroughFileIdentity(last) === walkthroughFileIdentity(hunk) && last.scope === hunk.scope && patchHeader(last.patch) === patchHeader(hunk.patch)) {
-      runs.at(-1)?.hunks.push(hunk);
-      continue;
-    }
-    runs.push({ path: hunk.path, hunks: [hunk] });
-  }
-  return runs;
-};
-
 const toRuns = (hunks: WalkthroughHunk[], notes?: ReadonlyMap<string, string>): ExportRun[] => {
   const noted = new Set<string>();
-  return groupHunksByPatch(hunks).map((run) => {
+  return groupHunksByFile(hunks).map((run) => {
     const identity = walkthroughFileIdentity(run.hunks[0]);
     const note = noted.has(identity) ? null : notes?.get(identity) ?? null;
     noted.add(identity);
@@ -73,6 +59,12 @@ const buildDocument = (result: WalkthroughResult, t: Translate, fullyOutdated: b
   return {
     title: view.walkthrough.title,
     focus: view.walkthrough.focus,
+    story: storyBlocks(view.walkthrough).map(block => {
+      if (block.kind === 'diagram') return block;
+      const stale = block.parts.some(part => part.aliases && !resolveCitation(part.aliases, view.walkthrough.references, view.hunksById));
+      return stale ? { ...block, text: `${block.text} (${t('walkthrough.stop.staleShort')})` } : block;
+    }),
+    diagram: view.walkthrough.diagram,
     staleNotice: fullyOutdated
       ? [t('walkthrough.outdated.title'), t('walkthrough.outdated.description', { count: view.staleStopCount })]
       : view.isStale ? [t('walkthrough.stale.banner', { count: view.staleStopCount })] : [],
@@ -160,6 +152,11 @@ const markdownRuns = (runs: ExportRun[]): string[] => runs.flatMap((run) => {
 
 const toMarkdown = (doc: ExportDocument): string => {
   const blocks: string[] = [markdownHeading(1, doc.title)];
+  for (const block of doc.story) {
+    if (block.kind === 'diagram') {
+      if (doc.diagram?.length) blocks.push('```mermaid\n' + diagramSource(doc.diagram) + '\n```');
+    } else blocks.push(block.kind === 'heading' ? markdownHeading(2, block.text) : markdownParagraph(block.text));
+  }
   if (doc.focus) blocks.push(markdownParagraph(doc.focus));
   if (doc.staleNotice.length > 0) blocks.push(doc.staleNotice.map((line) => `> ${markdownInline(line)}`).join('\n>\n'));
   for (const chapter of doc.chapters) {
@@ -235,6 +232,15 @@ pre code{display:block;min-width:max-content}pre span{display:block;min-height:1
 
 const toHtml = (doc: ExportDocument): string => {
   const body: string[] = [`<h1 dir="auto">${escapeHtml(doc.title)}</h1>`];
+  for (const block of doc.story) {
+    if (block.kind === 'diagram') {
+      if (doc.diagram?.length) body.push(`<ul>${doc.diagram.map(({ from, to, when }) =>
+        `<li dir="ltr"><bdi>${escapeHtml(from)}</bdi> ${when ? `(${escapeHtml(when)}) ` : ''}→ <bdi>${escapeHtml(to)}</bdi></li>`).join('')}</ul>`);
+    } else {
+      const tag = block.kind === 'heading' ? 'h2' : 'p';
+      body.push(`<${tag} dir="auto">${escapeHtml(block.text)}</${tag}>`);
+    }
+  }
   if (doc.focus) body.push(`<p class="muted" dir="auto">${escapeHtml(doc.focus)}</p>`);
   if (doc.staleNotice.length > 0) body.push(`<p class="warn" dir="auto">${doc.staleNotice.map(escapeHtml).join('<br>')}</p>`);
   for (const chapter of doc.chapters) {

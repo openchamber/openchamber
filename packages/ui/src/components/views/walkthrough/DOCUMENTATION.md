@@ -14,6 +14,24 @@ published pull request snapshots, comment origins and shared diff search.
 
 ## Invariants
 
+- Story renders a separate Markdown article. Local links on phrases reveal
+  the cited hunks below their paragraph. A missing target disables that link
+  as a unit. Exports mark affected passages as stale. Citations follow diff
+  order and keep staged and working patches separate, even for the same file.
+  One diagram appears at the marker or after the article. Code owns
+  step navigation, review filters, diff search and technical notes. Results
+  without an article open in Code with a regeneration notice.
+- Story is the initial reading mode. Only the Story/Code preference persists on
+  this device. Opening a citation leaves the preference alone.
+- Questions use the active walkthrough model, the article and the full technical
+  outline. Rank current hunks from across the diff by the question, paragraph
+  and matching step notes. Reserve space for the question and fit whole hunks,
+  taking one per file before filling in additional matches. Nothing runs when
+  the field opens. Refuse a prompt over 24,000 characters and discard
+  answers to truncated input. Stale citations disable paragraph questions. Continue in
+  chat prepares a separate draft with the source and file references; only the
+  reader sends it. Questions and answers stay out of the cache and exports.
+
 - Review controls scope model and language choices to a review. A model selected
   in the blocker saves a walkthrough-task override and clears the previous
   model's level, preserving the models used for commit messages and recaps.

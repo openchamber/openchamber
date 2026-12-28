@@ -4,6 +4,13 @@ Generates a guided, ordered reading path through a diff: the small model groups
 related hunks into stops and chapters and explains each group, and the UI
 renders those stops interleaved with the code they describe.
 
+The single response starts with an independent Markdown article (`story`)
+and one diagram for the entire change. Inline links such as `[save](#h2,h7)`
+resolve through the digest alias map independently of Code stop allocation.
+Only Code uses chapters, stops and technical explanations (`prose`). The client owns
+the drawing syntax. Invalid diagrams are dropped as a unit so missing edges
+cannot imply a different outcome. Older entries retain their step notes.
+
 Generation is **always user-initiated**. Nothing here runs on a timer, on a file
 change, or as a side effect of opening a panel — it spends tokens, so a person
 has to ask for it.

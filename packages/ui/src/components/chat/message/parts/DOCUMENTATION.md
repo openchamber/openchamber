@@ -362,7 +362,7 @@ use native `data-streamdown` markers.
 #### Why Markdown consumers use the lazy wrapper
 
 `markdownRendererLoader.ts` dynamically imports the renderer and its imports,
-including Streamdown, KaTeX and beautiful-mermaid with ELK.
+including Streamdown, KaTeX, Pele and the ASCII renderer with ELK.
 The web and mobile entry points start that import at boot without making the
 first render wait for it.
 Components take `MarkdownRenderer`, `SimpleMarkdownRenderer` or
@@ -452,8 +452,8 @@ tree, so the markup and its stylesheet are always the same version.
 
 #### Why Mermaid retains synchronous rendering and a separate viewer
 
-Completed Mermaid fences use beautiful-mermaid's synchronous renderer with the
-original 100-entry LRU, keyed by source and SVG/ASCII mode. Screen SVGs reference
+Completed Mermaid fences use Pele for SVG and beautiful-mermaid for ASCII with a
+100-entry LRU keyed by source, layout width and mode. Screen SVGs reference
 semantic CSS colors, so theme changes preserve geometry and the viewer's current
 viewBox. Downloads and offline rendering resolve those palette references to
 concrete theme colors on the original SVG, never the panned live DOM. Incomplete

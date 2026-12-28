@@ -10,6 +10,15 @@ import type { WalkthroughHunk, WalkthroughResult } from './types';
 const t = (key: string, params?: I18nParams) =>
   params ? `${key}(${Object.values(params).join(',')})` : key;
 
+it('marks stale citations in the article in both formats', async () => {
+  const item = result();
+  item.walkthrough!.story = 'See [this change](#h1).';
+  item.walkthrough!.references = { h1: 'missing-story-only' };
+  for (const format of ['markdown', 'html'] as const) {
+    expect(await walkthroughExportFile(item, format, t)!.text()).toContain('walkthrough.stop.staleShort');
+  }
+});
+
 const toString = (node: Root | RootContent): string =>
   'value' in node ? node.value : 'children' in node ? node.children.map(toString).join('') : '';
 
