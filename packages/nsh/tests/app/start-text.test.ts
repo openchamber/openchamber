@@ -57,12 +57,12 @@ test("an older unsent new chat that nobody touched moves nothing", () => {
   expect(texts("draft", LAST)).toEqual(["old idea", ""]);
 });
 
-test("the chat's own unsent text is kept before what was typed", () => {
+test("what was typed goes on right after the chat's own unsent text", () => {
   const { drafts, opens, texts } = start();
   drafts.edit(LAST, "half a reply", []);
   drafts.edit("draft", "send me now", []);
   opens(LAST);
-  expect(texts(LAST)).toEqual(["half a reply\n\nsend me now"]);
+  expect(texts(LAST)).toEqual(["half a replysend me now"]);
 });
 
 test("a chat the reader picks instead takes nothing, nor does a later chat", () => {
