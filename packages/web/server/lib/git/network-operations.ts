@@ -1,5 +1,5 @@
 import { cloneSubmoduleCheckout } from './submodule-checkout-clone.js';
-import { resolveHydrationSource, revalidateHydration } from './hydration-source.js';
+import { resolveHydrationSource } from './hydration-source.js';
 import { NETWORK_OPERATION_TIMEOUT_MS, awaitMutation, awaitPhase, operationError, phaseError, transferDeadline } from './network-phase.js';
 import { createCheckoutObjectTransfer, isCheckoutObjectsPlan, type CheckoutObjectsInput } from './checkout-objects.js';
 import { isGitString as isString } from './input-guards.js';
@@ -1146,10 +1146,10 @@ export function createNetworkOperations({
     });
     const requirements: HydrationRequirementWithEndpoint[] = [];
     let sourceRequired = children.some((child) => !child.endpoint);
-    const needsLfsCheck = Boolean(scan.attributesOutput || scan.pointerSamples.length || !scan.pointerScanComplete);
-    if (needsLfsCheck && (!parentEndpoint || !parentRemoteName)) {
+    if ((scan.attributesOutput || scan.pointerSamples.length || !scan.pointerScanComplete)
+      && (!parentEndpoint || !parentRemoteName)) {
       sourceRequired = true;
-    } else if (needsLfsCheck) {
+    } else if (scan.attributesOutput || scan.pointerSamples.length || !scan.pointerScanComplete) {
       const discovery = await readLfsDiscovery(directory, scan, occupied(parentRemoteName), occupied(parentEndpoint), controls, deadline);
       if (discovery.needed) {
         requirements.push(withDerivedFromRemote({
@@ -1166,7 +1166,7 @@ export function createNetworkOperations({
     }
     const currentHead = (await localGit(directory, ['rev-parse', '--verify', 'HEAD'], controls, deadline)).trim().toLowerCase();
     if (currentHead !== headSha) throw operationError('STALE_CONFIG', 'Checkout changed during hydration inspection', 409);
-    return Object.freeze({ headSha, requirements, children, sourceRequired, nothingToHydrate: !children.length && !needsLfsCheck });
+    return Object.freeze({ headSha, requirements, children, sourceRequired });
   };
 
   const inspectCheckoutHydration = async (input: HydrationInspectionInput) => {
@@ -1174,9 +1174,10 @@ export function createNetworkOperations({
     const transfers: HydrationTransfer[] = [];
     let requirementCount = 0;
     let sourceRequired = false;
+    let hasSubmodules = false;
     const controls = input.controls;
     const deadline = input.deadline ?? Date.now() + timeoutMs;
-    const visit = async (directory: string, parentEndpoint: string | undefined, parentRemoteName: string | undefined, prefix: string, depth: number): Promise<{ headSha: string; nothingToHydrate: boolean }> => {
+    const visit = async (directory: string, parentEndpoint: string | undefined, parentRemoteName: string | undefined, prefix: string, depth: number): Promise<string> => {
       if (depth > SUBMODULE_DISCOVERY_LIMITS.maxRecursionDepth) {
         throw operationError('INVALID_REQUEST', 'Submodule recursion exceeds its depth limit', 400);
       }
@@ -1184,6 +1185,7 @@ export function createNetworkOperations({
         ...input, directory, parentEndpoint, parentRemoteName, prefix, deadline,
       });
       sourceRequired ||= inspection.sourceRequired;
+      hasSubmodules ||= inspection.children.length > 0;
       for (const requirement of inspection.requirements) {
         requirementCount += 1;
         if (requirementCount > SUBMODULE_DISCOVERY_LIMITS.maxPublicRecords) {
@@ -1233,10 +1235,10 @@ export function createNetworkOperations({
           await visit(childDirectory, child.endpoint, 'origin', resultPath, depth + 1);
         }
       }
-      return { headSha: inspection.headSha, nothingToHydrate: inspection.nothingToHydrate };
+      return inspection.headSha;
     };
-    const root = await visit(input.directory, input.parentEndpoint, input.parentRemoteName, '', 0);
-    return Object.freeze({ ...root, requirements, transfers, sourceRequired });
+    const headSha = await visit(input.directory, input.parentEndpoint, input.parentRemoteName, '', 0);
+    return Object.freeze({ headSha, requirements, transfers, sourceRequired, nothingToHydrate: !hasSubmodules && !sourceRequired && !requirements.length });
   };
 
   const hydrateCheckout = async (hydrationPlan: HydrationPlan, controls: ExecutionControls, deadline: number): Promise<{ hydration: CheckoutHydration; deadline: number }> => {
@@ -2144,9 +2146,15 @@ export function createNetworkOperations({
     if (plannedHydration) {
       try {
         if (plan.target.repositoryId) await revalidate(hydrationExistingPlan(plan), controls, deadline);
-        const validation = await revalidateHydration(plan, controls, deadline, inspectCheckoutHydration);
-        if (validation === 'changed') return terminal('conflicted', 'STALE_CONFIG', 'Checkout hydration requirements changed; plan again');
-        nothingToHydrate = validation === 'not-needed';
+        const inspection = await inspectCheckoutHydration({ ...plan, controls, deadline });
+        if (inspection.headSha !== plan.expectedHeadSha
+          || inspection.sourceRequired !== plan.plannedSourceRequired
+          || JSON.stringify(inspection.requirements) !== JSON.stringify(plan.plannedRequirements)
+          || JSON.stringify(inspection.transfers) !== JSON.stringify(plan.plannedTransfers)) {
+          return terminal('conflicted', 'STALE_CONFIG', 'Checkout hydration requirements changed; plan again');
+        }
+        await controls.markStepCompleted('validated');
+        nothingToHydrate = inspection.nothingToHydrate;
       } catch (cause) {
         const error = errorFields(cause);
         if (error?.cancelled || error?.timedOut || controls.isCancellationRequested()) {
@@ -2159,15 +2167,11 @@ export function createNetworkOperations({
           : terminal('conflicted', code, 'Checkout hydration authority changed; plan again');
       }
     }
-    let hydration: CheckoutHydration;
-    if (nothingToHydrate) {
-      if (controls.isCancellationRequested()) return cancellationResult(plan, controls, undefined);
-      hydration = { status: 'not-needed', submodules: [], lfs: [{ path: '.', status: 'not-needed' }] };
-    } else {
-      const result = await hydrateCheckout(plan, controls, deadline);
-      hydration = result.hydration;
-      if (phase) phase.deadline = result.deadline;
-    }
+    if (nothingToHydrate && controls.isCancellationRequested()) return cancellationResult(plan, controls, undefined);
+    const { hydration, deadline: extendedDeadline } = nothingToHydrate
+      ? { hydration: { status: 'not-needed', submodules: [], lfs: [{ path: '.', status: 'not-needed' }] }, deadline }
+      : await hydrateCheckout(plan, controls, deadline);
+    if (phase) phase.deadline = extendedDeadline;
     if (['succeeded', 'not-needed'].includes(hydration.status)) {
       if (plan.target.operation === 'checkout-hydration') {
         await controls.markStepCompleted('checked-out');
@@ -2641,9 +2645,7 @@ export function createNetworkOperations({
       return runHydrationOperation({ directory, parentRemoteName, parentEndpoint: endpoint, repositoryAuthority });
     },
     inspectCheckoutHydration: async ({ directory, parentEndpoint, parentRemoteName }: HydrationInput) => {
-      const { headSha, requirements } = await inspectCheckoutHydration({
-        directory, parentEndpoint, parentRemoteName,
-      });
+      const { headSha, requirements } = await inspectCheckoutHydration({ directory, parentEndpoint, parentRemoteName });
       return { headSha, requirements };
     },
     inspectCheckoutAuxiliary: async ({ kind, path, ...input }: HydrationInput & Pick<HydrationTransfer, 'kind' | 'path'>) => checkoutAuxiliaryOf(await inspectCheckoutHydration(input), kind, path),

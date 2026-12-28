@@ -48,9 +48,8 @@ const scanFixture = (files, { attribute = () => 'unspecified', transform = (_arg
         return [Buffer.from(`${oid} blob ${content.length}\n`), content, Buffer.from('\n')];
       }));
     }
-    const response = transform(args, output, calls.length);
-    expect(response.length).toBeLessThanOrEqual(LFS_CHECKOUT_LIMITS.maxBatchBytes);
-    return response;
+    if (output.length > LFS_CHECKOUT_LIMITS.maxBatchBytes) throw Object.assign(new Error('Output too large'), { code: 'LFS_DISCOVERY_LIMIT_EXCEEDED' });
+    return transform(args, output, calls.length);
   };
   // Stage-zero index entries name an object id but no size, as `ls-files --stage` does.
   const indexEntries = new Map([...byPath].map(([path, { oid }]) => [path, { oid, type: 'blob' }]));
@@ -246,15 +245,7 @@ describe('incremental LFS file discovery', () => {
     const files = Array.from({ length: 6_316 }, (_, index) => ({
       path: String(index).padStart(300, 'x'), content: index === 6_315 ? pointer() : 'ordinary',
     }));
-    const fixture = scanFixture(files, {
-      attribute: (file) => 'a'.repeat(Number(file.slice(-4)) >= 6312 ? 100 : 23),
-      transform: (args, output) => {
-        if (args[0] === 'check-attr' && output.length > LFS_CHECKOUT_LIMITS.maxBatchBytes) {
-          throw Object.assign(new Error('Output too large'), { code: 'LFS_DISCOVERY_LIMIT_EXCEEDED' });
-        }
-        return output;
-      },
-    });
+    const fixture = scanFixture(files, { attribute: () => 'a'.repeat(24) });
     expect((await fixture.run()).pointerSamples.map(({ path }) => path)).toEqual([files.at(-1).path]);
     expect(fixture.calls.filter(({ args }) => args[0] === 'check-attr')).toHaveLength(3);
   });

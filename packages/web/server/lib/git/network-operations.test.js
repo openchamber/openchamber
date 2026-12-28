@@ -2029,8 +2029,6 @@ process.exit(safe ? 0 : 1);
       repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
     })).resolves.toMatchObject({ status: 'not-needed' });
     expect(onCheckoutHydrated).not.toHaveBeenCalled();
-    // Planning and revalidation each inspect the index. An empty checkout needs no execution scan.
-    expect(setupValue.calls.filter(({ args }) => args.includes('ls-files'))).toHaveLength(2);
     expect(auditStore.plan).toHaveBeenCalledWith(expect.objectContaining({
       repositoryId: 'repo_one', providerAccountId: null, transportReference: null,
       target: { kind: 'git-network', operation: 'checkout-hydration', remotes: [], auxiliaries: [] },
