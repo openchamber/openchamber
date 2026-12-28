@@ -57,10 +57,10 @@ async function createPageFitFixture() {
     // the page has been quiet for 1.8 s: rows added every 30 ms take 1.2 s,
     // and the page measures again only once they stop.
     (window as unknown as {
-      settlePage: (html: string) => Promise<{ height: number; settled: boolean; reports: number[] }>;
-    }).settlePage = (html) => new Promise((resolve) => {
+      settlePage: (html: string, startHeight?: number) => Promise<{ height: number; settled: boolean; reports: number[] }>;
+    }).settlePage = (html, startHeight = 48) => new Promise((resolve) => {
       const frame = document.createElement('iframe');
-      frame.style.cssText = 'border:0;display:block;height:48px;width:720px';
+      frame.style.cssText = 'border:0;display:block;width:720px;height:' + startHeight + 'px';
       const reports: number[] = [];
       let quiet = 0;
       const finish = (settled: boolean) => {
@@ -75,8 +75,9 @@ async function createPageFitFixture() {
       const limit = window.setTimeout(() => finish(false), 8000);
       const listen = (event: MessageEvent) => {
         const message = event.source === frame.contentWindow ? readHtmlRenderFrameMessage(event) : null;
-        if (message?.kind !== 'size') return;
-        reports.push(message.height);
+        if (message?.kind !== 'size' && message?.kind !== 'try-size') return;
+        // Only shown heights count as reports; a try resizes the frame unseen.
+        if (message.kind === 'size') reports.push(message.height);
         frame.style.height = clampHtmlRenderHeight(message.height) + 'px';
         wait();
       };
@@ -145,8 +146,16 @@ async function assertPageFits(client, url) {
   const scrollable = await measure(wide, 720);
   assert.ok(scrollable.scrollWidth > scrollable.clientWidth, `a wide page still scrolls: ${JSON.stringify(scrollable)}`);
 
-  const settle = (html) => evaluate(`window.settlePage(${JSON.stringify(html)})`);
+  const settle = (html, startHeight = 48) => evaluate(`window.settlePage(${JSON.stringify(html)}, ${startHeight})`);
   const wrong = [];
+  // Reopened at a saved height that no longer fits, as after a reload in a
+  // narrower chat: the panel must not keep a scrollbar of its own.
+  const reopened = await settle(shellPage(FLEX_SHELL), 300);
+  if (reopened.height !== 428 || !reopened.settled) wrong.push(`shell reopened at 300 px: ${JSON.stringify(reopened)}`);
+  // A list meant to scroll: the chat never sees the taller frame it was tried in.
+  // A page still loading may report less than its full height first.
+  const fixedList = await settle(shellPage('aside{overflow:auto;height:160px}', LIST));
+  if (fixedList.height !== 204 || fixedList.reports.some((height) => height > 204)) wrong.push(`fixed list showed a try: ${JSON.stringify(fixedList)}`);
   for (const [name, html, height] of SHELL_PAGES) {
     const page = await settle(html);
     if (page.height !== height || !page.settled) wrong.push(`${name}: expected ${height}, got ${JSON.stringify(page)}`);

@@ -151,12 +151,14 @@ interface HtmlRenderDocumentProps {
     onDeclinePlaced?: (placed: boolean) => void;
     onScriptError?: (errors: string[]) => void;
     onContentHeight?: (height: number) => void;
+    /** The page tests a taller frame; without this it is shown like any other height. */
+    onTryHeight?: (height: number) => void;
     onOpenImage?: (images: readonly HtmlRenderImage[], index: number) => void;
     frameRef?: React.RefObject<HTMLIFrameElement | null>;
 }
 
 function HtmlRenderDocument({
-    partId, html, title, className, style, contained = false, answerState = NO_ANSWER, onSubmit, onDecline, onDeclinePlaced, onScriptError, onContentHeight, onOpenImage, frameRef: outerFrameRef,
+    partId, html, title, className, style, contained = false, answerState = NO_ANSWER, onSubmit, onDecline, onDeclinePlaced, onScriptError, onContentHeight, onTryHeight, onOpenImage, frameRef: outerFrameRef,
 }: HtmlRenderDocumentProps) {
     const { t } = useI18n();
     const theme = useHtmlRenderTheme();
@@ -253,6 +255,7 @@ function HtmlRenderDocument({
                 setShown(true);
                 onContentHeight?.(message.height);
             }
+            if (message?.kind === 'try-size') (onTryHeight ?? onContentHeight)?.(message.height);
             if (message?.kind === 'open-link') void openExternalUrl(message.url);
             if (message?.kind === 'open-image') {
                 submitRef.current.onOpenImage?.(message.images, message.index);
@@ -305,7 +308,7 @@ function HtmlRenderDocument({
         };
         window.addEventListener('message', handleMessage);
         return () => window.removeEventListener('message', handleMessage);
-    }, [onContentHeight, partId]);
+    }, [onContentHeight, onTryHeight, partId]);
 
     return (
         <iframe
@@ -448,6 +451,8 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
     const loadedHtml = useRenderPageHtml(part, html);
     const pageHtml = loadedHtml ?? html;
     const [height, setHeight] = React.useState(() => pageHeights.get(partId) ?? HTML_RENDER_MIN_HEIGHT);
+    // The frame's height while the page tests a taller one; the chat keeps `height`.
+    const [tryHeight, setTryHeight] = React.useState<number | null>(null);
     const [fullscreen, setFullscreen] = React.useState(false);
 
     const frameRef = React.useRef<HTMLIFrameElement>(null);
@@ -469,7 +474,9 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
         const next = clampHtmlRenderHeight(contentHeight);
         pageHeights.set(partId, next);
         setHeight(next);
+        setTryHeight(null);
     }, [partId]);
+    const handleTryHeight = React.useCallback((height: number) => setTryHeight(clampHtmlRenderHeight(height)), []);
 
     const isMobile = useUIStore((state) => state.isMobile);
     const [ownImagePopup, setOwnImagePopup] = React.useState<ToolPopupContent>(CLOSED_IMAGE_POPUP);
@@ -640,7 +647,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
                 ) : null}
             </div>
         )}
-        <PageSelectionScope messageId={messageId} partId={partId} className={cn('relative', notDrawn && 'hidden')} style={{ height }}>
+        <PageSelectionScope messageId={messageId} partId={partId} className={cn('relative', tryHeight !== null && 'overflow-clip', notDrawn && 'hidden')} style={{ height }}>
             {loadedHtml === null ? (
                 <div className="flex items-center gap-1 typography-meta text-muted-foreground" data-html-render-loading="">
                     <Spinner className="size-3.5" aria-hidden />
@@ -652,13 +659,17 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
                     html={loadedHtml}
                     title={title}
                     className="block size-full border-0 bg-transparent"
-                    style={chatSurfaceMode === 'peek' ? { backgroundColor: opaqueSurface(theme.variables['--background']) } : undefined}
+                    style={{
+                        ...(tryHeight === null ? undefined : { height: tryHeight }),
+                        ...(chatSurfaceMode === 'peek' ? { backgroundColor: opaqueSurface(theme.variables['--background']) } : undefined),
+                    }}
                     answerState={answerState}
                     onSubmit={handleSubmit}
                     onDecline={handleDecline}
                     onDeclinePlaced={setDeclineInPage}
                     onScriptError={handleScriptError}
                     onContentHeight={handleContentHeight}
+                    onTryHeight={handleTryHeight}
                     onOpenImage={handleOpenImage}
                     frameRef={frameRef}
                 />

@@ -130,6 +130,25 @@ test('a page in the regular chat keeps its transparent frame', async () => {
   });
 });
 
+test('the chat keeps a page\'s height while the page tries a taller frame', async () => {
+  await withFrame('default', '#101418', (frame) => {
+    const box = frame.closest<HTMLElement>('[data-html-render]');
+    const report = (type: string, height: number) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: `openchamber:html-render:${type}`, height }, source: frame.contentWindow }));
+    });
+
+    report('try-size', 700);
+    expect(frame.style.height).toBe('700px');
+    expect(box?.style.height).toBe('321px');
+    expect(box?.className).toContain('overflow-clip');
+
+    report('size', 321);
+    expect(frame.style.height).toBe('');
+    expect(box?.style.height).toBe('321px');
+    expect(box?.className).not.toContain('overflow-clip');
+  });
+});
+
 test('a page measured before a window reload takes its height at once', async () => {
   await withFrame('default', '#101418', (frame) => {
     expect(frame.closest<HTMLElement>('[data-html-render]')?.style.height).toBe('321px');

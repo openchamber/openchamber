@@ -1094,6 +1094,11 @@ describe('the page height', () => {
         expect(sizes).toEqual([300, 310]);
     });
 
+    // The heights the chat shows, and every height the frame is given: those
+    // plus the taller ones a page tries while the chat keeps its height.
+    const shownHeights = (page: ReturnType<typeof mountPage>) => page.reports.flatMap((report) => (report?.kind === 'size' ? [report.height] : []));
+    const askedHeights = (page: ReturnType<typeof mountPage>) => page.reports.flatMap((report) => (report?.kind === 'size' || report?.kind === 'try-size' ? [report.height] : []));
+
     // A box as tall as the frame (`height:100vh;overflow:auto`) holding 349 px
     // of content, or one of a fixed 200 px height around the same content.
     const mountScroller = (fixedHeight?: number) => {
@@ -1112,13 +1117,12 @@ describe('the page height', () => {
         Object.defineProperty(screen, 'scrollHeight', { get: () => Math.max(boxHeight(), 349), configurable: true });
         screen.getBoundingClientRect = () => new win.DOMRect(0, 0, 600, boxHeight());
 
-        const sizes = () => page.reports.flatMap((report) => (report?.kind === 'size' ? [report.height] : []));
         win.dispatchEvent(new win.Event('resize'));
         for (let round = 0; round < 6; round += 1) {
-            frameHeight = sizes().at(-1) ?? frameHeight;
+            frameHeight = askedHeights(page).at(-1) ?? frameHeight;
             win.dispatchEvent(new win.Event('resize'));
         }
-        return { sizes: sizes(), root };
+        return { sizes: shownHeights(page), root };
     };
 
     test('grows to the content of a box that scrolls the whole frame', () => {
@@ -1129,21 +1133,21 @@ describe('the page height', () => {
 
     test('keeps a fixed-height scroll box at its own height', () => {
         const { sizes } = mountScroller(200);
-        // The box spans the frame once the frame fits it; grown past that
-        // once, it does not follow, and the frame goes back for good.
-        expect(sizes).toEqual([200, 349, 200]);
+        // The box spans the frame once the frame fits it; tried taller once,
+        // it does not follow, and the chat never sees the try.
+        expect(new Set(sizes)).toEqual(new Set([200]));
     });
 
     // An app shell (`height:100vh`) with a 44 px header above a scroller that
     // holds 356 px of content. `scrollerHeight` says how the scroller follows
     // the frame, and `cap` is the tallest frame the host gives.
-    const mountShell = (scrollerHeight: (frameHeight: number) => number, { fillsFrame = true, cap = Infinity } = {}) => {
+    const mountShell = (scrollerHeight: (frameHeight: number) => number, { fillsFrame = true, cap = Infinity, startHeight = 48 } = {}) => {
         const page = mountPage(undefined, '<header></header><div id="list" style="overflow-y:auto"></div>');
         const { win } = page;
         const root = win.document.documentElement;
         const list = win.document.getElementById('list');
         if (!list) throw new Error('no scroller');
-        let frameHeight = 48;
+        let frameHeight = startHeight;
         let content = 356;
         const listHeight = () => scrollerHeight(frameHeight);
         const pageHeight = () => (fillsFrame ? frameHeight : 44 + listHeight());
@@ -1155,20 +1159,24 @@ describe('the page height', () => {
         Object.defineProperty(list, 'scrollHeight', { get: () => Math.max(listHeight(), content), configurable: true });
         list.getBoundingClientRect = () => new win.DOMRect(0, 44, 600, listHeight());
 
-        const sizes = () => page.reports.flatMap((report) => (report?.kind === 'size' ? [report.height] : []));
         const settleFrame = () => {
             win.dispatchEvent(new win.Event('resize'));
             for (let round = 0; round < 10; round += 1) {
-                frameHeight = Math.min(cap, sizes().at(-1) ?? frameHeight);
+                frameHeight = Math.min(cap, askedHeights(page).at(-1) ?? frameHeight);
                 win.dispatchEvent(new win.Event('resize'));
             }
         };
         settleFrame();
         return {
-            sizes,
+            sizes: () => shownHeights(page),
+            asked: () => askedHeights(page),
             settleFrame,
             setContent: (height: number) => { content = height; },
             setCap: (height: number) => { cap = height; },
+            giveFrame: (height: number) => {
+                frameHeight = height;
+                win.dispatchEvent(new win.Event('resize'));
+            },
         };
     };
 
@@ -1181,22 +1189,59 @@ describe('the page height', () => {
         expect(shell.sizes()).toEqual([400, 544]);
     });
 
-    test('goes back for good after trying a taller frame for a short fixed list', () => {
-        const shell = mountShell(() => 60, { fillsFrame: false });
-        expect(shell.sizes().at(-1)).toBe(104);
-
-        const settled = shell.sizes().length;
-        shell.settleFrame();
-        expect(shell.sizes()).toHaveLength(settled);
+    test('grows from a saved height that no longer shows all of its panel', () => {
+        // Reopened at its saved height in a narrower chat, where cards wrap.
+        const shell = mountShell((frame) => frame - 44, { startHeight: 300 });
+        expect(shell.sizes()).toEqual([400]);
     });
 
-    test('does not try a taller frame for a fixed list on a page that is not a strip', () => {
-        expect(mountShell(() => 160, { fillsFrame: false }).sizes()).toEqual([204]);
+    test('does not report back a height the host gave a page that fills its frame', () => {
+        // Two heights on their way to the host at once were each confirmed in
+        // turn, and full screen swung between them without end.
+        const shell = mountShell((frame) => frame - 44);
+        const settled = shell.asked().length;
+        for (const height of [797, 428, 797, 428]) shell.giveFrame(height);
+        expect(shell.asked()).toHaveLength(settled);
     });
+
+    test('corrects the host when the content shrinks and returns before the frame resizes', () => {
+        const page = mountPage(undefined, '<p>Rows</p>');
+        const { win } = page;
+        const root = win.document.documentElement;
+        let frameHeight = 500;
+        let content = 500;
+        Object.defineProperty(win, 'innerHeight', { get: () => frameHeight, configurable: true });
+        Object.defineProperty(root, 'clientHeight', { get: () => frameHeight, configurable: true });
+        Object.defineProperty(root, 'scrollHeight', { get: () => Math.max(frameHeight, content), configurable: true });
+        root.getBoundingClientRect = () => new win.DOMRect(0, 0, 600, content);
+        const measure = () => win.dispatchEvent(new win.Event('resize'));
+
+        measure();
+        content = 100;
+        measure();
+        content = 500;
+        measure();
+        // The host now applies the 100 px it was told in between.
+        frameHeight = 100;
+        measure();
+        expect(shownHeights(page)).toEqual([500, 100, 500]);
+    });
+
+    for (const listHeight of [60, 160]) {
+        test(`never shows a taller frame tried for a fixed ${listHeight} px list`, () => {
+            const shell = mountShell(() => listHeight, { fillsFrame: false });
+            expect(Math.max(...shell.asked())).toBeGreaterThan(44 + listHeight);
+            expect(new Set(shell.sizes())).toEqual(new Set([44 + listHeight]));
+
+            const settled = shell.asked().length;
+            shell.settleFrame();
+            expect(shell.asked()).toHaveLength(settled);
+        });
+    }
 
     test('stops asking for a taller frame than the host gives once nothing is hidden', () => {
         const shell = mountShell((frame) => frame - 44, { cap: 300 });
-        expect(shell.sizes().at(-1)).toBeGreaterThan(300);
+        expect(shell.asked().at(-1)).toBeGreaterThan(300);
 
         shell.setContent(100);
         shell.settleFrame();
@@ -1232,7 +1277,7 @@ describe('the page height', () => {
             win.dispatchEvent(new win.Event('resize'));
             win.dispatchEvent(new win.Event('load'));
 
-            expect(page.reports.flatMap((report) => (report?.kind === 'size' ? [report.height] : []))).toEqual([349 + bar]);
+            expect(askedHeights(page)).toEqual([349 + bar]);
         });
     }
 
