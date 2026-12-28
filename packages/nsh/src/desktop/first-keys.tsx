@@ -4,14 +4,15 @@ import type { JSX, MouseEvent, ViewRef } from "nsh";
 
 import { messageFieldHasKeyboard } from "../host/focus";
 
-type Takes = (text: string, removed: string) => boolean;
+type Takes = (text: string, removed: string, waits?: boolean) => boolean;
 
 const COMPOSER_WAIT_MS = 15_000;
 const LAST_LETTERS_MS = 1_000;
 const PRESS_LANDS_MS = 250;
 const FOCUS_SETTLES_MS = 32;
 
-const shown = signal(platform.os === "macos" || platform.os === "windows" || platform.os === "linux");
+const macos = platform.os === "macos";
+const shown = signal(macos || platform.os === "windows" || platform.os === "linux");
 let typed = "";
 let taken = "";
 let composing = false;
@@ -21,6 +22,7 @@ let ending: ReturnType<typeof setTimeout> | undefined;
 let field: Pick<ViewRef, "focus"> | undefined;
 let hasFocus = false;
 let landing: ReturnType<typeof setTimeout> | undefined;
+let arriving: ReturnType<typeof setTimeout> | undefined;
 let pressing = false;
 let press: { onNothing: boolean; held: boolean; released: boolean } | null = null;
 let focusInside = false;
@@ -31,6 +33,8 @@ const end = () => {
   clearTimeout(ending);
   clearTimeout(landing);
   landing = undefined;
+  clearTimeout(arriving);
+  arriving = undefined;
   pressing = false;
   press = null;
   shown.set(false);
@@ -40,7 +44,7 @@ const end = () => {
 };
 
 const handOver = () => {
-  if (!untracked(shown) || !takes || composing || pressing || (press?.onNothing && press.held)) return;
+  if (!untracked(shown) || !takes || composing || pressing || arriving !== undefined || (press?.onNothing && press.held)) return;
   let kept = 0;
   while (kept < taken.length && taken[kept] === typed[kept]) kept += 1;
   if (!takes(typed.slice(kept), taken.slice(kept))) return;
@@ -48,6 +52,10 @@ const handOver = () => {
   handedOver = true;
   clearTimeout(ending);
   ending = setTimeout(end, LAST_LETTERS_MS);
+};
+
+const holdPlace = () => {
+  if (!handedOver && typed !== "") takes?.("", "", true);
 };
 
 const pressLanded = (released: boolean) => {
@@ -58,7 +66,7 @@ const pressLanded = (released: boolean) => {
   if (released) press = null;
   if (!untracked(shown) || handedOver) return;
   if (!free && !messageFieldHasKeyboard()) {
-    if (waited) end();
+    if (waited && arriving === undefined) end();
     return;
   }
   if (free && released && !hasFocus && !chatTextSelected) field?.focus();
@@ -73,10 +81,9 @@ const awaitPress = () => {
 
 const pressStarted = () => {
   press = { onNothing: false, held: true, released: false };
-  if (landing === undefined) return;
   clearTimeout(landing);
   landing = undefined;
-  if (pressing) awaitPress();
+  if (macos || pressing) awaitPress();
 };
 
 const pressedNothing = () => {
@@ -106,17 +113,24 @@ const mouseMoved = ({ pressedButton }: MouseEvent) => {
   else if (pressedButton === "left" && !press) scrollBarPressed();
 };
 
+const focusArrived = () => {
+  arriving = undefined;
+  if (focusInside && !messageFieldHasKeyboard()) end();
+  else handOver();
+};
+
 const focusCameInside = () => {
   focusInside = true;
   if (messageFieldHasKeyboard()) return;
   if (inputModality() === "pointer" && !handedOver) awaitPress();
-  else end();
+  else if (!takes) end();
+  else arriving ??= setTimeout(focusArrived, FOCUS_SETTLES_MS);
 };
 
 export const dropFirstKeys = (): void => end();
 
 export const scrollBarPressed = (): void => {
-  if (platform.os === "macos" && untracked(shown)) press = { onNothing: true, held: false, released: false };
+  if (macos && untracked(shown)) press = { onNothing: true, held: false, released: false };
 };
 
 export const chatTextTookFocus = (has: boolean, takesLetters: boolean): void => {
@@ -131,7 +145,7 @@ export const chatTextSelection = (text: string): void => {
 export function RestOfWindow(props: { children: () => JSX.Element }) {
   if (!untracked(shown)) return props.children();
   return (
-    <View class="min-h-0 w-full flex-1" onPressDown={shown() ? pressedNothing : undefined} onPressUp={shown() ? pressEnded : undefined}
+    <View class="min-h-0 w-full flex-1" focusable={macos && shown() ? false : undefined} onPressDown={shown() ? pressedNothing : undefined} onPressUp={shown() ? pressEnded : undefined}
       onTouchStartCapture={shown() ? pressStarted : undefined} onMouseUp={shown() ? mouseReleased : undefined} onMouseMove={shown() ? mouseMoved : undefined}
       onFocusIn={focusCameInside} onFocusOut={() => { focusInside = false; }}>
       {props.children}
@@ -142,6 +156,7 @@ export function RestOfWindow(props: { children: () => JSX.Element }) {
 export function giveFirstKeys(next: Takes): void {
   if (!untracked(shown)) return;
   takes = next;
+  holdPlace();
   handOver();
 }
 
@@ -152,7 +167,7 @@ export function FirstKeys() {
     <View accessibilityElementsHidden class="pointer-events-none absolute bottom-0 left-1/2 h-5 w-px overflow-hidden opacity-0">
       <Input testID="desktop-first-keys" ref={(node) => { field = node; }} autoFocus multiline autoCorrect={false} autoCapitalize="none"
         class="h-5 w-40 bg-transparent text-[13px] leading-[1.5]"
-        onChange={({ value }) => { typed = value; handOver(); }}
+        onChange={({ value }) => { typed = value; holdPlace(); handOver(); }}
         onCompositionChange={(event) => { composing = event.composing; handOver(); }}
         onFocus={() => {
           hasFocus = true;

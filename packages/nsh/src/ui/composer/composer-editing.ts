@@ -404,12 +404,13 @@ export function createComposerEditing(props: ComposerProps) {
     if (selected) input.setSelection(selected.start, selected.end);
   };
   let firstTyped: string | null = null;
-  const typeFirst = (text: string, removed: string, focus: boolean) => edit(() => {
+  const typeFirst = (text: string, removed: string, focus: boolean, waits = false) => edit(() => {
     const told = untracked(draft);
     const before = firstTyped ?? told;
     const kept = told.startsWith(before) ? told : before;
     const from = before.endsWith(removed) ? before.length - removed.length : before.length;
     firstTyped = before.slice(0, from) + text;
+    if (waits && hasInput()) input?.setSelection(FIELD_END, FIELD_END);
     if (!text && !removed) return "done";
     const end = firstTyped.length + kept.length - before.length;
     write(text, { over: { from, to: before.length }, before: kept, focus, select: { start: end, end } });

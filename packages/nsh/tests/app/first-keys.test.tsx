@@ -183,6 +183,37 @@ for (const platform of ["macos", "windows"] as const) {
     await app.waitUntil(() => app.value(FIELD) === "a");
   });
 
+  if (platform === "macos") {
+    for (const place of ["id:desktop-startup", "id:plain"]) {
+      test(`letters typed while the app has not yet answered a click on ${place} are kept on macOS`, async () => {
+        const app = await start();
+        await press(app, ["z", "q"]);
+        await app.drag(place, { x: 0, y: 0 });
+        await press(app, ["n", "e", "w"]);
+        await app.clock.runFor(400);
+        await press(app, ["e", "r"]);
+        await app.host.send("shell");
+        await app.host.send("composer");
+        await app.waitUntil(() => app.value(FIELD) === "zqnewer");
+      });
+
+      test(`letters typed with the button held on ${place} are kept on macOS`, async () => {
+        const app = await start();
+        await press(app, ["z", "q"]);
+        await app.dragAndHold(place, { x: 0, y: 0 });
+        await press(app, ["n"]);
+        await app.clock.runFor(400);
+        await press(app, ["e"]);
+        await app.drop();
+        await press(app, ["w"]);
+        await app.host.send("shell");
+        await app.host.send("composer");
+        await app.clock.runFor(60);
+        await app.waitUntil(() => app.value(FIELD) === "zqnew");
+      });
+    }
+  }
+
   test(`a click that selected chat text leaves the keyboard there and keeps the letters on ${platform}`, async () => {
     const app = await start();
     await press(app, ["a", "b"]);

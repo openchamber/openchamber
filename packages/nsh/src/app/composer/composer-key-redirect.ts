@@ -16,7 +16,7 @@ import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
  */
 type Redirect = (event: KeyEvent) => boolean;
 type LetterKeys = { takes: Redirect; wants: () => boolean };
-type ComposerKeys = LetterKeys & { shows: () => "draft" | "session" | null; add: (text: string) => void; types?: (text: string, removed: string, focus: boolean) => void; replaces: (from: string, to: string) => void };
+type ComposerKeys = LetterKeys & { shows: () => "draft" | "session" | null; add: (text: string) => void; types?: (text: string, removed: string, focus: boolean, waits?: boolean) => void; replaces: (from: string, to: string) => void };
 
 const onScreen = signal<ComposerKeys | null>(null);
 let held: (() => boolean) | null = null;
@@ -27,10 +27,10 @@ export const setComposerKeyRedirect = (next: ComposerKeys | null): void => {
   onScreen.set(next);
 };
 
-const typeFirstKeys = (text: string, removed: string): boolean => {
+const typeFirstKeys = (text: string, removed: string, waits?: boolean): boolean => {
   const shown = composerOnScreen();
   if (!shown?.types || !shown.shows()) return false;
-  shown.types(text, removed, !otherFieldHasKeyboard() && !untracked(() => dialogOpen() || menuOpen()));
+  shown.types(text, removed, !otherFieldHasKeyboard() && !untracked(() => dialogOpen() || menuOpen()), waits);
   return true;
 };
 

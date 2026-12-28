@@ -6,6 +6,7 @@ import type { createLiveDrafts } from "../../chat/live-drafts";
 import { getRuntimeKey } from "../../state/runtime-switch";
 import type { ComposerApi } from "../../ui/composer/Composer";
 import { moveComposerContext } from "./composer-context";
+import { takeFirstKeys } from "./composer-key-redirect";
 import { flushOnLeaving } from "./flush-on-leaving";
 import type { createStartText } from "./start-text";
 
@@ -62,6 +63,7 @@ export function followShownDraft(options: {
       if (carried !== "" && carried === drafts.draft(id).text) return;
       composer?.resetDraft();
       show(id, !typedAtStart && carried === "" && !btw && !previous?.btw);
+      if (previous) takeFirstKeys();
     };
     untracked(() => {
       showOther();

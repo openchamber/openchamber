@@ -51,7 +51,7 @@ export function bindComposerFocus(options: {
       takes: (event) => editor.redirectKey(event),
       wants: () => editor.wantsLetters(),
       add: (text) => untracked(() => options.setText(editor, `${editor.text()}${text}`)),
-      types: (text, removed, focus) => editor.typeFirst(text, removed, focus && untracked(visible)),
+      types: (text, removed, focus, waits) => editor.typeFirst(text, removed, focus && untracked(visible), waits),
       replaces: (from, to) => untracked(() => { if (editor.text() === from) options.setText(editor, to); }),
       shows: () => untracked(() => options.chatOpen() ? "session" : options.draftOpen() ? "draft" : null),
     });
