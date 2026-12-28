@@ -6,6 +6,7 @@ import { useGuestsStore } from "@/lib/guests/store";
 import type { SurfaceConnectionState, SurfaceControlState } from "@/lib/guests/surface-client";
 import { pluginIdFromMode, type PluginContextPanelMode } from "@/lib/surfaces/modes";
 
+import { reportLettersTaken } from "../host/focus";
 import { t } from "../lib/i18n";
 import { memo, select } from "../state/bind";
 import { Button } from "./button";
@@ -70,6 +71,7 @@ export function GuestSurfacePane(props: GuestSurfacePaneProps) {
   const hasFrame = () => frame() !== null;
   const mine = () => control().controller === "user" && control().mine;
   const focused = signal(false);
+  reportLettersTaken(() => hasFrame() && focused());
   const canvasSize = signal<Size | null>(null);
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
 

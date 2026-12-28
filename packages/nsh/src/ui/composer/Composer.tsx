@@ -49,6 +49,7 @@ export type ComposerApi = EditorFilesApi & {
   pickFiles: () => Promise<void>;
   pickPhoto: () => Promise<void>;
   redirectKey: (event: KeyEvent) => boolean;
+  wantsLetters: () => boolean;
   typeFirst: (text: string, removed: string, focus: boolean) => void;
   insertText: (text: string) => void;
   insertInline: (text: string) => void;
@@ -267,6 +268,7 @@ export function Composer(props: ComposerProps) {
       if (platform.os !== "web") insertAtCaret(event.key);
       return true;
     },
+    wantsLetters: () => visible() && !focused(),
     typeFirst: editing.typeFirst,
     insertText: insertAtCaret,
     insertInline: files.insertInline,

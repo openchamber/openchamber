@@ -76,12 +76,26 @@ export function useShortcutChordCapture(keys: () => readonly string[] | null) {
 
 const keyboards = new Set<() => boolean>();
 
-export function reportKeyboard(has: () => boolean) {
+const inOwnWindow = (has: () => boolean) => {
   const own = desktopWindowsAvailable ? currentWindow() : null;
-  const hasHere = () => has() && (own === null || (focusedWindow() ?? own).id === own.id);
+  return () => has() && (own === null || (focusedWindow() ?? own).id === own.id);
+};
+
+export function reportKeyboard(has: () => boolean) {
+  const hasHere = inOwnWindow(has);
   keyboards.add(hasHere);
   cleanup(() => keyboards.delete(hasHere));
 }
+
+const lettersOwners = signal<readonly (() => boolean)[]>([]);
+
+export function reportLettersTaken(takes: () => boolean) {
+  const takesHere = inOwnWindow(takes);
+  lettersOwners.update((owners) => [...owners, takesHere]);
+  cleanup(() => lettersOwners.update((owners) => owners.filter((owner) => owner !== takesHere)));
+}
+
+export const lettersTaken = (): boolean => lettersOwners().some((takes) => takes());
 
 export const otherFieldHasKeyboard = (): boolean => untracked(() => [...keyboards].some((has) => has()));
 

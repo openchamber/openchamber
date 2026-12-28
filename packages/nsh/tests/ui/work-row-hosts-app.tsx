@@ -76,7 +76,7 @@ opencodeClient.getSession = async (id, folder, signal) => {
 };
 
 const message = signal("");
-setComposerKeyRedirect({ takes: () => { message.set(`${message()}s`); return true; }, shows: () => "session", add: () => undefined, replaces: () => undefined });
+setComposerKeyRedirect({ takes: () => { message.set(`${message()}s`); return true; }, wants: () => true, shows: () => "session", add: () => undefined, replaces: () => undefined });
 host.on("letter", () => redirectKeyToComposer(typedKey("s", false)));
 
 function App() {

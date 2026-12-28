@@ -2,7 +2,7 @@ import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh"
 import type { JSX, ViewRef } from "nsh";
 import { Editor } from "nsh/base";
 import type { EditorBlock, EditorProps, EditorRef } from "nsh/base";
-import { reportKeyboard } from "../../host/focus";
+import { reportKeyboard, reportLettersTaken } from "../../host/focus";
 import { zoomEditorWhile } from "../../lib/zoom";
 import { createEditorFind } from "./editor-find";
 import type { GitHunks } from "./file-editor-support";
@@ -107,7 +107,9 @@ export function CodeMirrorEditor(props: Props) {
   const focusWithin = signal(false);
   zoomEditorWhile(focusWithin);
   const editorFocused = signal(false);
-  reportKeyboard(() => editorFocused() && !props.detached);
+  const hasKeyboard = () => editorFocused() && !props.detached;
+  reportKeyboard(hasKeyboard);
+  reportLettersTaken(hasKeyboard);
   const focusedComment = signal<ViewRef | null>(null);
   const lineHeight = () => props.lineHeight ?? DEFAULT_EDITOR_LINE_HEIGHT;
   const keyboardReveal = createFileKeyboardReveal(

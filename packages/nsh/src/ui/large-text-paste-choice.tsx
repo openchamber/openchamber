@@ -1,6 +1,7 @@
-import { cleanup, effect, keymap, lifecycle, Text, View } from "nsh";
+import { cleanup, effect, keymap, lifecycle, signal, Text, View } from "nsh";
 import type { KeyEvent, ViewRef } from "nsh";
 
+import { reportLettersTaken } from "../host/focus";
 import { t } from "../lib/i18n";
 import { FLOATING_SHADOW } from "./elevation";
 
@@ -35,11 +36,14 @@ export function LargeTextPasteChoice(props: LargeTextPasteChoiceProps) {
   const refs: Partial<Record<LargeTextPasteChoiceAction, ViewRef>> = {};
   let focused: LargeTextPasteChoiceAction = "attach";
   let unbind: (() => void) | undefined;
+  const hasKeyboard = signal(false);
+  reportLettersTaken(hasKeyboard);
   let restoreFocus = false;
   const label = (part: "title" | LargeTextPasteChoiceAction) => t(LABEL_KEYS[props.kind][part]);
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   const release = () => {
+    hasKeyboard.set(false);
     unbind?.();
     unbind = undefined;
   };
@@ -57,6 +61,7 @@ export function LargeTextPasteChoice(props: LargeTextPasteChoiceProps) {
   const chooseInline = () => props.onChoose("inline", true);
   const bind = () => {
     release();
+    hasKeyboard.set(true);
     unbind = keymap.bind({
       left: focusOther,
       right: focusOther,

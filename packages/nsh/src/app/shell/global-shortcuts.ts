@@ -12,14 +12,14 @@
 //   composer says so (`app/btw/btw-state.ts`).
 // - cycle_theme drops React's requestAnimationFrame focus restore: NSH's theme switch
 //   (state/theme-bridge.ts) changes native colors and moves no focus.
-import { cleanup, effect, untracked } from "nsh";
+import { cleanup, computed, effect, platform, untracked } from "nsh";
 import { useContext } from "react";
 
 import { focusChatInput } from "@/components/chat/composer/editor/dom";
 
 import { desktopBridge } from "../../desktop";
 import { TYPING_KEYS, typedKey } from "../../lib/typing-keys";
-import { redirectKeyToComposer } from "../composer/composer-key-redirect";
+import { composerWantsLetters, redirectKeyToComposer } from "../composer/composer-key-redirect";
 import { keepTypedAhead } from "../composer/typed-ahead";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import { cycleThinkingVariant } from "@/lib/cycleThinkingVariant";
@@ -43,10 +43,13 @@ import { openOrToggleLeadDraft } from "@/sync/session-lead";
 import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { lettersTaken } from "../../host/focus";
 import { bindAccepted } from "../../host/shortcut-bridge";
+import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { dialogOpen } from "../../ui/dialog/open-dialogs";
 import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
+import { TypedLetters } from "../../ui/typed-letters";
 import { markOutsideComposerPick } from "../composer/composer-choices";
 import { requestRecordingToggle } from "../composer/composer-recording";
 import { requestSidebarSessionSearch } from "../sidebar/search-request";
@@ -67,9 +70,8 @@ export const GLOBAL_SHORTCUTS_OWNED_ELSEWHERE: readonly { readonly id: ShortcutA
 ];
 
 // useKeyboardShortcuts' hasOverlayOpen, read from the same store.
-export function hasOverlayOpen(): boolean {
-  const state = useUIStore.getState();
-  return state.isCommandPaletteOpen
+const overlayOpen = (state: ReturnType<typeof useUIStore.getState>): boolean =>
+  state.isCommandPaletteOpen
     || state.isFileContentSearchOpen
     || state.isHelpDialogOpen
     || state.isProjectActionsDialogOpen
@@ -79,7 +81,8 @@ export function hasOverlayOpen(): boolean {
     || state.isTimelineDialogOpen
     || state.runOverviewKey !== null
     || state.isImagePreviewOpen;
-}
+
+export const hasOverlayOpen = (): boolean => overlayOpen(useUIStore.getState());
 
 function cycleFavoriteModel(delta: number): boolean | void {
   if (hasActiveBtwComposer()) return false;
@@ -321,20 +324,26 @@ export function GlobalShortcuts(props: { ids?: readonly GlobalShortcutId[] }) {
   const stops: (() => void)[] = [];
   for (const id of props.ids ?? GLOBAL_SHORTCUT_IDS) stops.push(shortcutRegistry.register(id, handlers[id]));
   // React's input redirect (hooks/useKeyboardShortcuts → inputRedirect.redirectKey): a printable character
-  // typed while no text field holds the keyboard belongs to the composer, wherever the press landed. The
-  // keymap has no wildcard binding, so each character that types is bound by itself; `notEditing` keeps
-  // them out of text fields, and `passThrough` lets the key on when the composer declines (not on screen).
-  const typeIntoComposer = (character: string, shift: boolean) => () => {
+  // typed while no text field holds the keyboard belongs to the composer, wherever the press landed.
+  const typeIntoComposer = (character: string, shift: boolean) => {
     if (hasOverlayOpen()) return;
     redirectKeyToComposer(typedKey(character, shift));
   };
-  // All in one call: the engine takes its whole table anew with each one.
-  const typing = Object.fromEntries(TYPING_KEYS.map(({ combo, character, shift }) => [combo, typeIntoComposer(character, shift)]));
-  effect(() => {
-    if (menuOpen() || dialogOpen()) return;
-    return bindAccepted(typing, { when: "notEditing", passThrough: true });
-  });
+  const covered = () => menuOpen() || dialogOpen();
+  if (platform.os === "web") {
+    // Each character is bound by itself: the browser types the layout's own into the field the key focused.
+    // `passThrough` lets the key on when the composer declines. All in one call: the engine takes its whole table anew with each one.
+    const typing = Object.fromEntries(TYPING_KEYS.map(({ combo, character, shift }) => [combo, () => typeIntoComposer(character, shift)]));
+    effect(() => {
+      if (covered()) return;
+      return bindAccepted(typing, { when: "notEditing", passThrough: true });
+    });
+  }
   keepTypedAhead(hasOverlayOpen);
   cleanup(() => stops.forEach((stop) => stop()));
-  return null;
+  if (platform.os === "web") return null;
+  const overlay = select(useUIStore, overlayOpen);
+  // A typed letter goes nowhere else, so it is taken only while the composer would take it.
+  const active = computed(() => !covered() && !overlay() && !lettersTaken() && composerWantsLetters());
+  return TypedLetters({ active, onLetter: (letter) => typeIntoComposer(letter, false) });
 }

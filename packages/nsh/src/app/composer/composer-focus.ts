@@ -34,7 +34,7 @@ export function bindComposerFocus(options: {
   if (pinned !== null) {
     effect(() => {
       const editor = api();
-      if (editor) return setPinnedKeyRedirect(pinned, (event) => editor.redirectKey(event));
+      if (editor) return setPinnedKeyRedirect(pinned, { takes: (event) => editor.redirectKey(event), wants: () => editor.wantsLetters() });
     });
     return;
   }
@@ -49,6 +49,7 @@ export function bindComposerFocus(options: {
     if (!editor) return;
     setComposerKeyRedirect({
       takes: (event) => editor.redirectKey(event),
+      wants: () => editor.wantsLetters(),
       add: (text) => untracked(() => options.setText(editor, `${editor.text()}${text}`)),
       types: (text, removed, focus) => editor.typeFirst(text, removed, focus && untracked(visible)),
       replaces: (from, to) => untracked(() => { if (editor.text() === from) options.setText(editor, to); }),

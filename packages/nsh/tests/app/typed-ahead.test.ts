@@ -144,7 +144,7 @@ describe("where typed text belongs", () => {
   for (const [row, whole] of [[undefined, "hello"], ["there ", "there, edited hello"]] as const) test(`a draft open again on its server gets its row without another edit (row before: ${row})`, async () => {
     const { rows, show, text } = typedAtHome(row);
     const replaced: string[] = [];
-    setComposerKeyRedirect({ takes: () => false, shows: () => "draft", add: () => undefined, replaces: (from, to) => { replaced.push(`${from} > ${to}`); } });
+    setComposerKeyRedirect({ takes: () => false, wants: () => false, shows: () => "draft", add: () => undefined, replaces: (from, to) => { replaced.push(`${from} > ${to}`); } });
     const loaded = Promise.resolve();
     useSessionDraftsStore.setState({ load: () => loaded });
     switchRuntimeEndpoint(home);

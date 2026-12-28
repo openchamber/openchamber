@@ -270,3 +270,4 @@ windows-tight-line-letters.patch
 macos-empty-last-line.patch
 windows-spelling-keeps-text.patch
 macos-caret-size.patch
+test-type-key.patch

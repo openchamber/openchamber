@@ -14,7 +14,7 @@ import { Textarea } from "../../src/ui/textarea";
 const kind = String(host.params.kind);
 const ownWindow = host.params.panel === "true";
 const typed = signal("");
-setComposerKeyRedirect({ takes: () => { typed.set(`${typed()}s`); return true; }, shows: () => "session", add: () => undefined, replaces: () => undefined });
+setComposerKeyRedirect({ takes: () => { typed.set(`${typed()}s`); return true; }, wants: () => true, shows: () => "session", add: () => undefined, replaces: () => undefined });
 host.on("late-letter", () => redirectKeyToComposer(typedKey("s", false)));
 host.on("main-window", () => Window.get("main")?.focus());
 

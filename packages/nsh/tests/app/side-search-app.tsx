@@ -73,8 +73,8 @@ const typesInto = (column: string) => () => {
   probe(`typed:${column}`)();
   return true;
 };
-setComposerKeyRedirect({ takes: typesInto("main"), shows: () => "session", add: () => undefined, replaces: () => undefined });
-setPinnedKeyRedirect(shell.id, typesInto("side"));
+setComposerKeyRedirect({ takes: typesInto("main"), wants: () => true, shows: () => "session", add: () => undefined, replaces: () => undefined });
+setPinnedKeyRedirect(shell.id, { takes: typesInto("side"), wants: () => true });
 
 mount(() => (
   <View class="flex-1 flex-row bg-background" onTouchStartCapture={forgetPressedSurface}>

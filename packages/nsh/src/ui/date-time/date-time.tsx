@@ -17,6 +17,7 @@ import { FieldEdges } from "../input/input";
 import { closeKeyboardFor, COLLISION_PADDING } from "../select";
 import { calendarPreferences } from "../calendar-preferences";
 import type { TimeFormatPreference, WeekStartPreference } from "../calendar-preferences";
+import { keepLettersFromList } from "../typed-letters";
 
 function parseISODateToLocal(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -360,7 +361,7 @@ export function TimePill(props: TimePillProps) {
           collisionPadding={COLLISION_PADDING}
           collisionBoundary={dialog?.() ?? undefined}
           trigger={
-            <View testID={partID("period")} class={`ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] whitespace-nowrap hover:bg-time-period-bg-hover ${FOCUS_FILL}`}>
+            <View testID={partID("period")} onFocusIn={keepLettersFromList} class={`ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] whitespace-nowrap hover:bg-time-period-bg-hover ${FOCUS_FILL}`}>
               <Text testID={partID("period-value")} class="text-foreground">{parts().meridiem === "PM" ? props.pmLabel : props.amLabel}</Text>
               <Icon name="arrow-down-s" class="text-muted-foreground opacity-50" />
             </View>

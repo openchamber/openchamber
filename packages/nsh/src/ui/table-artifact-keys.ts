@@ -1,4 +1,4 @@
-import { keymap, type KeyEvent } from "nsh";
+import { keymap, platform, type KeyEvent } from "nsh";
 
 import { TYPING_KEYS } from "../lib/typing-keys";
 
@@ -48,6 +48,6 @@ export function bindGridKeys(shown: { cell: boolean; editable: boolean }, run: (
   if (shown.cell && shown.editable) keys.push(...EDIT_KEYS);
   const stops = keys.map(([combo, key]) =>
     keymap.bind(combo, () => run(key), { when: "always", forFocus: true, overFocused: true, repeat: true }));
-  if (shown.cell && shown.editable) stops.push(keymap.bind(KEEP_FROM_COMPOSER, { when: "always", overFocused: true, repeat: true, passThrough: true }));
+  if (platform.os === "web" && shown.cell && shown.editable) stops.push(keymap.bind(KEEP_FROM_COMPOSER, { when: "always", overFocused: true, repeat: true, passThrough: true }));
   return () => stops.forEach((stop) => stop());
 }

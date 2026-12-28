@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { DataTable } from "nsh/base";
 import type { DataTableRef } from "nsh/base";
@@ -20,6 +20,7 @@ import { FieldEdges, FIELD_SURFACE, InputEscapeAction, NativeInput as FieldInput
 import { QuoteCommentMenu } from "./quote-comment-menu";
 import type { QuoteCommentDraft } from "./quote-comment-menu";
 import { Tooltip } from "./tooltip";
+import { TypedLetters } from "./typed-letters";
 import { UiBlock } from "./ui-block";
 import { gridClasses, pinnedRowClasses } from "./table-artifact-grid";
 import type { TableCellHelpers, TableWidthMemory } from "./table-cell-helpers";
@@ -92,6 +93,7 @@ export function TableGrid(props: TableGridProps) {
     focusWithin,
     takesTyping,
     onTyped,
+    onLetter,
   } = grid;
 
   const cells = createTableCells(grid, props);
@@ -211,11 +213,12 @@ export function TableGrid(props: TableGridProps) {
             ref={(node: ViewRef) => { grid.grid = node; }}
             focusable
             class="min-h-0 flex-1 pe-1.5"
-            captureKeys={takesTyping() ? CELL_TYPING_KEYS : undefined}
-            onKeyDown={onTyped}
+            captureKeys={platform.os === "web" && takesTyping() ? CELL_TYPING_KEYS : undefined}
+            onKeyDown={platform.os === "web" ? onTyped : undefined}
             onFocusIn={() => focusWithin.set(true)}
             onFocusOut={() => focusWithin.set(false)}
           >
+            {platform.os === "web" ? null : <TypedLetters active={takesTyping} onLetter={onLetter} />}
             <DataTable
               testID={part(props.testID, "grid")}
               class="min-h-0 flex-1"

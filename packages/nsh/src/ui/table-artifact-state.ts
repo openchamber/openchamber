@@ -4,6 +4,7 @@ import type { DataTableRef } from "nsh/base";
 import type { SortDirection } from "@/components/views/files/previews/tableCells";
 import { columnName } from "@/sync/document-attachments";
 
+import { reportLettersTaken } from "../host/focus";
 import { direction, t } from "../lib/i18n";
 import type { TableGridProps } from "./table-artifact";
 import { createCommentPlacer, type TableComment } from "./table-artifact-comment";
@@ -362,6 +363,10 @@ export function createTableGrid(props: TableGridProps) {
     return bindGridKeys({ cell: active() !== null, editable: Boolean(props.editing) }, onGridKey);
   });
   const takesTyping = computed(() => focusWithin() && !editor() && active() !== null && Boolean(props.editing));
+  reportLettersTaken(takesTyping);
+  const onLetter = (letter: string) => {
+    if (untracked(takesTyping)) onGridKey({ key: letter, command: false, shift: false });
+  };
   const onTyped = (event: KeyEvent) => {
     const typed = untracked(takesTyping) ? typedInCell(event) : null;
     if (typed) onGridKey(typed);
@@ -378,7 +383,7 @@ export function createTableGrid(props: TableGridProps) {
     widths, columnChars, columnCount, frozenColumns, viewRows, firstDataColumn, viewIndexOf, active, rangeEnd, comment, draft,
     releaseEditorBindings, finishEditing, moveFromEditor, select, stepFrom, restructure, helpers, commentPlacer, editor, pinnedRows,
     storeWidths, sort, toggleSort, startEditing, valueFilters, toggleValue, clearFilter, selection, selectedPlace, summary, isFiltered,
-    searchOpen, query, selectionChart, chartOpen, commentOpen, shownComment, lockedComment, hasColumns, focusWithin, takesTyping, onTyped,
+    searchOpen, query, selectionChart, chartOpen, commentOpen, shownComment, lockedComment, hasColumns, focusWithin, takesTyping, onTyped, onLetter,
     get grid() { return grid; },
     set grid(value: typeof grid) { grid = value; },
     get composing() { return composing; },

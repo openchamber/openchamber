@@ -47,6 +47,7 @@ pub mod routes;
 pub mod secure_store;
 mod sync;
 mod text_probe;
+mod typed_text;
 pub mod transcript;
 mod web_file_download;
 
@@ -78,6 +79,7 @@ pub use system_idle::SystemIdle;
 pub use sync::{Data, Machines, MessageText, Workspace};
 pub use sync::switch::{ServerConnection, ServerSwitch, SwitchOutcome};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
+pub use typed_text::{TypedText, TypedTextEvent};
 pub use transcript::{LinkIcons, PartImage, PartText, PatchDiff, ToolDiff, ToolOutput, Transcript};
 
 /// What the crate exports to TSX, imported from `openchamber-native`.
@@ -120,6 +122,7 @@ fn native(registry: &mut Registry) {
         .module::<FileIcons>()
         .module::<web_file_download::WebFileDownload>()
         .register::<FileDropZone>()
+        .register::<TypedText>()
         .module::<PastedFiles>()
         .module::<DroppedReads>()
         .module::<Perf>()

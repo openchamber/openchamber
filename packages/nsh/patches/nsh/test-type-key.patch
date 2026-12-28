@@ -1,0 +1,137 @@
+diff --git a/crates/nsh-testing/src/driver.rs b/crates/nsh-testing/src/driver.rs
+--- a/crates/nsh-testing/src/driver.rs	2026-12-28 03:28:06
++++ b/crates/nsh-testing/src/driver.rs	2026-12-28 03:28:06
+@@ -66,6 +66,11 @@
+         Err(headless_only("touch"))
+     }
+     fn press_key(&mut self, keys: &str) -> Result<(), String>;
++    /// Presses `keys` on a layout that types `text` with it.
++    fn type_key(&mut self, text: &str, keys: &str) -> Result<(), String> {
++        let _ = (text, keys);
++        Err(headless_only("keyboard.typeKey"))
++    }
+     /// Holds (`down`) or lets go of modifier keys for the pointer's steps.
+     fn hold_keys(&mut self, keys: &str, down: bool) -> Result<(), String> {
+         let _ = keys;
+@@ -313,6 +318,9 @@
+     }
+     fn press_key(&mut self, keys: &str) -> Result<(), String> {
+         Headless::press_key(self, keys)
++    }
++    fn type_key(&mut self, text: &str, keys: &str) -> Result<(), String> {
++        Headless::type_key(self, text, keys)
+     }
+     fn hover(&mut self, selector: &str) -> Result<(), String> {
+         Headless::hover(self, selector)
+diff --git a/crates/nsh-testing/src/headless/keyboard.rs b/crates/nsh-testing/src/headless/keyboard.rs
+--- a/crates/nsh-testing/src/headless/keyboard.rs	2026-12-28 03:28:06
++++ b/crates/nsh-testing/src/headless/keyboard.rs	2026-12-28 03:28:06
+@@ -111,6 +111,15 @@
+         self.done()
+     }
+ 
++    /// The step `keyboard.typeKey(<text>, <keys>)`: [`Headless::press_key`]
++    /// of `keys` on a layout whose key there types `text`: bindings match
++    /// the US key, typed text and a view's `key` are the layout's.
++    pub fn type_key(&mut self, text: &str, keys: &str) -> Result<(), String> {
++        self.step(format!("keyboard.typeKey({text}, {keys})"));
++        self.send_key_typing(keys, Some(text))?;
++        self.done()
++    }
++
+     /// The step `keyboard.type(<text>)`: presses a key that types `text`
+     /// on the layout in use with no modifiers (a French layout's `é`, a
+     /// Russian layout's `ж`, Shift+A's `A`), which no keystroke names. A
+@@ -163,6 +172,21 @@
+     /// finish before its release is reported. True ends a typed-ahead batch
+     /// after that Back transition; the caller settles the remaining events.
+     pub(super) fn send_key(&mut self, keys: &str) -> Result<bool, String> {
++        self.send_key_typing(keys, None)
++    }
++
++    /// Whether `view` is in the window that has the focus: a field keeps its
++    /// own window's keyboard, not another's, as on macOS.
++    fn in_focused_window(&self, view: NodeId) -> bool {
++        self.windows
++            .as_ref()
++            .and_then(|w| w.focused())
++            .is_none_or(|window| self.screen.window_of(view) == window)
++    }
++
++    /// [`Self::send_key`] where the key types `text`; none: the US
++    /// layout's character.
++    fn send_key_typing(&mut self, keys: &str, text: Option<&str>) -> Result<bool, String> {
+         self.input_with(nsh_core::platform::InputModality::Keyboard);
+         let stroke = Keystroke::parse(keys, self.environment.os).map_err(|e| e.to_string())?;
+         // A text input the newest modal over its window covers (the app
+@@ -173,7 +197,8 @@
+         let input = self
+             .screen
+             .focused()
+-            .filter(|&view| self.screen.in_focus_scope(view));
++            .filter(|&view| self.screen.in_focus_scope(view))
++            .filter(|&view| text.is_none() || self.in_focused_window(view));
+         let editing = input.is_some();
+         // The control with the keyboard focus, which Return and Space press
+         // (a stop that takes no presses, a `focusable` chart, hears its keys
+@@ -230,7 +255,8 @@
+             } else {
+                 c
+             };
+-            if self.send_typed(window, &typed.to_string(), stroke.modifiers, focus) {
++            let typed = text.map_or_else(|| typed.to_string(), str::to_owned);
++            if self.send_typed(window, &typed, stroke.modifiers, focus) {
+                 return Ok(false);
+             }
+         }
+@@ -255,6 +281,9 @@
+                 return Ok(false);
+             }
+             let mut event = view_key_event(&stroke);
++            if let Some(text) = text {
++                event.key = text.to_owned().into();
++            }
+             event.timestamp = self.event_time(self.clock.now());
+             let captured = self.screen.captures_key(view, &stroke);
+             event.default_prevented = captured;
+@@ -378,6 +407,11 @@
+                         keymap::Key::Enter if plain => self.return_key(input),
+                         keymap::Key::Backspace if plain => self.backspace(input),
+                         keymap::Key::Escape if plain && !m.shift => self.escape_field(input),
++                        keymap::Key::Char(_) if plain && text.is_some() => {
++                            for c in text.unwrap_or_default().chars() {
++                                self.key(input, c);
++                            }
++                        }
+                         keymap::Key::Char(c) if plain => {
+                             let c = if m.shift { shifted(c) } else { c };
+                             self.key(input, c);
+@@ -409,6 +443,9 @@
+             && !self.screen.hosts_native(view)
+         {
+             let mut up = view_key_event(&stroke);
++            if let Some(text) = text {
++                up.key = text.to_owned().into();
++            }
+             up.timestamp = self.event_time(self.clock.now());
+             up.default_prevented = self.screen.captures_key(view, &stroke);
+             self.engine
+diff --git a/crates/nsh-testing/src/module.rs b/crates/nsh-testing/src/module.rs
+--- a/crates/nsh-testing/src/module.rs	2026-12-28 03:28:06
++++ b/crates/nsh-testing/src/module.rs	2026-12-28 03:28:06
+@@ -2312,6 +2312,15 @@
+         steps.run(move |app| app.press_key(&keys)).await
+     }
+ 
++    /// Presses the key at `keys`' place on the US layout while the layout in
++    /// use types `text` with it (`typeKey("п", "g")`, a Ukrainian layout's
++    /// first letter): shortcuts match the place, as on the platforms, and
++    /// what takes text gets `text`. Headless only.
++    pub async fn type_key(this: Instance<Self>, text: String, keys: String) -> Result<(), JsError> {
++        let steps = this.with(|k| k.steps.clone());
++        steps.run(move |app| app.type_key(&text, &keys)).await
++    }
++
+     /// Holds modifier keys down (`"mod"`, `"shift"`, `"alt"`, `"ctrl"`,
+     /// `"meta"`, joined by `+`) until `up`: the presses, drags and hovers
+     /// meanwhile carry them (a Mod-click, a Shift-drag). Headless and on Linux;
