@@ -1,0 +1,128 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1443,8 +1443,8 @@ struct TextContext<P> {
+     /// In a scroll view's content far from its viewport, with no view yet
+     /// (`cull.rs`): measured by an estimate, not typeset.
+     deferred: bool,
+-    /// Its size in the layout is that estimate: measured for real once it
+-    /// is made.
++    /// Its size in the layout is that estimate, or the layout asked for the
++    /// baseline it lacks: measured for real once it is made.
+     estimated: bool,
+     /// Last final layout sent to the platform and the content box it was
+     /// made for (where in the view the text goes).
+@@ -16605,6 +16605,8 @@ fn text_baseline<M: TextEngine>(
+     width: f32,
+ ) -> Option<Points> {
+     if cx.deferred {
++        // Also when its size is known: it has a baseline once it is made.
++        cx.estimated = true;
+         return None;
+     }
+     if let Some((w, baseline)) = cx.baseline
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -64798,6 +64798,101 @@ fn a_row_aligned_by_baseline_lines_its_texts_up_by_their_first_baselines() {
+     assert_eq!(frame_of(&batch, 5).map(|f| f.origin.y.0), Some(19.0));
+ }
+ 
++/// One line 10 points a character, 16 high, its baseline 12 below its top,
++/// cut at the width it is given.
++struct CutLineEngine;
++
++impl TextEngine for CutLineEngine {
++    type Prepared = usize;
++
++    fn prepare(&self, text: &AttributedText) -> usize {
++        text.text.chars().count()
++    }
++
++    fn measure(&self, &chars: &usize, max: Option<Points>) -> Size<Points> {
++        let width = chars as f32 * 10.0;
++        size_pt(max.map_or(width, |max| width.min(max.0)), 16.0)
++    }
++
++    fn first_baseline(&self, _: &usize, _: Points) -> Option<Points> {
++        Some(Points(12.0))
++    }
++
++    fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
++        TextLayout(Arc::new(()))
++    }
++}
++
++/// A text far from the viewport whose size is known from an equal one has no
++/// baseline either: made as it comes near, it takes its place on the line
++/// beside a text that was estimated.
++#[test]
++fn a_culled_text_of_a_known_size_stands_on_the_baseline_once_it_comes_near() {
++    let mut c = Core::new(CutLineEngine, size_pt(320.0, 480.0));
++    c.set_tokens(crate::element::tokens::sample());
++    let insert = |parent, child| Op::Insert {
++        parent,
++        child,
++        before: None,
++    };
++    let row = |id: NodeId, model: &str| {
++        let text = |id: NodeId, parent, classes, text: &str| {
++            [
++                Op::Create { id, tag: Tag::Text },
++                class_op(id, classes),
++                Op::CreateText {
++                    id: id + 1,
++                    text: text.into(),
++                },
++                insert(id, id + 1),
++                insert(parent, id),
++            ]
++        };
++        let view = |id, parent, classes| {
++            [
++                Op::Create { id, tag: Tag::View },
++                class_op(id, classes),
++                insert(parent, id),
++            ]
++        };
++        let mut ops = Vec::from(view(id, 2, "min-w-0 flex-row items-baseline gap-2"));
++        ops.extend(view(
++            id + 1,
++            id,
++            "min-w-0 flex-1 flex-row items-baseline whitespace-nowrap",
++        ));
++        ops.extend(text(id + 2, id + 1, "max-w-full shrink-0 truncate", "agent"));
++        ops.extend(text(id + 4, id + 1, "min-w-0 shrink truncate", model));
++        ops.extend(text(id + 6, id, "shrink-0", "1m 30s"));
++        ops
++    };
++    let mut ops = vec![
++        Op::Create {
++            id: 2,
++            tag: Tag::Scroll,
++        },
++        style_op(2, &[("height", StyleValue::Number(100.0))]),
++        insert(ROOT_ID, 2),
++    ];
++    ops.extend(row(10, "short"));
++    apply(&mut c, ops);
++    c.commit().unwrap();
++    let mut ops = Vec::from(child_view(20, 2, 3000.0, &[]));
++    ops.extend(row(30, "a model with a name too long for the row"));
++    apply(&mut c, ops);
++    let batch = c.commit().unwrap();
++    assert!(!created_in(&batch).contains(&32));
++    c.set_scroll_offset(2, point(Points::ZERO, Points(2940.0)), 0);
++    let batch = c.commit().unwrap();
++    assert!(created_in(&batch).contains(&32));
++    let frame = |id| frame_of(&batch, id).unwrap();
++    for id in [32, 34, 36] {
++        assert_eq!(frame(id).origin.y, Points(0.0), "text {id}");
++    }
++    let (model, elapsed) = (frame(34), frame(36));
++    assert!(model.origin.x + model.size.width <= elapsed.origin.x);
++}
++
+ #[test]
+ fn a_row_aligned_by_baseline_propagates_a_nested_texts_first_baseline() {
+     let mut c = Core::new(BaselineEngine, size_pt(320.0, 480.0));

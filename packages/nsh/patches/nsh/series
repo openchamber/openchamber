@@ -275,3 +275,4 @@ macos-spelling-keeps-text.patch
 test-press-focus.patch
 terminal-shapes.patch
 input-value-as-shown.patch
+culled-text-baseline.patch
