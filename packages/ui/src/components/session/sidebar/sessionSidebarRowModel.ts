@@ -887,7 +887,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const collapsed = appendActivityHeader('pages');
     if (!collapsed) {
       for (const page of block.pages) {
-        push({ kind: 'page', key: `page:${page.id}`, estimateSize: SESSION_ESTIMATE, pageId: page.id, open: page.open });
+        push({ kind: 'page', key: `page:${page.id}`, estimateSize: 28, pageId: page.id, open: page.open });
       }
     }
     pageRowCount += rows.length - start;

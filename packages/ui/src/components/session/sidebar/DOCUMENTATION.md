@@ -1006,13 +1006,10 @@ the same Mark all as read.
   folds the projects one by one. One-line rows (sessions, works, drafts,
   runs) take 5px of vertical padding (a 30px row) and two-line rows 6px, so the one-line
   list reads denser (maintainer, 2026-10-28).
-  A zone's label is a bare muted word at the row's size, with no icon, and
-  the widest gap above it (16px: with the user's sections there are more of
-  them, and 20px left wide empty bands, maintainer 2026-11-01); its chevron follows the word, always while
-  the zone is closed and on hover while it is open. At a project's weight
-  zones made the list read as a document of sections, and a quiet label with
-  an icon in the projects' column read as one more row (maintainer,
-  2026-10-28). Projects are set apart by
+  A zone's label uses small semibold muted text. Its chevron follows the word,
+  always while the zone is closed and on hover while it is open. Leave 16px
+  above the next zone after content and 8px after a collapsed zone.
+  Pages use a 28px step at the default scale. Projects are set apart by
   space alone (`sectionSpacingAfter`): 12px before a project that has rows
   above it, 2px after a collapsed project, so a run of collapsed projects
   reads as a list. A hairline between every two projects was dropped: with
