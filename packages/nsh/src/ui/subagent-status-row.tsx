@@ -71,7 +71,7 @@ function SubagentIdentity(props: { row: SubagentRow; testID?: string }) {
     <View class="min-w-0 flex-1 flex-row items-baseline whitespace-nowrap" style={{ direction: direction() }}>
       {props.row.agent ? <Text testID={sub(props.testID, "agent")} class="max-w-full shrink-0 truncate" style={{ writingDirection: direction() }}>{props.row.agent}</Text> : null}
       {props.row.modelName ? (
-        <Text testID={sub(props.testID, "model")} class="min-w-0 truncate" style={{ writingDirection: direction() }}>
+        <Text testID={sub(props.testID, "model")} class="min-w-0 shrink truncate" style={{ writingDirection: direction() }}>
           {props.row.agent ? <Text class="whitespace-pre">{" · "}</Text> : null}
           {props.row.modelName}
           {props.row.effort ? <Text class="whitespace-pre opacity-60">{` / ${props.row.effort}`}</Text> : null}

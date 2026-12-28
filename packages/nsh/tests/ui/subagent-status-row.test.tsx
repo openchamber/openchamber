@@ -166,4 +166,15 @@ describe("SubagentStatusRow", () => {
     expect(app.shows(part("identity", "tooltip-report"))).toBe(false);
     expect(app.texts()).not.toContain("Unfinished report");
   });
+
+  test("a long model name ends before the duration on the agent's line", async () => {
+    const app = await openRowFixture();
+    for (const state of ["long", "narrow"]) {
+      const [agent, model, elapsed] = ["agent", "model", "elapsed"].map((name) => app.layout(part(state, name)));
+      if (!agent || !model || !elapsed) throw new Error(`${state} is not laid out`);
+      expect(model.width).toBeGreaterThan(0);
+      expect(model.x + model.width).toBeLessThanOrEqual(elapsed.x);
+      expect([model.y, elapsed.y]).toEqual([agent.y, agent.y]);
+    }
+  });
 });
