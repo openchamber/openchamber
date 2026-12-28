@@ -150,4 +150,17 @@ describe('the checks dialog with commit statuses', () => {
     expect(dialogText()).toContain('ci/hardware');
     expect(dialogText()).not.toContain('No checks ran');
   });
+
+  test('a neutral run gets the neutral glyph instead of the passed check', async () => {
+    answer = {
+      summary: { state: 'success', total: 2, success: 2, failure: 0, pending: 0, inProgress: 0, queued: 0 },
+      runs: [build, { ...identity, id: 'policy:work-items', name: 'Work item linking', status: 'completed', conclusion: 'neutral' }],
+    };
+    await render(45);
+    expect(dialogText()).toContain('Work item linking');
+    const row = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Work item linking'));
+    expect(row?.querySelector('use')?.getAttribute('href')).toBe('#oc-checkbox-blank-circle');
+    const passed = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'build');
+    expect(passed?.querySelector('use')?.getAttribute('href')).toBe('#oc-checkbox-circle');
+  });
 });

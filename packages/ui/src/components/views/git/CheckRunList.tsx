@@ -8,7 +8,7 @@ import { useI18n } from '@/lib/i18n';
 import type { CIRun } from '@/lib/source-control/types';
 import { cn } from '@/lib/utils';
 
-import { formatElapsedDuration, isFailedConclusion, type CheckRunExpansion } from './checkRunState';
+import { formatElapsedDuration, isFailedConclusion, isNeutralConclusion, type CheckRunExpansion } from './checkRunState';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 
@@ -161,6 +161,8 @@ export const CheckRunList: React.FC<{
               <Icon name="time" className="size-4 shrink-0 text-muted-foreground" />
             ) : failed ? (
               <Icon name="close-circle" className="size-4 shrink-0 text-[var(--status-error)]" />
+            ) : isNeutralConclusion(run.conclusion) ? (
+              <Icon name="checkbox-blank-circle" className="size-4 shrink-0 text-muted-foreground" />
             ) : (
               <Icon name="checkbox-circle" className="size-4 shrink-0 text-[var(--status-success)]" />
             )}
