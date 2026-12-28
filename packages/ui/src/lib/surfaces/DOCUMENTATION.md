@@ -88,7 +88,10 @@ Full-screen extension pages are separate from this rail registry. `contributes.p
   unless a source-control account is connected (signed in from Settings →
   Integrations) or an item is open in it, and hides `has-content` surfaces
   until a tab of their mode exists. Both consumers use it so the digit shown
-  on a rail badge always maps to the same surface the shortcut opens.
+  on a rail badge always maps to the same surface the shortcut opens. A tab's
+  own shortcut (`lib/shortcuts/DOCUMENTATION.md`, *Panel tab shortcuts*) uses
+  the filter without the hidden list, so it also opens a tab the user hid. The
+  rail tooltip shows that shortcut when it has a key, else the digit.
 
 ## Zones
 

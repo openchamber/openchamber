@@ -11,33 +11,38 @@ import {
   type ShortcutConflict,
 } from './bindings';
 import { SHORTCUT_SCHEMA } from './config';
+import { isPanelTabActionId, panelTabAction, savedPanelTabActionIds, type PanelTabShortcutAction } from './panelTabs';
 
 export { SHORTCUT_SCHEMA } from './config';
 
-export type ShortcutAction = (typeof SHORTCUT_SCHEMA)[number];
+type SchemaShortcutAction = (typeof SHORTCUT_SCHEMA)[number];
+type CustomizableSchemaShortcutAction = Extract<SchemaShortcutAction, { customizable: true }>;
+export type ShortcutAction = SchemaShortcutAction | PanelTabShortcutAction;
 export type ShortcutActionId = ShortcutAction['id'];
 export type ShortcutCategory = ShortcutAction['category'];
-export type CustomizableShortcutAction = Extract<ShortcutAction, { customizable: true }>;
+export type CustomizableShortcutAction = CustomizableSchemaShortcutAction | PanelTabShortcutAction;
 export type ShortcutBindingConflictKind = ShortcutConflict | 'hidden-prefix';
 export type ShortcutBindingConflict = {
   action: ShortcutAction;
   kind: ShortcutBindingConflictKind;
+  hidden: boolean;
 };
 
 export function getShortcutAction(id: string): ShortcutAction | undefined {
-  return SHORTCUT_SCHEMA.find((action) => action.id === id);
+  return SHORTCUT_SCHEMA.find((action) => action.id === id)
+    ?? (isPanelTabActionId(id) ? panelTabAction(id) : undefined);
 }
 
-export function getCustomizableShortcutActions(): ReadonlyArray<CustomizableShortcutAction> {
+export function getCustomizableShortcutActions(): ReadonlyArray<CustomizableSchemaShortcutAction> {
   return SHORTCUT_SCHEMA.filter(
-    (action): action is CustomizableShortcutAction => action.customizable,
+    (action): action is CustomizableSchemaShortcutAction => action.customizable,
   );
 }
 
 type ShortcutPlatform = { isDesktop: boolean; isMac: boolean };
 
 function isShortcutAvailableOnPlatform(action: ShortcutAction, platform?: ShortcutPlatform): boolean {
-  if (!('nativeMenu' in action)) return true;
+  if (!('nativeMenu' in action) || 'withoutMenu' in action) return true;
   return (platform?.isDesktop ?? isDesktopShell()) && (action.nativeMenu === 'all' || !(platform?.isMac ?? isMacOS()));
 }
 
@@ -68,7 +73,8 @@ export function getEffectiveShortcutCombo(
 ): ShortcutCombo {
   const action = getShortcutAction(actionId);
   if (!action) return '';
-  const defaultBinding = action.defaultBinding === UNASSIGNED_SHORTCUT ? '' : action.defaultBinding;
+  const unassigned = action.defaultBinding === UNASSIGNED_SHORTCUT || ('withoutMenu' in action && !isDesktopShell());
+  const defaultBinding = unassigned ? '' : action.defaultBinding;
   if (!action.customizable) return defaultBinding;
 
   const override = overrides?.[actionId];
@@ -129,16 +135,19 @@ export function getShortcutBindingConflicts(
   combo: ShortcutCombo,
   overrides?: Record<string, ShortcutCombo>,
   overviewFeatureAvailable = true,
+  isPanelTabListed: (actionId: string) => boolean = () => true,
 ): ShortcutBindingConflict[] {
   const conflicts: ShortcutBindingConflict[] = [];
   const action = getShortcutAction(actionId);
   if (!action) return conflicts;
-  for (const candidate of SHORTCUT_SCHEMA) {
+  for (const candidate of [...SHORTCUT_SCHEMA, ...savedPanelTabActionIds(overrides).map(panelTabAction)]) {
     if (candidate.id === actionId || !isShortcutAvailableOnPlatform(candidate)) continue;
     const kind = getShortcutConflict(combo, getEffectiveShortcutBinding(candidate, overrides));
     if (!kind) continue;
-    const hidden = !isShortcutAvailable(candidate, overviewFeatureAvailable);
-    conflicts.push({ action: candidate, kind: kind === 'prefix' && hidden ? 'hidden-prefix' : kind });
+    const hidden = isPanelTabActionId(candidate.id)
+      ? !isPanelTabListed(candidate.id)
+      : !isShortcutAvailable(candidate, overviewFeatureAvailable);
+    conflicts.push({ action: candidate, kind: kind === 'prefix' && hidden ? 'hidden-prefix' : kind, hidden });
   }
   return conflicts;
 }

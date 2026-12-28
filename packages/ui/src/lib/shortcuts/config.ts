@@ -1,6 +1,6 @@
 import { UNASSIGNED_SHORTCUT, type ShortcutCombo } from './bindings';
 
-type ShortcutCategory = 'session' | 'models' | 'panels' | 'navigation' | 'application' | 'desktop';
+type ShortcutCategory = 'session' | 'models' | 'panels' | 'panelTabs' | 'navigation' | 'application' | 'desktop';
 
 type ShortcutConfig = {
   id: string;
@@ -8,6 +8,7 @@ type ShortcutConfig = {
   prefixStyle?: true;
   singleChord?: true;
   nativeMenu?: 'all' | 'non-mac';
+  withoutMenu?: 'unassigned';
 } & (
   | { customizable: false }
   | {
@@ -237,12 +238,6 @@ const SHORTCUT_GROUPS = {
   ],
   panels: [
     {
-      id: 'toggle_terminal',
-      defaultBinding: 'mod+j',
-      customizable: true,
-      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.toggle_terminal.label',
-    },
-    {
       id: 'toggle_context_panel_expanded',
       defaultBinding: 'mod+shift+f',
       customizable: true,
@@ -289,13 +284,6 @@ const SHORTCUT_GROUPS = {
       customizable: true,
       settingsLabelKey:
         'settings.openchamber.keyboardShortcuts.action.switch_context_surface.label',
-    },
-    {
-      id: 'open_git_panel',
-      defaultBinding: 'mod+shift+g',
-      nativeMenu: 'all',
-      customizable: true,
-      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.open_git_panel.label',
     },
     {
       id: 'toggle_services_menu',
@@ -373,6 +361,40 @@ const SHORTCUT_GROUPS = {
       customizable: true,
       settingsLabelKey:
         'settings.openchamber.keyboardShortcuts.action.toggle_selection_mode.label',
+    },
+  ],
+  panelTabs: [
+    {
+      id: 'show_context_usage',
+      defaultBinding: UNASSIGNED_SHORTCUT,
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.show_context_usage.label',
+    },
+    {
+      id: 'open_git_panel',
+      defaultBinding: 'mod+shift+g',
+      nativeMenu: 'all',
+      withoutMenu: 'unassigned',
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.open_git_panel.label',
+    },
+    {
+      id: 'toggle_terminal',
+      defaultBinding: 'mod+j',
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.toggle_terminal.label',
+    },
+    {
+      id: 'open_notes',
+      defaultBinding: UNASSIGNED_SHORTCUT,
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.open_notes.label',
+    },
+    {
+      id: 'open_todos',
+      defaultBinding: UNASSIGNED_SHORTCUT,
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.open_todos.label',
     },
   ],
   navigation: [
@@ -483,24 +505,6 @@ const SHORTCUT_GROUPS = {
       defaultBinding: UNASSIGNED_SHORTCUT,
       customizable: true,
       settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.open_archive.label',
-    },
-    {
-      id: 'open_notes',
-      defaultBinding: UNASSIGNED_SHORTCUT,
-      customizable: true,
-      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.open_notes.label',
-    },
-    {
-      id: 'open_todos',
-      defaultBinding: UNASSIGNED_SHORTCUT,
-      customizable: true,
-      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.open_todos.label',
-    },
-    {
-      id: 'show_context_usage',
-      defaultBinding: UNASSIGNED_SHORTCUT,
-      customizable: true,
-      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.show_context_usage.label',
     },
     {
       id: 'open_overview',
@@ -646,6 +650,10 @@ export const SHORTCUT_SCHEMA = [
   ...SHORTCUT_GROUPS.panels.map((shortcut) => ({
     ...shortcut,
     category: 'panels' as const,
+  })),
+  ...SHORTCUT_GROUPS.panelTabs.map((shortcut) => ({
+    ...shortcut,
+    category: 'panelTabs' as const,
   })),
   ...SHORTCUT_GROUPS.navigation.map((shortcut) => ({
     ...shortcut,

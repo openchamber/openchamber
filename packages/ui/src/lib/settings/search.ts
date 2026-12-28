@@ -1,5 +1,5 @@
 import type { I18nKey, I18nParams } from '@/lib/i18n/store';
-import { getCustomizableShortcutActions, isShortcutAvailable } from '@/lib/shortcuts';
+import { SHORTCUT_SEARCH_ITEMS, withPanelTabSearchItems, type PanelTabSearchSource } from './search-shortcuts';
 import { canKeepScreenAwake } from '@/lib/platform';
 import { isIsolatedSpacesPageVisible } from '@/lib/spaces/release';
 import { useUIStore } from '@/stores/useUIStore';
@@ -51,8 +51,6 @@ export type SettingsSearchResult = SettingsSearchItem & {
   description: string | null;
   pageTitle: string;
 };
-
-export const shortcutSearchItemId = (actionId: string): string => `shortcuts.action.${actionId}`;
 
 const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   TOUR_SEARCH_ITEM,
@@ -1097,15 +1095,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     descriptionKey: 'settings.openchamber.keyboardShortcuts.tooltip',
     keywords: ['keyboard', 'hotkeys', 'bindings'],
   },
-  ...getCustomizableShortcutActions()
-    .filter((action) => action.category !== 'desktop')
-    .map((action): SettingsSearchItem => ({
-      id: shortcutSearchItemId(action.id),
-      page: 'shortcuts',
-      titleKey: action.settingsLabelKey,
-      keywords: ['shortcut', 'hotkey', 'keyboard', 'keybinding'],
-      isAvailable: (ctx) => isShortcutAvailable(action, ctx.overviewFeatureAvailable ?? false, ctx),
-    })),
+  ...SHORTCUT_SEARCH_ITEMS,
   ...VOICE_SEARCH_ITEMS,
   {
     id: 'tunnel.provider',
@@ -1264,6 +1254,7 @@ interface BuildSettingsSearchResultsOptions {
   getPageTitle: (slug: SettingsPageSlug) => string;
   trackers?: readonly TrackerDescriptor[];
   sourceControlProviders?: readonly SourceControlProviderDescriptor[];
+  panelTabs?: readonly PanelTabSearchSource[];
 }
 
 const CHANGE_REQUEST_SEARCH_NOUNS = {
@@ -1352,6 +1343,7 @@ export function buildSettingsSearchResults({
   getPageTitle,
   trackers = [],
   sourceControlProviders = [],
+  panelTabs = [],
 }: BuildSettingsSearchResultsOptions): SettingsSearchResult[] {
   const normalizedQuery = normalizeSearchText(query);
   if (!normalizedQuery) {
@@ -1362,7 +1354,7 @@ export function buildSettingsSearchResults({
   const terms = normalizedQuery.split(/\s+/).filter(Boolean);
 
   return [
-    ...SETTINGS_SEARCH_ITEMS,
+    ...withPanelTabSearchItems(SETTINGS_SEARCH_ITEMS, panelTabs),
     ...sourceControlSearchItems(sourceControlProviders),
     ...trackerSearchItems(trackers),
   ].flatMap((item) => {

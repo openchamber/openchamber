@@ -1394,6 +1394,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': 'セッション操作',
   'settings.openchamber.keyboardShortcuts.category.models': 'モデルとエージェント',
   'settings.openchamber.keyboardShortcuts.category.panels': 'パネルとツール',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': '右パネルのタブ',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}：{view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': 'ナビゲーション',
   'settings.openchamber.keyboardShortcuts.category.application': 'アプリケーション',
   'settings.openchamber.keyboardShortcuts.actions.edit': '編集',

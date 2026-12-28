@@ -44,6 +44,19 @@ describe('settings search', () => {
     }
   });
 
+  test('finds the shortcut of a panel tab once, under the name of the tab', () => {
+    const panelTabs = [
+      { action: { id: 'toggle_terminal' }, label: 'Terminal' },
+      { action: { id: 'panel_tab:plugin:incidents' }, label: 'Incidents' },
+    ];
+    const found = (query: string, context = runtimeCtx) => buildSettingsSearchResults({
+      query, runtimeCtx: context, t: (key) => enDict[key], getPageTitle: (page) => page, panelTabs,
+    }).filter((result) => result.id.startsWith('shortcuts.action.')).map((result) => [result.id, result.title]);
+    expect(found('incidents')).toEqual([['shortcuts.action.panel_tab:plugin:incidents', 'Incidents']]);
+    expect(found('toggle terminal')).toEqual([['shortcuts.action.toggle_terminal', 'Terminal']]);
+    expect(found('incidents', { ...runtimeCtx, isVSCode: true })).toEqual([]);
+  });
+
   test('finds line blame only where the Git page shows it', () => {
     for (const [context, expected] of [
       [runtimeCtx, true],

@@ -2483,6 +2483,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': 'Session Denetimleri',
   'settings.openchamber.keyboardShortcuts.category.models': 'Modeller ve Agent\'ler',
   'settings.openchamber.keyboardShortcuts.category.panels': 'Paneller ve Araçlar',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': 'Sağ Panel Sekmeleri',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}: {view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': 'Gezinme',
   'settings.openchamber.keyboardShortcuts.category.application': 'Uygulama',
   'settings.openchamber.keyboardShortcuts.actions.edit': 'Düzenle',

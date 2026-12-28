@@ -1263,6 +1263,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': '工作階段控制',
   'settings.openchamber.keyboardShortcuts.category.models': '模型與代理',
   'settings.openchamber.keyboardShortcuts.category.panels': '面板與工具',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': '右側面板分頁',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}：{view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': '導覽',
   'settings.openchamber.keyboardShortcuts.category.application': '應用程式',
   'settings.openchamber.keyboardShortcuts.actions.edit': '編輯',

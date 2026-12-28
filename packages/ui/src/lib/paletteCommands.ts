@@ -20,6 +20,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { selectSmallModelAvailability, useSmallModelStore } from '@/stores/useSmallModelStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
+import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { selectGoalCheckAvailable } from '@/hooks/useSessionGoal';
 import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { useUIStore } from '@/stores/useUIStore';
@@ -37,9 +38,15 @@ export const openNewWorktreeDialog: PaletteCommand = () => {
 };
 
 export const showContextUsage: PaletteCommand = () => {
-  const directory = useDirectoryStore.getState().currentDirectory;
+  const directory = resolveEffectiveDirectory();
   if (!directory) return false;
   useUIStore.getState().openContextOverview(directory);
+};
+
+export const toggleContextTab: PaletteCommand = () => {
+  const directory = resolveEffectiveDirectory();
+  if (!directory) return false;
+  useUIStore.getState().openContextSurface(directory, 'context');
 };
 
 export const showDiagnosticTimeline: PaletteCommand = () => {
@@ -67,7 +74,7 @@ export const toggleReasoningTraces: PaletteCommand = () => {
 };
 
 const openProjectNotesTab = (tab: 'notes' | 'todos'): boolean => {
-  const directory = useDirectoryStore.getState().currentDirectory;
+  const directory = resolveEffectiveDirectory();
   if (!directory) return false;
   const ui = useUIStore.getState();
   ui.setProjectContextTab(tab);

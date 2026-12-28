@@ -15,6 +15,8 @@ import { toggleExpandedContextZone } from '@/lib/workspace/toggleExpandedZone';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useCurrentSessionActivity } from '@/hooks/useSessionActivity';
 import { useKeybinds } from '@/hooks/useKeybind';
+import { usePanelTabActions } from '@/hooks/usePanelTabShortcuts';
+import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { handleSettingsShortcut } from './useSettingsKeyboardShortcuts';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
 import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
@@ -28,11 +30,15 @@ import {
   getEffectiveShortcutCombo,
   getEffectiveShortcutPrefix,
   normalizeCombo,
+  panelTabOfAction,
   resolveShortcutEventDigit,
   resolveShortcutEventKey,
+  savedPanelTabActionIds,
   ShortcutDispatcher,
   shortcutRegistry,
+  type PanelTabActionId,
   type ShortcutActionId,
+  type ShortcutHandler,
 } from '@/lib/shortcuts';
 import { ShortcutRegistry } from '@/lib/shortcuts/registry';
 import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
@@ -40,7 +46,7 @@ import { machineGuestSurfacesInScope } from '@/lib/guests/machine-store';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useGuestsStore } from '@/lib/guests/store';
-import { getVisibleContextRailSurfaces } from '@/lib/surfaces/registry';
+import { getVisibleContextRailSurfaces, type ContextSurfaceId } from '@/lib/surfaces/registry';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
@@ -86,6 +92,38 @@ function hasOverlayOpen(): boolean {
     || state.runOverviewKey !== null
     || state.isImagePreviewOpen;
 }
+
+type ShownSurfacesOptions = {
+  directory: string;
+  childStores: ReturnType<typeof useSyncRuntime>['childStores'];
+  hiddenSurfaces: readonly string[];
+  tabs?: Parameters<typeof getVisibleContextRailSurfaces>[0]['tabs'];
+};
+
+const TABS_THE_PANEL_WINDOW_MAY_HAVE: ShownSurfacesOptions['tabs'] = [{ mode: 'chat' }, { mode: 'pr', targetPath: 'panel-window' }];
+
+const shownContextSurfaces = ({ directory, childStores, hiddenSurfaces, tabs }: ShownSurfacesOptions) => {
+  const state = useUIStore.getState();
+  const directoryKey = normalizeContextPanelDirectoryKey(directory);
+  return getVisibleContextRailSurfaces({
+    railOrder: state.contextRailOrder,
+    hiddenSurfaces,
+    isVSCode: isVSCodeRuntime(),
+    screenWidth: window.innerWidth,
+    tabs: tabs ?? state.contextPanelByDirectory[directoryKey]?.tabs ?? [],
+    sourceControlConnected: hasConnectedSourceControlAccount(useSourceControlAuthStore.getState().entries, directoryKey),
+    workflowsShown: isWorkflowsSurfaceShown(directory),
+    receivedPagesShown: isSharedPagesSurfaceShown(),
+    subagentsShown: isSubagentsSurfaceShown(childStores),
+    extras: [
+      ...enabledGuestSurfaces(
+        guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths),
+        getRuntimeUrlResolver().authenticatedAsset,
+      ),
+      ...machineGuestSurfacesInScope(),
+    ],
+  });
+};
 
 export const useKeyboardShortcuts = () => {
   const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
@@ -142,11 +180,32 @@ export const useKeyboardShortcuts = () => {
   React.useEffect(() => { themeModeRef.current = themeMode; }, [themeMode]);
 
   const toggleTerminalSurface = () => {
-    if (!currentDirectory) return;
-    useUIStore.getState().openContextSurface(normalizeContextPanelDirectoryKey(currentDirectory), 'terminal');
+    if (!effectiveDirectory) return;
+    useUIStore.getState().openContextSurface(normalizeContextPanelDirectoryKey(effectiveDirectory), 'terminal');
   };
 
+  const togglePanelTab = (surfaceId: ContextSurfaceId): boolean => {
+    const state = useUIStore.getState();
+    if (state.isMobile || isVSCodeRuntime() || !effectiveDirectory) return false;
+    const tabs = useContextWindowStore.getState().detached ? TABS_THE_PANEL_WINDOW_MAY_HAVE : undefined;
+    const surface = shownContextSurfaces({ directory: effectiveDirectory, childStores, hiddenSurfaces: [], tabs })
+      .find((candidate) => candidate.id === surfaceId);
+    if (!surface) return false;
+    state.openContextSurface(normalizeContextPanelDirectoryKey(effectiveDirectory), surface.mode);
+    return true;
+  };
+
+  const shortcutOverrides = useUIStore((s) => s.shortcutOverrides);
+  const panelTabActions = usePanelTabActions();
+  const panelTabBindings: Partial<Record<PanelTabActionId, ShortcutHandler>> = {};
+  for (const actionId of savedPanelTabActionIds(shortcutOverrides)) {
+    const surfaceId = panelTabOfAction(actionId);
+    if (surfaceId && panelTabActions.some((action) => action.id === actionId)) panelTabBindings[actionId] = () => togglePanelTab(surfaceId);
+  }
+  useKeybinds(panelTabBindings);
+
   useKeybinds({
+    open_git_panel: () => (isDesktopShell() ? false : togglePanelTab('git')),
     open_command_palette: () => {
       if (isVSCodeRuntime()) return false;
       useUIStore.getState().toggleCommandPalette();
@@ -287,8 +346,8 @@ export const useKeyboardShortcuts = () => {
       return toggleTerminalSurface();
     },
     toggle_context_panel_expanded: () => {
-      if (useUIStore.getState().isMobile || isVSCodeRuntime() || !currentDirectory) return false;
-      toggleExpandedContextZone(currentDirectory);
+      if (useUIStore.getState().isMobile || isVSCodeRuntime() || !effectiveDirectory) return false;
+      toggleExpandedContextZone(effectiveDirectory);
     },
     open_model_selector: () => {
       if (hasActiveBtwComposer()) return false;
@@ -530,24 +589,8 @@ export const useKeyboardShortcuts = () => {
         const state = useUIStore.getState();
         if (!state.isMobile && effectiveDirectory) {
           const directory = normalizeContextPanelDirectoryKey(effectiveDirectory);
-          const panel = state.contextPanelByDirectory[directory];
-          const visibleSurfaces = getVisibleContextRailSurfaces({
-            railOrder: state.contextRailOrder,
-            hiddenSurfaces: state.contextRailHiddenSurfaces,
-            isVSCode: isVSCodeRuntime(),
-            screenWidth: window.innerWidth,
-            tabs: panel?.tabs ?? [],
-            sourceControlConnected: hasConnectedSourceControlAccount(useSourceControlAuthStore.getState().entries, directory),
-            workflowsShown: isWorkflowsSurfaceShown(effectiveDirectory),
-            receivedPagesShown: isSharedPagesSurfaceShown(),
-            subagentsShown: isSubagentsSurfaceShown(childStores),
-            extras: [
-              ...enabledGuestSurfaces(
-                guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths),
-                getRuntimeUrlResolver().authenticatedAsset,
-              ),
-              ...machineGuestSurfacesInScope(),
-            ],
+          const visibleSurfaces = shownContextSurfaces({
+            directory: effectiveDirectory, childStores, hiddenSurfaces: state.contextRailHiddenSurfaces,
           });
           const target = visibleSurfaces[switchSurfaceDigit - 1];
           if (target) {

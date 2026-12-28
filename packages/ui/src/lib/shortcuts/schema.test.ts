@@ -7,7 +7,9 @@ import {
   getShortcutAction,
   isMenuAcceleratorCombo,
   isShortcutAvailable,
+  panelTabActionIds,
   parseShortcut,
+  savedPanelTabActionIds,
   SHORTCUT_SCHEMA,
   shortcutMatchesRecordedCombo,
   UNASSIGNED_SHORTCUT,
@@ -41,6 +43,7 @@ describe('shortcut schema', () => {
       'session',
       'models',
       'panels',
+      'panelTabs',
       'navigation',
       'application',
       'desktop',
@@ -91,11 +94,45 @@ describe('shortcut schema', () => {
   });
 
   test('keeps native menu keys out of the way where the menu does not exist', () => {
-    const conflict = getShortcutBindingConflicts('new_chat', 'mod+shift+g')
-      .find((candidate) => candidate.action.id === 'open_git_panel');
+    const conflict = getShortcutBindingConflicts('new_chat', 'mod+shift+l')
+      .find((candidate) => candidate.action.id === 'show_diagnostics');
     expect(conflict).toBeUndefined();
-    expect(isShortcutAvailable(getShortcutAction('open_git_panel')!, false)).toBe(false);
+    expect(isShortcutAvailable(getShortcutAction('show_diagnostics')!, false)).toBe(false);
     expect(isShortcutAvailable(getShortcutAction('new_chat')!, false)).toBe(true);
+  });
+
+  test('offers the Git tab without its menu, but only with a key the user picked', () => {
+    expect(isShortcutAvailable(getShortcutAction('open_git_panel')!, false)).toBe(true);
+    expect(getEffectiveShortcutCombo('open_git_panel')).toBe('');
+    expect(getShortcutBindingConflicts('new_chat', 'mod+shift+g')).toEqual([]);
+    const overrides = { open_git_panel: 'mod+alt+g' };
+    expect(getEffectiveShortcutCombo('open_git_panel', overrides)).toBe('mod+alt+g');
+    expect(getShortcutBindingConflicts('new_chat', 'mod+alt+g', overrides).map(({ action }) => action.id)).toEqual(['open_git_panel']);
+  });
+
+  test('gives each panel tab one shortcut and refuses a second one', () => {
+    expect(panelTabActionIds('terminal')).toEqual(['toggle_terminal']);
+    expect(panelTabActionIds('editor')).toEqual(['panel_tab:editor']);
+    expect(panelTabActionIds('plugin:incidents')).toEqual(['panel_tab:plugin:incidents']);
+    const overrides = {
+      'panel_tab:terminal': 'f8', 'panel_tab:unknown': 'f8', 'panel_tab:plugin:Bad Id': 'f8', 'panel_tab:editor': 'f9',
+    };
+    expect(savedPanelTabActionIds(overrides)).toEqual(['panel_tab:editor']);
+    expect(getShortcutBindingConflicts('new_chat', 'f8', overrides)).toEqual([]);
+    expect(getEffectiveShortcutCombo('panel_tab:editor', overrides)).toBe('f9');
+    expect(getEffectiveShortcutCombo('panel_tab:plugin:incidents', overrides)).toBe('');
+  });
+
+  test('checks conflicts with saved panel tab keys, both ways and while the extension is gone', () => {
+    const overrides = { 'panel_tab:plugin:incidents': 'mod+alt+m x' };
+    const kinds = (combo: string, listed: boolean) => (
+      getShortcutBindingConflicts('new_chat', combo, overrides, true, () => listed).map(({ action, kind, hidden }) => [action.id, kind, hidden])
+    );
+    expect(kinds('mod+alt+m x', true)).toEqual([['panel_tab:plugin:incidents', 'exact', false]]);
+    expect(kinds('mod+alt+m', true)).toEqual([['panel_tab:plugin:incidents', 'prefix', false]]);
+    expect(kinds('mod+alt+m', false)).toEqual([['panel_tab:plugin:incidents', 'hidden-prefix', true]]);
+    expect(getShortcutBindingConflicts('panel_tab:editor', 'mod+j').map(({ action }) => action.id)).toEqual(['toggle_terminal']);
+    expect(getShortcutBindingConflicts('panel_tab:plugin:incidents', 'mod+alt+m x', overrides)).toEqual([]);
   });
 
   test('accepts only combos the native menu can show', () => {
@@ -150,6 +187,8 @@ describe('shortcut schema', () => {
     for (const action of SHORTCUT_SCHEMA) {
       if (action.category === 'desktop') continue;
       if (action.defaultBinding === UNASSIGNED_SHORTCUT) continue;
+      // Its default belongs to the desktop menu, which these tests run without.
+      if ('withoutMenu' in action) continue;
       expect(getEffectiveShortcutCombo(action.id)).not.toBe('');
     }
   });

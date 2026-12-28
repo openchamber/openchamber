@@ -9,6 +9,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { accountsAvailableIn, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { useSettingsSearchSources } from '@/hooks/useSettingsSearchSources';
 import { settingsTargetArea, useSettingsTarget } from '@/lib/settings/machine-target';
 import { SettingsMachineTarget } from '@/components/sections/shared/SettingsMachineTarget';
 import { SettingsMachineMark, SettingsNavGroup, SettingsTargetSelectionProvider } from '@/components/sections/shared/SettingsTargetPicker';
@@ -82,8 +83,6 @@ import {
 } from '@/lib/settings/metadata';
 import { buildSettingsSearchResults, type SettingsSearchResult } from '@/lib/settings/search';
 import { findSettingsSearchAnchor } from '@/lib/settings/search-notifications';
-import { useTrackerDescriptors } from '@/lib/trackers/registry';
-import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
 import { acknowledgeNewSettingPage, getNewSettingPages } from '@/lib/settings/newSettings';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
 
@@ -286,8 +285,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
 
   const getPageTitle = React.useCallback((slug: SettingsPageSlug): string => t(settingsPageTitleKey(slug)), [t]);
 
-  const trackers = useTrackerDescriptors();
-  const sourceControlProviders = useSourceControlProviders();
+  const searchSources = useSettingsSearchSources();
   const settingsSearchResults = React.useMemo(() => {
     return buildSettingsSearchResults({
       query: settingsSearchQuery,
@@ -295,10 +293,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       visiblePageSlugs,
       t,
       getPageTitle,
-      trackers,
-      sourceControlProviders,
+      ...searchSources,
     });
-  }, [getPageTitle, searchAvailabilityCtx, settingsSearchQuery, sourceControlProviders, t, trackers, visiblePageSlugs]);
+  }, [getPageTitle, searchAvailabilityCtx, searchSources, settingsSearchQuery, t, visiblePageSlugs]);
 
   const prepareSettingsSearchTarget = React.useCallback((result: SettingsSearchResult): string => {
     if (result.id.startsWith('agents.')) {

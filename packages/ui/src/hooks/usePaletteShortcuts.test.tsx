@@ -27,6 +27,8 @@ const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { createWebAPIs } = await import('../../../web/src/api/index');
 const { getEffectiveShortcutCombo, shortcutRegistry, ShortcutDispatcher } = await import('@/lib/shortcuts');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { usePaletteShortcuts } = await import('./usePaletteShortcuts');
 
 afterAll(async () => {
@@ -42,6 +44,41 @@ function PaletteShortcutOwner() {
   usePaletteShortcuts();
   return null;
 }
+
+test('the Context shortcut closes the tab it opened', async () => {
+  const previous = useUIStore.getState();
+  const previousDirectory = useDirectoryStore.getState();
+  const previousSession = useSessionUIStore.getState();
+  const root = createRoot(document.createElement('div'));
+  try {
+    useDirectoryStore.setState({ currentDirectory: '/repo' });
+    useUIStore.setState({ contextPanelByDirectory: {} });
+    await act(async () => root.render(<RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider><PaletteShortcutOwner /></I18nProvider></RuntimeAPIContext.Provider>));
+    const press = () => act(async () => { shortcutRegistry.invoke('show_context_usage'); });
+    const panel = () => useUIStore.getState().contextPanelByDirectory['/repo'];
+    await press();
+    expect(panel()?.isOpen).toBe(true);
+    expect(panel()?.tabs.map((tab) => tab.mode)).toEqual(['context']);
+    await press();
+    expect(panel()?.isOpen).toBe(false);
+
+    useSessionUIStore.setState({
+      currentSessionId: null,
+      newSessionDraft: { ...previousSession.newSessionDraft, open: true, target: 'chat', preparedChatDirectory: '/chats/draft' },
+    });
+    for (const [actionId, mode] of [['show_context_usage', 'context'], ['open_notes', 'notes']] as const) {
+      await act(async () => { shortcutRegistry.invoke(actionId); });
+      const chatPanel = useUIStore.getState().contextPanelByDirectory['/chats/draft'];
+      expect(chatPanel?.tabs.find((tab) => tab.id === chatPanel.activeTabId)?.mode).toBe(mode);
+      expect(panel()?.isOpen).toBe(false);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    useSessionUIStore.setState(previousSession, true);
+    useUIStore.setState(previous, true);
+    useDirectoryStore.setState(previousDirectory, true);
+  }
+});
 
 const key = (letter: string) => new KeyboardEvent('keydown', { key: letter, code: `Key${letter.toUpperCase()}` });
 

@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client';
 
 import { shouldSubmitEnter } from '@/components/chat/composer/keyboardPolicy';
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
+import { setContextActionForwarder } from '@/lib/contextWindow/routing';
+import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { setGuestScopePaths } from '@/lib/guests/folders';
 import { useGuestsStore } from '@/lib/guests/store';
 import type { InstalledGuest } from '@/lib/guests/types';
@@ -582,6 +584,134 @@ test('the favorite-model shortcut replaces the model a session returns to', asyn
     useUIStore.setState(previousUI, true);
     useConfigStore.setState(previousConfig, true);
     useSessionUIStore.setState({ currentSessionId: previousSessionId });
+  }
+});
+
+test('a panel tab key follows its tab through rail changes and lets the key pass while the tab is unavailable', async () => {
+  const previousUI = useUIStore.getState();
+  const previousGuests = useGuestsStore.getState();
+  const previousDirectory = useDirectoryStore.getState();
+  const incidents: InstalledGuest = {
+    id: 'incidents', name: 'Incidents', icon: 'apps', entry: 'panel/index.html', capabilities: { requested: [], granted: [] },
+  };
+  const shortcutOverrides = { 'panel_tab:editor': 'f8', 'panel_tab:plugin:incidents': 'mod+y i', open_git_panel: 'f9' };
+  try {
+    useDirectoryStore.setState({ currentDirectory: directory });
+    useGuestsStore.setState({ guests: [incidents] });
+    setGuestScopePaths([directory]);
+    useUIStore.setState({
+      isMobile: false, shortcutOverrides, contextPanelByDirectory: {}, contextRailHiddenSurfaces: [], contextRailOrder: ['editor', 'git'],
+    });
+    await withShortcutsMounted(async () => {
+      const press = async (init: KeyboardEventInit) => {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+        await act(async () => { document.body.dispatchEvent(event); });
+        return event.defaultPrevented;
+      };
+      const shown = () => {
+        const panel = useUIStore.getState().contextPanelByDirectory[directory];
+        return panel?.isOpen ? panel.tabs.find((tab) => tab.id === panel.activeTabId)?.mode : null;
+      };
+      const pressIncidents = async () => {
+        await press({ key: 'y', code: 'KeyY', ctrlKey: true });
+        return press({ key: 'i', code: 'KeyI' });
+      };
+
+      expect(await press({ key: 'F8', code: 'F8' })).toBe(true);
+      expect(shown()).toBe('file');
+      await act(async () => useUIStore.setState({ contextRailOrder: ['git', 'editor'], contextRailHiddenSurfaces: ['editor'] }));
+      await press({ key: 'F8', code: 'F8' });
+      expect(shown()).toBeNull();
+      await press({ key: 'F8', code: 'F8' });
+      expect(shown()).toBe('file');
+
+      expect(await pressIncidents()).toBe(true);
+      expect(shown()).toBe('plugin:incidents');
+      expect(await press({ key: 'F9', code: 'F9' })).toBe(true);
+      expect(shown()).toBe('git');
+
+      await act(async () => useGuestsStore.setState({ guests: [] }));
+      expect(await press({ key: 'y', code: 'KeyY', ctrlKey: true })).toBe(false);
+      expect(await press({ key: 'i', code: 'KeyI' })).toBe(false);
+      expect(shown()).toBe('git');
+      expect(useUIStore.getState().shortcutOverrides).toEqual(shortcutOverrides);
+      await act(async () => useGuestsStore.setState({ guests: [incidents] }));
+      await pressIncidents();
+      expect(shown()).toBe('plugin:incidents');
+
+      await act(async () => useUIStore.setState({ shortcutOverrides: {} }));
+      expect(await press({ key: 'F8', code: 'F8' })).toBe(false);
+    });
+  } finally {
+    useUIStore.setState(previousUI, true);
+    useGuestsStore.setState(previousGuests, true);
+    useDirectoryStore.setState(previousDirectory, true);
+    setGuestScopePaths([]);
+  }
+});
+
+test('with the panel in its own window, side chat and Tracker keys are forwarded instead of checked against tabs here', async () => {
+  const previousUI = useUIStore.getState();
+  const previousDirectory = useDirectoryStore.getState();
+  const forwarded: unknown[][] = [];
+  try {
+    useDirectoryStore.setState({ currentDirectory: directory });
+    useUIStore.setState({
+      isMobile: false, contextPanelByDirectory: {}, shortcutOverrides: { 'panel_tab:chat': 'f8', 'panel_tab:pr': 'f9' },
+    });
+    await withShortcutsMounted(async () => {
+      const press = async (key: string) => {
+        const event = new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true });
+        await act(async () => { document.body.dispatchEvent(event); });
+        return event.defaultPrevented;
+      };
+      expect(await press('F8')).toBe(false);
+      expect(await press('F9')).toBe(false);
+
+      useContextWindowStore.setState({ detached: true });
+      setContextActionForwarder((action, args) => {
+        forwarded.push([action, ...args]);
+        return true;
+      });
+      expect(await press('F8')).toBe(true);
+      expect(await press('F9')).toBe(true);
+      expect(forwarded).toEqual([['openContextSurface', directory, 'chat'], ['openContextSurface', directory, 'pr']]);
+    });
+  } finally {
+    setContextActionForwarder(null);
+    useContextWindowStore.setState({ detached: false });
+    useUIStore.setState(previousUI, true);
+    useDirectoryStore.setState(previousDirectory, true);
+  }
+});
+
+test('Terminal and expand act on the panel of a chat draft without a project', async () => {
+  const previousUI = useUIStore.getState();
+  const previousDirectory = useDirectoryStore.getState();
+  const previousSession = useSessionUIStore.getState();
+  const expanded: unknown[] = [];
+  try {
+    useDirectoryStore.setState({ currentDirectory: directory });
+    useSessionUIStore.setState({
+      currentSessionId: null,
+      newSessionDraft: { ...previousSession.newSessionDraft, open: true, target: 'chat', preparedChatDirectory: '/chats/draft' },
+    });
+    useUIStore.setState({
+      isMobile: false, shortcutOverrides: {}, contextPanelByDirectory: {}, expandedContextZone: null,
+      toggleContextPanelExpanded: (key) => { expanded.push(key); },
+    });
+    await withShortcutsMounted(async () => {
+      await act(async () => { shortcutRegistry.invoke('toggle_terminal'); });
+      await act(async () => { shortcutRegistry.invoke('toggle_context_panel_expanded'); });
+      const panels = useUIStore.getState().contextPanelByDirectory;
+      expect(Object.keys(panels)).toEqual(['/chats/draft']);
+      expect(panels['/chats/draft']?.tabs.map((tab) => tab.mode)).toEqual(['terminal']);
+      expect(expanded).toEqual(['/chats/draft']);
+    });
+  } finally {
+    useSessionUIStore.setState(previousSession, true);
+    useUIStore.setState(previousUI, true);
+    useDirectoryStore.setState(previousDirectory, true);
   }
 });
 

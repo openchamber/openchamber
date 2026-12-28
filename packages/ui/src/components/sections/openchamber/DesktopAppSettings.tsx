@@ -506,16 +506,17 @@ export const DesktopQuickAccessSettings: React.FC = () => {
   const handleMiniChatGlobalRecorderSave = React.useCallback((
     _actionId: string,
     combo: string,
-    replaceActionId?: string,
+    replaceActionIds: readonly string[],
   ) => {
     void handleMiniChatGlobalShortcutSave(combo).then((saved) => {
-      if (!saved || !replaceActionId) return;
-      if (replaceActionId === 'quake_mode_global') {
-        releaseQuakeShortcut();
-        return;
-      }
-      setShortcutOverride(replaceActionId, UNASSIGNED_SHORTCUT);
-      void updateDesktopSettings({ shortcutOverrides: { ...shortcutOverrides, [replaceActionId]: UNASSIGNED_SHORTCUT } });
+      if (!saved) return;
+      if (replaceActionIds.includes('quake_mode_global')) releaseQuakeShortcut();
+      const released = replaceActionIds.filter((id) => id !== 'quake_mode_global');
+      if (released.length === 0) return;
+      released.forEach((id) => setShortcutOverride(id, UNASSIGNED_SHORTCUT));
+      void updateDesktopSettings({
+        shortcutOverrides: { ...shortcutOverrides, ...Object.fromEntries(released.map((id) => [id, UNASSIGNED_SHORTCUT])) },
+      });
     });
   }, [handleMiniChatGlobalShortcutSave, releaseQuakeShortcut, setShortcutOverride, shortcutOverrides]);
 

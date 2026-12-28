@@ -1394,6 +1394,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': '会话控制',
   'settings.openchamber.keyboardShortcuts.category.models': '模型和智能体',
   'settings.openchamber.keyboardShortcuts.category.panels': '面板和工具',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': '右侧面板标签页',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}：{view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': '导航',
   'settings.openchamber.keyboardShortcuts.category.application': '应用程序',
   'settings.openchamber.keyboardShortcuts.actions.edit': '编辑',
