@@ -93,6 +93,9 @@ OpenCode access.
 - Session error feedback waits for a successful status snapshot before treating
   an absent status as idle. Synthetic and switch records cannot hide an
   unanswered conversation prompt, and an inline assistant error is not repeated.
+- A queued (pending) prompt has not gone unanswered: the no-reply notice and
+  the stored-failure notice wait until it is delivered, so a prompt queued
+  behind a running compaction shows no error while it waits.
 - No-reply verification rereads the session before showing its notice and keeps
   a bounded schedule of later reads. A failed read still settles verification;
   cancellation prevents an old prompt's result from affecting the current one.

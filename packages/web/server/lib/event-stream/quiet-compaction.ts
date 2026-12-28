@@ -128,6 +128,11 @@ export const createQuietCompaction = ({
       compactionInputs.add(inboxID);
       return [payload];
     }
+    if (type === 'session.inbox.enqueued' && item?.type === 'user') {
+      if (quiet.has(sessionID)) return [...loud(sessionID, location), payload];
+      pending.delete(sessionID);
+      return [payload];
+    }
     if (type === 'session.inbox.delivered' && inboxID) {
       const compaction = compactionInputs.delete(inboxID);
       return quiet.has(sessionID) && !compaction ? [...loud(sessionID, location), payload] : [payload];

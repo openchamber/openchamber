@@ -4,6 +4,7 @@ export type LastMessageState = {
   role: Message['role'];
   timestamp: number;
   hasError: boolean;
+  pending: boolean;
 } | null;
 
 export const readLastMessageState = (last: Message | null | undefined): LastMessageState => {
@@ -14,9 +15,10 @@ export const readLastMessageState = (last: Message | null | undefined): LastMess
       role: last.role,
       timestamp: completed > 0 ? completed : last.time.created,
       hasError: Boolean(last.error),
+      pending: false,
     };
   }
-  return { role: last.role, timestamp: last.time.created, hasError: false };
+  return { role: last.role, timestamp: last.time.created, hasError: false, pending: last.role === 'user' && last.pending === true };
 };
 
 export const findRecordedTurnError = (messages: readonly Message[] | undefined): StructuredError | null => {

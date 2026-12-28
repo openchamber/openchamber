@@ -25,7 +25,12 @@ const assistantMessage = (time: { created: number; completed?: number }): Messag
 
 describe('readLastMessageState', () => {
   test('a stray completed: 0 on a user message is ignored in favour of created', () => {
-    expect(readLastMessageState(optimisticUserMessage)).toEqual({ role: 'user', timestamp: 1_000, hasError: false });
+    expect(readLastMessageState(optimisticUserMessage)).toEqual({ role: 'user', timestamp: 1_000, hasError: false, pending: false });
+  });
+
+  test('a queued user message is marked pending so it is not read as unanswered', () => {
+    const queued = { ...optimisticUserMessage, pending: true } as Message;
+    expect(readLastMessageState(queued)).toEqual({ role: 'user', timestamp: 1_000, hasError: false, pending: true });
   });
 
   test('an unfinished assistant message uses created, a finished one uses completed', () => {
