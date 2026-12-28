@@ -173,6 +173,7 @@ export interface HarnessSnapshot {
   source: string;
   status: string;
   enabled: boolean;
+  command?: string[] | undefined;
   capabilities: HarnessCapabilities;
   catalog?: HarnessCatalog | undefined;
   docsUrl?: string | undefined;

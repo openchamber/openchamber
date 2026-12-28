@@ -123,6 +123,7 @@ export type HarnessSnapshot = {
   source: string;
   status: string;
   enabled: boolean;
+  command?: string[];
   capabilities: HarnessCapabilities;
   catalog?: HarnessCatalog;
   docsUrl?: string;

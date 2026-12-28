@@ -16,6 +16,12 @@ import {
   type HarnessSnapshot,
 } from './contracts.js';
 import { PiHarnessAdapter, type PiHarnessAdapterOptions } from './adapters/pi/adapter.js';
+import { ClaudeHarnessAdapter, type ClaudeHarnessAdapterOptions } from './adapters/claude/adapter.js';
+import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from './adapters/codex/adapter.js';
+import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from './adapters/acp/adapter.js';
+import { OmpHarnessAdapter, type OmpHarnessAdapterOptions } from './adapters/omp/adapter.js';
+import { MuseHarnessAdapter, type MuseHarnessAdapterOptions } from './adapters/muse/adapter.js';
+import { BUILTIN_HARNESS_PROVIDERS, BUILTIN_PROVIDER_BY_ID, type BuiltinHarnessProvider } from './providers.js';
 
 const DEFAULT_CACHE_TTL_MS = 30_000;
 const DEFAULT_LIST_WAIT_MS = 2_000;
@@ -88,6 +94,7 @@ const buildErrorSnapshot = (entry: HarnessEntry, error: HarnessError): HarnessSn
     diagnosticAvailable: Boolean(entry.adapter?.getDiagnostic),
     error: error.toPayload(),
   };
+  if (entry.config.command) snapshot.command = [...entry.config.command];
   if (entry.description) snapshot.description = entry.description;
   const docsUrl = entry.docsUrl ?? entry.adapter?.docsUrl;
   if (docsUrl) snapshot.docsUrl = docsUrl;
@@ -106,6 +113,7 @@ const buildLoadingSnapshot = (entry: HarnessEntry): HarnessSnapshot => {
     capabilities: entry.adapter?.capabilities ?? EMPTY_HARNESS_CAPABILITIES,
     diagnosticAvailable: Boolean(entry.adapter?.getDiagnostic),
   };
+  if (entry.config.command) snapshot.command = [...entry.config.command];
   if (entry.description) snapshot.description = entry.description;
   const docsUrl = entry.docsUrl ?? entry.adapter?.docsUrl;
   if (docsUrl) snapshot.docsUrl = docsUrl;
@@ -178,57 +186,134 @@ export function createHarnessRegistry(options: HarnessRegistryOptions = {}) {
   const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   const cache = new Map<string, CachedSnapshot>();
   const pendingRefreshes = new Map<string, Promise<RefreshResult>>();
-  const adapterFactory = options.adapterFactory ?? ((config: HarnessInstanceConfig) => {
-    if (config.kind !== 'pi') {
-      throw new HarnessError(422, 'HARNESS_CONFIGURATION_INVALID', `Unknown harness kind: ${config.kind}`);
+  const defaultFactory = (config: HarnessInstanceConfig): HarnessAdapter => {
+    const builtin = BUILTIN_PROVIDER_BY_ID.get(config.id);
+    const label = config.label ?? builtin?.label ?? config.id;
+    const docsUrl = builtin?.docsUrl;
+    if (config.kind === 'pi') {
+      const adapterOptions: PiHarnessAdapterOptions = { id: config.id, now };
+      if (config.command) adapterOptions.command = config.command;
+      if (config.env) adapterOptions.env = config.env;
+      if (config.options) adapterOptions.options = config.options;
+      if (docsUrl) adapterOptions.docsUrl = docsUrl;
+      return new PiHarnessAdapter(adapterOptions);
     }
-    const adapterOptions: PiHarnessAdapterOptions = { id: config.id, now };
-    if (config.command) adapterOptions.command = config.command;
-    if (config.env) adapterOptions.env = config.env;
-    if (config.options) adapterOptions.options = config.options;
-    return new PiHarnessAdapter(adapterOptions);
-  });
+    if (config.kind === 'claude') {
+      const adapterOptions: ClaudeHarnessAdapterOptions = { id: config.id, now };
+      if (config.command) adapterOptions.command = config.command;
+      if (config.env) adapterOptions.env = config.env;
+      if (config.options) adapterOptions.options = config.options;
+      if (docsUrl) adapterOptions.docsUrl = docsUrl;
+      return new ClaudeHarnessAdapter(adapterOptions);
+    }
+    if (config.kind === 'codex') {
+      const adapterOptions: CodexHarnessAdapterOptions = { id: config.id, now };
+      if (config.command) adapterOptions.command = config.command;
+      if (config.env) adapterOptions.env = config.env;
+      if (config.options) adapterOptions.options = config.options;
+      if (docsUrl) adapterOptions.docsUrl = docsUrl;
+      return new CodexHarnessAdapter(adapterOptions);
+    }
+    if (config.kind === 'acp') {
+      const adapterOptions: AcpHarnessAdapterOptions = {
+        id: config.id,
+        kind: 'acp',
+        label,
+        defaultCommand: builtin?.command ?? config.command ?? [],
+        now,
+      };
+      if (config.command) adapterOptions.command = config.command;
+      if (config.env) adapterOptions.env = config.env;
+      if (config.options) adapterOptions.options = config.options;
+      if (docsUrl) adapterOptions.docsUrl = docsUrl;
+      if (builtin?.defaultModes) adapterOptions.defaultModes = builtin.defaultModes;
+      return new AcpHarnessAdapter(adapterOptions);
+    }
+    if (config.kind === 'omp') {
+      const adapterOptions: OmpHarnessAdapterOptions = { id: config.id, now };
+      if (config.command) adapterOptions.command = config.command;
+      if (config.env) adapterOptions.env = config.env;
+      if (config.options) adapterOptions.options = config.options;
+      if (docsUrl) adapterOptions.docsUrl = docsUrl;
+      return new OmpHarnessAdapter(adapterOptions);
+    }
+    if (config.kind === 'muse') {
+      const adapterOptions: MuseHarnessAdapterOptions = { id: config.id, now };
+      if (config.command) adapterOptions.command = config.command;
+      if (config.env) adapterOptions.env = config.env;
+      if (config.options) adapterOptions.options = config.options;
+      if (docsUrl) adapterOptions.docsUrl = docsUrl;
+      return new MuseHarnessAdapter(adapterOptions);
+    }
+    throw new HarnessError(422, 'HARNESS_CONFIGURATION_INVALID', `Unknown harness kind: ${config.kind}`);
+  };
+  const adapterFactory = options.adapterFactory ?? defaultFactory;
+
+  const mergeBuiltinConfig = (builtin: BuiltinHarnessProvider, override: HarnessInstanceConfig | undefined): HarnessInstanceConfig => {
+    const config: HarnessInstanceConfig = {
+      id: builtin.id,
+      kind: override?.kind ?? builtin.kind,
+      label: override?.label ?? builtin.label,
+      description: override?.description ?? builtin.description,
+      command: override?.command ?? [...builtin.command],
+      enabled: override?.enabled ?? builtin.enabled ?? true,
+      order: override?.order ?? builtin.order,
+    };
+    const env = override?.env ?? builtin.env;
+    if (env) config.env = env;
+    if (override?.options) config.options = override.options;
+    if (override?.models) config.models = override.models;
+    if (override?.additionalModels) config.additionalModels = override.additionalModels;
+    if (override?.disallowedTools) config.disallowedTools = override.disallowedTools;
+    if (override?.instanceSettings) config.instanceSettings = override.instanceSettings;
+    return config;
+  };
 
   const buildEntries = async (): Promise<HarnessEntry[]> => {
     const raw = options.readSettings ? await Promise.resolve(options.readSettings()).catch(() => null) : null;
     const { valid, invalid } = parseInstanceConfigs(raw);
     const entries = new Map<string, HarnessEntry>();
     const configuredById = new Map(valid.map((config) => [config.id, config]));
-    const piConfig: HarnessInstanceConfig = configuredById.get('pi') ?? { id: 'pi', kind: 'pi' };
     const buildAdapter = (config: HarnessInstanceConfig): HarnessAdapter => adapterFactory(config);
-    let piEntry: HarnessEntry;
-    try {
-      const adapter = buildAdapter(piConfig);
-      piEntry = {
-        id: 'pi',
-        kind: 'pi',
-        label: piConfig.label ?? 'Pi',
-        description: piConfig.description ?? 'Pi coding agent through the pi --mode rpc protocol',
+    for (const builtin of BUILTIN_HARNESS_PROVIDERS) {
+      const override = configuredById.get(builtin.id);
+      const config = mergeBuiltinConfig(builtin, override);
+      let adapter: HarnessAdapter | null = null;
+      let configurationError: HarnessError | undefined;
+      if (builtin.requiresConfig && !override) {
+        configurationError = new HarnessError(
+          503,
+          'HARNESS_UNAVAILABLE',
+          `${builtin.label} requires a saved configuration before it can run`,
+        );
+      } else {
+        try {
+          adapter = buildAdapter(config);
+        } catch (error) {
+          configurationError = error instanceof HarnessError
+            ? error
+            : new HarnessError(422, 'HARNESS_CONFIGURATION_INVALID', error instanceof Error ? error.message : String(error));
+        }
+      }
+      const entry: HarnessEntry = {
+        id: builtin.id,
+        kind: config.kind,
+        label: config.label ?? builtin.label,
         source: 'builtin',
-        enabled: piConfig.enabled ?? true,
-        config: piConfig,
+        enabled: config.enabled ?? true,
+        config,
         adapter,
       };
-      if (piConfig.order !== undefined) piEntry.order = piConfig.order;
-      if (adapter.docsUrl) piEntry.docsUrl = adapter.docsUrl;
-    } catch (error) {
-      piEntry = {
-        id: 'pi',
-        kind: 'pi',
-        label: piConfig.label ?? 'Pi',
-        description: piConfig.description ?? 'Pi coding agent through the pi --mode rpc protocol',
-        source: 'builtin',
-        enabled: piConfig.enabled ?? true,
-        config: piConfig,
-        adapter: null,
-        configurationError: error instanceof HarnessError
-          ? error
-          : new HarnessError(422, 'HARNESS_CONFIGURATION_INVALID', error instanceof Error ? error.message : String(error)),
-      };
+      if (config.description) entry.description = config.description;
+      const order = config.order ?? builtin.order;
+      if (order !== undefined) entry.order = order;
+      if (configurationError) entry.configurationError = configurationError;
+      const docsUrl = builtin.docsUrl ?? adapter?.docsUrl;
+      if (docsUrl) entry.docsUrl = docsUrl;
+      entries.set(entry.id, entry);
     }
-    entries.set(piEntry.id, piEntry);
     for (const config of valid) {
-      if (config.id === 'pi') continue;
+      if (BUILTIN_PROVIDER_BY_ID.has(config.id)) continue;
       let adapter: HarnessAdapter | null = null;
       let configurationError: HarnessError | undefined;
       try {
@@ -295,6 +380,7 @@ export function createHarnessRegistry(options: HarnessRegistryOptions = {}) {
       catalog,
       diagnosticAvailable: Boolean(entry.adapter?.getDiagnostic),
     };
+    if (entry.config.command) snapshot.command = [...entry.config.command];
     if (entry.description) snapshot.description = entry.description;
     const docsUrl = entry.docsUrl ?? entry.adapter?.docsUrl;
     if (docsUrl) snapshot.docsUrl = docsUrl;
@@ -319,6 +405,12 @@ export function createHarnessRegistry(options: HarnessRegistryOptions = {}) {
     const existing = pendingRefreshes.get(key);
     if (existing) return existing;
     const task = (async (): Promise<RefreshResult> => {
+      if (!entry.enabled) {
+        const error = new HarnessError(503, 'HARNESS_UNAVAILABLE', `Harness ${entry.id} is disabled`);
+        const snapshot = buildErrorSnapshot(entry, error);
+        cache.set(key, { snapshot, expiresAt: now() + cacheTtlMs });
+        return { snapshot, error };
+      }
       if (entry.configurationError) {
         const snapshot = buildErrorSnapshot(entry, entry.configurationError);
         cache.set(key, { snapshot, expiresAt: now() + cacheTtlMs });

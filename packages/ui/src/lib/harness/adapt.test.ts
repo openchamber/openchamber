@@ -163,4 +163,40 @@ describe('harness OpenCode adapter', () => {
       enabled: true,
     });
   });
+
+  test('builds separate provider catalogs for multiple ready harnesses', () => {
+    const capabilityFlags = session().capabilities;
+    const snapshot = (id: string, label: string, modelId: string): HarnessSnapshot => ({
+      id,
+      kind: id,
+      label,
+      source: 'builtin',
+      status: 'ready',
+      enabled: true,
+      capabilities: { ...capabilityFlags, supportsDynamicModes: true, supportsPermissions: true },
+      diagnosticAvailable: true,
+      catalog: {
+        models: [{ id: modelId, label: modelId, isSelectable: true }],
+        modes: [{ id: 'auto', label: 'Auto' }],
+        thinkingOptions: [{ id: 'high', label: 'High' }],
+        controls: [],
+        defaultModeId: 'auto',
+      },
+    });
+    const catalog = buildHarnessProviderCatalog([
+      snapshot('claude', 'Claude', 'default'),
+      snapshot('codex', 'Codex', 'gpt-5'),
+      snapshot('antigravity', 'Antigravity', 'gemini'),
+    ]);
+    expect(catalog.providers.map((provider) => provider.id)).toEqual([
+      'harness:claude',
+      'harness:codex',
+      'harness:antigravity',
+    ]);
+    expect(catalog.models.map((model) => [model.providerID, model.id])).toEqual([
+      ['harness:claude', 'default'],
+      ['harness:codex', 'gpt-5'],
+      ['harness:antigravity', 'gemini'],
+    ]);
+  });
 });

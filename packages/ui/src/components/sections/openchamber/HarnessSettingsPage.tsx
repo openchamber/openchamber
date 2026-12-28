@@ -79,7 +79,7 @@ export function HarnessSettingsPage(): React.ReactNode {
             </Button>
             <Button
               size="sm"
-              onClick={() => setDraft({ originalId: null, id: '', kind: 'pi', label: '', command: '', env: '', enabled: true, order: '' })}
+              onClick={() => setDraft({ originalId: null, id: '', kind: 'acp', label: '', command: '', env: '', enabled: true, order: '' })}
             >
               <Icon name="add" className="size-3.5" />
               {t('harness.settings.add')}
@@ -138,7 +138,17 @@ export function HarnessSettingsPage(): React.ReactNode {
                           {t('harness.settings.diagnostics')}
                         </Button>
                       ) : null}
-                      <Button variant="outline" size="sm" onClick={() => setDraft(draftFromConfig(config ?? { id: snapshot.id, kind: snapshot.kind, label: snapshot.label }))}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setDraft(draftFromConfig(config ?? {
+                          id: snapshot.id,
+                          kind: snapshot.kind,
+                          label: snapshot.label,
+                          command: snapshot.command,
+                          enabled: snapshot.enabled,
+                        }))}
+                      >
                         {t('harness.settings.edit')}
                       </Button>
                       {config ? (
