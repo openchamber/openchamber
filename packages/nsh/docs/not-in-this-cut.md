@@ -7,7 +7,7 @@ What a person who knows OpenChamber will miss in the NSH app, as of 28 December 
 | The changes of main after 19 December 2026, versions 2.11.0 to 2.12.1 | The merge is prepared, the screens are not ported | [Parked: main-into-port](parked-work.md#main-into-port) |
 | Sharing a page from its card in the chat: recipients, sending, their status | The card is drawn, nothing is connected | [Parked: shared-page-card](parked-work.md#shared-page-card) |
 | Resend, Cancel, Dismiss and "Use a link" in the list of pages that wait for an answer | The same | [Parked: waiting-recipient-actions](parked-work.md#waiting-recipient-actions) |
-| Browser panel on Windows | Written and reviewed, never run. The button is hidden | [Parked: Windows browser panel](parked-work.md#windows-browser-panel) |
+| Browser panel on Windows | Failed its one trial, 16 of 30 steps passed. The button is hidden | [Parked: Windows browser panel](parked-work.md#windows-browser-panel) |
 | Linux desktop app | Never built or run. New Window and Mini Chat are switched off there | A machine |
 | Installers, release signing, notarization | None. Packages are signed ad hoc | The release stage |
 | Updater | The code is there, the test build has it off. Settings > About always says "Up to date" | A release key and a feed |

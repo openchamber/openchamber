@@ -9,7 +9,7 @@ Each change is saved in `~/.openchamber-nsh/parked/NAME` on the maintainer's Mac
 git apply -3 ~/.openchamber-nsh/parked/NAME/change.patch   # leaves conflict marks where it clashes
 ```
 
-[main-into-port](#main-into-port) is saved in another form. `doc-trial-look` and the two Windows browser copies exist only as copies, so never clean or drop those. `loop` and `land` are the commands of the [`nsh-dev` skill](../../../.agents/skills/nsh-dev/SKILL.md). If a [cut](../../../.agents/skills/nsh-dev/references/landing.md#a-cut) is on, the lead adds the name first.
+[main-into-port](#main-into-port) is saved in another form. `doc-trial-look` exists only as a copy, so never clean or drop it. `loop` and `land` are the commands of the [`nsh-dev` skill](../../../.agents/skills/nsh-dev/SKILL.md). If a [cut](../../../.agents/skills/nsh-dev/references/landing.md#a-cut) is on, the lead adds the name first.
 
 Update this list in the landing that lands, drops or parks a change. `land stale` shows what is missing here.
 
@@ -117,11 +117,12 @@ land finish -m 'fix(nsh): wire the recipient actions and times of shared pages' 
 
 ## Windows browser panel
 
-Two copies, `win-browser-panel` (engine patches, app side, probe) and `win-browser-play` (the play that proves isolation). They were still being edited on 28 December, so ask the lead who has them.
+Parked on 28 December after its only trial. Two patches in `~/.openchamber-nsh/parked`: `win-browser-panel` with the panel on, and `win-browser-panel-off`, the same with it switched off on Windows. `BASE.txt` beside each names its base commit.
 
-- Proven: the rules of isolation in a separate probe on Windows, by review of the code, and the Windows compile check.
-- Not proven: neither the engine patches nor the play has run inside the app on Windows.
-- Left, in this order: a trial package with the panel on, the play on it, a look at the Mac's panel, then landing with the panel off, and last the switch. The whole order is `~/.openchamber-nsh/handover/win-browser-panel-handover.md`.
+- Trial in a Windows package of `ad40496257`: 16 of 30 steps passed. No new window opens, and a refused address shows a blank page. A few failures may be faults of the play. The Mac's panel passed 18 of 18 on the same commit.
+- Not proven: isolation inside the app on Windows. Popups were not tested for it at all.
+- Left, in this order: find why no new window opens and why a refused address is blank, correct the play, repeat all of it in a Windows package, then land. The details are in `~/.openchamber-nsh/handover/win-browser-panel-handover.md`.
+- The patch also holds the fix of `windows-space-localhost` from the [known defects](known-defects-and-differences.md), which does not need the panel.
 
 ```sh
 land finish -m 'feat(nsh): keep each page of the Windows browser panel apart, switched off' --pair tools/nsh-lab/loop/scenarios/start.mjs
