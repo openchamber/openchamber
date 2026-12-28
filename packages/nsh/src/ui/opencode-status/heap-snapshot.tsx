@@ -61,9 +61,9 @@ export function HeapSnapshot(props: HeapSnapshotProps) {
             <Text class="text-[12px] leading-[16px]">{status()}</Text>
           </View>
         }
-        class={`min-w-0 flex-1 truncate ${props.state.kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+        class={`min-w-0 flex-1 ${props.state.kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}
       >
-        <Text class="text-[12.5px] leading-[18px]">{status()}</Text>
+        <Text class="truncate text-[12.5px] leading-[18px]">{status()}</Text>
       </View>
       {written() === null ? null : (
         <PathAction testID={props.partIDs?.path} path={written() ?? ""} desktopLocal={props.desktopLocal} onReveal={props.onReveal} onCopyPath={props.onCopyPath} />

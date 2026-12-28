@@ -56,7 +56,7 @@ import { ShortcutBridge } from "../../host/shortcut-bridge";
 import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "../../host/title-bar";
 import { setChatCovered } from "../../ported/components/layout/rightSlot";
 import { nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
-import { browserSurfaceOffered } from "../../lib/browser/preview-availability";
+import { browserPreviewAvailable } from "../../lib/browser/preview-availability";
 import { t } from "../../lib/i18n";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -326,7 +326,7 @@ export function AppShell(props: AppShellProps) {
     get panelState() { return panelState(); },
     get railOrder() { return railOrder(); },
     get hiddenSurfaces() { return hiddenSurfaces(); },
-    browserOffered: browserSurfaceOffered,
+    browserOffered: browserPreviewAvailable,
     get changedFilesCount() { return changedFilesCount(); },
     get sourceControlConnected() { return sourceControlConnected(); },
     get trackerDescriptor() { return trackerDescriptor(); },

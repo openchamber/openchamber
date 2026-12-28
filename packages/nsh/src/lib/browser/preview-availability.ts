@@ -7,5 +7,3 @@ export const browserPreviewAvailable: boolean = platform.os === "web"
   || (platform.os === "macos" && BrowserNative.engineDrafts());
 
 export const browserOpensForAgents: boolean = platform.os === "web";
-
-export const browserSurfaceOffered: boolean = browserPreviewAvailable || platform.os !== "macos";

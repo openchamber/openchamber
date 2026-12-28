@@ -25,6 +25,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { desktopBridge } from "../../desktop";
 import type { DesktopBridge } from "../../desktop";
 import { openExternal } from "../../host/open";
+import { browserPreviewAvailable } from "../../lib/browser/preview-availability";
 import { t } from "../../lib/i18n";
 import { terminalRevision } from "../../sources/native-signals";
 import { memo, snapshot } from "../../state/bind";
@@ -310,6 +311,9 @@ function mountRunner(
         setAnnouncedDevServers(run.directory, []);
         updatePreview(run, watch.announced[0], false, true);
         ui().openContextPreview(run.directory, watch.announced[0]);
+      } else if (!browserPreviewAvailable) {
+        store().setActiveTab(run.directory, run.tabId);
+        revealTerminal(untracked(hostDirectory) || directory, run.directory);
       } else {
         watch.offering = true;
         setAnnouncedDevServers(run.directory, watch.announced);
