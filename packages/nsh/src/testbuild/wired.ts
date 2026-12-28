@@ -16,13 +16,14 @@ export const WIRED: readonly WiredItem[] = [
   { area: "How to read this list", state: "partial", note: "\"wired\" was clicked in a packaged Mac app on 27 and 28 December 2026. \"partial\" works with the limit named. \"unchecked\" is built, but nobody has tried it in the packaged Mac app. \"not yet\" is missing." },
   { area: "Own server and data", state: "wired", note: "This build starts its own OpenChamber server and OpenCode and keeps its data in its own folder, apart from your ordinary OpenChamber. After Quit the server keeps running unless \"Keep server running\" is off. A server or OpenCode that stops comes back and the draft stays." },
   { area: "Chat", state: "wired", note: "Streaming answers, tools, Stop, replies, comments on quotes, search in the chat, side chats, formulas, diagrams, images and cards of linked issues and pull requests." },
-  { area: "Message field", state: "wired", note: "Agent, model and effort, attachments, pasted files, PDF preview, folded prompts, undo, and text in Latin, Cyrillic, Arabic and Hebrew letters." },
-  { area: "Typing right after the start", state: "partial", note: platform.os === "windows"
+  { area: "Message field", state: "wired", note: "Agent, model and effort, attachments, pasted files, PDF preview, folded prompts, undo, and text in Latin, Cyrillic, Arabic and Hebrew letters. Misspelled words are marked when spellcheck is on in Settings, Chat." },
+  { area: "Typing right after the start", state: platform.os === "windows" ? "partial" : "wired", note: platform.os === "windows"
     ? "Letters typed right after the window opens are kept. Click before the message field is there and some of them can be lost."
-    : "Letters typed in about the first second after the window opens can be lost." },
+    : "Letters typed right after the window opens are kept and go to the message field." },
   { area: "Dictation", state: "partial", note: "Text from a recorded file reaches the message, a note, a todo and a comment. A live microphone was not checked." },
   { area: "Sidebar, pages and search", state: "wired", note: "Projects and chats, Issues and PRs, Scheduled tasks, Archive, Stats, Integrations catalog, search and the command palette." },
   { area: "Files, Git and Terminal", state: "wired", note: "File tree, editor with Vim mode, find, line comments, changed blocks with Revert, changed files, terminal." },
+  { area: "Data files", state: platform.os === "windows" ? "unchecked" : "wired", note: "SQLite, Parquet and CSV files over 10 MB open as tables, databases with a list of tables and queries. Up to 100,000 rows are shown, fewer when the rows hold very long text." },
   browserPreviewAvailable
     ? { area: "Browser panel", state: "wired", note: "Pages, sign-in prompts, popups, notes on a page, light and dark, developer tools of a page." }
     : { area: "Browser panel", state: "not yet", note: "The panel is not in this app yet. Links and pages of a dev server open in your browser." },
