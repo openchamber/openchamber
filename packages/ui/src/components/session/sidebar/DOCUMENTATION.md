@@ -1681,7 +1681,8 @@ empty state's Add project button under one line of text. With no projects that
 empty state takes the place of the Projects section, whatever rows are above it
 and in every grouping, once the server confirms the project list is empty. It
 has no caption or title: the button already names the project. The phone's
-drawer has Add project in its header instead. A group of projects the user made
+list has none, its header has Add project; its empty drawer shows the same line
+and button, on the same condition. A group of projects the user made
 has no "+".
 
 Queries beginning with `ses_` match only the full session ID,

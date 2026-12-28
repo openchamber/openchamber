@@ -51,6 +51,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { refreshGlobalSessionsWhenShown } from '@/stores/useGlobalSessionsStore';
 import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from '@/hooks/useGlobalSessionsPolling';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useProjectListConfirmed } from '@/hooks/useProjectListConfirmed';
 import { resolveSidebarGrouping, useSessionDisplayStore, type ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -468,6 +469,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     </>
   );
 
+  const projectListConfirmed = useProjectListConfirmed();
   const empty = !hasProjects && !hasChats && !attentionFocused;
 
   const surfaceContent = (
@@ -493,7 +495,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         ) : null}
         {empty ? (
           <div className="min-h-0 flex-1">
-            <MobileSessionsEmpty
+            {projectListConfirmed ? <MobileSessionsEmpty
               text={t('sessions.sidebar.empty.noProjects.description')}
               action={
                 <Button type="button" size="lg" onClick={() => setDirectoryDialogOpen(true)}>
@@ -501,7 +503,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
                   {t('sessions.sidebar.header.actions.addProject')}
                 </Button>
               }
-            />
+            /> : null}
           </div>
         ) : null}
         {editingOrder ? (

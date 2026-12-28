@@ -1,6 +1,6 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
-import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useProjectListConfirmed } from '@/hooks/useProjectListConfirmed';
 import { ACTIVITY_TITLE_KEY } from '../sessionSidebarActivityLabels';
 import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
 import { buildSidebarBlocks } from './sidebarComputers';
@@ -15,7 +15,7 @@ export const useSidebarBlocks = ({
   sections, computers, membership, chatGroups, entriesById, pages, focusPending, hubName, projectCount, canAddProjects,
 }: SidebarBlocksInput): readonly SessionSidebarBlock[] => {
   const { t } = useI18n();
-  const projectsConfirmed = useProjectsStore((state) => state.hasServerSnapshot && !state.serverSnapshotFailed);
+  const projectsConfirmed = useProjectListConfirmed();
   const noProjects = canAddProjects && projectsConfirmed && projectCount === 0;
   return React.useMemo(() => buildSidebarBlocks({
     sections, computers, membership, chatGroups, entriesById, pages, focusPending, noProjects,
