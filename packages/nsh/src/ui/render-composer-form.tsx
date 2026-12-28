@@ -354,7 +354,7 @@ function ComposerForm(props: ComposerFormProps) {
                                 contentClassName={editor().contentClassName}
                                 ref={editor().ref}
                                 aria-label={editor()["aria-label"]}
-                                autoCorrect={props.editorAutoCorrect ?? (props.isMobile || platform.os === "windows" ? "on" : "off")}
+                                autoCorrect={props.editorAutoCorrect ?? (props.isMobile ? "on" : "off")}
                                 autoCapitalize={props.isMobile ? "sentences" : "none"}
                                 returnKeySends={props.isMobile && props.mobileReturnKeySends === true}
                                 spellCheck={props.isMobile || props.inputSpellcheckEnabled === true} fillContainer={expanded()}

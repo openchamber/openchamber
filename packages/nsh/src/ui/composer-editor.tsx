@@ -9,6 +9,7 @@ import { cx } from "./class-names";
 import { decorationsFor } from "./composer/decorations";
 import { CARET_SCALE, EDITOR_COLORS } from "./composer/field-colors";
 import { cardTakesKey } from "./permission-keys";
+import { fieldAutoCorrect } from "./spelling";
 
 export interface ComposerSelection {
   start: number;
@@ -269,7 +270,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
         placeholder={platform.os === "web" ? undefined : props.placeholder}
         accessibilityLabel={props["aria-label"] ?? props.placeholder}
         readonly={props.editable === false}
-        autoCorrect={props.autoCorrect === "on"}
+        autoCorrect={fieldAutoCorrect(props.spellCheck, props.autoCorrect)}
         autoCapitalize={props.autoCapitalize === "sentences" ? "sentences" : "none"}
         returnKeyType={props.returnKeySends ? "send" : undefined}
         submitBehavior={props.returnKeySends ? "submit" : "newline"}

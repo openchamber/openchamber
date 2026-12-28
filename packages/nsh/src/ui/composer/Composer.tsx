@@ -21,8 +21,8 @@ import type { ComposerCompletion } from "./composer-model";
 import { createComposerEditing } from "./composer-editing";
 import { createComposerKeys } from "./composer-keys";
 import { CARET_SCALE, FIELD_COLORS } from "./field-colors";
+import { followsSpellcheckSetting } from "../spelling";
 const COMMIT_SETTLE_MS = 50;
-const AUTO_CORRECT = platform.os === "windows" || platform.os === "ios" || platform.os === "android";
 
 export type ComposerMessage = { text: string; confirmedMentions?: string[]; attachments: Attachment[] };
 
@@ -174,6 +174,7 @@ const DRAG_RING = "inset-ring-2 inset-ring-primary";
 
 export function Composer(props: ComposerProps) {
   const editing = createComposerEditing(props);
+  const autoCorrect = followsSpellcheckSetting(() => props.mobile);
   const {
     files, canSend, chipPointer, draft, mentionEntries, history, restoreMentions, completedMentions, pool, notice, trigger,
     moveSelection, decorate, expanded, shell, composing, externalTrigger, suggestionPlacement, insertAtCaret, dismissed, suggestions,
@@ -421,7 +422,7 @@ export function Composer(props: ComposerProps) {
             placeholder={platform.os === "web" ? undefined : placeholder()}
             accessibilityLabel={placeholder()}
             autoFocus={props.autoFocus}
-            autoCorrect={AUTO_CORRECT}
+            autoCorrect={autoCorrect()}
             autoCapitalize="none"
             submitBehavior={enterSends() ? "submit" : "newline"}
             returnKeyType={props.mobile && !enterSends() ? "default" : "send"}

@@ -4,6 +4,7 @@ import { Input } from "nsh/base";
 
 import { t } from "../lib/i18n";
 import { FieldEdges } from "./input/input";
+import { followsSpellcheckSetting } from "./spelling";
 
 export type CommitInputProps = {
   value: string;
@@ -22,6 +23,7 @@ const MAX_HEIGHT = 200;
 const VERTICAL_PADDING = 16;
 
 export function CommitInput(props: CommitInputProps) {
+  const autoCorrect = followsSpellcheckSetting(() => props.isMobile || props.hasTouchInput);
   const focused = signal(false);
   const textHeight = signal(0);
   const contentHeight = () => Math.ceil(textHeight()) + VERTICAL_PADDING;
@@ -50,7 +52,7 @@ export function CommitInput(props: CommitInputProps) {
           readonly={props.disabled}
           value={props.value}
           placeholder={placeholder()}
-          autoCorrect={props.hasTouchInput === true}
+          autoCorrect={autoCorrect()}
           autoCapitalize={props.hasTouchInput ? "sentences" : "none"}
           scrollbar={contentHeight() > MAX_HEIGHT}
           onChange={({ value }) => {
