@@ -70,6 +70,27 @@ describe('diagnostic timeline', () => {
     expect(getDiagnosticEvents()).toHaveLength(3);
   });
 
+  test('console capture reports an OpenCode API failure with its operation and status only', () => {
+    clearDiagnosticEvents();
+    const apiError = (message: string) => Object.assign(new Error(message), { name: 'OpencodeApiError' });
+    recordRendererConsole('error', '[sync] failed to fetch session', apiError('session.get failed (404): unexpected status'));
+    recordRendererConsole('warn', '[message-stream WS] upstream failed', apiError('message.list failed: transport failure'));
+    recordRendererConsole('error', '[sync] failed to fetch session', apiError('session.get failed (404): Session not found: ses_private-123'));
+    recordRendererConsole('error', '[sync] failed to fetch session', apiError('session.get failed (404): Bearer secret-123 /private/file'));
+    const events = getDiagnosticEvents();
+    expect(events.map((event) => event.detail)).toEqual([
+      'type=OpencodeApiError message="session.get failed (404): unexpected status"',
+      'type=OpencodeApiError message="message.list failed: transport failure"',
+      'type=OpencodeApiError message="session.get failed (404)"',
+      'type=OpencodeApiError message="session.get failed (404)"',
+    ]);
+    const text = formatDiagnosticEvents(events);
+    expect(text).toContain('[renderer/sync] console.error type=OpencodeApiError message="session.get failed (404): unexpected status"');
+    expect(text.includes('secret')).toBe(false);
+    expect(text.includes('private')).toBe(false);
+    expect(text.includes('ses_')).toBe(false);
+  });
+
   test('renderer errors expose only a local asset location and an allowlisted type', () => {
     const page = 'openchamber-ui://app/index.html';
     const detail = rendererErrorDetail({

@@ -17,7 +17,7 @@ const CONSOLE_TAGS = new Set([
   'sync', 'startup-trace', 'mobile-connect', 'mobile-storage', 'relay',
   'opencode', 'session', 'runtime', 'desktop', 'websocket', 'notification',
 ]);
-const ERROR_NAMES = new Set(['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
+const ERROR_NAMES = new Set(['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError', 'OpencodeApiError']);
 const SAFE_ERROR_MESSAGES = new Set([
   'Script error.', 'Failed to fetch', 'Load failed',
   'NetworkError when attempting to fetch resource.', 'The operation was aborted.',
@@ -32,6 +32,11 @@ const rendererErrorMessage = (error?: Error | null, fallback?: string): string |
     if (read) return `Cannot read properties of ${read[1]} (reading [property])`;
     const write = /^Cannot set properties of (null|undefined) \(setting ['"][^'"\r\n]{1,80}['"]\)$/.exec(message);
     if (write) return `Cannot set properties of ${write[1]} (setting [property])`;
+    const apiFailure = /^([a-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*) failed(?: \((\d{3})\))?: (.+)$/.exec(message);
+    if (apiFailure) {
+      const reason = apiFailure[3] === 'unexpected status' || apiFailure[3] === 'transport failure' ? `: ${apiFailure[3]}` : '';
+      return `${apiFailure[1]} failed${apiFailure[2] ? ` (${apiFailure[2]})` : ''}${reason}`;
+    }
   } catch { /* Error objects may have custom message getters. */ }
   return undefined;
 };
