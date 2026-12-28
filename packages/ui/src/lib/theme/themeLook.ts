@@ -156,7 +156,6 @@ const attribute = (name: string, value: string) => `[${name}=${JSON.stringify(va
 
 export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): string {
   const blocks: string[] = [];
-  // Custom palettes keep their own list colours for multi-selection.
   if (themes.includes(theme)) {
     blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected:not(.session-row-raised) {
   background-color: color-mix(in srgb, var(--surface-foreground) ${theme.metadata.variant === 'light' ? '7%' : '13%'}, transparent);
