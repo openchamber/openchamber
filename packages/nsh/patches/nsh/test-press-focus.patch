@@ -1,0 +1,168 @@
+diff --git a/crates/nsh-testing/src/headless/mod.rs b/crates/nsh-testing/src/headless/mod.rs
+--- a/crates/nsh-testing/src/headless/mod.rs
++++ b/crates/nsh-testing/src/headless/mod.rs
+@@ -2788,6 +2788,12 @@ impl Headless {
+             // (unless pressed in a `focusable={false}` view).
+             self.move_focus(None);
+         }
++        self.press_event(view, at)
++    }
++
++    /// The payload of [`Headless::press_payload`], with the focus left
++    /// where it is.
++    fn press_event(&mut self, view: NodeId, at: Option<Point<Points>>) -> EventPayload {
+         let Some(bounds) = self.screen.bounds_in_root(view) else {
+             return EventPayload::None;
+         };
+diff --git a/crates/nsh-testing/src/headless/pointer.rs b/crates/nsh-testing/src/headless/pointer.rs
+--- a/crates/nsh-testing/src/headless/pointer.rs
++++ b/crates/nsh-testing/src/headless/pointer.rs
+@@ -10,7 +10,8 @@
+ use std::time::Duration;
+ 
+ use nsh_core::{
+-    EventKind, EventPayload, NodeId, Point, Points, ROOT_ID, TouchEvent, TouchPhase, TouchPoint,
++    EventKind, EventPayload, MouseButton, MouseEvent, NodeId, Point, Points, ROOT_ID, TouchEvent,
++    TouchPhase, TouchPoint,
+     geometry::point,
+     input::{
+         self, Candidate, Gate, Grab, GrabOptions, PAN_SLOP, PRESS_RETENTION, PRESS_SLOP,
+@@ -210,6 +211,11 @@ impl Headless {
+             gate,
+             ..
+         } = grab;
++        if self.environment.os == nsh_core::platform::Os::Windows && self.screen.hosts_page(target)
++        {
++            self.page_dragged(target, start, by);
++            return self.done();
++        }
+         let press = self.screen.press_in_chain(&chain);
+         // The mouse selects in a selectable view rather than dragging it.
+         let selecting = match self.environment.desktop() {
+@@ -398,6 +404,13 @@ impl Headless {
+         // Where it lifts is a sample of its own, as a platform's up event
+         // is: a finger that rested there lifts with no speed.
+         finger.velocity.add(finger.time, finger.at);
++        let inside = self
++            .screen
++            .window_area(finger.target)
++            .is_none_or(|window| window.contains(&finger.at));
++        if self.environment.desktop() && inside {
++            self.mouse_released(finger.target, finger.at);
++        }
+         if finger.reporting {
+             self.finger_touch(TouchPhase::End, &finger, None);
+         }
+@@ -432,6 +445,48 @@ impl Headless {
+         }
+     }
+ 
++    /// A drag in the web page of `target`, as the Windows host reports it:
++    /// the page takes the press and the focus, and the views around it hear
++    /// only the moves, with the button down.
++    fn page_dragged(&mut self, target: NodeId, start: Point<Points>, by: Point<Points>) {
++        self.move_focus(None);
++        if by.x.0 == 0.0 && by.y.0 == 0.0 {
++            return;
++        }
++        let at = point(start.x + by.x, start.y + by.y);
++        for id in self.screen.hoverable(&self.screen.chain(target)) {
++            let origin = self
++                .screen
++                .bounds_in_root(id)
++                .map_or(Default::default(), |b| b.origin);
++            let event = MouseEvent::new(
++                point(at.x - origin.x, at.y - origin.y),
++                at,
++                Default::default(),
++                Some(MouseButton::Left),
++            );
++            self.send(id, EventKind::MouseMove, EventPayload::Mouse(event));
++        }
++    }
++
++    /// The primary button came up at `at`: `onMouseUp` of the views around
++    /// `target`, before the press ends, as the desktop hosts report it.
++    fn mouse_released(&mut self, target: NodeId, at: Point<Points>) {
++        for id in self.screen.mouse_button_targets(target, EventKind::MouseUp) {
++            let origin = self
++                .screen
++                .bounds_in_root(id)
++                .map_or(Default::default(), |b| b.origin);
++            let event = MouseEvent::released(
++                point(at.x - origin.x, at.y - origin.y),
++                at,
++                Default::default(),
++                MouseButton::Left,
++            );
++            self.send(id, EventKind::MouseUp, EventPayload::Mouse(event));
++        }
++    }
++
+     /// Sends the finger's touch of `phase` to the views listening to
+     /// touches (the root hands it to the JS responder system).
+     fn finger_touch(&mut self, phase: TouchPhase, finger: &Finger, activated: Option<NodeId>) {
+diff --git a/crates/nsh-testing/src/headless/pointer/press.rs b/crates/nsh-testing/src/headless/pointer/press.rs
+--- a/crates/nsh-testing/src/headless/pointer/press.rs
++++ b/crates/nsh-testing/src/headless/pointer/press.rs
+@@ -22,7 +22,17 @@ impl Headless {
+             .screen
+             .bounds_in_root(node)
+             .map(|b| point(finger.start.x - b.origin.x, finger.start.y - b.origin.y));
+-        let payload = self.press_payload(node, at);
++        let desktop = self.environment.idiom == nsh_core::platform::Idiom::Desktop;
++        let stop = desktop
++            .then(|| self.screen.focusable_around(finger.target))
++            .flatten();
++        let payload = match stop {
++            Some(stop) => {
++                self.move_focus(Some(stop));
++                self.press_event(node, at)
++            }
++            None => self.press_payload(node, at),
++        };
+         self.send(node, kind, payload);
+     }
+ 
+diff --git a/crates/nsh-testing/src/screen.rs b/crates/nsh-testing/src/screen.rs
+--- a/crates/nsh-testing/src/screen.rs
++++ b/crates/nsh-testing/src/screen.rs
+@@ -3454,6 +3454,13 @@ impl Screen {
+         })
+     }
+ 
++    /// Whether view `id` is a web view.
++    pub(crate) fn hosts_page(&self, id: NodeId) -> bool {
++        self.nodes
++            .get(&id)
++            .is_some_and(|v| v.kind == Some(ViewKind::WebView))
++    }
++
+     pub(crate) fn input(&self, id: NodeId) -> Option<&Input> {
+         self.nodes.get(&id)?.input.as_ref()
+     }
+@@ -3646,6 +3653,24 @@ impl Screen {
+         })
+     }
+ 
++    /// The view a pointer's press on `id` gives the focus to on a desktop:
++    /// `id` or its nearest ancestor that is `focusable`, unless a view that
++    /// takes presses is nearer.
++    pub(crate) fn focusable_around(&self, id: NodeId) -> Option<NodeId> {
++        self.window_chain(id)
++            .into_iter()
++            .map_while(|id| {
++                let view = self.nodes.get(&id)?;
++                (!view.events.contains(EventKind::Press)).then_some((id, view))
++            })
++            .find(|(id, view)| {
++                view.focusable == Some(true)
++                    && view.kind != Some(ViewKind::Input)
++                    && !self.press_off(*id)
++            })
++            .map(|(id, _)| id)
++    }
++
+     /// Whether `id` or a view it is in is `focusable={false}`: a press
+     /// there leaves the focus where it is (a completion list, a toolbar).
+     pub(crate) fn keeps_focus(&self, id: NodeId) -> bool {

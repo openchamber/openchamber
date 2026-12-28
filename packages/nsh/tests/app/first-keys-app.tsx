@@ -1,7 +1,7 @@
 import "../../src/host/install";
 
-import { host, mount, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import { host, mount, signal, Text, View, WebView } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
 import { createChatDraftIdentity, writeChatDraft } from "@/lib/chatDraftPersistence";
@@ -13,7 +13,7 @@ import { fixtureCatalog } from "../../harness/model-catalog";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
 import { GlobalShortcuts } from "../../src/app/shell/global-shortcuts";
 import { SessionAuthGate } from "../../src/ui/session-auth-gate";
-import { FirstKeys, giveFirstKeys, RestOfWindow } from "../../src/desktop/first-keys";
+import { chatTextSelection, chatTextTookFocus, scrollBarPressed, FirstKeys, giveFirstKeys, RestOfWindow } from "../../src/desktop/first-keys";
 import { StartupScreen } from "../../src/desktop/startup-screen";
 import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { select } from "../../src/state/bind";
@@ -76,8 +76,28 @@ const Terminal = () => (
   </View>
 );
 
+const FocusArea = (props: { testID: string; onFocusChange?: (has: boolean) => void }) => (
+  <View testID={props.testID} focusable class="h-8 w-40" onFocus={() => props.onFocusChange?.(true)} onBlur={() => props.onFocusChange?.(false)} />
+);
+
+let other: ViewRef | undefined;
+host.on("other", () => other?.focus());
+
+host.on("select", () => chatTextSelection("word"));
+const chatFocused = signal(false);
+
+const presses = signal(0);
 const Content = () => (
-  <View testID="window" class="flex-1 bg-background" onPress={() => undefined}>
+  <View testID="window" class="flex-1 bg-background">
+    <View testID="button" role="button" class="h-8 w-40" onPress={() => presses.update((count) => count + 1)}><Text>{`presses:${presses()}`}</Text></View>
+    <View testID="plain" class="h-8 w-40" />
+    <WebView testID="page" html="" class="h-8 w-40" />
+    <View testID="scroll-bar" class="h-8 w-40" onPressDown={scrollBarPressed} />
+    <Input ref={(node: ViewRef) => { other = node; }} testID="other" class="h-8 w-40" />
+    <FocusArea testID="chat-text" onFocusChange={(has) => { chatFocused.set(has); chatTextTookFocus(has, true); }} />
+    <FocusArea testID="read-only-chat-text" onFocusChange={(has) => chatTextTookFocus(has, false)} />
+    <Text>{`chat focused:${chatFocused()}`}</Text>
+    <FocusArea testID="resize-handle" />
     <Text>{`sink:${sink()}`}</Text>
     {shell() ? <Gate><View class="flex-1">
       <ShortcutBridge />

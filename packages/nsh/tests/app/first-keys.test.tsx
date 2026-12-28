@@ -9,6 +9,11 @@ const press = async (app: App, keys: string[]) => {
   for (const key of keys) await app.keyboard.press(key);
 };
 
+const clickPlain = async (app: App, place: string) => {
+  await app.drag(place, { x: 0, y: 0 });
+  await app.clock.runFor(60);
+};
+
 for (const platform of ["macos", "windows"] as const) {
   const start = async (params: Record<string, string> = {}) => {
     const app = await open("./first-keys-app.tsx", { platform, width: 1000, height: 700, clock: {}, host: { params } });
@@ -84,19 +89,156 @@ for (const platform of ["macos", "windows"] as const) {
     await app.waitUntil(() => app.value(FIELD) === "ab");
   });
 
-  test(`a click before the message field exists ends the early text on ${platform}`, async () => {
+  for (const place of ["id:plain", ...(platform === "macos" ? ["id:scroll-bar"] : []), "id:chat-text", "text:Connecting to OpenChamber…"]) {
+    test(`a click on ${place} before the message field exists keeps the letters around it on ${platform}`, async () => {
+      const app = await start();
+      await press(app, ["a", "b"]);
+      await clickPlain(app, place);
+      await press(app, ["c"]);
+      await clickPlain(app, place);
+      await press(app, ["d"]);
+      await app.clock.runFor(1_000);
+      await press(app, ["e"]);
+      await app.host.send("shell");
+      await app.host.send("composer");
+      await app.waitUntil(() => app.value(FIELD) === "abcde");
+      await press(app, ["f"]);
+      await app.waitUntil(() => app.value(FIELD) === "abcdef");
+    });
+  }
+
+  test(`letters typed only after a click on plain space reach the message field on ${platform}`, async () => {
+    const app = await start();
+    await clickPlain(app, "id:plain");
+    await press(app, ["a", "b"]);
+    await app.host.send("shell");
+    await app.host.send("composer");
+    await app.waitUntil(() => app.value(FIELD) === "ab");
+  });
+
+  const endsEarlyText = async (app: App) => {
+    await app.clock.runFor(300);
+    await app.waitFor(EARLY, { state: "gone" });
+    await app.host.send("shell");
+    await app.host.send("composer");
+    await app.waitFor(FIELD);
+    await app.clock.runFor(300);
+    expect(app.value(FIELD)).toBe("");
+  };
+
+  test(`a pressed button ends the early text on ${platform}`, async () => {
     const app = await start();
     await press(app, ["a"]);
-    await app.press("id:window", { position: { x: 20, y: 600 } });
-    await app.waitFor(EARLY, { state: "gone" });
+    await app.press("id:button");
+    await app.waitFor("text:presses:1");
+    await endsEarlyText(app);
+    await press(app, ["c"]);
+    await app.waitUntil(() => app.value(FIELD) === "c");
+  });
+
+  test(`a field that took the focus after a click keeps the keyboard and ends the early text on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a"]);
+    await clickPlain(app, "id:plain");
+    await app.host.send("other");
     await press(app, ["b"]);
+    await endsEarlyText(app);
+    expect(app.value("id:other")).toBe("b");
+  });
+
+  test(`a clicked view that takes keys of its own ends the early text on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a"]);
+    await clickPlain(app, "id:resize-handle");
+    await endsEarlyText(app);
+  });
+
+  test(`a held click on chat text keeps the keyboard there until the button is up on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a"]);
+    await app.dragAndHold("id:chat-text", { x: 0, y: 0 });
+    await app.clock.runFor(1_000);
+    await app.waitFor("text:chat focused:true");
+    await app.drop();
+    await app.clock.runFor(60);
+    await app.waitFor("text:chat focused:false");
+    await press(app, ["b"]);
+    await app.host.send("shell");
+    await app.host.send("composer");
+    await app.waitUntil(() => app.value(FIELD) === "ab");
+  });
+
+  test(`a message field that comes during a click on chat text gets the letters once the button is up on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a"]);
+    await app.dragAndHold("id:chat-text", { x: 0, y: 0 });
+    await app.clock.runFor(300);
     await app.host.send("shell");
     await app.host.send("composer");
     await app.waitFor(FIELD);
     await app.clock.runFor(100);
     expect(app.value(FIELD)).toBe("");
-    await press(app, ["c"]);
-    await app.waitUntil(() => app.value(FIELD) === "c");
+    await app.drop();
+    await app.clock.runFor(60);
+    await app.waitUntil(() => app.value(FIELD) === "a");
+  });
+
+  test(`a click that selected chat text leaves the keyboard there and keeps the letters on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a", "b"]);
+    await app.host.send("select");
+    await clickPlain(app, "id:chat-text");
+    await app.clock.runFor(1_000);
+    await app.waitFor("text:chat focused:true");
+    await app.waitFor(EARLY);
+    await app.host.send("shell");
+    await app.host.send("composer");
+    await app.waitUntil(() => app.value(FIELD) === "ab");
+  });
+
+  test(`a click on the text of a chat without a message field ends the early text on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a"]);
+    await clickPlain(app, "id:read-only-chat-text");
+    await endsEarlyText(app);
+  });
+
+  test(`a press released outside the window gives the keyboard back on the next move on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a"]);
+    await app.drag("id:plain", { x: 3_000, y: 0 });
+    await app.clock.runFor(400);
+    await app.hover("id:plain");
+    await app.clock.runFor(60);
+    await press(app, ["b"]);
+    if (platform === "windows") {
+      await app.drag("id:page", { x: 5, y: 0 });
+      await endsEarlyText(app);
+      return;
+    }
+    await app.host.send("shell");
+    await app.host.send("composer");
+    await app.waitUntil(() => app.value(FIELD) === "ab");
+  });
+
+  if (platform === "windows") {
+    for (const x of [0, 5]) {
+      test(`a click in a web page that moves the mouse by ${x} ends the early text on Windows`, async () => {
+        const app = await start();
+        await press(app, ["a"]);
+        await app.drag("id:page", { x, y: 0 });
+        await endsEarlyText(app);
+      });
+    }
+  }
+
+  test(`the unseen field still goes in time after a click on plain space on ${platform}`, async () => {
+    const app = await start();
+    await press(app, ["a"]);
+    await clickPlain(app, "id:plain");
+    await app.waitFor(EARLY);
+    await app.clock.runFor(15_100);
+    await app.waitFor(EARLY, { state: "gone" });
   });
 
   test(`early letters wait for a message field whose chat opens later on ${platform}`, async () => {
@@ -110,12 +252,13 @@ for (const platform of ["macos", "windows"] as const) {
     await app.waitUntil(() => app.value(FIELD) === "ab");
   });
 
-  const atGate = async (before: string[], click = false) => {
+  const atGate = async (before: string[], click?: "plain" | "button") => {
     const app = await start({ gate: "1" });
     await press(app, before);
     await app.host.send("shell");
     await app.waitFor("text:Connecting to OpenChamber…", { state: "gone" });
-    if (click) await app.press("id:window", { position: { x: 900, y: 600 } });
+    if (click === "plain") await clickPlain(app, "id:plain");
+    if (click === "button") await app.press("id:button");
     await app.host.send("lock");
     await app.waitFor(PASSWORD);
     await app.clock.runFor(100);
@@ -132,12 +275,14 @@ for (const platform of ["macos", "windows"] as const) {
     await app.waitUntil(() => app.value(FIELD) === "x");
   };
 
-  test(`the password field keeps the keyboard after a click made before it on ${platform}`, async () => {
-    const app = await atGate([], true);
-    await press(app, ["s", "e", "c"]);
-    expect(app.value(PASSWORD)).toBe("sec");
-    await signedIn(app);
-  });
+  for (const click of ["plain", "button"] as const) {
+    test(`the password field keeps the keyboard after a ${click} click made before it on ${platform}`, async () => {
+      const app = await atGate(["m"], click);
+      await press(app, ["s", "e", "c"]);
+      expect(app.value(PASSWORD)).toBe("sec");
+      await signedIn(app);
+    });
+  }
 
   test(`a locked sign-in screen without a field ends the early text on ${platform}`, async () => {
     const app = await start({ gate: "1", tunnel: "1" });

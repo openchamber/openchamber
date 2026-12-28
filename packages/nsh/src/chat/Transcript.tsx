@@ -19,6 +19,7 @@ import { drawByKind } from "./draw-by-kind";
 import { ROW_ESTIMATE } from "./follow-end";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
 import { withWorkflowCards } from "./WorkflowCallCards";
+import { chatTextSelection, scrollBarPressed } from "../desktop/first-keys";
 import { givenProps } from "../ui/given-props";
 import type { TranscriptProps } from "./transcript-view-model";
 import { HISTORY_REACH_VIEWPORTS } from "./transcript-view-model";
@@ -147,7 +148,7 @@ export function Transcript(props: TranscriptProps) {
     ) : null}
     <ReplyLinks.Provider value={replyLinks}>
     <OpenChatLink.Provider value={replyLinks.open}>
-    <View ref={selection?.within} class="min-h-0 flex-1 selection:bg-interactive-selection" selectable={selection !== undefined} onSelectionChange={selection?.observe}
+    <View ref={selection?.within} class="min-h-0 flex-1 selection:bg-interactive-selection" selectable={selection !== undefined} onSelectionChange={selection ? (change) => { chatTextSelection(change.text); selection.observe(change); } : undefined}
       onTouchStartCapture={hoverPause.press} onTouchEndCapture={hoverPause.release} onTouchCancelCapture={hoverPause.release} onMouseMove={hoverPause.moved()}>
     <List
       keptIndices={selection?.held()}
@@ -172,7 +173,7 @@ export function Transcript(props: TranscriptProps) {
       onLoadMoreAtStart={history ? () => nearStart.set(true) : undefined}
       loadMoreAtStartThreshold={HISTORY_REACH_VIEWPORTS}
       onWheel={wheel}
-      onScrollDragStart={drag}
+      onScrollDragStart={() => { scrollBarPressed(); drag(); }}
       scrollEventThrottle={100}
       testID={props.testID ?? "transcript"}
       focusable={props.onFocusChange !== undefined}

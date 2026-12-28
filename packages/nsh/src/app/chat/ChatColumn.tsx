@@ -16,6 +16,7 @@ import { QuoteHighlights } from "../../chat/quote-highlights";
 import { subscribeMessageFocus } from "../../chat/message-focus";
 import { createChatComposer } from "./chat-composer";
 import { Transcript } from "../../chat/Transcript";
+import { chatTextTookFocus } from "../../desktop/first-keys";
 import type { TranscriptMessage } from "../../sources/transcript-source";
 import { useChatKeyboardNavigation } from "../../ported/components/chat/column/chatKeyboardNavigation";
 import { useStatusOverlayHeight } from "../../ported/components/chat/column/useStatusOverlayHeight";
@@ -165,6 +166,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
           quotes.interrupt();
         }}
         onFocusChange={(has) => {
+          chatTextTookFocus(has, !untracked(promptReadOnly));
           if (has) focusedTranscript.set({ shown });
           else if (untracked(focusedTranscript)?.shown === shown) focusedTranscript.set(null);
         }}
