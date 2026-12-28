@@ -2983,26 +2983,21 @@ html.desktop-runtime .markdown-content [data-openchamber-file-link="true"] {
   display: none;
 }
 
-/* The open tab: a neutral step above the header, lit along its top edge. The
-   scroller clips anything outside the tab, so the lift is drawn inside it.
-   Built-in themes set their own tone and title colour in lib/theme/themeLook.ts;
-   the title is read from the same variable, so theirs wins. */
-.session-tab-raised {
+/* The open tab and sidebar row share a tint over the window. The tab
+   scroller clips outside shadows, so both draw the lift inside. */
+.session-tab-raised,
+.session-row-raised {
   --interactive-selection-foreground: var(--surface-foreground);
   color: var(--interactive-selection-foreground);
   background-color: color-mix(in srgb, var(--surface-foreground) 7%, transparent);
-}
-.dark .session-tab-raised {
-  background-color: color-mix(in srgb, var(--surface-foreground) 12%, transparent);
-}
-.session-tab-raised,
-.session-row-raised {
+  background-image: none;
   box-shadow:
     inset 0 0.5px 0 0 rgb(255 255 255 / 0.55),
     inset 0 0 0 0.5px color-mix(in srgb, var(--surface-foreground) 7%, transparent);
 }
 .dark .session-tab-raised,
 .dark .session-row-raised {
+  background-color: color-mix(in srgb, var(--surface-foreground) 13%, transparent);
   box-shadow:
     inset 0 0.5px 0 0 rgb(255 255 255 / 0.12),
     inset 0 0 0 0.5px color-mix(in srgb, var(--surface-foreground) 5%, transparent);
