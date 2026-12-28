@@ -95,7 +95,7 @@ export const MobileWalkthroughScreen: React.FC<{
 
       <WalkthroughBanners review={review} view={view} />
       {view && !review.showStages && !review.blocked && (view.walkthrough.story
-        ? <ReadingMode story={review.story} selectStory={review.selectStory} />
+        ? <ReadingMode mobile story={review.story} selectStory={review.selectStory} />
         : <p className="typography-meta px-4 py-2 text-muted-foreground">{t('walkthrough.oldStory')}</p>)}
 
       <div className="flex min-h-0 flex-1 flex-col">

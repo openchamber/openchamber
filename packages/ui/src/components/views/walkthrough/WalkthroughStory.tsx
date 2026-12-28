@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
-import { Button } from '@/components/ui/button';
+import { CHAT_STRIP_BUTTON_CLASS, chatStripClass } from '@/components/chat/column/chatStrip';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { useI18n } from '@/lib/i18n';
@@ -14,12 +14,13 @@ import { HunkRuns } from './WalkthroughStream';
 
 const controls = { compactLayout: true, showPanZoomControls: true, copy: true, download: true };
 
-export function ReadingMode({ story, selectStory }: { story: boolean; selectStory: (value: boolean) => void }) {
+export function ReadingMode({ story, selectStory, mobile = false }: { story: boolean; selectStory: (value: boolean) => void; mobile?: boolean }) {
   const { t } = useI18n();
   return (
-    <div className="flex shrink-0 gap-1 px-4 py-2">
-      <Button size="sm" variant="chip" aria-pressed={story} onClick={() => selectStory(true)}>{t('walkthrough.story')}</Button>
-      <Button size="sm" variant="chip" aria-pressed={!story} onClick={() => selectStory(false)}>{t('walkthrough.code')}</Button>
+    <div className={cn(chatStripClass(mobile), 'justify-start gap-0')}>
+      <button type="button" className={CHAT_STRIP_BUTTON_CLASS} aria-pressed={story} onClick={() => selectStory(true)}>{t('walkthrough.story')}</button>
+      <span aria-hidden="true" className="text-muted-foreground">/</span>
+      <button type="button" className={CHAT_STRIP_BUTTON_CLASS} aria-pressed={!story} onClick={() => selectStory(false)}>{t('walkthrough.code')}</button>
     </div>
   );
 }

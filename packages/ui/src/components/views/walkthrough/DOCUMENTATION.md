@@ -57,8 +57,9 @@ published pull request snapshots, comment origins and shared diff search.
   stale, blocked and mismatch banners and the warnings inside the steps
   (`fullyOutdatedView.ts`). With any other changes in the scope, or code left in
   one step, each stale step keeps its own warning.
-- Generate and Cancel share one cell, and a step's reviewed count reserves its
-  longest value, so changing state does not move their neighbours.
+- The header sizes Generate and Cancel to the visible label. Story and Code use
+  the chat strip's desktop and touch heights. A step's reviewed count reserves
+  its longest value so changing the count does not move its neighbours.
 - Readiness belongs to the complete request, including its language instruction
   and model. Changing either requires a new read. An unselected subject loads
   nothing, and a new generated result clears visited stops because it defines

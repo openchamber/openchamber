@@ -153,12 +153,7 @@ export const WalkthroughGenerateButton = ({
             }}
           >
             <Icon name={generating ? 'stop' : hasView ? 'refresh' : 'route'} className="size-3.5" />
-            <span className={labelClassName}>
-              <span className="grid justify-items-center">
-                <span className={cn('[grid-area:1/1]', generating && 'invisible')}>{idleText}</span>
-                <span className={cn('[grid-area:1/1]', !generating && 'invisible')}>{cancelText}</span>
-              </span>
-            </span>
+            <span className={labelClassName}>{generating ? cancelText : idleText}</span>
           </Button>
         </span>
       </TooltipTrigger>
