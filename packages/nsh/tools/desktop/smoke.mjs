@@ -18,7 +18,7 @@ const option = (name) => {
   return at < 0 ? undefined : args[at + 1];
 };
 if (!option("--app") || !option("--profile") || !option("--out")) {
-  console.error("Usage: node smoke.mjs --app <app> --profile <seeded settings folder> --out <new folder> [--no-model] [--speech-models <kept folder>] [--microphone]\n--microphone only dictates through the real microphone and waits for a person to allow it.");
+  console.error("Usage: node smoke.mjs --app <app> --profile <seeded settings folder> --out <new folder> [--home <kept app storage>] [--close-to-tray] [--no-model] [--speech-models <kept folder>] [--microphone]\n--microphone only dictates through the real microphone and waits for a person to allow it.");
   process.exit(2);
 }
 const out = resolve(option("--out"));
@@ -26,13 +26,15 @@ await mkdir(out, { recursive: true });
 const launch = {
   app: resolve(option("--app")),
   profile: resolve(option("--profile")),
-  home: join(out, "home"),
+  home: resolve(option("--home") ?? join(out, "home")),
   folder: join(out, "drive"),
   log: join(out, "app.log"),
 };
 const speechModels = option("--speech-models");
 await borrowModels(launch.profile, speechModels);
 const model = !args.includes("--no-model");
+const windowsApp = process.platform === "win32";
+const run = randomBytes(3).toString("hex");
 const verdicts = [];
 const started = performance.now();
 let app = null;
@@ -75,14 +77,12 @@ if (app && args.includes("--microphone")) {
     await app.key(",", ["cmd"]);
     for (const section of SECTIONS) {
       const target = (element) => element.label === section && element.role !== "AXStaticText";
-      let row = await app.find(target, { what: `Settings > ${section}` });
       if (section === "Providers") {
-        const [x, y, width, height] = (await app.find((element) => element.label === "Shortcuts" && element.role !== "AXStaticText")).frame;
-        await app.ask({ do: "wheel", window: row.window, x: x + width / 2, y: y + height / 2, dy: 400 });
+        const { window, frame: [x, y, width, height] } = await app.find((element) => element.label === "Shortcuts" && element.role !== "AXStaticText");
+        await app.ask({ do: "wheel", window, x: x + width / 2, y: y + height / 2, dy: 400 });
         await pause(500);
-        row = await app.find(target, { what: `Settings > ${section}` });
       }
-      await app.click(row);
+      await app.click(await app.find(target, { what: `Settings > ${section}` }));
       const before = shown;
       shown = await pageOf(section, before);
       await whole();
@@ -94,17 +94,17 @@ if (app && args.includes("--microphone")) {
   });
   await path("second window", async () => {
     const [main] = await windows();
-    const second = await opened(["File", "New Window"]);
+    const second = await opened("New Window", () => app.ask({ do: "menu", path: ["File", "New Window"] }));
     await app.find((element) => element.window === second && composer(element), { timeout: 20_000, what: "The composer of the new window" });
     await app.find((element) => element.window === second && element.label === "Chats", { what: "The section Chats of the new window" });
     await open(CHATS[1], second);
-    if (model) await ask("Reply with only the word pineapple", /pineapple/i, second);
+    if (model) await ask(`Reply with only the word pineapple-${run}`, new RegExp(`pineapple-${run}`, "i"), second);
     await app.picture(join(out, "second-window-chat.jpg"), second);
     await showsLastMessage(main);
     if (model) {
       await app.click(await app.find((element) => element.window === main && composer(element)));
-      await ask("Reply with only the word blueberry", /blueberry/i, main);
-      lastMessage = "only the word blueberry";
+      await ask(`Reply with only the word blueberry-${run}`, new RegExp(`blueberry-${run}`, "i"), main);
+      lastMessage = `only the word blueberry-${run}`;
       if ((await app.elements()).some((element) => element.window === second && says(element, lastMessage))) throw new Error("A message of the first window's chat shows in the second");
     }
     await app.click(await app.find((element) => element.window === second && composer(element)));
@@ -114,13 +114,14 @@ if (app && args.includes("--microphone")) {
   });
   await path("mini chat", async () => {
     const [main] = await windows();
-    const mini = await opened(["File", "New Mini Chat"]);
+    const mini = await opened("New Mini Chat", () => windowsApp ? app.key("n", ["cmd", "alt"]) : app.ask({ do: "menu", path: ["File", "New Mini Chat"] }));
     await app.click(await app.find((element) => element.window === mini && composer(element), { timeout: 20_000, what: "The composer of the Mini Chat" }));
     if ((await app.elements()).some((element) => element.window === mini && says(element, lastMessage))) throw new Error("A new Mini Chat shows the main window's chat");
-    if (model) await ask("Reply with only the word tangerine", /tangerine/i, mini);
+    if (model) await ask(`Reply with only the word tangerine-${run}`, new RegExp(`tangerine-${run}`, "i"), mini);
     await app.picture(join(out, "mini-chat-window.jpg"), mini);
     await showsLastMessage(main);
-    await app.key("w", ["cmd"]);
+    if (windowsApp) await app.click(await app.find((element) => element.window === mini && element.label === "Close window"));
+    else await app.key("w", ["cmd"]);
     await until(async () => !(await windows()).includes(mini), "The Mini Chat did not close");
   });
   await path("quit and start again", async () => {
@@ -129,6 +130,16 @@ if (app && args.includes("--microphone")) {
     await app.ask({ do: "activate" });
     for (const chat of CHATS) await app.find(named(chat), { timeout: 60_000, what: `The chat "${chat}" after a restart` });
     await app.find((element) => says(element, lastMessage), { what: "The chat that was open before quitting" });
+  });
+  if (args.includes("--close-to-tray")) await path("close to tray", async () => {
+    const [main] = await windows();
+    await app.click(await app.find((element) => element.window === main && element.label === "Close window"));
+    await until(async () => (await windows()).length === 0, "Closing the main window did not hide it");
+    await pause(1000);
+    if (!app.running()) throw new Error("Closing the main window quit the app");
+    await app.ask({ do: "tray", path: ["Show Window"] });
+    await app.find(composer, { what: "The composer after Show Window" });
+    await showsLastMessage((await windows())[0]);
   });
   await path("quit", () => app.quit(), false);
 }
@@ -170,18 +181,24 @@ async function path(name, work, picture = true) {
 async function open(chat, window) {
   const here = (element) => window === undefined || element.window === window;
   await app.click(await app.find((element) => here(element) && named(chat)(element), { what: `The chat "${chat}"` }));
-  await app.find((element) => here(element) && says(element, `: ${chat.toLowerCase()}`), { what: `The messages of "${chat}"` });
+  await messageOf(chat, here);
+}
+
+async function messageOf(chat, here = () => true) {
+  let found;
+  await until(async () => (found = (await app.ask({ do: "tree" })).find((element) => here(element) && says(element, `: ${chat.toLowerCase()}`))) !== undefined, `The messages of "${chat}" did not appear`);
+  return found;
 }
 
 async function windows() {
   return (await app.ask({ do: "state" })).windows.map((window) => window.number);
 }
 
-async function opened(menu) {
+async function opened(what, open) {
   const before = await windows();
-  await app.ask({ do: "menu", path: menu });
+  await open();
   let added;
-  await until(async () => (added = (await windows()).find((number) => !before.includes(number))) !== undefined, `${menu.join(" > ")} opened no window`);
+  await until(async () => (added = (await windows()).find((number) => !before.includes(number))) !== undefined, `${what} opened no window`);
   return added;
 }
 
@@ -201,15 +218,18 @@ async function scroll() {
     .filter((element) => area && element.window === area.number && element.frame[1] + element.frame[3] / 2 > area.frame[1] && element.frame[1] + element.frame[3] / 2 < area.frame[1] + area.frame[3])
     .map((element) => /^Step (\d+): /.exec(element.value ?? element.label ?? "")?.[1])
     .filter(Boolean).map(Number);
-  const message = await app.find((element) => says(element, `: ${CHATS[0].toLowerCase()}`));
+  const message = await messageOf(CHATS[0]);
   const { windows } = await app.ask({ do: "state" });
   area = windows.find((candidate) => candidate.number === message.window);
   const [x, y, width, height] = area.frame;
   const at = { window: message.window, x: message.frame[0] + message.frame[2] / 2, y: y + height / 2 };
   if (at.x < x || at.x > x + width) throw new Error("The messages are outside the window");
   await app.picture(join(out, "opened.jpg"));
-  const before = Math.max(...await steps());
-  const opened = before >= TURNS - 1 ? null : `The chat opened at step ${before}, not at its last, ${TURNS}`;
+  const texts = async () => (await app.elements()).filter((element) => element.window === area.number && element.role === "AXStaticText" && element.frame[0] >= message.frame[0] - 200 && element.frame[1] > y + height / 4).map(words).filter(Boolean);
+  const end = await texts();
+  const used = (await steps()).length === 0;
+  const before = used ? Infinity : Math.max(...await steps());
+  const opened = used || before >= TURNS - 1 ? null : `The chat opened at step ${before}, not at its last, ${TURNS}`;
   for (let turn = 0; turn < 4; turn += 1) {
     await app.ask({ do: "wheel", ...at, dy: -3000 });
     await pause(300);
@@ -223,6 +243,11 @@ async function scroll() {
     await pause(300);
   }
   await app.picture(join(out, "scrolled-down.jpg"));
+  if (used) {
+    const back = new Set(await texts());
+    if (end.length === 0 || end.some((text) => !back.has(text))) throw new Error("Scrolling down did not come back to the end of the chat");
+    return;
+  }
   const below = Math.max(...await steps());
   if (below < TURNS - 1) throw new Error(`Scrolling down ended at step ${below}, not ${TURNS}`);
   if (opened) throw new Error(opened);
@@ -230,15 +255,16 @@ async function scroll() {
 
 async function send() {
   await app.click(await app.find(composer));
+  const file = `smoke-${run}.txt`;
   const secret = randomBytes(24).toString("hex");
-  await writeFile(join(launch.profile, "Sample project/smoke.txt"), secret);
-  const expected = createHash("sha1").update(secret).digest("hex");
-  await app.ask({ do: "type", text: "Run this in the shell and reply with only the first word of its output: shasum smoke.txt" });
+  await writeFile(join(launch.profile, "Sample project", file), secret);
+  const expected = createHash("sha1").update(`blob ${secret.length}\0${secret}`).digest("hex");
+  await app.ask({ do: "type", text: `Run this in the shell and reply with only the first word of its output: git hash-object ${file}` });
   await app.key("Return");
-  await app.find((element) => says(element, "of its output: shasum smoke.txt") && element.role !== "AXTextArea", { what: "The sent message" });
+  await app.find((element) => says(element, `of its output: git hash-object ${file}`) && element.role !== "AXTextArea", { what: "The sent message" });
   await pause(1500);
   await app.picture(join(out, "reply-streaming.jpg"));
-  lastMessage = "of its output: shasum smoke.txt";
+  lastMessage = `of its output: git hash-object ${file}`;
   await app.find((element) => element.role === "AXStaticText" && says(element, expected), { timeout: 150_000, what: "The reply with the command's output" });
 }
 

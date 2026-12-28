@@ -3,10 +3,12 @@ import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+const windows = process.platform === "win32" ? await import("./drive-windows.mjs") : null;
 const KEYS = { Return: ["\r", 36], Escape: ["\u001b", 53], Tab: ["\t", 48], Backspace: ["\u007f", 51] };
 export const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 export function processesOf(app) {
+  if (windows) return windows.processesOf(app);
   const contents = join(app, "Contents");
   const files = [join(contents, "Resources/openchamber-server/node"), ...readdirSync(join(contents, "MacOS")).map((name) => join(contents, "MacOS", name))];
   const listed = spawnSync("/usr/sbin/lsof", ["-a", "-d", "txt", "-t", "--", ...files], { encoding: "utf8" });
@@ -44,18 +46,24 @@ export class DrivenApp {
   }
 
   static async launch({ app, home, profile, folder, log }) {
-    await rm(folder, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     for (const path of [folder, join(home, "tmp")]) await mkdir(path, { recursive: true, mode: 0o700 });
     const environment = {
       HOME: home, CFFIXED_USER_HOME: home, TMPDIR: `${join(home, "tmp")}/`,
       OPENCHAMBER_DATA_DIR: profile, OPENCHAMBER_NSH_DRIVE: folder,
     };
+    const driven = new DrivenApp(folder);
+    driven.app = app;
+    if (windows) {
+      await windows.open({ app, home, folder, log, environment });
+      driven.pid = (await driven.ask({ do: "state" }, 60_000)).pid;
+      windows.forget();
+      return driven;
+    }
     const words = ["-n", "-a", app, "--stdout", log, "--stderr", log];
     for (const [name, value] of Object.entries(environment)) words.push("--env", `${name}=${value}`);
     const opened = spawnSync("/usr/bin/open", [...words, "--args", "-ApplePersistenceIgnoreState", "YES"], { encoding: "utf8" });
     if (opened.status !== 0) throw new Error(`The app did not open: ${opened.stderr.trim()}`);
-    const driven = new DrivenApp(folder);
-    driven.app = app;
     driven.pid = (await driven.ask({ do: "state" }, 60_000)).pid;
     return driven;
   }

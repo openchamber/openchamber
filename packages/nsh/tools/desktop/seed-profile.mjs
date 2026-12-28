@@ -34,11 +34,12 @@ if (args.includes("--keys-stdin")) {
 }
 for (const name of Object.keys(keys)) if (!KEY_INTEGRATIONS.has(name)) throw new Error(`${name} is not an allowed provider`);
 
-const server = join(resolve(app), "Contents/Resources/openchamber-server");
+const onWindows = process.platform === "win32";
+const server = join(resolve(app), onWindows ? "openchamber-server" : "Contents/Resources/openchamber-server");
 const project = join(settings, "Sample project");
 await seedProject();
 
-const environment = { HOME: process.env.HOME, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
+const environment = onWindows ? { ...process.env } : { HOME: process.env.HOME, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
 for (const part of ["data", "config", "state", "cache"]) {
   const folder = join(settings, "opencode-data", part);
   await mkdir(folder, { recursive: true });
@@ -46,7 +47,7 @@ for (const part of ["data", "config", "state", "cache"]) {
 }
 const password = randomBytes(24).toString("hex");
 const port = await freePort();
-const child = spawn(join(server, "node"), [join(server, "opencode-server/serve.mjs"), "serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+const child = spawn(join(server, onWindows ? "node.exe" : "node"), [join(server, "opencode-server/serve.mjs"), "serve", "--hostname", "127.0.0.1", "--port", String(port)], {
   cwd: project,
   env: { ...environment, OPENCODE_PASSWORD: password },
   stdio: ["ignore", "inherit", "inherit"],
@@ -68,6 +69,7 @@ try {
 await writeFile(join(settings, "settings.json"), `${JSON.stringify({
   desktopLocalPort: await freePort(),
   reportUsage: false,
+  locale: "en",
   desktopKeepServerRunning: false,
   defaultModel: `${MODEL.providerID}/${MODEL.id}`,
   projects: [{ id: "sample-project", path: project, label: "Sample project", addedAt: Date.now(), lastOpenedAt: Date.now() }],
@@ -80,7 +82,7 @@ async function seedProject() {
   await writeFile(join(project, "README.md"), "# Sample project\n\nA small project for clicking through the NSH test app.\n");
   await writeFile(join(project, "src/dates.ts"), "export const parseDay = (value: string): Date => {\n  const [year, month, day] = value.split(\"-\").map(Number);\n  return new Date(Date.UTC(year, month - 1, day));\n};\n");
   const git = (...words) => {
-    const result = spawnSync("/usr/bin/git", ["-c", "user.name=NSH test", "-c", "user.email=nsh@example.invalid", "-c", "commit.gpgsign=false", ...words], { cwd: project, stdio: "ignore" });
+    const result = spawnSync(onWindows ? "git" : "/usr/bin/git", ["-c", "user.name=NSH test", "-c", "user.email=nsh@example.invalid", "-c", "commit.gpgsign=false", ...words], { cwd: project, stdio: "ignore" });
     if (result.status !== 0) throw new Error(`git ${words[0]} failed in the sample project`);
   };
   git("init", "-q", "-b", "main");

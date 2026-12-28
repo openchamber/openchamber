@@ -202,6 +202,16 @@ Two things keep a quick Windows package short. It makes no `app.zip`, because it
 
 The app starts its own server and opens the default machine, as on the Mac. Like the Mac app it never uses a server of another app.
 
+The same `seed-profile.mjs`, `smoke.mjs` and `stop.mjs` click through it. There `drive.mjs` uses `drive-windows.mjs`: it compiles `drive-windows.cs` with the C# compiler that comes with Windows and runs it as the task `openchamber-nsh-drive`, because a window started over SSH is not on the signed-in desktop. The app needs no test build. Somebody has to be signed in and the screen unlocked.
+
+- The driver reads the window through UI Automation and posts mouse and key messages to it. It never uses `SendInput`, which would move the pointer of whoever sits there.
+- A click has no mouse move before it: with one, the first click on a chat was often lost.
+- `type` puts letters in as text. `strike` posts real key downs in the layout each letter needs, for anything that depends on keys: typing outside a field, or while the app starts. The machine needs a keyboard for that language.
+- `page` clicks 60 pixels into the first visible WebView2 page of a window and answers `false` when there is none.
+- `smoke.mjs --close-to-tray` also closes the main window and brings it back from the tray menu, for a profile with that setting on.
+- A shortcut with more than one window open needs the window in front, because the engine sends it to the window with the focus. Windows gives that right only to a program that just showed a window, so the driver shows one off screen, brings the app to the front and then gives the focus back.
+- The dictation steps fail there: the spoken sentence and the microphone request exist only in the macOS driver. A person has to try them.
+
 ## Code in chunks
 
 The macOS app reads a chunk of its code when something first imports it, so a screen nobody opens costs only its file on disk. `macos.splitJavaScript` in `nsh.json` asks for this, but the pinned CLI ignores the setting and packages one bundle. `splitCode(app)` of `tools/desktop/split-code.mjs` therefore builds the app again with `nsh build --release --split` and puts the entry, the chunks in one file and their list into the package. `package-macos.mjs` calls it after `nsh package`, with the same `nsh.json`, and before signing. The engine side is in `macos-native-split-runtime-r1.patch`, `native-split-stored-chunks.patch` and `quickjs-late-import.patch`.
