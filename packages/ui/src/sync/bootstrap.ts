@@ -124,7 +124,6 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
   if (seededProject) commit({ project: seededProject })
   const paired = locationOf(directory).kind === "node"
   if (!paired && Object.keys(state.config ?? {}).length === 0 && Object.keys(g.config ?? {}).length > 0) {
-    // A component's render can start this bootstrap, and listeners write to stores that other components read.
     if (commit({ config: g.config })) queueMicrotask(() => {
       if (!input.isStale?.()) emitSyncConfigChanged(directory, g.config)
     })
