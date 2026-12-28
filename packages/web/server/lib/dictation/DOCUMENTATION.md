@@ -315,9 +315,11 @@ NaN only for missing numeric samples, preserving JavaScript's comparison result.
 ### Why a local model loads behind the start acknowledgement
 
 Recording starts as soon as the microphone opens; a cold local model can take
-seconds to load in the worker. Waiting for that load before acking `start` left
-the microphone recording against a stream the server had not accepted yet and
-put the whole model startup inside the client's start timeout. After its fast
+seconds to load in the worker. The client opens the stream at the click,
+concurrently with microphone access, so the model starts loading before capture
+is live. Waiting for that load before acking `start` left the microphone
+recording against a stream the server had not accepted yet and put the whole
+model startup inside the client's start timeout. After its fast
 filesystem checks the local provider returns a `PendingTranscriptionSession`
 instead of awaiting the worker connection, so the stream is acked at once and
 early audio is queued in the session wrapper until its real session connects.

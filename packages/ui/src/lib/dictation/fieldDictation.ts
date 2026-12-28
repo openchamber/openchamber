@@ -82,7 +82,9 @@ export const useFieldRecording = (fieldKey: string): FieldRecording | undefined 
 
 const finishWhere = (matches: (recording: FieldRecording) => boolean): void => {
     for (const recording of useFieldDictationStore.getState().recordings) {
-        if (recording.view.status === 'recording' && matches(recording)) void recording.actions?.confirmDictation();
+        if (!matches(recording)) continue;
+        if (recording.view.status === 'recording') void recording.actions?.confirmDictation();
+        else if (recording.view.status === 'starting') void recording.actions?.cancelDictation();
     }
 };
 
@@ -115,11 +117,11 @@ export const discardFieldDictations = (fieldKey: string): void => {
 };
 
 export const hasActiveFieldDictation = (fieldKey: string): boolean => useFieldDictationStore.getState().recordings
-    .some((recording) => recording.fieldKey === fieldKey && recording.view.status === 'recording');
+    .some((recording) => recording.fieldKey === fieldKey && (recording.view.status === 'starting' || recording.view.status === 'recording'));
 
 export const fieldDictationsEnded = (fieldKey: string): Promise<void> => new Promise((resolve) => {
     const running = () => useFieldDictationStore.getState().recordings.some(({ fieldKey: key, view }) => (
-        key === fieldKey && (view.status === 'recording' || view.status === 'uploading')
+        key === fieldKey && (view.status === 'starting' || view.status === 'recording' || view.status === 'uploading')
     ));
     if (!running()) {
         resolve();

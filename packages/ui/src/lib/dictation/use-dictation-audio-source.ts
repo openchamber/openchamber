@@ -169,15 +169,22 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
             throw new Error('AudioContext unavailable');
         }
 
-        const context = new AudioContextCtor();
         const graph = emptyGraph();
+        const microphone = existing ? Promise.resolve(existing) : openMicrophone();
+        let context: AudioContext;
+        try {
+            context = new AudioContextCtor();
+        } catch (error) {
+            void microphone.then(stopTracks, () => undefined);
+            throw error;
+        }
         graph.context = context;
         graphRef.current = graph;
         try {
             const resumed = context.state === 'suspended'
                 ? context.resume().catch(() => undefined)
                 : Promise.resolve();
-            const acquired = (existing ? Promise.resolve(existing) : openMicrophone()).then((stream) => {
+            const acquired = microphone.then((stream) => {
                 graph.stream = stream;
                 return stream;
             });

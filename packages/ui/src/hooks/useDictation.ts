@@ -11,7 +11,7 @@ import { openCodeVoiceFailure } from '@/lib/voice/openCodeVoiceFailure';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { readTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
 
-export type DictationStatus = 'idle' | 'recording' | 'uploading' | 'failed';
+export type DictationStatus = 'idle' | 'starting' | 'recording' | 'uploading' | 'failed';
 
 export interface UseDictationOptions {
     onTranscript?: (text: string) => void;
@@ -251,7 +251,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
                 reportError(streamError);
                 return;
             }
-            if (streamError.reasonCode === 'stream_released' && (gate.confirming || statusRef.current === 'recording')) {
+            if (streamError.reasonCode === 'stream_released' && (gate.confirming || statusRef.current === 'recording' || statusRef.current === 'starting')) {
                 senderRef.current?.markReleased();
                 return;
             }
@@ -285,23 +285,40 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         clearError();
         setPartialTranscript('');
         setDuration(0);
-        setStatus('recording');
-        statusRef.current = 'recording';
+        setStatus('starting');
+        statusRef.current = 'starting';
         clearStreamingState();
 
+        const streamStart = senderRef.current?.restartStream().catch((err) => {
+            reportError(err);
+        });
         try {
             if (!(await audio.start())) {
+                if (statusRef.current === 'starting') {
+                    setStatus('idle');
+                    statusRef.current = 'idle';
+                    clearStreamingState();
+                }
                 return;
             }
+            if (statusRef.current !== 'starting') {
+                void audio.stop().catch(() => undefined);
+                clearStreamingState();
+                return;
+            }
+            setStatus('recording');
+            statusRef.current = 'recording';
             startDurationTracking();
-            await senderRef.current?.restartStream().catch((err) => {
-                reportError(err);
-            });
+            await streamStart;
         } catch (err) {
             await audio.stop().catch(() => undefined);
             stopDurationTracking();
+            if (statusRef.current !== 'starting') {
+                return;
+            }
             setStatus('idle');
             statusRef.current = 'idle';
+            clearStreamingState();
             reportError(err);
         } finally {
             gate.starting = false;
@@ -313,7 +330,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         if (gate.cancelling) {
             return;
         }
-        if (statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
+        if (statusRef.current !== 'starting' && statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
             return;
         }
         gate.cancelling = true;
@@ -338,6 +355,10 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
     const confirmDictation = useCallback(async (onAccepted?: () => void): Promise<string | null> => {
         const gate = actionGateRef.current;
         if (gate.confirming) {
+            return null;
+        }
+        if (statusRef.current === 'starting') {
+            await cancelDictation();
             return null;
         }
         if (statusRef.current !== 'recording') {
@@ -369,7 +390,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         } finally {
             gate.confirming = false;
         }
-    }, [audio, clearError, handleFailure, handleSuccess, stopDurationTracking]);
+    }, [audio, cancelDictation, clearError, handleFailure, handleSuccess, stopDurationTracking]);
 
     const retryFailedDictation = useCallback(async (): Promise<string | null> => {
         const gate = actionGateRef.current;
