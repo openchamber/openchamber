@@ -1134,6 +1134,84 @@ describe('the page height', () => {
         expect(sizes).toEqual([200, 349, 200]);
     });
 
+    // An app shell (`height:100vh`) with a 44 px header above a scroller that
+    // holds 356 px of content. `scrollerHeight` says how the scroller follows
+    // the frame, and `cap` is the tallest frame the host gives.
+    const mountShell = (scrollerHeight: (frameHeight: number) => number, { fillsFrame = true, cap = Infinity } = {}) => {
+        const page = mountPage(undefined, '<header></header><div id="list" style="overflow-y:auto"></div>');
+        const { win } = page;
+        const root = win.document.documentElement;
+        const list = win.document.getElementById('list');
+        if (!list) throw new Error('no scroller');
+        let frameHeight = 48;
+        let content = 356;
+        const listHeight = () => scrollerHeight(frameHeight);
+        const pageHeight = () => (fillsFrame ? frameHeight : 44 + listHeight());
+        Object.defineProperty(win, 'innerHeight', { get: () => frameHeight, configurable: true });
+        Object.defineProperty(root, 'clientHeight', { get: () => frameHeight, configurable: true });
+        Object.defineProperty(root, 'scrollHeight', { get: () => Math.max(frameHeight, pageHeight()), configurable: true });
+        root.getBoundingClientRect = () => new win.DOMRect(0, 0, 600, pageHeight());
+        Object.defineProperty(list, 'clientHeight', { get: listHeight, configurable: true });
+        Object.defineProperty(list, 'scrollHeight', { get: () => Math.max(listHeight(), content), configurable: true });
+        list.getBoundingClientRect = () => new win.DOMRect(0, 44, 600, listHeight());
+
+        const sizes = () => page.reports.flatMap((report) => (report?.kind === 'size' ? [report.height] : []));
+        const settleFrame = () => {
+            win.dispatchEvent(new win.Event('resize'));
+            for (let round = 0; round < 10; round += 1) {
+                frameHeight = Math.min(cap, sizes().at(-1) ?? frameHeight);
+                win.dispatchEvent(new win.Event('resize'));
+            }
+        };
+        settleFrame();
+        return {
+            sizes,
+            settleFrame,
+            setContent: (height: number) => { content = height; },
+            setCap: (height: number) => { cap = height; },
+        };
+    };
+
+    test('grows to the content of a scroller below a header', () => {
+        const shell = mountShell((frame) => frame - 44);
+        expect(shell.sizes()).toEqual([400]);
+
+        shell.setContent(500);
+        shell.settleFrame();
+        expect(shell.sizes()).toEqual([400, 544]);
+    });
+
+    test('goes back for good after trying a taller frame for a short fixed list', () => {
+        const shell = mountShell(() => 60, { fillsFrame: false });
+        expect(shell.sizes().at(-1)).toBe(104);
+
+        const settled = shell.sizes().length;
+        shell.settleFrame();
+        expect(shell.sizes()).toHaveLength(settled);
+    });
+
+    test('does not try a taller frame for a fixed list on a page that is not a strip', () => {
+        expect(mountShell(() => 160, { fillsFrame: false }).sizes()).toEqual([204]);
+    });
+
+    test('stops asking for a taller frame than the host gives once nothing is hidden', () => {
+        const shell = mountShell((frame) => frame - 44, { cap: 300 });
+        expect(shell.sizes().at(-1)).toBeGreaterThan(300);
+
+        shell.setContent(100);
+        shell.settleFrame();
+        expect(shell.sizes().at(-1)).toBe(300);
+    });
+
+    test('grows to its content after the host shrinks a capped frame and gives the room back', () => {
+        const shell = mountShell((frame) => frame - 44, { cap: 300 });
+        shell.setCap(250);
+        shell.settleFrame();
+        shell.setCap(2000);
+        shell.settleFrame();
+        expect(shell.sizes().at(-1)).toBe(400);
+    });
+
     for (const bar of [0, 10]) {
         test(`keeps a grown box's height when measured again before the frame resizes (${bar}px scrollbar)`, () => {
             const page = mountPage(undefined, '<div id="screen" style="overflow-y:auto"><div style="height:349px"></div></div>');
