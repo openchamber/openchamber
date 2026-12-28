@@ -5,7 +5,7 @@ import { BusyButton } from '@/components/sections/BusyButton';
 import { usePendingWork } from '@/components/sections/usePendingWork';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
-import { RemoteUiPasswordInput } from './RemoteUiPasswordInput';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
@@ -2040,20 +2040,23 @@ export const RemoteInstancesPage: React.FC = () => {
                   : t('settings.remoteInstances.page.field.uiPasswordHintExternal')}
               />
             </div>
-            <RemoteUiPasswordInput
+            <PasswordInput
               key={`${draft.id}:${hasStoredUiPassword}`}
-              ref={uiPasswordRef}
-              password={draft.auth.openchamberPassword}
-              missing={uiPasswordMissing}
-              maskOnly={hasStoredUiPassword || !advancedOpen || isSaving || selectedId !== draft.id}
+              wrapperClassName="md:max-w-sm"
+              className={cn('h-7', uiPasswordMissing && 'border-[var(--status-error)]')}
+              maskOnly={hasStoredUiPassword}
               autoFocus={!hasStoredUiPassword && Boolean(selectedInstance?.auth.openchamberPassword?.value)}
-              onChange={(openchamberPassword) => {
-                if (!openchamberPassword.value) setHasStoredUiPassword(false);
+              ref={uiPasswordRef}
+              aria-invalid={uiPasswordMissing}
+              value={draft.auth.openchamberPassword?.value || ''}
+              onChange={({ target: { value } }) => {
+                if (!value) setHasStoredUiPassword(false);
                 updateDraft((current) => ({
                   ...current,
-                  auth: { ...current.auth, openchamberPassword },
+                  auth: { ...current.auth, openchamberPassword: { enabled: value.trim().length > 0, value, store: current.auth.openchamberPassword?.store || 'never' } },
                 }));
               }}
+              placeholder={t('settings.remoteInstances.page.field.uiPasswordPlaceholder')}
             />
           </div>
           {uiPasswordMissing ? (

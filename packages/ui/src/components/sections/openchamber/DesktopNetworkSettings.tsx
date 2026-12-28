@@ -193,7 +193,6 @@ export const DesktopNetworkSettings: React.FC = () => {
       >
         <PasswordInput
           id="desktop-ui-password"
-          wrapperClassName="flex-1"
           maskOnly={hasSavedPassword && !removePassword && !draftPassword}
           value={draftPassword}
           onChange={(event) => handlePasswordChange(event.target.value)}

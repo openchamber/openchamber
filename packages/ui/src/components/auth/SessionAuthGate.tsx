@@ -660,11 +660,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                 </Button>
               )}
               <div className="flex items-center gap-2">
-                <div className="relative min-w-0 flex-1">
+                <div className="relative flex-1">
+                  <Icon name="lock" className="pointer-events-none absolute inset-s-3 top-1/2 z-10 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <PasswordInput
                     id="openchamber-ui-password"
                     ref={passwordInputRef}
-                    maskOnly={isPasskeyBusy}
                     autoComplete="current-password"
                     placeholder={t('sessionAuth.password.placeholder')}
                     value={password}
@@ -679,7 +679,6 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                     aria-describedby={errorMessage ? 'oc-ui-auth-error' : undefined}
                     disabled={isSubmitting}
                   />
-                  <Icon name="lock" className="pointer-events-none absolute inset-s-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 </div>
                 <Button
                   type="submit"
