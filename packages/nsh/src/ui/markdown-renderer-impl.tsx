@@ -30,7 +30,7 @@ import { cx } from "./class-names";
 import { FadeInOnReveal } from "./fade-in-on-reveal";
 import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
-import { cardTableClasses, chatTextClasses, filePreviewClasses, filePreviewStyles, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
+import { cardTableClasses, chatTextClasses, filePreviewClasses, filePreviewStyles, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale, HTML_IMAGE_CLASSES } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
 import { drawnAlertTitle, mayHaveAlerts, REACT_BLOCK_GAP, withAlertTitles } from "./markdown-alerts";
 import { documentMediaReaders } from "./markdown-document-readers";
@@ -377,7 +377,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
                     options={markdownOptions()}
                     extensions={[...extensions()]}
                     renderCustom={(node: TextViewCustomNode) => renderCustom(node, media)}
-                    classes={{ ...textClasses(), ...purposeClasses(purpose()), ...findClasses() }}
+                    classes={{ ...textClasses(), ...(props.allowRawHtml ? HTML_IMAGE_CLASSES : undefined), ...purposeClasses(purpose()), ...findClasses() }}
                     style={textStyles()?.root}
                     styles={textStyles()}
                     tableCellWrap={tableCellWrap()}

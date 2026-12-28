@@ -276,3 +276,4 @@ test-press-focus.patch
 terminal-shapes.patch
 input-value-as-shown.patch
 culled-text-baseline.patch
+text-view-own-images.patch

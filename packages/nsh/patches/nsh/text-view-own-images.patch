@@ -1,0 +1,594 @@
+diff --git a/crates/nsh-base/src/text_view/document.rs b/crates/nsh-base/src/text_view/document.rs
+--- a/crates/nsh-base/src/text_view/document.rs
++++ b/crates/nsh-base/src/text_view/document.rs
+@@ -635,6 +635,11 @@
+     /// with no width, the width follows its aspect ratio.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub height: Option<ImageLength>,
++    /// Whether it is an `<img>` in an HTML block of Markdown with no element
++    /// around it. A browser gives it no paragraph: it is a child of the
++    /// document, beside the blocks.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub own_block: bool,
+ }
+ 
+ impl Image {
+@@ -952,6 +957,8 @@
+   width?: number | `${number}%`;
+   /** The height it is shown at, as `width`; with no width, the width follows its aspect ratio. */
+   height?: number | `${number}%`;
++  /** Whether it is an `<img>` in an HTML block of Markdown with no element around it: a child of the document, not of a paragraph. */
++  ownBlock?: boolean;
+ }";
+ 
+ const CUSTOM: &str = "/** A node an extension or the app made: shown by the app's `renderCustom`, else as its content. */
+diff --git a/crates/nsh-base/src/text_view/html/mod.rs b/crates/nsh-base/src/text_view/html/mod.rs
+--- a/crates/nsh-base/src/text_view/html/mod.rs
++++ b/crates/nsh-base/src/text_view/html/mod.rs
+@@ -13,7 +13,14 @@
+ 
+ use std::{collections::BTreeMap, mem, rc::Rc};
+ 
+-use html5ever::{ParseOpts, parse_document, tendril::TendrilSink};
++use html5ever::{
++    ParseOpts, parse_document,
++    tendril::TendrilSink,
++    tokenizer::{
++        BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
++        states::RawKind,
++    },
++};
+ use markup5ever_rcdom::{Handle, NodeData, RcDom};
+ use regex::Regex;
+ 
+@@ -229,6 +236,120 @@
+     "wbr",
+ ];
+ 
++/// The elements of a Markdown document's HTML blocks that are open between
++/// its blocks: a block may hold some of an element's tags, with Markdown
++/// between it and the block of the others (`<table><tr><td>`, a blank line,
++/// Markdown).
++#[derive(Default)]
++pub(crate) struct OpenElements(Vec<String>);
++
++impl OpenElements {
++    pub(crate) fn is_empty(&self) -> bool {
++        self.0.is_empty()
++    }
++
++    /// Reads the tags of the HTML block `source`. Returns whether its
++    /// images stand in none of the elements opened before it.
++    pub(crate) fn read(&mut self, parser: &Parser, source: &str) -> bool {
++        let sink = OpenTags {
++            parser,
++            before: self.0.len(),
++            open: mem::take(&mut self.0),
++            own: None,
++        };
++        let mut input = BufferQueue::default();
++        input.push_back(source.into());
++        let mut tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
++        let _ = tokenizer.feed(&mut input);
++        tokenizer.end();
++        self.0 = tokenizer.sink.open;
++        tokenizer.sink.own.unwrap_or(false)
++    }
++
++    /// A block of Markdown closes an open `<p>`, as its element does.
++    pub(crate) fn close_paragraph(&mut self) {
++        close(&mut self.0, "p");
++    }
++}
++
++/// Closes the innermost `name` in `open` and what it holds. A table and its
++/// cells keep the elements around them open.
++fn close(open: &mut Vec<String>, name: &str) {
++    let of_table = matches!(
++        name,
++        "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
++    );
++    for at in (0..open.len()).rev() {
++        if open[at] == name {
++            open.truncate(at);
++            return;
++        }
++        let bound = match of_table {
++            true => open[at] == "table",
++            false => matches!(open[at].as_str(), "table" | "caption" | "td" | "th"),
++        };
++        if bound {
++            return;
++        }
++    }
++}
++
++struct OpenTags<'a> {
++    parser: &'a Parser,
++    open: Vec<String>,
++    /// How many elements opened before the block are still open.
++    before: usize,
++    /// Whether none was at its first image.
++    own: Option<bool>,
++}
++
++impl TokenSink for OpenTags<'_> {
++    type Handle = ();
++
++    fn process_token(&mut self, token: Token, _: u64) -> TokenSinkResult<()> {
++        let Token::TagToken(Tag {
++            kind,
++            name,
++            self_closing,
++            ..
++        }) = token
++        else {
++            return TokenSinkResult::Continue;
++        };
++        let name = &*name;
++        if kind == TagKind::EndTag {
++            close(&mut self.open, name);
++            self.before = self.before.min(self.open.len());
++            return TokenSinkResult::Continue;
++        }
++        if BLOCKS.contains(&name) {
++            close(&mut self.open, "p");
++            self.before = self.before.min(self.open.len());
++        }
++        if name == "img" {
++            self.own.get_or_insert(self.before == 0);
++        }
++        let extension = || {
++            self.parser.extensions.iter().any(|ext| {
++                ext.tag
++                    .as_deref()
++                    .is_some_and(|tag| tag.eq_ignore_ascii_case(name))
++            })
++        };
++        if !VOID.contains(&name) && (is_element(name) || !self_closing && extension()) {
++            self.open.push(name.to_owned());
++        }
++        match name {
++            "script" => TokenSinkResult::RawData(RawKind::ScriptData),
++            "style" | "xmp" | "iframe" | "noembed" | "noframes" => {
++                TokenSinkResult::RawData(RawKind::Rawtext)
++            }
++            "title" | "textarea" => TokenSinkResult::RawData(RawKind::Rcdata),
++            _ => TokenSinkResult::Continue,
++        }
++    }
++}
++
+ /// HTML `source` (a fragment or a whole page) read into a document.
+ pub(crate) fn parse(parser: &Parser, source: &str) -> Document {
+     Document::new(blocks(parser, source))
+@@ -241,6 +362,16 @@
+     Reader::new(parser).blocks_of(&body, 0, None)
+ }
+ 
++/// As [`blocks`], for an HTML block that is a child of the Markdown
++/// document: its `<img>`s outside any element are marked
++/// ([`Image::own_block`]).
++pub(crate) fn document_blocks(parser: &Parser, source: &str) -> Vec<Block> {
++    let (_dom, body) = body(parser, source);
++    let mut reader = Reader::new(parser);
++    reader.own_images = true;
++    reader.blocks_of(&body, 0, None)
++}
++
+ /// How the element opened by tag `open` (`<div align="center">`) aligns
+ /// the blocks inside it.
+ pub(crate) fn opening_align(parser: &Parser, open: &str) -> ColumnAlign {
+@@ -357,6 +488,8 @@
+     slugger: Slugger,
+     /// A task item's checkbox, read as its state rather than as content.
+     checkbox: Option<Handle>,
++    /// Whether the images outside any element are marked.
++    own_images: bool,
+ }
+ 
+ /// Blocks being read, and the run of inline content after the last one.
+@@ -372,6 +505,7 @@
+             parser,
+             slugger: Slugger::default(),
+             checkbox: None,
++            own_images: false,
+         }
+     }
+ 
+@@ -813,6 +947,7 @@
+                         title: attr(node, "title"),
+                         width,
+                         height,
++                        own_block: self.own_images && depth == 1,
+                     })
+                 }
+                 None => match attr(node, "alt") {
+diff --git a/crates/nsh-base/src/text_view/markdown/incremental.rs b/crates/nsh-base/src/text_view/markdown/incremental.rs
+--- a/crates/nsh-base/src/text_view/markdown/incremental.rs
++++ b/crates/nsh-base/src/text_view/markdown/incremental.rs
+@@ -2119,8 +2119,13 @@
+     let mut splits = vec![false; nodes.len() + 1];
+     // The first count after every element opened so far.
+     let mut closed = 0;
++    // What an image after it may stand in.
++    let mut open = super::html::OpenElements::default();
+     for (i, node) in nodes.iter().enumerate() {
+-        splits[i] = i >= closed;
++        splits[i] = i >= closed && open.is_empty();
++        if parser.options.html {
++            super::read_tags(parser, &mut open, node);
++        }
+         if reads_disclosures(parser) && i >= closed {
+             match disclosure::run(parser, source, nodes, i) {
+                 Ok(None) => {}
+@@ -2139,7 +2144,7 @@
+             }
+         }
+     }
+-    splits[nodes.len()] = nodes.len() >= closed;
++    splits[nodes.len()] = nodes.len() >= closed && open.is_empty();
+     splits
+ }
+ 
+diff --git a/crates/nsh-base/src/text_view/markdown/mod.rs b/crates/nsh-base/src/text_view/markdown/mod.rs
+--- a/crates/nsh-base/src/text_view/markdown/mod.rs
++++ b/crates/nsh-base/src/text_view/markdown/mod.rs
+@@ -490,6 +490,12 @@
+     /// Whether single line breaks in the current block are kept as
+     /// `Inline::Break` (off inside headings so anchors stay stable).
+     preserve_line_breaks: bool,
++    /// Whether the blocks being read are the document's, not a container's
++    /// or a footnote's.
++    of_document: bool,
++    /// Whether the block being read is a child of the document, with no
++    /// HTML element open around it.
++    in_document: bool,
+     /// What the anchors and the footnote numbers of the blocks read depend
+     /// on, recorded when set (`incremental::Edit`).
+     trace: Option<Trace>,
+@@ -523,6 +529,8 @@
+             nested_notes: HashMap::new(),
+             slugger: Slugger::default(),
+             depth: 0,
++            of_document: true,
++            in_document: false,
+             preserve_line_breaks: parser.options.preserve_line_breaks,
+             trace: None,
+         };
+@@ -585,7 +593,9 @@
+                 }
+                 Segment::Container(container) => {
+                     let mut children = Vec::new();
++                    let of_document = std::mem::replace(&mut self.of_document, false);
+                     self.segments(&container.children, trees, next, &mut children);
++                    self.of_document = of_document;
+                     out.push(Block::Custom(CustomNode {
+                         name: container.name.clone(),
+                         attributes: container.attributes.clone(),
+@@ -601,6 +611,7 @@
+     /// come after.
+     fn footnotes(&mut self) -> Vec<Footnote> {
+         let mut footnotes = Vec::new();
++        let of_document = std::mem::replace(&mut self.of_document, false);
+         let mut i = 0;
+         while let Some(id) = self.footnote_order.get(i).cloned() {
+             i += 1;
+@@ -641,6 +652,7 @@
+                 children,
+             });
+         }
++        self.of_document = of_document;
+         footnotes
+     }
+ 
+@@ -735,7 +747,11 @@
+ 
+     fn read_blocks(&mut self, nodes: &[Node], out: &mut Vec<Block>) {
+         let mut i = 0;
++        let tracks = self.parser.options.html && self.of_document && self.depth == 1;
++        let mut open = html::OpenElements::default();
+         while i < nodes.len() {
++            let first = i;
++            let own = tracks && read_tags(self.parser, &mut open, &nodes[i]);
+             if let Some(block) = self.offer_block(&nodes[i]) {
+                 out.push(block);
+             } else if let Some(last) = self.disclosure(nodes, i, out) {
+@@ -745,8 +761,14 @@
+             } else if let Some(close) = self.aligned_element(nodes, i, out) {
+                 i = close;
+             } else {
++                self.in_document = own;
+                 self.convert_block(&nodes[i], out);
+             }
++            if tracks {
++                for node in &nodes[first + 1..=i] {
++                    read_tags(self.parser, &mut open, node);
++                }
++            }
+             i += 1;
+         }
+     }
+@@ -862,7 +884,10 @@
+                         });
+                     }
+                 } else if self.parser.options.html {
+-                    out.extend(html::blocks(self.parser, &h.value));
++                    out.extend(match self.in_document {
++                        true => html::document_blocks(self.parser, &h.value),
++                        false => html::blocks(self.parser, &h.value),
++                    });
+                 } else {
+                     let content = if reads_disclosures(self.parser) {
+                         let mut line = Vec::new();
+@@ -1577,6 +1602,18 @@
+     }
+     let closing = format!("</{}", name.to_ascii_lowercase());
+     (!inner.to_ascii_lowercase().contains(&closing)).then_some(name)
++}
++
++/// Reads what `node`, a block of the document, opens and closes. Returns
++/// whether it is an HTML block whose images stand in no element opened
++/// before it.
++fn read_tags(parser: &Parser, open: &mut html::OpenElements, node: &Node) -> bool {
++    match node {
++        Node::Html(html) => return open.read(parser, &html.value),
++        Node::Definition(_) | Node::FootnoteDefinition(_) => {}
++        _ => open.close_paragraph(),
++    }
++    false
+ }
+ 
+ /// Whether `html` is the closing tag of `name` (`</details>`).
+diff --git a/crates/nsh-base/src/text_view/markdown/tests.rs b/crates/nsh-base/src/text_view/markdown/tests.rs
+--- a/crates/nsh-base/src/text_view/markdown/tests.rs
++++ b/crates/nsh-base/src/text_view/markdown/tests.rs
+@@ -1740,6 +1740,7 @@
+         vec![p(vec![Inline::Image(Image {
+             alt: "A".into(),
+             width: Some(ImageLength::Fraction(nsh_core::geometry::Percentage(1.0))),
++            own_block: true,
+             ..Image::new("a.png")
+         })])]
+     );
+@@ -2102,5 +2103,73 @@
+                 assert_eq!(stream.update(shown.to_owned()), whole, "{shown:?}");
+             }
+         }
++    }
++}
++
++/// Whether each image of `source` stands in the document itself, by its
++/// `src`.
++fn own_images(source: &str) -> Vec<(String, bool)> {
++    fn walk(value: &serde_json::Value, out: &mut Vec<(String, bool)>) {
++        match value {
++            serde_json::Value::Array(values) => values.iter().for_each(|v| walk(v, out)),
++            serde_json::Value::Object(fields) => {
++                if fields.get("type").is_some_and(|t| t == "image") {
++                    let src = fields["src"].as_str().unwrap().to_owned();
++                    out.push((src, fields.get("ownBlock").is_some_and(|v| v == true)));
++                }
++                fields.values().for_each(|v| walk(v, out));
++            }
++            _ => {}
++        }
++    }
++    let mut out = Vec::new();
++    walk(&serde_json::to_value(md(source)).unwrap(), &mut out);
++    out
++}
++
++#[test]
++fn html_images_with_no_element_around_them_are_marked() {
++    let own = |source: &str| own_images(source).into_iter().map(|(_, own)| own).collect::<Vec<_>>();
++    assert_eq!(own("Text\n\n<img src=\"a.png\">\n\nText"), vec![true]);
++    assert_eq!(own("<img src=\"a.png\">\n<img src=\"b.png\">"), vec![true, true]);
++    // Markdown's image, and an `<img>` in a line of text, are a paragraph's.
++    assert_eq!(own("![a](a.png)"), vec![false]);
++    assert_eq!(own("Text <img src=\"a.png\">"), vec![false]);
++    // An element's.
++    assert_eq!(own("<p><img src=\"a.png\"></p>"), vec![false]);
++    assert_eq!(own("<a href=\"https://x.y\"><img src=\"a.png\"></a>"), vec![false]);
++    assert_eq!(own("<div align=\"center\">\n\n<img src=\"a.png\">\n\n</div>"), vec![false]);
++    assert_eq!(
++        own("<div>\n\n<img src=\"a.png\">\n\n</div>\n\n<img src=\"b.png\">"),
++        vec![false, true]
++    );
++    // An element whose tags share blocks with others.
++    let table = "<table>\n<tr>\n<td>\n\n<img src=\"a.png\">\n\n</td>\n<td>\n\n<img src=\"b.png\">\n\n</td>\n</tr>\n</table>\n\n<img src=\"c.png\">";
++    assert_eq!(own(table), vec![false, false, true]);
++    assert_eq!(
++        own("<div>\n<div>\n\n<img src=\"a.png\">\n\n</div>\n</div>\n\n<img src=\"b.png\">"),
++        vec![false, true]
++    );
++    assert_eq!(own("<div>\n<p>\n\n<img src=\"a.png\">\n\n</p>\n</div>"), vec![false]);
++    assert_eq!(own("<!-- </div> -->\n<div>\n\n<img src=\"a.png\">\n\n</div>"), vec![false]);
++    assert_eq!(own("<div>\n\nText\n\n<img src=\"a.png\">"), vec![false]);
++    assert_eq!(own("<div>\n\nText\n\n</div>\n<img src=\"a.png\">"), vec![true]);
++    // Markdown's paragraph closes the open one.
++    assert_eq!(own("<p>\n\nText\n\n<img src=\"a.png\">"), vec![true]);
++    // A footnote's.
++    assert_eq!(own("Text[^1]\n\n[^1]: Note\n\n    <img src=\"a.png\">"), vec![false]);
++    // A list item's or a quote's.
++    assert_eq!(own("- <img src=\"a.png\">\n\n> <img src=\"b.png\">"), vec![false, false]);
++}
++
++/// Text with HTML split by blank lines, as it arrives, reads as it does
++/// whole.
++#[test]
++fn html_images_are_marked_the_same_as_the_text_arrives() {
++    let parser = Parser::new();
++    let source = "One\n\n<!-- x -->\n<div>\n\n<img src=\"a.png\">\n\nTwo\n\n</div>\n\n<img src=\"b.png\">\n\n<table>\n<tr>\n<td>\n\n<img src=\"c.png\">\n\n</td>\n</tr>\n</table>\n\n<img src=\"d.png\">\n\nEnd";
++    let mut stream = super::incremental::MarkdownStream::new(parser.clone());
++    for end in 1..=source.len() {
++        assert_eq!(stream.update(&source[..end]), parser.markdown(&source[..end]), "{end}");
+     }
+ }
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -210,8 +210,16 @@
+     /// Images: alone in a paragraph or a cell, as wide as they ask (their
+     /// natural size when they ask for nothing), at most the text's width;
+     /// in a line of text, the size they ask for, else three quarters of a
+-    /// line tall.
++    /// line tall. With a `renderImage`, only the view around the app's image
++    /// in a line of text (`align-middle`).
+     image => Image,
++    /// A paragraph of an HTML block of Markdown whose images have no element
++    /// around them, after `paragraph`.
++    own_image => OwnImage,
++    /// The same after a heading, after `ownImage`.
++    own_image_after_heading => OwnImageAfterHeading,
++    /// The same after another such paragraph, after `ownImage`.
++    own_image_after_own_image => OwnImageAfterOwnImage,
+     /// Formulas in text, without a `renderMath` (typeset; TeX it cannot
+     /// read monospace).
+     math => Math,
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1829,7 +1829,7 @@
+                         ColumnAlign::Right => column.items_end(),
+                         ColumnAlign::Left | ColumnAlign::None => column,
+                     };
+-                    self.part(column, Part::Paragraph).copy_as("p").into_element()
++                    self.parts(column, paragraph_parts(content, before)).copy_as("p").into_element()
+                 }
+                 None => {
+                     let reads = direction::of_paragraph(content);
+@@ -1845,9 +1845,10 @@
+                         _ => BODY_SIZE - BLOCK_GAP,
+                     };
+                     match self.parted(content, key, tail, (above, BODY_SIZE - BLOCK_GAP), &dress_piece) {
+-                        Some(column) => self.part(column, Part::Paragraph).copy_as("p").into_element(),
++                        Some(column) => self.parts(column, paragraph_parts(content, before)).copy_as("p").into_element(),
+                         None => {
+-                            let parts: Vec<Part> = std::iter::once(Part::Paragraph).chain(task.take()).collect();
++                            let parts: Vec<Part> =
++                                paragraph_parts(content, before).iter().copied().chain(task.take()).collect();
+                             self.parts(dress(self.paragraph(content, key, tail)), &parts).copy_as("p").into_element()
+                         }
+                     }
+@@ -4201,8 +4202,12 @@
+         };
+         if let Some(render) = &self.render_image {
+             let el = render.render(format!("image:{key}"), InContext(image.clone(), context));
++            let around = match flow {
++                ImageFlow::Block => view(),
++                ImageFlow::Inline(_) => self.part(view(), Part::Image),
++            };
+             return match press {
+-                Some(press) => view()
++                Some(press) => around
+                     .role(role)
+                     .label(SharedString::from(image.alt.clone()))
+                     .on_press(press)
+@@ -4615,6 +4620,24 @@
+     (walk(content, None, &mut out) && !out.is_empty()).then_some(out)
+ }
+ 
++/// Whether a paragraph is an HTML block of images with no element around
++/// them ([`Image::own_block`]).
++fn has_own_image(content: &[Inline]) -> bool {
++    content.iter().any(|inline| matches!(inline, Inline::Image(image) if image.own_block))
++}
++
++/// The parts of a paragraph of `content` after `before`, in order.
++fn paragraph_parts(content: &[Inline], before: Before) -> &'static [Part] {
++    if !has_own_image(content) {
++        return &[Part::Paragraph];
++    }
++    match before {
++        Before::Heading => &[Part::Paragraph, Part::OwnImage, Part::OwnImageAfterHeading],
++        Before::OwnImage => &[Part::Paragraph, Part::OwnImage, Part::OwnImageAfterOwnImage],
++        Before::Nothing | Before::Block | Before::Alert => &[Part::Paragraph, Part::OwnImage],
++    }
++}
++
+ /// The size of an image in text with lines `line` tall, as gpui-kit's text
+ /// flow sizes it: its width and height, one of them and the other from its
+ /// aspect ratio (`aspect`, once known; a line until then), or neither and
+@@ -5182,6 +5205,8 @@
+     Block,
+     /// An alert (another block).
+     Alert,
++    /// A paragraph with images of its own ([`has_own_image`]).
++    OwnImage,
+ }
+ 
+ impl Before {
+@@ -5190,6 +5215,7 @@
+             None => Self::Nothing,
+             Some(Block::Heading { .. }) => Self::Heading,
+             Some(Block::Blockquote { alert: Some(_), .. }) => Self::Alert,
++            Some(Block::Paragraph { content, .. }) if has_own_image(content) => Self::OwnImage,
+             Some(_) => Self::Block,
+         }
+     }
+@@ -5254,7 +5280,7 @@
+         let above = match before {
+             Before::Nothing => return 0.0,
+             Before::Heading => 0.6,
+-            Before::Block | Before::Alert => self.above,
++            Before::Block | Before::Alert | Before::OwnImage => self.above,
+         };
+         (self.size * above - BLOCK_GAP).max(0.0)
+     }
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -952,6 +952,52 @@
+     )
+ }
+ 
++/// HTML images outside any element, between other blocks, and an image in
++/// a line of text.
++#[component]
++fn OwnImages() -> impl IntoElement {
++    text_view()
++        .markdown(
++            "<img src=\"a.png\" alt=\"first\">\n\n![](b.png \"b\")\n\n<img src=\"c.png\" alt=\"c\">\n\n\
++             <img src=\"d.png\" alt=\"d\">\n\n![e](e.png)\n\n# Title\n\n<img src=\"f.png\" alt=\"f\">\n\n\
++             Line ![inline](g.png) end",
++        )
++        .classes(TextViewClasses {
++            root: Some("gap-[10px]".into()),
++            image: Some("align-middle".into()),
++            own_image: Some("my-[10px] first:mt-0 last:mb-0".into()),
++            own_image_after_heading: Some("mt-[8px]".into()),
++            own_image_after_own_image: Some("mt-0".into()),
++            ..Default::default()
++        })
++        .render_image(
++            |InContext(image, _): &InContext<
++                nsh_base::text_view::Image,
++                nsh_base::TextViewImageContext,
++            >| {
++                let name = image.src.trim_end_matches(".png").to_owned();
++                view().test_id(&format!("own:{name}")).w(px(20.0)).h(px(40.0))
++            },
++        )
++}
++
++#[test]
++fn html_images_outside_any_element_take_their_own_parts() {
++    let mut app =
++        Headless::start(EngineConfig::new(nsh_testing::windowed_root::<OwnImages>())).unwrap();
++    app.wait_for("id:own:g").unwrap();
++    let edges = |name: &str| {
++        let b = bounds_of(&app, &format!("own:{name}"));
++        (b.origin.y, b.origin.y + b.size.height)
++    };
++    let gap = |a: &str, b: &str| edges(b).0 - edges(a).1;
++    assert_eq!(edges("a").0, px(0.0));
++    assert_eq!(gap("a", "b"), px(20.0));
++    assert_eq!(gap("b", "c"), px(20.0));
++    assert_eq!(gap("c", "d"), px(20.0));
++    assert_eq!(gap("d", "e"), px(20.0));
++}
++
+ /// The same image alone and in a link: the app's `renderImage` tells
+ /// them apart by the link beside the image.
+ #[component]

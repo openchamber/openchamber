@@ -46,6 +46,13 @@ const CHAT_IMAGE_CLASSES = {
 
 export const purposeClasses = (purpose?: string): TextViewClasses | undefined => (purpose === "image" ? CHAT_IMAGE_CLASSES : undefined);
 
+export const HTML_IMAGE_CLASSES = {
+  image: "align-middle",
+  ownImage: "my-[10.4px] first:mt-0 last:mb-0",
+  ownImageAfterHeading: "mt-[8px]",
+  ownImageAfterOwnImage: "mt-0",
+} satisfies TextViewClasses;
+
 export const cardTableClasses = (classes: TextViewClasses): TextViewClasses => ({
   ...classes,
   table: cx(classes.table, "w-full"),
