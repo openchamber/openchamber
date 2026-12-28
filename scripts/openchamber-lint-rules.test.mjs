@@ -10,7 +10,7 @@ import { strangersTo } from '../packages/nsh/tools/page-css/strangers.ts';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-class-without-rule', 'nsh-lone-spread-props', 'nsh-open-url-gate', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'nsh-text-tooltip', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-class-without-rule', 'nsh-lone-spread-props', 'nsh-menu-trigger-tooltip', 'nsh-open-url-gate', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'nsh-text-tooltip', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
   'packages/nsh/src/ui/opens-links.tsx': [
@@ -43,6 +43,19 @@ const FILES = {
     '    <Text tooltip={rowTooltip(props.name)} />',
     '    <Tooltip tooltip={t("common.close")} />',
     '    <Button tooltip={t("common.close")} />',
+    '  </View>',
+    ');',
+  ],
+  'packages/nsh/src/ui/menu-trigger.tsx': [
+    'import { DropdownMenu } from "./dropdown-menu";',
+    'import { rowTooltip } from "./row-tooltip";',
+    'import { Tooltip } from "./tooltip"; import { Button } from "./button";',
+    'export const Row = (props: RowProps) => (',
+    '  <View>',
+    '    <DropdownMenu trigger={<Tooltip content="More"><Button /></Tooltip>} />',
+    '    <Popover trigger={(<Tooltip content="More"><Button /></Tooltip>)} />',
+    '    <DropdownMenu trigger={<Button tooltip={rowTooltip("More")} />} />',
+    '    <Tooltip content="More"><Button /></Tooltip>',
     '  </View>',
     ');',
   ],
@@ -467,6 +480,10 @@ test('the native port spreads an optional props object alone into a component on
 
 test('a hint in the native port is a view, never a plain text the engine drops', () => {
   assert.deepEqual(linesOf('packages/nsh/src/ui/text-tooltip.tsx', 'nsh-text-tooltip'), [5, 6, 7, 10]);
+});
+
+test('a native menu opens from the named button itself, not from a hint around it', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/menu-trigger.tsx', 'nsh-menu-trigger-tooltip'), [6, 7]);
 });
 
 test('a native Button draws its icon with Icon, so it narrows its padding like React', () => {

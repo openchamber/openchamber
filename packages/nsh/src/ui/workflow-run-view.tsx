@@ -19,6 +19,7 @@ import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdow
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { toast } from "./toast";
@@ -276,7 +277,7 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
         {action(primary())}
         {primary() === "approve" ? action("decline") : null}
         {hasMenu() ? (
-          <DropdownMenu align="end" trigger={<Tooltip side="bottom" sideOffset={6} triggerClass="shrink-0" content={<Text>{t("workflows.panel.run.more")}</Text>}><Button testID={part("more")} size="sm" variant="ghost" accessibilityLabel={t("workflows.panel.run.more")} class="shrink-0"><Icon name="more" class="size-4" /></Button></Tooltip>}>
+          <DropdownMenu align="end" trigger={<Button testID={part("more")} tooltip={rowTooltip(<Text>{t("workflows.panel.run.more")}</Text>, { side: "bottom" })} size="sm" variant="ghost" accessibilityLabel={t("workflows.panel.run.more")} class="shrink-0"><Icon name="more" class="size-4" /></Button>}>
             {again ? <DropdownMenuItem testID={part("again-menu")} icon="refresh" label={t("workflows.panel.run.again")} onSelect={runAgain} /> : null}
             {text ? <DropdownMenuItem testID={part("copy")} icon="file-copy" label={t(copyJson() ? "workflows.panel.result.copy" : "workflows.panel.result.copyText")} onSelect={() => void copy(text)} /> : null}
             {menuOwner ? <DropdownMenuItem testID={part("owner-menu")} icon="chat-4" label={t("workflows.panel.agent.openSession")} onSelect={menuOwner} /> : null}

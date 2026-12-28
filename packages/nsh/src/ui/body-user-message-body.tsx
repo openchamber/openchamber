@@ -27,6 +27,7 @@ import { useReferenceLinkChips } from "./reference-link-chips";
 import { RewindMenu } from "./rewind-menu";
 import { sessionMentionChipsOf, type SessionMentionSources } from "./session-mention-chips";
 import { toast } from "./toast";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { takesTooltipPress } from "./tooltip-hold";
 
@@ -309,17 +310,17 @@ export function UserMessageBody(props: UserMessageBodyProps) {
             if (!open || !takesTooltipPress()) menuOpen.set(open);
           }}
           trigger={(
-            <Tooltip closeOnLift sideOffset={6} content={<Text>{t("chat.messageBody.actions.moreActions")}</Text>}>
-              <Button
-                testID={id("more")}
-                size="icon"
-                variant="ghost"
-                class={ICON_BUTTON}
-                accessibilityLabel={t("chat.messageBody.actions.moreActions")}
-              >
-                <Icon name="more" class={ACTION_ICON} />
-              </Button>
-            </Tooltip>
+            <Button
+              closeOnLift
+              tooltip={rowTooltip(<Text>{t("chat.messageBody.actions.moreActions")}</Text>)}
+              testID={id("more")}
+              size="icon"
+              variant="ghost"
+              class={ICON_BUTTON}
+              accessibilityLabel={t("chat.messageBody.actions.moreActions")}
+            >
+              <Icon name="more" class={ACTION_ICON} />
+            </Button>
           )}
         >
           {userMenuActions().map((action) => (

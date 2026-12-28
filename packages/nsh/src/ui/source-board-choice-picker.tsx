@@ -14,7 +14,7 @@ import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow, MobileSheetSearch } from "./mobile-sheet-list/mobile-sheet-list";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
-import { Tooltip } from "./tooltip";
+import { TooltipContent } from "./tooltip";
 import { takesTooltipPress } from "./tooltip-hold";
 
 export type BoardChoice = {
@@ -178,15 +178,16 @@ export function SourceBoardChoicePicker(props: SourceBoardChoicePickerProps) {
     return null;
   };
 
-  const trigger = (sheet: boolean) => (
+  const trigger = (sheet: boolean, tooltip?: JSX.Element) => (
     <Button
+      tooltip={tooltip}
       testID={props.testID}
       variant="ghost"
       size="xs"
       accessibilityLabel={props.ariaLabel}
       disabled={disabled()}
       onPress={sheet ? () => changeOpen(true) : undefined}
-      class={`${sheet ? "size-9" : "size-6"} shrink-0 px-0 text-muted-foreground hover:text-foreground ${FOCUS_FILL} ${!sheet && open() ? "bg-interactive-hover" : ""}`}
+      class={`${sheet ? "size-9" : "size-6 self-start"} shrink-0 px-0 text-muted-foreground hover:text-foreground ${FOCUS_FILL} ${!sheet && open() ? "bg-interactive-hover" : ""}`}
     >
       <View accessibilityElementsHidden class="size-3.5">
         <Icon name={props.busy ? "loader-4" : "pencil"} class={`size-3.5 ${props.busy ? "animate-spin" : ""}`} />
@@ -264,16 +265,11 @@ export function SourceBoardChoicePicker(props: SourceBoardChoicePickerProps) {
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={
-        <Tooltip
-          side="top"
-          sideOffset={6}
-          testID={id("tooltip")}
-          disabled={open()}
-          triggerClass="shrink-0 self-start"
-          content={<Text>{props.ariaLabel}</Text>}
-        >
-          {trigger(false)}
-        </Tooltip>
+        trigger(false, (
+          <TooltipContent side="top" sideOffset={6} testID={id("tooltip")} disabled={open()}>
+            <Text>{props.ariaLabel}</Text>
+          </TooltipContent>
+        ))
       }
     >
       <View

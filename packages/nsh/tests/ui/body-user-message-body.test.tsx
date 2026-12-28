@@ -133,6 +133,19 @@ describe("UserMessageBody", () => {
     expect(probeCount(app, `${id}:fork`)).toBe(0);
   });
 
+  test("the revert and more buttons are themselves what opens their menus, so the keyboard lands on a named button", async () => {
+    const app = await openState("actions-full");
+    const id = sid("actions-full");
+    for (const [button, name] of [["revert", "revertAria"], ["more", "moreActions"]] as const) {
+      await app.hover(`id:${id}-actions`);
+      await app.press(`id:${id}-${button}`);
+      await app.waitUntil(() => app.accessibility(`id:${id}-${button}`)?.expanded === true);
+      expect(app.accessibility(`id:${id}-${button}`)?.name).toBe(t(`chat.messageBody.actions.${name}`));
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => app.accessibility(`id:${id}-${button}`)?.expanded !== true);
+    }
+  });
+
   test("the timestamp sits before the buttons with its spoken label, and goes while pending", async () => {
     const app = await openState("actions-full");
     const label = app.accessibility(`id:${sid("actions-full")}-timestamp`)?.label ?? "";

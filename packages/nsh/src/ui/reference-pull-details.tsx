@@ -17,7 +17,9 @@ import { LoadError, MetaRow } from "./reference-meta-editors";
 import { ChecksGlyph } from "./reference-picker-row";
 import { ReferenceReviews } from "./reference-reviews";
 import type { ReferenceReviewsProps } from "./reference-reviews";
-import { Tooltip, TooltipContent } from "./tooltip";
+import { rowTooltip } from "./row-tooltip";
+import { TooltipView } from "./tooltip-hold";
+import { TooltipContent } from "./tooltip";
 
 const part = (testID: string | undefined, suffix: string) => (testID ? `${testID}-${suffix}` : undefined);
 
@@ -83,18 +85,17 @@ function RevisionPicker(props: { choice: RevisionChoice; testID?: string }) {
         align="start"
         contentClass="w-64"
         trigger={
-          <Tooltip sideOffset={6} content={<Text>{t("contextTooltips.tracker.choosePatchset")}</Text>}>
-            <View
-              testID={props.testID}
-              role="button"
-              accessibilityLabel={t("references.picker.preview.revision.label")}
-              class={`${dropdownTriggerVariants()} min-w-0 max-w-[14rem]`}
-            >
-              <DropdownTriggerEdges />
-              <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{rowLabel(shown()?.sha ?? "")}</Text>
-              <Icon name="arrow-down-s" class="size-3.5" />
-            </View>
-          </Tooltip>
+          <TooltipView
+            tooltip={rowTooltip(<Text>{t("contextTooltips.tracker.choosePatchset")}</Text>)}
+            testID={props.testID}
+            role="button"
+            accessibilityLabel={t("references.picker.preview.revision.label")}
+            class={`${dropdownTriggerVariants()} min-w-0 max-w-[14rem]`}
+          >
+            <DropdownTriggerEdges />
+            <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{rowLabel(shown()?.sha ?? "")}</Text>
+            <Icon name="arrow-down-s" class="size-3.5" />
+          </TooltipView>
         }
       >
         <DropdownMenuRadioGroup value={shown()?.sha ?? null} onValueChange={(value: string) => props.choice.onSelect(value === latest()?.sha ? null : value)}>

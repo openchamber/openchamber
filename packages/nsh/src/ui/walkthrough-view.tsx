@@ -39,6 +39,7 @@ import { PullRequestComparisonSelector } from "./pull-request-comparison-selecto
 import { ReviewSubmitButton } from "./review-submit-button";
 import { Spinner } from "./spinner";
 import { toolbarFit } from "./toolbar-fit";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { UnreviewedFilesToggle } from "./unreviewed-files-toggle";
 import { WalkthroughBlocker } from "./walkthrough-blocker";
@@ -292,11 +293,9 @@ export function WalkthroughView(props: WalkthroughViewProps) {
           </View>
         ) : null}
         <DropdownMenu open={sourceOpen()} onOpenChange={(open) => sourceOpen.set(open)} align="start" contentClass="w-48"
-          trigger={<Tooltip side="bottom" sideOffset={6} content={<Text>{t("walkthrough.scope.selectorAria")}</Text>}>
-            <DropdownTrigger testID={part("source")} expanded={sourceOpen()} accessibilityLabel={t("walkthrough.scope.selectorAria")} class="shrink-0">
+          trigger={<DropdownTrigger tooltip={rowTooltip(<Text>{t("walkthrough.scope.selectorAria")}</Text>, { side: "bottom" })} testID={part("source")} expanded={sourceOpen()} accessibilityLabel={t("walkthrough.scope.selectorAria")} class="shrink-0">
               {rankFit() >= 4 ? <Icon name={sourceIcon()} class="size-4" /> : <Text>{sourceLabel()}</Text>}
-            </DropdownTrigger>
-          </Tooltip>}>
+          </DropdownTrigger>}>
           <DropdownMenuRadioGroup value={choice()} onValueChange={changeSource}>
             <DropdownMenuLabel label={t("walkthrough.scope.group.workingTree")} meta />
             {SCOPES.map((item) => <DropdownMenuRadioItem testID={part(`scope-${item}`)} value={item} label={scopeLabel(item)} />)}

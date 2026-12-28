@@ -19,7 +19,8 @@ import { MetaRow } from "./reference-meta-editors";
 import { ReviewerState } from "./reviewer-chip";
 import { Textarea } from "./textarea";
 import { toast } from "./toast";
-import { Tooltip } from "./tooltip";
+import { rowTooltip } from "./row-tooltip";
+import { TooltipView } from "./tooltip-hold";
 
 export type ReviewActionsTarget = { context: SourceControlReadContext; onChanged: () => void };
 
@@ -173,17 +174,16 @@ export function ReviewerRows(props: ReviewerRowsProps) {
                 align="end"
                 contentClass="w-44"
                 trigger={
-                  <Tooltip content={<Text>{t("references.picker.preview.review.actions")}</Text>}>
-                    <View
-                      testID={sub(rowID, "actions")}
-                      role="button"
-                      focusable
-                      accessibilityLabel={t("references.picker.preview.review.actions")}
-                      class={REVIEW_ACTIONS_CLASS}
-                    >
-                      <Icon name="more" class="size-3.5" />
-                    </View>
-                  </Tooltip>
+                  <TooltipView
+                    tooltip={rowTooltip(<Text>{t("references.picker.preview.review.actions")}</Text>, { sideOffset: 0 })}
+                    testID={sub(rowID, "actions")}
+                    role="button"
+                    focusable
+                    accessibilityLabel={t("references.picker.preview.review.actions")}
+                    class={REVIEW_ACTIONS_CLASS}
+                  >
+                    <Icon name="more" class="size-3.5" />
+                  </TooltipView>
                 }
               >
                 {canDismiss() ? (

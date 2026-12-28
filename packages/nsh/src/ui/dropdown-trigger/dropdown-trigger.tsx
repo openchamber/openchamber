@@ -4,6 +4,7 @@ import type { JSX } from "nsh";
 import { HairlineLight, HairlineRing } from "../edge";
 import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
+import { TooltipView } from "../tooltip-hold";
 import type { DropdownTriggerSize } from "./dropdown-trigger.states";
 
 export type { DropdownTriggerSize };
@@ -20,6 +21,7 @@ export type DropdownTriggerProps = {
   accessibilityLabel?: string;
   role?: "button" | "combobox";
   onPress?: () => void;
+  tooltip?: JSX.Element;
   testID?: string;
   class?: string;
 };
@@ -60,8 +62,9 @@ export function DropdownTrigger(props: DropdownTriggerProps) {
   const classes = () =>
     [props.inline ? INLINE_DROPDOWN_TRIGGER_CLASS : dropdownTriggerVariants({ size: props.size }), props.class].filter(Boolean).join(" ");
   return (
-    <View
+    <TooltipView
       testID={props.testID}
+      tooltip={props.tooltip}
       role={props.role ?? "button"}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={{ disabled: props.disabled === true, expanded: props.expanded }}
@@ -72,6 +75,6 @@ export function DropdownTrigger(props: DropdownTriggerProps) {
       {props.inline ? null : <DropdownTriggerEdges invalid={props.invalid} />}
       {props.label === undefined ? props.children : <Text>{props.label}</Text>}
       {props.iconOnly ? null : <Icon name="arrow-down-s" class={props.size === "touch" ? "text-muted-foreground opacity-50" : "text-muted-foreground"} />}
-    </View>
+    </TooltipView>
   );
 }

@@ -1,4 +1,5 @@
 import { effect, signal, Text, untracked, View, windowSize } from "nsh";
+import type { JSX } from "nsh";
 
 import type { I18nKey } from "@/lib/i18n";
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
@@ -19,8 +20,8 @@ import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { DEFAULT_PULL_REQUEST_FILTER, PullRequestFilterButton } from "./pull-request-filter-button";
 import { Spinner } from "./spinner";
-import { Tooltip } from "./tooltip";
-import { TooltipPressable } from "./tooltip-hold";
+import { rowTooltip } from "./row-tooltip";
+import { TooltipPressable, TooltipView } from "./tooltip-hold";
 import { template } from "../lib/i18n";
 
 export type PullRequestSource = Extract<WalkthroughSource, { kind: "pr" }>;
@@ -80,8 +81,9 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
     return selected?.number === pr.number && selected.sourceRepo?.owner === pr.project.owner && selected.sourceRepo?.repo === pr.project.name;
   };
 
-  const trigger = () => (
-    <TooltipPressable
+  const trigger = (tooltip?: JSX.Element) => (
+    <TooltipView
+      tooltip={tooltip}
       testID={partID("trigger")}
       role="button"
       accessibilityLabel={label()}
@@ -92,7 +94,7 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
       <DropdownTriggerEdges />
       <Text class="truncate">{selectedLabel()}</Text>
       <Icon name="arrow-down-s" class="size-3.5" />
-    </TooltipPressable>
+    </TooltipView>
   );
 
   const retryButton = (id: string) => (
@@ -217,9 +219,7 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
         align="start"
         contentClass={`flex max-h-[32rem] w-[32rem] max-w-[${windowSize().width - 32}px] flex-col overflow-hidden p-0`}
         trigger={
-          <Tooltip testID={partID("tooltip")} content={tooltip} side="bottom">
-            {trigger()}
-          </Tooltip>
+          trigger(rowTooltip(tooltip, { testID: partID("tooltip"), side: "bottom", sideOffset: 0 }))
         }
       >
         {picker()}

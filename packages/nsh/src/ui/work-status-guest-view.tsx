@@ -23,6 +23,7 @@ import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { Switch } from "./switch";
 import { toast } from "./toast";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { WorkStatusPill } from "./work-status-primitives";
@@ -422,19 +423,18 @@ function ActionSelect(props: SelectAction & { testID?: string }) {
       contentClass="min-w-32"
       testID={part(props.testID, "menu")}
       trigger={
-        <Tooltip triggerClass="flex-row" side="top" sideOffset={6} content={<Text>{props.label}</Text>}>
-          <Button
-            testID={props.testID}
-            variant="ghost"
-            size="xs"
-            accessibilityLabel={`${props.label}: ${selected()}`}
-            disabled={props.disabled === true || actions.busy().has(props.id)}
-            class={cx("max-w-[8rem] gap-1", actions.touch() && TOUCH_CONTROL_CLASS)}
-          >
-            <Text class="min-w-0 truncate">{selected()}</Text>
-            <Icon name="arrow-down-s" class="size-3 shrink-0" />
-          </Button>
-        </Tooltip>
+        <Button
+          tooltip={rowTooltip(<Text>{props.label}</Text>)}
+          testID={props.testID}
+          variant="ghost"
+          size="xs"
+          accessibilityLabel={`${props.label}: ${selected()}`}
+          disabled={props.disabled === true || actions.busy().has(props.id)}
+          class={cx("max-w-[8rem] gap-1", actions.touch() && TOUCH_CONTROL_CLASS)}
+        >
+          <Text class="min-w-0 truncate">{selected()}</Text>
+          <Icon name="arrow-down-s" class="size-3 shrink-0" />
+        </Button>
       }
     >
       <DropdownMenuRadioGroup

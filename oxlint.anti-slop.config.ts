@@ -74,6 +74,7 @@ export default defineConfig({
     rules: {
       "openchamber/nsh-button-bare-icon-image": "error",
       "openchamber/nsh-lone-spread-props": "error",
+      "openchamber/nsh-menu-trigger-tooltip": "error",
       "openchamber/nsh-scroll-child-full-height": "error",
       "openchamber/nsh-text-tooltip": "error",
     },

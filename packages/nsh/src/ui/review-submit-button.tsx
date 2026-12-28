@@ -17,6 +17,7 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { SourceBoardVotes } from "./source-board-votes";
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { takesTooltipPress } from "./tooltip-hold";
 import { t } from "../lib/i18n";
@@ -274,12 +275,11 @@ export function ReviewSubmitButton(props: ReviewSubmitButtonProps) {
         popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
         popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
         trigger={
-          <Tooltip triggerClass="shrink-0 flex-row" side="bottom" sideOffset={6} content={<Text>{t("contextTooltips.diff.reviewSubmit")}</Text>}>
-            <Button testID={props.testID} size="sm" class={cx("h-7 shrink-0 gap-1.5 px-2", props.class)} accessibilityLabel={label()}>
-              <Icon name="search-eye" class="size-4" />
-              <Text class={cx("text-[13.5px] leading-[20px]", count() === 0 && props.labelClass)}>{label()}</Text>
-            </Button>
-          </Tooltip>
+          <Button tooltip={rowTooltip(<Text>{t("contextTooltips.diff.reviewSubmit")}</Text>, { side: "bottom" })}
+            testID={props.testID} size="sm" class={cx("h-7 shrink-0 gap-1.5 px-2", props.class)} accessibilityLabel={label()}>
+            <Icon name="search-eye" class="size-4" />
+            <Text class={cx("text-[13.5px] leading-[20px]", count() === 0 && props.labelClass)}>{label()}</Text>
+          </Button>
         }
       >
         <View testID={part(props.testID, "popup")}>{form()}</View>

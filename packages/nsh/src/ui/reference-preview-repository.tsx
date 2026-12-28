@@ -42,6 +42,8 @@ import { PullDetailRows } from "./reference-pull-details";
 import { repositoryTimeline } from "./reference-timeline-entries";
 import { referenceTitleKeys } from "./reference-title-keys";
 import { toast } from "./toast";
+import { rowTooltip } from "./row-tooltip";
+import { TooltipView } from "./tooltip-hold";
 import { Tooltip, TooltipPressable } from "./tooltip";
 
 type RepositoryPreviewProps = Omit<ReferencePreviewProps, "item" | "trackerDetail" | "repositoryDetail" | "trackerStateControl" | "onOpenTrackerItem" | "commentActions"> & {
@@ -190,21 +192,20 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
             align="start"
             contentClass="w-56"
             trigger={
-              <Tooltip side="bottom" sideOffset={6} content={<Text>{t("contextTooltips.tracker.changeState")}</Text>}>
-                <View
-                  testID={part(props.testID, "state-menu")}
-                  role="button"
-                  accessibilityLabel={t("references.picker.preview.stateMenuAria", { state: template(look().labelKey) })}
-                  class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <StatePill
-                    icon={look().icon}
-                    color={look().color}
-                    label={template(look().labelKey)}
-                    trailing={<Icon name="arrow-down-s" class="size-3.5 opacity-70" />}
-                  />
-                </View>
-              </Tooltip>
+              <TooltipView
+                tooltip={rowTooltip(<Text>{t("contextTooltips.tracker.changeState")}</Text>, { side: "bottom" })}
+                testID={part(props.testID, "state-menu")}
+                role="button"
+                accessibilityLabel={t("references.picker.preview.stateMenuAria", { state: template(look().labelKey) })}
+                class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <StatePill
+                  icon={look().icon}
+                  color={look().color}
+                  label={template(look().labelKey)}
+                  trailing={<Icon name="arrow-down-s" class="size-3.5 opacity-70" />}
+                />
+              </TooltipView>
             }
           >
             {props.stateMenu}

@@ -6,7 +6,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
-import { Tooltip } from "./tooltip";
+import { rowTooltip } from "./row-tooltip";
 import { takesTooltipPress } from "./tooltip-hold";
 
 export function RewindMenu(props: {
@@ -29,12 +29,17 @@ export function RewindMenu(props: {
         props.onOpenChange(next);
       }}
       trigger={(
-        <Tooltip closeOnLift={props.rowHint} sideOffset={6} content={<Text>{t("chat.messageBody.actions.revert")}</Text>}>
-          <Button testID={props.testID} variant="ghost" size="icon" class={props.triggerClass}
-            accessibilityLabel={t("chat.messageBody.actions.revertAria")}>
-            <Icon name="arrow-go-back" class={props.iconClass} />
-          </Button>
-        </Tooltip>
+        <Button
+          closeOnLift={props.rowHint}
+          tooltip={rowTooltip(<Text>{t("chat.messageBody.actions.revert")}</Text>)}
+          testID={props.testID}
+          variant="ghost"
+          size="icon"
+          class={props.triggerClass}
+          accessibilityLabel={t("chat.messageBody.actions.revertAria")}
+        >
+          <Icon name="arrow-go-back" class={props.iconClass} />
+        </Button>
       )}
     >
       {REWIND_MODES.map(({ label, files }) => (

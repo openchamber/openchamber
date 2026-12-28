@@ -152,17 +152,16 @@ export function AssistantTurnActionButtons(props: AssistantTurnActionButtonsProp
           testID={part(props.testID, "branch-menu")}
           onOpenChange={(open: boolean) => { branchOpen = open; report(); }}
           trigger={(
-            <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.branchMenu")}</Text>}>
-              <Button
-                testID={part(props.testID, "branch")}
-                size="icon"
-                variant="ghost"
-                class={cx(ICON_BUTTON, props.inFooter && FOOTER_SIZE, "text-muted-foreground hover:text-foreground")}
-                accessibilityLabel={t("chat.messageBody.actions.branchMenu")}
-              >
-                <Icon name="chat-forward" class={iconSize()} />
-              </Button>
-            </Tooltip>
+            <Button
+              tooltip={rowTooltip(<Text>{t("chat.messageBody.actions.branchMenu")}</Text>)}
+              testID={part(props.testID, "branch")}
+              size="icon"
+              variant="ghost"
+              class={cx(ICON_BUTTON, props.inFooter && FOOTER_SIZE, "text-muted-foreground hover:text-foreground")}
+              accessibilityLabel={t("chat.messageBody.actions.branchMenu")}
+            >
+              <Icon name="chat-forward" class={iconSize()} />
+            </Button>
           )}
         >
           <AnswerBranchItems
@@ -199,17 +198,16 @@ export function AssistantTurnActionButtons(props: AssistantTurnActionButtonsProp
           testID={part(props.testID, "more-menu")}
           onOpenChange={(open: boolean) => { moreOpen = open; report(); }}
           trigger={(
-            <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.moreActions")}</Text>}>
-              <Button
-                testID={part(props.testID, "more")}
-                size="icon"
-                variant="ghost"
-                class={cx(ICON_BUTTON, props.inFooter && FOOTER_SIZE, "text-muted-foreground hover:text-foreground")}
-                accessibilityLabel={t("chat.messageBody.actions.moreActions")}
-              >
-                <Icon name="more" class={iconSize()} />
-              </Button>
-            </Tooltip>
+            <Button
+              tooltip={rowTooltip(<Text>{t("chat.messageBody.actions.moreActions")}</Text>)}
+              testID={part(props.testID, "more")}
+              size="icon"
+              variant="ghost"
+              class={cx(ICON_BUTTON, props.inFooter && FOOTER_SIZE, "text-muted-foreground hover:text-foreground")}
+              accessibilityLabel={t("chat.messageBody.actions.moreActions")}
+            >
+              <Icon name="more" class={iconSize()} />
+            </Button>
           )}
         >
           <AnswerMoreItems actions={props.footerMenuActions} testID={props.testID} />
