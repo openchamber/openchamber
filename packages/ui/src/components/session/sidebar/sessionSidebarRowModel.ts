@@ -8,10 +8,9 @@ import type { NodeMark } from '@/lib/locations/nodes-store';
 import { isSessionPinned } from '@/lib/sessionPins';
 import type { RowPlace, SessionGroup, SessionNode, WorktreePin } from './types';
 import { computerHeadingRow, headedMachineOf, machineChatGroupsOf, type SessionSidebarBlock, type SessionSidebarProjectGroup } from './sessionSidebarBlocks';
-import type { ProjectSection } from './projects/sessionProjectRender';
 import { collectUnfiledRoots, compareNodes, orderRootNodes, splitSessionWorktrees } from './sessionRowWorktrees';
 import { isPinnedWorktreePlacement, worktreeForSection, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
-import { buildGroupRenderDescriptors } from './projects/sessionProjectRender';
+import { buildGroupRenderDescriptors, type ProjectSection } from './projects/sessionProjectRender';
 import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNodes, type BlockingBadgeSessionScope } from './sessions/sessionNodeItemUtils';
 import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, createFolderOwnerKeys } from './sessions/sessionFolderIdentity';
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
@@ -1092,6 +1091,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       case 'custom': appendCustom(block); break;
       case 'project-group': appendProjectGroup(block); break;
       case 'projects': appendProjects(block); break;
+      case 'no-projects': push({ kind: 'empty', key: 'sidebar:empty', estimateSize: 106, emptyKind: 'sidebar' }); break;
     }
   }
 

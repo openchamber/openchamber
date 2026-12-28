@@ -347,8 +347,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const hasNoProjects = projects.length === 0;
   const emptyState = React.useMemo(() => (hasNoProjects ? (
     <div className="flex flex-col items-center py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noProjects.title')}</p>
-      <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noProjects.description')}</p>
+      <p className="typography-meta">{t('sessions.sidebar.empty.noProjects.description')}</p>
       <Button variant="outline" size="sm" className="mt-3" onClick={() => sessionEvents.requestDirectoryDialog()}>
         <Icon name="folder-add" className="size-4" />
         {t('sessions.sidebar.header.actions.addProject')}

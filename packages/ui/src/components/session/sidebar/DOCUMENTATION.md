@@ -1677,8 +1677,12 @@ the "+" at the end of the Projects caption (and of the list by time's caption),
 always shown with its tooltip and shortcut; the last item of the composer's
 project picker (Add project…, desktop popup and phone sheet); the `add_project`
 shortcut (`mod+k o` by default, the leader's "open" key); and the new-install
-empty state's Add project button under its two lines. A group of projects the
-user made has no "+".
+empty state's Add project button under one line of text. With no projects that
+empty state takes the place of the Projects section, whatever rows are above it
+and in every grouping, once the server confirms the project list is empty. It
+has no caption or title: the button already names the project. The phone's
+drawer has Add project in its header instead. A group of projects the user made
+has no "+".
 
 Queries beginning with `ses_` match only the full session ID,
 case-insensitively and ignoring surrounding whitespace. Partial IDs and typos

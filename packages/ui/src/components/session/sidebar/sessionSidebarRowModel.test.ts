@@ -432,6 +432,7 @@ describe('buildSessionSidebarRowModel', () => {
       membership, chatGroups: new Map(), entriesById,
       pages: [],
       focusPending: undefined,
+      noProjects: false,
       names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
     });
     const input = args([project([group([node('hub-project')])]), projectFirst, projectSecond]);
@@ -1933,6 +1934,15 @@ describe('the Pages section', () => {
     input.blocks = [{ kind: 'pages', pages }, { kind: 'projects' }];
     const rows = buildSessionSidebarRowModel(input).rows;
     expect(rows.at(-1)).toMatchObject({ kind: 'empty', emptyKind: 'sidebar' });
+  });
+
+  test('with no projects, the way to add one stays below Chats', () => {
+    const input = { ...args([]), chatGroup: group([node('chat')]) };
+    input.blocks = [{ kind: 'pages', pages }, { kind: 'chats' }, { kind: 'no-projects' }];
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.some((row) => row.kind === 'activity-header' && row.activityKey === 'chats')).toBe(true);
+    expect(rows.filter((row) => row.kind === 'empty')).toMatchObject([{ emptyKind: 'sidebar' }]);
+    expect(rows.at(-1)).toMatchObject({ kind: 'empty' });
   });
 
   test('a search lists matches only, without the pages', () => {
