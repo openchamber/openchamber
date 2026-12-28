@@ -1,0 +1,57 @@
+diff --git a/crates/nsh-core/unitless.txt b/crates/nsh-core/unitless.txt
+index 354def6..889a286 100644
+--- a/crates/nsh-core/unitless.txt
++++ b/crates/nsh-core/unitless.txt
+@@ -186,6 +186,7 @@ js::host::Clamped::clamped(max)                                  # a generic num
+ js::host::Clamped::clamped(min)                                  # a generic number (a JS value, a recorded slot)
+ js::host::HostInput::as_number ->                                # a generic number (a JS value, a recorded slot)
+ mount::ImageOptions.fade_ms                                      # time
++mount::InputConfig.caret_scale                                   # a factor on the caret's height
+ mount::InputDecoration.font_scale                                # a factor on the input's font size
+ mount::ScrollBehavior.deceleration                               # a rate or a physical constant of an animation
+ mount::ScrollBehavior.max_zoom                                   # a zoom scale factor
+@@ -226,6 +227,7 @@ ops::NativeProp::ProgressInterval.0                              # time
+ ops::NativeProp::Rate.0                                          # a playback rate multiplier
+ ops::NativeProp::Volume.0                                        # audio volume, 0..1
+ ops::PayloadValue::Number.0                                      # a generic number (a JS value, a recorded slot)
++ops::Prop::CaretScale.0                                          # a factor on the caret's height
+ ops::Prop::LoadMoreAtStartThreshold.0                          # in viewport lengths (a ratio)
+ ops::Prop::LoadMoreThreshold.0                                 # in viewport lengths (a ratio)
+ ops::Prop::LongPressDelay.0                                      # time
+@@ -446,6 +448,7 @@ element::events::ScrollEvent.zoom_scale                               # a zoom s
+ element::events::VideoInfo.duration                                   # time
+ element::events::VideoProgress.current_time                           # time
+ element::events::VideoProgress.duration                               # time
++element::host::Input::caret_scale(scale)                         # a factor on the caret's height
+ element::host::Painter::miter_limit(limit)                            # a ratio of the stroke width
+ element::host::Scroll::zoom(scale)                                    # a zoom scale factor
+ element::host::Scroll::zoom_range(max)                                # a zoom scale factor
+diff --git a/crates/nsh-core/untyped.txt b/crates/nsh-core/untyped.txt
+index 2b6ac11..0af7d5f 100644
+--- a/crates/nsh-core/untyped.txt
++++ b/crates/nsh-core/untyped.txt
+@@ -1,3 +1,24 @@
+ # Public API of nsh-core with bare floats for lengths, angles and fractions, to migrate to
+ # nsh_core::geometry (geometry::unit_types, docs/dev/geometry.md "Migration"). This list only
+ # shrinks: a pull request that types an item removes its line.
++
++# input decorations: lengths in points, shared by the macOS, Windows and Linux hosts
++input_decorations::ChipFit.fill
++input_decorations::ChipFit.room
++input_decorations::fill_vertical ->
++input_decorations::fill_vertical(baseline)
++input_decorations::fill_vertical(height)
++input_decorations::fit_chip(container)
++input_decorations::fit_chip(width)
++input_decorations::fit_chip(zero)
++input_decorations::FontBox.ascent
++input_decorations::FontBox.descent
++input_decorations::FontBox.x_height
++mount::InputDecoration.height
++mount::InputDecoration.icon_inset
++mount::InputDecoration.icon_size
++mount::InputDecoration.label_inset
++mount::InputDecoration.margin
++mount::InputDecoration.max_width
++mount::InputDecoration.radius
++mount::InputDecoration.space_after
