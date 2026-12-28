@@ -35,6 +35,10 @@ describe('rankByQuery', () => {
     expect(rank(['Префикс', 'Мой новый фикс'], 'фикс')).toEqual(['Мой новый фикс', 'Префикс']);
   });
 
+  test('a match after a vowel sign ranks as mid-word', () => {
+    expect(rank(['हिन्दी', 'abc न्दी'], 'न्दी')).toEqual(['abc न्दी', 'हिन्दी']);
+  });
+
   test('single-token queries tolerate typos via fuzzy fallback', () => {
     const items = ['workspace-rail-layout', 'unrelated'];
     expect(rank(items, 'worskpace')).toEqual(['workspace-rail-layout']);
@@ -74,6 +78,15 @@ describe('matchesRankQuery', () => {
     expect(matchesRankQuery(['Prefix cleanup'], 'fix')).toBe(true);
     expect(matchesRankQuery(['Розбір бенчу'], 'бенч', SIDEBAR_SEARCH)).toBe(true);
     expect(matchesRankQuery(['Перебір'], 'бір', SIDEBAR_SEARCH)).toBe(false);
+  });
+
+  test('a combining mark is part of the word, an emoji is not', () => {
+    expect(matchesRankQuery(['हिन्दी'], 'न्दी', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['مُحَمَّد'], 'حَمَّد', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['שָׁלוֹם'], 'לוֹם', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['re\u0301sume\u0301'], 'sume', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['⚡\uFE0Ffix'], 'fix', SIDEBAR_SEARCH)).toBe(true);
+    expect(matchesRankQuery(['1\uFE0F\u20E3fix'], 'fix', SIDEBAR_SEARCH)).toBe(true);
   });
 
   test('a word and number in any script does not match on the number alone', () => {

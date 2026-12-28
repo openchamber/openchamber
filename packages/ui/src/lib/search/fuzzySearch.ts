@@ -46,7 +46,7 @@ const RANK_TOKEN_MISS = Number.POSITIVE_INFINITY;
 const tokenizeRankQuery = (query: string): string[] =>
   query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
-const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+const WORD_CHARACTER = /(?!\p{Variation_Selector})[\p{L}\p{N}\p{Mn}\p{Mc}]/u;
 
 const compactText = (value: string): string =>
   value.normalize('NFC').replace(/(?:[^\p{L}\p{M}\p{N}]|\p{Script=Inherited})+/gu, '');
