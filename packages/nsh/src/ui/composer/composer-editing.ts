@@ -35,6 +35,8 @@ import { DraftHistory } from "./history";
 import { sessionLink, suggestionsFor, type Suggestion } from "./suggestions";
 import { createCompletedMentions, resolveTrigger, type Trigger } from "./triggers";
 
+const FIELD_END = 0x7fffffff;
+
 export function createComposerEditing(props: ComposerProps) {
   let input: InputRef | undefined;
   const draft = signal(props.initialText ?? "");
@@ -402,6 +404,18 @@ export function createComposerEditing(props: ComposerProps) {
     input.insertText(text);
     if (selected) input.setSelection(selected.start, selected.end);
   };
+  let firstTyped: string | null = null;
+  const typeFirst = (text: string, removed: string, focus: boolean) => edit(() => {
+    const kept = untracked(draft);
+    const before = firstTyped !== null && kept.startsWith(firstTyped) ? firstTyped : kept;
+    const from = before.endsWith(removed) ? before.length - removed.length : before.length;
+    firstTyped = before.slice(0, from) + text;
+    if (!text && !removed) return "done";
+    const end = firstTyped.length + kept.length - before.length;
+    write(text, { over: { from, to: before.length }, focus, select: { start: end, end } });
+    if (hasInput()) input?.setSelection(FIELD_END, FIELD_END);
+    return "changes";
+  });
   const insertAtCaret = (text: string) => edit(() => {
     write(text);
     return "changes";
@@ -468,7 +482,7 @@ export function createComposerEditing(props: ComposerProps) {
   return {
     edit, files, canSend, chipPointer, draft, mentionEntries, cited, history, restoreMentions, completedMentions, notifyAttachments,
     pool, notice, trigger, moveSelection, decorate, expanded, shell, caretEdge, activeFocus, composing, externalTrigger,
-    suggestionPlacement, insertAtCaret, write, dismissed, suggestions, highlighted, applyCompletion, pick, hasContent, dragging,
+    suggestionPlacement, insertAtCaret, typeFirst, write, dismissed, suggestions, highlighted, applyCompletion, pick, hasContent, dragging,
     visible, focused, open, mentions, showLinkChip, editorHeight, cancelEdits, suggestionHeight, largeText, tokenMeasure,
     decorations, textHeight, dismissedMentions, waitFor, hearChange, updateTrigger, caretStale, caret, localCaret, inputOrigin, inputWidth, report,
     get attachmentDraftGeneration() { return attachmentDraftGeneration; },
@@ -479,6 +493,7 @@ export function createComposerEditing(props: ComposerProps) {
     set selection(value: typeof selection) { selection = value; },
     get suggestionScroll() { return suggestionScroll; },
     set suggestionScroll(value: typeof suggestionScroll) { suggestionScroll = value; },
+    forgetFirstTyped() { firstTyped = null; },
     get lastTypingEnd() { return lastTypingEnd; },
     set lastTypingEnd(value: typeof lastTypingEnd) { lastTypingEnd = value; },
     get programmatic() { return programmatic; },

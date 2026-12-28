@@ -28,7 +28,7 @@ export const setComposerKeyRedirect = (next: ComposerKeys | null): void => {
 
 const typeFirstKeys = (text: string, removed: string): boolean => {
   if (!shown?.types || !shown.shows()) return false;
-  if (text || removed) shown.types(text, removed, !otherFieldHasKeyboard() && !untracked(() => dialogOpen() || menuOpen()));
+  shown.types(text, removed, !otherFieldHasKeyboard() && !untracked(() => dialogOpen() || menuOpen()));
   return true;
 };
 

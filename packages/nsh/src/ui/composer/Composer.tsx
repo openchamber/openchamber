@@ -49,7 +49,7 @@ export type ComposerApi = EditorFilesApi & {
   pickFiles: () => Promise<void>;
   pickPhoto: () => Promise<void>;
   redirectKey: (event: KeyEvent) => boolean;
-  typeAtEnd: (text: string, removed: string, focus: boolean) => void;
+  typeFirst: (text: string, removed: string, focus: boolean) => void;
   insertText: (text: string) => void;
   insertInline: (text: string) => void;
   setText: (text: string) => void;
@@ -267,12 +267,7 @@ export function Composer(props: ComposerProps) {
       if (platform.os !== "web") insertAtCaret(event.key);
       return true;
     },
-    typeAtEnd: (text, removed, focus) => editing.edit(() => {
-      const kept = untracked(draft);
-      const from = kept.endsWith(removed) ? kept.length - removed.length : kept.length;
-      editing.write(text, { over: { from, to: kept.length }, focus });
-      return "changes";
-    }),
+    typeFirst: editing.typeFirst,
     insertText: insertAtCaret,
     insertInline: files.insertInline,
     historySearchQuery: () => (open() || files.offered() ? null : untracked(draft).slice(editing.selection.start, editing.selection.end)),
@@ -291,6 +286,7 @@ export function Composer(props: ComposerProps) {
       chipPointer.hide();
       completedMentions.clear();
       files.forgetPastedIds();
+      editing.forgetFirstTyped();
       trigger.set(null);
       draft.set(text);
       restoreMentions(mentionEntries());
@@ -304,6 +300,7 @@ export function Composer(props: ComposerProps) {
       restoreMentions(message.confirmedMentions);
       completedMentions.clear();
       files.forgetPastedIds();
+      editing.forgetFirstTyped();
       draft.set(message.text);
       pool.set(message.attachments);
       const start = selectText ? 0 : message.text.length;
