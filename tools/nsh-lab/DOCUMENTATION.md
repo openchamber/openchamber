@@ -1,6 +1,6 @@
 # Maintaining the NSH lab
 
-[START.md](START.md) owns the author workflow. The [command map](README.md) links to the [loop reference](loop/README.md). This page follows one change from a Mac copy through the Linux worker (BB) to the next test baseline.
+The [`nsh-dev` skill](../../.agents/skills/nsh-dev/SKILL.md) owns the author workflow. Its [command map](../../.agents/skills/nsh-dev/references/commands.md) links to the [loop reference](loop/README.md). This page follows one change from a Mac copy through the Linux worker (BB) to the next test baseline.
 
 ## Copy and worker lifetime
 

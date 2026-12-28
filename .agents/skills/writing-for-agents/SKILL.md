@@ -91,6 +91,8 @@ For a behavior comparison, use fresh runs on the same realistic request before a
 | Shared UI API, runtime boundaries and the five-runtime assessment | `ui-api-decoupling` |
 | WebSocket/SSE and private relay mechanics | `relay-transport` |
 | Electron native ownership and privilege boundary | `desktop-shell` |
+| NSH port: edit loop, proof, landing, engine patches and packages | `nsh-dev` |
+| NSH port: planning rounds, watching agents, closing and reporting | `nsh-lead` |
 | UI tokens, primitives, icons, and animation styling | `theme-system` |
 | Visual language and interaction patterns: depth, surfaces, stability, sizing, composition, density | `openchamber-ui-guidance` |
 | Layout direction: logical sides, physical exceptions, and direction-aware geometry | `rtl-layout` |

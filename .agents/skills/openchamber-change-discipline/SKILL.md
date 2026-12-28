@@ -7,7 +7,7 @@ description: Use when implementing, fixing, refactoring, or otherwise modifying 
 
 ## Choosing a check
 
-For NSH use the [lab workflow](../../../tools/nsh-lab/START.md) in place of the general checkout and check commands below.
+For NSH use the [`nsh-dev` workflow](../nsh-dev/SKILL.md) in place of the general checkout and check commands below.
 
 For wording alone use the context check in root `AGENTS.md`. Trace affected callers and contracts far enough to choose a check that would catch a break. For differences between runtimes see [Name The Surfaces Before Editing](../ui-api-decoupling/SKILL.md#name-the-surfaces-before-editing).
 

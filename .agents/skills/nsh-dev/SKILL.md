@@ -1,0 +1,126 @@
+---
+name: nsh-dev
+description: Use when changing, testing, comparing, reviewing, landing or packaging the NSH port (branch `port/nsh`), or resuming such work. Covers any edit under `packages/nsh`, `patches/nsh`, `ext/openchamber-native` or `tools/nsh-lab`, the `loop` and `land` commands, pairs against React, engine patches, the landing queue, and Mac, Windows and Linux packages of the NSH app.
+---
+
+# Working on the NSH port
+
+NSH draws the OpenChamber interface without React. The port repeats what React does in `packages/ui`, and a change is proven by playing the same steps in both apps.
+
+`loop` below is `~/.openchamber-nsh/loop` and `land` is `~/.openchamber-nsh/land/land`. Neither is on `PATH`. Run them from your landing copy.
+
+| When | Read |
+|---|---|
+| You need a command that is not on this page | [Command map](references/commands.md) |
+| A landing waits, is refused or taken back, a cut is on, or a test is flaky | [Landing queue](references/landing.md) |
+| The edit is Rust or an engine patch | [Rust and engine patches](references/engine-patches.md) |
+| You build or click through a desktop package | [Desktop packages](references/desktop-packages.md) |
+| You touch the build server, the second Mac or the Windows laptop | [Machines](references/machines.md), facts that expire |
+| You plan the work of others or decide what proves a change | the `nsh-lead` skill |
+
+Your task is a filled [fix brief](../../../tools/nsh-lab/BRIEF.md)? Follow the brief. It has the same rules in short.
+
+## Rules
+
+- **Edit only in your landing copy.** `~/projects/openchamber-nsh` is the lead's, for reading, and can be days behind the branch. Read instructions and code in your copy.
+- **Nothing is built, installed, type-checked or tested on the maintainer's Mac.** `loop` does it on the build server.
+- **Stop only what is yours**, with `loop stop` or by a PID you recorded. `pkill` and `killall` end other agents' work.
+- Leave `~/projects/openchamber`, `main`, `bohdan/dev`, `~/.ssh` and the `cleanup-20261218` folders on every machine alone.
+- Add no dependencies. Publish only through the queue, to `port/nsh`. Ask Bohdan before an issue, a PR or a message outside.
+- **A tool cannot do what you need? Stop and ask the lead.** A private build or a server of your own takes the memory and disk of everybody, and its result proves nothing to the queue.
+
+## From an edit to its result
+
+### 1. Take a copy
+
+```sh
+~/.openchamber-nsh/land/land copy my-topic
+cd ~/.openchamber-nsh/land/copies/my-topic
+```
+
+One copy per task. If one with your name exists, look at `git status` there first: it may hold work that did not land. Stay on your base while you work, because the queue puts your change on top of what others land. Run `loop update` when you need their work or a command says that you both edited a file.
+
+### 2. See what is wrong
+
+```sh
+loop compare UNIT        # looks: every difference from React in one table
+loop probe start         # behavior: both apps stay open and take single steps
+loop probe 'await side.click({ label: "Settings" })'
+```
+
+A unit is a folder of `packages/nsh/units`. `compare` does not see borders, corners, shadows, icons or motion.
+
+### 3. Write a short scenario of your own
+
+Take the closest file in `tools/nsh-lab/loop/scenarios`, or save your probe steps with `loop probe save FILE`. Keep it to the steps that show your change: a whole-suite scenario costs minutes for every edit. [How to write one](../../../tools/nsh-lab/loop/README.md#scenarios).
+
+Record what a person sees with `note`. Use `motion` for anything that opens, closes, moves or answers the pointer. Note only facts that stay the same from run to run.
+
+### 4. Edit, then look again
+
+```sh
+loop test tests/ui/button.test.tsx                  # the test files of what you touched
+loop try tools/nsh-lab/loop/scenarios/composer.mjs --only recall
+```
+
+`loop try` plays only NSH, against React's kept answer. It is the quick look after each edit and no proof for a landing. Play a new scenario with it until it reaches its end. After an edit of React, the server or Rust use `loop pair`.
+
+### 5. Land
+
+```sh
+land finish -m "fix(nsh): what a person sees" --test tests/ui/button.test.tsx --pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
+```
+
+It runs lint, types, the tests and the pair at the same time and submits. Don't run them yourself before it. It picks the NSH tests of your edit, never those of `packages/ui`: name these with `--test`. Several scenarios go in one `--only a,b`.
+
+Run it as a background command of your harness, never with `&` or `nohup`, and end your turn. Its end wakes you. The last line is `LANDED` with the commit or `REFUSED` with the reason. `land status my-topic` says where it is.
+
+Look at the pictures of the pair as well as its lines. Both apps can be wrong in the same way.
+
+## What is fast, what is slow, and why
+
+Measured in December 2026. Ask `land status` for today's landing times.
+
+| Step | Time | Why |
+|---|---|---|
+| Edit to result with `loop try` | 14 to 17 s | Your files are bundled over a compiled base, and only NSH plays |
+| One test file | 5 s, up to 38 s if it opens the whole chat | |
+| `loop pair`, one short scenario | 16 to 60 s | `motion` plays the apps one after the other |
+| Small landing from `land finish` | about 3 min at the median | The queue itself takes about a minute |
+| Rust of ours | 1 to 2 min for each step more | Cargo compiles our crate |
+| Engine patch | several minutes more | The patched crates and all that use them compile again |
+| Mac package, quick / full | 84 s / 5 to 8 min | Full compiles with link-time optimization |
+| Windows package, full | 1 h 15 min to 2 h | See [Desktop packages](references/desktop-packages.md) |
+
+So try an idea in TypeScript before Rust, name your tests and your scenario, and gather engine edits into one landing.
+
+## How much proof
+
+| Change | Proof |
+|---|---|
+| Small: looks, spacing, wording, one component | Its own tests and one pair, both in one `land finish`. No second round, no `--wide`, no reviewer |
+| Code shared by three or more screens, shared state, sync, security, engine patches, the landing tools, or over 150 lines outside tests | The same, `loop test --wide`, and one review of the finished diff |
+| Engine patch that moves text or changes the value of a field | The above and a trial on a Mac **before** landing. The web pair cannot show what AppKit does |
+| Markdown only | No pair and no tests |
+
+- **A defect that comes only sometimes.** Force the order with a delay, a held response or a paused timer, so that it fails every time without the fix. Then `loop pair FILE --before HEAD` once is the proof. A row of lucky passes proves nothing. Only if it cannot be forced: `loop pair FILE --chance "LINE"`, which works out how many plays the fix needs.
+- **Speed is timed after the landing**, never as its proof: the edit loop runs a slow engine. Compare old and new in 20 plays that take turns, because the load of the server moves single runs. `loop` has no timing command since 27 December 2026, so agree with the lead on what measures it. `loop pair FILE --only NAME --profile` shows where time goes, not how long it takes.
+- **One review.** Run `land finish --no-submit ...`, then the reviewer runs `land review` in the copy and reads the diff it names. After the fixes the same command names only what changed since, once. The author decides what is still in dispute and says why in `-m`. A declined security finding goes to the lead.
+- **After a move to a newer base** repeat only what `loop update` says no longer counts.
+- `--same-drawing "reason"` keeps the last pair after an edit that draws the same. `--accept-diff "reason"`, on `land submit`, is for a difference that you looked at and want.
+
+## Traps
+
+- **`loop test` ends with 0 for `KNOWN` failures.** Read the lines. `NEW` and `UNSTABLE` are yours, `KILLED FOR MEMORY` and `LOST` are the machine's. [All labels](../../../tools/nsh-lab/loop/tests/README.md).
+- **A stale base.** If `land status` says `BASE BEHIND`, new copies start from old code. A difference may be one that is already repaired: compare with `--sides react,nsh,tip`.
+- **React in a comparison is `packages/ui` inside the port**, as merged from main on 19 December 2026 with a few fixes since. The released app can behave differently.
+- **Never run `du`, `find` or `grep -r` over `~/oc-workers` or the home folder on the build server.** Mounted copies make it millions of files, and everybody's commands slow down. Name the folder you need.
+- **OpenCode freezes on Linux when no inotify instance is free.** A server that hangs at start is this before it is your edit. `/health` then says `openCodeWatchShortage`.
+- **A copy is not a store.** It goes an hour after its change landed. Files made with `loop sh` exist only on the server and expire.
+- After a refusal, fix the cause it names. The same command again without an edit gives the same answer.
+
+## Find what the code does not say
+
+- `packages/nsh/DOCUMENTATION.md` is over 300 KB. `grep -n '^#'` it and read one section. The same goes for `packages/nsh/DESKTOP.md`.
+- The nearest `DOCUMENTATION.md` under `packages/nsh/src/app/*` owns the rules of that part.
+- How the lab works inside: [its documentation](../../../tools/nsh-lab/DOCUMENTATION.md).

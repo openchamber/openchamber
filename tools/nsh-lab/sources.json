@@ -6,23 +6,23 @@
     },
     "BRIEF.md": {
       "executable": false,
-      "sha256": "cfa251986aa5a9c9c2e3add5f726ff150d6d524f256deb70d59a7ac47ca3a9bc"
+      "sha256": "4155d7f65c12145733652484dc38ada6f5973028c4b284f5df566d778f9e7f7a"
     },
     "DOCUMENTATION.md": {
       "executable": false,
-      "sha256": "2ebef3833074cd12c32286b8746f317ec521e530eef9e09f0c2b6b82423b791e"
+      "sha256": "52c3c1f6598723d92af8fb438e530146d89ca554c05fce06a3ce262b045f316b"
     },
     "README.md": {
       "executable": false,
-      "sha256": "28f618f66ef8e0a1e898288cd6871a342036de417ac8ebc263170e6da0d14183"
+      "sha256": "eeb0ace6ed01e35b47a0e2d36063e2639985e6cd2e7e8d7f4a4f1992b7c94234"
     },
     "START.md": {
       "executable": false,
-      "sha256": "6583a023c5c060398c3b6cc19b764ff79cb2aeeb8db923459d48eda2eef124c2"
+      "sha256": "3f88f9d5e59ad44f6cfe7f527b4443b280a00a8b8d49ec43cb251f4a2ed1751c"
     },
     "adapters.md": {
       "executable": false,
-      "sha256": "fb172cfcb9aac8518071ca272146808a01989bbf3cae24fa87a29c9fd68a6ed0"
+      "sha256": "d3b4290c5e5e6a6abf42d30c5864bfdd74d8d8d2d6a00a93363a5018ee4b1030"
     },
     "bootstrap/README.md": {
       "executable": false,
@@ -954,7 +954,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "102e2ab8bcc8674205e9d52ee9446a021b5ae966ebf6d8dc20ee94e4f4ba8542"
+      "sha256": "75a4b1d82d59a91c10716367c2119416cd43a9ceb88ea8dfd72e51522e754f0a"
     },
     "land/build": {
       "executable": true,
@@ -1242,7 +1242,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "06c6677ea4bc56a4d187ff1b6b5b2f279a7723bc1d434056898ac229211918c3"
+      "sha256": "9ffb61fb1d9605a31b4098380fd8681de66946f6f87eac01b7d71b2ae0277283"
     },
     "loop/admission.py": {
       "executable": false,
@@ -1443,6 +1443,10 @@
     "loop/scenarios/dictation-palette-voice.mjs": {
       "executable": false,
       "sha256": "b8a42e74e08b34ba7845282de7c26f44dc7431fe991fb550a4e7ecd67a19bc50"
+    },
+    "loop/scenarios/edge-keyboard.mjs": {
+      "executable": false,
+      "sha256": "5422e5a8794e1d3d5d77f1596c67cac22b40b60a6d1fc283e2cc88b32fde245b"
     },
     "loop/scenarios/editor-find.mjs": {
       "executable": false,
@@ -1720,6 +1724,10 @@
       "executable": false,
       "sha256": "fae5da03adfe590076c965e4b4562fc1698b7eda3c60ff4d37315d3a456d2d18"
     },
+    "loop/scenarios/restored-draft.mjs": {
+      "executable": false,
+      "sha256": "d66300af32d2c0be16185de4ee6bdfdc489b8b8e1320fc1f6ed585478962daa8"
+    },
     "loop/scenarios/retired-model.mjs": {
       "executable": false,
       "sha256": "c11e196e1afd1477ab0dbec1283ecce34be43ded487ad223d783808ac1a80062"
@@ -1884,6 +1892,10 @@
       "executable": false,
       "sha256": "00746ad447ff68ffc72e1b988a08c8b0f42ef6a4aca2fe516ce83bc6e63c5f83"
     },
+    "loop/scenarios/subagent-row.mjs": {
+      "executable": false,
+      "sha256": "c78a1317664a2600bcb275caa2ee003cdc2a3b5b1bf97737f03349e4c673fc35"
+    },
     "loop/scenarios/switch.mjs": {
       "executable": false,
       "sha256": "c17d670c3feb13a6f2fda50711c0750d4b9568e6d457e8d62956ba76c7a3e134"
@@ -1891,6 +1903,10 @@
     "loop/scenarios/tablet-git-rows.mjs": {
       "executable": false,
       "sha256": "0c47af3f40cb0774cf62bdd1f16ac7ca6388a68150f5b6d42e2ed12dbad93178"
+    },
+    "loop/scenarios/terminal-look.mjs": {
+      "executable": false,
+      "sha256": "96a62b2aebc3e3ec34f620387994b48cf4d533ce00ae3c26bdb5297ebe885a49"
     },
     "loop/scenarios/terminal-width.mjs": {
       "executable": false,

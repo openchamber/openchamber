@@ -4,7 +4,7 @@ Use `communication-style` for human-facing text. Use the reader's preferred lang
 
 ## Working a Change
 
-For NSH planning, edits, checks or a resumed handoff, start with [the lab workflow](tools/nsh-lab/START.md). It sets the port's checkout, validation and publishing rules. See the [command map](tools/nsh-lab/README.md) for individual tasks.
+For work on the NSH port (`packages/nsh`, `tools/nsh-lab`, branch `port/nsh`) load the `nsh-dev` skill first. It sets the port's checkout, validation and publishing rules. To plan or coordinate that work load `nsh-lead` too.
 
 `openchamber-change-discipline` covers proof and isolation. Skill descriptions in `.agents/skills/*/SKILL.md` point to guidance for specific changes. The nearest `DOCUMENTATION.md` under `packages/` and package `README.md` explain contracts the code leaves implicit. Match advice to the runtime, branch and operation.
 

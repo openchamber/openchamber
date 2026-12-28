@@ -1,6 +1,6 @@
 # Fix brief
 
-The lead fills the first block and pastes the whole file as the task. It replaces reading START.md and the READMEs.
+The lead fills the first block and pastes the whole file as the task. It replaces reading the `nsh-dev` skill and the READMEs.
 
 - **Wrong now / right:** what NSH shows and what React shows, in one sentence each
 - **NSH:** `path:line` of the code to change, 3 files at most

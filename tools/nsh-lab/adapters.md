@@ -1,6 +1,6 @@
 # Legacy offline adapters
 
-For work on the port use [the edit loop](START.md). The instructions below describe the separate offline lab and its saved drafts.
+For work on the port use [the `nsh-dev` skill](../../.agents/skills/nsh-dev/SKILL.md). The instructions below describe the separate offline lab and its saved drafts.
 
 ## First installation
 
@@ -227,7 +227,7 @@ cd "$LAB/servers" && ./space destroy BOX
 
 After 12 idle seconds the servers stop. `list` wakes the same copy. The box expires 15 minutes after creation, even if active.
 
-Open these links from the Mac copy of `START.md`:
+Open these links from a Mac copy of `tools/nsh-lab`:
 
 - [Private servers](servers/README.md): session operations, cleanup and migration checks.
 - [Visual differences](gallery/CAUSES.md): investigate synthetic frame pairs and check suspected causes.
