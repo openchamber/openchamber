@@ -5,7 +5,7 @@ import type { SessionClient } from '../openchamber-sessions/opencode-client-cont
 import type { IndexedSession } from '../session-index/index.js';
 import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 
-export const AGENT_CONTEXT_TOKENS = 160_000;
+export const LEAD_CONTEXT_TOKENS = 160_000;
 const RETRY_MS = 10 * 60_000;
 
 const stepSchema = z.object({
@@ -29,16 +29,16 @@ export const createAgentCompaction = ({ events, indexed, compact, readSettings, 
   const asked = new Map<string, number>();
   const endedLarge = new Set<string>();
 
-  const runsForAgent = (sessionId: string) => {
+  const isTopLead = (sessionId: string) => {
     const session = indexed(sessionId);
-    return Boolean(session && !session.archived
-      && (session.leadDirectory !== null || session.poolId || session.kind === OPERATOR_CHILD_KIND || session.kind === 'workflow-agent'));
+    return Boolean(session && !session.archived && session.leadDirectory !== null
+      && !session.poolId && session.kind !== OPERATOR_CHILD_KIND && session.kind !== 'workflow-agent');
   };
 
   const ask = async (sessionId: string) => {
     asked.set(sessionId, now());
     try {
-      if (indexed(sessionId)?.leadDirectory != null && (await readSettings()).leadsAutoCompact === false) return;
+      if ((await readSettings()).leadsAutoCompact === false) return;
       await compact(sessionId);
     } catch (error) {
       console.warn(`[agent-context] could not compact ${sessionId}:`, error instanceof Error ? error.message : String(error));
@@ -56,7 +56,7 @@ export const createAgentCompaction = ({ events, indexed, compact, readSettings, 
     const step = stepSchema.safeParse(payload);
     if (!step.success) return;
     const { sessionID, finish, tokens } = step.data.data;
-    if (tokens.input + tokens.cache.read + tokens.cache.write <= AGENT_CONTEXT_TOKENS || !runsForAgent(sessionID)) return;
+    if (tokens.input + tokens.cache.read + tokens.cache.write <= LEAD_CONTEXT_TOKENS || !isTopLead(sessionID)) return;
     if (now() - (asked.get(sessionID) ?? -Infinity) < RETRY_MS) return;
     if (finish === 'stop' && !endedLarge.has(sessionID)) {
       endedLarge.add(sessionID);

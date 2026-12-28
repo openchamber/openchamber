@@ -459,7 +459,7 @@ page and lets other clients pay only for the digest they already show.
   has run out (the model's cache lifetime plus 30 seconds; when the lifetime is
   unknown, 5 minutes for a Claude model and an hour for any other). The global
   `leadsAutoCompact` setting (Settings → Chat → Leads) turns off this sleep
-  compaction and, for leads only, the one at 160k tokens (`../agent-context/`).
+  compaction and the one at 160k tokens (`../agent-context/`).
   It is read from `settings.json` on every sleep,
   before any other read or request, so turning it off stops a lead already
   waiting. A missing file or key means on; a read that fails skips that sleep
