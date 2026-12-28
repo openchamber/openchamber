@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { TableDelimiter } from "@/components/views/files/previews/delimitedText";
@@ -74,6 +74,7 @@ export type ArtifactPreviewArgs = {
   files: { uploadFile?: unknown };
   tableContent?: () => JSX.Element;
   mediaContent?: () => JSX.Element;
+  documentContent?: () => JSX.Element;
   t?: unknown;
 };
 
@@ -106,19 +107,54 @@ export function FileMediaPreview(props: { args: () => ArtifactPreviewArgs }) {
   );
 }
 
-export function useArtifactPreview(args: ArtifactPreviewArgs) {
-  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, readDataPieces, saveOfficeBytes } = args.fileAssets;
-  const { artifactSize, fileContent, fileError, fileLoading } = args.fileDocument;
-  const { reloadSelectedFile } = args.fileFreshness;
-  const { isMermaid, isNotebook, isSelectedFont, isSelectedImage, isSelectedMedia, isSelectedPdf, isSvgSource, isTable, isUnsupportedBinary } = args.fileKinds;
-  const { imageNeighbors } = args.imageNavigation;
-  const { suppressFileLoadingIndicator } = args.layout;
-  const { selectedFile, selectedFileIsOutsideWorkspace } = args.tabs;
-  const { mermaidViewMode, tableViewMode } = args.viewModes;
+type DocumentKind = "pdf" | "font" | "archive" | "data" | "office";
 
-  const previewBoundary = (preview: JSX.Element) => (
+export function documentKindOf({ fileAssets, fileDocument, fileKinds, tabs }: ArtifactPreviewArgs): DocumentKind | null {
+  const path = tabs.selectedFile?.path;
+  if (!path || (fileKinds.isSelectedImage && !fileKinds.isSvgSource)) return null;
+  if (fileKinds.isSelectedPdf) return "pdf";
+  if (fileKinds.isSelectedMedia) return null;
+  if (fileKinds.isSelectedFont) return "font";
+  if (!fileKinds.isUnsupportedBinary) return null;
+  const size = fileDocument.artifactSize ?? 0;
+  if (isArchiveFile(path) && size <= MAX_OFFICE_PREVIEW_BYTES) return "archive";
+  if ((isDataFile(path) || isDelimitedTableFile(path)) && size <= fileAssets.maxDataBytes) return "data";
+  return isOfficePreviewFile(path) && size <= MAX_OFFICE_PREVIEW_BYTES ? "office" : null;
+}
+
+export function FileDocumentPreview(props: { kind: DocumentKind; args: () => ArtifactPreviewArgs }) {
+  const assets = () => props.args().fileAssets;
+  const file = untracked(() => props.args().tabs.selectedFile);
+  const name = file?.name ?? "";
+  const path = file?.path ?? "";
+  const sizeBytes = computed(() => props.args().fileDocument.artifactSize);
+  const src = computed(() => assets().pdfSrc);
+  const loadDataBytes: ArtifactPreviewArgs["fileAssets"]["loadDataBytes"] = (path, signal) => untracked(assets).loadDataBytes(path, signal);
+  const loadOfficeBytes: ArtifactPreviewArgs["fileAssets"]["loadOfficeBytes"] = (path, signal) => untracked(assets).loadOfficeBytes(path, signal);
+  const readDataPieces: ArtifactPreviewArgs["fileAssets"]["readDataPieces"] = (path, signal, onPiece) => untracked(assets).readDataPieces(path, signal, onPiece);
+  const savable = computed(() => Boolean(props.args().files.uploadFile) && !props.args().tabs.selectedFileIsOutsideWorkspace);
+  const save: SaveBytes = (target, bytes) => untracked(assets).saveOfficeBytes?.(target, bytes) ?? Promise.resolve(false);
+  const bounded = (preview: JSX.Element) => (
     <ErrorBoundary fallback={<ContentState title={t("filesView.error.previewUnavailable")} />}>{preview}</ErrorBoundary>
   );
+  switch (untracked(() => props.kind)) {
+    case "pdf": return <PdfArtifact src={src()} name={name} sizeBytes={sizeBytes()} download={assets().downloadButton} />;
+    case "font": return <FontArtifact src={src()} path={path} loadBytes={loadDataBytes} name={name} sizeBytes={sizeBytes()} />;
+    case "archive": return <ArchiveArtifact name={name} path={path} sizeBytes={sizeBytes()} loadBytes={loadOfficeBytes} actions={assets().binaryFileActions} />;
+    case "data": return bounded(<DataFileArtifact name={name} path={path} sizeBytes={sizeBytes()} readPieces={readDataPieces} openDocument={openDataFileDocument} actions={assets().binaryFileActions} />);
+    case "office": return bounded(<OfficeArtifact name={name} path={path} sizeBytes={sizeBytes()} loadBytes={loadOfficeBytes} actions={assets().binaryFileActions} onSave={savable() ? save : undefined} />);
+  }
+}
+
+export function useArtifactPreview(args: ArtifactPreviewArgs) {
+  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading } = args.fileAssets;
+  const { artifactSize, fileContent, fileError, fileLoading } = args.fileDocument;
+  const { reloadSelectedFile } = args.fileFreshness;
+  const { isMermaid, isNotebook, isSelectedImage, isSelectedMedia, isSvgSource, isTable, isUnsupportedBinary } = args.fileKinds;
+  const { imageNeighbors } = args.imageNavigation;
+  const { suppressFileLoadingIndicator } = args.layout;
+  const { selectedFile } = args.tabs;
+  const { mermaidViewMode, tableViewMode } = args.viewModes;
 
   const renderImageArtifact = (file: FileNode, chrome: ImageChrome) => (
     <ImageArtifact
@@ -139,31 +175,12 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
         fullscreen: args.imageFullscreen.available ? { active: false, toggle: () => args.imageFullscreen.setOpen(true) } : undefined,
       });
     }
-    if (isSelectedPdf) return <PdfArtifact src={pdfSrc} name={file.name} sizeBytes={artifactSize} download={downloadButton} />;
+    const documentKind = documentKindOf(args);
+    if (documentKind) return args.documentContent?.() ?? <FileDocumentPreview kind={documentKind} args={() => args} />;
     if (isSelectedMedia) {
       return args.mediaContent?.() ?? <FileMediaPreview args={() => args} />;
     }
-    if (isSelectedFont) return <FontArtifact src={pdfSrc} path={file.path} loadBytes={loadDataBytes} name={file.name} sizeBytes={artifactSize} />;
     if (isUnsupportedBinary) {
-      const officeTooLarge = artifactSize !== null && artifactSize > MAX_OFFICE_PREVIEW_BYTES;
-      if (isArchiveFile(file.path) && !officeTooLarge) {
-        return <ArchiveArtifact name={file.name} path={file.path} sizeBytes={artifactSize} loadBytes={loadOfficeBytes} actions={binaryFileActions} />;
-      }
-      if ((isDataFile(file.path) || isDelimitedTableFile(file.path)) && !(artifactSize !== null && artifactSize > maxDataBytes)) {
-        return previewBoundary(<DataFileArtifact name={file.name} path={file.path} sizeBytes={artifactSize} readPieces={readDataPieces} openDocument={openDataFileDocument} actions={binaryFileActions} />);
-      }
-      if (isOfficePreviewFile(file.path) && !officeTooLarge) {
-        return previewBoundary(
-          <OfficeArtifact
-            name={file.name}
-            path={file.path}
-            sizeBytes={artifactSize}
-            loadBytes={loadOfficeBytes}
-            actions={binaryFileActions}
-            onSave={args.files.uploadFile && !selectedFileIsOutsideWorkspace ? saveOfficeBytes : undefined}
-          />,
-        );
-      }
       return (
         <BinaryArtifact
           name={file.name}

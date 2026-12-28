@@ -1,4 +1,4 @@
-import { computed, Text, View } from "nsh";
+import { computed, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { FilesViewProps as ReactFilesViewProps } from "@/components/views/files/view/fileViewTypes";
@@ -17,7 +17,7 @@ import { FileMarkdownPreview, renderFileMarkdownPreview } from "./render-file-ma
 import { FileSourceEditor, renderFileSourceEditor } from "./render-file-source-editor";
 import { renderFileTreePanel } from "./render-file-tree-panel";
 import { FileViewerShell } from "./render-file-viewer";
-import { FileMediaPreview, FileTablePreview, useArtifactPreview } from "./use-artifact-preview";
+import { documentKindOf, FileDocumentPreview, FileMediaPreview, FileTablePreview, useArtifactPreview } from "./use-artifact-preview";
 import { useFileAssets } from "./use-file-assets";
 import { useFileCanvas, useFileCanvasState } from "./use-file-canvas";
 import { useFileComments } from "./use-file-comments";
@@ -168,7 +168,17 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     void mediaPath();
     return <FileMediaPreview args={tableArgs} />;
   });
-  const artifacts = computed(() => useArtifactPreview({ ...tableArgs(), tableContent, mediaContent }));
+  const documentKey = computed(() => {
+    const { fileDocument, tabs } = b().artifacts;
+    const kind = fileDocument.fileLoading || fileDocument.fileError || assets().isPdfAssetAuthLoading ? null : documentKindOf(tableArgs());
+    return kind ? `${kind}:${fileDocument.fileContentRevision}:${tabs.selectedFile?.path}` : null;
+  });
+  const documentContent = computed(() => {
+    void sourceKey();
+    const kind = documentKey() && untracked(() => documentKindOf(tableArgs()));
+    return kind ? <FileDocumentPreview kind={kind} args={tableArgs} /> : null;
+  });
+  const artifacts = computed(() => useArtifactPreview({ ...tableArgs(), tableContent, mediaContent, documentContent }));
   const toolbar = useFileToolbar({
     get draft() { return b().toolbar.draft; },
     get fileKinds() { return b().toolbar.fileKinds; },

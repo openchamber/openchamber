@@ -3,6 +3,7 @@ import type { FileNode } from "@/components/views/files/view/fileViewTypes";
 export const FILES_UNIT = "files-view";
 export const ROOT = "/workspace/native-files-fixture";
 export const FILE: FileNode = { path: `${ROOT}/README.txt`, name: "README.txt", type: "file", extension: "txt" };
+export const ARCHIVE: FileNode = { path: `${ROOT}/notes.zip`, name: "notes.zip", type: "file", extension: "zip" };
 export const TEXT = "The file view keeps its editor and toolbar together.\nSecond line to edit.";
 export const READ_ERROR = "The fixture file could not be read.";
 

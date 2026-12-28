@@ -7,8 +7,9 @@ import type { RuntimeAPIs } from "@/lib/api/types";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 
 import { showLocale } from "../../src/lib/i18n";
+import { Button } from "../../src/ui/button";
 import { FilesView, type FilesViewBindings } from "../../src/ui/files-view";
-import { FILE, FILES_UNIT, filesState, READ_ERROR, ROOT, TEXT } from "../../src/ui/files-view.states";
+import { ARCHIVE, FILE, FILES_UNIT, filesState, READ_ERROR, ROOT, TEXT } from "../../src/ui/files-view.states";
 import { probe } from "../probe";
 
 const noop = () => undefined;
@@ -26,7 +27,10 @@ const viewModes = {
 export function FilesViewFixture() {
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   const state = filesState(String(host.params.unit ?? ""));
-  const selected = signal<FileNode | null>(state.selected || state.reopen ? FILE : null);
+  const archive = host.params.archive === "true";
+  const selected = signal<FileNode | null>(archive ? ARCHIVE : state.selected || state.reopen ? FILE : null);
+  const shown = signal(state.visible);
+  const revision = signal(0);
   const mobileFile = signal(state.reopen === true);
   const draftText = signal(TEXT);
   const showSearch = signal(false);
@@ -46,7 +50,7 @@ export function FilesViewFixture() {
     get editorDocumentPath() { return selected()?.path ?? null; },
     get loadedFilePath() { return state.loading || state.error ? null : selected()?.path ?? null; },
     get filePositionKey() { return selected()?.path ?? ""; },
-    fileContentRevision: 0, artifactSize: TEXT.length, desktopImageSrc: "", lastLoadedFileStatRef: { current: null },
+    get fileContentRevision() { return revision(); }, artifactSize: TEXT.length, desktopImageSrc: "", lastLoadedFileStatRef: { current: null },
     pendingPathMoveRef: { current: null }, setFileError: noop,
   };
   const tabs = {
@@ -68,7 +72,7 @@ export function FilesViewFixture() {
     canEdit: true, canCopyPath: false, isTextFile: true, canUseShikiFileView: false, canMountCanvas: false, hasCanvas: false, binaryCanvas: false,
     guestFileEditor: null, get displaySelectedPath() { return selected()?.path ?? ""; }, hasUnknownEncoding: false, suggestExcalidrawExtension: false,
     isDrawio: false, isHtml: false, isJson: false, isMarkdown: false, isSelectedFont: false, isSelectedImage: false, isSelectedMedia: false,
-    isSelectedPdf: false, isSelectedSvg: false, isTable: false, isMermaid: false, isNotebook: false, isSelectedVideo: false, isSvgSource: false, isUnsupportedBinary: false,
+    isSelectedPdf: false, isSelectedSvg: false, isTable: false, isMermaid: false, isNotebook: false, isSelectedVideo: false, isSvgSource: false, isUnsupportedBinary: archive,
   };
   const editDraft = (content: string) => { draftText.set(content); probe(`edit:${content}`)(); };
   const fileSaving = { editDraft, readFileStat: async () => null, saveNow: async () => true, isDirty: false, saveDraft: async () => true };
@@ -89,7 +93,7 @@ export function FilesViewFixture() {
   };
   const imageFullscreen = { available: false, open: false, setOpen: noop };
   const bindings: FilesViewBindings = {
-    assets: { draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, runtime },
+    assets: { draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, runtime, host: { runtimeFetch: (_path, { query }) => { probe(`read:${query.path}`)(); return new Promise(noop); } } },
     comments: { draft, editor, fileDocument, tabs },
     preview: { draft, editor, fileDocument, fileEditorExtensions: { editorCode: null }, fileKinds, filePreviewModes, markdownPreview, scope, tabs, themes: { currentTheme: { metadata: { variant: "light" } } }, viewModes },
     toolbar: { draft, fileKinds, viewModes, diagram, editor, filePreviewModes, externalActions, fileSaving, tabs, runtime },
@@ -122,9 +126,20 @@ export function FilesViewFixture() {
     discard: () => ({ closeState: { confirmDiscardOpen: false, setConfirmDiscardOpen: noop }, draft, fileClosing: { askedDraftClose: null, discardAndContinue: noop, discardDraftsAndClose: noop, saveAndContinue: complete, saveDraftsAndClose: complete, savingDrafts: false } }),
     imageFullscreen: (artifacts) => ({ artifacts, fileDocument, imageFullscreen, tabs }),
   };
+  const boundAgain = (): FilesViewBindings => ({
+    ...bindings,
+    assets: { ...bindings.assets, tabs: { ...tabs, resolveFileReadOptions: () => ({ allowOutsideWorkspace: false }) } },
+    artifacts: { ...bindings.artifacts },
+  });
   return () => ready() ? (
     <View testID="fixture" class="bg-background" style={{ width: state.width ?? 680, height: 460, direction: state.locale === "ar" ? "rtl" : "ltr" }}>
-      <FilesView testID={FILES_UNIT} visible={state.visible} isMobile={state.mobile} showMobilePageContent={mobileFile()} bindings={bindings} />
+      <FilesView testID={FILES_UNIT} visible={shown()} isMobile={state.mobile} showMobilePageContent={mobileFile()} bindings={shown() === false && archive ? boundAgain() : bindings} />
+      {archive ? (
+        <View class="absolute bottom-0 left-0 flex-row">
+          <Button testID="files-toggle" label="Toggle the panel" onPress={() => shown.set(shown() === false)} />
+          <Button testID="files-changed" label="Change the file" onPress={() => revision.set(revision() + 1)} />
+        </View>
+      ) : null}
     </View>
   ) : null;
 }

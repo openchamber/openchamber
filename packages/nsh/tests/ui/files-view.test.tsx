@@ -1,7 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
-import { FILE, FILES_UNIT, READ_ERROR } from "../../src/ui/files-view.states";
+import { ARCHIVE, FILE, FILES_UNIT, READ_ERROR } from "../../src/ui/files-view.states";
 import reactDark from "../../units/files-view/react.dark.layout.json";
 import reactLight from "../../units/files-view/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -77,6 +77,19 @@ describe("FilesView", () => {
     const failed = await open("error");
     expect(failed.count(id("source"))).toBe(0);
     expect(failed.texts()).toContain(READ_ERROR);
+  });
+
+  test("hiding and showing the panel reads an open archive once, a changed file is read again", async () => {
+    const app = await openUnit(FILES_UNIT, {}, { archive: "true" });
+    const reads = () => probeCount(app, `read:${ARCHIVE.path}`);
+    await app.waitUntil(() => reads() > 0);
+    await app.press("id:files-toggle");
+    await app.press("id:files-toggle");
+    await app.wait(100);
+    expect(reads()).toBe(1);
+    await app.press("id:files-changed");
+    await app.waitUntil(() => reads() > 1);
+    expect(reads()).toBe(2);
   });
 
   test("in the phone tree, selecting a file opens its own viewer", async () => {
