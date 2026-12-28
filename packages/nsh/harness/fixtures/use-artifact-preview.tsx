@@ -16,6 +16,7 @@ const argsFor = (state: UseArtifactPreviewState): ArtifactPreviewArgs => ({
     imageSrc: "",
     isPdfAssetAuthLoading: false,
     loadDataBytes: async () => new Uint8Array(),
+    readDataPieces: async () => {},
     loadOfficeBytes: async () => new Uint8Array(),
     maxDataBytes: 1_000_000,
     pdfSrc: "",

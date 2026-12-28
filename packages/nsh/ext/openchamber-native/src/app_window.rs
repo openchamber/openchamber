@@ -152,8 +152,8 @@ pub(crate) fn left(id: u32) {
     }
 }
 
-/// From the first use of messages on, a window that goes is let go of.
-fn watch() {
+/// From the first use of messages or data files on, a window that goes is let go of.
+pub(crate) fn watch() {
     thread_local!(static WATCHED: Cell<bool> = const { Cell::new(false) });
     if !WATCHED.replace(true) {
         #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

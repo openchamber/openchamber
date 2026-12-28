@@ -17,6 +17,7 @@ const PAYLOAD_INPUTS = [
   "package.json", "postcss.config.js", "bun.lock", "bun-patches", "scripts",
   "packages/web", "packages/electron", "packages/sdk", "packages/ui", "packages/extensions", "packages/account-core",
   "packages/nsh/tools/desktop/packaging.mjs", "packages/nsh/tools/desktop/server-archive.mjs", "packages/nsh/tools/desktop/server-modules.mjs",
+  "packages/nsh/scripts/desktop-documents.mjs", "packages/nsh/scripts/document-bundle.mjs", "packages/nsh/scripts/document-reader.mjs",
 ];
 const WEB_SOURCES = [
   "packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "postcss.config.js", "bun.lock", "bun-patches",
@@ -103,6 +104,7 @@ export async function serverPayload() {
     await copy(join(electron, "resources/opencode-server"), join(target, "opencode-server"));
     await copy(join(electron, "resources/ripgrep"), join(target, "ripgrep"));
     await copy(join(web, "build/server/built-in-extensions"), join(target, "built-in-extensions"));
+    await step("server: data files", () => run("bun", [join(nsh, "scripts/desktop-documents.mjs"), target], { cwd: nsh }));
     await step("server: modules", () => copyModules(join(target, "node_modules")));
     if (windows) await step("server: archive", () => archiveServerModules(target));
     if (changed) {

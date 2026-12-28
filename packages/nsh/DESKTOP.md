@@ -170,6 +170,7 @@ The NSH app starts and keeps its OpenChamber server as the packaged Electron app
 | `service.mjs` and its chunks | `packages/electron/scripts/bundle-main.mjs`'s service entry, with the web server bundled in place (`bundle-web-server.mjs`) |
 | `server-modules-<hash>.bin`, `server-modules.mjs`, `service-<hash>.mjs` | Windows only: `tools/desktop/server-archive.mjs`, after everything else is in the folder (see First start on Windows) |
 | `server-build.json` | written by `bundle-main.mjs`, the server half of `buildId` |
+| `documents.mjs`, `documents.wasm` | the reader of SQLite, Parquet and large CSV files, written by `bun scripts/desktop-documents.mjs <payload>` |
 | `web/` | the web UI build (`OPENCHAMBER_SERVICE_DIST_DIR`): the server still serves it to browsers on the LAN and to paired phones |
 | `built-in-extensions/` | `@openchamber/web/build/server/built-in-extensions` |
 | `opencode-server/` | the bundled OpenCode server tree the Electron build uses, including `serve.mjs` and `assets/manifest.json` |

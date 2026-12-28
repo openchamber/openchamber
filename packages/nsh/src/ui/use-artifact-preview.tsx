@@ -13,6 +13,7 @@ import { BinaryArtifact } from "./binary-artifact";
 import { Button } from "./button";
 import { ContentLoadingState, ContentState } from "./content-state";
 import { DataFileArtifact } from "./data-file-artifact";
+import type { ReadPieces } from "./data-file-artifact";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { FontArtifact } from "./font-artifact";
 import { Icon } from "./icon";
@@ -43,6 +44,7 @@ export type ArtifactPreviewArgs = {
     isPdfAssetAuthLoading: boolean;
     loadDataBytes: LoadBytes;
     loadOfficeBytes: LoadBytes;
+    readDataPieces: ReadPieces;
     maxDataBytes: number;
     pdfSrc: string;
     rawAsset: { renew: () => Promise<string> };
@@ -105,7 +107,7 @@ export function FileMediaPreview(props: { args: () => ArtifactPreviewArgs }) {
 }
 
 export function useArtifactPreview(args: ArtifactPreviewArgs) {
-  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, saveOfficeBytes } = args.fileAssets;
+  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, readDataPieces, saveOfficeBytes } = args.fileAssets;
   const { artifactSize, fileContent, fileError, fileLoading } = args.fileDocument;
   const { reloadSelectedFile } = args.fileFreshness;
   const { isMermaid, isNotebook, isSelectedFont, isSelectedImage, isSelectedMedia, isSelectedPdf, isSvgSource, isTable, isUnsupportedBinary } = args.fileKinds;
@@ -148,7 +150,7 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
         return <ArchiveArtifact name={file.name} path={file.path} sizeBytes={artifactSize} loadBytes={loadOfficeBytes} actions={binaryFileActions} />;
       }
       if ((isDataFile(file.path) || isDelimitedTableFile(file.path)) && !(artifactSize !== null && artifactSize > maxDataBytes)) {
-        return previewBoundary(<DataFileArtifact name={file.name} path={file.path} sizeBytes={artifactSize} loadBytes={loadDataBytes} openDocument={openDataFileDocument} actions={binaryFileActions} />);
+        return previewBoundary(<DataFileArtifact name={file.name} path={file.path} sizeBytes={artifactSize} readPieces={readDataPieces} openDocument={openDataFileDocument} actions={binaryFileActions} />);
       }
       if (isOfficePreviewFile(file.path) && !officeTooLarge) {
         return previewBoundary(

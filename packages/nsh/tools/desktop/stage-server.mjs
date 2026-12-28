@@ -20,6 +20,8 @@ const required = [
   `node${exe}`,
   "service.mjs",
   "server-build.json",
+  "documents.mjs",
+  "documents.wasm",
   join("web", "index.html"),
   join("opencode-server", "serve.mjs"),
   join("opencode-server", "assets", "manifest.json"),

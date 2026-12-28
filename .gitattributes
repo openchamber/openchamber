@@ -22,3 +22,7 @@
 *.woff binary
 *.woff2 binary
 *.pdf binary
+
+# Data files the reader tests open.
+*.parquet binary
+*.sqlite binary

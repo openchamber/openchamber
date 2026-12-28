@@ -1107,7 +1107,7 @@ fn launch_env(launch: &Launch) -> Vec<(String, String)> {
     env
 }
 
-fn server_dir() -> Option<PathBuf> {
+pub(crate) fn server_dir() -> Option<PathBuf> {
     if let Some(dir) =
         std::env::var_os("OPENCHAMBER_NSH_SERVER_DIR").map(PathBuf::from).filter(|dir| !dir.as_os_str().is_empty())
     {

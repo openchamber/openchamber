@@ -84,7 +84,7 @@ assert.equal((await readFile(nodeExe)).subarray(0, 2).toString(), "MZ", "opencha
 const payloadFiles = await walk(payload);
 const sidecarFiles = await walk(sourcesDir);
 assert.deepEqual(sidecarFiles, payloadFiles, "sidecar file set differs from staged payload");
-const requiredSidecar = ["node.exe", "service.mjs", "server-build.json", "web/index.html", "opencode-server/serve.mjs", "opencode-server/assets/manifest.json"];
+const requiredSidecar = ["node.exe", "service.mjs", "server-build.json", "documents.mjs", "documents.wasm", "web/index.html", "opencode-server/serve.mjs", "opencode-server/assets/manifest.json"];
 let payloadHash = createHash("sha256");
 const sidecarHashes = [];
 for (const rel of payloadFiles) {

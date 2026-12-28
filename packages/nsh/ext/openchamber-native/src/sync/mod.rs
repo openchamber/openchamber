@@ -479,6 +479,7 @@ fn update_status(f: impl Fn(&mut Status)) {
 /// Lets go of what a window that closed had in Rust.
 pub(crate) fn window_closed(window: u32) {
     crate::routes::close_window(window);
+    crate::documents::window_closed(window);
     app_window::run_for(window, || {
         crate::transcript::store::forget_window();
         with_store(Store::leave);

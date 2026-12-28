@@ -1432,6 +1432,10 @@
       "executable": false,
       "sha256": "3c6d24287a191402fc57c3d8b2dc4035cc71f7ae5fe732a89e982cfa332d4993"
     },
+    "loop/scenarios/data-files.mjs": {
+      "executable": false,
+      "sha256": "1932588bbb11aec7cd3e9f76e561f3e28b4ec3c90e65abf101e15a9c41d5cdaf"
+    },
     "loop/scenarios/dialog-growth.mjs": {
       "executable": false,
       "sha256": "973ce0ec45b5ecee1bfee1f53f3cf5e0cdc892e2c0887e2f09310e1f33e92e82"
@@ -2466,7 +2470,7 @@
     },
     "native/windows/verify-windows.mjs": {
       "executable": false,
-      "sha256": "d89884220f76b3ad49047890128f6d302cd929b61335cc7947679daa08068d9c"
+      "sha256": "db2a99d52f0f7b4bd2fc2bf65bfbd519fd97603466c8572d60f00380fa27efe5"
     },
     "native/windows/verify_tree.py": {
       "executable": false,

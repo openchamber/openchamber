@@ -13,7 +13,7 @@ import { TableGrid } from "./table-artifact";
 import { Textarea } from "./textarea";
 import { Tooltip } from "./tooltip";
 
-type LoadBytes = (path: string, signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
+export type ReadPieces = (path: string, signal: AbortSignal, onPiece: (bytes: Uint8Array<ArrayBuffer>) => Promise<void>) => Promise<void>;
 
 export type DataArtifactTable = {
   columns: string[];
@@ -33,15 +33,15 @@ export type SqliteDocument = {
   close: () => Promise<void> | void;
 };
 
-export type DataFileDocument = { status: "sqlite"; document: SqliteDocument } | { status: "table"; table: DataArtifactTable };
-export type OpenDataFileDocument = (args: { path: string; loadBytes: LoadBytes; rowCap: number; signal: AbortSignal }) => Promise<DataFileDocument>;
+export type DataFileDocument = { status: "sqlite"; document: SqliteDocument } | { status: "table"; table: DataArtifactTable } | { status: "unsupported" };
+export type OpenDataFileDocument = (args: { path: string; readPieces: ReadPieces; rowCap: number; signal: AbortSignal }) => Promise<DataFileDocument>;
 type Opened = DataFileDocument | { status: "loading" } | { status: "failed" };
 
 export type DataFileArtifactProps = {
   name: string;
   path: string;
   sizeBytes: number | null;
-  loadBytes: LoadBytes;
+  readPieces: ReadPieces;
   actions?: JSX.Element;
   openDocument?: OpenDataFileDocument;
   defaultQueryOpen?: boolean;
@@ -195,7 +195,7 @@ function SqliteView(props: { path: string; document: SqliteDocument; sizeBytes: 
 export function DataFileArtifact(props: DataFileArtifactProps) {
   const state = signal<Opened>({ status: "loading" });
   effect(() => {
-    const { path, loadBytes, openDocument } = props;
+    const { path, readPieces, openDocument } = props;
     const controller = new AbortController();
     let sqlite: SqliteDocument | undefined;
     const close = (document: SqliteDocument) => { void Promise.resolve().then(() => document.close()).catch(() => {}); };
@@ -204,7 +204,7 @@ export function DataFileArtifact(props: DataFileArtifactProps) {
       state.set({ status: "failed" });
       return;
     }
-    void openDocument({ path, loadBytes, rowCap: DEFAULT_TABLE_ROW_CAP, signal: controller.signal }).then(
+    void openDocument({ path, readPieces, rowCap: DEFAULT_TABLE_ROW_CAP, signal: controller.signal }).then(
       (opened) => {
         if (controller.signal.aborted) {
           if (opened.status === "sqlite") close(opened.document);
@@ -228,6 +228,8 @@ export function DataFileArtifact(props: DataFileArtifactProps) {
           <ContentLoadingState testID={props.testID ? `${props.testID}-loading` : undefined} label={t("filesView.artifact.state.loading")} />
         ) : opened.status === "failed" ? (
           <BinaryArtifact name={props.name} path={props.path} sizeBytes={props.sizeBytes} download={props.actions} description={t("filesView.artifact.data.unreadable")} />
+        ) : opened.status === "unsupported" ? (
+          <BinaryArtifact name={props.name} path={props.path} sizeBytes={props.sizeBytes} download={props.actions} />
         ) : opened.status === "sqlite" ? (
           <SqliteView path={props.path} document={opened.document} sizeBytes={props.sizeBytes} defaultQueryOpen={props.defaultQueryOpen} testID={props.testID} />
         ) : (

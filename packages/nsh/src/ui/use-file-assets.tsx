@@ -19,6 +19,7 @@ import { getImageMimeType } from "@/lib/toolHelpers";
 
 import { translate as translateKey, type t as translate } from "../lib/i18n";
 import { Button } from "./button";
+import type { ReadPieces } from "./data-file-artifact";
 import { Icon } from "./icon";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
@@ -178,7 +179,7 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
     </Tooltip>
   ) : null;
 
-  const fetchRawFile = React.useCallback(async (path: string, signal: AbortSignal): Promise<Response> => {
+  const fetchRawFile = React.useCallback(async (path: string, signal: AbortSignal, streamed = false): Promise<Response> => {
     const readOptions = resolveFileReadOptions(path);
     if (!host.runtimeFetch) throw new Error(t("filesView.error.readFileFailed"));
     const response = await host.runtimeFetch("/api/fs/raw", {
@@ -188,6 +189,7 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
         path,
         allowOutsideWorkspace: readOptions.allowOutsideWorkspace ? "true" : undefined,
         directory: root || undefined,
+        download: streamed ? "true" : undefined,
       },
     });
     if (!response.ok) throw new Error(t("filesView.error.readFileFailed"));
@@ -255,6 +257,26 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
     return new Uint8Array(await blob.arrayBuffer());
   }, [fetchRawFile, readBlob, maxDataBytes]);
 
+  const readDataPieces = React.useCallback<ReadPieces>(async (path, cancel, onPiece) => {
+    const signal = timeoutSignal(cancel, 300_000);
+    const response = await fetchRawFile(path, signal, true);
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        total += value.byteLength;
+        if (total > maxDataBytes) throw new Error(assetAuthErrorFallback);
+        await onPiece(new Uint8Array(value));
+        if (signal.aborted) throw signal.reason;
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+  }, [assetAuthErrorFallback, fetchRawFile, maxDataBytes]);
+
   const exportDocument = async (format: "docx" | "pdf" | "xlsx") => {
     if (!selectedFile || !host.loadDocumentExport) return;
     const { markdownToDocx, markdownToPrintableHtml, printHtml, rowsToXlsx } = await host.loadDocumentExport();
@@ -316,6 +338,6 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
   return {
     assetAuthErrorFallback, htmlPreview, htmlPreviewFrameRef, htmlPreviewAnnotation,
     canAnnotateHtmlPreview, annotateWhenLoadedRef, rawAsset, isPdfAssetAuthLoading, imageSrc, pdfSrc, downloadButton,
-    loadCanvasBytes, maxDataBytes, loadOfficeBytes, loadDataBytes, exportDocument, saveOfficeBytes, binaryFileActions, tableDelimiter,
+    loadCanvasBytes, maxDataBytes, loadOfficeBytes, loadDataBytes, readDataPieces, exportDocument, saveOfficeBytes, binaryFileActions, tableDelimiter,
   };
 }

@@ -14,16 +14,17 @@ import { probe } from "../probe";
 function FixtureFile({ state }: { state: DataFileArtifactState }) {
   const { id, kind } = state;
   const path = signal(state.path);
-  const loadBytes: DataFileArtifactProps["loadBytes"] = async (name) => {
+  const readPieces: DataFileArtifactProps["readPieces"] = async (name, _signal, onPiece) => {
     probe(`${id}:load:${name}`)();
-    if (kind === "loading") return new Promise<Uint8Array<ArrayBuffer>>(() => {});
+    if (kind === "loading") return new Promise<void>(() => {});
     if (kind === "failed") throw new Error("Unreadable");
-    return Uint8Array.from(new TextEncoder().encode(dataFileCsv));
+    await onPiece(Uint8Array.from(new TextEncoder().encode(dataFileCsv)));
   };
   const openDocument: OpenDataFileDocument = async (args) => {
-    const bytes = await args.loadBytes(args.path, args.signal);
+    let text = "";
+    await args.readPieces(args.path, args.signal, async (bytes) => { text += new TextDecoder().decode(bytes); });
     if (kind !== "sqlite" || args.path.endsWith("/replacement.csv")) {
-      const next = parseDelimitedText(new TextDecoder().decode(bytes), ",", args.rowCap);
+      const next = parseDelimitedText(text, ",", args.rowCap);
       return { status: "table", table: { ...next, columns: next.header } };
     }
     return { status: "sqlite", document: {
@@ -56,7 +57,7 @@ function FixtureFile({ state }: { state: DataFileArtifactState }) {
           name={state.name}
           path={path()}
           sizeBytes={state.sizeBytes}
-          loadBytes={loadBytes}
+          readPieces={readPieces}
           openDocument={openDocument}
           defaultQueryOpen={state.showQuery}
           actions={<Button testID={`${id}-download`} label="Download file" size="xs" onPress={probe(`${id}:download`)} />}
