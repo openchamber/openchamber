@@ -56,6 +56,7 @@ export const parseModelRecord = (value: JsonValue | undefined): HarnessModel | n
   if (!provider || !id) return null;
   const name = parseJsonString(record.name) ?? id;
   const contextWindow = parseJsonNumber(record.contextWindow);
+  const maxTokens = parseJsonNumber(record.maxTokens);
   const metadata: Record<string, JsonValue> = {};
   metadata.provider = provider;
   metadata.modelId = id;
@@ -66,7 +67,16 @@ export const parseModelRecord = (value: JsonValue | undefined): HarnessModel | n
     label: name.includes('/') ? name : `${provider}/${name}`,
     metadata,
   };
-  if (contextWindow !== null) model.contextWindowMaxTokens = contextWindow;
+  if (contextWindow !== null && contextWindow > 0) model.contextWindowMaxTokens = contextWindow;
+  if (maxTokens !== null && maxTokens > 0) model.maxOutputTokens = maxTokens;
+  if (Array.isArray(record.input)) {
+    const modalities: string[] = [];
+    for (const entry of record.input) {
+      const modality = parseJsonString(entry);
+      if (modality && !modalities.includes(modality)) modalities.push(modality);
+    }
+    if (modalities.length > 0) model.inputModalities = modalities;
+  }
   return model;
 };
 

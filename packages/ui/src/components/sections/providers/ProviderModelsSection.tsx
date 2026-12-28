@@ -18,11 +18,8 @@ import type { Model } from '@/lib/opencode/model';
 type ProviderModelVisibility = ReturnType<typeof useProviderModelVisibility>;
 
 const formatTokens = (value?: number | null) => {
-  if (typeof value !== 'number' || Number.isNaN(value)) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return null;
-  }
-  if (value === 0) {
-    return '0';
   }
   const formatted = formatCompactNumber(value);
   return formatted.endsWith('.0') ? formatted.slice(0, -2) : formatted;

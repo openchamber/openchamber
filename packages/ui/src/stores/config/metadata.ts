@@ -142,6 +142,105 @@ const soleEntryByModelId = (metadata: ReadonlyMap<string, ModelMetadata>): Reado
     return byModelId;
 };
 
+const positiveLimitNumber = (value: number | undefined | null): number | undefined => (
+    value != null && Number.isFinite(value) && value > 0 ? value : undefined
+);
+
+type ModelLimitFallback = { context?: number; output?: number };
+type ModelLimitCounts = { context: Map<number, number>; output: Map<number, number> };
+
+const limitIndexByMetadata = new WeakMap<MetadataMap, Map<string, ModelLimitFallback>>();
+
+const metadataEntryModelId = (key: string): string => {
+    const separator = key.indexOf('/');
+    return separator >= 0 ? key.slice(separator + 1) : key;
+};
+
+const metadataModelIdCandidates = (modelId: string | undefined): string[] => {
+    if (!modelId) return [];
+    const candidates: string[] = [];
+    const add = (value: string) => {
+        const trimmed = value.trim();
+        if (trimmed && !candidates.includes(trimmed)) candidates.push(trimmed);
+    };
+    add(modelId);
+    const slash = modelId.lastIndexOf('/');
+    if (slash >= 0) add(modelId.slice(slash + 1));
+    for (const candidate of [...candidates]) {
+        const hyphenated = candidate.replaceAll('.', '-');
+        if (hyphenated !== candidate) add(hyphenated);
+    }
+    return candidates;
+};
+
+const incrementLimitCount = (counts: Map<number, number>, value: number | undefined) => {
+    if (value === undefined) return;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+};
+
+const pickConsensusLimit = (counts: Map<number, number>): number | undefined => {
+    let best: number | undefined;
+    let bestCount = -1;
+    for (const [value, count] of counts) {
+        if (count > bestCount || (count === bestCount && (best === undefined || value > best))) {
+            best = value;
+            bestCount = count;
+        }
+    }
+    return best;
+};
+
+const buildLimitFallbackIndex = (metadata: MetadataMap): Map<string, ModelLimitFallback> => {
+    const raw = new Map<string, ModelLimitCounts>();
+    for (const [key, entry] of metadata) {
+        const ids = new Set<string>();
+        const keyModelId = metadataEntryModelId(key);
+        if (keyModelId) ids.add(keyModelId);
+        if (entry.id) ids.add(entry.id);
+        if (ids.size === 0) continue;
+        const context = positiveLimitNumber(entry.limit?.context);
+        const output = positiveLimitNumber(entry.limit?.output);
+        if (context === undefined && output === undefined) continue;
+        for (const id of ids) {
+            let counts = raw.get(id);
+            if (!counts) {
+                counts = { context: new Map(), output: new Map() };
+                raw.set(id, counts);
+            }
+            incrementLimitCount(counts.context, context);
+            incrementLimitCount(counts.output, output);
+        }
+    }
+    const index = new Map<string, ModelLimitFallback>();
+    for (const [id, counts] of raw) {
+        const entry: ModelLimitFallback = {};
+        const context = pickConsensusLimit(counts.context);
+        const output = pickConsensusLimit(counts.output);
+        if (context !== undefined) entry.context = context;
+        if (output !== undefined) entry.output = output;
+        if (entry.context !== undefined || entry.output !== undefined) index.set(id, entry);
+    }
+    return index;
+};
+
+const findModelLimitFallback = (
+    metadata: MetadataMap,
+    ...modelIds: Array<string | undefined>
+): ModelLimitFallback | undefined => {
+    let index = limitIndexByMetadata.get(metadata);
+    if (!index) {
+        index = buildLimitFallbackIndex(metadata);
+        limitIndexByMetadata.set(metadata, index);
+    }
+    for (const modelId of modelIds) {
+        for (const candidate of metadataModelIdCandidates(modelId)) {
+            const found = index.get(candidate);
+            if (found) return found;
+        }
+    }
+    return undefined;
+};
+
 const findDescriptiveMetadata = (
     metadata: ReadonlyMap<string, ModelMetadata>,
     model: ProviderModel,
@@ -172,16 +271,18 @@ export const resolveModelMetadata = (
 
     if (cached) {
         if (!model) return cached;
+        const liveContext = positiveLimitNumber(model.limit?.context);
+        const liveOutput = positiveLimitNumber(model.limit?.output);
         const releaseDate = runtimeModelReleaseDate(model.time?.released);
-        const hasLiveLimits = model.limit.context > 0;
-        if (!hasLiveLimits && !releaseDate) return cached;
+        if (liveContext === undefined && liveOutput === undefined && !releaseDate) return cached;
         const metadata: ModelMetadata = { ...cached };
-        if (hasLiveLimits) {
-            metadata.limit = {
-                ...cached.limit,
-                context: model.limit.context,
-                output: model.limit.output,
-            };
+        if (liveContext !== undefined || liveOutput !== undefined) {
+            const context = liveContext ?? positiveLimitNumber(cached.limit?.context);
+            const output = liveOutput ?? positiveLimitNumber(cached.limit?.output);
+            const limit: NonNullable<ModelMetadata['limit']> = { ...cached.limit };
+            if (context !== undefined) limit.context = context;
+            if (output !== undefined) limit.output = output;
+            metadata.limit = limit;
         }
         if (releaseDate) metadata.release_date = releaseDate;
         return metadata;
@@ -194,8 +295,21 @@ export const resolveModelMetadata = (
     }
     const derived = deriveModelMetadata(providerId, model);
     const descriptive = findDescriptiveMetadata(modelsMetadata, model, provider?.canonical);
-    if (!descriptive) return derived;
+    const fallbackLimits = findModelLimitFallback(modelsMetadata, model.modelID, model.id);
+    const context = positiveLimitNumber(derived.limit?.context)
+        ?? positiveLimitNumber(descriptive?.limit?.context)
+        ?? fallbackLimits?.context;
+    const output = positiveLimitNumber(derived.limit?.output)
+        ?? positiveLimitNumber(descriptive?.limit?.output)
+        ?? fallbackLimits?.output;
     const supplemented: ModelMetadata = { ...derived };
+    if (context !== undefined || output !== undefined) {
+        supplemented.limit = {
+            context: context ?? positiveLimitNumber(derived.limit?.context) ?? 0,
+            output: output ?? positiveLimitNumber(derived.limit?.output) ?? 0,
+        };
+    }
+    if (!descriptive) return supplemented;
     const knowledge = normalizeOptionalString(descriptive.knowledge);
     if (knowledge) supplemented.knowledge = knowledge;
     if (!supplemented.release_date) {

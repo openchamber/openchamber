@@ -137,6 +137,36 @@ describe('models catalogue', () => {
     expect(metadata.current().size).toBe(5);
   });
 
+  test('fills missing model limits from the catalogue while keeping live provider values', async () => {
+    answer = () => Response.json({
+      openai: { id: 'openai', models: { 'gpt-5': { id: 'gpt-5', name: 'GPT-5', limit: { context: 400000, output: 128000 } } } },
+      gateway: { id: 'gateway', models: { 'gpt-5': { id: 'gpt-5', name: 'GPT-5 via gateway', limit: { context: 400000, output: 128000 } } } },
+    });
+    const codexModel = { ...model('harness:codex', 'gpt-5'), limit: { context: 272000, output: 0 } };
+    const acpModel = model('harness:acp', 'gpt-5');
+    const providers = [
+      provider('harness:codex', [codexModel]),
+      provider('harness:acp', [acpModel]),
+    ];
+    const metadata = await load(providers);
+    await settled();
+    expect(resolveModelMetadata(metadata.current(), providers, 'harness:codex', 'gpt-5')?.limit)
+      .toEqual({ context: 272000, output: 128000 });
+    expect(resolveModelMetadata(metadata.current(), providers, 'harness:acp', 'gpt-5')?.limit)
+      .toEqual({ context: 400000, output: 128000 });
+  });
+
+  test('keeps descriptive output limits when a provider reports zero output', () => {
+    const cached = new Map([['openai/gpt-5', {
+      id: 'gpt-5',
+      providerId: 'openai',
+      limit: { context: 400000, output: 128000 },
+    }]]);
+    const providers = [provider('openai', [{ ...model('openai', 'gpt-5'), limit: { context: 272000, output: 0 } }])];
+    expect(resolveModelMetadata(cached, providers, 'openai', 'gpt-5')?.limit)
+      .toEqual({ context: 272000, output: 128000 });
+  });
+
   test('a failed read is not repeated until the providers load again', async () => {
     answer = () => new Response('no', { status: 502 });
     const metadata = await load(configured);

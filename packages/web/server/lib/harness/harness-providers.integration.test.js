@@ -159,6 +159,11 @@ describe('harness providers', () => {
     const claude = byId.get('claude');
     expect(claude).toMatchObject({ kind: 'claude', source: 'builtin', status: 'ready', enabled: true });
     expect(claude.catalog.models.map((model) => model.id)).toEqual(['default', 'sonnet']);
+    expect(claude.catalog.models[0]).toMatchObject({
+      contextWindowMaxTokens: 200000,
+      maxOutputTokens: 128000,
+      inputModalities: ['text', 'image'],
+    });
     expect(claude.catalog.modes.map((mode) => mode.id)).toEqual(['plan', 'default', 'acceptEdits', 'auto', 'bypassPermissions']);
     expect(claude.catalog.defaultModeId).toBe('auto');
     expect(claude.catalog.thinkingOptions.map((option) => option.id)).toEqual(['low', 'medium', 'high']);
@@ -166,6 +171,11 @@ describe('harness providers', () => {
     const codex = byId.get('codex');
     expect(codex).toMatchObject({ kind: 'codex', status: 'ready' });
     expect(codex.catalog.models.map((model) => model.id)).toEqual(['gpt-5', 'gpt-5-mini']);
+    expect(codex.catalog.models[0]).toMatchObject({
+      contextWindowMaxTokens: 272000,
+      inputModalities: ['text', 'image'],
+    });
+    expect(codex.catalog.models[1].contextWindowMaxTokens).toBe(128000);
     expect(codex.catalog.models[0].thinkingOptions.map((option) => option.id)).toEqual(['low', 'medium', 'high']);
     expect(codex.catalog.modes.map((mode) => mode.id)).toEqual(['auto', 'auto-review', 'full-access']);
     expect(codex.catalog.defaultModelId).toBe('gpt-5');
@@ -181,12 +191,21 @@ describe('harness providers', () => {
     const omp = byId.get('omp');
     expect(omp).toMatchObject({ kind: 'omp', status: 'ready' });
     expect(omp.catalog.models.map((model) => model.id)).toEqual(['fake/model-a', 'fake/model-b']);
+    expect(omp.catalog.models[0]).toMatchObject({
+      contextWindowMaxTokens: 128000,
+      maxOutputTokens: 32768,
+    });
     expect(omp.catalog.modes.map((mode) => mode.id)).toEqual(['full', 'write', 'ask']);
     expect(omp.catalog.defaultThinkingOptionId).toBe('medium');
 
     const muse = byId.get('muse');
     expect(muse).toMatchObject({ kind: 'muse', status: 'ready' });
     expect(muse.catalog.models.map((model) => model.id)).toEqual(['muse/pro', 'muse/fast']);
+    expect(muse.catalog.models[0]).toMatchObject({
+      description: 'Muse flagship model',
+      contextWindowMaxTokens: 128000,
+      maxOutputTokens: 32768,
+    });
     expect(muse.catalog.modes.map((mode) => mode.id)).toEqual(['onRequest', 'promptUnmatched', 'denyUnmatched', 'allowAll']);
     expect(muse.catalog.defaultModelId).toBe('muse/pro');
 

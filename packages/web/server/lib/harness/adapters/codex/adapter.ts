@@ -20,6 +20,7 @@ import type { JsonObject, JsonValue } from '../../../shared/json-values.js';
 import { parseJsonNumber, parseJsonRecord, parseJsonString } from '../../../shared/external-json.js';
 import { probeHarnessVersion, resolveCommandSpec, toThinkingOptions } from '../shared/common.js';
 import { HarnessJsonRpcProcess, type HarnessJsonRpcSpawnLaunch } from '../shared/json-rpc.js';
+import { resolveHarnessExecutable, spawnHarnessProcess } from '../../process/spawn.js';
 import { BUILTIN_PROVIDER_BY_ID, CODEX_MODES } from '../../providers.js';
 import { CODEX_CAPABILITIES, modePresetFor } from './protocol.js';
 import { CodexRuntimeSession } from './session.js';
@@ -36,6 +37,131 @@ export interface CodexHarnessAdapterOptions {
   now?: () => number;
   spawnProcess?: (launch: HarnessJsonRpcSpawnLaunch) => ChildProcessWithoutNullStreams;
 }
+
+const firstPositiveNumber = (...values: Array<number | null>): number | undefined => {
+  for (const value of values) {
+    if (value !== null && value > 0) return value;
+  }
+  return undefined;
+};
+
+const readStringArray = (value: JsonValue | undefined): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const result: string[] = [];
+  for (const entry of value) {
+    const text = parseJsonString(entry);
+    if (text && !result.includes(text)) result.push(text);
+  }
+  return result.length > 0 ? result : undefined;
+};
+
+interface CodexModelLimits {
+  contextWindowMaxTokens?: number;
+  maxOutputTokens?: number;
+}
+
+const readModelLimits = (record: JsonObject): CodexModelLimits => {
+  const limits: CodexModelLimits = {};
+  const contextWindowMaxTokens = firstPositiveNumber(
+    parseJsonNumber(record.contextWindow),
+    parseJsonNumber(record.context_window),
+    parseJsonNumber(record.maxContextWindowTokens),
+    parseJsonNumber(record.max_context_window),
+  );
+  const maxOutputTokens = firstPositiveNumber(
+    parseJsonNumber(record.maxOutputTokens),
+    parseJsonNumber(record.max_output_tokens),
+    parseJsonNumber(record.maxTokens),
+  );
+  if (contextWindowMaxTokens !== undefined) limits.contextWindowMaxTokens = contextWindowMaxTokens;
+  if (maxOutputTokens !== undefined) limits.maxOutputTokens = maxOutputTokens;
+  return limits;
+};
+
+const parseDebugModelLimits = (value: JsonValue): Map<string, CodexModelLimits> => {
+  const limitsByModel = new Map<string, CodexModelLimits>();
+  const record = parseJsonRecord(value);
+  const rawModels = Array.isArray(value)
+    ? value
+    : record && Array.isArray(record.models)
+      ? record.models
+      : [];
+  for (const raw of rawModels) {
+    const entry = parseJsonRecord(raw);
+    if (!entry) continue;
+    const modelId = parseJsonString(entry.slug) ?? parseJsonString(entry.id);
+    if (!modelId) continue;
+    const limits = readModelLimits(entry);
+    if (limits.contextWindowMaxTokens !== undefined || limits.maxOutputTokens !== undefined) {
+      limitsByModel.set(modelId, limits);
+    }
+  }
+  return limitsByModel;
+};
+
+const fetchDebugModelLimits = async (input: {
+  binary: string;
+  baseArgs: readonly string[];
+  cwd: string;
+  env?: Record<string, string> | undefined;
+  timeoutMs: number;
+}): Promise<Map<string, CodexModelLimits>> => {
+  if (!resolveHarnessExecutable(input.binary, { pathValue: input.env?.PATH })) return new Map();
+  const args = [...input.baseArgs];
+  if (args[args.length - 1] === 'app-server') args.pop();
+  args.push('debug', 'models');
+  return await new Promise((resolve) => {
+    let settled = false;
+    let output = '';
+    let child: ReturnType<typeof spawnHarnessProcess> | null = null;
+    const finish = (value: Map<string, CodexModelLimits>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      if (!settled) child?.kill('SIGKILL');
+      finish(new Map());
+    }, Math.min(input.timeoutMs, 5_000));
+    timer.unref?.();
+    try {
+      child = spawnHarnessProcess({
+        command: input.binary,
+        args,
+        cwd: input.cwd,
+        env: input.env,
+      });
+    } catch {
+      finish(new Map());
+      return;
+    }
+    child.stderr.resume();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      output += chunk;
+      if (output.length > 4_000_000) {
+        child.kill('SIGKILL');
+        finish(new Map());
+      }
+    });
+    child.once('error', () => finish(new Map()));
+    child.once('close', (code) => {
+      if (code !== 0 || settled) {
+        finish(new Map());
+        return;
+      }
+      try {
+        // SAFETY: JSON.parse returns untrusted JSON; parseDebugModelLimits validates every record and array it reads.
+        const parsed = JSON.parse(output) as JsonValue;
+        finish(parseDebugModelLimits(parsed));
+      } catch {
+        finish(new Map());
+      }
+    });
+    child.stdin.end();
+  });
+};
 
 const toCodexMcpConfig = (server: NonNullable<HarnessSessionConfig['mcpServers']>[string]): JsonObject => {
   if (server.type === 'stdio') {
@@ -65,6 +191,11 @@ const parseModelRecord = (raw: JsonValue): CodexParsedModel | null => {
   };
   const description = parseJsonString(record.description);
   if (description) model.description = description;
+  const limits = readModelLimits(record);
+  if (limits.contextWindowMaxTokens !== undefined) model.contextWindowMaxTokens = limits.contextWindowMaxTokens;
+  if (limits.maxOutputTokens !== undefined) model.maxOutputTokens = limits.maxOutputTokens;
+  const inputModalities = readStringArray(record.inputModalities);
+  if (inputModalities) model.inputModalities = inputModalities;
   if (record.isDefault === true) model.isDefault = true;
   const efforts: HarnessThinkingOption[] = [];
   const seen = new Set<string>();
@@ -183,6 +314,25 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         cursor = next;
       }
       const models = [...modelsById.values()];
+      if (models.some((model) => model.contextWindowMaxTokens === undefined || model.maxOutputTokens === undefined)) {
+        const debugLimits = await fetchDebugModelLimits({
+          binary: this.binary,
+          baseArgs: this.baseArgs,
+          cwd,
+          env: this.env,
+          timeoutMs,
+        });
+        for (const model of models) {
+          const limits = debugLimits.get(model.id);
+          if (!limits) continue;
+          if (model.contextWindowMaxTokens === undefined && limits.contextWindowMaxTokens !== undefined) {
+            model.contextWindowMaxTokens = limits.contextWindowMaxTokens;
+          }
+          if (model.maxOutputTokens === undefined && limits.maxOutputTokens !== undefined) {
+            model.maxOutputTokens = limits.maxOutputTokens;
+          }
+        }
+      }
       const allLevels = new Set<string>();
       for (const model of models) {
         for (const option of model.thinkingOptions ?? []) allLevels.add(option.id);

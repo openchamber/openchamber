@@ -57,6 +57,10 @@ export const parseModel = (raw: JsonValue): HarnessModel | null => {
   };
   const contextLimit = parseJsonNumber(record.contextLimit);
   if (contextLimit !== null && contextLimit > 0) model.contextWindowMaxTokens = contextLimit;
+  const outputLimit = parseJsonNumber(record.outputLimit);
+  if (outputLimit !== null && outputLimit > 0) model.maxOutputTokens = outputLimit;
+  const description = parseJsonString(record.description);
+  if (description) model.description = description;
   if (record.isDefault === true) model.isDefault = true;
   const variants = Array.isArray(record.variants)
     ? record.variants.map((entry) => parseJsonString(entry)).filter((entry): entry is string => entry !== null)

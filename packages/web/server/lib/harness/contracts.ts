@@ -75,6 +75,8 @@ export interface HarnessModel {
   isSelectable?: boolean | undefined;
   isDefault?: boolean | undefined;
   contextWindowMaxTokens?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  inputModalities?: string[] | undefined;
   thinkingOptions?: HarnessThinkingOption[] | undefined;
   defaultThinkingOptionId?: string | undefined;
   metadata?: Record<string, JsonValue> | undefined;
@@ -503,6 +505,8 @@ const harnessModelSchema = z.object({
   isSelectable: z.boolean().optional(),
   isDefault: z.boolean().optional(),
   contextWindowMaxTokens: z.number().optional(),
+  maxOutputTokens: z.number().optional(),
+  inputModalities: z.array(z.string()).optional(),
   thinkingOptions: z.array(harnessThinkingOptionSchema).optional(),
   defaultThinkingOptionId: z.string().optional(),
   metadata: z.record(z.string(), z.json()).optional(),

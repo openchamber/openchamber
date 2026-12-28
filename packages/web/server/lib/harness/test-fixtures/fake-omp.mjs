@@ -70,6 +70,7 @@ rl.on('line', (line) => {
             id: 'model-a',
             name: 'Model A',
             contextWindow: 128000,
+            maxTokens: 32768,
             thinking: { efforts: ['low', 'medium', 'high'], defaultLevel: 'medium' },
           },
           {
@@ -77,6 +78,7 @@ rl.on('line', (line) => {
             id: 'model-b',
             name: 'Model B',
             contextWindow: 64000,
+            maxTokens: 8192,
             thinking: { efforts: ['low', 'high'], defaultLevel: 'high' },
           },
         ],

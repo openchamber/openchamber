@@ -52,6 +52,8 @@ export type HarnessModel = {
   isSelectable?: boolean;
   isDefault?: boolean;
   contextWindowMaxTokens?: number;
+  maxOutputTokens?: number;
+  inputModalities?: string[];
   thinkingOptions?: HarnessThinkingOption[];
   defaultThinkingOptionId?: string;
   metadata?: Record<string, HarnessJsonValue>;

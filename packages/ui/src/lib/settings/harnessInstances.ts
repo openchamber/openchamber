@@ -17,6 +17,8 @@ const modelSchema = z.object({
   isSelectable: z.boolean().optional(),
   isDefault: z.boolean().optional(),
   contextWindowMaxTokens: z.number().optional(),
+  maxOutputTokens: z.number().optional(),
+  inputModalities: z.array(z.string()).optional(),
   thinkingOptions: z.array(thinkingOptionSchema).optional(),
   defaultThinkingOptionId: z.string().optional(),
   metadata: z.record(z.string(), z.json()).optional(),

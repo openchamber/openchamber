@@ -487,6 +487,9 @@ export const buildHarnessProviderCatalog = (snapshots: readonly HarnessSnapshot[
       const thinkingOptions = model.thinkingOptions && model.thinkingOptions.length > 0
         ? model.thinkingOptions
         : snapshot.catalog.thinkingOptions;
+      const inputModalities = Array.isArray(model.inputModalities) && model.inputModalities.length > 0
+        ? Array.from(new Set(['text', ...model.inputModalities.filter((entry) => entry.length > 0)]))
+        : ['text'];
       models.push({
         id: model.id,
         modelID: model.id,
@@ -496,7 +499,7 @@ export const buildHarnessProviderCatalog = (snapshots: readonly HarnessSnapshot[
         type: 'chat',
         capabilities: {
           tools: snapshot.capabilities.supportsToolInvocations,
-          input: ['text'],
+          input: inputModalities,
           output: ['text'],
         },
         variants: thinkingOptions.map((option) => ({ id: option.id })),
@@ -505,8 +508,8 @@ export const buildHarnessProviderCatalog = (snapshots: readonly HarnessSnapshot[
         status: 'active',
         enabled: true,
         limit: {
-          context: model.contextWindowMaxTokens ?? 0,
-          output: 0,
+          context: model.contextWindowMaxTokens && model.contextWindowMaxTokens > 0 ? model.contextWindowMaxTokens : 0,
+          output: model.maxOutputTokens && model.maxOutputTokens > 0 ? model.maxOutputTokens : 0,
         },
       });
     }

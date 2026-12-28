@@ -68,8 +68,8 @@ rl.on('line', (line) => {
     case 'get_available_models':
       if (id) respond(id, 'get_available_models', {
         models: [
-          { provider: 'fake', id: 'model-a', name: 'Model A', reasoning: true, contextWindow: 128000, input: ['text', 'image'] },
-          { provider: 'fake', id: 'model-b', name: 'Model B', reasoning: false, contextWindow: 64000, input: ['text'] },
+          { provider: 'fake', id: 'model-a', name: 'Model A', reasoning: true, contextWindow: 128000, maxTokens: 32768, input: ['text', 'image'] },
+          { provider: 'fake', id: 'model-b', name: 'Model B', reasoning: false, contextWindow: 64000, maxTokens: 8192, input: ['text'] },
         ],
       });
       break;

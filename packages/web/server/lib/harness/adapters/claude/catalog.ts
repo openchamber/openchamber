@@ -90,6 +90,8 @@ export const parseClaudeModels = (value: JsonValue | null | undefined): HarnessM
       model.thinkingOptions = options;
     }
     model.contextWindowMaxTokens = id.includes('[1m]') ? 1_000_000 : 200_000;
+    model.maxOutputTokens = /haiku/i.test(`${id} ${description ?? ''}`) ? 64_000 : 128_000;
+    model.inputModalities = ['text', 'image'];
     models.push(model);
   }
   return models;

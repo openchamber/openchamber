@@ -66,6 +66,16 @@ describe('harness service with a fake Pi runtime', () => {
     const pi = response.body.harnesses.find((entry) => entry.id === 'pi');
     expect(pi).toMatchObject({ id: 'pi', kind: 'pi', source: 'builtin', status: 'ready', enabled: true, diagnosticAvailable: true });
     expect(pi.catalog.models.map((model) => model.id)).toEqual(['fake/model-a', 'fake/model-b']);
+    expect(pi.catalog.models[0]).toMatchObject({
+      contextWindowMaxTokens: 128000,
+      maxOutputTokens: 32768,
+      inputModalities: ['text', 'image'],
+    });
+    expect(pi.catalog.models[1]).toMatchObject({
+      contextWindowMaxTokens: 64000,
+      maxOutputTokens: 8192,
+      inputModalities: ['text'],
+    });
     expect(pi.catalog.thinkingOptions.map((option) => option.id)).toEqual(['low', 'high']);
     expect(pi.catalog.modes).toEqual([]);
 

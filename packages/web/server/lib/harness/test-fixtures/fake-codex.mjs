@@ -5,6 +5,16 @@ if (process.argv.includes('--version')) {
   process.exit(0);
 }
 
+if (process.argv.includes('debug') && process.argv.includes('models')) {
+  process.stdout.write(JSON.stringify({
+    models: [
+      { slug: 'gpt-5', context_window: 272000, max_context_window: 272000, input_modalities: ['text', 'image'] },
+      { slug: 'gpt-5-mini', context_window: 128000, max_context_window: 128000, input_modalities: ['text'] },
+    ],
+  }));
+  process.exit(0);
+}
+
 let nextServerRequestId = 900;
 const pendingServerRequests = new Map();
 const send = (payload) => {
@@ -120,6 +130,7 @@ rl.on('line', (line) => {
           description: 'Default model',
           isDefault: true,
           defaultReasoningEffort: 'medium',
+          inputModalities: ['text', 'image'],
           supportedReasoningEfforts: [
             { reasoningEffort: 'low', description: 'Fastest' },
             { reasoningEffort: 'medium' },

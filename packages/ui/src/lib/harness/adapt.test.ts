@@ -144,7 +144,14 @@ describe('harness OpenCode adapter', () => {
       capabilities: session().capabilities,
       diagnosticAvailable: true,
       catalog: {
-        models: [{ id: 'fake/model-a', label: 'Fake A', contextWindowMaxTokens: 1000, isSelectable: true }],
+        models: [{
+          id: 'fake/model-a',
+          label: 'Fake A',
+          contextWindowMaxTokens: 1000,
+          maxOutputTokens: 2000,
+          inputModalities: ['text', 'image'],
+          isSelectable: true,
+        }],
         modes: [],
         thinkingOptions: [{ id: 'high', label: 'High' }],
         controls: [],
@@ -160,6 +167,12 @@ describe('harness OpenCode adapter', () => {
       providerID: 'harness:pi',
       name: 'Fake A',
       variants: [{ id: 'high' }],
+      capabilities: {
+        tools: true,
+        input: ['text', 'image'],
+        output: ['text'],
+      },
+      limit: { context: 1000, output: 2000 },
       enabled: true,
     });
   });
