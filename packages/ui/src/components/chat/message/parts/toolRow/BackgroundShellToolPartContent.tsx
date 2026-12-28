@@ -1,10 +1,9 @@
 import React from 'react';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useSessionMessages } from '@/sync/sync-context';
-import { useRunningShell } from '@/sync/background-shells';
+import { stopTrackedBackgroundShells, useRunningShell } from '@/sync/background-shells';
 import { useForegroundShellStopping } from '../foregroundShellStop';
 import { findShellCancellation, findShellCompletion } from '@/lib/opencode/background-shell';
-import { opencodeClient } from '@/lib/opencode/client';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { toBackgroundShellPart, type BackgroundShellPhase } from '../backgroundShellPart';
@@ -36,7 +35,7 @@ export const BackgroundShellToolPartContent: React.FC<ToolRowControllerProps & {
     const stop = React.useCallback(() => {
         if (!running) return;
         setStopping(true);
-        opencodeClient.stopBackgroundShells({
+        stopTrackedBackgroundShells({
             sessionID: props.part.sessionID,
             sessionDirectory: directory,
             shells: [{ shellID, shellDirectory: running.directory, command: running.command }],

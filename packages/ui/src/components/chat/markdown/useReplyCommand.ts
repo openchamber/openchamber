@@ -1,11 +1,10 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { opencodeClient } from '@/lib/opencode/client';
 import { useI18n } from '@/lib/i18n';
 import { awaitsContinuation, findReplyCommandRun, type ReplyCommandRun } from '@/lib/opencode/reply-command';
 import type { Message } from '@/lib/opencode/model';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { useRunningShell } from '@/sync/background-shells';
+import { stopTrackedBackgroundShells, useRunningShell } from '@/sync/background-shells';
 import { continueFromReplyCommand, runReplyCommand } from '@/sync/reply-commands';
 import { useSessionMessagesSelector } from '@/sync/sync-context';
 
@@ -62,7 +61,7 @@ export function useReplyCommand(reply: Reply, directory: string, command: string
     },
     stop: () => {
       if (!run) return;
-      opencodeClient.stopBackgroundShells({
+      stopTrackedBackgroundShells({
         sessionID: sessionId,
         sessionDirectory: directory,
         shells: [{ shellID: run.shell.shellID, shellDirectory: shell?.directory ?? directory, command }],

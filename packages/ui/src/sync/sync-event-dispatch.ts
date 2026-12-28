@@ -16,7 +16,6 @@ import { shouldConsumeBulkArchiveEcho } from "./bulk-archive-echo"
 import { applyForkedSession, noteForkedSessionPatched } from "./forked-session"
 import { useBtwStore } from "@/stores/useBtwStore"
 import { syncDebug } from "./debug"
-import { normalizePath } from "@/lib/pathNormalization"
 import { opencodeClient } from "@/lib/opencode/client"
 import { serverCapabilities } from "@/lib/opencode/server-capabilities"
 import { processVSCodePermissionAutoAccept } from "./vscode-permission-auto-accept"
@@ -27,7 +26,7 @@ import { toast } from "@/components/ui"
 import { dropFormDraftsForRequest } from "@/components/chat/formDrafts"
 import { applyGlobalSessionStatusEvent } from "./global-session-status"
 import { applyGlobalBlockingRequestEvents } from "./global-blocking-requests"
-import { applyBackgroundShellEvents, directoriesWithRunningShells, refreshBackgroundShells } from "./background-shells"
+import { applyBackgroundShellEvents, refreshTrackedBackgroundShells } from "./background-shells"
 import { applyBackgroundImageEvents, refreshBackgroundImages } from "./background-images"
 import { applySessionLiveWorkEvents } from "./session-live-work"
 import { applyReplyCommandEvents } from "./reply-commands"
@@ -237,11 +236,7 @@ export function handleEvent(
       if (!recent) {
         getImperativeSessionMessageLoader()?.markHistoryStale()
         const refreshing = childStores.refreshAfterStreamRestart(opencodeClient.getDirectory())
-        for (const dir of directoriesWithRunningShells()) {
-          if (refreshing.has(normalizePath(dir) ?? dir)) continue
-          void runBackgroundNetworkTask(() => refreshBackgroundShells(dir, (target) => opencodeClient.listRunningShells(target)))
-            .catch(() => undefined)
-        }
+        void refreshTrackedBackgroundShells(refreshing).catch(() => undefined)
         void reconcileActivityAfterGap(childStores)
         notifyServerRestart(expectedRuntimeKey)
       }

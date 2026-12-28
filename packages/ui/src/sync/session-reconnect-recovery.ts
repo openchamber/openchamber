@@ -24,8 +24,15 @@ import { getReconnectRequestSessionIds } from "./reconnect-recovery"
 import { isCatalogRuntimeCurrent } from "./sync-catalog-refresh"
 import { followUpstreamStream } from "./upstream-stream-follow"
 import type { UpstreamStream } from "./upstream-stream"
+import { refreshTrackedBackgroundShells } from "./background-shells"
+import { refreshBackgroundImages } from "./background-images"
 
 const RECONNECT_MESSAGE_LIMIT = 30
+
+export function refreshBackgroundWork(): void {
+  void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs())).catch(() => undefined)
+  void refreshTrackedBackgroundShells().catch(() => undefined)
+}
 
 export const createUpstreamStreamHandler = (
   runtimeKey: string,
@@ -110,6 +117,7 @@ export async function resyncDirectoryAfterReconnect(
 }
 
 export function recoverDirectoriesAfterGap(childStores: ChildStoreManager, resync: (directory: string) => void): void {
+  void refreshTrackedBackgroundShells().catch(() => undefined)
   for (const directory of indexedBlockingRequestDirectories()) childStores.ensureChild(directory, { bootstrap: false })
   for (const directory of childStores.children.keys()) resync(directory)
   void reconcileActivityAfterGap(childStores)

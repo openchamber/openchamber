@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import { OpenCode } from '@opencode/client';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -288,7 +289,7 @@ describe('BackgroundShellsStrip', () => {
 
   test('Stop stays separate from the row toggle and leaves the row open', async () => {
     const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('ready\n', 6));
-    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
     try {
       await start(shell('sh_dev', 'ses_root', 'bun run dev'));
       const row = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
@@ -324,7 +325,7 @@ describe('BackgroundShellsStrip', () => {
   });
 
   test('stop goes through the shared stop flow, addressed to the session that owns the command', async () => {
-    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
     try {
       await start(shell('sh_child', 'ses_child', 'vite preview'));
       await act(async () => button('Stop')?.click());
@@ -345,8 +346,25 @@ describe('BackgroundShellsStrip', () => {
     }
   });
 
+  test('a rapid second Stop waits for the first request instead of posting another stop', async () => {
+    let finish: (missing: readonly string[]) => void = () => {};
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    try {
+      await start(shell('sh_1', 'ses_root', 'bun run dev'));
+      await act(async () => {
+        button('Stop')?.click();
+        button('Stop')?.click();
+      });
+      expect(stop).toHaveBeenCalledTimes(1);
+      await act(async () => { finish([]); });
+      expect(button('Stop')?.disabled).toBe(true);
+    } finally {
+      stop.mockRestore();
+    }
+  });
+
   test('stop all stops every command with one call per owning session', async () => {
-    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
     try {
       await start(
         shell('sh_1', 'ses_root', 'bun run dev'),
@@ -389,7 +407,7 @@ describe('BackgroundShellsStrip', () => {
       }]);
       return new Promise<void>(() => {});
     });
-    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
     try {
       await act(async () => { applyBackgroundShellEvents('/repo', [startEvent(waited)]); });
       await act(async () => { void stopForegroundShell({ sessionID: 'ses_root', sessionDirectory: '/repo', shell: { shellID: 'sh_waited', shellDirectory: '/repo', command: 'bun run test' } }); });
@@ -423,7 +441,7 @@ describe('BackgroundShellsStrip', () => {
       })));
       return new Promise<void>((_resolve, reject) => { rejects.push(reject); });
     });
-    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
     try {
       await act(async () => { applyBackgroundShellEvents('/repo', waited.map(startEvent)); });
       const stops = waited.map((value) => stopForegroundShell({
@@ -464,6 +482,35 @@ describe('BackgroundShellsStrip', () => {
     }
   });
 
+  test('Stop all clears commands OpenCode no longer lists and never posts a cancellation notice', async () => {
+    const calls: string[] = [];
+    const notes: unknown[] = [];
+    const sdk = OpenCode.make({
+      baseUrl: 'http://runtime.test',
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        const { pathname } = new URL(request.url);
+        calls.push(`${request.method} ${pathname}`);
+        if (pathname === '/api/shell') return Response.json({ location: { directory: '/repo' }, data: [] });
+        if (pathname.endsWith('/synthetic')) {
+          notes.push(await request.json());
+          return Response.json({ id: 'syn_wrong' });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const scoped = spyOn(opencodeClient, 'getScopedSdkClient').mockReturnValue(sdk);
+    try {
+      await start(shell('sh_root', 'ses_root', 'bun run dev'), shell('sh_child', 'ses_child', 'bun test'));
+      await act(async () => { button('Stop all')?.click(); });
+      expect(host.innerHTML).toBe('');
+      expect(calls).toEqual(['GET /api/shell']);
+      expect(notes).toEqual([]);
+    } finally {
+      scoped.mockRestore();
+    }
+  });
+
   test('a child video can retry a failed cancellation and leaves only after a terminal event', async () => {
     const stop = spyOn(opencodeClient, 'cancelBackgroundJob').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
     try {
@@ -491,7 +538,7 @@ describe('BackgroundShellsStrip', () => {
   });
 
   test('a command and an image of a subagent collapse into one count; Stop all stops the command only', async () => {
-    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
     await start(shell('sh_1', 'ses_root', 'bun run dev'));
     await startImage('image_1', 'ses_child', '/tmp/images/image_1');
     expect(host.textContent).toContain('In the background: 2');

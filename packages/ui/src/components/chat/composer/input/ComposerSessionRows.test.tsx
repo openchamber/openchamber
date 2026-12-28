@@ -119,7 +119,7 @@ test('every strip shows its last known state with the pressed chat, before the c
 });
 
 test('Stop all in a strip shown early stops the commands of the chat on screen', async () => {
-  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
   try {
     await press('a');
     await act(async () => button('Stop all')?.click());

@@ -227,10 +227,17 @@ generic rendering.
   caller's instruction fallback. A skill disappearing before admission permits
   retrying the same message ID without that attachment.
 - Cancellation notes explain the user's stop without forbidding future work or
-  resuming the session. Grouped shell stops post one note before concurrent
-  kills. `job.cancel` requests `quiet: true` so OpenCode 2.6.4 and later skip
-  the second notice that would wake the agent. A failed note stops nothing; a failed kill leaves successful kills in
-  effect. A runtime switch after the note leaves work running on the old server.
+  resuming the session. Shell stops first list each owning directory; an empty
+  successful list retires stale IDs without a note, job read or removal, and a
+  failed list preserves them without posting. Stop preflights share only with
+  other stops, never a refresh that started before a shell event; a newly seen
+  shell invalidates pending stop reads for its directory. Grouped live stops
+  post one note before concurrent kills, and a failed directory does not block
+  live commands in other directories. `job.cancel` requests `quiet: true` so OpenCode
+  2.6.4 and later skip the second notice that would wake the agent. A failed
+  note stops nothing; a failed kill leaves successful kills in effect. A shell
+  that disappears between the list and removal is also returned as absent. A
+  runtime switch after the note leaves work running on the old server.
 - Synthetic running-subagent entries are client-only and cannot be revert or
   fork boundaries. A report can finish the launch row until an explicit
   follow-up reaches the child. A follow-up that failed with only the requested

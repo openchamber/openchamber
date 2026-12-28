@@ -15,6 +15,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import {
   sessionsInTree,
   backgroundShellsOfSessions,
+  stopTrackedBackgroundShells,
   useBackgroundShellsStore,
   type TrackedShell,
 } from '@/sync/background-shells';
@@ -72,10 +73,12 @@ const STOP_BUTTON_CLASS = 'typography-meta shrink-0';
 const useStopShells = (rootSessionId: string, rootDirectory: string | undefined) => {
   const { t } = useI18n();
   const [stoppingIds, setStoppingIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const pendingIds = React.useRef(new Set<string>());
 
   const stop = React.useCallback((shells: readonly TrackedShell[]) => {
-    const pending = shells.filter((shell) => !stoppingIds.has(shell.id) && !isForegroundShellStopping(shell.id));
+    const pending = shells.filter((shell) => !stoppingIds.has(shell.id) && !pendingIds.current.has(shell.id) && !isForegroundShellStopping(shell.id));
     if (pending.length === 0) return;
+    for (const shell of pending) pendingIds.current.add(shell.id);
     setStoppingIds((current) => new Set([...current, ...pending.map((shell) => shell.id)]));
     const bySession = new Map<string, [TrackedShell, ...TrackedShell[]]>();
     for (const shell of pending) {
@@ -88,17 +91,27 @@ const useStopShells = (rootSessionId: string, rootDirectory: string | undefined)
         ? rootDirectory
         : useGlobalSessionsStore.getState().entityById.get(sessionID)?.directory ?? first.directory;
       const toStop = (shell: TrackedShell) => ({ shellID: shell.id, shellDirectory: shell.directory, command: shell.command });
-      opencodeClient.stopBackgroundShells({
+      const group = [first, ...rest];
+      stopTrackedBackgroundShells({
         sessionID,
         sessionDirectory,
         shells: [toStop(first), ...rest.map(toStop)],
+      }).then((missing) => {
+        if (missing.length === 0) return;
+        setStoppingIds((current) => {
+          const next = new Set(current);
+          for (const shellID of missing) next.delete(shellID);
+          return next;
+        });
       }).catch(() => {
         setStoppingIds((current) => {
           const next = new Set(current);
-          for (const shell of [first, ...rest]) next.delete(shell.id);
+          for (const shell of group) next.delete(shell.id);
           return next;
         });
         toast.error(t('chat.toolPart.background.stopFailed'));
+      }).finally(() => {
+        for (const shell of group) pendingIds.current.delete(shell.id);
       });
     }
   }, [rootDirectory, rootSessionId, stoppingIds, t]);

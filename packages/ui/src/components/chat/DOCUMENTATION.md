@@ -13,6 +13,10 @@ OpenCode access.
 - Video tiles share the 64 px attachment row with square images. The 16:10
   poster, play icon and duration replace the file label when a frame is
   available. The compact two-line file tile remains clickable on decode failure.
+- The composer's background command strip retires commands a successful OpenCode
+  shell list no longer contains, including when Stop or Stop all finds them
+  gone. Live stops stay disabled until an end arrives; rapid repeats share the
+  pending stop, and a failed request leaves its commands stoppable again.
 - A column's composer and transcript follow the same shown session. Pinned
   columns keep navigation, selection, draft input and focus local; app-wide
   pending input belongs to the main chat unless explicitly addressed.

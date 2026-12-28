@@ -78,6 +78,12 @@ describe("readShellCompletion", () => {
     expect(readShellCompletion(completion({ text: subagent }))?.output).toBe(subagent)
   })
 
+  test("null exit details do not discard a completion", () => {
+    expect(readShellCompletion(completion({
+      metadata: { source: "shell", shellID: "sh_1", state: "completed", exit: null, signal: null, timeout: null },
+    }))).toMatchObject({ shellID: "sh_1", state: "completed", exit: undefined, signal: undefined, timeout: undefined })
+  })
+
   test("a non-zero exit, a signal, a timeout and a cancel all count as failed", () => {
     const read = (metadata: SyntheticMessage["metadata"]) => {
       const result = readShellCompletion(completion({ metadata }))

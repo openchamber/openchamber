@@ -108,7 +108,7 @@ test('an extension cannot stop a command its chat row is already stopping', asyn
     }]);
     return new Promise<void>((resolve) => { finishBackground = resolve; });
   });
-  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
   try {
     const panel = await openPanel();
     await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'knowledge-list', id: 'knowledge-list-unapproved', payload: { projectId: 'project' } });
