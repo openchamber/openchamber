@@ -461,8 +461,6 @@ export const dict = {
   'mobile.menu.instances': "Istanze",
   'mobile.menu.update': "Aggiorna",
   'mobile.menu.settings': "Impostazioni",
-  'mobile.sessions.empty.noProjectsTitle': "Nessun progetto",
-  'mobile.sessions.empty.noProjectsDescription': "Aggiungi un progetto per iniziare a parlare con il tuo codice.",
   'mobile.sessions.newChat': "Nuova chat",
   'mobile.sessions.editOrder': "Riordina i progetti",
   'mobile.sessions.doneEditing': "Fatto",

@@ -510,8 +510,6 @@ export const dict: Record<I18nKey, string> = {
   "mobile.menu.instances": "Машини",
   "mobile.menu.update": "Оновити",
   "mobile.menu.settings": "Налаштування",
-  "mobile.sessions.empty.noProjectsTitle": "Ще немає проєктів",
-  "mobile.sessions.empty.noProjectsDescription": "Додай проєкт, щоб почати спілкування з кодом.",
   "mobile.sessions.newChat": "Новий чат",
   "mobile.sessions.editOrder": "Змінити порядок проєктів",
   "mobile.sessions.doneEditing": "Готово",

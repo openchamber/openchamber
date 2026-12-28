@@ -499,8 +499,6 @@ export const dict = {
   'mobile.menu.instances': 'Machines',
   'mobile.menu.update': 'Update',
   'mobile.menu.settings': 'Settings',
-  'mobile.sessions.empty.noProjectsTitle': 'No projects yet',
-  'mobile.sessions.empty.noProjectsDescription': 'Add a project to start chatting with your code.',
   'mobile.sessions.newChat': 'New chat',
   'mobile.sessions.editOrder': 'Reorder projects',
   'mobile.sessions.doneEditing': 'Done',

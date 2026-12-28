@@ -494,8 +494,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         {empty ? (
           <div className="min-h-0 flex-1">
             <MobileSessionsEmpty
-              title={t('mobile.sessions.empty.noProjectsTitle')}
-              description={t('mobile.sessions.empty.noProjectsDescription')}
+              text={t('sessions.sidebar.empty.noProjects.description')}
               action={
                 <Button type="button" size="lg" onClick={() => setDirectoryDialogOpen(true)}>
                   <Icon name="folder-add" className="size-4" />
@@ -777,13 +776,11 @@ const MobileSessionsDrawerContainer: React.FC<{
 };
 
 const MobileSessionsEmpty: React.FC<{
-  title: string;
-  description?: string;
-  action?: React.ReactNode;
-}> = ({ title, description, action }) => (
+  text: string;
+  action: React.ReactNode;
+}> = ({ text, action }) => (
   <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-    <p className="typography-ui-label text-foreground">{title}</p>
-    {description ? <p className="typography-meta text-muted-foreground">{description}</p> : null}
-    {action ? <div className="pt-2">{action}</div> : null}
+    <p className="typography-meta text-muted-foreground">{text}</p>
+    {action}
   </div>
 );

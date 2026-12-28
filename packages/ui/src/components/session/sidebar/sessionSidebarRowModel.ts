@@ -1006,7 +1006,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (timeEntries) {
       const { foldered, entries } = projectTimelineSessionFolders(args.sections, args.foldersMap, args.sessionRows, excluded, timeEntries,
         (section) => collectFiledWorktrees(buildGroupRenderDescriptors(section, { mainWorkspaceOnly: false })));
-      const headed = entries.length > 0 || foldered.length > 0;
+      const headed = args.sections.length > 0 || entries.length > 0;
       if (headed) {
         const collapsed = appendActivityHeader('timeline', undefined, undefined, () => [...collectWorkEntryActivityNodes(entries), ...foldered.flatMap(({ rootGroup }) => rootGroup.sessions.filter((node) => !isMovedToZone(node.session.id)))]);
         if (!collapsed) {

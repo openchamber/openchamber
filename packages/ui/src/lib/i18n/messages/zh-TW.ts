@@ -500,8 +500,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': '機器',
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '設定',
-  'mobile.sessions.empty.noProjectsTitle': '尚無專案',
-  'mobile.sessions.empty.noProjectsDescription': '新增專案即可開始與程式碼聊天。',
   'mobile.sessions.newChat': '新聊天',
   'mobile.sessions.editOrder': '重新排序專案',
   'mobile.sessions.doneEditing': '完成',

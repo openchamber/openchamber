@@ -500,8 +500,6 @@ export const dict: LocaleDictionary = {
   'mobile.menu.instances': 'Machines',
   'mobile.menu.update': 'Bijwerken',
   'mobile.menu.settings': 'Instellingen',
-  'mobile.sessions.empty.noProjectsTitle': 'Nog geen projecten',
-  'mobile.sessions.empty.noProjectsDescription': 'Voeg een project toe om met uw code te chatten.',
   'mobile.sessions.newChat': 'Nieuwe chat',
   'mobile.sessions.editOrder': 'Projecten herschikken',
   'mobile.sessions.doneEditing': 'Klaar',

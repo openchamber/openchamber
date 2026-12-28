@@ -500,8 +500,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': '머신',
   'mobile.menu.update': '업데이트',
   'mobile.menu.settings': '설정',
-  'mobile.sessions.empty.noProjectsTitle': '프로젝트 없음',
-  'mobile.sessions.empty.noProjectsDescription': '코드와 채팅을 시작하려면 프로젝트를 추가하세요.',
   'mobile.sessions.newChat': '새 채팅',
   'mobile.sessions.editOrder': '프로젝트 순서 변경',
   'mobile.sessions.doneEditing': '완료',

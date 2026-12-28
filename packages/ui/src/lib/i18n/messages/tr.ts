@@ -423,8 +423,6 @@ export const dict = {
   'mobile.menu.instances': 'Makineler',
   'mobile.menu.update': 'Güncelle',
   'mobile.menu.settings': 'Ayarlar',
-  'mobile.sessions.empty.noProjectsTitle': 'Henüz proje yok',
-  'mobile.sessions.empty.noProjectsDescription': 'Kodunuzla sohbet etmeye başlamak için bir proje ekleyin.',
   'mobile.sessions.newChat': 'Yeni sohbet',
   'mobile.sessions.editOrder': 'Projeleri yeniden sırala',
   'mobile.sessions.doneEditing': 'Tamam',

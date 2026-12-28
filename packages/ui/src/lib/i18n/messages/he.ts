@@ -374,8 +374,6 @@ export const dict = {
   'mobile.menu.instances': 'מחשבים',
   'mobile.menu.update': 'עדכון',
   'mobile.menu.settings': 'הגדרות',
-  'mobile.sessions.empty.noProjectsTitle': 'עדיין אין פרויקטים',
-  'mobile.sessions.empty.noProjectsDescription': 'יש להוסיף פרויקט כדי להתחיל לשוחח עם הקוד.',
   'mobile.sessions.newChat': 'צ\'אט חדש',
   'mobile.sessions.editOrder': 'סדר מחדש את הפרויקטים',
   'mobile.sessions.doneEditing': 'סיום',

@@ -512,8 +512,6 @@ export const dict: LocaleDictionary = {
   "mobile.menu.instances": "Máquinas",
   "mobile.menu.update": "Actualizar",
   "mobile.menu.settings": "Axustes",
-  "mobile.sessions.empty.noProjectsTitle": "Sen proxectos",
-  "mobile.sessions.empty.noProjectsDescription": "Engade un proxecto para comezar a chatear co teu código.",
   "mobile.sessions.newChat": "Novo chat",
   "mobile.sessions.editOrder": "Reordenar os proxectos",
   "mobile.sessions.doneEditing": "Feito",

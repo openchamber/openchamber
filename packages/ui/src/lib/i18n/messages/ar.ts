@@ -375,8 +375,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': 'الأجهزة',
   'mobile.menu.update': 'تحديث',
   'mobile.menu.settings': 'الإعدادات',
-  'mobile.sessions.empty.noProjectsTitle': 'لا توجد مشاريع بعد',
-  'mobile.sessions.empty.noProjectsDescription': 'أضف مشروعًا لبدء المحادثة مع شيفرتك.',
   'mobile.sessions.newChat': 'محادثة جديدة',
   'mobile.sessions.editOrder': 'إعادة ترتيب المشاريع',
   'mobile.sessions.doneEditing': 'تم',

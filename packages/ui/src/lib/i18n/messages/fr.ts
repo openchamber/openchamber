@@ -3176,8 +3176,6 @@ export const dict: LocaleDictionary = {
   'mobile.menu.instances': 'Machines',
   'mobile.menu.update': 'Mettre à jour',
   'mobile.menu.settings': 'Paramètres',
-  'mobile.sessions.empty.noProjectsTitle': 'Aucun projet pour le moment',
-  'mobile.sessions.empty.noProjectsDescription': 'Ajoutez un projet pour commencer à discuter avec votre code.',
   'mobile.sessions.newChat': 'Nouveau chat',
   'mobile.sessions.editOrder': 'Réordonner les projets',
   'mobile.sessions.doneEditing': 'Terminé',

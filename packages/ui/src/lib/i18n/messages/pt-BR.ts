@@ -510,8 +510,6 @@ export const dict: Record<I18nKey, string> = {
   "mobile.menu.instances": "Máquinas",
   "mobile.menu.update": "Atualizar",
   "mobile.menu.settings": "Configurações",
-  "mobile.sessions.empty.noProjectsTitle": "Sem projetos",
-  "mobile.sessions.empty.noProjectsDescription": "Adicione um projeto para começar a conversar com seu código.",
   "mobile.sessions.newChat": "Novo chat",
   "mobile.sessions.editOrder": "Reordenar projetos",
   "mobile.sessions.doneEditing": "Concluído",

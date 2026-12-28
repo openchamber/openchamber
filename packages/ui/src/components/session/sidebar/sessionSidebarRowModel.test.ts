@@ -1536,6 +1536,12 @@ describe('buildSessionSidebarRowModel', () => {
       expect(listedOf(buildSessionSidebarRowModel(input).rows).slice(-1)).toEqual(['zone:timeline']);
     });
 
+    test('the list by time keeps its heading for a project without sessions', () => {
+      const input = args([project([group([])])]);
+      input.timeEntries = [];
+      expect(listedOf(buildSessionSidebarRowModel(input).rows)).toEqual(['zone:timeline']);
+    });
+
     test('the list by time shows one line while sessions load and one per failed directory', () => {
       const second: ProjectSection = { project: { id: 'project-b', normalizedPath: '/other' }, groups: [group([], { directory: '/other' })] };
       const third: ProjectSection = { project: { id: 'project-c', normalizedPath: '/third' }, groups: [group([], { directory: '/third' })] };

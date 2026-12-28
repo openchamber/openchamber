@@ -998,9 +998,9 @@ the same Mark all as read.
   projects, never in single-project mode. The exception is a Projects section
   left empty because the user's groups claim every project: its caption stays,
   even when it comes first, because its "+" is the desktop sidebar's entry point
-  for adding a project. With no project at all there is no caption. The exception
-  covers grouping by project; an empty list by time still has no caption and no
-  "+". The caption folds like a zone: closed, it
+  for adding a project. With no project at all there is no caption (see "Add
+  project"). The list by time keeps its caption and "+" as long as there is a
+  project, even before its first session (maintainer, 2026-12-28). The caption folds like a zone: closed, it
   hides every project (`PROJECTS_CAPTION_COLLAPSE_KEY` in the zones' saved
   collapse set); Expand all opens it, Collapse all leaves it as it is and
   folds the projects one by one. One-line rows (sessions, works, drafts,

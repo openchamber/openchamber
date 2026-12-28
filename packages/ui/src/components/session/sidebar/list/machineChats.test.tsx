@@ -131,7 +131,7 @@ test('an open phone drawer leaves the empty state when the chats roots of a mach
   // The machine is already known, so only its chats roots change below.
   applyNodeMarks(parseNodeMarks([machine(STUDIO, 'studio', [])]));
   await render(<MobileSessionsSheet open onOpenChange={() => undefined} />);
-  const isEmpty = () => document.body.textContent?.includes('No projects yet') ?? false;
+  const isEmpty = () => document.body.textContent?.includes('Choose a folder with your code.') ?? false;
   expect(isEmpty()).toBe(true);
 
   const before = useGlobalSessionsStore.getState().activeSessions;
