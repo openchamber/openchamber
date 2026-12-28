@@ -316,7 +316,7 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
-    get().setPendingDirectoryReveal(null);
+    set({ pendingDirectoryReveal: null });
     get().setPendingFileFocusPath(normalizedFilePath);
     get().setPendingFileNavigation(null);
     if (options?.expanded) {
@@ -328,23 +328,23 @@ export const createContextTabActions: UIStoreSlice<
     }
   },
 
-  openContextDirectory: (directory, path, options) => {
+  openContextDirectory: (directory, path) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     const normalizedPath = normalizeContextTargetPath(path);
-    if (!normalizedDirectory || !normalizedPath) return;
-    const state = get();
-    const tabs = state.contextPanelByDirectory[normalizedDirectory]?.tabs ?? [];
-    const fileTabs = tabs.filter((tab) => tab.mode === 'file');
-    const activeFile = fileTabs.find((tab) => tab.id === state.contextPanelByDirectory[normalizedDirectory]?.activeTabId && tab.targetPath)
-      ?? fileTabs.filter((tab) => tab.targetPath).reduce<ContextPanelTab | undefined>((best, tab) => !best || tab.touchedAt >= best.touchedAt ? tab : best, undefined);
-    const placeholder = fileTabs.find((tab) => tab.targetPath === null);
-    set({ pendingFileFocusPath: null, pendingFileNavigation: null, contextEditorTreeVisible: true });
-    if (!options?.mobile && !state.isMobile) {
-      if (activeFile) state.setActiveContextPanelTab(normalizedDirectory, activeFile.id);
-      else if (placeholder) state.setActiveContextPanelTab(normalizedDirectory, placeholder.id);
-      else state.openContextPanelTab(normalizedDirectory, { mode: 'file' });
+    if (!normalizedDirectory || !normalizedPath) {
+      return;
     }
-    set({ pendingDirectoryReveal: { directory: normalizedDirectory, path: normalizedPath } });
+
+    const state = get();
+    if (!shownContextModes(state.contextPanelByDirectory[normalizedDirectory], state.contextSurfaceZones).has('file')) {
+      state.openContextSurface(normalizedDirectory, 'file');
+    }
+    set({
+      contextEditorTreeVisible: true,
+      pendingFileFocusPath: null,
+      pendingFileNavigation: null,
+      pendingDirectoryReveal: { directory: normalizedDirectory, path: normalizedPath },
+    });
   },
 
   openContextFileAtLine: (directory, filePath, line, column, options) => {
@@ -357,7 +357,7 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
-    get().setPendingDirectoryReveal(null);
+    set({ pendingDirectoryReveal: null });
     get().setPendingFileFocusPath(null);
     get().setPendingFileNavigation({
       path: normalizedFilePath,

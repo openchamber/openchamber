@@ -27,7 +27,6 @@ import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, publicEnterprisePolicy } from 
 import { isDoNotTrackSet, isUsageReportingAllowed } from '../../web/server/lib/usage-reporting.js';
 import { discoverProviderModels, getProviderDiscoveryEndpoint } from './model-discovery';
 import { openCodeTrust } from './opencodeTrust';
-import { editorDirectoryRequestSchema, revealEditorDirectory } from './bridge-editor-directory';
 import {
   ALLOWED_VSCODE_COMMANDS,
   allowedVSCodeCommandSchema,
@@ -351,23 +350,22 @@ export async function handleSystemBridgeMessage(
     case 'editor:openFile': {
       const { path: filePath, line, column } = payload as { path: string; line?: number; column?: number };
       try {
+        const uri = vscode.Uri.file(filePath);
+        if (vscode.workspace.getWorkspaceFolder(uri) && (await fs.promises.stat(filePath).catch(() => null))?.isDirectory()) {
+          await vscode.commands.executeCommand('revealInExplorer', uri);
+          return { id, type, success: true };
+        }
         const options: vscode.TextDocumentShowOptions = {};
         if (typeof line === 'number') {
           const pos = new vscode.Position(Math.max(0, line - 1), column || 0);
           options.selection = new vscode.Range(pos, pos);
         }
-        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(filePath), options);
+        await vscode.commands.executeCommand('vscode.open', uri, options);
         return { id, type, success: true };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         return { id, type, success: false, error: errorMessage };
       }
-    }
-
-    case 'editor:revealDirectory': {
-      const request = editorDirectoryRequestSchema.safeParse(payload);
-      if (!request.success) return { id, type, success: false, error: 'Invalid directory path' };
-      return revealEditorDirectory(id, type, request.data.path);
     }
 
     case 'editor:openDiff': {

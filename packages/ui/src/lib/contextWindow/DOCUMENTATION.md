@@ -30,9 +30,6 @@ with the owner's runtime; the web opens a same-origin popup with
   it would return belongs to the other window. `showSharedContextPanels`
   is not routed: the rail of the window that holds the panel calls it, and a
   detached main window has no such rail.
-  Directory reveals go to the panel window through `openContextDirectory`;
-  consuming their transient request through `setPendingDirectoryReveal` is
-  routed too, but does not raise the panel.
 - The owner queues forwarded actions until its panel window says
   `panel-hello`, and again after `panel-gone` while a panel window reloads,
   so a click during startup or a reload is not lost. A panel window that

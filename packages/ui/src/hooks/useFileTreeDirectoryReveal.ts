@@ -1,7 +1,7 @@
 import React from 'react';
 
-import { getAncestorPaths, isPathWithinRoot, normalizePath } from '@/components/views/files/view/fileViewPaths';
-import { useUIStore } from '@/stores/useUIStore';
+import { getAncestorPaths } from '@/components/views/files/view/fileViewPaths';
+import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 
 export const useFileTreeDirectoryReveal = ({
   root, panelRoot, selectedPath, expandPaths, setSearchQuery,
@@ -13,7 +13,6 @@ export const useFileTreeDirectoryReveal = ({
   setSearchQuery: (value: string) => void;
 }): string | null => {
   const pendingDirectoryReveal = useUIStore((state) => state.pendingDirectoryReveal);
-  const setPendingDirectoryReveal = useUIStore((state) => state.setPendingDirectoryReveal);
   const pendingFilePath = useUIStore((state) => state.pendingFileNavigation?.path ?? state.pendingFileFocusPath);
   const [selectedDirectoryPath, setSelectedDirectoryPath] = React.useState<string | null>(null);
   const previousSelectedPath = React.useRef(selectedPath);
@@ -28,14 +27,13 @@ export const useFileTreeDirectoryReveal = ({
     if (pendingFilePath) setSelectedDirectoryPath(null);
   }, [pendingFilePath]);
   React.useEffect(() => {
-    if (!pendingDirectoryReveal || !root || normalizePath(pendingDirectoryReveal.directory) !== panelRoot) return;
-    if (!isPathWithinRoot(pendingDirectoryReveal.path, root)) return;
-    const path = normalizePath(pendingDirectoryReveal.path);
+    if (!pendingDirectoryReveal || !root || pendingDirectoryReveal.directory !== normalizeContextPanelDirectoryKey(panelRoot)) return;
+    const { path } = pendingDirectoryReveal;
     if (path !== root) expandPaths(root, [...getAncestorPaths(path, root), path]);
     setSearchQuery('');
     setSelectedDirectoryPath(path);
-    setPendingDirectoryReveal(null);
-  }, [expandPaths, panelRoot, pendingDirectoryReveal, root, setPendingDirectoryReveal, setSearchQuery]);
+    useUIStore.setState({ pendingDirectoryReveal: null });
+  }, [expandPaths, panelRoot, pendingDirectoryReveal, root, setSearchQuery]);
 
   return selectedDirectoryPath;
 };

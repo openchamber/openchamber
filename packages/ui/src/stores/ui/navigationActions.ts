@@ -24,7 +24,6 @@ export const createNavigationActions: UIStoreSlice<
   | 'setPendingTurnDiffFile'
   | 'setPendingFileNavigation'
   | 'setPendingFileFocusPath'
-  | 'setPendingDirectoryReveal'
   | 'navigateToDiff'
   | 'consumePendingDiffFile'
   | 'setIsMobile'
@@ -118,10 +117,6 @@ export const createNavigationActions: UIStoreSlice<
 
   setPendingFileFocusPath: (path) => {
     set({ pendingFileFocusPath: path });
-  },
-
-  setPendingDirectoryReveal: (request) => {
-    set({ pendingDirectoryReveal: request });
   },
 
   navigateToDiff: (filePath, staged = false, scope = null) => {

@@ -33,7 +33,6 @@ export const ROUTED_CONTEXT_ACTIONS = [
   'setPendingTurnDiffFile',
   'setPendingFileNavigation',
   'setPendingFileFocusPath',
-  'setPendingDirectoryReveal',
   'navigateToDiff',
 ] as const;
 
@@ -92,7 +91,6 @@ export const withContextWindowRouting = (store: UIStore): UIStore => ({
     setPendingTurnDiffFile: routed('setPendingTurnDiffFile', store.setPendingTurnDiffFile, undefined),
     setPendingFileNavigation: routed('setPendingFileNavigation', store.setPendingFileNavigation, undefined),
     setPendingFileFocusPath: routed('setPendingFileFocusPath', store.setPendingFileFocusPath, undefined),
-    setPendingDirectoryReveal: routed('setPendingDirectoryReveal', store.setPendingDirectoryReveal, undefined),
     navigateToDiff: routed('navigateToDiff', store.navigateToDiff, undefined),
   } satisfies Pick<UIStore, RoutedContextAction>),
 });

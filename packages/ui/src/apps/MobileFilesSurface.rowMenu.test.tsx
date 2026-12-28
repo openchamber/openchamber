@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
 import { SyncProvider } from '@/sync/sync-context';
+import { FilesystemError } from '@/lib/api/files-errors';
 import { useUIStore } from '@/stores/useUIStore';
 import { openStaticToolFile } from '@/components/chat/message/parts/staticToolDetails';
 
@@ -137,12 +138,13 @@ describe('mobile Files row menus', () => {
     useDirectoryStore.setState({ currentDirectory: ROOT_DIRECTORY });
     useUIStore.setState({ pendingDirectoryReveal: null, pendingFileFocusPath: null, pendingFileNavigation: null, contextPanelByDirectory: {} });
     const listed: string[] = [];
+    let filesOpened = 0;
     const webApis = createWebAPIs();
     const apis = {
       ...webApis,
       files: {
         ...webApis.files,
-        statFile: async (path: string) => ({ path, isFile: false, size: 0 }),
+        statFile: async () => { throw new FilesystemError('Specified path is not a file', { status: 400 }); },
         listDirectory: async (directory: string) => {
           listed.push(directory);
           return { directory, entries: directory === `${ROOT_DIRECTORY}/src`
@@ -167,12 +169,13 @@ describe('mobile Files row menus', () => {
       await act(async () => {});
     }
     await act(async () => {
-      await openStaticToolFile(ROOT_DIRECTORY, apis, { openChanges: () => {}, openFiles: () => {}, openSourceBoard: () => {}, openPlan: () => {}, openSharedPage: () => {} }, 'src');
+      await openStaticToolFile(ROOT_DIRECTORY, apis, { openChanges: () => {}, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => {}, openPlan: () => {}, openSharedPage: () => {} }, 'src');
     });
     for (let round = 0; round < 50 && !document.body.textContent?.includes('index.ts'); round += 1) {
       await act(async () => {});
     }
 
+    expect(filesOpened).toBe(1);
     expect(listed).toContain(`${ROOT_DIRECTORY}/src`);
     expect(document.body.textContent).toContain('index.ts');
     expect(useUIStore.getState().pendingFileFocusPath).toBeNull();

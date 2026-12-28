@@ -9,8 +9,6 @@ export type { GitWorktreeInfo } from './git-worktree-info';
 export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
 import type { FilesAPI } from './files-api';
-import type { EditorAPI } from './editor-api';
-export type { EditorAPI } from './editor-api';
 import type { HubAgentsAPI, RemoteClientRecord } from './remote-client-record';
 export type { RemoteClientRecord } from './remote-client-record';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
@@ -1257,6 +1255,16 @@ export type { NotificationPayload };
 export interface NotificationsAPI {
   notifyAgentCompletion(payload?: NotificationPayload): Promise<boolean>;
   canNotify?: () => boolean | Promise<boolean>;
+}
+
+export interface EditorAPI {
+  openFile(path: string, line?: number, column?: number): Promise<void>;
+  openDiff(
+    original: string,
+    modified: string,
+    label?: string,
+    options?: { line?: number; patch?: string; snapshot?: boolean },
+  ): Promise<void>;
 }
 
 export interface VSCodeAPI {

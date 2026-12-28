@@ -36,6 +36,7 @@ mock.module('vscode', () => ({
     get workspaceFolders() {
       return currentWorkspaceFolders;
     },
+    getWorkspaceFolder: (uri) => currentWorkspaceFolders.find((folder) => uri.fsPath.startsWith(folder.uri.fsPath)),
     updateWorkspaceFolders,
   },
   Uri: {
@@ -152,29 +153,18 @@ describe('VS Code system bridge editor:openFile', () => {
     );
   });
 
-  test('reveals directories in Explorer without opening a file editor', async () => {
-    const response = await handleSystemBridgeMessage({
-      id: 'reveal-directory',
-      type: 'editor:revealDirectory',
-      payload: { path: '/workspace/src' },
-    }, undefined, deps);
+  test('reveals only workspace folders in Explorer', async () => {
+    const folder = { scheme: 'file', fsPath: import.meta.dir };
+    const file = { scheme: 'file', fsPath: import.meta.path };
+    const open = ({ fsPath }) => handleSystemBridgeMessage({ id: 'open', type: 'editor:openFile', payload: { path: fsPath } }, undefined, deps);
 
-    expect(response).toEqual({ id: 'reveal-directory', type: 'editor:revealDirectory', success: true });
-    expect(executeCommand).toHaveBeenCalledWith('revealInExplorer', { scheme: 'file', fsPath: '/workspace/src' });
-    expect(executeCommand).toHaveBeenCalledTimes(1);
-  });
+    currentWorkspaceFolders = [{ name: 'src', uri: folder }];
+    await open(folder);
+    await open(file);
+    currentWorkspaceFolders = [];
+    await open(folder);
 
-  test('refuses a malformed directory reveal without invoking VS Code', async () => {
-    for (const payload of [{}, { path: '' }, { path: 42 }]) {
-      const response = await handleSystemBridgeMessage({
-        id: 'invalid-directory',
-        type: 'editor:revealDirectory',
-        payload,
-      }, undefined, deps);
-
-      expect(response).toEqual({ id: 'invalid-directory', type: 'editor:revealDirectory', success: false, error: 'Invalid directory path' });
-    }
-    expect(executeCommand).not.toHaveBeenCalled();
+    expect(executeCommand.mock.calls).toEqual([['revealInExplorer', folder], ['vscode.open', file, {}], ['vscode.open', folder, {}]]);
   });
 });
 

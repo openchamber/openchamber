@@ -159,8 +159,6 @@
   the same folder and query stay on screen while a return re-runs the search
   (`mobileFilesList`): a loading placeholder there would clamp the restored
   offset and be saved as the list's. A failed folder read or search is not the list.
-- A Read tool directory routes the mobile Files browser to that folder rather
-  than mounting the file editor. A later file navigation can still open a file.
 
 ### Native chrome, notifications and snapshots
 

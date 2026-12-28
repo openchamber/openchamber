@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
+import { beginChangedFileOpen, createLatestRequestGate } from '@/components/views/files/openChangedFileWithoutRepository';
 import type { RuntimeAPIs } from '@/lib/api/types';
-import { isFileMissingError } from '@/lib/api/files-errors';
 import { getDirectoryForFilePath, isFilePathWithinDirectory, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { toolDescription } from '@/lib/opencode/tools';
 import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { TurnActivityRecord } from '../../lib/turns/types';
 
 const optionalString = z.string().optional();
@@ -54,7 +55,6 @@ export const resolveSkillFilePath = (skillPathOrDir: string): string => {
 };
 
 const SHORT_DESCRIPTION_MAX = 50;
-let latestStaticToolOpen = 0;
 
 export const getToolShortDescription = (activity: TurnActivityRecord): string | null => {
     if (activity.part.type !== 'tool') return null;
@@ -69,6 +69,8 @@ export const getToolShortDescription = (activity: TurnActivityRecord): string | 
     return path === null ? null : path.slice(path.lastIndexOf('/') + 1);
 };
 
+const staticToolOpenGate = createLatestRequestGate();
+
 export const openStaticToolFile = async (
     currentDirectory: string,
     runtime: RuntimeAPIs | null,
@@ -78,42 +80,23 @@ export const openStaticToolFile = async (
 ): Promise<void> => {
     const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
     if (!absolutePath) return;
-    const request = ++latestStaticToolOpen;
-    const allowOutsideWorkspace = Boolean(currentDirectory && !isFilePathWithinDirectory(absolutePath, currentDirectory));
-    let isDirectory = false;
-    if (runtime?.files.statFile) {
-        try {
-            const stat = await runtime.files.statFile(absolutePath, { directory: currentDirectory || undefined, allowOutsideWorkspace });
-            isDirectory = stat.isFile === false;
-        } catch (error) {
-            const message = error instanceof Error ? error.message
-                : z.object({ message: z.string() }).safeParse(error).data?.message ?? optionalString.safeParse(error).data;
-            isDirectory = message === 'Specified path is not a file' || Boolean(message?.includes('EISDIR'));
-            if (!isDirectory && !isFileMissingError(error)) {
-                console.warn('Could not determine the static tool target type');
-            }
-        }
-    }
-    if (request !== latestStaticToolOpen) return;
-    if (isDirectory) {
-        if (runtime?.editor?.revealDirectory) {
-            await runtime.editor.revealDirectory(absolutePath);
-        } else {
-            useUIStore.getState().openContextDirectory(currentDirectory || getDirectoryForFilePath(currentDirectory, absolutePath), absolutePath, { mobile: Boolean(mobileActions) });
-        }
-        mobileActions?.openFiles();
-        return;
-    }
     if (runtime?.editor) {
-        await runtime.editor.openFile(absolutePath, offset);
+        void runtime.editor.openFile(absolutePath, offset);
         return;
     }
+    const isCurrent = beginChangedFileOpen(staticToolOpenGate, useSessionUIStore.getState().currentSessionId);
+    const isDirectory = isFilePathWithinDirectory(absolutePath, currentDirectory)
+        && await runtime?.files.statFile?.(absolutePath, { directory: currentDirectory })
+            .then(() => false, (error) => error instanceof Error && error.message === 'Specified path is not a file');
+    if (!isCurrent()) return;
     const uiStore = useUIStore.getState();
     const fileDirectory = getDirectoryForFilePath(currentDirectory, absolutePath);
     const contextDirectory = mobileActions || !isFilePathWithinDirectory(absolutePath, currentDirectory)
         ? currentDirectory || fileDirectory
         : fileDirectory;
-    if (offset && Number.isFinite(offset)) {
+    if (isDirectory) {
+        uiStore.openContextDirectory(contextDirectory, absolutePath);
+    } else if (offset && Number.isFinite(offset)) {
         uiStore.openContextFileAtLine(contextDirectory, absolutePath, Math.max(1, Math.trunc(offset)), 1);
     } else {
         uiStore.openContextFile(contextDirectory, absolutePath);

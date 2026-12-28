@@ -169,7 +169,6 @@ transcript appears or leaves (`components/chat/lib/scroll/DOCUMENTATION.md`).
 - A managed chat never falls back to the active project, because that project's files, commands and skills would leak into the chat, and project actions would run inside the chat folder.
 - A concrete directory that resolves to no project owns nothing. Falling back to the active project there shows one project's knowledge under another project's name; the fallback exists only for states with no directory at all.
 - Settings has its own project selector and never activates a project, so reading another project's MCP servers does not relocate the rest of the app.
-- `useFileTreeDirectoryReveal` owns the transient Files tree folder highlight and consumes only requests for its mounted root. Expanding that folder never changes the selected editor file or its open paths.
 
 ### Worktrees and git surfaces
 

@@ -159,9 +159,8 @@ in, row moves and their confirmation), `useFileTreeDialogs` (create, rename, del
 drop indicator and dialog components. The tree cache is module-scoped in `treeCache.ts`
 so it survives the sidebar closing and reopening. A folder change remounts the tree
 (the content component is keyed by runtime and directory), so no state is reset on a root change.
-Directory navigation from a Read row expands and highlights the folder without
-putting it in `useFilesViewTabsStore`'s editor paths. An existing file selection
-stays selected; a later file selection clears the folder highlight.
+A folder opened from a Read row is expanded and highlighted while the open file
+stays selected (`useFileTreeDirectoryReveal`); the next file selection clears the highlight.
 
 ## Invariants
 

@@ -8,8 +8,8 @@ import type { SpaceEntry } from '@/lib/spaces/spaces-api';
 const PROJECT = '/repo';
 const SPACE = '/spaces/a1b2c3d4e5f6/repo';
 
-const flush = async (count = 8) => {
-  for (let index = 0; index < count; index += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const flush = async () => {
+  for (let index = 0; index < 8; index += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 };
 
 const installDom = () => {
@@ -34,18 +34,17 @@ const installDom = () => {
   // Anything else the tree reads (git status, the home folder) never answers.
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async () => new Promise<Response>(() => {}), originalFetch);
-  return { dom, restore: () => {
+  return () => {
     globalThis.fetch = originalFetch;
     for (const [name, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
     }
-    void dom.happyDOM.close();
-  } };
+  };
 };
 
 test('a draft waiting for a new space lists nothing of this computer\'s while the space is made, then the space, with its tabs kept in the draft\'s panel', async () => {
-  const environment = installDom();
+  const restoreDom = installDom();
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
@@ -93,18 +92,18 @@ test('a draft waiting for a new space lists nothing of this computer\'s while th
         <I18nProvider><RuntimeAPIContext.Provider value={apis}><SidebarFilesTree /></RuntimeAPIContext.Provider></I18nProvider>
       </SyncProvider>,
     ));
-    await flush(5);
+    await flush();
     expect(container.textContent).toContain('Preparing isolated space');
     expect(listed).toEqual([]);
 
     await act(async () => useSpacesStore.getState().addJourneyEntry({ ...space, state: 'running', step: null }));
-    await flush(5);
+    await flush();
     expect(listed).toEqual([SPACE]);
     const row = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('logo.png'));
     if (!row) throw new Error('The space\'s file is not listed');
 
     await act(async () => row.click());
-    await flush(5);
+    await flush();
     // The file opens in the panel on screen, the draft's, and it is the space's file.
     const tabs = useUIStore.getState().contextPanelByDirectory[PROJECT]?.tabs ?? [];
     expect(tabs.filter((tab) => tab.mode === 'file').map((tab) => tab.targetPath)).toEqual([`${SPACE}/logo.png`]);
@@ -114,12 +113,12 @@ test('a draft waiting for a new space lists nothing of this computer\'s while th
     container.remove();
     resetSpaceCreationRequests();
     useSpacesStore.getState().resetForRuntimeSwitch();
-    environment.restore();
+    restoreDom();
   }
 });
 
 test('a read directory expands and highlights its ancestors without replacing the selected editor file', async () => {
-  const environment = installDom();
+  const restoreDom = installDom();
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
@@ -179,6 +178,6 @@ test('a read directory expands and highlights its ancestors without replacing th
   } finally {
     await act(async () => root.unmount());
     container.remove();
-    environment.restore();
+    restoreDom();
   }
 });
