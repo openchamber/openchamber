@@ -1997,7 +1997,13 @@ def broken_tests():
     for line in said.splitlines():
         with contextlib.suppress(ValueError):
             records.append(json.loads(line))
-    return [record for record in records if isinstance(record, dict)]
+    records = [record for record in records if isinstance(record, dict)]
+    # A test that comes and goes has an owner already, and blames whatever landed before the record it failed in.
+    listed = git("show", f"{SOURCE}:tools/nsh-lab/loop/tests/quarantine.json", check=False)
+    quarantined = {} if listed.returncode else json.loads(listed.stdout)
+    for record in records:
+        record["failures"] = [failure for failure in record["failures"] if failure["name"] not in quarantined.get(failure["file"], {})]
+    return records
 
 
 def blamed_tests(record):

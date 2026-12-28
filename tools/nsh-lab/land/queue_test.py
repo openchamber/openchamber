@@ -946,13 +946,20 @@ class Queue(unittest.TestCase):
 
     def test_news_name_the_broken_tests_and_their_authors_once(self):
         self.pairs()
+        seed = self.top / "seed"
+        listed = seed / "tools/nsh-lab/loop/tests/quarantine.json"
+        listed.parent.mkdir(parents=True, exist_ok=True)
+        listed.write_text(json.dumps({"a.test.ts": {"comes and goes": "ses_owner"}}))
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "quarantine", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
         self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
         commit = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
         self.prepare_the_tip()
         self.results(1)
         folder = self.top / "nsh-loop/test-results"
         folder.mkdir()
-        record = dict(commit=commit, previous="0" * 40, failures=[dict(file="a.test.ts", name="draws", cause="expected 1", commits=[commit])])
+        record = dict(commit=commit, previous="0" * 40, failures=[dict(file="a.test.ts", name=name, cause="expected 1", commits=[commit]) for name in ("comes and goes", "draws")])
         (folder / f"{commit}.new.json").write_text(json.dumps(record))
         (folder / f"{commit}.unsettled").touch()
 
@@ -963,6 +970,10 @@ class Queue(unittest.TestCase):
         said = news()
         self.assertIn("a.test.ts, 1 cases\n  draws: expected 1\n  by ", said)
         self.assertIn("fix: a (copy a, session ", said)
+        self.assertEqual(news(), "")
+        # With nothing but quarantined cases in it, a record is no news at all.
+        record.update(commit="1" * 40, failures=record["failures"][:1])
+        (folder / f"{'1' * 40}.new.json").write_text(json.dumps(record))
         self.assertEqual(news(), "")
 
     def test_the_status_shows_findings_and_the_queue(self):
