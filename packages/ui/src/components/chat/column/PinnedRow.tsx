@@ -36,7 +36,7 @@ const itemLabel = (
 
 const LabelPlaceholder: React.FC = () => {
   const blink = useWaitingBlink(true);
-  return <span aria-hidden="true" className={cn('inline-block h-2 w-28 max-w-[40%] rounded-full bg-accent align-middle', blink)} />;
+  return <span aria-hidden="true" className={cn('inline-block h-2 w-28 max-w-[40%] rounded-full bg-foreground/15 align-middle', blink)} />;
 };
 
 const CONTROL_CLASS = 'flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md px-2 typography-meta text-muted-foreground touch-manipulation transition-colors hover:text-foreground focus-visible:text-foreground active:text-foreground disabled:opacity-50';
