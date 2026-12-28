@@ -1,8 +1,9 @@
 import "../../src/host/install";
 
-import { host, mount, Text, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 
 import { clearWorktreeBootstrapState, setWorktreeBootstrapState } from "@/lib/worktrees/worktreeBootstrap";
+import { sessionEvents } from "@/lib/sessionEvents";
 import { parseNodeMarks, useNodesStore } from "@/lib/locations/nodes-store";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -43,6 +44,8 @@ const startWorktree = () => {
     newSessionDraft: { ...state.newSessionDraft, directoryOverride: `${WORKTREE}/packages/web`, bootstrapPendingDirectory: WORKTREE },
   }));
 };
+const projectRequests = signal(0);
+sessionEvents.onDirectoryRequest(() => projectRequests.set(projectRequests() + 1));
 const probe = () => {
   const shown = draft();
   return `${shown.target}:${shown.directoryOverride ?? "-"}:${shown.permissionMode ?? "-"}`;
@@ -56,6 +59,7 @@ mount(() => (
     <Button testID="worktree-starts" label="Worktree starts" onPress={startWorktree} />
     <Button testID="worktree-ready" label="Worktree ready" onPress={() => clearWorktreeBootstrapState(WORKTREE)} />
     <View testID="machine-away" role="button" onPress={() => useNodesStore.getState().applyMarks(machine("unreachable"))}><Text>away</Text></View>
+    <Text testID="probe-add-project" accessibilityLabel={String(projectRequests())}>{String(projectRequests())}</Text>
     <Text testID="probe-draft" accessibilityLabel={probe()}>{probe()}</Text>
   </View>
 ));

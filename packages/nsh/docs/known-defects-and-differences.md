@@ -47,6 +47,7 @@ Do not repair these. The lead or the maintainer decided them.
 | `imported-theme-rows` | An imported theme's `selectedEdge` and its busy, waiting and failed row colors may be ignored | Import a theme with `parts.sessionRow` | Unclear: chat rows were repaired later |
 | `keyboard-menu-place` | A context menu opened from the keyboard is placed by the row, not by its button | Focus a sidebar row, press the menu key | Read |
 | `ghostty-dir-relative` | Packaging: a relative `OPENCHAMBER_GHOSTTY_DIR` means one folder to the early check and another to Cargo | Give it a relative path. No wrong package can come of it | Read |
+| `package-dead-add-project` | Only in package `8f3663929e`, repaired on the branch after it: "Add project" in the project picker beside the message field closes the picker and opens nothing. Use Cmd+K then O, or File > Add Workspace | New chat, Choose project, "Add project" in that package. Remove this row when a newer package replaces it | Seen by the maintainer on a Mac |
 | `ghostty-windows-source-paths` | The Windows terminal library holds paths of the machine that built it | `strings` on the library. `Build.ps1` leaves out `.strip = true` | Seen in the library, not checked in the app |
 
 Not a defect but slow: the first start of a new Windows package, because Defender reads every file.

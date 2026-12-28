@@ -54,6 +54,27 @@ describe("the desktop draft composer", () => {
     expect(app.count(`id:composer-form-targets-desktop >> label:${t("chat.chatInput.chooseProject")}`)).toBe(1);
   });
 
+  test("Add project in its project picker asks for the project window", async () => {
+    const app = await openDraft({ case: "chats" });
+    await app.waitFor(PROJECT);
+    await app.press(PROJECT);
+    await app.waitFor(`${PROJECT}-popup`);
+    await app.press(`${PROJECT}-command-__add_project__`);
+    await app.waitUntil(() => app.accessibility("id:probe-add-project")?.name === "1");
+    await app.waitUntil(() => app.count(`${PROJECT}-popup`) === 0);
+  });
+
+  test("Add project in a phone's project sheet asks for the project window", async () => {
+    const app = await open("./composer-draft-app.tsx", { platform: "ios", width: 430, height: 844, host: { params: {} } });
+    const project = "id:composer-form-targets-mobile-project";
+    await app.waitFor(project);
+    await app.press(project);
+    const add = `text:${t("chat.chatInput.draftPicker.addProject")}`;
+    await app.waitFor(add);
+    await app.press(add);
+    await app.waitUntil(() => app.accessibility("id:probe-add-project")?.name === "1");
+  });
+
   test("Chat stays picked after another project was picked first", async () => {
     const app = await openDraft();
     await app.waitFor(PROJECT);

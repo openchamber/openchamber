@@ -2,6 +2,7 @@ import { effect, signal, type Accessor } from "nsh";
 
 import { normalizePath } from "@/components/chat/composer/attachments/filePaths";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { sessionEvents } from "@/lib/sessionEvents";
 import type { Theme } from "@/types/theme";
 
 import { t } from "../../lib/i18n";
@@ -115,6 +116,7 @@ export function createDraftTargetRow(input: DraftTargetRowInput) {
       showBranchSelector: shown.selectedMachineId !== null ? inProject : Boolean(rootOption) || shown.worktreeBranchOptions.length > 0,
       onProjectChange: (projectId: string) => announce(selectDraftProject(current(), projectId)),
       onDirectoryChange: changeDraftDirectory,
+      onAddProject: () => sessionEvents.requestDirectoryDialog(),
       theme: input.theme(),
       projectDisplayLabel: getProjectDisplayLabel,
       onRefreshTarget: refresh,
