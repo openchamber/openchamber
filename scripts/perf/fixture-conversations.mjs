@@ -964,6 +964,7 @@ const VERIFY_TURNS = [
       calls: [
         { name: "read", arguments: { path: "arrival.md" } },
         { name: "read", arguments: { path: "src" } },
+        { name: "read", arguments: { path: "dist/assets" } },
       ],
     }],
     answer: "I read the verification folder.\n",

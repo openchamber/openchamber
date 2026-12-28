@@ -13,6 +13,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { MobileSheetSearch } from '@/components/ui/MobileSheetList';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from '@/components/icon/Icon';
+import { listWithShownFolders } from '@/components/views/files/hiddenFolders';
 import { useFileTreeUpload } from '@/components/views/files/useFileTreeUpload';
 import { AUTO_RELIST_MAX_ENTRIES, useFileTreeChanges, type FileTreeChangeBatch } from '@/components/views/files/useFileTreeChanges';
 import { rebaseMovedPath } from '@/lib/filePathMoves';
@@ -105,6 +106,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
   const [entriesDirectory, setEntriesDirectory] = React.useState<string | null>(null);
   const [isLoadingDirectory, setIsLoadingDirectory] = React.useState(false);
   const [directoryError, setDirectoryError] = React.useState<string | null>(null);
+  const [shownFolders] = React.useState(() => new Set<string>());
   const [query, setQuery] = React.useState('');
   const [searchResults, setSearchResults] = React.useState<FileSearchResult[]>([]);
   const [searchResultsFor, setSearchResultsFor] = React.useState<MobileFilesListedFor | null>(null);
@@ -117,16 +119,18 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
 
   const loadDirectory = React.useCallback(async (directory: string, options?: { background?: boolean }) => {
     if (!directory) return;
-    const respectGitignore = !showGitignored;
     const requestId = directoryLoadRequestIdRef.current + 1;
     directoryLoadRequestIdRef.current = requestId;
     setIsLoadingDirectory(true);
     if (!options?.background) setDirectoryError(null);
     try {
-      const result = await files.listDirectory(directory, { respectGitignore });
+      const listed = await listWithShownFolders(
+        async (respectGitignore) => (await files.listDirectory(directory, { respectGitignore })).entries,
+        directory, !showGitignored, shownFolders,
+      );
       if (directoryLoadRequestIdRef.current !== requestId) return;
       setDirectoryError(null);
-      setEntries(result.entries.slice().sort((a, b) => {
+      setEntries(listed.slice().sort((a, b) => {
         if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
         return a.name.localeCompare(b.name);
       }));
@@ -145,7 +149,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
         setIsLoadingDirectory(false);
       }
     }
-  }, [files, showGitignored, t]);
+  }, [files, showGitignored, shownFolders, t]);
 
   React.useEffect(() => {
     if (route.type !== 'browser') return;
@@ -235,6 +239,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
   React.useEffect(() => {
     if (pendingDirectoryReveal && normalizePath(pendingDirectoryReveal.directory) === root) {
       setQuery('');
+      if (pendingDirectoryReveal.hiddenFolder) shownFolders.add(pendingDirectoryReveal.hiddenFolder);
       setRoute({ type: 'browser', directory: pendingDirectoryReveal.path });
       useUIStore.setState({ pendingDirectoryReveal: null });
       return;
@@ -244,7 +249,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
     setSelectedPath(root, target, { allowOutsideRoot: true });
     setRoute((current) => ({ type: 'file', path: target, returnDirectory: current.type === 'file' ? current.returnDirectory : root }));
     if (pendingFileFocusPath) useUIStore.getState().setPendingFileFocusPath(null);
-  }, [pendingDirectoryReveal, pendingFileFocusPath, pendingFileNavigation, root, setSelectedPath]);
+  }, [pendingDirectoryReveal, pendingFileFocusPath, pendingFileNavigation, root, setSelectedPath, shownFolders]);
 
   useFilePathMoves((from, to) => {
     setRoute((current) => {

@@ -40,6 +40,11 @@ Directory listings follow the "Show gitignored files" setting: `SidebarFilesTree
 server's `git check-ignore` filter decides what appears inside a Git repository.
 Outside a repository no entries are ignored, so the hardcoded `node_modules`
 name filter remains as a fallback. Search already follows the same setting.
+When a Read row opens a folder these filters hide, or one inside it, the sidebar
+tree and `MobileFilesSurface` show that hidden folder with everything in it
+(`hiddenFolders.ts`) for as long as they stay mounted for that project. The
+settings do not change, and other hidden entries stay hidden. A visible folder
+keeps the filters, so one whose files are all ignored still lists as empty.
 
 ## Searching
 

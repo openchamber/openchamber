@@ -166,7 +166,7 @@ export interface UIStore {
   pendingTurnDiffFile: { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null } | null;
   pendingFileNavigation: PendingFileNavigation | null;
   pendingFileFocusPath: string | null;
-  pendingDirectoryReveal: { directory: string; path: string } | null;
+  pendingDirectoryReveal: { directory: string; path: string; hiddenFolder: string | null } | null;
   isMobile: boolean;
   isCommandPaletteOpen: boolean;
   isFileContentSearchOpen: boolean;
@@ -412,7 +412,7 @@ export interface UIStore {
   openContextDiff: (directory: string, filePath: string, staged?: boolean, scope?: PendingDiffScope | null) => void;
   openCommentLocation: (request: CommentLocationRequest) => void;
   openContextFile: (directory: string, filePath: string, options?: { preview?: boolean; expanded?: boolean }) => void;
-  openContextDirectory: (directory: string, path: string) => void;
+  openContextDirectory: (directory: string, path: string, hiddenFolder: string | null) => void;
   pinContextPanelTab: (directory: string, tabID: string) => void;
   openContextFileAtLine: (directory: string, filePath: string, line: number, column?: number, options?: { preview?: boolean }) => void;
   openContextOverview: (directory: string) => void;

@@ -11,6 +11,8 @@ type TreeRun = {
   store: typeof import('@/stores/useFilesViewTabsStore').useFilesViewTabsStore;
 };
 
+const NO_SHOWN_FOLDERS = new Set<string>();
+
 const withTree = async (directory: string, expand: (run: Pick<TreeRun, 'store'>) => void, body: (run: TreeRun) => Promise<void>, initiallyVisible = true) => {
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -53,7 +55,7 @@ const withTree = async (directory: string, expand: (run: Pick<TreeRun, 'store'>)
     const expandedPaths = useFilesViewTabsStore((state) => state.byRoot[treeRoot].expandedPaths);
     const [visible, setVisible] = React.useState(initiallyVisible);
     run.setVisible = setVisible;
-    const { refreshRoot } = useFileTreeListing({ root: treeRoot, visible, showHidden: true, showGitignored: true, expandedPaths });
+    const { refreshRoot } = useFileTreeListing({ root: treeRoot, visible, showHidden: true, showGitignored: true, expandedPaths, shownFolders: NO_SHOWN_FOLDERS });
     React.useEffect(() => { run.refresh = refreshRoot; }, [refreshRoot]);
     return null;
   };

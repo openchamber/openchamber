@@ -145,8 +145,11 @@ describe('mobile Files row menus', () => {
       files: {
         ...webApis.files,
         statFile: async () => { throw new FilesystemError('Specified path is not a file', { status: 400 }); },
-        listDirectory: async (directory: string) => {
+        listDirectory: async (directory: string, options?: { respectGitignore?: boolean }) => {
           listed.push(directory);
+          if (directory === `${ROOT_DIRECTORY}/dist`) {
+            return { directory, entries: options?.respectGitignore ? [] : [{ name: 'bundle.js', path: `${directory}/bundle.js`, isDirectory: false }] };
+          }
           return { directory, entries: directory === `${ROOT_DIRECTORY}/src`
             ? [{ name: 'index.ts', path: `${ROOT_DIRECTORY}/src/index.ts`, isDirectory: false }]
             : [{ name: 'src', path: `${ROOT_DIRECTORY}/src`, isDirectory: true }] };
@@ -168,9 +171,10 @@ describe('mobile Files row menus', () => {
     for (let round = 0; round < 50 && !document.body.textContent?.includes('src'); round += 1) {
       await act(async () => {});
     }
-    await act(async () => {
-      await openStaticToolFile(ROOT_DIRECTORY, apis, { openChanges: () => {}, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => {}, openPlan: () => {}, openSharedPage: () => {} }, 'src');
+    const read = (path: string) => act(async () => {
+      await openStaticToolFile(ROOT_DIRECTORY, apis, { openChanges: () => {}, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => {}, openPlan: () => {}, openSharedPage: () => {} }, path);
     });
+    await read('src');
     for (let round = 0; round < 50 && !document.body.textContent?.includes('index.ts'); round += 1) {
       await act(async () => {});
     }
@@ -180,5 +184,11 @@ describe('mobile Files row menus', () => {
     expect(document.body.textContent).toContain('index.ts');
     expect(useUIStore.getState().pendingFileFocusPath).toBeNull();
     expect(useUIStore.getState().pendingDirectoryReveal).toBeNull();
+
+    await read('dist');
+    for (let round = 0; round < 50 && !document.body.textContent?.includes('bundle.js'); round += 1) {
+      await act(async () => {});
+    }
+    expect(document.body.textContent).toContain('bundle.js');
   });
 });

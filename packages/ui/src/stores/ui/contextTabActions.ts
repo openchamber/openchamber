@@ -328,7 +328,7 @@ export const createContextTabActions: UIStoreSlice<
     }
   },
 
-  openContextDirectory: (directory, path) => {
+  openContextDirectory: (directory, path, hiddenFolder) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     const normalizedPath = normalizeContextTargetPath(path);
     if (!normalizedDirectory || !normalizedPath) {
@@ -343,7 +343,7 @@ export const createContextTabActions: UIStoreSlice<
       contextEditorTreeVisible: true,
       pendingFileFocusPath: null,
       pendingFileNavigation: null,
-      pendingDirectoryReveal: { directory: normalizedDirectory, path: normalizedPath },
+      pendingDirectoryReveal: { directory: normalizedDirectory, path: normalizedPath, hiddenFolder },
     });
   },
 

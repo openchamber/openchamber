@@ -130,20 +130,21 @@ test('a read directory expands and highlights its ancestors without replacing th
   const { OpenCode } = await import('@opencode/client');
   const { SidebarFilesTree } = await import('./SidebarFilesTree');
   const sdk = OpenCode.make({ baseUrl: 'http://tree.test', fetch: () => new Promise<Response>(() => undefined) });
+  const shown = new Map([['/repo', ['src/', 'old.ts']], ['/repo/src', ['nested/']], ['/repo/src/nested', ['index.ts']]]);
+  const ignored = new Map([['/repo', ['node_modules/', 'cache/']], ['/repo/node_modules', ['react/', 'zod/']], ['/repo/node_modules/zod', ['index.js']]]);
   const listed: string[] = [];
   const web = createWebAPIs();
   const apis = {
     ...web,
     files: {
       ...web.files,
-      listDirectory: async (path: string): Promise<DirectoryListResult> => {
+      listDirectory: async (path: string, options?: { respectGitignore?: boolean }): Promise<DirectoryListResult> => {
         listed.push(path);
-        const entries = path === PROJECT
-          ? [{ name: 'src', path: `${PROJECT}/src`, isDirectory: true }, { name: 'old.ts', path: `${PROJECT}/old.ts`, isDirectory: false }]
-          : path === `${PROJECT}/src`
-            ? [{ name: 'nested', path: `${PROJECT}/src/nested`, isDirectory: true }]
-            : [{ name: 'index.ts', path: `${path}/index.ts`, isDirectory: false }];
-        return { directory: path, entries };
+        const names = [...(shown.get(path) ?? []), ...(options?.respectGitignore ? [] : ignored.get(path) ?? [])];
+        return { directory: path, entries: names.map((entry) => {
+          const name = entry.replace('/', '');
+          return { name, path: `${path}/${name}`, isDirectory: entry.endsWith('/') };
+        }) };
       },
     },
   };
@@ -161,7 +162,7 @@ test('a read directory expands and highlights its ancestors without replacing th
       </SyncProvider>,
     ));
     await flush();
-    await act(async () => useUIStore.getState().openContextDirectory(PROJECT, `${PROJECT}/src/nested`));
+    await act(async () => useUIStore.getState().openContextDirectory(PROJECT, `${PROJECT}/src/nested`, null));
     await flush();
 
     expect(listed).toContain(`${PROJECT}/src`);
@@ -175,6 +176,18 @@ test('a read directory expands and highlights its ancestors without replacing th
     expect(useUIStore.getState().pendingDirectoryReveal).toBeNull();
     await act(async () => useUIStore.getState().openContextFile(PROJECT, `${PROJECT}/old.ts`));
     expect(row?.className).not.toContain('bg-interactive-selection');
+
+    const rows = () => [...container.querySelectorAll<HTMLElement>('[data-tree-row-path]')].map((element) => element.dataset.treeRowPath);
+    expect(rows()).not.toContain('/repo/node_modules');
+    await act(async () => useUIStore.getState().openContextDirectory(PROJECT, `${PROJECT}/node_modules/zod`, `${PROJECT}/node_modules`));
+    await flush();
+    expect(container.querySelector('[data-tree-row-path="/repo/node_modules/zod"] button')?.className).toContain('bg-interactive-selection');
+    await act(async () => useUIStore.getState().openContextFile(PROJECT, `${PROJECT}/node_modules/zod/index.js`));
+    await flush();
+    expect(rows()).toEqual([
+      '/repo/node_modules', '/repo/node_modules/react', '/repo/node_modules/zod', '/repo/node_modules/zod/index.js',
+      '/repo/src', '/repo/src/nested', '/repo/src/nested/index.ts', '/repo/old.ts',
+    ]);
   } finally {
     await act(async () => root.unmount());
     container.remove();

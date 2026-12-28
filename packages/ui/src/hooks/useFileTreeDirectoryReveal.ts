@@ -4,12 +4,14 @@ import { getAncestorPaths } from '@/components/views/files/view/fileViewPaths';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 
 export const useFileTreeDirectoryReveal = ({
-  root, panelRoot, selectedPath, expandPaths, setSearchQuery,
+  root, panelRoot, selectedPath, shownFolders, expandPaths, refreshRoot, setSearchQuery,
 }: {
   root: string;
   panelRoot: string;
   selectedPath: string | null;
+  shownFolders: Set<string>;
   expandPaths: (root: string, paths: string[]) => void;
+  refreshRoot: () => Promise<void>;
   setSearchQuery: (value: string) => void;
 }): string | null => {
   const pendingDirectoryReveal = useUIStore((state) => state.pendingDirectoryReveal);
@@ -28,12 +30,16 @@ export const useFileTreeDirectoryReveal = ({
   }, [pendingFilePath]);
   React.useEffect(() => {
     if (!pendingDirectoryReveal || !root || pendingDirectoryReveal.directory !== normalizeContextPanelDirectoryKey(panelRoot)) return;
-    const { path } = pendingDirectoryReveal;
+    const { path, hiddenFolder } = pendingDirectoryReveal;
     if (path !== root) expandPaths(root, [...getAncestorPaths(path, root), path]);
+    if (hiddenFolder && !shownFolders.has(hiddenFolder)) {
+      shownFolders.add(hiddenFolder);
+      void refreshRoot();
+    }
     setSearchQuery('');
     setSelectedDirectoryPath(path);
     useUIStore.setState({ pendingDirectoryReveal: null });
-  }, [expandPaths, panelRoot, pendingDirectoryReveal, root, setSearchQuery]);
+  }, [expandPaths, panelRoot, pendingDirectoryReveal, refreshRoot, root, setSearchQuery, shownFolders]);
 
   return selectedDirectoryPath;
 };

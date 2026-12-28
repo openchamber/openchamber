@@ -3183,7 +3183,7 @@
       "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/engine/native/tools/staticToolRow.ts", "packages/ui/src/components/chat/message/parts/staticToolDetails.ts"],
       "what": "The files and directories the agent read are clickable in the transcript.",
       "reach": "Open a turn that read files or a directory and click their names in the Read File rows.",
-      "proof": "A file opens in Files; a directory expands in the tree without replacing an open file.",
+      "proof": "A file opens in Files; a directory, also a gitignored one, expands in the tree without replacing an open file.",
       "scenarios": [
         {
           "id": "open-files",
@@ -3213,6 +3213,9 @@
           "steps": [
             {"do": "file.write", "path": "arrival.md", "content": "# Arrival starts at dawn\n"},
             {"do": "file.write", "path": "src/nested/inside.ts", "content": "export const inside = true\n"},
+            {"do": "file.write", "path": ".gitignore", "content": "dist/\ncache/\n"},
+            {"do": "file.write", "path": "dist/assets/app.js", "content": "export {}\n"},
+            {"do": "file.write", "path": "cache/other.txt", "content": "other\n"},
             {"do": "session.create", "as": "s", "title": "Read a folder"},
             {"do": "session.send", "session": "s", "prompt": "Read the verification folder."},
             {"do": "open", "session": "s"},
@@ -3226,7 +3229,14 @@
             {"do": "see", "on": "files.tab", "text": "src", "exact": true, "count": 0},
             {"do": "screenshot", "name": "read-directory"},
             {"do": "click", "on": "files.row", "path": "src/nested"},
-            {"do": "see", "on": "files.row", "path": "src/nested/inside.ts", "inView": true}
+            {"do": "see", "on": "files.row", "path": "src/nested/inside.ts", "inView": true},
+            {"do": "see", "on": "files.row", "path": "dist", "count": 0, "timeout": 1},
+            {"do": "click", "on": "chat.readFileButton", "name": "dist/assets", "dismissToasts": true},
+            {"do": "see", "on": "files.row", "path": "dist/assets/app.js", "inView": true},
+            {"do": "click", "on": "files.row", "path": "dist/assets/app.js"},
+            {"do": "see", "on": "panel.activeTab", "text": "app.js", "exact": true},
+            {"do": "see", "on": "files.row", "path": "dist/assets/app.js", "inView": true},
+            {"do": "see", "on": "files.row", "path": "cache", "count": 0, "timeout": 1}
           ]
         }
       ]

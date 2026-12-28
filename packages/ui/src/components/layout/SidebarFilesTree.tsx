@@ -84,8 +84,7 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
   const expandPath = useFilesViewTabsStore((state) => state.expandPath);
   const expandPaths = useFilesViewTabsStore((state) => state.expandPaths);
   const collapseAllExpandedPaths = useFilesViewTabsStore((state) => state.collapseAllExpandedPaths);
-  const selectedDirectoryPath = useFileTreeDirectoryReveal({ root, panelRoot, selectedPath, expandPaths, setSearchQuery });
-  const highlightedPath = selectedDirectoryPath ?? selectedPath;
+  const [shownFolders] = React.useState(() => new Set<string>());
   const contextTabs = useUIStore((state) => (panelRoot ? (state.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelRoot)]?.tabs ?? EMPTY_CONTEXT_TABS) : EMPTY_CONTEXT_TABS));
   const openContextFilePaths = React.useMemo(() => new Set(
     contextTabs
@@ -100,7 +99,10 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
     showHidden,
     showGitignored,
     expandedPaths,
+    shownFolders,
   });
+  const selectedDirectoryPath = useFileTreeDirectoryReveal({ root, panelRoot, selectedPath, shownFolders, expandPaths, refreshRoot, setSearchQuery });
+  const highlightedPath = selectedDirectoryPath ?? selectedPath;
   const { searchResults, searching } = useFileNameSearch({
     visible,
     currentDirectory,

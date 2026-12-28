@@ -40,6 +40,24 @@ describe('opening a static tool target', () => {
     expect(panel.activeTabId).toBe('file:/repo/a.ts');
   });
 
+  test('names the hidden folder that a read folder is in', async () => {
+    const base = runtime(statFolder);
+    const listDirectory: RuntimeAPIs['files']['listDirectory'] = async (path, options) => ({
+      directory: path,
+      entries: (options?.respectGitignore ? path === directory ? ['src', 'node_modules'] : [] : ['src', 'dist', 'assets'])
+        .map((name) => ({ name, path: `${path}/${name}`, isDirectory: true })),
+    });
+    const hiddenFolderOf = async (path: string) => {
+      await openStaticToolFile(directory, { ...base, files: { ...base.files, listDirectory } }, null, path);
+      return useUIStore.getState().pendingDirectoryReveal?.hiddenFolder;
+    };
+
+    expect(await hiddenFolderOf('dist/assets')).toBe('/repo/dist');
+    expect(await hiddenFolderOf('node_modules/zod')).toBe('/repo/node_modules');
+    expect(await hiddenFolderOf('src')).toBeNull();
+    expect(await hiddenFolderOf('.')).toBeNull();
+  });
+
   test('opens a folder outside the project as a file, because the Files lists stay inside it', async () => {
     await openStaticToolFile(directory, runtime(statFolder), null, '/tmp/notes');
 
@@ -58,7 +76,7 @@ describe('opening a static tool target', () => {
       setContextActionForwarder(null);
     }
 
-    expect(calls).toEqual([['openContextDirectory', [directory, '/repo/src']]]);
+    expect(calls).toEqual([['openContextDirectory', [directory, '/repo/src', null]]]);
     expect(useUIStore.getState().pendingDirectoryReveal).toBeNull();
   });
 
