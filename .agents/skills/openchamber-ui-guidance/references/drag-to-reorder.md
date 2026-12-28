@@ -1,10 +1,3 @@
----
-name: drag-to-reorder
-description: "Implement or change drag reordering in lists, tab strips or wrapping chips, including touch gestures and @dnd-kit drop behavior."
-license: MIT
-compatibility: opencode
----
-
 # Drag to reorder
 
 Use `packages/ui/src/components/chat/DraftPresetChips.tsx` for variable widths and `packages/ui/src/components/ui/sortable-tabs-strip.tsx` for scrollable tabs.

@@ -1,8 +1,3 @@
----
-name: isolated-space-boundary
-description: "Use when changing isolated-space trust boundaries: container hardening, networks and gatekeeper policy, exec and lifecycle, grants and credentials, code transfer and apply, dispatcher isolation, preview content, or tests of these protections."
----
-
 # Isolated Space Boundary
 
 Treat the agent inside a space as hostile. A restriction must hold even when the agent changes its own files, environment, tools and server responses.
@@ -20,7 +15,7 @@ The boundary, terms and decisions live in *Design* in `packages/web/server/lib/s
 | Code transfer or apply | *Code in* and *Code out*, with decision 7 under *Design* |
 | Dispatcher, session identity or preview content | *Dispatcher* and *Preview*, and the nearest documentation for the changed route, transport or state owner |
 
-For child processes see `desktop-shell`. Dispatcher and event contracts live in `ui-api-decoupling`, `relay-transport` and `sync-state-invariants`.
+For child processes see `desktop-shell`. Dispatcher and event contracts live in [runtime APIs](../../openchamber-change-discipline/references/ui-api-decoupling.md), [relay transport](../../openchamber-change-discipline/references/relay-transport.md) and [sync rules](../../openchamber-change-discipline/references/sync-state-invariants.md).
 
 ## Trace The Guarantee
 

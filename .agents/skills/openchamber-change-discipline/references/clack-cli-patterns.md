@@ -1,10 +1,3 @@
----
-name: clack-cli-patterns
-description: Use when creating or modifying OpenChamber CLI commands, prompts, terminal output, non-TTY behavior, `--quiet`, or `--json` behavior.
-license: MIT
-compatibility: opencode
----
-
 # Terminal CLI
 
 Use `@clack/prompts` for interactive presentation in `packages/web/bin/`. Keep policy in the command.
@@ -80,4 +73,4 @@ Exercise affected modes and their failures. A shared prompt or output change can
 
 ## Reusable Snippets
 
-[Examples](references/snippets.md) show prompt guards, non-interactive fallback, spinner cleanup and JSON branching.
+[Examples](clack-cli-patterns/snippets.md) show prompt guards, non-interactive fallback, spinner cleanup and JSON branching.

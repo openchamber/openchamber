@@ -1,8 +1,3 @@
----
-name: settings-ui-patterns
-description: "Build or change Settings pages and configuration dialogs: controls, explanation placement, save feedback, responsive layout, navigation and search targets. For wording alone use locale-ui-patterns."
----
-
 # Settings
 
 A new control can look fine on its own and still make the page harder to scan. When placing a control, consider the other sections on the page. Put the control in the topic a user would look for, even when that means starting a section higher up. A select between two checkboxes usually belongs with the other fields. Use the same shape for the same choice across pages.
@@ -11,15 +6,15 @@ Build pages, rows and hints from `SettingsSection.tsx`, `SettingsPageLayout.tsx`
 
 Page patterns by task:
 
-- [Layout](references/layout.md) for sections, order, tabs, navigation, columns and responsive layout.
-- [Controls](references/controls.md) for fields, choices, pickers, hints and dialog forms. `theme-system` owns shared sizes, colours and icons. `openchamber-ui-guidance` owns screen composition and stability.
-- [Search](references/search.md) when adding or moving pages or controls, changing search, anchors or availability. Include stable targets in the same change.
+- [Layout](settings-ui-patterns/layout.md) for sections, order, tabs, navigation, columns and responsive layout.
+- [Controls](settings-ui-patterns/controls.md) for fields, choices, pickers, hints and dialog forms. [theme system](theme-system.md) owns shared sizes, colours and icons. `openchamber-ui-guidance` owns screen composition and stability.
+- [Search](settings-ui-patterns/search.md) when adding or moving pages or controls, changing search, anchors or availability. Include stable targets in the same change.
 
-Use `ui-api-decoupling` for runtime reads, writes, capabilities and page additions or moves. Include phone reachability in the runtime assessment. A desktop sidebar entry alone leaves the page unreachable on mobile.
+Use [runtime APIs](../../openchamber-change-discipline/references/ui-api-decoupling.md) for runtime reads, writes, capabilities and page additions or moves. Include phone reachability in the runtime assessment. A desktop sidebar entry alone leaves the page unreachable on mobile.
 
 ## Explanations
 
-Use `locale-ui-patterns` for strings. A self-explanatory checkbox needs just its label. Use `info` for brief background help that adds to the label. Skip action inventories. If the options already explain the choice, as with the send shortcut, even an exception can stay in the hint.
+Use [UI language](localization.md) for strings. A self-explanatory checkbox needs just its label. Use `info` for brief background help that adds to the label. Skip action inventories. If the options already explain the choice, as with the send shortcut, even an exception can stay in the hint.
 
 When people need to understand a condition or consequence to choose, show a title and one visible group explanation before the options. A group title alone doesn't require an explanation.
 

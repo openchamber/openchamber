@@ -1,8 +1,3 @@
----
-name: theme-system
-description: "Style components, change themes or icons, build buttons and pickers, handle menu keyboard navigation, animate UI or show waiting indicators."
----
-
 # Theme system
 
 Start with a shared control. Its states should still read correctly when a user changes themes. Use semantic CSS classes or variables so the theme can supply the colours. Keep hex values and generic Tailwind colours out of components. Use `useThemeSystem()` only for APIs needing resolved colours, such as a chart that takes a colour value.
@@ -11,10 +6,10 @@ Choose by meaning. A primary button says where to act. A selected tab says which
 
 References by task:
 
-- [Token roles](references/tokens-and-examples.md) for colour choices or reviewing styles. Use `openchamber-ui-guidance` for screen design and surface classes.
-- [Icons](references/icons.md) for adding, storing, converting or generating icons and provider marks. Render existing names with `<Icon name="check" className="size-4" />` from `@/components/icon/Icon`. No `size` prop or direct Remixicon imports. Directional icons follow `rtl-layout`.
-- [Adding themes](references/adding-themes.md) for palettes, imports and theme format changes.
-- [Picker navigation](references/navigation.md) for menus, selects, autocomplete and custom lists with arrow navigation.
+- [Token roles](theme-system/tokens-and-examples.md) for colour choices or reviewing styles. Use `openchamber-ui-guidance` for screen design and surface classes.
+- [Icons](theme-system/icons.md) for adding, storing, converting or generating icons and provider marks. Render existing names with `<Icon name="check" className="size-4" />` from `@/components/icon/Icon`. No `size` prop or direct Remixicon imports. Directional icons follow [RTL layout](rtl-layout.md).
+- [Adding themes](theme-system/adding-themes.md) for palettes, imports and theme format changes.
+- [Picker navigation](theme-system/navigation.md) for menus, selects, autocomplete and custom lists with arrow navigation.
 
 ## Button Contract
 
@@ -47,8 +42,8 @@ Extensions draw controls from their own copy of the UI kit. When changing a shar
 
 ## Animation Contract
 
-See [motion](references/motion.md) for animation, changing picker or popup sizes, waiting indicators and live counters. Choose motion by how long it can stay on screen. A quick button refresh can spin for a moment. A session load can last minutes, so use the shared clock. A steady connection state needs only a static icon.
+See [motion](theme-system/motion.md) for animation, changing picker or popup sizes, waiting indicators and live counters. Choose motion by how long it can stay on screen. A quick button refresh can spin for a moment. A session load can last minutes, so use the shared clock. A steady connection state needs only a static icon.
 
 ## Checks
 
-Check changed visual states in the UI. For shared controls and transitions, use the [detail review](../openchamber-ui-guidance/references/detail-review.md) to check real callers and feedback. Include high contrast for contrast risks and long text for sizing risks. Verify affected generated assets.
+Check changed visual states in the UI. For shared controls and transitions, use the [detail review](detail-review.md) to check real callers and feedback. Include high contrast for contrast risks and long text for sizing risks. Verify affected generated assets.

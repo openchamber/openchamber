@@ -1,11 +1,6 @@
----
-name: rtl-layout
-description: "Change UI layout, mixed-direction text, horizontal geometry or scrolling, drag or resize handles, arrow navigation, directional icons or slides."
----
-
 # RTL Layout
 
-Arabic and Hebrew mirror the whole interface. Components read direction as `useI18n().direction`, or as `isRightToLeft(el)` from `@/lib/i18n` in event handlers and code outside React. Do not call `el.matches(':dir(rtl)')`: it throws on WebKit before 16.4. Adding a right-to-left locale follows `locale-ui-patterns`.
+Arabic and Hebrew mirror the whole interface. Components read direction as `useI18n().direction`, or as `isRightToLeft(el)` from `@/lib/i18n` in event handlers and code outside React. Do not call `el.matches(':dir(rtl)')`: it throws on WebKit before 16.4. Adding a right-to-left locale follows [UI language](localization.md).
 
 ## Logical by default
 
@@ -27,7 +22,7 @@ Some sides belong to the screen. The lint rule `openchamber/no-physical-sides` f
 - **Resize and drag.** A handle on a panel's edge changes width by the pointer delta times a sign: `(clientX - startX) * (rtl ? -1 : 1)` for a start-side panel. Arrow keys on the handle take the same sign.
 - **Horizontal scroll.** In RTL `scrollLeft` is 0 at the start and negative toward the end. Distance from the start is `Math.abs(scrollLeft)`; distance from the physical left is `scrollWidth - clientWidth + scrollLeft`. Wheel-to-horizontal mapping flips the delta.
 - **Previous/next keys.** ArrowLeft and ArrowRight swap meaning when they step through a horizontal sequence (tabs, image viewer, thinking levels).
-- **Sorting.** Use `drag-to-reorder` for the RTL horizontal strategy.
+- **Sorting.** Use [drag reordering](drag-to-reorder.md) for the RTL horizontal strategy.
 - **Slide-ins.** A drawer, pushed page or row swipe moves toward the side its trigger sits on; compute the offset sign from `direction` and mirror edge swipes with it (`MobileApp.tsx`, `MobileSessionSwipe.tsx`).
 
 ## Mixed-direction text

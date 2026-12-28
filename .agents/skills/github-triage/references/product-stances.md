@@ -43,7 +43,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 
 ## Localization
 
-- Russian localization is declined because of Russia's war against Ukraine. The reply text is the *russian-locale* template in the `triage-prs` skill.
+- Russian localization is declined because of Russia's war against Ukraine. The reply text is the *russian-locale* template in [PR templates](pull-requests.md#message-templates).
 
 ## Composer
 

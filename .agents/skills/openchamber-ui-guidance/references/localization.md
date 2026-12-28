@@ -1,8 +1,3 @@
----
-name: locale-ui-patterns
-description: "Write or change UI strings, accessible labels, tooltips, placeholders, errors, toasts, Settings copy, native menus and tray text, translations or supported languages."
----
-
 # UI language
 
 Describe what users get, what happened and what they can do. Keep engineering reasons out of UI copy. Example: "Shows the model's thinking as it arrives. When off, the block stays folded and opens with a click." Hiding a known error cause is a defect. Give the cause and action, such as reconnecting the repository account in Settings.
@@ -37,11 +32,11 @@ Electron builds native labels outside React, so a shared dictionary entry alone 
 
 ## Adding a language
 
-For new locales apply the [language decisions](../triage-issues/references/product-stances.md), especially the decision on Russian.
+For new locales apply the [language decisions](../../github-triage/references/product-stances.md), especially the decision on Russian.
 
 Update native labels and all of these together:
 
-- Under `packages/ui/src/lib/i18n/`, update `runtime.ts` types, list, label keys and normalization including legacy platform tags like `iw`. Add RTL languages to `RTL_LOCALES` and apply `rtl-layout`.
+- Under `packages/ui/src/lib/i18n/`, update `runtime.ts` types, list, label keys and normalization including legacy platform tags like `iw`. Add RTL languages to `RTL_LOCALES` and apply [RTL layout](rtl-layout.md).
 - Update `store.ts` lazy imports, `intl.ts` tags, `bootstrap.ts` startup strings and `messages.test.ts`.
 - Add `messages/<locale>.ts`, `messages/<locale>.settings.ts`, a block in every `messages/*.i18n.ts` and a `common.language.<name>` label in all dictionaries.
 - Add the code to `UI_LOCALE_VALUES` in `packages/web/server/lib/settings/settings-helpers.ts` or the server drops the saved choice. Name the language in `packages/web/server/lib/walkthrough/languages.ts` for walkthrough prompts.

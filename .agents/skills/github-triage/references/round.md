@@ -25,7 +25,7 @@ To schedule all actionable PRs in the agreed round, omit `finish` and set `"fini
 Start one background shell command. Its first output line gives the private round directory and ID. An explicit empty `prs` list is invalid. There is one final workflow report. Read its journal for the outcome of each PR.
 
 ```bash
-python3 -B .agents/skills/triage-prs/scripts/round.py start /tmp/triage-plan.json
+python3 -B .agents/skills/github-triage/scripts/round.py start /tmp/triage-plan.json
 ```
 
 The proposal fixes the script, source numbers and SHAs, models, roles and all possible job IDs. One Sweep plus nine IDs per eligible PR (three Verdict, two Fix, three Review and one Apply) fit up to **177 eligible PRs** in eight groups of 200. Drafts and explicit skips use no per-PR IDs. Sweep classifications come later. Groups can mix assignments, each with its own role, model and lane. For example, 136 PRs including two drafts reserve 1,207 IDs in seven groups. If the budget is exceeded, narrow `prs` or add exclusions. No proposal is submitted.
@@ -36,13 +36,13 @@ Alongside Sweep the coordinator records a timestamped `workers.json` from the tr
 
 ## Authority and decisions
 
-The example grants no GitHub writes. Running a workflow, selecting `finish`, providing a brief and approving a product choice grant none either. The lead handles the decision rounds and drafts in `SKILL.md`. Only after an explicit go for that batch or an explicit delegation covering those actions, supply `authority` at start or through `control`. Record the actual instruction in `decision`. List the exact frozen source SHA per PR for each authorized action separately. A push grant covers the independently reviewed revision of that source. A merge grant covers only its exact green candidate or an unchanged green head. No comments, closes, body edits, CI dispatch or label changes are implied.
+The example grants no GitHub writes. Running a workflow, selecting `finish`, providing a brief and approving a product choice grant none either. The lead handles the [decision rounds and drafts](pull-requests.md#decision-rounds-through-the-question-tool). Only after an explicit go for that batch or an explicit delegation covering those actions, supply `authority` at start or through `control`. Record the actual instruction in `decision`. List the exact frozen source SHA per PR for each authorized action separately. A push grant covers the independently reviewed revision of that source. A merge grant covers only its exact green candidate or an unchanged green head. No comments, closes, body edits, CI dispatch or label changes are implied.
 
 ```json
 {"authority":{"decision":"Explicit go for these two PRs","push":{"102":"<source SHA>"},"merge":{"101":"<source SHA>","102":"<source SHA>"}}}
 ```
 
-Read `state.json` in the printed directory for the roster, verdicts, verbatim actions, receipt SHAs, history with durations and idle time in seconds, retries and blockers. Report per `SKILL.md`. A changed thread, new product question, dependency, missing evidence or failed check holds that PR. For a resolved decision, send `{"resolve":{"102":{"head":"<source SHA>","action":"finish","brief":"<binding answer>"}}}`. `review` sends the decision back through verdict review, `finish` also allows local work, `defer` leaves it out. For `evidence`, use `verified` with `commit` equal to the exact tested SHA and the proof in `brief`.
+Read `state.json` in the printed directory for the roster, verdicts, verbatim actions, receipt SHAs, history with durations and idle time in seconds, retries and blockers. Use the [PR report format](pull-requests.md#phase-3--verdict-reviews). A changed thread, new product question, dependency, missing evidence or failed check holds that PR. For a resolved decision, send `{"resolve":{"102":{"head":"<source SHA>","action":"finish","brief":"<binding answer>"}}}`. `review` sends the decision back through verdict review, `finish` also allows local work, `defer` leaves it out. For `evidence`, use `verified` with `commit` equal to the exact tested SHA and the proof in `brief`.
 
 ## Controls
 
@@ -57,11 +57,11 @@ The editor uses the failing logs to isolate the cause and keeps speculative or u
 Save changes in `/tmp/triage-control.json`. `{"drain":true}` stops admission and finishes admitted PRs. `{"paused":true}` stops new stages and publication after in-flight calls. `{"hold":[102]}` pauses one PR. Replace fields with `false` or `[]` to release. Each supplied field replaces that entire field. `{"authority":{}}` revokes grants. Use the printed ID in place of `ROUND`.
 
 ```bash
-python3 -B .agents/skills/triage-prs/scripts/round.py control ROUND /tmp/triage-control.json
+python3 -B .agents/skills/github-triage/scripts/round.py control ROUND /tmp/triage-control.json
 ```
 
 Use `status ROUND` for a snapshot. The coordinator delivers any remaining requests after the notice interval before parking. When the shell reports `Waiting for lead`, use `control` as a background command. It continues the same run automatically. To end it with outstanding decisions or grants, use `close ROUND`. Automatic and explicit close both report merged, draft and skipped counts and list unfinished PRs by number and reason, separately from agent failures. Decline and closure recommendations are not GitHub writes. A pause or drain keeps the coordinator alive until released.
 
-After a CLI interruption or an uncertain admission, run `python3 -B .agents/skills/triage-prs/scripts/round.py resume ROUND` in the same session. It reattaches by the unique proposal name if the run ID was lost. If the match is absent or ambiguous, inspect the owner's workflow list before proceeding. Never resubmit an uncertain write. A definitive rejection before admission or an observed decline releases the local owner. For a stopped run use `close ROUND`. Recovery checks the preparation marker, source lease, index and working files or the reviewed commit and receipt before continuing. It preserves ambiguous work and confirms uncertain writes without sending them again. Never use Run again or resume individual agents.
+After a CLI interruption or an uncertain admission, run `python3 -B .agents/skills/github-triage/scripts/round.py resume ROUND` in the same session. It reattaches by the unique proposal name if the run ID was lost. If the match is absent or ambiguous, inspect the owner's workflow list before proceeding. Never resubmit an uncertain write. A definitive rejection before admission or an observed decline releases the local owner. For a stopped run use `close ROUND`. Recovery checks the preparation marker, source lease, index and working files or the reviewed commit and receipt before continuing. It preserves ambiguous work and confirms uncertain writes without sending them again. Never use Run again or resume individual agents.
 
-After merges, follow the integration check, maintainer reports and cleanup in `SKILL.md`. Keep the round journal until the integrated SHA and symptom map have been recorded.
+After merges, follow the integration check, maintainer reports and cleanup in [PR triage](pull-requests.md). Keep the round journal until the integrated SHA and symptom map have been recorded.

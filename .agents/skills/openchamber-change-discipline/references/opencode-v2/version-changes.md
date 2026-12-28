@@ -9,9 +9,9 @@ For a full release comparison, check API changes between the pinned and target t
    `git diff --stat vPINNED..vNEWEST -- packages/schema/src packages/protocol/src packages/server/src packages/client packages/plugin/src`. Include other paths if they affect the integration.
 2. Classify each change to a route, event, schema or plugin hook:
    **breaks us** (name the consuming OpenChamber file), **fixes a workaround**
-   (name the one in the parent skill that can go and what the user gains), **closes an open
+   (name the one in the [OpenCode reference](../opencode-v2.md) that can go and what the user gains), **closes an open
    ask**, or **neutral**.
-3. Check every watched upstream issue and every patch in the parent skill (*Patches over OpenCode's bugs*) against the new tag.
+3. Check every watched upstream issue and every patch in the [OpenCode reference](../opencode-v2.md) (*Patches over OpenCode's bugs*) against the new tag.
 4. Lead with user impact and open decisions. Include changed patch status, resolved issues and workarounds that can go. Keep neutral items with the comparison evidence.
 
 ## Bumping the pinned OpenCode
@@ -30,7 +30,7 @@ rewrite in the Node build. Then `bun run --cwd packages/web prepare:opencode-ser
 `bun run --cwd packages/electron prepare:opencode-server` and `verify:opencode-server`,
 and one real turn through the staged server
 (`packages/web/opencode-server/DOCUMENTATION.md`). A bump also runs the check in
-the parent skill’s *Patches over OpenCode's bugs*. Use the requested model or service, or a global test default when choosing one.
+the [OpenCode reference](../opencode-v2.md)’s *Patches over OpenCode's bugs*. Use the requested model or service, or a global test default when choosing one.
 
 Two pieces of the staged server keep outbound requests on HTTP/1.1 and need
 a check when `@opencode/core` moves:

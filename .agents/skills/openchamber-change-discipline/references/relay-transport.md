@@ -1,15 +1,8 @@
----
-name: relay-transport
-description: Use when adding or changing OpenChamber WebSocket, SSE, streaming, realtime endpoints, shared UI sockets, runtime transport internals, private relay behavior, or files under the UI/server relay modules.
-license: MIT
-compatibility: opencode
----
-
 ## Overview
 
 The private relay carries all of a client's HTTP, SSE and WebSocket traffic through one end-to-end encrypted tunnel per client. Architecture: `packages/web/server/lib/relay/DOCUMENTATION.md`. Code: `packages/ui/src/lib/relay/` (client and shared, TS) and `packages/web/server/lib/relay/` (host, TS).
 
-For shared runtime APIs, URL/auth contracts, bridges, proxies and runtime switching see `ui-api-decoupling`.
+For shared runtime APIs, URL/auth contracts, bridges, proxies and runtime switching see [runtime APIs](ui-api-decoupling.md).
 
 ## The core mental model
 

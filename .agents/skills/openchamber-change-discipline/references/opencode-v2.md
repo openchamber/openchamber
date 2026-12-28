@@ -1,8 +1,3 @@
----
-name: opencode-v2
-description: Use for OpenChamber integration with OpenCode 2.x routes, events, messages, sessions, plugins, providers, managed server behavior or version pins, upstream comparisons and unexpected runtime behavior.
----
-
 # OpenCode 2.x in this repository
 
 A bug report that mentions 1.x behaviour (`/session` without `/api`, `message.updated`
@@ -30,7 +25,7 @@ the 2.x code.
   sessions already open, with no restart or new session. Check what loaded with
   `opencode api get /api/agent -H "x-opencode-directory: <project dir>"`.
 - Hiding a built-in OpenCode tool from the managed child:
-  [references/builtin-tools.md](references/builtin-tools.md).
+  [opencode-v2/builtin-tools.md](opencode-v2/builtin-tools.md).
 
 ## Every directory-scoped read starts a location
 
@@ -63,7 +58,7 @@ location then lives until an hour without session events. Scope location reads t
   `GET /api/debug/location` lists the running ones and starts none.
 
 A report of processes multiplying, memory climbing with MCP servers enabled,
-or MCP servers starting in projects nobody opened: trace cold starts with [the MCP probe](references/mcp-spawn-probe.md).
+or MCP servers starting in projects nobody opened: trace cold starts with [the MCP probe](opencode-v2/mcp-spawn-probe.md).
 
 ## Workarounds for what 2.x cannot do
 
@@ -201,7 +196,7 @@ tag brings a capability that answers the stated reason.
 
 ## Behaviour to expect
 
-For catalog readiness, generation, session and tool semantics, MCP, cancellation, subagents, TLS and CLI model selection see [runtime behavior](references/runtime-behaviour.md).
+For catalog readiness, generation, session and tool semantics, MCP, cancellation, subagents, TLS and CLI model selection see [runtime behavior](opencode-v2/runtime-behaviour.md).
 
 - **A shell allowlist is code execution** for an agent that reads untrusted
   text. The shell permission check skips declarations (`shell/parse.ts`), so
@@ -213,7 +208,7 @@ For catalog readiness, generation, session and tool semantics, MCP, cancellation
   no token; the workflow prefetches into `.oc-context/` and posts the answer.
   Re-check `shell/parse.ts` on the new tag before giving any CI agent a shell.
 - **Measuring session loads on real data:**
-  [references/session-load-sweep.md](references/session-load-sweep.md).
+  [opencode-v2/session-load-sweep.md](opencode-v2/session-load-sweep.md).
 - **A scratch `opencode serve` started from the app's shell answers 401**:
   the shell inherits the desktop's `OPENCODE_PASSWORD`, which wins over
   `OPENCODE_SERVER_PASSWORD`. Start it with `env -u OPENCODE_PASSWORD` (Basic
@@ -237,4 +232,4 @@ For catalog readiness, generation, session and tool semantics, MCP, cancellation
 
 ## Version changes
 
-See [version changes](references/version-changes.md) for release comparisons and pin updates. Compare affected workarounds, patches and decisions against [runtime behavior](references/runtime-behaviour.md).
+See [version changes](opencode-v2/version-changes.md) for release comparisons and pin updates. Compare affected workarounds, patches and decisions against [runtime behavior](opencode-v2/runtime-behaviour.md).

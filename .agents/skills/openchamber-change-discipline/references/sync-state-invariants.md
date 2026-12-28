@@ -1,13 +1,8 @@
----
-name: sync-state-invariants
-description: Use when changing session synchronization, bootstrap or reconnect state, event reducers, polling, optimistic updates, message queues, live activity, ordering/reconciliation, runtime-scoped caches, or directory-dependent session behavior.
----
-
 # Sync State Invariants
 
 ## Required Context
 
-`packages/ui/src/sync/DOCUMENTATION.md` describes ownership and lifetimes. For reconciliation that differs across runtimes see [Name The Surfaces Before Editing](../ui-api-decoupling/SKILL.md#name-the-surfaces-before-editing).
+`packages/ui/src/sync/DOCUMENTATION.md` describes ownership and lifetimes. For reconciliation that differs across runtimes see [Name The Surfaces Before Editing](ui-api-decoupling.md#name-the-surfaces-before-editing).
 
 ## Sources Of Truth
 
@@ -63,7 +58,7 @@ For streaming-frequency work see `performance-engineering`.
 
 - Preserve rich fields when lightweight polling omits them.
 - Use cheap change detection before heavy per-directory fetches.
-- Refresh only directories already running: the selected one and those an event names, minus those this app never opened in the current runtime (`lib/directoryRequests.ts`). Each location-scoped OpenCode read starts it with its MCP servers (`opencode-v2`), so a refresh over every store is a fan-out.
+- Refresh only directories already running: the selected one and those an event names, minus those this app never opened in the current runtime (`lib/directoryRequests.ts`). Each location-scoped OpenCode read starts it with its MCP servers ([OpenCode 2.x](opencode-v2.md)), so a refresh over every store is a fan-out.
 - Treat startup 502/503 as transient with bounded retry/recovery.
 - A retry loop requires a real failure signal; swallowed errors disable retries.
 - Preserve previous authoritative state during transient bootstrap/reconnect failures.
