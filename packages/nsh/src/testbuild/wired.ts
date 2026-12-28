@@ -1,4 +1,4 @@
-export type WiredState = "wired" | "partial" | "not yet";
+export type WiredState = "wired" | "partial" | "unchecked" | "not yet";
 
 export type WiredItem = {
   area: string;
@@ -9,19 +9,23 @@ export type WiredItem = {
 export const TEST_BUILD_LABEL = "NSH test build";
 
 export const WIRED: readonly WiredItem[] = [
-  { area: "Connecting", state: "wired", note: "Finds the server your OpenChamber app runs on this Mac (its settings file, read only) and signs in with its UI password; the first-run screen shows only when that fails. The app menu has Change server." },
-  { area: "Own server", state: "not yet", note: "This build is a client of an OpenChamber server that is already running; it starts no server or OpenCode of its own. The first-run screen keeps the finished app's wording, so its OpenCode install step does not apply here." },
-  { area: "Main layout", state: "partial", note: "The real shell: sidebar, header, chat column, context panel rail. Parts fed by packages/ui modules not yet proven for NSH show empty." },
-  { area: "Sidebar", state: "partial", note: "Projects, worktrees and session rows from the server, expand into subsessions. Not yet: content search, folders, pins, server ordering." },
-  { area: "Chat", state: "partial", note: "Live transcript with streaming answers. Not yet: search results, timeline list, font scale." },
-  { area: "Composer", state: "partial", note: "The real composer: send, agent, model and effort, attachments, @-mentions. Not yet: Stop, follow-up queue, permission mode, goal, dictation, file and command completion." },
-  { area: "New session", state: "partial", note: "The draft screen with project and worktree targets. Not yet: branches, spaces, machines, presets." },
-  { area: "Settings", state: "partial", note: "Opens from the sidebar; Git identities and providers show real data, most other pages mount empty for now." },
-  { area: "Git panel", state: "partial", note: "Status, branches, stage, commit, fetch and pull, stashes, diffs in the wide layout." },
-  { area: "Terminal", state: "partial", note: "Tabs open and close against the server, but live output does not flow yet." },
-  { area: "Files", state: "partial", note: "The file tree of the panel folder, upload and drop. Not yet: folders expanding, the editor (it shows its hint), search, create, rename, delete." },
-  { area: "Command palette", state: "partial", note: "Sessions, projects, settings pages and the commands whose actions work. Not yet: theme cycling, pin, copy id, extension commands." },
-  { area: "Desktop shell", state: "partial", note: "Menu, tray, notifications, zoom, keep awake and launch at login. Not yet: a second main window, updates." },
-  { area: "Mini chat", state: "partial", note: "Opens the chat of the main window and follows it. Not yet: a new chat of its own." },
-  { area: "Browser panel, SSH machines, mobile layout", state: "not yet", note: "Not in this build." },
+  { area: "How to read this list", state: "partial", note: "\"wired\" was clicked in a packaged Mac app on 27 and 28 December 2026. \"partial\" works with the limit named. \"unchecked\" is built, but nobody has tried it in the packaged Mac app. \"not yet\" is missing." },
+  { area: "Own server and data", state: "wired", note: "On a Mac this build starts its own OpenChamber server and OpenCode and keeps its data in its own folder, apart from your ordinary OpenChamber. After Quit the server keeps running unless \"Keep server running\" is off. A server or OpenCode that stops comes back and the draft stays." },
+  { area: "Chat", state: "wired", note: "Streaming answers, tools, Stop, replies, comments on quotes, search in the chat, side chats, formulas, diagrams, images and cards of linked issues and pull requests." },
+  { area: "Message field", state: "wired", note: "Agent, model and effort, attachments, pasted files, PDF preview, folded prompts, undo, and text in Latin, Cyrillic, Arabic and Hebrew letters." },
+  { area: "Typing right after the start", state: "partial", note: "Letters typed in about the first second after the window opens can be lost." },
+  { area: "Dictation", state: "partial", note: "Text from a recorded file reaches the message, a note, a todo and a comment. A live microphone was not checked." },
+  { area: "Sidebar, pages and search", state: "wired", note: "Projects and chats, Issues and PRs, Scheduled tasks, Archive, Stats, Integrations catalog, search and the command palette." },
+  { area: "Files, Git and Terminal", state: "wired", note: "File tree, editor with Vim mode, find, line comments, changed blocks with Revert, changed files, terminal." },
+  { area: "Browser panel", state: "wired", note: "Pages, sign-in prompts, popups, notes on a page, light and dark, developer tools of a page." },
+  { area: "SSH machines and other servers", state: "wired", note: "Add, connect, install OpenChamber there, sign in, chats, files, images, video and sound over SSH, pairing links, and opening a folder in an editor. After a restart a machine needs Connect pressed." },
+  { area: "Isolated spaces", state: "wired", note: "Create, chat, open its page and remove." },
+  { area: "Windows and mini chat", state: "wired", note: "Several windows, each on its own server, and mini chats." },
+  { area: "Settings", state: "wired", note: "Every section opens. About always says \"Up to date\", because this build cannot check for updates." },
+  { area: "Download of some tables", state: "unchecked", note: "Saving a table from a card, a UI block or tool output." },
+  { area: "Files copied in Finder", state: "unchecked", note: "Pasting a file copied in Finder into the message." },
+  { area: "Input methods and dead keys", state: "unchecked", note: "Candidate lists (Chinese, Japanese, Korean) and accents typed with two keys." },
+  { area: "Caret on an ordinary display", state: "unchecked", note: "The text caret was checked on a Retina display only." },
+  { area: "App developer tools", state: "not yet", note: "The keys for developer tools and memory debugging of the app do nothing. Toggle Memory Debug in the menu opens the Debug Panel." },
+  { area: "Signing, updates and installers", state: "not yet", note: "The app has no release signature, does not update itself and comes without an installer." },
 ];

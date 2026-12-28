@@ -1,4 +1,5 @@
 import "./src/host/install";
+import "./src/host/app-version";
 import { computed, effect, host, platform, signal, Storage, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { Application } from "nsh/desktop";
