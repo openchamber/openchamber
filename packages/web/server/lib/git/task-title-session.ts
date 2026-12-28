@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { directoryExists } from './reachable-disk.js';
-import { toTaskTitle } from './branch-settings.js';
-import { readGitConfigValue, runGitCommand, setWorktreeTaskTitle, writeGitConfigValue } from './service.js';
+import { readGitConfigValue, runGitCommand, setWorktreeTaskTitle, toTaskTitle, writeGitConfigValue } from './service.js';
 import type { SessionInfo } from '@opencode/client';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
 

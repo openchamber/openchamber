@@ -10,7 +10,6 @@ This module provides Git repository operations for the web server runtime, inclu
   - `service.js`: Core Git operations (repository, branch, worktree, commit, merge/rebase, status/diff, log).
   - `credentials.js`: Git credentials management.
   - `task-title-session.js`: a worktree task title copied from a session, and following that session's renames.
-  - `branch-settings.ts`: the task titles and pins kept in each branch's Git config, read in one `git config` call for the worktree listing.
   - `identity-storage.js`: Git identity profile storage — signature (user.name, user.email, signing) plus the optional provider account and transport the identity authenticates with.
   - `identity-provisioning.js`: creates an identity for each connected provider account, backfills accounts connected before identities carried one, and repoints identities when re-authentication renews a credential.
   - `network-operation-plan.js`: strict, immutable plans for push, fetch, pull, clone, and checkout hydration.

@@ -62,8 +62,7 @@ import { patchLinePath } from './patch-paths.js';
 import { decodeDetectedText } from '../fs/text-encoding.js';
 import { RESOLVED_WORKTREE_START_COMMIT } from './service-contracts.js';
 import { assertPathHasNoMergeConflict, readPathDiffShowingConflictAgainstHead } from './conflict-diff.js';
-import { readBranchAfterRebaseOrBisect, readWorktreeOwnBranches } from './worktree-branch.js';
-import { parseBranchPin, readBranchSettings, toTaskTitle } from './branch-settings.js';
+import { readBranchAfterRebaseOrBisect, readBranchSettings, readWorktreeOwnBranches } from './worktree-branch.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
 import { unpushedCountCandidates } from './unpushed-count-candidates.js';
 import type { ChildProcess } from 'node:child_process';
@@ -4186,19 +4185,16 @@ export async function getWorktrees(directory: string, context?: CheckoutGitConte
   const listingDirectory = context?.repoRoot ?? await resolveWorktreeListingDirectory(directoryPath);
   if (listingDirectory === null) return [];
 
-  const entries = await listWorktreeEntries(listingDirectory, context?.commonDirectory);
-  const [{ titles, pins }, commonDirectory] = await Promise.all([
-    readBranchSettings(listingDirectory, runGitCommand),
-    context?.commonDirectory ?? runGitCommandOrThrow(listingDirectory, ['rev-parse', '--git-common-dir'], 'Failed to read the repository')
-      .then((result) => result.stdout),
-  ]);
+  const commonDirectory = context?.commonDirectory ?? await worktreeRegistry.commonDirectoryOf(listingDirectory);
+  const entries = await listWorktreeEntries(listingDirectory, commonDirectory);
+  const settings = await readBranchSettings(listingDirectory, runGitCommand);
   const listed = entries.filter((entry) => entry.bare !== true);
   const ownBranches = await readWorktreeOwnBranches(listed, runGitCommand);
   const rows = listed
     .map((entry, index) => {
       const ownBranch = ownBranches[index];
-      const title = ownBranch ? titles.get(ownBranch) : undefined;
-      const pin = ownBranch ? pins.get(ownBranch) : undefined;
+      const title = ownBranch ? toTaskTitle(settings.get(`branch.${ownBranch}.description`)) : undefined;
+      const pin = ownBranch ? parseBranchPin(settings.get(`branch.${ownBranch}.openchamberpinned`) ?? '') : undefined;
       return {
         head: entry.head || '',
         name: path.basename(entry.worktree || ''),
@@ -4213,6 +4209,19 @@ export async function getWorktrees(directory: string, context?: CheckoutGitConte
   return flagIntegrateCheckouts(listingDirectory, commonDirectory, rows, () => integration.resumeFinishing(listingDirectory));
 }
 
+const TASK_TITLE_MAX_LENGTH = 120;
+
+export const toTaskTitle = (description: string | undefined) => {
+  const firstLine = String(description || '').split(/\r?\n/).find((line) => line.trim()) || '';
+  return firstLine.trim().slice(0, TASK_TITLE_MAX_LENGTH);
+};
+
+const parseBranchPin = (value: string) => {
+  const [at, list] = String(value || '').trim().split(/\s+/, 2);
+  const pinnedAt = Number(at);
+  if (!Number.isFinite(pinnedAt) || pinnedAt <= 0) return null;
+  return { pinnedAt, list: list || undefined };
+};
 const PIN_LIST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export async function setWorktreePinned(directory: string, pinned: boolean, list: string | null = null, now = Date.now()) {

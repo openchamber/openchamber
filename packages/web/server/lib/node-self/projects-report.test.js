@@ -132,13 +132,11 @@ describe.skipIf(process.platform === 'win32')('the git processes behind the proj
   const calls = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
 
   const watchGit = (failing = '') => {
-    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
     const script = at('git-stand-in');
     log = at('git-calls');
     const refuse = failing ? `case "$*" in *'${failing}'*) echo 'fatal: refused by the test' >&2; exit 128;; esac\n` : '';
-    fs.writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n${refuse}exec '${real}' "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n${refuse}exec git "$@"\n`, { mode: 0o755 });
     fs.writeFileSync(log, '');
-    vi.stubEnv('OPENCHAMBER_GIT_BINARY', script);
     vi.stubEnv('GIT_BINARY', script);
   };
 
