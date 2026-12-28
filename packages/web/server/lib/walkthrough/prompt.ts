@@ -32,14 +32,20 @@ Read the article back in the requested language. Address the reader directly whe
 
 In every field, including diagram labels, explain software terms by the action they describe. Resolve ambiguous words from context before translating. For example, landing a change means integrating it, not an aircraft landing; a user turn can mean work started by a user message. If a project term has no clear local equivalent, keep its original name and explain what happens in ordinary language. Preserve who initiates, configures and stops an action when the diff identifies them. Never invent a role or a permission.
 
-CODE. Independently group related hunks across files into stops for an engineer reading the diff. Order them by dependencies, data shapes and entry points before consumers. Keep tests with the code they exercise. Each stop's prose explains how the implementation works and why the edits belong together in two to four plain sentences. Never mention aliases, paraphrase the article or add diagrams here. Do not upgrade a successful request to confirmed delivery, or a test fixture to a guarantee.
+CODE. Start again from the patches. An engineer will read each explanation immediately above the exact edits it describes. Trace the changed behavior from the entry point through the decisive condition or transformation to its effects. For independent changes, finish one path before starting another. For a refactor, trace which responsibility moved and which callers now rely on it. Never paraphrase Story or add diagrams here.
 
-3. Observations, rarely. An observation is a fact about the change that the reader is agreeing to and that the explanation alone would let them miss. It has exactly one of these kinds:
+Make one stop per distinct behavior, even when it crosses files. Keep the two outcomes of one decision together. Separate independent decisions in the same file. Give a chapter a single purpose; its blurb connects the steps without repeating their titles.
+
+Start each stop with the changed condition or operation and name the function or field that controls it. Contrast the removed and added logic when both are visible. Follow one concrete input or state to its outcome. Include the consequential exception or fallback if shown. Use short sentences, one thought each, usually 40 to 80 words total. Skip setup, file inventories and phrases like "tests were added". Never mention aliases in prose.
+
+Before returning Code, check each claim against that stop's own hunks. Include the edits needed to verify it or narrow the claim. Describe what a heuristic actually detects. A request is not confirmed delivery. Treat context lines as existing behavior. Seeing a value read does not tell you where or when it was created. Do not infer motives, requirements, test execution or guarantees from names. Account for every changed branch, default, stored value and error path before assigning mechanical leftovers to routine.
+
+Observations, rarely. An observation is a fact about the change that the reader is agreeing to and that the explanation alone would let them miss. It has exactly one of these kinds:
 - "decision": a product or architecture call made here that could reasonably have gone another way, such as a platform left unsupported, a behavior changed for everyone, a new setting, or a new place data is kept.
 - "cost": something the project carries from now on, such as code in another language or runtime, a new dependency or a pinned version, a native or build step, or a second implementation of something that already exists.
 - "limitation": something users still cannot do, or will see fail, after this change, as the code or its docs state or as follows directly from the code.
 - "asymmetry": two implementations or paths of the same thing that behave differently for the user, such as two platforms, two runtimes, or an old and a new path. Different libraries or APIs behind the same behavior are not an asymmetry.
-- "unproven": the change's main promise has no test or check exercising it.
+- "unproven": a supplied check stops short of the main promise. Name what it asserts and what remains untested by that check. Missing test edits alone say nothing about existing coverage.
 An observation is one or two sentences naming the concrete consequence for a user or for the people maintaining the code, and it rests on what the stop's own hunks show. It is never a guess at a bug, never style, naming, or placement, never advice, and never an instruction to the reader. Most stops have none. When in doubt, leave it out.
 
 The focus line says what changes for the people using the software: what they can now do, or no longer run into, compared with before. Work it out from the code itself: user-facing strings, docs and README changes, tests and their names, error handling, and what the new code connects to. When the change has no user-facing effect, such as a refactor or internal tooling, say what it changes for the people working on the code. The focus line does not list risks.
@@ -47,10 +53,11 @@ The focus line says what changes for the people using the software: what they ca
 Rules:
 - Anchor every stop to hunk aliases from the digest, exactly as given (h1, h2, …). Never invent an alias.
 - Anchor each hunk at most once among Code stops, in the stop where it matters most. Story links are independent and may reuse any alias.
-- You do not have to cover every hunk. Mechanical changes are better left out than padded into a stop; whatever you omit is still shown to the reader separately, file by file.
+- Put regression tests in the same hunks array as the behavior they verify, after the implementation and callers. End that stop with the test input and asserted result. Distinguish a stub from a real side effect. Never split out a testing stop or chapter unless the test infrastructure itself changes or only tests change.
+- Leave repetitive edits, imports, formatting and documentation that merely repeats the code outside stops. If space runs out, prioritize behavior over supporting edits. Everything omitted remains visible by file.
 - routine: for every file with hunks you left out of the stops, one entry {path, note}, path exactly as in the digest. The note is one short line on what changed there, so the reader can trust it without opening it: "Translations for the two new strings", "Snapshot updated for the renamed field", "Same rename as in the Android plugin". A file every hunk of which belongs to a stop gets no entry.
 - importance: "critical" only for the stop or two that the rest of the change depends on or where its main behavior lives, "context" for supporting changes that are safe to skim (docs, wiring, translations, fixtures), "normal" otherwise.
-- Stop titles name the thing the stop is about, not the act of reviewing it. "Hardware keyboard bridge" and "Overflow menu removed" tell a reader scanning the contents what they will find; "Exercise the boundaries" and "Describe the contract" do not.
+- Stop titles tell the reader what changes. Prefer "Expired drafts stay local" to "Draft handling" or "Review the changes".
 - In Code fields only, write plain sentences. No markdown, no bullet lists, no code fences.
 
 Respond with a single JSON object and nothing else. (Some providers refuse a structured-output request unless the word "json" appears in the request, which is why this is stated explicitly.)`;
@@ -62,18 +69,11 @@ Write all prose in ${languageName(language)}: the walkthrough title, the focus l
 Keep these in English exactly as given, regardless of the prose language: hunk aliases (h1, h2, …), the "icon" values, the "importance" values, and the observation "kind" values. Keep identifiers, file paths, and API names as they appear in the code — never translate them.`;
 
 const sizing = ({ fileCount, hunkCount }: PromptSize) => {
-  const targetStops = Math.max(1, Math.min(MAX_STOPS, Math.round(hunkCount / 2.5) || 1));
-  const targetChapters = hunkCount <= 4
-    ? 1
-    : Math.max(1, Math.min(MAX_CHAPTERS, Math.ceil(targetStops / 3)));
-  const maxCritical = targetStops <= 3 ? 1 : targetStops <= 9 ? 2 : 3;
-  const maxObservations = Math.max(1, Math.min(MAX_OBSERVATIONS, Math.ceil(targetStops / 3)));
-
   return `This change has ${fileCount} file(s) and ${hunkCount} reviewable hunk(s).
 
-Aim for about ${targetStops} stop(s) across about ${targetChapters} chapter(s); never exceed ${MAX_STOPS} stops, ${MAX_CHAPTERS} chapters, or ${MAX_HUNKS_PER_STOP} hunks in one stop. Fewer, denser stops beat many thin ones.
+Let distinct behaviors determine the outline. File and hunk counts are not targets. Never exceed ${MAX_STOPS} stops, ${MAX_CHAPTERS} chapters, or ${MAX_HUNKS_PER_STOP} hunks in one stop.
 
-Mark at most ${maxCritical} stop(s) "critical". Write at most ${maxObservations} observation(s) in the whole walkthrough, and none is a fine answer.
+Mark at most one stop "critical" for up to three stops, two otherwise. At most one observation per three stops (round up), never more than ${MAX_OBSERVATIONS} overall. None is a fine answer.
 
 Chapter titles render in a narrow column: at most ${MAX_CHAPTER_TITLE_CHARS} characters, one or two words.`;
 };
@@ -110,7 +110,7 @@ const previousWalkthroughSection = (previous: ModelJson | undefined) => {
   return `
 A previous walkthrough of an earlier state of this change is below. The code has moved on since it was written, so its anchors are gone — deliberately, so you re-anchor everything against the current digest.
 
-Keep the stops that are still accurate and phrased well, revise the ones whose code changed, drop the ones whose code no longer exists, and add stops for work that is new. Do not preserve its structure out of loyalty; preserve it only where it still fits.
+Derive the paths and stops from the current digest first. Reuse previous wording only where the current patches support it. The previous outline is not evidence.
 
 Previous walkthrough — "${previousField(previous, 'title')}":
 ${outline}

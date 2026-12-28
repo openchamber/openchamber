@@ -42,7 +42,7 @@ const isModelString = (value: ModelJson | undefined): value is string => typeof 
 
 export const WALKTHROUGH_VERSION = 1;
 
-export const PROMPT_VERSION = 9;
+export const PROMPT_VERSION = 10;
 
 function readDiagram(value: ModelJson | undefined) {
   if (!isModelArray(value) || value.length < 1 || value.length > 9) return;
@@ -157,6 +157,13 @@ export function normalizeWalkthrough(raw: ModelJson, idByAlias: Map<string, stri
   }
 
   const usedIds = new Set<string>();
+  const positions = new Map<string, { file: number; lineOrder: number }>();
+  digestFiles.forEach((file, index) => {
+    file.hunks.forEach(({ alias }, lineOrder) => {
+      const id = idByAlias.get(alias);
+      if (id) positions.set(id, { file: index, lineOrder });
+    });
+  });
   let stopCount = 0;
   let observationCount = 0;
 
@@ -170,7 +177,10 @@ export function normalizeWalkthrough(raw: ModelJson, idByAlias: Map<string, stri
       if (stopCount >= MAX_STOPS) break;
       if (!isModelObject(rawStop)) continue;
 
+      const prose = asString(rawStop.prose);
+      if (!prose) continue;
       const hunkIds: string[] = [];
+      const fileOrder = new Map<number, number>();
       for (const alias of isModelArray(rawStop.hunks) ? rawStop.hunks : []) {
         const id = idByAlias.get(isModelString(alias) ? alias.trim() : '');
         if (!id) continue;
@@ -178,10 +188,17 @@ export function normalizeWalkthrough(raw: ModelJson, idByAlias: Map<string, stri
         if (hunkIds.length >= MAX_HUNKS_PER_STOP) break;
         usedIds.add(id);
         hunkIds.push(id);
+        const position = positions.get(id);
+        if (position && !fileOrder.has(position.file)) fileOrder.set(position.file, fileOrder.size);
       }
 
-      const prose = asString(rawStop.prose);
-      if (hunkIds.length === 0 || !prose) continue;
+      if (hunkIds.length === 0) continue;
+      hunkIds.sort((a, b) => {
+        const left = positions.get(a);
+        const right = positions.get(b);
+        if (!left || !right) return Number(Boolean(right)) - Number(Boolean(left));
+        return (fileOrder.get(left.file) ?? 0) - (fileOrder.get(right.file) ?? 0) || left.lineOrder - right.lineOrder;
+      });
 
       const observations: WalkthroughStop['observations'] = [];
       for (const rawObservation of isModelArray(rawStop.observations) ? rawStop.observations : []) {

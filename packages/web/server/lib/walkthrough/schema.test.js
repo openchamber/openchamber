@@ -10,6 +10,18 @@ const ALIASES = new Map([
 const walkthrough = (chapters) => ({ title: 'Change', focus: 'why', chapters });
 
 describe('normalizeWalkthrough', () => {
+  it('keeps the first file chosen by the author and presents each patch in line order', () => {
+    const files = [
+      { path: 'test.ts', hunks: [{ alias: 'h3' }] },
+      { path: 'main.ts', hunks: [{ alias: 'h1' }, { alias: 'h2' }] },
+    ];
+    const result = normalizeWalkthrough(walkthrough([{ stops: [
+      { hunks: ['h1'], prose: ' ' },
+      { hunks: ['h2', 'h3', 'h1', 'h2'], prose: 'The changed guard and its test.' },
+    ] }]), ALIASES, files);
+    expect(result.chapters[0].stops[0].hunkIds).toEqual([...ALIASES.values()]);
+  });
+
   it('keeps branches but discards malformed or oversized diagrams without losing prose', () => {
     const flow = [{ from: 'Save', to: 'Queue', when: 'Offline' }, { from: 'Save', to: 'Sync', when: 'Online' }];
     const story = 'Write offline.\n\n[Save](#h1,h3) and [sync](#h1) or [skip](#h99).';
