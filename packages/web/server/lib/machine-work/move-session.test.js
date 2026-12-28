@@ -135,7 +135,13 @@ async function fixture(seed = async () => {}) {
       },
       openMachineFilePayload: (value, purpose) => openMachineFilePayload(keys, value, purpose),
       openCode: async (method, route, payload) => {
-        if (route.startsWith('/api/session?parentID=')) return answer(200, { data: [] });
+        if (route.startsWith('/api/session?')) {
+          const query = new URLSearchParams(route.slice(route.indexOf('?') + 1));
+          const records = [...sessions.values()].map(({ info: record }) => record);
+          if (query.has('parentID')) return answer(200, { data: records.filter((record) => record.parentID === query.get('parentID')) });
+          const archived = query.get('archived') === 'true';
+          return answer(200, { data: records.filter((record) => Boolean(record.time?.archived) === archived) });
+        }
         if (route.endsWith('/export')) {
           const id = route.split('/').at(-2);
           const exported = sessions.get(id);
@@ -916,6 +922,22 @@ echo 'ref: ${ref}' > '${elsewhereHead}'
     expect(git(stand.remote.directory, ['worktree', 'list', '--porcelain'])).toBe(worktreesBefore);
   });
 
+  it.each([
+    ['a delegated child linked only through metadata', { metadata: { openchamber: { kind: 'operator-child', parentID: ID } } }],
+    ['an archived delegated child linked only through metadata', { metadata: { openchamber: { kind: 'operator-child', parentID: ID } }, time: { archived: 1 } }],
+    ['a native OpenCode child', { parentID: ID }],
+  ])('refuses to move a Lead that has %s', async (_name, child) => {
+    const stand = await fixture();
+    stand.local.sessions.set('ses_child', {
+      info: { id: 'ses_child', title: 'Child', location: { directory: stand.local.directory }, ...child },
+      messages: [],
+    });
+    await expect(moveOut(stand)).rejects.toMatchObject({ code: 'child_session' });
+    expect(stand.local.sessions.has(ID)).toBe(true);
+    expect(stand.local.sessions.has('ses_child')).toBe(true);
+    expect(stand.remote.sessions.size).toBe(0);
+  });
+
   it('enforces enterprise policy and validates destination on the hub move HTTP route', async () => {
     const stand = await fixture();
     const dataDir = path.join(stand.local.directory, '..', 'hub-route-data');
@@ -936,7 +958,7 @@ echo 'ref: ${ref}' > '${elsewhereHead}'
       validateDirectory: async (directory) => directory,
       sessions: {
         openCode: async (method, route) => {
-          if (route.startsWith('/api/session?parentID=')) return { status: 200, body: { data: [] } };
+          if (route.startsWith('/api/session?')) return { status: 200, body: { data: [stand.local.sessions.get(ID).info] } };
           if (route.endsWith('/export')) return { status: 200, body: { data: stand.local.sessions.get(ID) } };
           return { status: 404, body: null };
         },

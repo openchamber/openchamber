@@ -8,6 +8,7 @@ import { runGitCommand } from '../git/service.js';
 import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
 import { createMachineFileSeal, verifyMachineFileKey } from '../node-self/file-seal.js';
 import type { RelayIdentity } from '../relay/identity.js';
+import { sessionParentId } from '../session-lineage.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { requestedDirectories } from '../upstreams/forwarder.js';
@@ -164,10 +165,29 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
   };
 
   const assertNoChildren = async (sessionId: string) => {
-    const children = await openCode('GET', `/api/session?parentID=${encodeURIComponent(sessionId)}&limit=1`);
-    const parsed = withData(z.array(z.unknown())).safeParse(children.body);
-    if (children.status !== 200 || !parsed.success) throw new IntakeError('export_failed', 'The session tree could not be read', 409);
-    if (parsed.data.data.length > 0) throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
+    const pageSchema = z.object({
+      data: z.array(z.looseObject({ parentID: z.unknown().optional(), metadata: z.unknown().optional() })),
+      cursor: z.object({ next: z.string().min(1).nullish() }).nullish(),
+      next: z.string().min(1).nullish(),
+    });
+    for (const archived of [false, true]) {
+      const seenCursors = new Set<string>();
+      let cursor: string | null | undefined;
+      do {
+        const query = new URLSearchParams({ limit: '500' });
+        if (archived) query.set('archived', 'true');
+        if (cursor) query.set('cursor', cursor);
+        const answer = await openCode('GET', `/api/session?${query}`);
+        const parsed = pageSchema.safeParse(answer.body);
+        if (answer.status !== 200 || !parsed.success) throw new IntakeError('export_failed', 'The session tree could not be read', 409);
+        if (parsed.data.data.some((record) => sessionParentId(record) === sessionId)) {
+          throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
+        }
+        cursor = parsed.data.data.length ? parsed.data.cursor?.next ?? parsed.data.next : undefined;
+        if (cursor && seenCursors.has(cursor)) throw new IntakeError('export_failed', 'The session tree could not be read', 409);
+        if (cursor) seenCursors.add(cursor);
+      } while (cursor);
+    }
   };
 
   const getSource = async (sessionId: string) => {
