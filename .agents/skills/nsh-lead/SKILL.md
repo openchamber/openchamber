@@ -21,6 +21,8 @@ description: Use when coordinating or planning work on the NSH port (`port/nsh`)
 - **Never force an early compaction on a worker.** It loses what it just learned and reads it again.
 - **A failure that several agents meet gets one owner and a repair of its cause.** Otherwise each of them works around it, and the gate stays broken.
 
+- **Take the list for a round from the state documents**: [known defects](../../../packages/nsh/docs/known-defects-and-differences.md), [parked work](../../../packages/nsh/docs/parked-work.md) and [what is missing](../../../packages/nsh/docs/not-in-this-cut.md). They were not replayed, so the first step of every fix is to see the defect on today's branch. Security leads are only in `~/.openchamber-nsh/handover/security-open.md`.
+
 ## Watch without spending tokens
 
 - **A stall notice is never routine.** Look at what the agent waits for, each time.
@@ -35,6 +37,8 @@ description: Use when coordinating or planning work on the NSH port (`port/nsh`)
 3. **Build with the real terminal library from the first package on.** Early packages lacked it and hid three terminal defects until the end.
 4. **Click through what the delta can reach.** A full pass for a small change holds the only Mac and finds nothing new. One full pass belongs to the final commit.
 5. **List what no script can show** and who has to try it ([the list](../nsh-dev/references/desktop-packages.md#what-the-scripts-cannot-show)).
+
+6. **Fill [CUT.md](../../../packages/nsh/docs/CUT.md) for the final commit**, and bring the three state documents up to it. A new session has nothing else to go by.
 
 ## Report to the maintainer
 

@@ -16,6 +16,10 @@ NSH draws the OpenChamber interface without React. The port repeats what React d
 | The edit is Rust or an engine patch | [Rust and engine patches](references/engine-patches.md) |
 | You build or click through a desktop package | [Desktop packages](references/desktop-packages.md) |
 | You touch the build server, the second Mac or the Windows laptop | [Machines](references/machines.md), facts that expire |
+| You look for work, or see something wrong that your task does not name | [Known defects and differences](../../../packages/nsh/docs/known-defects-and-differences.md). Some differences there are kept on purpose |
+| A feature is missing altogether | [Not in this cut](../../../packages/nsh/docs/not-in-this-cut.md) |
+| Somebody may have written your change already | [Parked work](../../../packages/nsh/docs/parked-work.md), then `land stale` |
+| You take over after a cut | [The cut](../../../packages/nsh/docs/CUT.md): its commit, packages and proof |
 | You plan the work of others or decide what proves a change | the `nsh-lead` skill |
 
 Your task is a filled [fix brief](../../../tools/nsh-lab/BRIEF.md)? Follow the brief. It has the same rules in short.
@@ -28,6 +32,14 @@ Your task is a filled [fix brief](../../../tools/nsh-lab/BRIEF.md)? Follow the b
 - Leave `~/projects/openchamber`, `main`, `bohdan/dev`, `~/.ssh` and the `cleanup-20261218` folders on every machine alone.
 - Add no dependencies. Publish only through the queue, to `port/nsh`. Ask Bohdan before an issue, a PR or a message outside.
 - **A tool cannot do what you need? Stop and ask the lead.** A private build or a server of your own takes the memory and disk of everybody, and its result proves nothing to the queue.
+
+## Keep the state documents true
+
+Change them in the same landing as the code:
+
+- You repair a listed defect: delete its row. You find one and don't repair it: add a row with what a person sees and how to see it.
+- You land, drop or park a change: change `parked-work.md`. You add a missing feature: change `not-in-this-cut.md`.
+- **A security lead never goes into the repository, which is public.** Tell the lead, who keeps `~/.openchamber-nsh/handover/security-open.md`.
 
 ## From an edit to its result
 
@@ -101,7 +113,8 @@ So try an idea in TypeScript before Rust, name your tests and your scenario, and
 | Small: looks, spacing, wording, one component | Its own tests and one pair, both in one `land finish`. No second round, no `--wide`, no reviewer |
 | Code shared by three or more screens, shared state, sync, security, engine patches, the landing tools, or over 150 lines outside tests | The same, `loop test --wide`, and one review of the finished diff |
 | Engine patch that moves text or changes the value of a field | The above and a trial on a Mac **before** landing. The web pair cannot show what AppKit does |
-| Markdown only | No pair and no tests |
+| Markdown only | No pair and no tests. Land it with `land submit -m "docs(nsh): ..."`, because `land finish` asks for a pair here too |
+| A merge of main | A pair, then `land submit`. `land finish` refuses merges |
 
 - **A defect that comes only sometimes.** Force the order with a delay, a held response or a paused timer, so that it fails every time without the fix. Then `loop pair FILE --before HEAD` once is the proof. A row of lucky passes proves nothing. Only if it cannot be forced: `loop pair FILE --chance "LINE"`, which works out how many plays the fix needs.
 - **Speed is timed after the landing**, never as its proof: the edit loop runs a slow engine. Compare old and new in 20 plays that take turns, because the load of the server moves single runs. `loop` has no timing command since 27 December 2026, so agree with the lead on what measures it. `loop pair FILE --only NAME --profile` shows where time goes, not how long it takes.
