@@ -19,6 +19,18 @@ Możesz też ustawić je za pomocą zmiennej środowiskowej `OPENCHAMBER_UI_PASS
 
 Zawsze ustawiaj hasło, jeśli instancja jest dostępna dla kogokolwiek innego — zwłaszcza przez [tunel](/pl/tunnels/) lub publiczny internet.
 
+### Hasła z hashem
+
+Zamiast hasła w jawnym tekście każde ustawienie hasła UI może zawierać solony hash scrypt. Wygeneruj go za pomocą CLI:
+
+```bash
+openchamber hash-password
+```
+
+Polecenie pyta o hasło i wypisuje samoopisujący się ciąg, na przykład `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Umieść go w `OPENCHAMBER_UI_PASSWORD`, przekaż przez `--ui-password` lub zapisz w `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber sprawdza próby logowania względem hasha, więc jawne hasło nigdy nie musi być zapisane w konfiguracji.
+
+Klucze dostępu są powiązane z ustawioną wartością. Przełączenie między hasłem w jawnym tekście a hashem lub wygenerowanie nowego hasha dla tego samego hasła czyści zapisane klucze dostępu. Polecenia CLI logujące się do działającej instancji również potrzebują jawnego hasła; przekaż je tym poleceniom przez `--ui-password`.
+
 ## Klucze dostępu (passkeys)
 
 Po ustawieniu hasła możesz dodać klucze dostępu (Face ID, Touch ID, klucz bezpieczeństwa) dla szybszego logowania. Dodaj je w **Settings → OpenChamber → Passkeys**.

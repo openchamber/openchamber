@@ -34,7 +34,7 @@ L'indirizzo che gli altri dispositivi della tua rete usano per raggiungere OpenC
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Password per l'interfaccia nel browser. Usala quando fai il bind fuori da localhost, usi tunnel o esegui OpenChamber dietro un reverse proxy.
+Password per l'interfaccia nel browser. Usala quando fai il bind fuori da localhost, usi tunnel o esegui OpenChamber dietro un reverse proxy. Anche un hash scrypt con salt di `openchamber hash-password` funziona qui, come con `--ui-password` e `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

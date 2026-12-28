@@ -77,6 +77,7 @@ import { sessionCookieNameForRequest } from './session-cookie.js';
 import { canUseUrlAuthTokenForRequest, type UrlAuthScope } from './url-auth-paths.js';
 import { createSessionAnswer } from './session-answer.js';
 import type { GetServerId } from '../server-frame/server-identity.js';
+import { createConfiguredUiPasswordVerifier } from './ui-password-hash.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
 const HOUR_MS = 60 * 60 * 1000;
@@ -451,12 +452,7 @@ export const createUiAuth = ({
     };
   }
 
-  const salt = crypto.randomBytes(16);
-  let expectedHash: Buffer | null = null;
-  const readExpectedHash = () => {
-    expectedHash ??= crypto.scryptSync(normalizedPassword, salt, 64);
-    return expectedHash;
-  };
+  const verifyPassword = createConfiguredUiPasswordVerifier(normalizedPassword);
   let jwtSecret = getOrCreateJwtSecret();
   let passwordBinding = crypto.createHmac('sha256', jwtSecret).update(normalizedPassword).digest('hex');
   const resolveSessionTtlMs = (trustDevice: boolean) => (trustDevice ? trustedSessionTtlMs : sessionTtlMs);
@@ -508,22 +504,6 @@ export const createUiAuth = ({
       secure,
     });
     res.setHeader('Set-Cookie', [header, ...endedSessionCookies(req, secure, reported)]);
-  };
-
-  const verifyPassword = (candidate: string) => {
-    if (!candidate) {
-      return false;
-    }
-    const normalizedCandidate = normalizePassword(candidate);
-    if (!normalizedCandidate) {
-      return false;
-    }
-    try {
-      const candidateHash = crypto.scryptSync(normalizedCandidate, salt, 64);
-      return crypto.timingSafeEqual(candidateHash, readExpectedHash());
-    } catch {
-      return false;
-    }
   };
 
   const verifySession = async (token: string | null | undefined): Promise<AccountSessionVerdict | { valid: true; account: null }> => {

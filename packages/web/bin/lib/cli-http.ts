@@ -3,6 +3,7 @@ import { readDesktopLocalClientTokenFromSettings, readDesktopLocalPortFromSettin
 import { getInstanceFilePath, readInstanceOptions, hasInstanceFields } from './cli-process.js';
 import type { CliOptions } from './cli-args.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
+import { isUiPasswordHash } from '../../server/lib/ui-auth/ui-password-hash.js';
 
 export interface JsonRequestOptions extends Pick<Partial<CliOptions>, 'explicitUiPassword' | 'uiPassword'> {
   host?: JsonValue | undefined;
@@ -69,15 +70,19 @@ function extractUiSessionCookie(response: { headers: CookieHeaders }) {
   return null;
 }
 
+const isSignInPassword = (value: unknown): value is string => (
+  isHttpText(value) && value.trim().length > 0 && !isUiPasswordHash(value)
+);
+
 async function resolveUiPasswordForPort(port: number, options: JsonRequestOptions = {}) {
-  if (options.explicitUiPassword && options.uiPassword !== undefined && options.uiPassword.trim().length > 0) {
+  if (options.explicitUiPassword && isSignInPassword(options.uiPassword)) {
     return options.uiPassword;
   }
   const instanceOptions = readInstanceOptions(await getInstanceFilePath(port));
-  if (hasInstanceFields(instanceOptions) && isHttpText(instanceOptions.uiPassword) && instanceOptions.uiPassword.trim().length > 0) {
+  if (hasInstanceFields(instanceOptions) && isSignInPassword(instanceOptions.uiPassword)) {
     return instanceOptions.uiPassword;
   }
-  return options.uiPassword !== undefined && options.uiPassword.trim().length > 0
+  return isSignInPassword(options.uiPassword)
     ? options.uiPassword
     : null;
 }

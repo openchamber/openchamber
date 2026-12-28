@@ -34,7 +34,7 @@ La dirección con la que otros dispositivos de tu red llegan a OpenChamber, por 
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Contraseña para la interfaz del navegador. Úsala cuando no te limites a localhost, o cuando uses túneles o un proxy inverso.
+Contraseña para la interfaz del navegador. Úsala cuando no te limites a localhost, o cuando uses túneles o un proxy inverso. Un hash scrypt con sal de `openchamber hash-password` también funciona aquí, igual que con `--ui-password` y `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

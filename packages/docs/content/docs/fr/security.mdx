@@ -19,6 +19,18 @@ Vous pouvez aussi le définir avec la variable d’environnement `OPENCHAMBER_UI
 
 Définissez toujours un mot de passe si l’instance est joignable par quelqu’un d’autre — surtout via un [tunnel](/fr/tunnels/) ou internet public.
 
+### Mots de passe hachés
+
+Au lieu d’un mot de passe en clair, tout réglage de mot de passe UI peut contenir un hash scrypt salé. Générez-en un avec la CLI :
+
+```bash
+openchamber hash-password
+```
+
+La commande demande le mot de passe et affiche une chaîne auto-descriptive comme `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Placez-la dans `OPENCHAMBER_UI_PASSWORD`, passez-la avec `--ui-password` ou enregistrez-la dans `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber vérifie les tentatives de connexion par rapport au hash, le mot de passe en clair n’a donc jamais besoin d’être stocké dans la configuration.
+
+Les passkeys sont liées à la valeur configurée. Passer d’un mot de passe en clair à un hash, ou générer un nouveau hash pour le même mot de passe, efface les passkeys enregistrées. Les commandes CLI qui se connectent à une instance en cours d’exécution ont aussi besoin du mot de passe en clair ; transmettez-le à ces commandes avec `--ui-password`.
+
 ## Passkeys
 
 Une fois un mot de passe défini, vous pouvez ajouter des passkeys (Face ID, Touch ID, clé de sécurité) pour vous connecter plus vite. Ajoutez-les dans **Paramètres → OpenChamber → Passkeys**.

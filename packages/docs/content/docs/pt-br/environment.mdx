@@ -34,7 +34,7 @@ O endereço que outros dispositivos da sua rede usam para acessar o OpenChamber,
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Senha da interface no navegador. Use quando expor fora do localhost, por túnel ou por proxy reverso.
+Senha da interface no navegador. Use quando expor fora do localhost, por túnel ou por proxy reverso. Um hash scrypt com sal de `openchamber hash-password` também funciona aqui, assim como com `--ui-password` e `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

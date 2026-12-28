@@ -824,7 +824,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         const results = [];
         for (const entry of entries) {
           try {
-            const { response, body } = await requestJson(entry.port, `/api/openchamber/tunnel/check?provider=${encodeURIComponent(provider)}`);
+            const { response, body } = await requestJson(entry.port, `/api/openchamber/tunnel/check?provider=${encodeURIComponent(provider)}`, { explicitUiPassword: options.explicitUiPassword, uiPassword: options.uiPassword });
             if (!response.ok) {
               results.push({ port: entry.port, error: body?.error || `check ${response.status}` });
               continue;
@@ -882,7 +882,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         const results = [];
         for (const entry of entries) {
           try {
-            const { response, body } = await requestJson(entry.port, '/api/openchamber/tunnel/status');
+            const { response, body } = await requestJson(entry.port, '/api/openchamber/tunnel/status', { explicitUiPassword: options.explicitUiPassword, uiPassword: options.uiPassword });
             if (!response.ok) {
               results.push({ port: entry.port, error: body?.error || `status ${response.status}` });
               continue;
@@ -1010,7 +1010,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           for (const diagnosticsEntry of diagnosticsEntries) {
             try {
               doctorSpin?.message(`Diagnosing provider on port ${diagnosticsEntry.port}...`);
-              const doctorFetchOptions: JsonRequestOptions = { timeoutMs: 10000 };
+              const doctorFetchOptions: JsonRequestOptions = { timeoutMs: 10000, explicitUiPassword: options.explicitUiPassword, uiPassword: options.uiPassword };
               if (Object.keys(doctorBody).length > 0) {
                 doctorFetchOptions.method = 'POST';
                 doctorFetchOptions.body = JSON.stringify(doctorBody);
@@ -1588,7 +1588,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         let generatedUiPassword: string | null = null;
         const jsonMessages: ServeMessage[] = [];
         const serveProtected = (serveOptions: ServeOptions) => {
-          generatedUiPassword = resolveTunnelAutoStartPassword(hasUiPasswordConfigured(serveOptions.uiPassword));
+          generatedUiPassword = resolveTunnelAutoStartPassword(hasUiPasswordConfigured(serveOptions.uiPassword), isString(serveOptions.uiPassword) ? serveOptions.uiPassword : undefined);
           options.uiPassword = generatedUiPassword ?? options.uiPassword;
           const suppressed = { suppressUnsafePortWarning: true, suppressUiPasswordWarning: true, suppressStartupSummary: true };
           return serveCommand({ ...serveOptions, ...suppressed, uiPassword: options.uiPassword, jsonMessages });
@@ -1668,7 +1668,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
             managedRemoteTunnelToken: token,
           };
           const { response: presetResponse, body: presetBody } = await requestJson(instance.port, '/api/openchamber/tunnel/managed-remote-token', {
-            method: 'PUT',
+            method: 'PUT', explicitUiPassword: options.explicitUiPassword, uiPassword: options.uiPassword,
             body: JSON.stringify(tokenSyncPayload),
           });
           if (!presetResponse.ok || !presetBody?.ok) {
@@ -1696,7 +1696,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         let body;
         try {
           ({ response, body } = await requestJson(instance.port, '/api/openchamber/tunnel/start', {
-            method: 'POST',
+            method: 'POST', explicitUiPassword: options.explicitUiPassword, uiPassword: options.uiPassword,
             body: JSON.stringify(payload),
             timeoutMs: 60000,
           }));
@@ -1835,7 +1835,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           tunnelStopSpin?.start(`Stopping tunnel on port ${entry.port}...`);
           try {
             const { response, body } = await requestJson(entry.port, '/api/openchamber/tunnel/stop', {
-              method: 'POST',
+              method: 'POST', explicitUiPassword: options.explicitUiPassword, uiPassword: options.uiPassword,
             });
             if (!response.ok) {
               tunnelStopSpin?.error(`Failed to stop tunnel on port ${entry.port}`);

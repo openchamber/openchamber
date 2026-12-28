@@ -34,7 +34,7 @@ Command modules implement user-facing commands and preserve output contracts acr
 - `commands-serve.ts`
   - Implements `openchamber serve`.
   - Owns OpenCode CLI checks, port resolution, log rotation, PID/instance registry writes, foreground/background server launch, startup summaries, and foreground shutdown behavior.
-  - For `--ui-password` and environment passwords, the CLI resolves the value before launch. A password generated for `--ui-password` with no value reaches the server environment before it spawns and the instance state file that restart and status read.
+  - For `--ui-password` and environment passwords, the CLI resolves the value before launch. A password generated for `--ui-password` with no value reaches the server environment before it spawns and the instance state file that restart and status read. A configured salted hash is passed through and counts as a configured password; CLI requests that need to sign in to that server skip stored or configured hash strings as credentials and need a plaintext `--ui-password`.
   - With `OPENCHAMBER_UI_PASSWORD_FILE`, the CLI hands the server only the path and leaves authentication validation to server startup. Daemon restart and update retain the absolute path in `launchEnv`, and status records that authentication is configured. The file contents never enter the instance state.
   - In `--quiet`, a generated password is result data: it is part of the one-line output as `<port> pass:<password>`, the same token form `status --quiet` uses. A configured password is never echoed. In foreground `--quiet` mode the server's stdout/stderr go to the log file so runtime output cannot pollute that line, and CLI output writes through a saved reference to the real stream. Human mode leaves stdout/stderr inherited and closes the log fd.
   - For passwordless LAN, the foreground terminal shows the listener's warning. The daemon writes it to its log and reports the exposure in its readiness message, so the CLI can emit `UI_PASSWORD_MISSING` using the child's resolved authentication. Quiet terminal output suppresses the notice. Passwordless loopback keeps its CLI hint.
@@ -50,6 +50,11 @@ Command modules implement user-facing commands and preserve output contracts acr
   - `stopCommand` returns `false` when a stop it attempted failed, and the CLI entry turns that into exit code 1. A port with no instance, a desktop-managed port and a shutdown request that left the port occupied are not failures. `restart` reuses `stopCommand`, so the exit code stays out of it: a daemon restart that starts its new server succeeds.
   - `restart` of a foreground instance only stops it, and fails when that stop fails. A process manager (systemd, Docker) starts it again; calling `serve()` here would race the manager with a second copy.
   - The account API and pages relay survive a daemon restart together. The saved relay is its HTTPS origin. A nonempty invalid relay stays disabled without saving the rejected URL.
+
+- `commands-hash-password.ts`
+  - Implements `openchamber hash-password`.
+  - Hashes the normalized password with a fresh scrypt salt and prints the self-describing PHC string for `--ui-password`, `OPENCHAMBER_UI_PASSWORD` or `OPENCHAMBER_UI_PASSWORD_FILE`.
+  - Reads the password from an explicit `--ui-password`, an interactive prompt, or stdin. `--quiet` and non-TTY output contain only the hash; `--json` returns `{ hash }`.
 
 - `commands-status.ts`
   - Implements `openchamber status`.
@@ -115,6 +120,7 @@ Command modules implement user-facing commands and preserve output contracts acr
   - Owns tunnel-specific command flow, interactive prompt decisions, managed-local/managed-remote startup, QR display rules, tunnel start/stop API calls, and tunnel profile command handling.
   - A public tunnel refuses an instance without a UI password, so an instance this command starts gets a generated one and shows it once. `--ui-password` cannot change a server that is already running, so an existing passwordless instance is a loud error carrying the stop/retry command.
   - When `OPENCHAMBER_UI_PASSWORD_FILE` is set, tunnel auto-start stops before launching a server. A generated password would lose to the file and could not authenticate the tunnel request. Serve first, then start the tunnel from a signed-in UI session.
+  - A hashed `--ui-password` or environment password is server configuration, not a sign-in credential. Tunnel status, ready, doctor, start, and stop forward a plaintext `--ui-password` to `/auth/session` when signing in to a hash-configured instance; auto-start refuses to launch a server with only a hash configured and asks for `serve` followed by a plaintext `--ui-password`.
   - The parser accepts `--dry-run` on every tunnel subcommand. A dry run of `start`, `stop`, `profile add` or `profile remove` prints its plan without making the change and refuses what the real command's CLI checks refuse. With `--dry-run` every instance lookup, the ones inside `serve()` included, is read-only. A `start` dry run runs the real target lookup and an auto-start through `serve()` in dry-run mode, since a copy of those checks here would drift; a refusal the server gives to the start request shows only in the real run.
   - `stop`, `status` and `ready` exit 1 when the request to any instance fails, and their JSON reports status `error`.
   - The spinner is cleared rather than completed before the structured success output, so a started tunnel produces one `Tunnel started` report.

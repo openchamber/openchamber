@@ -23,7 +23,6 @@ import {
 } from './lib/cli-tunnel-profiles.js';
 import {
   parseArgs,
-  showHelp,
   showControlHelp,
   showTunnelHelp,
   generateCompletionScript,
@@ -33,6 +32,7 @@ import { readDesktopLocalPortFromSettings } from './lib/cli-paths.js';
 import { resolveExplicitBinary, searchPathFor } from './lib/cli-executables.js';
 import { startupCommand } from './lib/commands-startup.js';
 import { logsCommand } from './lib/commands-logs.js';
+import { hashPasswordCommand, showHashPasswordHelp } from './lib/commands-hash-password.js';
 import { statusCommand } from './lib/commands-status.js';
 import { scheduleCommand } from './lib/commands-schedule.js';
 import { sessionCommand } from './lib/commands-session.js';
@@ -41,7 +41,7 @@ import { projectsCommand } from './lib/commands-projects.js';
 import { createUpdateCommand } from './lib/commands-update.js';
 import { createConnectUrlCommand } from './lib/commands-connect-url.js';
 import { createHostCommand } from './lib/commands-host.js';
-import { showConnectUrlHelp, showHostHelp, showStartupHelp } from './lib/cli-help.js';
+import { showConnectUrlHelp, showHelp, showHostHelp, showStartupHelp } from './lib/cli-help.js';
 import { createLifecycleCommands } from './lib/commands-lifecycle.js';
 import { createServeCommand } from './lib/commands-serve.js';
 import { createTunnelCommand, isValidTunnelDoctorResponse, shouldDisplayTunnelQr } from './lib/commands-tunnel.js';
@@ -260,6 +260,8 @@ const commands = {
 
   logs: logsCommand,
 
+  'hash-password': hashPasswordCommand,
+
   startup: startupCommand,
 
   update: updateCommand,
@@ -309,6 +311,8 @@ async function main() {
       showStartupHelp();
     } else if (command === 'connect-url') {
       showConnectUrlHelp();
+    } else if (command === 'hash-password') {
+      showHashPasswordHelp();
     } else if (command === 'host' && accountsEnabled()) {
       showHostHelp();
     } else if (command === 'schedule') {
@@ -370,8 +374,13 @@ async function main() {
     return;
   }
 
+  if (command === 'hash-password') {
+    await commands['hash-password'](options);
+    return;
+  }
+
   if (!isCommandName(command) || !commands[command]) {
-    const knownCommands = ['serve', 'stop', 'restart', 'status', 'schedule', 'session', 'models', 'projects', 'control', 'tunnel', 'startup', 'logs', 'update'];
+    const knownCommands = ['serve', 'stop', 'restart', 'status', 'schedule', 'session', 'models', 'projects', 'control', 'tunnel', 'startup', 'logs', 'update', 'hash-password'];
     const suggestion = findClosestMatch(command, knownCommands);
     const hint = suggestion ? ` Did you mean '${suggestion}'?` : '';
     if (isJsonMode(options)) {

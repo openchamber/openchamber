@@ -34,7 +34,7 @@ OpenChamber web 服务器监听的地址。使用 `0.0.0.0` 可允许其他机�
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-浏览器 UI 的密码。当你绑定到 localhost 之外、使用隧道或反向代理时，请设置它。
+浏览器 UI 的密码。当你绑定到 localhost 之外、使用隧道或反向代理时，请设置它。 由 `openchamber hash-password` 生成的加盐 scrypt 哈希也可以在这里使用，与 `--ui-password` 和 `OPENCHAMBER_UI_PASSWORD_FILE` 相同。
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

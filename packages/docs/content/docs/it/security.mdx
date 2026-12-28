@@ -19,6 +19,18 @@ Puoi anche impostarla con la variabile d'ambiente `OPENCHAMBER_UI_PASSWORD`, inv
 
 Imposta sempre una password se l'istanza è raggiungibile da altri, soprattutto tramite un [tunnel](/it/tunnels/) o da internet.
 
+### Password con hash
+
+Anziché una password in chiaro, qualsiasi impostazione della password dell'interfaccia può contenere un hash scrypt con salt. Generane uno con la CLI:
+
+```bash
+openchamber hash-password
+```
+
+Il comando chiede la password e stampa una stringa autodescrittiva come `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Mettila in `OPENCHAMBER_UI_PASSWORD`, passala con `--ui-password` o salvala in `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber verifica i tentativi di accesso rispetto all'hash, quindi la password in chiaro non deve mai essere salvata nella configurazione.
+
+Le passkey sono legate al valore configurato. Passare da una password in chiaro a un hash, o generare un nuovo hash per la stessa password, cancella le passkey salvate. Anche i comandi CLI che accedono a un'istanza in esecuzione hanno bisogno della password in chiaro; passala a quei comandi con `--ui-password`.
+
 ## Passkey
 
 Una volta impostata la password, puoi aggiungere delle passkey (Face ID, Touch ID, una chiave di sicurezza) per accedere più in fretta. Aggiungile in **Impostazioni → OpenChamber → Passkey**.

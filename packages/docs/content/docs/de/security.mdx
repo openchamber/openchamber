@@ -19,6 +19,18 @@ Sie können es auch über die Umgebungsvariable `OPENCHAMBER_UI_PASSWORD` setzen
 
 Setzen Sie immer ein Passwort, wenn die Instanz für andere erreichbar ist — besonders über einen [Tunnel](/de/tunnels/) oder das öffentliche Internet.
 
+### Gehashte Passwörter
+
+Statt eines Klartextpassworts kann jede Einstellung für das UI-Passwort einen gesalzenen scrypt-Hash enthalten. Erzeuge einen mit der CLI:
+
+```bash
+openchamber hash-password
+```
+
+Der Befehl fragt nach dem Passwort und gibt eine selbsterklärende Zeichenkette aus, zum Beispiel `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Setze sie in `OPENCHAMBER_UI_PASSWORD`, übergib sie mit `--ui-password` oder speichere sie in `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber prüft Anmeldeversuche gegen den Hash, sodass das Klartextpasswort nie in der Konfiguration gespeichert werden muss.
+
+Passkeys sind an den konfigurierten Wert gebunden. Beim Wechsel zwischen Klartextpasswort und Hash oder beim Erzeugen eines neuen Hashes für dasselbe Passwort werden gespeicherte Passkeys gelöscht. CLI-Befehle, die sich bei einer laufenden Instanz anmelden, brauchen ebenfalls das Klartextpasswort; übergib es diesen Befehlen mit `--ui-password`.
+
 ## Passkeys
 
 Sobald ein Passwort gesetzt ist, können Sie Passkeys (Face ID, Touch ID, ein Sicherheitsschlüssel) für eine schnellere Anmeldung hinzufügen. Fügen Sie sie unter **Einstellungen → OpenChamber → Passkeys** hinzu.

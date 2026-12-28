@@ -34,7 +34,7 @@ L’adresse à laquelle les autres appareils de votre réseau joignent OpenChamb
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Mot de passe pour l’UI navigateur. Utilisez-le lorsque vous écoutez hors de localhost, utilisez des tunnels ou passez derrière un reverse proxy.
+Mot de passe pour l’UI navigateur. Utilisez-le lorsque vous écoutez hors de localhost, utilisez des tunnels ou passez derrière un reverse proxy. Un hash scrypt salé produit par `openchamber hash-password` fonctionne aussi ici, comme avec `--ui-password` et `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

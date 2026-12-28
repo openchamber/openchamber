@@ -34,7 +34,7 @@ Die Adresse, unter der andere Geräte in deinem Netzwerk OpenChamber erreichen, 
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Passwort für die Browser-Oberfläche. Verwende es, wenn du außerhalb von localhost bindest, Tunnels nutzt oder hinter einem Reverse Proxy läufst.
+Passwort für die Browser-Oberfläche. Verwende es, wenn du außerhalb von localhost bindest, Tunnels nutzt oder hinter einem Reverse Proxy läufst. Auch ein gesalzener scrypt-Hash von `openchamber hash-password` funktioniert hier, ebenso wie bei `--ui-password` und `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

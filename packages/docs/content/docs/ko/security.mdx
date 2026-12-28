@@ -19,6 +19,18 @@ openchamber --ui-password be-creative-here
 
 다른 사람이 인스턴스에 접근할 수 있다면, 특히 [터널](/ko/tunnels/)이나 공용 인터넷을 통해 접근할 수 있다면 항상 비밀번호를 설정하세요.
 
+### 해시된 비밀번호
+
+평문 비밀번호 대신 UI 비밀번호 설정에 솔트가 포함된 scrypt 해시를 넣을 수 있습니다. CLI로 생성하세요.
+
+```bash
+openchamber hash-password
+```
+
+이 명령은 비밀번호를 묻고 `$scrypt$ln=14,r=8,p=1$<salt>$<hash>` 같은 자체 설명 문자열을 출력합니다. 이 문자열을 `OPENCHAMBER_UI_PASSWORD`에 넣거나 `--ui-password`로 전달하거나 `OPENCHAMBER_UI_PASSWORD_FILE`에 저장하세요. OpenChamber가 로그인 시도를 해시와 비교하므로 평문 비밀번호를 설정 파일에 저장할 필요가 없습니다.
+
+패스키는 설정된 값에 연결됩니다. 평문 비밀번호와 해시를 전환하거나 같은 비밀번호로 새 해시를 생성하면 저장된 패스키가 삭제됩니다. 실행 중인 인스턴스에 로그인하는 CLI 명령도 평문 비밀번호가 필요합니다. 해당 명령에는 `--ui-password`로 전달하세요.
+
 ## 패스키
 
 비밀번호가 설정되면 더 빠른 로그인을 위해 패스키(Face ID, Touch ID, 보안 키)를 추가할 수 있습니다. **Settings → OpenChamber → Passkeys**에서 추가하세요.

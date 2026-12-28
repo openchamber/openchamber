@@ -19,6 +19,18 @@ Você também pode defini-la com a variável de ambiente `OPENCHAMBER_UI_PASSWOR
 
 Sempre defina uma senha se a instância puder ser alcançada por outra pessoa — especialmente por um [túnel](/pt-br/tunnels/) ou pela internet pública.
 
+### Senhas com hash
+
+Em vez de uma senha em texto simples, qualquer configuração de senha de UI pode conter um hash scrypt com sal. Gere um com a CLI:
+
+```bash
+openchamber hash-password
+```
+
+O comando pergunta a senha e imprime uma string autodescritiva como `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Coloque essa string em `OPENCHAMBER_UI_PASSWORD`, passe-a com `--ui-password` ou salve-a em `OPENCHAMBER_UI_PASSWORD_FILE`. O OpenChamber verifica as tentativas de login contra o hash, então a senha em texto simples nunca precisa ficar guardada na configuração.
+
+As passkeys estão vinculadas ao valor configurado. Alternar entre uma senha em texto simples e um hash, ou gerar um novo hash para a mesma senha, apaga as passkeys salvas. Comandos CLI que fazem login em uma instância em execução também precisam da senha em texto simples; passe-a para esses comandos com `--ui-password`.
+
 ## Passkeys
 
 Uma vez definida uma senha, você pode adicionar passkeys (Face ID, Touch ID, uma chave de segurança) para um login mais rápido. Adicione-as em **Settings → OpenChamber → Passkeys**.

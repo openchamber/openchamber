@@ -34,7 +34,7 @@ OpenChamber Web サーバーのバインドアドレスです。他のマシン�
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-ブラウザ UI のパスワードです。localhost 以外にバインドする場合、トンネルを使う場合、またはリバースプロキシの背後で実行する場合に使います。
+ブラウザ UI のパスワードです。localhost 以外にバインドする場合、トンネルを使う場合、またはリバースプロキシの背後で実行する場合に使います。 `openchamber hash-password` で生成したソルト付き scrypt ハッシュも、`--ui-password` や `OPENCHAMBER_UI_PASSWORD_FILE` と同様にここで使えます。
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

@@ -19,6 +19,18 @@ Parolayı komut satırına yazmak yerine `OPENCHAMBER_UI_PASSWORD` ortam değiş
 
 Örnek başkaları tarafından erişilebilir durumdaysa, özellikle de bir [tunnel](/tr/tunnels/) ya da genel internet üzerinden erişiliyorsa, mutlaka parola ayarlayın.
 
+### Hash'lenmiş parolalar
+
+Düz metin parola yerine herhangi bir arayüz parolası ayarı tuzlu bir scrypt hash'i tutabilir. CLI ile bir tane oluşturun:
+
+```bash
+openchamber hash-password
+```
+
+Komut parolayı sorar ve `$scrypt$ln=14,r=8,p=1$<salt>$<hash>` gibi kendini tanımlayan bir dize yazdırır. Bu dizeyi `OPENCHAMBER_UI_PASSWORD` içine koyun, `--ui-password` ile geçirin veya `OPENCHAMBER_UI_PASSWORD_FILE` içine kaydedin. OpenChamber giriş denemelerini hash'e göre doğrular; böylece düz metin parolanın yapılandırmada saklanması gerekmez.
+
+Passkey'ler yapılandırılan değere bağlıdır. Düz metin parola ile hash arasında geçiş yapmak veya aynı parola için yeni bir hash oluşturmak kayıtlı passkey'leri siler. Çalışan bir örneğe giriş yapan CLI komutları da düz metin parolaya ihtiyaç duyar; bunu bu komutlara `--ui-password` ile verin.
+
 ## Passkey'ler
 
 Parola ayarlandıktan sonra daha hızlı giriş için passkey ekleyebilirsiniz. Bunlar Face ID, Touch ID ya da bir güvenlik anahtarı olabilir. **Ayarlar → OpenChamber → Passkeys** bölümünden ekleyin.

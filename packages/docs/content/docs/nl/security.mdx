@@ -19,6 +19,18 @@ U kunt het ook instellen via de omgevingsvariabele `OPENCHAMBER_UI_PASSWORD` in 
 
 Stel altijd een wachtwoord in als anderen de instantie kunnen bereiken, zeker via een [tunnel](/nl/tunnels/) of het openbare internet.
 
+### Gehashte wachtwoorden
+
+In plaats van een plat wachtwoord kan elke instelling voor het interfacewachtwoord een gezouten scrypt-hash bevatten. Genereer er een met de CLI:
+
+```bash
+openchamber hash-password
+```
+
+De opdracht vraagt om het wachtwoord en drukt een zelfbeschrijvende tekenreeks af, zoals `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Zet die in `OPENCHAMBER_UI_PASSWORD`, geef hem mee met `--ui-password` of sla hem op in `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber controleert aanmeldpogingen tegen de hash, dus het platte wachtwoord hoeft nooit in de configuratie te staan.
+
+Passkeys zijn gekoppeld aan de ingestelde waarde. Wisselen tussen een plat wachtwoord en een hash, of een nieuwe hash maken voor hetzelfde wachtwoord, wist opgeslagen passkeys. CLI-opdrachten die bij een draaiende instantie inloggen hebben ook het platte wachtwoord nodig; geef dat mee met `--ui-password`.
+
 ## Passkeys
 
 Zodra een wachtwoord is ingesteld, kunt u passkeys toevoegen voor sneller aanmelden, bijvoorbeeld via Face ID, Touch ID of een beveiligingssleutel. Doe dit bij **Instellingen → OpenChamber → Passkeys**.
