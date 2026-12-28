@@ -39,26 +39,31 @@ const pickEffectiveDirectory = ({
     fallbackDirectory,
     chatsRoot,
 }: EffectiveDirectoryInputs): string | undefined => {
-    const normalized = (directory: string | null | undefined): string | undefined => normalizePath(directory) ?? undefined;
     if (currentSessionId) {
-        const selected = currentSessionDirectory
-            ?? globalSessionDirectory
-            ?? getAttachedSessionDirectory(worktreeAttachment)
-            ?? worktreePath;
-        if (selected) {
-            return normalized(selected);
+        if (currentSessionDirectory) {
+            return currentSessionDirectory;
+        }
+        if (globalSessionDirectory) {
+            return globalSessionDirectory;
+        }
+        const attachmentDirectory = getAttachedSessionDirectory(worktreeAttachment);
+        if (attachmentDirectory) {
+            return attachmentDirectory;
+        }
+        if (worktreePath) {
+            return worktreePath;
         }
     }
 
     if (newSessionDraft?.open && (newSessionDraft.bootstrapPendingDirectory || newSessionDraft.directoryOverride)) {
-        return normalized(newSessionDraft.bootstrapPendingDirectory || newSessionDraft.directoryOverride);
+        return (newSessionDraft.bootstrapPendingDirectory || newSessionDraft.directoryOverride) ?? undefined;
     }
 
     if (newSessionDraft?.open && newSessionDraft.target === 'chat') {
-        return normalized(newSessionDraft.preparedChatDirectory ?? chatsRoot);
+        return newSessionDraft.preparedChatDirectory ?? chatsRoot ?? undefined;
     }
 
-    return normalized(fallbackDirectory);
+    return fallbackDirectory ?? undefined;
 };
 
 const useDirectoryOfSelection = (
@@ -76,7 +81,7 @@ const useDirectoryOfSelection = (
     const chatsRoot = useChatsRoot();
 
     if (followedDirectory) return followedDirectory;
-    return pickEffectiveDirectory({
+    return normalizePath(pickEffectiveDirectory({
         currentSessionId,
         newSessionDraft,
         currentSessionDirectory,
@@ -85,7 +90,7 @@ const useDirectoryOfSelection = (
         worktreePath,
         fallbackDirectory: currentSessionId ? selectedDirectory ?? fallbackDirectory : fallbackDirectory,
         chatsRoot,
-    });
+    })) ?? undefined;
 };
 
 export const useEffectiveDirectory = (): string | undefined => {
@@ -117,7 +122,7 @@ export const resolveEffectiveDirectory = (): string | undefined => {
     const currentSessionId = sessionUI.currentSessionId;
     const directoryState = useDirectoryStore.getState();
 
-    return pickEffectiveDirectory({
+    return normalizePath(pickEffectiveDirectory({
         currentSessionId,
         newSessionDraft: sessionUI.newSessionDraft,
         currentSessionDirectory: currentSessionId
@@ -134,5 +139,5 @@ export const resolveEffectiveDirectory = (): string | undefined => {
             ? sessionUI.currentSessionDirectory ?? directoryState.currentDirectory
             : directoryState.currentDirectory,
         chatsRoot: getChatsRoot(),
-    });
+    })) ?? undefined;
 };

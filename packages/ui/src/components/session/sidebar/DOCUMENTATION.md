@@ -1719,7 +1719,7 @@ rest it is as quiet as the button was.
   (`lib/chatDirectories.ts`). At 4x CPU throttle with 4,000 sessions this took
   the longest task of a turn from 178 to 160 ms.
 - Root-branch resolution keys its cache by project path and input branch and
-  coalesces initial status bursts. The same input stays cached for 5 minutes;
+  coalesces initial status bursts. Only a changed input resolves again, so
   another project's settled branch cannot trigger a quadratic resolution cascade.
 - Row comparators consume precomputed descendant structure and editing lookups.
   Repeated recursive subtree walks per row make a group rebuild quadratic.

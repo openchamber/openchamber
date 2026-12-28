@@ -14,7 +14,6 @@ type Args = {
   gitRepoStatus: Map<string, { isGitRepo: boolean | null; branch: string | null }>;
   setProjectRepoStatus: React.Dispatch<React.SetStateAction<Map<string, boolean | null>>>;
   setProjectRootBranches: React.Dispatch<React.SetStateAction<Map<string, string>>>;
-  resolveRootBranch?: typeof getRootBranch;
 };
 
 export const useProjectRepoStatus = (args: Args): void => {
@@ -23,7 +22,6 @@ export const useProjectRepoStatus = (args: Args): void => {
     gitRepoStatus,
     setProjectRepoStatus,
     setProjectRootBranches,
-    resolveRootBranch = getRootBranch,
   } = args;
   const normalizedProjects = React.useMemo(() => args.normalizedProjects.filter((project) => project.online !== false), [args.normalizedProjects]);
 
@@ -138,7 +136,7 @@ export const useProjectRepoStatus = (args: Args): void => {
           Promise.all(pending.map(async (project) => {
             const inputBranch = gitRepoStatus.get(project.normalizedPath)?.branch?.trim() ?? '';
             const inputKey = `${project.normalizedPath}\0${inputBranch}`;
-            const branch = await resolveRootBranch(
+            const branch = await getRootBranch(
               project.normalizedPath,
               inputBranch ? { knownBranch: inputBranch } : undefined,
             ).catch(() => null);
@@ -174,5 +172,5 @@ export const useProjectRepoStatus = (args: Args): void => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [enabled, normalizedProjects, projectGitBranchesKey, gitRepoStatus, resolveRootBranch, setProjectRootBranches]);
+  }, [enabled, normalizedProjects, projectGitBranchesKey, gitRepoStatus, setProjectRootBranches]);
 };

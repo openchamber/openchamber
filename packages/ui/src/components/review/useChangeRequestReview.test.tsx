@@ -50,7 +50,7 @@ const state: ChangeRequestReviewStateResult = {
 type SeenReview = { review: ChangeRequestReview | null };
 
 /** Opens Changes on pull request 12 the way the board's link does, after the board saw `boardAccess`. */
-const openChanges = async (boardAccess: boolean | undefined, changesContext: SourceControlReadContext = context) => {
+const openChanges = async (boardAccess: boolean | undefined, changesContext: SourceControlReadContext = context, directory = '/work/app') => {
   const [hooks, { I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }, registry, fixture] = await Promise.all([
     import('./useChangeRequestReview'),
     import('@/lib/i18n'),
@@ -92,7 +92,7 @@ const openChanges = async (boardAccess: boolean | undefined, changesContext: Sou
     seen.review = hooks.useComparisonReview({
       selectedSource: { kind: 'pr', number: 12, sourceRepo: { owner: project.owner, repo: project.name } },
       prs: [], readContext: changesContext, provider: 'github',
-    }, '/work/app', true).review;
+    }, directory, true).review;
     return null;
   };
   await act(async () => {
@@ -105,7 +105,7 @@ const openChanges = async (boardAccess: boolean | undefined, changesContext: Sou
     );
   });
   await act(async () => { await Promise.all(reads); });
-  return { seen, writes };
+  return { seen, writes, reads };
 };
 
 describe('a change request opened from the board', () => {
@@ -134,4 +134,12 @@ describe('a change request opened from the board', () => {
     const { seen } = await openChanges(false, { ...context, accountId: 'github.com#8' });
     expect(seen.review?.canWrite).toBe(true);
   });
+});
+
+test('a finished agent turn reads the review again when the server names the folder with backslashes', async () => {
+  const { dispatchToolViewEvent } = await import('@/lib/openchamberEvents');
+  const { reads } = await openChanges(true, context, 'D:/work/app');
+  expect(reads).toHaveLength(1);
+  await act(async () => dispatchToolViewEvent({ type: 'openchamber:source-control.activity', properties: { directory: 'D:\\work\\app' } }));
+  expect(reads).toHaveLength(2);
 });

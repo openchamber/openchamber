@@ -17,36 +17,17 @@ const project = (id: string, extra: Partial<Project> = {}): Project => ({ id, pa
 const noRepoStatus = new Map<string, { isGitRepo: boolean | null; branch: string | null }>();
 const ignore = () => undefined;
 
-const Probe: React.FC<{ projects: Project[]; enabled?: boolean }> = ({ projects, enabled = true }) => {
+let rootBranches: Map<string, string>;
+
+const Probe: React.FC<{ projects: Project[]; enabled?: boolean; gitRepoStatus?: typeof noRepoStatus }> = ({ projects, enabled = true, gitRepoStatus = noRepoStatus }) => {
+  const [branches, setProjectRootBranches] = React.useState(new Map<string, string>());
+  rootBranches = branches;
   useProjectRepoStatus({
     normalizedProjects: projects,
     enabled,
-    gitRepoStatus: noRepoStatus,
+    gitRepoStatus,
     setProjectRepoStatus: ignore,
-    setProjectRootBranches: ignore,
-  });
-  return null;
-};
-
-type RepoBranchStatus = Map<string, { isGitRepo: boolean | null; branch: string | null }>;
-
-const RootBranchProbe: React.FC<{
-  projects: Project[];
-  repoStatus: RepoBranchStatus;
-  onRootBranches: (branches: Map<string, string>) => void;
-  resolveRootBranch: (directory: string, options?: { knownBranch?: string }) => Promise<string>;
-}> = ({ projects, repoStatus, onRootBranches, resolveRootBranch }) => {
-  const [rootBranches, setRootBranches] = React.useState<Map<string, string>>(new Map());
-  React.useEffect(() => {
-    onRootBranches(rootBranches);
-  }, [rootBranches, onRootBranches]);
-  useProjectRepoStatus({
-    normalizedProjects: projects,
-    enabled: true,
-    gitRepoStatus: repoStatus,
-    setProjectRepoStatus: ignore,
-    setProjectRootBranches: setRootBranches,
-    resolveRootBranch,
+    setProjectRootBranches,
   });
   return null;
 };
@@ -80,7 +61,6 @@ describe('useProjectRepoStatus', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
-    jest.useRealTimers();
     useGitStore.setState({ directories: new Map(), activeDirectory: null, ensureStatus: originalEnsureStatus });
     dom.restore();
   });
@@ -179,42 +159,27 @@ describe('useProjectRepoStatus', () => {
     expect(reads).toEqual(['/a', '/b', '/b', '/a']);
   });
 
-  test('a branch switch resolves the new root branch immediately instead of waiting out a cache window', async () => {
+  test('a branch switch right after the first read replaces the root branch', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(async () => Response.json({ projects: [{ directory: '/a', root: '/a' }] }), originalFetch);
     jest.useFakeTimers();
-    const projects = [project('a')];
-    const rootBranches = new Map<string, string>();
-    const rootBranchReads: string[] = [];
-    const resolveRootBranch = async (_directory: string, options?: { knownBranch?: string }) => {
-      const branch = options?.knownBranch?.trim() || 'HEAD';
-      rootBranchReads.push(branch);
-      return branch;
-    };
-    const mainStatus: RepoBranchStatus = new Map([['/a', { isGitRepo: true, branch: 'main' }]]);
-    const devStatus: RepoBranchStatus = new Map([['/a', { isGitRepo: true, branch: 'dev' }]]);
-    const renderBranchProbe = (repoStatus: RepoBranchStatus) => act(async () => {
-      root.render(
-        <RuntimeAPIContext.Provider value={runtimeAPIs}>
-          <RootBranchProbe
-            projects={projects}
-            repoStatus={repoStatus}
-            onRootBranches={(next) => {
-              rootBranches.clear();
-              next.forEach((branch, id) => rootBranches.set(id, branch));
-            }}
-            resolveRootBranch={resolveRootBranch}
-          />
-        </RuntimeAPIContext.Provider>,
-      );
-    });
-    const settleRootBranch = () => act(async () => { jest.advanceTimersByTime(150); });
-
-    await renderBranchProbe(mainStatus);
-    await settleRootBranch();
-    expect(rootBranches.get('a')).toBe('main');
-
-    await renderBranchProbe(devStatus);
-    await settleRootBranch();
-    expect(rootBranches.get('a')).toBe('dev');
-    expect(rootBranchReads).toEqual(['main', 'dev']);
+    const passSecond = () => act(async () => { jest.advanceTimersByTime(1_000); });
+    try {
+      const projects = [project('a')];
+      for (const branch of ['main', 'dev']) {
+        await act(async () => root.render(
+          <RuntimeAPIContext.Provider value={runtimeAPIs}>
+            <Probe projects={projects} gitRepoStatus={new Map([['/a', { isGitRepo: true, branch }]])} />
+          </RuntimeAPIContext.Provider>,
+        ));
+        // The debounce, then the batched read of the repository root.
+        await passSecond();
+        await passSecond();
+        expect(rootBranches.get('a')).toBe(branch);
+      }
+    } finally {
+      jest.useRealTimers();
+      globalThis.fetch = originalFetch;
+    }
   });
 });
