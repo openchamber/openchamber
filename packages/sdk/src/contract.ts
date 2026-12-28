@@ -10,7 +10,7 @@ import type {
   HostOpenCodePluginOptionsMessage,
   OpenCodePluginOptionsResult,
 } from './opencode-plugin.ts';
-import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
+import type { OpenCommitRequest, OpenSessionPlacement, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
 import type { GuestPageDirtyFeatures, GuestPageDirtyMessage } from './page-dirty.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
@@ -220,7 +220,7 @@ export type HostReadyContext = {
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
   features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & GuestPageDirtyFeatures & GuestStatusSummaryFeatures & Partial<Record<
-    'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
+    'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'openSessionSide' | 'serviceBytes' | 'urlSchemes', true
   >>;
   device?: HostDevice;
   statusScope?: number;
@@ -598,7 +598,7 @@ export type GuestMessage =
   | GuestPickModelMessage
   | GuestOpenCodePluginOptionsMessage
   | GuestCall<'storage', GuestStorageRequest>
-  | GuestCall<'open-session', { sessionId: string; messageId?: string }>
+  | GuestCall<'open-session', { sessionId: string; messageId?: string; placement?: OpenSessionPlacement | null }>
   | GuestHelloMessage
   | GuestToastMessage
   | GuestNotifyMessage

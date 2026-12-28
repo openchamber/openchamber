@@ -2,6 +2,8 @@ import type { GuestHostSurface, HostReadyContext } from '@openchamber/sdk';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { canCaptureGuestMicrophone } from '@/lib/guests/microphone';
+import { isMiniChatWindow } from '@/lib/miniChatWindow';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 
 export const canUseGuestPageDirtyGuard = (args: {
   surface: GuestHostSurface;
@@ -9,6 +11,10 @@ export const canUseGuestPageDirtyGuard = (args: {
   isPopover: boolean;
 }): boolean => (
   args.surface === 'page' && !args.headless && !args.isPopover && !isVSCodeRuntime()
+);
+
+export const canOpenGuestSessionBeside = (): boolean => (
+  !isVSCodeRuntime() && !isMobileSurfaceRuntime() && !isMiniChatWindow()
 );
 
 export const buildGuestReadyFeatures = (args: {
@@ -24,6 +30,7 @@ export const buildGuestReadyFeatures = (args: {
     serviceBytes: true,
     urlSchemes: true,
   };
+  if (canOpenGuestSessionBeside()) features.openSessionSide = true;
   if (args.hasStorageId && globalThis.indexedDB) features.deviceStorage = true;
   if (args.surface === 'status' && args.hasStatusControls) features.statusControls = true;
   if (args.surface === 'status' && !args.headless && !args.isPopover && !isVSCodeRuntime() && args.hasStatusSummary) {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { Message } from '@/lib/opencode/model';
+import { useSideOpenOfSession } from '@/hooks/useSideOpenOfSession';
 import { useSessionMessagesSelector, useSessionRenderable } from '@/sync/sync-context';
 import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import { useShownSessionSelection } from '../useShownSessionSelection';
@@ -27,6 +28,7 @@ export const useChatColumnSelection = ({
         setPinnedOrigin(pinnedSession);
         setPinnedSelection(pinnedSession);
     }
+    useSideOpenOfSession(pinned ? pinnedOrigin?.sessionId ?? null : null, () => setPinnedSelection(pinnedOrigin));
     const globalSessionId = useSessionUIStore((s) => (pinned ? null : s.currentSessionId));
     const globalSessionDirectory = useSessionUIStore((s) => (pinned ? null : s.currentSessionDirectory));
     const pinnedSessionDirectory = usePinnedSessionDirectory(pinned ? pinnedSelection : null);

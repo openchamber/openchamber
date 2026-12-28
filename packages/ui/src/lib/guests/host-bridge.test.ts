@@ -80,6 +80,20 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
 });
 
 describe('answerGuestMessage', () => {
+  test('passes on where a session should open and refuses a placement it does not know', async () => {
+    const opened: unknown[] = [];
+    const open = (payload: { messageId?: string; placement?: 'side' | null }) => answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'open-session', id: 'open-1', payload: { sessionId: 'ses_1', ...payload },
+    }, effects({ openSession: (...args) => { opened.push(args); } }));
+    expect(await open({})).toMatchObject({ ok: true });
+    expect(await open({ messageId: 'msg_1', placement: 'side' })).toMatchObject({ ok: true });
+    expect(await open({ placement: null })).toMatchObject({ ok: false, code: 'HOST_REJECTED' });
+    expect(opened).toEqual([
+      ['ses_1', { messageId: undefined, placement: undefined }],
+      ['ses_1', { messageId: 'msg_1', placement: 'side' }],
+    ]);
+  });
+
   test('answers a model pick with what the user chose, or null when they cancelled', async () => {
     const message: GuestMessage = {
       channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'pick-model', id: 'pick-1',

@@ -111,7 +111,7 @@ Each returns an unsubscribe function. State subscriptions replay the last known 
 
 `theme.tokens` includes `primaryText`, `successText`, `warningText`, `errorText`, and `infoText`. The host computes these for text on neutral surfaces and the UI kit's tinted controls. Keep using the base colors for fills and `primaryForeground` for text on a solid primary fill.
 
-`features` is optional and only advertises implemented host operations: `deviceStorage?: true`, `statusControls?: true`, `statusSummary?: true`, `popovers?: true`, `microphone?: true`, `lateGenerateResults?: true`, `openSessionAnchor?: true`, `serviceBytes?: true`, `modelPicker?: true`, `notify?: true`, `urlSchemes?: true`, `opencodePluginOptions?: true`, and `pageDirtyGuard?: true`. Optional syntax tokens are `syntaxKeyword`, `syntaxString`, `syntaxNumber`, `syntaxFunction`, `syntaxType`, `syntaxComment`, `syntaxVariable`, and `syntaxOperator`. `applyHostReady` exposes each as `--oc-syntax-*` and the matching legacy `--syntax-*` name, and clears a missing token on a later snapshot. Use a semantic-token fallback in guest CSS when supporting older hosts.
+`features` is optional and only advertises implemented host operations: `deviceStorage?: true`, `statusControls?: true`, `statusSummary?: true`, `popovers?: true`, `microphone?: true`, `lateGenerateResults?: true`, `openSessionAnchor?: true`, `openSessionSide?: true`, `serviceBytes?: true`, `modelPicker?: true`, `notify?: true`, `urlSchemes?: true`, `opencodePluginOptions?: true`, and `pageDirtyGuard?: true`. Optional syntax tokens are `syntaxKeyword`, `syntaxString`, `syntaxNumber`, `syntaxFunction`, `syntaxType`, `syntaxComment`, `syntaxVariable`, and `syntaxOperator`. `applyHostReady` exposes each as `--oc-syntax-*` and the matching legacy `--syntax-*` name, and clears a missing token on a later snapshot. Use a semantic-token fallback in guest CSS when supporting older hosts.
 
 `applyHostReady` exposes the computed colors as `--primary-text`, `--success-text`, `--warning-text`, `--error-text`, and `--info-text`, with matching `--oc-*-text` aliases. These are required theme fields. Apply each `onReady` snapshot to update them when the theme changes.
 
@@ -260,9 +260,24 @@ These methods extend the existing `sessions` capability. They expose registered 
 | `onProjects(listener)` | `Promise<() => void>` |
 | `onWorktrees(projectId, listener)` | `Promise<() => void>` |
 | `onSessions(projectId, listener)` | `Promise<() => void>` |
-| `openSession(sessionId, options?: { messageId?: string })` | `Promise<void>`, opens the chat and closes the page |
+| `openSession(sessionId, options?: OpenSessionOptions)` | `Promise<void>`, opens the main chat and closes the page, or opens the side chat with `placement: 'side'` |
 
 Pass `{ messageId }` to scroll to a message in that session. The chat opens at the end when the ID is omitted or the message cannot be found. The host acknowledges the navigation while the timeline may still be loading. Older hosts ignore the anchor. Use `onReady` with `features.openSessionAnchor` to detect whether the host supports it.
+
+Pass `{ placement: 'side' }` to open the session in the side chat. The main chat, or your full-screen page, stays where it is. `messageId` works there too.
+
+```ts
+host.onReady(({ features }) => { canOpenBeside = features?.openSessionSide === true })
+await host.openSession(sessionId, { placement: 'side' })
+```
+
+Check `features.openSessionSide` before you offer it. Without it the SDK rejects with `UNSUPPORTED` and sends nothing, so an older host never opens the main chat instead. The feature is missing on the phone, in Mini Chat and in VS Code.
+
+- A session the main chat already shows stays there: the call succeeds, and `messageId` scrolls the main chat.
+- When the context panel is detached, the session opens in its window. An unreachable window rejects with `HOST_UNAVAILABLE`.
+- A side chat docked under a full-screen page that covers it rejects with `UNSUPPORTED`.
+- Without a chat or project open, the call rejects with `NO_DIRECTORY`.
+- On a narrow window the side chat can take the place of the Work Status panel, as any side panel does. A Work Status section that opens one may lose its frame shortly after the call.
 
 `getProjectIcon(projectId)` returns the icon the sidebar draws: `{ kind: 'image', mime, dataUrl, background }` for a custom project icon (already a data URL, with the background colour the sidebar puts behind it), or `{ kind: 'symbol', symbol, color }` for a preset. `symbol` is the project's preset key (`code`, `rocket`, ...), or `folder` when none is set; `color` is the resolved CSS colour. A missing or unreadable image, or one over 256 KiB, falls back to the preset. The image follows the host's current theme; call it again after a theme change.
 

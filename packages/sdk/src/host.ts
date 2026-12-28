@@ -7,7 +7,7 @@ import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient 
 import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { guestPopoverEscapeHandler, guestPopoverBlockName, isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
-import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
+import { guestNavigationCalls, supportedPlacement, type GuestNavigationClient, type OpenSessionOptions } from './navigation.ts';
 import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
 import { guestSessionLinkCalls, type GuestSessionLinkClient } from './session-links.ts';
 import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
@@ -110,7 +110,7 @@ export type HostClient = {
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
   readShellOutput: (shellId: string, options?: { cursor?: number; tailBytes?: number }) => Promise<GuestShellOutputResult>;
   stopShell: (shellId: string) => Promise<GuestShellStopResult>;
-  openSession: (sessionId: string, options?: { messageId?: string }) => Promise<void>;
+  openSession: (sessionId: string, options?: OpenSessionOptions) => Promise<void>;
   storage: {
     get: (key: string, options?: GuestStorageOptions) => Promise<JsonValue | undefined>;
     set: (key: string, value: JsonValue, options?: GuestStorageOptions) => Promise<void>;
@@ -665,7 +665,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     },
     openSession: async (sessionId, options) => {
       requireIdentity(sessionId);
-      await request({ ...envelope, type: 'open-session', id: nextId(ids), payload: { sessionId, messageId: options?.messageId } });
+      await request({ ...envelope, type: 'open-session', id: nextId(ids), payload: { sessionId, messageId: options?.messageId, placement: supportedPlacement(options, lastReady?.features?.openSessionSide === true) } });
     },
     storage: {
       get: async (key, options) => {

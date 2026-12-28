@@ -52,7 +52,7 @@ describe('an extension opening a session from a detached panel window', () => {
 
   test('asks the main window, which has the transcript, and resolves once it accepts', async () => {
     const before = useSessionUIStore.getState().currentSessionId;
-    const opening = openGuestSessionFromFrame('ses_1', 'msg_1').then(() => 'settled' as const);
+    const opening = openGuestSessionFromFrame('ses_1', { messageId: 'msg_1' }).then(() => 'settled' as const);
 
     const request = await nextRequest();
     expect(request).toMatchObject({ ownerId: OWNER_ID, sessionId: 'ses_1', messageId: 'msg_1' });
@@ -62,6 +62,14 @@ describe('an extension opening a session from a detached panel window', () => {
 
     reply(request, null);
     expect(await opening).toBe('settled');
+  });
+
+  test('a side open goes to the main window too, which knows what its own chat shows', async () => {
+    const opening = openGuestSessionFromFrame('ses_1', { placement: 'side' });
+    const request = await nextRequest();
+    expect(request).toMatchObject({ sessionId: 'ses_1', placement: 'side' });
+    reply(request, null);
+    await opening;
   });
 
   test('Open chat on a sent page selects the source session in the owner', async () => {

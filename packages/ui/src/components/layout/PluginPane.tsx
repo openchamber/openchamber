@@ -648,7 +648,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!hasStatusHeader || !onStatusSummaryRef.current) throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
           statusSummary.set(summary, scope);
         },
-        openSession: async (id, messageId) => { requireSessions(); await openGuestSessionFromFrame(id, messageId, showChat); },
+        openSession: async (id, options) => { requireSessions(); await openGuestSessionFromFrame(id, options, showChat); },
         toast: (request) => {
           if (!guestEnabledRef.current) return;
           showGuestToast(request, guestIdRef.current);

@@ -397,7 +397,7 @@ export const useChatTimelineScroll = ({
         gate?.extendCap(REMEMBERED_POSITION_REVEAL_WAIT_MS);
         const generation = userGenerationRef.current;
         let cancelled = false;
-        const isCurrent = () => !cancelled && (!guestRequest || peekMessageFocus(guestRequest.sessionId) === guestRequest);
+        const isCurrent = () => !cancelled && (!guestRequest || peekMessageFocus(guestRequest.sessionId, pinned) === guestRequest);
         const search = {
             cancel: () => {
                 cancelled = true;
@@ -442,7 +442,7 @@ export const useChatTimelineScroll = ({
                     releaseReveal?.();
                 }
             });
-    }, [reportMissing, settleLinkTarget, startPositionRestore]);
+    }, [pinned, reportMissing, settleLinkTarget, startPositionRestore]);
 
     const showPositionTarget = React.useCallback((
         target: PositionTarget,

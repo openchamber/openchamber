@@ -1,11 +1,27 @@
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { GuestItem, GuestOpenCommitMessage, GuestOpenSurfaceMessage, GuestOpenWalkthroughMessage } from './contract.ts';
+import { HostRequestError } from './host-errors.ts';
 
 export const PROJECT_KNOWLEDGE_TABS = ['notes', 'todos', 'plans'] as const;
 export type ProjectKnowledgeTab = (typeof PROJECT_KNOWLEDGE_TABS)[number];
 export type OpenSurfaceOptions =
   | { tab: ProjectKnowledgeTab; item?: never }
   | { item: GuestItem; tab?: never };
+
+export const OPEN_SESSION_PLACEMENTS = ['main', 'side'] as const;
+export type OpenSessionPlacement = (typeof OPEN_SESSION_PLACEMENTS)[number];
+export type OpenSessionOptions = { messageId?: string; placement?: OpenSessionPlacement };
+
+export const supportedPlacement = (options: OpenSessionOptions | undefined, hostOpensSide: boolean): OpenSessionPlacement | undefined => {
+  const placement = options?.placement;
+  if (placement !== undefined && !OPEN_SESSION_PLACEMENTS.includes(placement)) {
+    throw new HostRequestError('HOST_REJECTED', 'Placement must be main or side.');
+  }
+  if (placement === 'side' && !hostOpensSide) {
+    throw new HostRequestError('UNSUPPORTED', 'This OpenChamber cannot open a session in the side chat here.');
+  }
+  return placement;
+};
 
 export type OpenCommitRequest = {
   sha: string;

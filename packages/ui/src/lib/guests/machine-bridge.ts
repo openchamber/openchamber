@@ -4,7 +4,7 @@ import type { copyTextToClipboard } from '@/lib/clipboard';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 
 import type { createGuestFrameSubscriptions } from './frame-subscriptions.ts';
-import { errorResult, isLinkableUrl, okResult } from './host-bridge.ts';
+import { errorResult, isLinkableUrl, okResult, UNKNOWN_PLACEMENT } from './host-bridge.ts';
 import { machineGuestService, machineGuestServiceStatus, machineGuestStorage } from './machine-client.ts';
 import { machineGuestLabel } from './machine-store.ts';
 import { machineSessionOf, observeMachineWorkspace, readMachineWorkspace } from './machine-workspace.ts';
@@ -71,12 +71,15 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
       case 'workspace-unsubscribe':
         subscriptions.unsubscribeFrom(message.payload.subscriptionId);
         return okResult(message.id);
-      case 'open-session':
+      case 'open-session': {
         requireSessions();
+        const { sessionId, messageId, placement } = message.payload;
+        if (placement === null) return errorResult(message.id, UNKNOWN_PLACEMENT);
         if (!frame.clicked) return errorResult(message.id, 'A page opens a session only after a click.');
-        if (!machineSessionOf(nodeId, message.payload.sessionId)) return errorResult(message.id, 'Session is not available.', 'NO_SESSION');
-        await openGuestSessionFromFrame(message.payload.sessionId, message.payload.messageId, frame.showChat);
+        if (!machineSessionOf(nodeId, sessionId)) return errorResult(message.id, 'Session is not available.', 'NO_SESSION');
+        await openGuestSessionFromFrame(sessionId, { messageId, placement }, frame.showChat);
         return okResult(message.id);
+      }
       case 'toast':
         showMachineToast(message.payload, frame);
         return okResult(message.id);

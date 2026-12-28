@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HOST_REQUEST_ERROR_CODES, PROJECT_KNOWLEDGE_TABS } from '@openchamber/sdk';
+import { HOST_REQUEST_ERROR_CODES, OPEN_SESSION_PLACEMENTS, PROJECT_KNOWLEDGE_TABS } from '@openchamber/sdk';
 import { guestItemSchema } from '@openchamber/sdk/schemas';
 import { ROUTED_CONTEXT_ACTIONS } from './routing';
 
@@ -51,7 +51,14 @@ const attachedFileSchema = z.object({
   original: z.object({ mimeType: z.string(), dataUrl: z.string(), saveOnSend: z.boolean().optional() }).optional(),
 });
 
+const guestSideChatSchema = z.strictObject({
+  sessionId: z.string(), sessionDirectory: z.string(), title: z.string(), messageId: z.string().optional(),
+});
+
+export type GuestSideChat = z.infer<typeof guestSideChatSchema>;
+
 const guestSurfaceDestinationSchema = z.union([
+  guestSideChatSchema,
   z.strictObject({ tab: z.enum(PROJECT_KNOWLEDGE_TABS) }),
   z.strictObject({ guestId: z.string(), installationKey: z.string(), item: guestItemSchema }),
 ]);
@@ -126,7 +133,14 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
     saved: z.array(z.object({ draftId: z.string(), text: z.string() })),
     refused: z.object({ reason: z.enum(['empty', 'no-room', 'image', 'reported']), file: z.string() }).nullable(),
   }),
-  z.object({ kind: z.literal('open-session'), ownerId: z.string(), requestId: z.string(), sessionId: z.string(), messageId: z.string().optional() }),
+  z.object({
+    kind: z.literal('open-session'),
+    ownerId: z.string(),
+    requestId: z.string(),
+    sessionId: z.string(),
+    messageId: z.string().optional(),
+    placement: z.enum(OPEN_SESSION_PLACEMENTS).optional(),
+  }),
   z.object({
     kind: z.literal('session-opened'),
     ownerId: z.string(),

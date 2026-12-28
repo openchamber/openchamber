@@ -71,7 +71,9 @@ with the owner's runtime; the web opens a same-origin popup with
   with or without a message anchor) asks the owner over the channel
   (`open-session`), because the transcript is the owner's; the extension's
   call settles when the owner answers (`session-opened`), with the owner's
-  error when it could not open the session.
+  error when it could not open the session. A side open takes the same way,
+  because only the owner knows whether its own chat already shows the session;
+  if not, the owner sends it back as a `guest-open-surface` destination.
 - Before the owner sends or queues a message with comments, it asks the panel
   window to save the comment edits open there (`save-comment-edits`) and takes
   the saved texts from the answer (`comment-edits-saved`), because the shared

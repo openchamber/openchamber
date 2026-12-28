@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useI18nStore } from '@/lib/i18n';
 import { applyNodeMarks, parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 import { createGuestFrameSubscriptions } from './frame-subscriptions';
@@ -19,7 +20,7 @@ const session = (id: string, directory: string, parentID?: string) => ({
 });
 
 type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize' | 'popoverBlock' | 'closePopoverBlock'>;
-type Asked = { type: string; payload: Record<string, string | number | { kind: string }> };
+type Asked = { type: string; payload: Record<string, string | number | null | { kind: string }> };
 
 const shown = (kind: 'success' | 'error') => spyOn(toast, kind).mockImplementation(() => 'shown');
 
@@ -134,6 +135,23 @@ describe('what a page of another machine may ask', () => {
     expect(await ask({ type: 'open-session', payload: { sessionId: 'machine' } })).toMatchObject({ ok: true });
     expect(useSessionUIStore.getState().currentSessionId).toBe('machine');
     await chatShown;
+  });
+
+  test('a click opens one of its sessions beside the main chat, and only its own', async () => {
+    useSessionUIStore.setState({ currentSessionId: 'hub', currentSessionDirectory: '/Users/me/secret' });
+    const beside = (sessionId: string) => ({ type: 'open-session', payload: { sessionId, placement: 'side' } });
+    const tabs = () => useUIStore.getState().contextPanelByDirectory['/Users/me/secret']?.tabs.map((tab) => [tab.dedupeKey, tab.targetDirectory]);
+    expect(await refusal(beside('other-machine'))).toBe('NO_SESSION');
+    // The wire schema turns a placement it does not know into null.
+    expect(await refusal({ type: 'open-session', payload: { sessionId: 'machine', placement: null } })).toBe('HOST_REJECTED');
+    clicked = false;
+    expect(await refusal(beside('machine'))).toBe('HOST_REJECTED');
+    expect(tabs()).toBeUndefined();
+    clicked = true;
+    expect(await ask(beside('machine'))).toMatchObject({ ok: true });
+    expect(tabs()).toEqual([['session:machine', SHOP]]);
+    expect(useSessionUIStore.getState().currentSessionId).toBe('hub');
+    useUIStore.setState({ contextPanelByDirectory: {} });
   });
 
   test('its messages say which extension of which machine they come from, and a burst is cut short', async () => {
