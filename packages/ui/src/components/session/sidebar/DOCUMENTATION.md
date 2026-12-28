@@ -543,7 +543,8 @@ A lead (`metadata.openchamber.lead`, `lib/sessionLead.ts`, server side in
 `packages/web/server/lib/session-lead/`) is a session the user marked to run
 a direction through its own workers. Its one mark is its face, drawn by
 `LeadAvatarIcon` from the OpenChamber pack or an approved extension pack, at
-the 12px of every row mark (`SessionLeadFace`). It is the first of a one-line
+the size of its slot (`SessionLeadFace`): 14px in a one-line row and 12px in
+a detailed row to match the project mark below. It is the first of a one-line
 row's leading marks (see the place mark above), so it sits in the chevron
 slot, and with workers under it the face gives way to the
 chevron on hover or focus (`SessionRowSlot`); on touch the mark stays and a
