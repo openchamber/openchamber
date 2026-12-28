@@ -17,6 +17,7 @@ import type { ChatInputProps } from './chatInputProps';
 import React from 'react';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { AttachmentDownscaleRow } from './AttachmentDownscaleRow';
+import { ComposerImagePreviews } from './ComposerImagePreviews';
 import { useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { ModelControls } from '../../ModelControls';
 import { ComposerContextRows } from '../../composer/ui/ComposerContextRows';
@@ -138,6 +139,7 @@ export function useComposerRows({
                 onEditQueued={handleQueuedMessageEdit}
                 onSendQueued={handleQueuedMessageSend}
             />
+            <ComposerImagePreviews files={attachedFiles} />
             {draftAttachmentNotesRow}
             <ComposerSessionHints
                 {...composerSession}
