@@ -2005,7 +2005,7 @@ export function createNetworkOperations({
         context = await transport(plan, controls, deadline);
         if (plan.transportMode === 'managed') await controls.markStepCompleted('authenticated');
         await commandResult({ ...plan, directory: pathImpl.dirname(plan.destination) }, controls, [
-          'clone', '--no-checkout', '--', occupied(plan.rawEndpoint), plan.temporaryDirectory,
+          'clone', '--no-checkout', '-c', 'core.longpaths=true', '--', occupied(plan.rawEndpoint), plan.temporaryDirectory,
         ], { ...context, env: { ...context.env, GIT_LFS_SKIP_SMUDGE: '1' } }, deadline, { transfer: true });
         await controls.markStepCompleted('transferred');
         if (directoryIdentity(await awaitPhase(() => fsImpl.stat(plan.temporaryDirectory), controls, deadline), birthtimeHolds) !== temporaryIdentity) {

@@ -5284,7 +5284,7 @@ process.exit(safe ? 0 : 1);
     expect(result).toMatchObject({ state: 'succeeded', output: '' });
     expect(validateGitIdentity).toHaveBeenCalledWith('identity_one');
     expect(setupValue.calls[0].args).toEqual([
-      'clone', '--no-checkout', '--', ENDPOINT, path.join(parent, '.repository.openchamber-git_operation_one.tmp'),
+      'clone', '--no-checkout', '-c', 'core.longpaths=true', '--', ENDPOINT, path.join(parent, '.repository.openchamber-git_operation_one.tmp'),
     ]);
     expect(setupValue.credentialBroker.start).not.toHaveBeenCalled();
   });
