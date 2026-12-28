@@ -151,6 +151,31 @@ describe('VS Code system bridge editor:openFile', () => {
       { selection: new Range(position, position) },
     );
   });
+
+  test('reveals directories in Explorer without opening a file editor', async () => {
+    const response = await handleSystemBridgeMessage({
+      id: 'reveal-directory',
+      type: 'editor:revealDirectory',
+      payload: { path: '/workspace/src' },
+    }, undefined, deps);
+
+    expect(response).toEqual({ id: 'reveal-directory', type: 'editor:revealDirectory', success: true });
+    expect(executeCommand).toHaveBeenCalledWith('revealInExplorer', { scheme: 'file', fsPath: '/workspace/src' });
+    expect(executeCommand).toHaveBeenCalledTimes(1);
+  });
+
+  test('refuses a malformed directory reveal without invoking VS Code', async () => {
+    for (const payload of [{}, { path: '' }, { path: 42 }]) {
+      const response = await handleSystemBridgeMessage({
+        id: 'invalid-directory',
+        type: 'editor:revealDirectory',
+        payload,
+      }, undefined, deps);
+
+      expect(response).toEqual({ id: 'invalid-directory', type: 'editor:revealDirectory', success: false, error: 'Invalid directory path' });
+    }
+    expect(executeCommand).not.toHaveBeenCalled();
+  });
 });
 
 describe('VS Code system bridge api:workspace:addFolder', () => {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
+import { isFileMissingError } from '@/lib/api/files-errors';
 import { getDirectoryForFilePath, isFilePathWithinDirectory, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { toolDescription } from '@/lib/opencode/tools';
 import { useUIStore } from '@/stores/useUIStore';
@@ -53,6 +54,7 @@ export const resolveSkillFilePath = (skillPathOrDir: string): string => {
 };
 
 const SHORT_DESCRIPTION_MAX = 50;
+let latestStaticToolOpen = 0;
 
 export const getToolShortDescription = (activity: TurnActivityRecord): string | null => {
     if (activity.part.type !== 'tool') return null;
@@ -67,17 +69,43 @@ export const getToolShortDescription = (activity: TurnActivityRecord): string | 
     return path === null ? null : path.slice(path.lastIndexOf('/') + 1);
 };
 
-export const openStaticToolFile = (
+export const openStaticToolFile = async (
     currentDirectory: string,
     runtime: RuntimeAPIs | null,
     mobileActions: MobileAppActions | null,
     filePath: string,
     offset?: number,
-): void => {
+): Promise<void> => {
     const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
     if (!absolutePath) return;
+    const request = ++latestStaticToolOpen;
+    const allowOutsideWorkspace = Boolean(currentDirectory && !isFilePathWithinDirectory(absolutePath, currentDirectory));
+    let isDirectory = false;
+    if (runtime?.files.statFile) {
+        try {
+            const stat = await runtime.files.statFile(absolutePath, { directory: currentDirectory || undefined, allowOutsideWorkspace });
+            isDirectory = stat.isFile === false;
+        } catch (error) {
+            const message = error instanceof Error ? error.message
+                : z.object({ message: z.string() }).safeParse(error).data?.message ?? optionalString.safeParse(error).data;
+            isDirectory = message === 'Specified path is not a file' || Boolean(message?.includes('EISDIR'));
+            if (!isDirectory && !isFileMissingError(error)) {
+                console.warn('Could not determine the static tool target type');
+            }
+        }
+    }
+    if (request !== latestStaticToolOpen) return;
+    if (isDirectory) {
+        if (runtime?.editor?.revealDirectory) {
+            await runtime.editor.revealDirectory(absolutePath);
+        } else {
+            useUIStore.getState().openContextDirectory(currentDirectory || getDirectoryForFilePath(currentDirectory, absolutePath), absolutePath, { mobile: Boolean(mobileActions) });
+        }
+        mobileActions?.openFiles();
+        return;
+    }
     if (runtime?.editor) {
-        void runtime.editor.openFile(absolutePath, offset);
+        await runtime.editor.openFile(absolutePath, offset);
         return;
     }
     const uiStore = useUIStore.getState();

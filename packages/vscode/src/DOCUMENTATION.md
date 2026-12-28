@@ -24,6 +24,7 @@ Keep `bridge.ts` as a thin orchestration layer that delegates message handling t
 - Context attachment paths use the same workspace-relative spelling as active-editor broadcasts so attachment deduplication recognizes the pin-selection suggestion.
 - Right-click actions prefer the focused session panel, then the most recently focused one. Callers verify that its id still identifies a live panel.
 - The opt-in session-tabs setting is read once per window activation so the sidebar and host commands agree. A visible session list does not count as a visible chat for notifications.
+- `editor:revealDirectory` calls VS Code's `revealInExplorer` for a folder. It is separate from `editor:openFile`, which keeps the editor's line and column selection.
 - A single resolved Shiki theme supplies both variants when the opposite theme cannot be found, preserving the active editor's highlighting. Active-theme lookup wins for the current variant; preferred themes supply the opposite variant. Theme resolution also listens for configuration changes because `workbench.colorTheme` can update after the active-theme event.
 - The logo between the `brand:flat-logo` markers in `webviewHtml.ts` belongs to `scripts/brand/generate.mjs` and shares its drawing with `OpenChamberLogo.tsx`.
 

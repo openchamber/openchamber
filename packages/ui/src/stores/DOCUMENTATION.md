@@ -255,6 +255,11 @@ These are the most performance-sensitive.
 
 These stores act like centralized keyed caches. UI should consume narrow slices from them instead of re-fetching the same data in multiple places.
 
+`useUIStore.pendingDirectoryReveal` is transient and scoped to a panel directory.
+It carries a Read tool folder to the mounted Files tree or mobile browser without
+opening an editor tab for that folder. File navigation clears it; a folder
+navigation clears pending file focus and offsets instead.
+
 `useQuotaStore` keeps the last authoritative provider results separately from
 `refreshErrors`. Transport failures and configured-provider errors preserve the
 last usage sample and its timestamp. An explicit unconfigured response replaces

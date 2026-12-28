@@ -52,6 +52,7 @@ const QUIET_ACTIONS = new Set<RoutedContextAction>([
   'setPendingTurnDiffFile',
   'setPendingFileNavigation',
   'setPendingFileFocusPath',
+  'setPendingDirectoryReveal',
 ]);
 
 const quietOptionsSchema = z.object({ reveal: z.literal(false) });

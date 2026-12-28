@@ -72,6 +72,7 @@ export const createContextTabActions: UIStoreSlice<
   | 'openContextDiff'
   | 'openCommentLocation'
   | 'openContextFile'
+  | 'openContextDirectory'
   | 'openContextFileAtLine'
   | 'openContextOverview'
   | 'openContextPreview'
@@ -315,6 +316,7 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
+    get().setPendingDirectoryReveal(null);
     get().setPendingFileFocusPath(normalizedFilePath);
     get().setPendingFileNavigation(null);
     if (options?.expanded) {
@@ -324,6 +326,25 @@ export const createContextTabActions: UIStoreSlice<
         get().toggleContextPanelExpanded(normalizedDirectory, zone);
       }
     }
+  },
+
+  openContextDirectory: (directory, path, options) => {
+    const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
+    const normalizedPath = normalizeContextTargetPath(path);
+    if (!normalizedDirectory || !normalizedPath) return;
+    const state = get();
+    const tabs = state.contextPanelByDirectory[normalizedDirectory]?.tabs ?? [];
+    const fileTabs = tabs.filter((tab) => tab.mode === 'file');
+    const activeFile = fileTabs.find((tab) => tab.id === state.contextPanelByDirectory[normalizedDirectory]?.activeTabId && tab.targetPath)
+      ?? fileTabs.filter((tab) => tab.targetPath).reduce<ContextPanelTab | undefined>((best, tab) => !best || tab.touchedAt >= best.touchedAt ? tab : best, undefined);
+    const placeholder = fileTabs.find((tab) => tab.targetPath === null);
+    set({ pendingFileFocusPath: null, pendingFileNavigation: null, contextEditorTreeVisible: true });
+    if (!options?.mobile && !state.isMobile) {
+      if (activeFile) state.setActiveContextPanelTab(normalizedDirectory, activeFile.id);
+      else if (placeholder) state.setActiveContextPanelTab(normalizedDirectory, placeholder.id);
+      else state.openContextPanelTab(normalizedDirectory, { mode: 'file' });
+    }
+    set({ pendingDirectoryReveal: { directory: normalizedDirectory, path: normalizedPath } });
   },
 
   openContextFileAtLine: (directory, filePath, line, column, options) => {
@@ -336,6 +357,7 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
+    get().setPendingDirectoryReveal(null);
     get().setPendingFileFocusPath(null);
     get().setPendingFileNavigation({
       path: normalizedFilePath,

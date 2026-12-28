@@ -3181,9 +3181,9 @@
       "id": "read-files",
       "name": "Opening files the agent read",
       "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/engine/native/tools/staticToolRow.ts", "packages/ui/src/components/chat/message/parts/staticToolDetails.ts"],
-      "what": "The files the agent read are clickable in the transcript.",
-      "reach": "Open a turn that read two files and click their names in the Read File rows.",
-      "proof": "Both file buttons show. Each click selects the corresponding tab in Files and shows that file's content.",
+      "what": "The files and directories the agent read are clickable in the transcript.",
+      "reach": "Open a turn that read files or a directory and click their names in the Read File rows.",
+      "proof": "A file opens in Files; a directory expands in the tree without replacing an open file.",
       "scenarios": [
         {
           "id": "open-files",
@@ -3204,6 +3204,29 @@
             {"do": "click", "on": "chat.readFileButton", "name": "departure.md", "dismissToasts": true},
             {"do": "see", "on": "panel.activeTab", "text": "departure.md", "exact": true},
             {"do": "see", "on": "files.preview", "text": "Departure leaves at dusk"}
+          ]
+        },
+        {
+          "id": "open-directory",
+          "kind": "path",
+          "title": "A Read File directory reveals its contents and preserves the open file",
+          "steps": [
+            {"do": "file.write", "path": "arrival.md", "content": "# Arrival starts at dawn\n"},
+            {"do": "file.write", "path": "src/nested/inside.ts", "content": "export const inside = true\n"},
+            {"do": "session.create", "as": "s", "title": "Read a folder"},
+            {"do": "session.send", "session": "s", "prompt": "Read the verification folder."},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
+            {"do": "click", "on": "chat.readFileButton", "name": "arrival.md", "dismissToasts": true},
+            {"do": "see", "on": "panel.activeTab", "text": "arrival.md", "exact": true},
+            {"do": "see", "on": "files.preview", "text": "Arrival starts at dawn"},
+            {"do": "click", "on": "chat.readFileButton", "name": "src", "dismissToasts": true},
+            {"do": "see", "on": "files.row", "path": "src/nested", "inView": true},
+            {"do": "see", "on": "panel.activeTab", "text": "arrival.md", "exact": true},
+            {"do": "see", "on": "files.tab", "text": "src", "exact": true, "count": 0},
+            {"do": "screenshot", "name": "read-directory"},
+            {"do": "click", "on": "files.row", "path": "src/nested"},
+            {"do": "see", "on": "files.row", "path": "src/nested/inside.ts", "inView": true}
           ]
         }
       ]

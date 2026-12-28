@@ -27,6 +27,7 @@ import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, publicEnterprisePolicy } from 
 import { isDoNotTrackSet, isUsageReportingAllowed } from '../../web/server/lib/usage-reporting.js';
 import { discoverProviderModels, getProviderDiscoveryEndpoint } from './model-discovery';
 import { openCodeTrust } from './opencodeTrust';
+import { editorDirectoryRequestSchema, revealEditorDirectory } from './bridge-editor-directory';
 import {
   ALLOWED_VSCODE_COMMANDS,
   allowedVSCodeCommandSchema,
@@ -361,6 +362,12 @@ export async function handleSystemBridgeMessage(
         const errorMessage = error instanceof Error ? error.message : String(error);
         return { id, type, success: false, error: errorMessage };
       }
+    }
+
+    case 'editor:revealDirectory': {
+      const request = editorDirectoryRequestSchema.safeParse(payload);
+      if (!request.success) return { id, type, success: false, error: 'Invalid directory path' };
+      return revealEditorDirectory(id, type, request.data.path);
     }
 
     case 'editor:openDiff': {

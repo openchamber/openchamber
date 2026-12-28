@@ -173,7 +173,7 @@ const StaticToolRowInner: React.FC<{
     }, [activities, currentDirectory, isReadGroup]);
 
     const handleFileClick = React.useCallback((filePath: string, offset?: number) => {
-        openStaticToolFile(currentDirectory, runtime, mobileActions, filePath, offset);
+        void openStaticToolFile(currentDirectory, runtime, mobileActions, filePath, offset);
     }, [currentDirectory, mobileActions, runtime]);
 
     const canOpenImageExpanded = !runtime?.editor && !mobileActions && !isMobile;

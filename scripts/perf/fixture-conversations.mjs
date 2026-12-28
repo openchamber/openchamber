@@ -957,6 +957,18 @@ const VERIFY_TURNS = [
     answer: "I read both verification notes.\n",
   },
   {
+    id: "verify_read_directory",
+    prompt: "Read the verification folder.",
+    steps: [{
+      text: "Reading the note and folder.",
+      calls: [
+        { name: "read", arguments: { path: "arrival.md" } },
+        { name: "read", arguments: { path: "src" } },
+      ],
+    }],
+    answer: "I read the verification folder.\n",
+  },
+  {
     id: "verify_compaction_history",
     prompt: "Record the release checklist for compaction.",
     answer: "The release checklist is ready to summarize.\n",

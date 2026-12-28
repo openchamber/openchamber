@@ -7,6 +7,7 @@
 ## Invariants
 
 - A runtime without an operation omits the member, and every caller treats absent as unsupported. Optional members are capabilities, not a fallback path: Git diff batches, content search, worktree setup, managed SSH inventory, transport bindings and trackers are each absent on at least one shipped surface.
+- `EditorAPI.revealDirectory` is an optional native folder reveal. VS Code implements it with Explorer; shared web and mobile Files surfaces own their own folder navigation.
 - A failed read throws. An authoritative empty answer is the only kind of empty answer, so a fetch failure never becomes an empty list (for example `SourceControlAPI.providers` throws rather than answering `[]`).
 - A batch isolates its items. `getGitDiffs` returns one entry per path and `referencesAcross` reports a folder it could not read in `repositories`; one failed item never removes or blocks the others.
 - List payloads stay small: a reference list body is cut at 20 000 characters and its detail carries the whole body, a preview detail carries the newest 50 comments, a cross-repository search reads up to 100 repositories, and list statuses cover up to 30 change requests.

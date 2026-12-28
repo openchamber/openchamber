@@ -231,13 +231,21 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
 
   const pendingFileFocusPath = useUIStore((state) => state.pendingFileFocusPath);
   const pendingFileNavigation = useUIStore((state) => state.pendingFileNavigation);
+  const pendingDirectoryReveal = useUIStore((state) => state.pendingDirectoryReveal);
+  const setPendingDirectoryReveal = useUIStore((state) => state.setPendingDirectoryReveal);
   React.useEffect(() => {
+    if (pendingDirectoryReveal && root && normalizePath(pendingDirectoryReveal.directory) === root) {
+      setQuery('');
+      setRoute({ type: 'browser', directory: pendingDirectoryReveal.path });
+      setPendingDirectoryReveal(null);
+      return;
+    }
     const target = normalizePath(pendingFileNavigation?.path ?? pendingFileFocusPath ?? '');
     if (!target || !root) return;
     setSelectedPath(root, target, { allowOutsideRoot: true });
     setRoute((current) => ({ type: 'file', path: target, returnDirectory: current.type === 'file' ? current.returnDirectory : root }));
     if (pendingFileFocusPath) useUIStore.getState().setPendingFileFocusPath(null);
-  }, [pendingFileFocusPath, pendingFileNavigation, root, setSelectedPath]);
+  }, [pendingDirectoryReveal, pendingFileFocusPath, pendingFileNavigation, root, setPendingDirectoryReveal, setSelectedPath]);
 
   useFilePathMoves((from, to) => {
     setRoute((current) => {

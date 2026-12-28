@@ -34,7 +34,8 @@ expanded body uses the same React component as the React transcript.
 A group can lose one of its reads while the other files remain visible.
 Retaining the button for each surviving path matches the React row and keeps
 focus on the same file. Reusing buttons by position can move focus to another
-file or drop it entirely.
+file or drop it entirely. Both renderers call `openStaticToolFile`: a directory
+is revealed in Files or VS Code Explorer, while a file keeps its offset.
 
 ### Why some collapsed rows have an island
 

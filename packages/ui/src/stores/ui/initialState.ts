@@ -58,6 +58,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'pendingTurnDiffFile'
   | 'pendingFileNavigation'
   | 'pendingFileFocusPath'
+  | 'pendingDirectoryReveal'
   | 'isMobile'
   | 'isCommandPaletteOpen'
   | 'isFileContentSearchOpen'
@@ -317,6 +318,7 @@ export const createInitialUIState = (): Pick<UIStore,
   pendingTurnDiffFile: null,
   pendingFileNavigation: null,
   pendingFileFocusPath: null,
+  pendingDirectoryReveal: null,
   isMobile: false,
   isCommandPaletteOpen: false,
   isFileContentSearchOpen: false,

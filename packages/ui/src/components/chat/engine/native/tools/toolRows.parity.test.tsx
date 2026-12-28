@@ -164,7 +164,12 @@ test('native tool rows match React markup and keep tool interactions on their or
         },
         get terminal() { return unavailable(); },
         get git() { return unavailable(); },
-        get files() { return unavailable(); },
+        files: {
+            listDirectory: unavailable,
+            search: unavailable,
+            createDirectory: unavailable,
+            statFile: async (path) => ({ path, isFile: true, size: 1 }),
+        },
         get settings() { return unavailable(); },
         get notifications() { return unavailable(); },
         get sourceControl() { return unavailable(); },
@@ -541,7 +546,7 @@ test('native tool rows match React markup and keep tool interactions on their or
             expect(reactLink === reactHost.querySelector('button')).toBe(true);
             expect(nativeLink === readView.element.querySelector('button')).toBe(true);
             expect(nativeLink === document.activeElement).toBe(true);
-            nativeLink.click();
+            await act(async () => nativeLink.click());
             expect(editorCalls.at(-1)).toEqual({ file: '/repo/src/b.ts', line: 9 });
             expect(hub.getSnapshot()).toHaveLength(0);
         } finally {
