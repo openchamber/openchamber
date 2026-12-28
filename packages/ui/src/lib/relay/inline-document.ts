@@ -11,6 +11,7 @@ type InlineHtmlDocumentOptions = {
   load: LoadInlineAsset;
   csp?: string;
   headScript?: string;
+  guestAssetBridge?: string;
   strictSubresources: boolean;
   signal?: AbortSignal;
 };
@@ -50,6 +51,7 @@ export const inlineRelayHtmlDocument = async ({
   load,
   csp,
   headScript,
+  guestAssetBridge,
   strictSubresources,
   signal,
 }: InlineHtmlDocumentOptions): Promise<string> => {
@@ -192,6 +194,12 @@ export const inlineRelayHtmlDocument = async ({
       const script = document.createElement('script');
       script.setAttribute('data-openchamber-inline-nav', '');
       script.textContent = headScript;
+      document.head.prepend(script);
+    }
+    if (guestAssetBridge) {
+      const script = document.createElement('script');
+      script.setAttribute('data-openchamber-guest-assets', '');
+      script.textContent = guestAssetBridge;
       document.head.prepend(script);
     }
     const baseElement = document.createElement('base');

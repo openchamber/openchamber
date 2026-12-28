@@ -38,6 +38,8 @@ import {
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { guestMay, isGuestActive, NOT_GRANTED_MESSAGE } from '@/lib/guests/capabilities';
 import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
+import { createGuestAssetHandler, guestAssetControlSchema, guestAssetRoute } from '@/lib/guests/frame-assets';
+import { guestFrameAuthorization } from '@/lib/guests/frame-authorization';
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestWorkspaceEffects } from '@/lib/guests/workspace-effects';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
@@ -87,6 +89,7 @@ import { createGuestStatusControls, type GuestStatusControlBinding } from '@/lib
 import { createGuestStatusSummary, type GuestStatusSummaryHandler } from '@/lib/guests/status-summary';
 import { showGuestToast } from '@/lib/guests/toast';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { runtimeFetch } from '@/lib/runtime-fetch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { closeGuestTabsEverywhere } from '@/lib/guests/tabs';
@@ -406,34 +409,19 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     const { subscribeTo, unsubscribeFrom, clearSubscriptions } = subscriptions;
     const childPopover = popoverHostRef.current;
     let disposed = false;
+    const assetAbort = new AbortController();
     const runtimeKey = getRuntimeKey();
     const requestingGuestId = guestIdRef.current;
     const installation = guestRef.current;
-    const authorizationSignature = (candidate: typeof installation) => JSON.stringify({
-      storageId: candidate?.storageId,
-      version: candidate?.version,
-      entry: candidate?.entry,
-      statusEntry: candidate?.statusEntry,
-      pageEntry: candidate?.pageEntry,
-      attachEntry: candidate?.attachEntry,
-      origins: candidate?.origins ?? [],
-      grants: candidate?.capabilities.granted ?? [],
-      service: candidate?.service?.granted ?? false,
-    });
-    const installationAuthorization = authorizationSignature(installation);
     const ownerFrame = iframeRef.current;
-    const currentGuest = () => useGuestsStore.getState().guests.find((entry) => entry.id === requestingGuestId) ?? null;
-    const ownsFrame = () => {
-      const catalog = useGuestsStore.getState();
-      const current = currentGuest();
-      return !disposed && getRuntimeKey() === runtimeKey && catalog.runtimeKey === runtimeKey
-        && catalog.status === 'ready' && Boolean(current && installation && isGuestActive(current)
-          && authorizationSignature(current) === installationAuthorization)
-        && iframeRef.current === ownerFrame
-        && ownerFrame !== retiredFrame.current
-        && (!isActiveRef.current || isActiveRef.current())
-        && (!backgroundAction || backgroundAction.isActive());
-    };
+    const { currentGuest, authorized } = guestFrameAuthorization(installation, requestingGuestId, runtimeKey);
+    const ownsFrame = () => !disposed && authorized() && iframeRef.current === ownerFrame && ownerFrame !== retiredFrame.current
+      && (!isActiveRef.current || isActiveRef.current()) && (!backgroundAction || backgroundAction.isActive());
+    const handleAsset = createGuestAssetHandler(
+      (path, signal) => runtimeFetch(guestAssetRoute(requestingGuestId, path), { signal }),
+      (response, transfer) => { if (ownsFrame()) ownerFrame?.contentWindow?.postMessage(response, '*', transfer); },
+      assetAbort.signal,
+    );
     const statusControls = createGuestStatusControls({
       isActive: () => ownsFrame() && surface === 'status',
       getContext: () => directoryRef.current || null,
@@ -470,7 +458,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     const stopLateGenerateListening = () => { stopLateGenerate?.(); stopLateGenerate = null; };
     const runtimeUnsubscribe = subscribeRuntimeEndpointWillChange(({ runtimeKey: next, previousRuntimeKey }) => {
       if (next === previousRuntimeKey) return;
-      disposed = true; closeActivePopover('owner'); statusControls.dispose(); statusSummary.dispose(); clearSubscriptions(); stopMicrophone(); stopOauthPoll();
+      disposed = true; assetAbort.abort(); closeActivePopover('owner'); statusControls.dispose(); statusSummary.dispose(); clearSubscriptions(); stopMicrophone(); stopOauthPoll();
     });
     const unsubscribeEvents = ownerFrame && subscribeOpenchamberEvents((event) => {
       if (event.type === 'guest-plugin-options-changed' && event.guestId === requestingGuestId && ownsFrame()) return pushGuestOpenCodePluginOptions({ guestId: requestingGuestId, currentGuest, canDeliver: () => ownsFrame() && iframeRef.current === ownerFrame, postToGuest });
@@ -485,6 +473,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       if (event.data === 'oc:guest-retired') {
         retiredFrame.current = frame;
         disposed = true;
+        assetAbort.abort();
         frameDocumentRef.current = Symbol();
         pageDirtyRef.current.clear();
         clearSubscriptions();
@@ -498,6 +487,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         closeActivePopover('owner');
         statusControls.dispose();
         statusSummary.dispose();
+        return;
+      }
+      const asset = guestAssetControlSchema.safeParse(event.data);
+      if (asset.success) {
+        if (ownsFrame()) handleAsset(asset.data);
         return;
       }
       const parsed = guestMessageSchema.safeParse(event.data);
@@ -922,6 +916,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     window.addEventListener('message', onMessage);
     return () => {
       disposed = true;
+      assetAbort.abort();
       if (!childPopover) closeActivePopover('owner');
       statusControls.dispose();
       statusSummary.dispose();
