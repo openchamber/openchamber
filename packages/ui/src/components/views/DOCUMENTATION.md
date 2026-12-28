@@ -39,8 +39,10 @@ stores own durable state and shared caches.
   bookkeeping. Reopening waits for that document's queued writes before reading,
   so debounce cancellation cannot lose typing or race the reload.
 - A plan missing on initial read stays unsaveable so the editor cannot recreate
-  a deleted document. External updates replace clean text; unsaved edits retain
-  priority. A move waits for a successfully written revision before proceeding.
+  a deleted document. External updates replace clean text and refresh the owner's
+  project context for server-side progress; unsaved edits retain priority, and a
+  failed refresh keeps the last snapshot. A move waits for a successfully written
+  revision before proceeding.
 - Plan sends use the owner's project and prompts, including in a new worktree.
   Comments identify the full plan path. If a server omits that path, the message
   includes the plan content so the agent still receives its instructions.

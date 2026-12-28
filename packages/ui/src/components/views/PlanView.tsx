@@ -488,6 +488,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       applyContent: (raw) => {
         doc.content = raw;
         setContent(raw);
+        void useProjectContextStore.getState().load(savedPlanProjectRef, { force: true });
       },
     });
     let polling = false;
@@ -499,14 +500,12 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         return;
       }
       polling = true;
+      pollAgain = false;
       try {
         await poller.poll();
       } finally {
         polling = false;
-        if (pollAgain) {
-          pollAgain = false;
-          void poll();
-        }
+        if (pollAgain) void poll();
       }
     };
     const release = observeProjectContext(savedPlanProjectRef, poll);

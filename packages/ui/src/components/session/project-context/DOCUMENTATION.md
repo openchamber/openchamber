@@ -282,7 +282,10 @@ checklist are ticked ("2/4"), and a check once all are; the server counts them (
 progress*). The check is a mark only: finished plans are deleted from the row menu,
 not archived. Agents tick steps with their own file tools, which announce
 nothing, so `PlansSection` re-reads the list every 10 seconds while it is
-mounted and the window is visible. The answer carries counts, never plan text.
+mounted and the window is visible. Switching into or out of Plans, opening a
+plan or returning to the list restarts the panel's observer with a fresh read.
+While the list is hidden, the open plan refreshes the same counts whenever it
+accepts an external edit. The answer carries counts, never plan text.
 
 Implement and Improve in `PlanView` record the session they create on the plan
 (`linkPlanSession`), and the row's menu and the open plan's menu get an item

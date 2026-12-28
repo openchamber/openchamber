@@ -7,11 +7,17 @@ import { z } from 'zod';
 type PlanFixture = {
   host: HTMLElement;
   wait: (ms: number) => Promise<void>;
-  stored: { raw: string };
+  stored: { raw: string; progress?: { done: number; total: number }; failContext: boolean };
   writes: string[];
+  requests: string[];
 };
 
-const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, options: { raw?: string; viewMode?: 'edit' | 'preview' } = {}) => {
+const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, options: {
+  raw?: string;
+  viewMode?: 'edit' | 'preview';
+  progress?: { done: number; total: number };
+  seedContext?: boolean;
+} = {}) => {
   const dom = new Window({ url: 'http://runtime.test' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [name, value] of Object.entries({
@@ -28,12 +34,17 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   const previousFetch = globalThis.fetch;
-  const stored = { raw: options.raw ?? '# Plan A\n\nOriginal' };
+  const stored: PlanFixture['stored'] = { raw: options.raw ?? '# Plan A\n\nOriginal', progress: options.progress, failContext: false };
   if (options.viewMode) dom.localStorage.setItem('openchamber:plan:md-viewer-mode', JSON.stringify(options.viewMode));
-  const link = { id: 'A', file: 'A.md', title: 'Plan A', createdAt: 1, pinned: false };
+  const planLink = () => ({
+    id: 'A', file: 'A.md', title: 'Plan A', createdAt: 1, pinned: false,
+    progress: stored.progress,
+  });
   const writes: string[] = [];
+  const requests: string[] = [];
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime.test');
+    requests.push(`${url.pathname}${url.search}`);
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/fixture' });
     if (url.pathname === '/api/config/settings') return Response.json({});
     if (url.pathname === '/api/magic-prompts') return Response.json({ version: 1, overrides: {} });
@@ -43,11 +54,14 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
         const { raw } = z.object({ raw: z.string() }).parse(JSON.parse(String(init.body)));
         writes.push(raw);
         stored.raw = raw;
-        return Response.json({ plan: link, raw });
+        return Response.json({ plan: planLink(), raw });
       }
-      return Response.json({ ...link, raw: stored.raw, body: stored.raw, path: null });
+      return Response.json({ ...planLink(), raw: stored.raw, body: stored.raw, path: null });
     }
-    if (url.pathname.startsWith('/api/project-context/')) return Response.json({ notes: [], todos: [], plans: [link], sharedPlansDir: null });
+    if (url.pathname.startsWith('/api/project-context/')) {
+      if (stored.failContext) return Response.json({ error: 'offline' }, { status: 503 });
+      return Response.json({ notes: [], todos: [], plans: [planLink()], sharedPlansDir: null });
+    }
     return Response.json({ error: 'Unavailable in fixture' }, { status: 503 });
   }, previousFetch);
   const { createRoot } = await import('react-dom/client');
@@ -67,13 +81,16 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
   try {
     useProjectContextStore.getState().reset();
+    if (options.seedContext) {
+      await act(async () => { await useProjectContextStore.getState().load(projectRef, { force: true }); });
+    }
     await act(async () => root.render(<I18nProvider><ThemeSystemProvider><RuntimeAPIContext.Provider value={apis}>
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory="/plan-fixture">
         <PlanView savedProjectPlan={{ projectRef, planId: 'A' }} />
       </SyncProvider>
     </RuntimeAPIContext.Provider></ThemeSystemProvider></I18nProvider>));
     await wait(30);
-    await run({ host, wait, stored, writes });
+    await run({ host, wait, stored, writes, requests });
   } finally {
     await act(async () => root.unmount());
     useProjectContextStore.getState().reset();
@@ -121,6 +138,42 @@ test('an open plan takes agent saves and file edits while clean and keeps unsave
     expect(writes).toEqual(['# Plan A\n\nAgent edit\nMine']);
     expect(stored.raw).toBe('# Plan A\n\nAgent edit\nMine');
   }, { viewMode: 'edit' });
+});
+
+test('an external plan edit refreshes server progress for the header and keeps it when the read fails', async () => {
+  const { useProjectContextStore } = await import('@/stores/useProjectContextStore');
+  const projectRef = { id: 'plan-fixture', path: '/plan-fixture' };
+  await withPlanView(async ({ host, stored, wait, requests }) => {
+    const contextReads = () => requests.filter((path) => /^\/api\/project-context\/[^/]+$/.test(path)).length;
+    expect(host.textContent).toContain('1/3');
+    expect(contextReads()).toBe(1);
+
+    stored.raw = '# Plan A\n\n## Steps\n\n- [x] One\n- [x] Two\n- [ ] Three';
+    stored.progress = { done: 2, total: 3 };
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    for (let turn = 0; turn < 20 && !host.textContent?.includes('2/3'); turn += 1) await wait(10);
+    expect(host.textContent).toContain('2/3');
+    expect(contextReads()).toBe(2);
+
+    stored.failContext = true;
+    stored.raw = '# Plan A\n\n## Steps\n\n- [x] One\n- [x] Two\n- [x] Three\n\nFresh body after failed refresh';
+    stored.progress = { done: 3, total: 3 };
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    for (let turn = 0; turn < 20 && (
+      !host.querySelector('.typography-markdown-body')?.textContent?.includes('Fresh body after failed refresh')
+      || useProjectContextStore.getState().getEntry(projectRef).error !== 'offline'
+    ); turn += 1) {
+      await wait(10);
+    }
+    expect(host.querySelector('.typography-markdown-body')?.textContent).toContain('Fresh body after failed refresh');
+    expect(contextReads()).toBe(3);
+    expect(useProjectContextStore.getState().getEntry(projectRef).error).toBe('offline');
+    expect(host.textContent).toContain('2/3');
+  }, {
+    raw: '# Plan A\n\n## Steps\n\n- [x] One\n- [ ] Two\n- [ ] Three',
+    progress: { done: 1, total: 3 },
+    seedContext: true,
+  });
 });
 
 test('a press outside keeps an emptied edit of a saved plan comment', async () => {
