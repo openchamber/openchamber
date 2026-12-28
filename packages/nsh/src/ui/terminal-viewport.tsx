@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, keymap, signal, untracked, View } from "nsh";
+import { cleanup, Clipboard, effect, keymap, pixelRatio, signal, untracked, View } from "nsh";
 import type { ContextMenuEvent, GestureResponderEvent } from "nsh";
 import { Terminal } from "nsh/base";
 import type { TerminalRef, TerminalSelection } from "nsh/base";
@@ -24,6 +24,7 @@ import { zoomTerminalWhile } from "../lib/zoom";
 import { select } from "../state/bind";
 import { terminalTrace, terminalTraceBytes, traceTerminalWrite, traceInputAllowed } from "../testbuild/terminal-trace";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
+import { roomBelowRows, terminalLineHeight } from "./terminal-line-height";
 import { plainToast as toast } from "./toast";
 import { PaneZoneContext } from "./zone-pane";
 
@@ -199,9 +200,9 @@ export function TerminalViewport(props: TerminalViewportProps) {
     scrollbar: t("terminalView.viewport.scrollbarAria"),
   });
   const font = () => ({ family: props.fontFamily, size: props.fontSize });
-  const lineHeight = () => Math.round(props.fontSize * 1.35);
+  const lineHeight = () => terminalLineHeight(props.fontSize, pixelRatio());
   const height = signal(0);
-  const roomBelowLastRow = () => Math.max(0, height() - CONTENT_PADDING * 2) % lineHeight();
+  const roomBelowLastRow = () => roomBelowRows(Math.max(0, height() - CONTENT_PADDING * 2), lineHeight());
   const ownsTouch = () => visible() && props.enableTouchScroll && surface() !== null;
   const touch = terminalTouch(surface, () => Math.max(12, lineHeight()));
   const mouseReporting = () => props.mouseReporting ?? programMouse();

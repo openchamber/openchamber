@@ -3,7 +3,6 @@ import { useContext } from "react";
 
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import type { TerminalError, TerminalStreamEvent } from "@/lib/api/types";
-import { CODE_FONT_OPTION_MAP, DEFAULT_MONO_FONT } from "@/lib/fontOptions";
 import { TERMINAL_BUN_OUTDATED_CODE } from "@/lib/terminalApi";
 import { observeTerminalSessions, refreshTerminalSessionObservation } from "@/lib/terminalSessionObserver";
 import { useDeviceInfo } from "@/lib/device";
@@ -16,6 +15,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { RegisterCloseTabContext } from "../../host/close-tab-place";
 import { t } from "../../lib/i18n";
 import { select } from "../../state/bind";
+import { codeFontFamily } from "../../state/code-font";
 import { useHook } from "../../state/hooks/use-hook";
 import { openTerminalTrace, terminalTrace, terminalTraceBytes } from "../../testbuild/terminal-trace";
 import { useInContextPanelHeader } from "../../ui/context-panel-header-slot";
@@ -57,7 +57,7 @@ export function createTerminalScreen(props: TerminalScreenHostProps) {
   }));
   const monoFont = select(useUIStore, (state) => state.monoFont);
   const fontSize = select(useUIStore, (state) => state.terminalFontSize);
-  const fontFamily = () => (CODE_FONT_OPTION_MAP[monoFont()] ?? CODE_FONT_OPTION_MAP[DEFAULT_MONO_FONT]).stack;
+  const fontFamily = codeFontFamily();
 
   const currentSessionId = select(useSessionUIStore, (state) => state.currentSessionId);
   const draftOpen = select(useSessionUIStore, (state) => state.newSessionDraft?.open === true);

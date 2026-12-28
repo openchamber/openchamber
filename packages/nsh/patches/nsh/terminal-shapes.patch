@@ -1,0 +1,993 @@
+diff --git a/crates/nsh-base/src/term/glyphs.rs b/crates/nsh-base/src/term/glyphs.rs
+new file mode 100644
+index 0000000..983df4d
+--- /dev/null
++++ b/crates/nsh-base/src/term/glyphs.rs
+@@ -0,0 +1,564 @@
++//! Box drawing, block elements and Powerline arrows as shapes that fill
++//! their cells.
++//!
++//! A font draws these characters as tall as its own ascent and descent, so
++//! in a taller row a frame falls apart into pieces, and a fallback font's
++//! are not even a cell wide. Terminals draw them themselves. The shapes are
++//! those of Ghostty's web renderer: edges on whole points shared by
++//! neighboring cells, light lines an eighth of a cell thick.
++
++use nsh_core::{canvas::LineCap, element::color, prelude::*};
++
++use super::{Paint, TerminalLine, cells, ink};
++
++/// The weights of a box drawing character's arms.
++const LIGHT: u8 = 1;
++const HEAVY: u8 = 2;
++const DOUBLE: u8 = 3;
++
++/// The arms of U+2500 to U+257F: up, down, left and right, each 0 (none)
++/// or a weight.
++const ARMS: &str = "\
++    0011 0022 1100 2200 0011 0022 1100 2200 0011 0022 1100 2200 \
++    0101 0102 0201 0202 0110 0120 0210 0220 1001 1002 2001 2002 1010 1020 2010 2020 \
++    1101 1102 2101 1201 2201 2102 1202 2202 \
++    1110 1120 2110 1210 2210 2120 1220 2220 \
++    0111 0121 0112 0122 0211 0221 0212 0222 \
++    1011 1021 1012 1022 2011 2021 2012 2022 \
++    1111 1121 1112 1122 2111 1211 2211 2121 2112 1221 1212 2122 1222 2221 2212 2222 \
++    0011 0022 1100 2200 \
++    0033 3300 \
++    0103 0301 0303 0130 0310 0330 1003 3001 3003 1030 3010 3030 \
++    1103 3301 3303 1130 3310 3330 0133 0311 0333 1033 3011 3033 1133 3311 3333 \
++    0101 0110 1010 1001 \
++    0000 0000 0000 \
++    0010 1000 0001 0100 0020 2000 0002 0200 \
++    0012 1200 0021 2100 ";
++
++/// A character drawn as a shape, at its column.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(super) struct Glyph {
++    col: usize,
++    char: char,
++    ink: AdaptiveColor,
++    underline: bool,
++    strikethrough: bool,
++}
++
++/// A piece of a character, in points from the row's start.
++#[derive(Debug, Clone, PartialEq)]
++enum Shape {
++    /// `[x, y, width, height]` and how much of the color covers it.
++    Rect([f32; 4], f32),
++    /// A closed area.
++    Fill(Vec<[f32; 2]>),
++    /// A line this thick.
++    Line(Vec<[f32; 2]>, f32),
++    /// A rounded corner: a line from the first point to the second, a
++    /// curve around the third to the fourth, a line to the last.
++    Arc([[f32; 2]; 5], f32),
++}
++
++/// The character of a cell that is drawn as a shape.
++pub(super) fn drawn(text: &str) -> Option<char> {
++    let mut chars = text.chars();
++    let c = chars.next()?;
++    let ours = matches!(c, '\u{2500}'..='\u{259F}' | '\u{E0B0}'..='\u{E0B3}');
++    (ours && chars.next().is_none()).then_some(c)
++}
++
++/// The characters of `line` drawn as shapes.
++pub(super) fn glyphs(line: &TerminalLine, paint: Option<Paint>) -> Vec<Glyph> {
++    let mut out = Vec::new();
++    let mut col = 0;
++    for run in &line.runs {
++        for (text, cols) in cells(run) {
++            if let Some(char) = drawn(text).filter(|_| !run.style.hidden) {
++                out.push(Glyph {
++                    col,
++                    char,
++                    ink: ink(run.style, paint).unwrap_or_else(|| super::foreground(paint)),
++                    underline: run.style.underline,
++                    strikethrough: run.style.strikethrough,
++                });
++            }
++            col += cols;
++        }
++    }
++    out
++}
++
++/// `glyphs` of a row of cells `cell` wide and `height` high, placed in it
++/// from `from` on. The canvas starts where the row does, not at its first
++/// shape: layout moves a start between two pixels, and then a frame's side
++/// stood half a pixel off the one in the row above.
++pub(super) fn view_of(glyphs: Vec<Glyph>, cell: f32, height: f32, from: f32) -> AnyElement {
++    let edge = |col: usize| (cell * col as f32).round();
++    let right = glyphs.last().map_or(0.0, |g| edge(g.col + 1));
++    canvas(move || paint(&glyphs, cell, height))
++        .absolute()
++        .top_0()
++        .left(px(-from))
++        .w(px(right))
++        .h(px(height))
++        .pointer_events(PointerEvents::None)
++        .into_element()
++}
++
++/// One character over the cell at column `col`, whose view starts there.
++pub(super) fn view_over(
++    char: char,
++    ink: AdaptiveColor,
++    col: usize,
++    cell: f32,
++    height: f32,
++) -> AnyElement {
++    let glyph = Glyph {
++        col,
++        char,
++        ink,
++        underline: false,
++        strikethrough: false,
++    };
++    view_of(vec![glyph], cell, height, cell * col as f32)
++}
++
++fn paint(glyphs: &[Glyph], cell: f32, height: f32) -> Painter {
++    let mut painter = Painter::new().line_cap(LineCap::Butt);
++    let shapes = shapes(glyphs, cell, height);
++    // Rectangles of one color are one area: where the arms of a faint cross
++    // overlap, its color must not cover twice.
++    let one_area = |a: &(AdaptiveColor, Shape), b: &(AdaptiveColor, Shape)| {
++        matches!((a, b), ((ink, Shape::Rect(_, cover)), (ink1, Shape::Rect(_, cover1)))
++            if ink == ink1 && cover == cover1)
++    };
++    for group in shapes.chunk_by(one_area) {
++        let (ink, shape) = &group[0];
++        let ink = color(*ink);
++        painter = match shape {
++            Shape::Rect(_, cover) => {
++                painter = painter.begin_path();
++                for (_, shape) in group {
++                    if let Shape::Rect([x, y, w, h], _) = shape {
++                        let origin = point(px(*x), px(*y));
++                        painter = painter.rect(Bounds::new(origin, size(px(*w), px(*h))));
++                    }
++                }
++                painter.fill_color(ink.opacity(*cover)).fill()
++            }
++            Shape::Fill(points) => trace(painter, points).close_path().fill_color(ink).fill(),
++            Shape::Line(points, thick) => trace(painter, points)
++                .stroke_color(ink)
++                .line_width(*thick)
++                .stroke(),
++            Shape::Arc([start, turn, corner, turned, end], thick) => {
++                let at = |[x, y]: &[f32; 2]| point(px(*x), px(*y));
++                trace(painter, &[*start, *turn])
++                    .quadratic_curve_to(at(corner), at(turned))
++                    .line_to(end[0], end[1])
++                    .stroke_color(ink)
++                    .line_width(*thick)
++                    .stroke()
++            }
++        };
++    }
++    painter
++}
++
++fn trace(painter: Painter, points: &[[f32; 2]]) -> Painter {
++    let mut painter = painter.begin_path();
++    for (i, [x, y]) in points.iter().enumerate() {
++        painter = match i {
++            0 => painter.move_to(*x, *y),
++            _ => painter.line_to(*x, *y),
++        };
++    }
++    painter
++}
++
++/// The shapes of a row, a rectangle that goes on from the one before it
++/// (a long rule) joined to it.
++fn shapes(glyphs: &[Glyph], cell: f32, height: f32) -> Vec<(AdaptiveColor, Shape)> {
++    let mut out: Vec<(AdaptiveColor, Shape)> = Vec::new();
++    for glyph in glyphs {
++        let place = Place::new(glyph.col, cell, height);
++        let mut parts = place.shapes(glyph.char);
++        let across = place.right - place.left;
++        if glyph.underline {
++            parts.push(Shape::Rect([place.left, height - 2.0, across, 1.0], 1.0));
++        }
++        if glyph.strikethrough {
++            let y = (height * 0.55).floor();
++            parts.push(Shape::Rect([place.left, y, across, 1.0], 1.0));
++        }
++        for part in parts {
++            if let Shape::Rect([x, y, w, h], cover) = part
++                && let Some((ink, Shape::Rect([x0, y0, w0, h0], cover0))) = out.last_mut()
++                && (*ink, *y0, *h0, *cover0) == (glyph.ink, y, h, cover)
++                && (*x0..=*x0 + *w0).contains(&x)
++            {
++                *w0 = w0.max(x + w - *x0);
++            } else {
++                out.push((glyph.ink, part));
++            }
++        }
++    }
++    out
++}
++
++/// A cell's edges and middle, on whole points but for the bottom: it is the
++/// row's, a whole pixel, so the next row's shapes meet it at any scale.
++struct Place {
++    left: f32,
++    right: f32,
++    bottom: f32,
++    x: f32,
++    y: f32,
++    /// How thick a light line is.
++    stroke: f32,
++    /// How far each line of a double one is from the middle.
++    gap: f32,
++}
++
++impl Place {
++    fn new(col: usize, cell: f32, height: f32) -> Self {
++        let start = cell * col as f32;
++        let stroke = (cell / 8.0).round().max(1.0);
++        Self {
++            left: start.round(),
++            right: (start + cell).round(),
++            bottom: height,
++            x: (start + cell / 2.0).round(),
++            y: (height / 2.0).round(),
++            stroke,
++            gap: stroke + 1.0,
++        }
++    }
++
++    fn shapes(&self, c: char) -> Vec<Shape> {
++        match c {
++            '\u{2580}'..='\u{259F}' => self.block(c),
++            '\u{E0B0}'..='\u{E0B3}' => self.powerline(c),
++            '\u{256D}'..='\u{2570}' => self.arc(c),
++            '\u{2571}'..='\u{2573}' => self.diagonals(c),
++            '\u{2504}'..='\u{2507}' => self.dashes(c, 3),
++            '\u{2508}'..='\u{250B}' => self.dashes(c, 4),
++            '\u{254C}'..='\u{254F}' => self.dashes(c, 2),
++            _ => self.arms(arms(c)),
++        }
++    }
++
++    /// A horizontal line around `y`, none when it has no length.
++    fn across(&self, out: &mut Vec<Shape>, from: f32, to: f32, y: f32, thick: f32) {
++        if to > from {
++            let top = y - (thick / 2.0).floor();
++            out.push(Shape::Rect([from, top, to - from, thick], 1.0));
++        }
++    }
++
++    /// A vertical line around `x`, none when it has no length.
++    fn down(&self, out: &mut Vec<Shape>, from: f32, to: f32, x: f32, thick: f32) {
++        if to > from {
++            let left = x - (thick / 2.0).floor();
++            out.push(Shape::Rect([left, from, thick, to - from], 1.0));
++        }
++    }
++
++    fn thick(&self, weight: u8) -> f32 {
++        match weight {
++            HEAVY => self.stroke * 3.0,
++            _ => self.stroke,
++        }
++    }
++
++    fn arms(&self, [up, down, left, right]: [u8; 4]) -> Vec<Shape> {
++        let mut out = Vec::new();
++        let (x, y, gap, stroke) = (self.x, self.y, self.gap, self.stroke);
++        let single = |weight| weight == LIGHT || weight == HEAVY;
++        let wide = self.thick(up).max(self.thick(down));
++        let high = self.thick(left).max(self.thick(right));
++        let band_left = x - (wide / 2.0).floor();
++        let band_top = y - (high / 2.0).floor();
++        let double_down = up == DOUBLE || down == DOUBLE;
++        let double_across = left == DOUBLE || right == DOUBLE;
++        // Single arms reach through the middle, or stop at a double line.
++        if single(left) {
++            let to = if double_down {
++                x - gap
++            } else {
++                band_left + wide
++            };
++            self.across(&mut out, self.left, to, y, self.thick(left));
++        }
++        if single(right) {
++            let from = if double_down { x + gap } else { band_left };
++            self.across(&mut out, from, self.right, y, self.thick(right));
++        }
++        if single(up) {
++            let to = if double_across {
++                y - gap
++            } else {
++                band_top + high
++            };
++            self.down(&mut out, 0.0, to, x, self.thick(up));
++        }
++        if single(down) {
++            let from = if double_across { y + gap } else { band_top };
++            self.down(&mut out, from, self.bottom, x, self.thick(down));
++        }
++        // Each line of a double arm ends where the arm beside it asks:
++        // before its near line, at a single one, or around the corner.
++        let stop = |middle: f32, beside: u8, sign: f32| match beside {
++            DOUBLE => middle - sign * gap,
++            0 => middle + sign * gap,
++            _ => middle,
++        };
++        if left == DOUBLE {
++            self.across(&mut out, self.left, stop(x, up, 1.0), y - gap, stroke);
++            self.across(&mut out, self.left, stop(x, down, 1.0), y + gap, stroke);
++        }
++        if right == DOUBLE {
++            self.across(&mut out, stop(x, up, -1.0), self.right, y - gap, stroke);
++            self.across(&mut out, stop(x, down, -1.0), self.right, y + gap, stroke);
++        }
++        if up == DOUBLE {
++            self.down(&mut out, 0.0, stop(y, left, 1.0), x - gap, stroke);
++            self.down(&mut out, 0.0, stop(y, right, 1.0), x + gap, stroke);
++        }
++        if down == DOUBLE {
++            self.down(&mut out, stop(y, left, -1.0), self.bottom, x - gap, stroke);
++            self.down(&mut out, stop(y, right, -1.0), self.bottom, x + gap, stroke);
++        }
++        out
++    }
++
++    fn dashes(&self, c: char, count: usize) -> Vec<Shape> {
++        let mut out = Vec::new();
++        let [up, _, left, _] = arms(c);
++        let (start, end) = match left {
++            0 => (0.0, self.bottom),
++            _ => (self.left, self.right),
++        };
++        let gaps = self.stroke * (count - 1) as f32;
++        let dash = ((end - start - gaps) / count as f32).floor().max(1.0);
++        for i in 0..count {
++            let from = start + i as f32 * (dash + self.stroke);
++            let to = if i + 1 == count { end } else { from + dash };
++            match left {
++                0 => self.down(&mut out, from, to, self.x, self.thick(up)),
++                _ => self.across(&mut out, from, to, self.y, self.thick(left)),
++            }
++        }
++        out
++    }
++
++    fn arc(&self, c: char) -> Vec<Shape> {
++        let right = matches!(c, '\u{256D}' | '\u{2570}');
++        let down = matches!(c, '\u{256D}' | '\u{256E}');
++        let end_x = if right { self.right } else { self.left };
++        let end_y = if down { self.bottom } else { 0.0 };
++        let radius = (end_x - self.x).abs().min((end_y - self.y).abs());
++        // An odd stroke is centered on half points, where the straight
++        // lines it meets are.
++        let half = (self.stroke % 2.0) / 2.0;
++        let (x, y) = (self.x + half, self.y + half);
++        let turn = [x + if right { radius } else { -radius }, y];
++        let turned = [x, y + if down { radius } else { -radius }];
++        vec![Shape::Arc(
++            [[end_x, y], turn, [x, y], turned, [x, end_y]],
++            self.stroke,
++        )]
++    }
++
++    fn diagonals(&self, c: char) -> Vec<Shape> {
++        let mut out = Vec::new();
++        if c != '\u{2572}' {
++            let line = vec![[self.right, 0.0], [self.left, self.bottom]];
++            out.push(Shape::Line(line, self.stroke));
++        }
++        if c != '\u{2571}' {
++            let line = vec![[self.left, 0.0], [self.right, self.bottom]];
++            out.push(Shape::Line(line, self.stroke));
++        }
++        out
++    }
++
++    fn powerline(&self, c: char) -> Vec<Shape> {
++        let (base, tip) = match c {
++            '\u{E0B0}' | '\u{E0B1}' => (self.left, self.right),
++            _ => (self.right, self.left),
++        };
++        let points = vec![[base, 0.0], [tip, self.y], [base, self.bottom]];
++        vec![match c {
++            '\u{E0B0}' | '\u{E0B2}' => Shape::Fill(points),
++            _ => Shape::Line(points, self.stroke),
++        }]
++    }
++
++    fn block(&self, c: char) -> Vec<Shape> {
++        // A part of the cell in eighths: from the left, from the top, its
++        // width and its height.
++        let part = |[x, y, w, h]: [u32; 4]| {
++            let (wide, high) = (self.right - self.left, self.bottom);
++            let at = |eighths: u32, whole: f32| match eighths {
++                8 => whole,
++                _ => (eighths as f32 / 8.0 * whole).round(),
++            };
++            let (x0, y0) = (at(x, wide), at(y, high));
++            let (x1, y1) = (at(x + w, wide), at(y + h, high));
++            Shape::Rect(
++                [self.left + x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0)],
++                1.0,
++            )
++        };
++        let n = c as u32;
++        let (upper_left, upper_right) = ([0, 0, 4, 4], [4, 0, 4, 4]);
++        let (lower_left, lower_right) = ([0, 4, 4, 4], [4, 4, 4, 4]);
++        let (upper, lower) = ([0, 0, 8, 4], [0, 4, 8, 4]);
++        let parts: Vec<[u32; 4]> = match n {
++            0x2580 => vec![upper],
++            0x2581..=0x2588 => vec![[0, 0x2588 - n, 8, n - 0x2580]],
++            0x2589..=0x258F => vec![[0, 0, 0x2590 - n, 8]],
++            0x2590 => vec![[4, 0, 4, 8]],
++            0x2591..=0x2593 => {
++                let cover = (n - 0x2590) as f32 / 4.0;
++                let whole = [self.left, 0.0, self.right - self.left, self.bottom];
++                return vec![Shape::Rect(whole, cover)];
++            }
++            0x2594 => vec![[0, 0, 8, 1]],
++            0x2595 => vec![[7, 0, 1, 8]],
++            0x2596 => vec![lower_left],
++            0x2597 => vec![lower_right],
++            0x2598 => vec![upper_left],
++            0x2599 => vec![[0, 0, 4, 8], lower_right],
++            0x259A => vec![upper_left, lower_right],
++            0x259B => vec![upper, lower_left],
++            0x259C => vec![upper, lower_right],
++            0x259D => vec![upper_right],
++            0x259E => vec![upper_right, lower_left],
++            _ => vec![upper_right, lower],
++        };
++        parts.into_iter().map(part).collect()
++    }
++}
++
++/// The arms of a box drawing character, five bytes each in [`ARMS`].
++fn arms(c: char) -> [u8; 4] {
++    let at = (c as usize).saturating_sub(0x2500) * 5;
++    match ARMS.as_bytes().get(at..at + 4) {
++        Some(&[up, down, left, right]) => [up, down, left, right].map(|b| b - b'0'),
++        _ => [0; 4],
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{super::*, *};
++
++    const CELL: f32 = 6.6;
++    const HEIGHT: f32 = 15.0;
++
++    fn row(text: &str, style: TerminalStyle) -> Vec<(AdaptiveColor, Shape)> {
++        let line = TerminalLine::new(vec![TerminalRun::new(text, style)]);
++        let paint = Paint {
++            foreground: AdaptiveColor::rgb(0x102030, 0x102030),
++            background: AdaptiveColor::rgb(0xffffff, 0xffffff),
++            cursor: AdaptiveColor::rgb(0, 0),
++            ansi: ANSI,
++        };
++        shapes(&glyphs(&line, Some(paint)), CELL, HEIGHT)
++    }
++
++    fn rects(text: &str) -> Vec<[f32; 4]> {
++        row(text, TerminalStyle::default())
++            .into_iter()
++            .map(|(_, shape)| match shape {
++                Shape::Rect(rect, _) => rect,
++                other => panic!("{other:?} is no rectangle"),
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_vertical_line_fills_its_row_and_a_rule_its_cells() {
++        // The middle of column 0 is 3.3, of the row 7.5.
++        assert_eq!(rects("│"), [[3.0, 0.0, 1.0, 9.0], [3.0, 8.0, 1.0, 7.0]]);
++        // Three cells are one line, the text after them no part of it.
++        assert_eq!(rects("───x"), [[0.0, 8.0, 20.0, 1.0]]);
++        // A corner starts at the middle and reaches both edges.
++        assert_eq!(rects("┌"), [[3.0, 8.0, 4.0, 1.0], [3.0, 8.0, 1.0, 7.0]]);
++    }
++
++    #[test]
++    fn blocks_fill_their_part_of_the_cell_and_meet_their_neighbors() {
++        assert_eq!(rects("██"), [[0.0, 0.0, 13.0, HEIGHT]]);
++        assert_eq!(rects(" ▄"), [[7.0, 8.0, 6.0, 7.0]]);
++        assert_eq!(rects("▁"), [[0.0, 13.0, 7.0, 2.0]]);
++        assert_eq!(
++            rects("▌▐"),
++            [[0.0, 0.0, 4.0, HEIGHT], [10.0, 0.0, 3.0, HEIGHT]]
++        );
++        let shade = row("▒", TerminalStyle::default());
++        assert_eq!(shade[0].1, Shape::Rect([0.0, 0.0, 7.0, HEIGHT], 0.5));
++    }
++
++    #[test]
++    fn a_row_of_no_whole_points_is_filled_to_its_bottom() {
++        // 29 pixels at 1.5 pixels per point.
++        let place = Place::new(0, CELL, 29.0 / 1.5);
++        for c in ['│', '║', '┃', '█', '▄', '▌', '▒', '▁'] {
++            let bottom = place
++                .shapes(c)
++                .iter()
++                .fold(0.0f32, |low, shape| match shape {
++                    Shape::Rect([_, y, _, h], _) => low.max(y + h),
++                    _ => low,
++                });
++            assert!(
++                (bottom - 29.0 / 1.5).abs() < 0.001,
++                "{c:?} ends at {bottom}"
++            );
++        }
++    }
++
++    #[test]
++    fn every_one_of_them_draws_and_stays_in_its_cell() {
++        for c in ('\u{2500}'..='\u{259F}').chain('\u{E0B0}'..='\u{E0B3}') {
++            assert_eq!(drawn(&c.to_string()), Some(c));
++            let shapes = Place::new(0, CELL, HEIGHT).shapes(c);
++            assert!(!shapes.is_empty(), "{c:?} draws nothing");
++            for shape in shapes {
++                let inside = match &shape {
++                    Shape::Rect([x, y, w, h], _) => {
++                        *x >= 0.0 && *y >= 0.0 && x + w <= 7.0 && y + h <= HEIGHT
++                    }
++                    Shape::Fill(points) | Shape::Line(points, _) => points
++                        .iter()
++                        .all(|[x, y]| (0.0..=7.0).contains(x) && (0.0..=HEIGHT).contains(y)),
++                    Shape::Arc(points, _) => points
++                        .iter()
++                        .all(|[x, y]| (0.0..=7.5).contains(x) && (0.0..=HEIGHT).contains(y)),
++                };
++                assert!(inside, "{c:?} leaves its cell: {shape:?}");
++            }
++        }
++        for text in ["a", "", "─\u{301}", "\u{25A0}", "\u{24FF}", "\u{E0B4}"] {
++            assert_eq!(drawn(text), None, "{text:?}");
++        }
++    }
++
++    #[test]
++    fn a_hidden_one_is_not_drawn_and_an_underlined_one_keeps_its_line() {
++        let hidden = TerminalStyle {
++            hidden: true,
++            ..TerminalStyle::default()
++        };
++        assert!(row("█", hidden).is_empty());
++        let underlined = TerminalStyle {
++            underline: true,
++            ..TerminalStyle::default()
++        };
++        let line = Shape::Rect([0.0, HEIGHT - 2.0, 7.0, 1.0], 1.0);
++        assert_eq!(row("│", underlined).last().unwrap().1, line);
++    }
++}
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 0b2bda5..cb9b87c 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -18,6 +18,7 @@
+ //! native component instead (`docs/dev/embedding.md`).
+ 
+ mod emulator;
++mod glyphs;
+ mod keys;
+ mod links;
+ mod mouse;
+@@ -885,7 +886,8 @@ fn fit_cells(term: &Term, frame: Bounds<Points>, cell_width: Points, line_height
+     let cols = (frame.size.width.0 / cell_width.0)
+         .floor()
+         .clamp(1.0, u16::MAX as f32) as u16;
+-    let rows = (frame.size.height.0 / line_height.0)
++    // A hair over: rows of whole pixels are no whole points at every scale.
++    let rows = (frame.size.height.0 / line_height.0 + 0.01)
+         .floor()
+         .clamp(1.0, u16::MAX as f32) as u16;
+     term.resize(TerminalSize::new(cols, rows));
+@@ -960,7 +962,15 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+             width / 10.0
+         }
+     });
+-    let lh = computed(move || crate::terminal::row_height(props.line_height.get() * text_scale()));
++    // Whole pixels, as the list lays its rows out: rows of 28.5 pixels took 29
++    // each, so a screen of them was taller than the grid it was fitted to.
++    let lh = computed(move || {
++        let height = props.line_height.get() * text_scale();
++        crate::terminal::row_height(match crate::terminal::is_terminal() {
++            true => height,
++            false => nsh_core::element::round_to_nearest_pixel(height),
++        })
++    });
+ 
+     {
+         let term = term.clone();
+@@ -1267,6 +1277,12 @@ fn row(
+             .flatten()
+     });
+     let backgrounds = line;
++    // What is drawn as shapes on this line, nothing in a terminal, whose
++    // own cells hold the characters.
++    let drawn = computed(move || match crate::terminal::is_terminal() {
++        true => Vec::new(),
++        false => line.with(|l| glyphs::glyphs(l, paint.get())),
++    });
+     view()
+         .h(move || Length::from(lh.get()))
+         .justify_center()
+@@ -1329,7 +1345,12 @@ fn row(
+             let font = font.get();
+             let paint = paint.get();
+             let line = line.get();
+-            let parts = segments(&line, cw, |g| advance(&font, g));
++            let parts = segments(
++                &line,
++                cw,
++                |g| advance(&font, g),
++                !crate::terminal::is_terminal(),
++            );
+             if parts.is_empty() {
+                 // An empty line keeps its empty text: a blank line stays in
+                 // a copy.
+@@ -1366,6 +1387,13 @@ fn row(
+                 )
+                 .into_element()
+         }))
++        .child(dynamic(move || {
++            let drawn = drawn.get();
++            if drawn.is_empty() {
++                return view().absolute().into_element();
++            }
++            glyphs::view_of(drawn, cell_width.get().0, lh.get().0, 0.0)
++        }))
+         .child(when(
+             move || link.with(Option::is_some),
+             move || {
+@@ -1438,9 +1466,20 @@ fn row(
+                     .child(when(
+                         move || under.with(Option::is_some),
+                         move || {
+-                            text(move || SharedString::from(under.get().unwrap_or_default()))
+-                                .whitespace_nowrap()
+-                                .text_color(move || background(paint.get()))
++                            dynamic(move || {
++                                let under = under.get().unwrap_or_default();
++                                let ink = background(paint.get());
++                                match glyphs::drawn(&under) {
++                                    Some(c) if !crate::terminal::is_terminal() => {
++                                        let (cw, lh) = (cell_width.get().0, lh.get().0);
++                                        glyphs::view_over(c, ink, col() as usize, cw, lh)
++                                    }
++                                    _ => text(under)
++                                        .whitespace_nowrap()
++                                        .text_color(ink)
++                                        .into_element(),
++                                }
++                            })
+                         },
+                     ))
+             },
+@@ -1524,7 +1563,15 @@ fn columns(run: &TerminalRun) -> usize {
+ /// off the grid. ASCII is taken to be a cell wide, unmeasured. A cell
+ /// ending in a zero-width joiner ends its segment, so characters the font
+ /// would join into one glyph keep the cells the emulator gave them.
+-fn segments(line: &TerminalLine, cell: f32, mut advance: impl FnMut(&str) -> f32) -> Vec<Segment> {
++/// With `shapes`, what [`glyphs`] draws is a segment of its own, hidden: its
++/// font may draw it narrower than it measures (Windows), which then moves
++/// nothing after it.
++fn segments(
++    line: &TerminalLine,
++    cell: f32,
++    mut advance: impl FnMut(&str) -> f32,
++    shapes: bool,
++) -> Vec<Segment> {
+     // A segment's kind: a cell wide as drawn, or `cells` wide drawn at
+     // one advance (in hundredths of a point, so equal advances compare
+     // equal).
+@@ -1532,12 +1579,22 @@ fn segments(line: &TerminalLine, cell: f32, mut advance: impl FnMut(&str) -> f32
+     enum Kind {
+         Narrow,
+         Fitted { advance: i32, cells: usize },
++        Shape,
+     }
+     let mut out: Vec<(Kind, bool, Segment)> = Vec::new();
+     let mut col = 0usize;
+     for run in &line.runs {
+         for (g, width) in cells(run) {
+-            let kind = if width < 2 && g.is_ascii() {
++            // What is drawn as a shape keeps its text, unseen, for a copy
++            // and for assistive technologies.
++            let shape = shapes && glyphs::drawn(g).is_some();
++            let style = TerminalStyle {
++                hidden: run.style.hidden || shape,
++                ..run.style
++            };
++            let kind = if shape {
++                Kind::Shape
++            } else if width < 2 && g.is_ascii() {
+                 Kind::Narrow
+             } else {
+                 let drawn = advance(g);
+@@ -1553,7 +1610,7 @@ fn segments(line: &TerminalLine, cell: f32, mut advance: impl FnMut(&str) -> f32
+             let open = matches!(out.last(), Some((k, closed, _)) if *k == kind && !closed);
+             if !open {
+                 let (x, spacing) = match kind {
+-                    Kind::Narrow => (cell * col as f32, 0.0),
++                    Kind::Narrow | Kind::Shape => (cell * col as f32, 0.0),
+                     Kind::Fitted { advance, cells } => {
+                         let spacing = cells as f32 * cell - advance as f32 / 100.0;
+                         (cell * col as f32 + spacing / 2.0, spacing)
+@@ -1571,8 +1628,8 @@ fn segments(line: &TerminalLine, cell: f32, mut advance: impl FnMut(&str) -> f32
+             }
+             let (_, closed, segment) = out.last_mut().expect("a segment");
+             match segment.runs.last_mut() {
+-                Some(last) if last.style == run.style => last.text.push_str(g),
+-                _ => segment.runs.push(TerminalRun::new(g, run.style)),
++                Some(last) if last.style == style => last.text.push_str(g),
++                _ => segment.runs.push(TerminalRun::new(g, style)),
+             }
+             *closed = kind != Kind::Narrow && g.ends_with('\u{200D}');
+             col += width;
+@@ -1625,11 +1682,28 @@ fn colors(
+     )
+ }
+ 
++/// How much of a faint character's color stays, as Ghostty blends it.
++const FAINT: f32 = 155.0 / 255.0;
++
++/// The color a run's characters are drawn in, `None` the default. Faint and
++/// hidden are in the color: a run is a span of its segment's text, and a
++/// span has no opacity of its own.
++fn ink(s: TerminalStyle, paint: Option<Paint>) -> Option<AdaptiveColor> {
++    if s.hidden {
++        return Some(AdaptiveColor::TRANSPARENT);
++    }
++    let (fg, _) = colors(s, paint);
++    match s.dim {
++        true => Some(fg.unwrap_or_else(|| foreground(paint)).opacity(FAINT)),
++        false => fg,
++    }
++}
++
+ fn run_view(run: TerminalRun, paint: Option<Paint>) -> AnyElement {
+     let s = run.style;
+     let mut el = text(run.text);
+-    if let (Some(fg), _) = colors(s, paint) {
+-        el = el.text_color(fg);
++    if let Some(ink) = ink(s, paint) {
++        el = el.text_color(ink);
+     }
+     if s.bold {
+         el = el.font_weight(FontWeight::BOLD);
+@@ -1643,9 +1717,6 @@ fn run_view(run: TerminalRun, paint: Option<Paint>) -> AnyElement {
+     if s.strikethrough {
+         el = el.line_through();
+     }
+-    if s.dim || s.hidden {
+-        el = el.opacity(if s.hidden { 0.0 } else { 0.6 });
+-    }
+     el.into_element()
+ }
+ 
+@@ -1802,7 +1873,7 @@ mod tests {
+             TerminalRun::new("中文d|", plain),
+         ]);
+         // Cells 8 wide; the font draws a CJK character 13 wide.
+-        let segments = segments(&line, 8.0, |_| 13.0);
++        let segments = segments(&line, 8.0, |_| 13.0, true);
+         assert_eq!(
+             texts(&segments),
+             [
+@@ -1823,7 +1894,10 @@ mod tests {
+             plain,
+         )]);
+         let advance = |g: &str| if g == "中" { 13.0 } else { 15.0 };
+-        let at: Vec<f32> = segments(&line, 8.0, advance).iter().map(|s| s.x).collect();
++        let at: Vec<f32> = segments(&line, 8.0, advance, true)
++            .iter()
++            .map(|s| s.x)
++            .collect();
+         // 中 at 0; the thumb (another advance) at 2, the man and his joiner
+         // with it; the woman, after the joiner, at 6.
+         assert_eq!(at, [1.5, 16.5, 48.5]);
+@@ -1845,7 +1919,7 @@ mod tests {
+             _ => 8.0,
+         };
+         assert_eq!(
+-            texts(&segments(&line, 8.0, advance)),
++            texts(&segments(&line, 8.0, advance, false)),
+             [
+                 (0.0, 0.0, " ".into()),
+                 // Columns 1 to 3, each block 1.5 narrower spaced, half of
+@@ -1873,7 +1947,7 @@ mod tests {
+         assert_eq!(columns(&run), 3);
+         let line = TerminalLine::new(vec![run.clone()]);
+         assert_eq!(
+-            texts(&segments(&line, 8.0, |_| 13.0)),
++            texts(&segments(&line, 8.0, |_| 13.0, true)),
+             [(1.5, 3.0, family.into()), (16.0, 0.0, "x".into())]
+         );
+         // Without them it is as wide as its characters; text the cells
+@@ -1970,7 +2044,7 @@ mod tests {
+ 
+     #[test]
+     fn an_empty_line_has_no_segments() {
+-        assert!(segments(&TerminalLine::default(), 8.0, |_| 13.0).is_empty());
++        assert!(segments(&TerminalLine::default(), 8.0, |_| 13.0, true).is_empty());
+     }
+ 
+     /// An event of the hidden input.
+@@ -2275,6 +2349,46 @@ mod tests {
+         assert_eq!(colors(inverse, paint), (of(0x445566), of(0x112233)));
+     }
+ 
++    #[test]
++    fn faint_and_hidden_are_in_the_color() {
++        let paint = Some(Paint::of(&palette_of(Vec::new())));
++        let faint = TerminalStyle {
++            dim: true,
++            ..TerminalStyle::default()
++        };
++        assert_eq!(ink(TerminalStyle::default(), paint), None);
++        assert_eq!(ink(faint, paint), Some(foreground(paint).opacity(FAINT)));
++        let faint_red = TerminalStyle { dim: true, ..red() };
++        let full = ink(red(), paint).expect("a color of its own");
++        assert_eq!(ink(faint_red, paint), Some(full.opacity(FAINT)));
++        let hidden = TerminalStyle {
++            hidden: true,
++            ..faint_red
++        };
++        assert_eq!(ink(hidden, paint), Some(AdaptiveColor::TRANSPARENT));
++    }
++
++    #[test]
++    fn what_is_drawn_as_a_shape_keeps_its_text_unseen_and_moves_nothing_after_it() {
++        let line = TerminalLine::new(vec![TerminalRun::new("a─│b", red())]);
++        // The font draws a line narrower than the cell, or says it does not.
++        for advance in [7.0, 8.0] {
++            let segments = segments(&line, 8.0, |_| advance, true);
++            let parts: Vec<_> = segments
++                .iter()
++                .flat_map(|s| {
++                    s.runs
++                        .iter()
++                        .map(|r| (s.x, r.text.as_str(), r.style.hidden))
++                })
++                .collect();
++            assert_eq!(
++                parts,
++                [(0.0, "a", false), (8.0, "─│", true), (24.0, "b", false)]
++            );
++        }
++    }
++
+     #[test]
+     fn the_emulator_is_told_the_palette() {
+         let told = palette_of(vec![rgb(0x010203).into()]).colors();
+diff --git a/crates/nsh-base/tests/base/term_cells.rs b/crates/nsh-base/tests/base/term_cells.rs
+index d09c5aa..0222e9b 100644
+--- a/crates/nsh-base/tests/base/term_cells.rs
++++ b/crates/nsh-base/tests/base/term_cells.rs
+@@ -12,7 +12,9 @@ use std::{
+ };
+ 
+ use nsh_base::{TerminalEmulator, TerminalEmulatorFactory, TerminalEvent, VtEmulator, terminal};
+-use nsh_core::{Color, MountItem, Size, ViewKind, element::measure_text, prelude::*};
++use nsh_core::{
++    Color, MountItem, Size, ViewKind, element::measure_text, platform::Environment, prelude::*,
++};
+ use nsh_engine::EngineConfig;
+ use nsh_testing::Headless;
+ 
+@@ -240,3 +242,106 @@ fn cells_cursor_and_rows_follow_the_users_text_size() {
+         cursor_scaled.size.height.0
+     );
+ }
++
++/// A frame is drawn by one canvas a row, as high as the row, so it joins the
++/// rows above and below; text beside it gets none. All start where the row
++/// does, also when the first shape is further right, so that layout rounds
++/// them alike.
++#[test]
++fn a_frames_rows_are_filled_from_edge_to_edge() {
++    #[component]
++    fn Framed() -> impl IntoElement {
++        provide_context(TerminalEmulatorFactory::new(|size, scrollback| {
++            let mut vt = VtEmulator::new(size, scrollback);
++            vt.feed("┌──┐\r\n│ok│\r\n└──┘\r\n │\r\nplain".as_bytes());
++            Box::new(vt)
++        }));
++        view()
++            .w(px(400.0))
++            .h(px(18.0 * 6.0))
++            .child(terminal().font_family("monospace").flex_1())
++    }
++    let config = EngineConfig {
++        viewport: Size::new(px(400.0), px(400.0)),
++        ..EngineConfig::new(nsh_testing::windowed_root::<Framed>())
++    };
++    let mut app = Headless::start(config).expect("the engine starts");
++    app.wait_for("text:plain").unwrap();
++    let canvases: Vec<_> = app
++        .screen()
++        .layout_nodes()
++        .into_iter()
++        .filter(|n| n.kind == ViewKind::Canvas)
++        .map(|n| n.bounds)
++        .collect();
++    let left = canvases[0].origin.x;
++    assert!(canvases.iter().all(|b| b.origin.x == left), "{canvases:?}");
++    let mut rows: Vec<(f32, f32)> = canvases
++        .iter()
++        .map(|b| (b.origin.y.0, b.size.height.0))
++        .collect();
++    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
++    assert_eq!(rows.len(), 4, "{rows:?}");
++    for pair in rows.windows(2) {
++        assert_eq!(pair[0].0 + pair[0].1, pair[1].0, "a gap: {rows:?}");
++    }
++}
++
++/// Rows of 19 points are 28.5 pixels at 1.5 pixels per point, and the list
++/// lays each out at 29. The grid is of as many as fit then: of one more, a
++/// program that filled the screen had its first row cut.
++#[test]
++fn the_grid_is_of_the_rows_that_fit_at_a_scale_that_splits_one() {
++    #[component]
++    fn Split() -> impl IntoElement {
++        let rows = signal(0);
++        provide_context(TerminalEmulatorFactory::new(|size, scrollback| {
++            let mut vt = VtEmulator::new(size, scrollback);
++            vt.feed(b"alpha\r\nbeta\r\ngamma");
++            Box::new(vt)
++        }));
++        view()
++            .child(
++                // 57 rows of 29 pixels, 58 of 28.5.
++                view().w(px(400.0)).h(px(1102.0)).child(
++                    terminal()
++                        .font_family("monospace")
++                        .line_height(px(19.0))
++                        .on_resize(move |ev: &TerminalEvent| {
++                            if let TerminalEvent::Resize(_, count) = *ev {
++                                rows.set(count);
++                            }
++                        })
++                        .flex_1(),
++                ),
++            )
++            .child(text(move || format!("Rows {}", rows.get())))
++    }
++    let viewport = Size::new(px(400.0), px(1200.0));
++    let config = EngineConfig {
++        viewport,
++        environment: Environment {
++            window: viewport,
++            pixel_ratio: 1.5,
++            ..Default::default()
++        },
++        ..EngineConfig::new(nsh_testing::windowed_root::<Split>())
++    };
++    let mut app = Headless::start(config).expect("the engine starts");
++    app.wait_for("text:Rows 57").unwrap();
++    let top = |needle: &str| {
++        app.screen()
++            .layout_nodes()
++            .into_iter()
++            .find(|n| {
++                n.kind == ViewKind::Text
++                    && n.text
++                        .as_ref()
++                        .is_some_and(|t| t.text.text.trim_end() == needle)
++            })
++            .map(|n| n.bounds.origin.y.0)
++            .unwrap_or_else(|| panic!("no row reads {needle:?}"))
++    };
++    let pitch = (top("gamma") - top("alpha")) / 2.0;
++    assert!((pitch - 29.0 / 1.5).abs() < 0.01, "a row is {pitch} high");
++}

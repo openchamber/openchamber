@@ -273,3 +273,4 @@ macos-caret-size.patch
 test-type-key.patch
 macos-spelling-keeps-text.patch
 test-press-focus.patch
+terminal-shapes.patch
