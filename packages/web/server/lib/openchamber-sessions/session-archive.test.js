@@ -89,7 +89,7 @@ describe('session archive', () => {
     openCode.interrupt('ses_idle');
     await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
 
-    expect(interrupt.mock.calls).toEqual([['ses_idle']]);
+    expect(interrupt.mock.calls).toEqual([[{ sessionID: 'ses_idle' }]]);
   });
 
   it.each([NaN, Infinity, 900, '900', {}, null])('keeps the number-only archive predicate for %j', async (value) => {

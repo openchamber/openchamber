@@ -48,7 +48,9 @@ export const createOpenCodeSessionArchive = ({ clientFor }: { clientFor: (direct
     setArchived: (sessionID, archived) => clientFor().session.update({ sessionID, archived }),
     stopShells: (sessionID) => { void archivedShells.stop(sessionID); },
     interrupt: (sessionID) => {
-      void clientFor().session.interrupt({ sessionID }).catch((error) => {
+      const request = clientFor().session.interrupt?.({ sessionID });
+      if (!request) return;
+      void request.catch((error) => {
         console.warn(`[openchamber-sessions] could not interrupt archived ${sessionID}:`, (hasMessage(error) ? error.message : undefined) ?? error);
       });
     },
