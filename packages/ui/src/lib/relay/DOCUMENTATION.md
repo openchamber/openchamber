@@ -8,6 +8,7 @@ This folder is the client half of the OpenChamber private relay. The host half, 
 - `crypto.ts` and `handshake.ts` own the E2EE primitives and both handshake state machines.
 - `tunnel-codec.ts` owns Layer 3 framing, fragmentation, the batch envelope, outbound batching, and stream-id allocation.
 - `tunnel-client.ts` owns the client tunnel: the relay socket, the initiator handshake, muxed HTTP/SSE/WS streams, keepalive, status, and reconnect policy.
+- `tunnel-wake.ts` owns the browser and native wake listeners; the tunnel supplies its own reconnect and terminal retry actions.
 - `tunnel-payloads.ts` normalizes a fetch-style request into tunnel payloads.
 - `response-store.ts` keeps JSON responses that arrived through a tunnel, per server, `reusable-fetch.ts` runs a `GET` against them, and `response-reuse.ts` decides which can be kept and turns them into the chunks the host may refer to. `body-chunks.ts` mirrors the host's chunk codec and `stream-inflate.ts` undoes its event stream compression. The wire side is under *Compact channel* in the host document.
 - `request-heads.ts` encodes request heads and numbers the header sets of one channel.
@@ -33,7 +34,7 @@ This folder is the client half of the OpenChamber private relay. The host half, 
 - Once a request head has been written to the channel, a lost stream is an ambiguous transport failure: the response was lost, not the request. Transports tag that state and callers read the tag; message text is never matched.
 - Delivery acknowledgements count cumulative raw frame bytes on nonzero streams, including frames of cancelled streams, and are sent after decoding: once 16 KiB is unacknowledged, or on received data when nothing was sent for 40 seconds. One acknowledgement per small event doubled the relay's message count.
 - Only received frames prove peer liveness. Outbound retries never suppress the probe, which goes out after 35 seconds of silence (`silence-watch.ts`), and the pong deadline runs independently of it.
-- Relay close codes `4010`, `4002`, and `4029` skip the reconnect backoff: the tunnel parks in `error` with `terminal` and `closeCode`, requests fail at once, and an `online` or foreground wake, or `retry()`, makes one fresh attempt. After `4010` and `4002` a visible, online app also makes one attempt a minute. `4029` gets no timed attempt.
+- Relay close codes `4010`, `4002`, and `4029` skip the reconnect backoff: the tunnel parks in `error` with `terminal` and `closeCode`, requests fail at once, and an `online`, foreground, or native resume wake, or `retry()`, makes one fresh attempt. After `4010` and `4002` a visible, online app also makes one attempt a minute. `4029` gets no timed attempt.
 - A kept response is never used without asking the server. Every `GET` still goes out; the client adds `If-None-Match` and hands out its copy only on a `304`, with the new response's headers over the kept ones. A caller that sent its own validator, range or cache header gets the raw exchange.
 - Only a `200` with a JSON type and without `no-store` is kept. The key is the path, query and every request header but `Authorization`, whose value never reaches the store.
 - A rebuilt body must match the SHA-256 the host sent. A mismatch, a chunk the client no longer holds or a missing kept body repeats the `GET` without reuse; nothing partial reaches the caller.
@@ -93,11 +94,11 @@ Auth failures, a duplicate-client eviction, and the limit refusal also occur tra
 
 ### Why offline or hidden reconnects back off to a long cap
 
-While the page is offline or hidden, recovery arrives through the `online` and `visibilitychange` events, so probing a dead network on the normal schedule only burns attempts. The longer cap holds the timed retry until that wake.
+While the page is offline or hidden, recovery arrives through `online`, `visibilitychange`, or a native resume, so probing a dead network on the normal schedule only burns attempts. The native app's active state wins when WebKit's visibility lags it. The longer cap holds the timed retry until that wake.
 
 ### Why reopening the app starts the backoff over
 
-Failures from the background say little about the network the user came back to, and Android blocks a backgrounded app's network, so they pile up on every longer absence. Resetting only on a healthy channel left the first failed attempt after a return waiting up to 30 s. The wake listeners stay on until a channel is established, so a return in the middle of an attempt counts too. The wait still grows back to the cap, so a relay or host that is down is not hammered; an `online` wake keeps the count, because a flapping network fires it repeatedly.
+Failures from the background say little about the network the user came back to, and Android blocks a backgrounded app's network, so they pile up on every longer absence. Resetting only on a healthy channel left the first failed attempt after a return waiting up to 30 s. The wake listeners stay on until a channel is established, so a return in the middle of an attempt counts too. Capacitor's resume wakes immediately when the native app is already active. iOS emits `resume` before it reports active, so the native activity change also wakes the tunnel, even if WebKit still reports hidden. An offline device still waits for `online`. The wait still grows back to the cap, so a relay or host that is down is not hammered; an `online` wake keeps the count, because a flapping network fires it repeatedly.
 
 ### Why the pong deadline is a separate one-shot timer
 

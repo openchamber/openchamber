@@ -45,6 +45,7 @@ import { runAfterTask } from './after-task';
 import { isOfflineOrHidden } from './offline-or-hidden';
 import { watchSilence } from './silence-watch';
 import { createTunnelNotify, type TunnelNotify } from './tunnel-notify';
+import { createTunnelWake } from './tunnel-wake';
 import { version as appVersion } from '../../../package.json';
 
 const EMPTY_PAYLOAD = new Uint8Array(0);
@@ -243,7 +244,6 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
   let consecutiveFailures = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let channelWaiters: ChannelWaiter[] = [];
-  let wakeListenersInstalled = false;
 
   const setStatus = (next: RelayTunnelStatus): void => {
     if (
@@ -294,41 +294,23 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
     }
   };
 
-  const onWake = (): void => {
-    if (closed) return;
-    if (reconnectTimer !== null) {
-      if (isOfflineOrHidden()) return;
-      clearReconnectTimer();
-      void connect();
-      return;
-    }
-    if (!isOfflineOrHidden()) retryTerminal();
-  };
-
   const retryTerminal = (): void => {
     if (closed || terminalError === null) return;
     void connect();
   };
 
-  const onVisibilityWake = (): void => {
-    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
-    consecutiveFailures = 0;
-    onWake();
-  };
-
-  const addWakeListeners = (): void => {
-    if (wakeListenersInstalled || typeof window === 'undefined') return;
-    wakeListenersInstalled = true;
-    window.addEventListener('online', onWake);
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityWake);
-  };
-
-  const removeWakeListeners = (): void => {
-    if (!wakeListenersInstalled || typeof window === 'undefined') return;
-    wakeListenersInstalled = false;
-    window.removeEventListener('online', onWake);
-    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityWake);
-  };
+  const { onWake, addWakeListeners, removeWakeListeners } = createTunnelWake({
+    isClosed: () => closed,
+    resetFailures: () => { consecutiveFailures = 0; },
+    wake: () => {
+      if (reconnectTimer !== null) {
+        clearReconnectTimer();
+        void connect();
+        return;
+      }
+      retryTerminal();
+    },
+  });
 
   const scheduleReconnect = (): void => {
     if (closed || reconnectTimer !== null) return;
