@@ -1,6 +1,10 @@
+import { untracked } from "nsh";
 import type { KeyEvent } from "nsh";
 
+import { giveFirstKeys } from "../../desktop/first-keys";
 import { otherFieldHasKeyboard } from "../../host/focus";
+import { dialogOpen } from "../../ui/dialog/open-dialogs";
+import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
 
 /**
  * React's composer input redirect (hooks/useKeyboardShortcuts → inputRedirect.redirectKey): a printable
@@ -11,7 +15,7 @@ import { otherFieldHasKeyboard } from "../../host/focus";
  * redirectKey does in React.
  */
 type Redirect = (event: KeyEvent) => boolean;
-type ComposerKeys = { takes: Redirect; shows: () => "draft" | "session" | null; add: (text: string) => void; replaces: (from: string, to: string) => void };
+type ComposerKeys = { takes: Redirect; shows: () => "draft" | "session" | null; add: (text: string) => void; types?: (text: string, removed: string, focus: boolean) => void; replaces: (from: string, to: string) => void };
 
 let shown: ComposerKeys | null = null;
 let held: (() => boolean) | null = null;
@@ -21,6 +25,14 @@ let lastPinned: string | null = null;
 export const setComposerKeyRedirect = (next: ComposerKeys | null): void => {
   shown = next;
 };
+
+const typeFirstKeys = (text: string, removed: string): boolean => {
+  if (!shown?.types || !shown.shows()) return false;
+  if (text || removed) shown.types(text, removed, !otherFieldHasKeyboard() && !untracked(() => dialogOpen() || menuOpen()));
+  return true;
+};
+
+export const takeFirstKeys = (): void => queueMicrotask(() => giveFirstKeys(typeFirstKeys));
 
 export const composerOnScreen = (): ComposerKeys | null => shown;
 

@@ -7,6 +7,7 @@ export type FocusedField = {
   readonly kind: "input" | "textarea";
   blur(): void;
   readonly keepsEscape?: boolean;
+  readonly messageField?: boolean;
   readonly value?: string;
   readonly selectionStart?: number | null;
   readonly selectionEnd?: number | null;
@@ -30,6 +31,8 @@ const shortcutCapture = signal<ShortcutCapture | null>(null);
 export function focusedField(): FocusedField | null {
   return focused();
 }
+
+export const messageFieldHasKeyboard = (): boolean => untracked(focused)?.messageField === true;
 
 export function shortcutCaptureFocused(): boolean {
   return shortcutCapture() !== null;
@@ -124,7 +127,7 @@ export function clearFocusedIfHeldBy(field: FocusedField) {
 export function reportFocus(kind: FocusedField["kind"], reads: FieldReads = {}) {
   let own: Blurrable | undefined;
   const node = reads.node ?? (() => own);
-  const field: FocusedField = { kind, blur: () => node()?.blur(), keepsEscape: reads.keepsEscape };
+  const field: FocusedField = { kind, blur: () => node()?.blur(), keepsEscape: reads.keepsEscape, messageField: reads.messageField };
   if (reads.value) Object.defineProperty(field, "value", { get: reads.value, enumerable: true });
   if (reads.selection) {
     const selection = reads.selection;

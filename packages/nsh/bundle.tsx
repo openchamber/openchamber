@@ -3,6 +3,7 @@ import { mount, platform, signal } from "nsh";
 import { Application, currentWindow, isAvailable, Window } from "nsh/desktop";
 import { Data, DesktopNative, DesktopServer, ServerSwitch } from "openchamber-native";
 
+import { FirstKeys, RestOfWindow } from "./src/desktop/first-keys";
 import { StartupScreen } from "./src/desktop/startup-screen";
 import { appWindowId, stopThisWindow, windowRequest } from "./src/desktop/window-request";
 import { macosMajorOf, macWindowTitleBar } from "./src/host/title-bar-layout";
@@ -86,7 +87,7 @@ if (macos || (earlyDesktop && !background)) {
   };
   const Content = () => {
     if (windowRequest) currentWindow().on("close", stopIfNotLoaded);
-    return <>{content()}</>;
+    return <>{failure() ? null : <FirstKeys />}<RestOfWindow>{content}</RestOfWindow></>;
   };
   console.info(`[startup] Mounting window ${appWindowId}`);
   mount(() => (

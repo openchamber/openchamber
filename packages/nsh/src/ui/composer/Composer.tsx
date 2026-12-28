@@ -49,6 +49,7 @@ export type ComposerApi = EditorFilesApi & {
   pickFiles: () => Promise<void>;
   pickPhoto: () => Promise<void>;
   redirectKey: (event: KeyEvent) => boolean;
+  typeAtEnd: (text: string, removed: string, focus: boolean) => void;
   insertText: (text: string) => void;
   insertInline: (text: string) => void;
   setText: (text: string) => void;
@@ -266,6 +267,12 @@ export function Composer(props: ComposerProps) {
       if (platform.os !== "web") insertAtCaret(event.key);
       return true;
     },
+    typeAtEnd: (text, removed, focus) => editing.edit(() => {
+      const kept = untracked(draft);
+      const from = kept.endsWith(removed) ? kept.length - removed.length : kept.length;
+      editing.write(text, { over: { from, to: kept.length }, focus });
+      return "changes";
+    }),
     insertText: insertAtCaret,
     insertInline: files.insertInline,
     historySearchQuery: () => (open() || files.offered() ? null : untracked(draft).slice(editing.selection.start, editing.selection.end)),

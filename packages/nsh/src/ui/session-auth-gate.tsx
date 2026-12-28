@@ -4,6 +4,7 @@ import { Input } from "nsh/base";
 
 import { failedCheckState, initialGateState } from "@/components/auth/sessionAuthGateState";
 
+import { dropFirstKeys } from "../desktop/first-keys";
 import { phoneSurface } from "../host/phone-surface";
 import { t } from "../lib/i18n";
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
@@ -149,6 +150,7 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
 
   function apply(status: GateStatus) {
     resetRetry();
+    if (status.kind !== "authenticated") dropFirstKeys();
     if (status.kind === "authenticated") {
       if (props.auth?.sessionState?.() !== "ok") props.auth?.markAuthenticated?.();
       password.set("");
@@ -167,6 +169,7 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
     const auth = props.auth;
     if (auth?.skipAuth) return;
     if (!auth) {
+      dropFirstKeys();
       state.set("error");
       return;
     }
@@ -186,7 +189,9 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
       return;
     }
     if (attempt >= 4) {
-      state.set(failedCheckState(auth.localWindowTrusted?.() === true));
+      const failed = failedCheckState(auth.localWindowTrusted?.() === true);
+      if (failed !== "authenticated") dropFirstKeys();
+      state.set(failed);
       tunnel.set(false);
       return;
     }

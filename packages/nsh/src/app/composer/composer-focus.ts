@@ -8,7 +8,7 @@ import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
 import { renamingSession } from "../../ui/session-row-rename";
 import { firstChatShown, watchEarlyField } from "../../web/page/start/early-field";
 import { pageHoldsFocus } from "../../web/page/start/first-focus";
-import { setComposerKeyRedirect, setPinnedKeyRedirect } from "./composer-key-redirect";
+import { setComposerKeyRedirect, setPinnedKeyRedirect, takeFirstKeys } from "./composer-key-redirect";
 
 export function bindComposerAddress(inline: () => ComposerAddress["inline"], attachments: () => ComposerAddress["attachments"]) {
   effect(() => {
@@ -50,10 +50,15 @@ export function bindComposerFocus(options: {
     setComposerKeyRedirect({
       takes: (event) => editor.redirectKey(event),
       add: (text) => untracked(() => options.setText(editor, `${editor.text()}${text}`)),
+      types: (text, removed, focus) => editor.typeAtEnd(text, removed, focus && untracked(visible)),
       replaces: (from, to) => untracked(() => { if (editor.text() === from) options.setText(editor, to); }),
       shows: () => untracked(() => options.chatOpen() ? "session" : options.draftOpen() ? "draft" : null),
     });
     return () => setComposerKeyRedirect(null);
+  });
+
+  effect(() => {
+    if (api() && (options.chatOpen() || options.draftOpen())) takeFirstKeys();
   });
 
   effect(() => {
