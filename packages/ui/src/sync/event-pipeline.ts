@@ -23,7 +23,7 @@ import { publishTextOnceShown, urgencyOf } from "./text-urgency"
 import { wsFrameSchema } from "./ws-frame-schema"
 import { coalesceKey, mergeCoalesced } from "./event-coalescing"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
-import { acquireEventStreamWsAuthToken } from "./ws-auth-token"
+import { acquireEventStreamWsAuthToken } from "./ws-auth-token"; import { classifyHarnessStreamPayload } from "@/lib/harness/sync"
 
 const BACKPRESSURE_MODE_MS = 10_000
 const STREAM_YIELD_MS = 8
@@ -219,7 +219,7 @@ export function classifyStreamPayload(payload: unknown, frameDirectory: string |
   const { type } = typed.data
   if (!type.startsWith(OPENCHAMBER_TYPE_PREFIX)) return { kind: "events", events: translateWirePayload(payload, frameDirectory, isStale) }
 
-  switch (type) {
+  if (type === "openchamber:harness-session-event") return classifyHarnessStreamPayload(z.json().parse(payload), frameDirectory); switch (type) {
     case "openchamber:space-stream":
     case "openchamber:node-stream": {
       const stream = readUpstreamStream(payload)

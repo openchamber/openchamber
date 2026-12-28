@@ -4,6 +4,9 @@ import { z } from 'zod';
 
 import { toStoredLinkedIssue, type LinkedGuestIssue, type LinkedIssue } from '@/lib/linkedIssues';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { isHarnessSessionId } from '@/lib/harness/adapt';
+import { HarnessClientError } from '@/lib/harness/client';
+import { archiveHarnessSessionForOpenCode, deleteHarnessSessionForOpenCode } from '@/lib/harness/opencode-facade';
 
 const archiveResponseSchema = z.object({
   archived: z.array(z.object({ id: z.string().min(1), archivedAt: z.number() })),
@@ -16,24 +19,57 @@ export type SessionArchiveBatchResult =
   | { outcome: 'archived'; archived: SessionArchiveStamp[]; failedIds: string[] }
   | { outcome: 'unavailable'; reason: string };
 
+const archiveHarnessIds = async (ids: readonly string[], archivedAt: number): Promise<SessionArchiveBatchResult> => {
+  const archived: SessionArchiveStamp[] = [];
+  const failedIds: string[] = [];
+  for (const id of ids) {
+    try {
+      const session = await archiveHarnessSessionForOpenCode(id, true);
+      archived.push({ id, archivedAt: session.time.archived ?? archivedAt });
+    } catch {
+      failedIds.push(id);
+    }
+  }
+  return { outcome: 'archived', archived, failedIds };
+};
+
 export async function requestSessionArchiveBatch(
   directory: string,
   ids: string[],
   archivedAt: number,
 ): Promise<SessionArchiveBatchResult> {
+  const harnessIds = ids.filter((id) => isHarnessSessionId(id));
+  const regularIds = ids.filter((id) => !isHarnessSessionId(id));
+  const harnessResult = await archiveHarnessIds(harnessIds, archivedAt);
+  if (regularIds.length === 0) return harnessResult;
+
   let response: Response;
   try {
     response = await runtimeFetch('/api/openchamber/sessions/archive', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ directory, ids, archivedAt }),
+      body: JSON.stringify({ directory, ids: regularIds, archivedAt }),
       directory,
     });
   } catch (error) {
+    if (harnessIds.length > 0) {
+      return {
+        outcome: 'archived',
+        archived: harnessResult.outcome === 'archived' ? harnessResult.archived : [],
+        failedIds: [...(harnessResult.outcome === 'archived' ? harnessResult.failedIds : harnessIds), ...regularIds],
+      };
+    }
     return { outcome: 'unavailable', reason: error instanceof Error ? error.message : 'archive request failed' };
   }
 
   if (!response.ok) {
+    if (harnessIds.length > 0) {
+      return {
+        outcome: 'archived',
+        archived: harnessResult.outcome === 'archived' ? harnessResult.archived : [],
+        failedIds: [...(harnessResult.outcome === 'archived' ? harnessResult.failedIds : harnessIds), ...regularIds],
+      };
+    }
     return { outcome: 'unavailable', reason: `archive request failed with ${response.status}` };
   }
 
@@ -41,18 +77,32 @@ export async function requestSessionArchiveBatch(
   try {
     body = await response.json();
   } catch (error) {
+    if (harnessIds.length > 0) {
+      return {
+        outcome: 'archived',
+        archived: harnessResult.outcome === 'archived' ? harnessResult.archived : [],
+        failedIds: [...(harnessResult.outcome === 'archived' ? harnessResult.failedIds : harnessIds), ...regularIds],
+      };
+    }
     return { outcome: 'unavailable', reason: error instanceof Error ? error.message : 'archive response was not JSON' };
   }
 
   const parsed = archiveResponseSchema.safeParse(body);
   if (!parsed.success) {
+    if (harnessIds.length > 0) {
+      return {
+        outcome: 'archived',
+        archived: harnessResult.outcome === 'archived' ? harnessResult.archived : [],
+        failedIds: [...(harnessResult.outcome === 'archived' ? harnessResult.failedIds : harnessIds), ...regularIds],
+      };
+    }
     return { outcome: 'unavailable', reason: `malformed archive response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}` };
   }
 
   return {
     outcome: 'archived',
-    archived: parsed.data.archived,
-    failedIds: parsed.data.failedIds,
+    archived: [...(harnessResult.outcome === 'archived' ? harnessResult.archived : []), ...parsed.data.archived],
+    failedIds: [...(harnessResult.outcome === 'archived' ? harnessResult.failedIds : []), ...parsed.data.failedIds],
   };
 }
 
@@ -63,6 +113,15 @@ export async function requestArchivedSessionDelete(
   archivedBefore: number,
   directory: string | undefined,
 ): Promise<'deleted' | 'kept' | 'missing' | 'unsupported'> {
+  if (isHarnessSessionId(sessionId)) {
+    try {
+      await deleteHarnessSessionForOpenCode(sessionId);
+      return 'deleted';
+    } catch (error) {
+      if (error instanceof HarnessClientError && error.status === 404) return 'missing';
+      throw error;
+    }
+  }
   const response = await runtimeFetch(`/api/openchamber/sessions/${encodeURIComponent(sessionId)}/delete-if-archived`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -83,40 +142,90 @@ export type SessionUnarchiveBatchResult =
   | { outcome: 'restored'; restored: string[]; failedIds: string[] }
   | { outcome: 'unavailable'; reason: string };
 
+const mergeUnarchiveResults = (
+  harnessIds: readonly string[],
+  harnessRestored: readonly string[],
+  harnessFailed: readonly string[],
+  regularIds: readonly string[],
+  regularResult: SessionUnarchiveBatchResult,
+): SessionUnarchiveBatchResult => {
+  if (regularResult.outcome !== 'restored') {
+    if (harnessIds.length === 0) return regularResult;
+    return {
+      outcome: 'restored',
+      restored: [...harnessRestored],
+      failedIds: [...harnessFailed, ...regularIds],
+    };
+  }
+  return {
+    outcome: 'restored',
+    restored: [...harnessRestored, ...regularResult.restored],
+    failedIds: [...harnessFailed, ...regularResult.failedIds],
+  };
+};
+
 export async function requestSessionUnarchiveBatch(ids: string[], directory?: string | null): Promise<SessionUnarchiveBatchResult> {
+  const harnessIds = ids.filter((id) => isHarnessSessionId(id));
+  const regularIds = ids.filter((id) => !isHarnessSessionId(id));
+  const harnessRestored: string[] = [];
+  const harnessFailed: string[] = [];
+  for (const id of harnessIds) {
+    try {
+      await archiveHarnessSessionForOpenCode(id, false);
+      harnessRestored.push(id);
+    } catch {
+      harnessFailed.push(id);
+    }
+  }
+  if (regularIds.length === 0) {
+    return { outcome: 'restored', restored: harnessRestored, failedIds: harnessFailed };
+  }
+
   let response: Response;
   try {
     response = await runtimeFetch('/api/openchamber/sessions/unarchive', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ids }),
+      body: JSON.stringify({ ids: regularIds }),
       directory,
     });
   } catch (error) {
-    return { outcome: 'unavailable', reason: error instanceof Error ? error.message : 'unarchive request failed' };
+    return mergeUnarchiveResults(harnessIds, harnessRestored, harnessFailed, regularIds, {
+      outcome: 'unavailable',
+      reason: error instanceof Error ? error.message : 'unarchive request failed',
+    });
   }
 
   if (!response.ok) {
-    return { outcome: 'unavailable', reason: `unarchive request failed with ${response.status}` };
+    return mergeUnarchiveResults(harnessIds, harnessRestored, harnessFailed, regularIds, {
+      outcome: 'unavailable',
+      reason: `unarchive request failed with ${response.status}`,
+    });
   }
 
   let body: unknown;
   try {
     body = await response.json();
   } catch (error) {
-    return { outcome: 'unavailable', reason: error instanceof Error ? error.message : 'unarchive response was not JSON' };
+    return mergeUnarchiveResults(harnessIds, harnessRestored, harnessFailed, regularIds, {
+      outcome: 'unavailable',
+      reason: error instanceof Error ? error.message : 'unarchive response was not JSON',
+    });
   }
 
   const parsed = unarchiveResponseSchema.safeParse(body);
   if (!parsed.success) {
-    return { outcome: 'unavailable', reason: `malformed unarchive response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}` };
+    return mergeUnarchiveResults(harnessIds, harnessRestored, harnessFailed, regularIds, {
+      outcome: 'unavailable',
+      reason: `malformed unarchive response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}`,
+    });
   }
 
-  return {
+  return mergeUnarchiveResults(harnessIds, harnessRestored, harnessFailed, regularIds, {
     outcome: 'restored',
     restored: parsed.data.restored.map((entry) => entry.id),
     failedIds: parsed.data.failedIds,
-  };
+  });
 }
 
 const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>

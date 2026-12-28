@@ -26,8 +26,7 @@ import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settin
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings, type SessionGoalLimitSettings } from './settings-session-limits.js';
 import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
 import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode, type AttachmentSettings } from './attachment-save-mode.js';
-import { sanitizeTypographySettings } from './settings-typography.js';
-
+import { sanitizeTypographySettings } from './settings-typography.js'; import { sanitizeHarnessInstances } from '../harness/settings.js';
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
 export const HIDDEN_MODELS_MAX = 1024;
@@ -52,7 +51,6 @@ const hasUsageGroupLabels = (value: unknown): value is { id: string; label: stri
   if (!hasUsageGroupFields(value)) return false;
   return isString(value.id) && isString(value.label);
 };
-
 interface RegistryField {
   computed?: boolean;
   local?: boolean;
@@ -192,6 +190,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     desktopWindowControlsStyle?: 'classic' | 'traffic-lights';
     permissionAutoAccept?: { sessions: Record<string, PermissionMode | boolean>; revision: number };
     permissionDefaultMode?: PermissionMode;
+    agentHarnesses?: ReturnType<typeof sanitizeHarnessInstances>;
     projects?: NonNullable<ReturnType<Normalization['sanitizeProjects']>>;
     sidebarSections?: SidebarSection[];
     sidebarPinLists?: { id: string; name: string }[];
@@ -521,6 +520,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isPermissionMode(candidate.permissionDefaultMode)) {
       result.permissionDefaultMode = candidate.permissionDefaultMode;
     }
+    if (Array.isArray(candidate.agentHarnesses)) result.agentHarnesses = sanitizeHarnessInstances(candidate.agentHarnesses);
     if (isBoolean(candidate.messageSearchEnabled)) {
       result.messageSearchEnabled = candidate.messageSearchEnabled;
     }

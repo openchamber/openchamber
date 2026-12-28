@@ -6,6 +6,7 @@ import { resolveHostedSurface, watchHostedSurfaceViewport, type HostedSurface } 
 import { importAtStartup, startApp } from '@openchamber/ui/lib/chunkLoadRecovery';
 import '@openchamber/ui/index.css';
 import '@openchamber/ui/styles/katex-css';
+import { setupHarnessIntegration } from '@openchamber/ui/lib/harness/opencode-client-hooks';
 
 declare global {
   interface Window {
@@ -82,6 +83,7 @@ const unregisterDevelopmentServiceWorkers = (): void => {
 };
 
 const start = async (): Promise<void> => {
+  setupHarnessIntegration();
   window.__OPENCHAMBER_RUNTIME_APIS__ = createConfiguredWebAPIs();
 
 

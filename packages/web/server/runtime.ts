@@ -163,7 +163,7 @@ import { createRoutingRuntime } from './lib/routing/runtime.js';
 import { createJevClient } from './lib/routing/jev.js';
 import { createSessionWorkRuntime } from './lib/session-work/runtime.js';
 import { createSessionLineage } from './lib/session-lineage.js';
-import { createGracefulShutdownRuntime } from './lib/server-frame/shutdown-runtime.js';
+import { createGracefulShutdownRuntime } from './lib/server-frame/shutdown-runtime.js'; import { createHarnessService } from './lib/harness/index.js';
 import { beginGuestServiceHostWithDeferredSweep, beginGuestServiceShutdown, getServiceStatus, holdGuestService, onGuestServiceEnded, proxyGuestServiceRequest, stopAllGuestServices } from './lib/guests/service.js';
 import { guestMarks } from './lib/guests/marks.js';
 import { guestServiceRegistryDir } from './lib/guests/service-registry.js';
@@ -1125,7 +1125,7 @@ const globalMessageStreamHub = createGlobalMessageStreamHub({
   upstreamStallTimeoutMs: getUpstreamStallTimeoutMs,
   deltaCoalesceWindowMs: resolveDeltaCoalesceWindowMs(),
 });
-
+const harnessService = createHarnessService({ dataDir: OPENCHAMBER_DATA_DIR, readSettings: () => readSettingsFromDiskMigrated(), publish: (event) => { const directory = isString(event.properties.directory) && event.properties.directory.length > 0 ? event.properties.directory : 'global'; globalMessageStreamHub.injectEvent({ payload: { type: event.type, properties: event.properties }, directory }); } });
 const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, observeHidden: sessionLead.observeReview, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }) });
 const routingRuntime = createRoutingRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
@@ -2117,7 +2117,7 @@ const { gracefulShutdown, trackServerConnections } = createGracefulShutdownRunti
   messageQueueRuntime,
   mergeFollowRuntime,
   dispatchResultsRuntime,
-  workflowRuntime: poolRuntime,
+  workflowRuntime: poolRuntime, harnessRuntime: { stop: () => harnessService.close() },
   messageSearchRuntime,
   sessionRuntime,
   getHealthCheckInterval: () => healthCheckInterval,
@@ -2722,7 +2722,7 @@ async function main(options: WebUiServerOptions = {}) {
     laterPagesRuntime,
     routingRuntime,
     mergeFollowRuntime,
-    workflowRuntime, guestWorkflowScope: { resolveProjectId: resolveMemoryProjectId, isEnabled: isWorkflowToolEnabled },
+    workflowRuntime, guestWorkflowScope: { resolveProjectId: resolveMemoryProjectId, isEnabled: isWorkflowToolEnabled }, harnessService,
   });
   for (const runtime of [autoReviewRuntime, messageQueueRuntime, dispatchResultsRuntime]) runtime.start();
   for (const runtime of [prWatchRuntime, extensionWaitsRuntime, laterPagesRuntime]) runtime.start(globalMessageStreamHub);

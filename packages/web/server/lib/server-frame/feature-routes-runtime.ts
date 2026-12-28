@@ -138,14 +138,13 @@ import type { createWorktreeBootstrapStore } from '../git/worktree-bootstrap-sto
 import type { HydrationRequirement, ProviderAccount, TransportAuthority } from '../git/network-plan-contracts.js';
 import { isString } from '../shared/object-guards.js';
 import type { createMergeFollowRuntime } from '../github/merge-follow.js';
-
+import type { createHarnessService } from '../harness/index.js';
 type PluginRouteOptions = Parameters<typeof registerPluginRoutes>[1];
 type FeatureRuntimeDependencies = Required<Pick<PluginRouteOptions, 'pluginSwitchStore' | 'isPluginSwitchAvailable' | 'refreshPluginSwitches'>> & {
   clientReloadDelayMs: number;
   trackers: ReturnType<typeof createTrackerRegistry>;
   trackerSessionStatus: Pick<ReturnType<typeof createTrackerSessionStatus>, 'forget'> | null;
 };
-
 type FsOptions = Parameters<typeof registerFsRoutes>[1];
 type IconOptions = Parameters<typeof registerProjectIconRoutes>[1];
 type SessionOptions = Parameters<typeof registerOpenChamberSessionRoutes>[1];
@@ -215,8 +214,8 @@ type RouteDependencies =
     mergeFollowRuntime?: ReturnType<typeof createMergeFollowRuntime> | null;
     routingRuntime: Parameters<typeof registerRoutingRoutes>[1];
     globalEventHub: GlobalMessageStreamHub | null;
-    workflowRuntime?: Parameters<typeof registerWorkflowRoutes>[1] | null;
-    guestWorkflowScope?: Pick<NonNullable<GuestOptions['workflowReads']>, 'resolveProjectId' | 'isEnabled'>;
+    workflowRuntime?: Parameters<typeof registerWorkflowRoutes>[1] | null; guestWorkflowScope?: Pick<NonNullable<GuestOptions['workflowReads']>, 'resolveProjectId' | 'isEnabled'>;
+    harnessService?: ReturnType<typeof createHarnessService>;
   };
 export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependencies) => {
   const {
@@ -393,7 +392,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       routingRuntime,
       globalEventHub,
       openchamberVersion,
-      workflowRuntime = null,
+      workflowRuntime = null, harnessService,
     } = routeDependencies;
     const { readSettingsFromDisk, readSettingsFromDiskMigrated, persistSettings, persistResolvedSettings, takeSetAsideSettingsFiles } = settingsRuntime;
 
@@ -413,7 +412,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
 
     registerModelVisibility(app, settingsRuntime);
     registerProviderAccountSwitch(app, settingsRuntime);
-    registerProviderIcons(app, settingsRuntime);
+    registerProviderIcons(app, settingsRuntime); harnessService?.registerRoutes(app);
     registerOpenCodeRoutes(app, {
       crypto,
       getOpenCodeResolutionSnapshot,

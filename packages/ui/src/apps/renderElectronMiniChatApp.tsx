@@ -21,8 +21,10 @@ import { installPenDragRelay } from '@/lib/penDragRelay';
 import { installPointerFocus } from '@/lib/pointerFocus';
 import { desktopSideRelay } from '@/lib/desktopSideRelay';
 import { provideSideRelay } from '@/lib/relay/side-relay';
+import { setupHarnessIntegration } from '@/lib/harness/opencode-client-hooks';
 
 export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
+  setupHarnessIntegration();
   installPenDragRelay();
   installPointerFocus();
   provideSideRelay(desktopSideRelay);

@@ -23,8 +23,10 @@ import { installPenDragRelay } from '@/lib/penDragRelay';
 import { installPointerFocus } from '@/lib/pointerFocus';
 import { provideSideRelay } from '@/lib/relay/side-relay';
 import { mobileSideRelay } from './mobileSideRelay';
+import { setupHarnessIntegration } from '@/lib/harness/opencode-client-hooks';
 
 export function renderMobileApp(apis: RuntimeAPIs) {
+  setupHarnessIntegration();
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
   void preloadMarkdownRenderer();
   initializeSharedPreferences({
