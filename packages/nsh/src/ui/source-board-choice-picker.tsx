@@ -178,9 +178,9 @@ export function SourceBoardChoicePicker(props: SourceBoardChoicePickerProps) {
     return null;
   };
 
-  const trigger = (sheet: boolean, tooltip?: JSX.Element) => (
+  const trigger = (sheet: boolean, tooltip?: () => JSX.Element) => (
     <Button
-      tooltip={tooltip}
+      tooltip={tooltip?.()}
       testID={props.testID}
       variant="ghost"
       size="xs"
@@ -265,7 +265,7 @@ export function SourceBoardChoicePicker(props: SourceBoardChoicePickerProps) {
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={
-        trigger(false, (
+        trigger(false, () => (
           <TooltipContent side="top" sideOffset={6} testID={id("tooltip")} disabled={open()}>
             <Text>{props.ariaLabel}</Text>
           </TooltipContent>

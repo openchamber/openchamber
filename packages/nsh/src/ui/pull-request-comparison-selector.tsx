@@ -81,9 +81,9 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
     return selected?.number === pr.number && selected.sourceRepo?.owner === pr.project.owner && selected.sourceRepo?.repo === pr.project.name;
   };
 
-  const trigger = (tooltip?: JSX.Element) => (
+  const trigger = (tooltip?: () => JSX.Element) => (
     <TooltipView
-      tooltip={tooltip}
+      tooltip={tooltip?.()}
       testID={partID("trigger")}
       role="button"
       accessibilityLabel={label()}
@@ -219,7 +219,7 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
         align="start"
         contentClass={`flex max-h-[32rem] w-[32rem] max-w-[${windowSize().width - 32}px] flex-col overflow-hidden p-0`}
         trigger={
-          trigger(rowTooltip(tooltip, { testID: partID("tooltip"), side: "bottom", sideOffset: 0 }))
+          trigger(() => rowTooltip(tooltip, { testID: partID("tooltip"), side: "bottom", sideOffset: 0 }))
         }
       >
         {picker()}

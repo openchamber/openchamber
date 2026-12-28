@@ -102,6 +102,12 @@ describe("PullRequestComparisonSelector", () => {
     expect(probeCount(app, probeOf("base", "select:12"))).toBe(0);
   });
 
+  test("a finger held on the trigger shows its hint", async () => {
+    const app = await openUnit("pull-request-comparison-selector", { platform: "ios", clock: {} }, { state: "base" });
+    await app.dragAndHold(part("base", "trigger"), { x: 0 }, { hold: 650 });
+    expect(app.shows(part("base", "tooltip"))).toBe(true);
+  });
+
   test("the filter offers the repositories, authors and labels the caller passes", async () => {
     const app = await openUnit("pull-request-comparison-selector");
     await app.press(part("network", "trigger"));
