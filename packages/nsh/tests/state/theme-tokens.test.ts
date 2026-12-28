@@ -4,8 +4,8 @@ import { themes } from "@/lib/theme/themes";
 import { THEME_FILE_URLS } from "../../src/state/theme-files.generated";
 import { mergeThemeLibrary } from "../../src/state/theme-library";
 import { hasUnsupportedThemeLook } from "../../src/state/theme-look";
-import { colorHex, parseColor } from "../../src/state/theme-color";
-import { resolveThemeTokens } from "../../src/state/theme-tokens";
+import { colorHex, composite, parseColor } from "../../src/state/theme-color";
+import { fieldSelectionTokens, resolveThemeTokens } from "../../src/state/theme-tokens";
 import { dotPatternLayout } from "../../src/ui/theme-backdrop-geometry";
 import { reactColorSteps } from "../helpers/react-box";
 
@@ -84,4 +84,28 @@ test("a diff lies on an opaque background when a custom theme's code background 
   const faded = { ...base, background: `${base.background}80`, foreground: `${base.foreground}80` };
   const translucent = resolveThemeTokens({ ...theme, colors: { ...colors, syntax: { ...syntax, base: faded } } });
   for (const name of ["diff-bg", "diff-line-added-bg", "diff-fg-number"]) expect(translucent[name]).toBe(opaque[name]);
+});
+
+test("selected text in a field is opaque and readable on Windows, whose field drops a color's alpha, and stays as it is elsewhere", () => {
+  for (const theme of themes) {
+    const tokens = resolveThemeTokens(theme), windows = fieldSelectionTokens(tokens, "windows");
+    const color = (value: string) => {
+      const parsed = parseColor(value, theme.metadata.variant);
+      if (!parsed) throw new Error(`${theme.metadata.id} has no color ${value}`);
+      return parsed;
+    };
+    for (const [name, ground] of [["oc-text-selection", "oc-composer-background"], ["field-selection", "field-bg"]]) {
+      expect(tokens[name]).toBe(tokens["interactive-selection"]);
+      expect(windows[name]).toBe(colorHex(composite(color(tokens[name]), color(tokens[ground]))));
+      expect(windows[name].slice(7)).toBe("ff");
+      const letters = color(tokens["surface-foreground"]).rgb, behind = color(windows[name]).rgb;
+      expect(Math.max(...letters.map((channel, i) => Math.abs(channel - behind[i]))) > 0.25).toBe(true);
+    }
+    for (const os of ["macos", "linux", "web"]) expect(fieldSelectionTokens(tokens, os)).toEqual({});
+  }
+});
+
+test("a translucent composer in a custom theme still gives Windows an opaque selection", () => {
+  const tokens = { "surface-background": "#ffffff", "oc-composer-background": "#00000080", "oc-text-selection": "#26252120" };
+  expect(fieldSelectionTokens(tokens, "windows")).toEqual({ "oc-text-selection": "#747473ff" });
 });

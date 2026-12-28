@@ -114,3 +114,15 @@ export function resolveThemeTokens(theme: Theme): Record<string, string> {
   }
   return tokens;
 }
+
+const SELECTION_GROUNDS = { "oc-text-selection": "oc-composer-background", "field-selection": "field-bg" };
+
+export function fieldSelectionTokens(tokens: Record<string, string>, os: string): Record<string, string> {
+  if (os !== "windows") return {};
+  const read = (name: string) => parseColor(tokens[name] ?? "", "light");
+  const page = read("surface-background");
+  return Object.fromEntries(Object.entries(SELECTION_GROUNDS).flatMap(([name, ground]) => {
+    const selection = read(name), under = read(ground);
+    return selection && under && page ? [[name, colorHex({ ...composite(selection, composite(under, page)), alpha: 1 })]] : [];
+  }));
+}

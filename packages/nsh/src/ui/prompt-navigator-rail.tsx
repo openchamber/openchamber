@@ -280,7 +280,7 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
               onCompositionChange={({ composing: active }) => composing.set(active)}
               onFocus={() => searchFocused.set(true)}
               onBlur={() => batch(() => { searchFocused.set(false); composing.set(false); })}
-              class={`${FIELD_SURFACE} h-7 w-full min-w-0 pe-2.5 ps-8 text-[13.5px] leading-[20px] placeholder:text-muted-foreground selection:bg-interactive-selection`}
+              class={`${FIELD_SURFACE} h-7 w-full min-w-0 pe-2.5 ps-8 text-[13.5px] leading-[20px] placeholder:text-muted-foreground selection:bg-field-selection`}
             />
             <FieldEdges radius={7} />
             <Icon name="search" class="pointer-events-none absolute start-2.5 top-[0.4375rem] size-3.5 text-muted-foreground" />

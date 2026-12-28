@@ -135,7 +135,7 @@ export function DiffFindBar(props: DiffFindBarProps) {
               composing.set(false);
             }}
             onCompositionChange={({ composing: active }) => composing.set(active)}
-            class="h-full w-full rounded-md bg-field-bg px-2 text-[14px] leading-[20px] text-surface-elevated-foreground placeholder:text-muted-foreground selection:bg-interactive-selection selection:text-interactive-selection-foreground hover:bg-field-bg-hover focus:hover:bg-field-bg shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
+            class="h-full w-full rounded-md bg-field-bg px-2 text-[14px] leading-[20px] text-surface-elevated-foreground placeholder:text-muted-foreground selection:bg-field-selection selection:text-interactive-selection-foreground hover:bg-field-bg-hover focus:hover:bg-field-bg shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
           />
           <FieldEdges radius={7} />
         </View>

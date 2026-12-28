@@ -17,7 +17,7 @@ import type { ManagedRemoteTunnelPreset } from "./tunnel-settings-model";
 import type { TunnelRunActions } from "./tunnel-settings-run";
 import type { LoadedTunnel } from "./tunnel-settings-state";
 
-const INPUT_CLASS = "h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection";
+const INPUT_CLASS = "h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-field-selection";
 
 const framed = (disabled: () => boolean, input: JSX.Element) => (
   <View class={cx(FIELD_SURFACE, "h-7 max-[1025px]:pointer-coarse:min-h-9 min-w-0 flex-row items-center px-2.5", disabled() && "opacity-50")}>

@@ -23,7 +23,7 @@ import { mergeThemeLibrary } from "./theme-library";
 import { select } from "./bind";
 import { appFontSources, resolveAppFontTokens, type AppFontPreferences } from "./theme-fonts";
 import { fontLoaded, registeredFamilies } from "./loaded-fonts";
-import { resolveThemeTokens } from "./theme-tokens";
+import { fieldSelectionTokens, resolveThemeTokens } from "./theme-tokens";
 
 type Preferences = { themeMode: ThemeMode; lightThemeId: string; darkThemeId: string };
 
@@ -312,7 +312,7 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
       });
     }
     const fonts = resolveAppFontTokens(fontPreferences, enterpriseMode, registeredFamilies());
-    untracked(() => setNativeTheme({ cssVars: { theme: { ...tokensFor(active), ...fonts } } }));
+    untracked(() => setNativeTheme({ cssVars: { theme: { ...tokensFor(active), ...fieldSelectionTokens(tokensFor(active), platform.os), ...fonts } } }));
   });
   if (changed) bindThemeBackdrop(current);
 

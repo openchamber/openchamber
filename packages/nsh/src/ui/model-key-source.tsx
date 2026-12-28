@@ -119,7 +119,7 @@ export function ModelKeySource(props: ModelKeySourceProps) {
               value={props.choice.value}
               onChange={({ value }) => props.onChange({ value })}
               accessibilityLabel={t("spaces.create.access.keyAria", { provider: props.provider.name })}
-              class="h-5 flex-1 bg-transparent text-[13.5px] leading-[20px] text-foreground selection:bg-interactive-selection"
+              class="h-5 flex-1 bg-transparent text-[13.5px] leading-[20px] text-foreground selection:bg-field-selection"
             />
           </View>
         ) : null}

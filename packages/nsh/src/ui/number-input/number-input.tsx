@@ -228,7 +228,7 @@ export function NumberInput(props: NumberInputProps) {
             props.onFocus?.();
           }}
           onBlur={visit.onBlur}
-          class={`h-full max-[1025px]:pointer-coarse:min-h-9 w-10 min-w-0 flex-1 bg-transparent px-1.5 text-center text-[13.5px] max-[1025px]:pointer-coarse:text-[16px] text-foreground tabular-nums placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
+          class={`h-full max-[1025px]:pointer-coarse:min-h-9 w-10 min-w-0 flex-1 bg-transparent px-1.5 text-center text-[13.5px] max-[1025px]:pointer-coarse:text-[16px] text-foreground tabular-nums placeholder:text-muted-foreground selection:bg-field-selection ${props.inputClass ?? ""}`}
         />
       )}
       <Step

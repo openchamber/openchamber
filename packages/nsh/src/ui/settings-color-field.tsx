@@ -203,7 +203,7 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="off"
-            class={`${FIELD_SURFACE} ${HEX_STYLE} h-7 w-full px-2 placeholder:text-muted-foreground selection:bg-interactive-selection selection:text-interactive-selection-foreground`}
+            class={`${FIELD_SURFACE} ${HEX_STYLE} h-7 w-full px-2 placeholder:text-muted-foreground selection:bg-field-selection selection:text-interactive-selection-foreground`}
           />
           <FieldEdges radius={7} invalid={invalid()} />
         </View>

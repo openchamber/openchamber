@@ -275,6 +275,7 @@
         "var(--surface-elevated)"
       ]
     },
+    "field-selection": "var(--interactive-selection)",
     "session-search-field-bg": {
       "light": "transparent",
       "dark": "color-mix(in srgb, var(--surface-background) 50%, transparent)"

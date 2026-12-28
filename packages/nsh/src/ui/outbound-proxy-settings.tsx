@@ -104,7 +104,7 @@ export function OutboundProxySettings(props: OutboundProxySettingsProps) {
               accessibilityLabel={label()}
               accessibilityDescription={invalid() || saveFailed() ? status() : undefined}
               accessibilityState={{ disabled: inputDisabled(), invalid: invalid() }}
-              class="h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection"
+              class="h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-field-selection"
               style={{ writingDirection: "ltr" }}
               onChange={({ value }) => {
                 if (inputDisabled()) return;

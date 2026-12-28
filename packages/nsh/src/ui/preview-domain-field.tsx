@@ -56,7 +56,7 @@ export function PreviewDomainField(props: PreviewDomainFieldProps = {}) {
           }}
           onFocus={visit.onFocus}
           onBlur={visit.onBlur}
-          class={`${FIELD_SURFACE} h-8 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 px-2.5 py-1 text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-start placeholder:text-muted-foreground selection:bg-interactive-selection ${disabled() ? "hover:bg-field-bg" : ""}`}
+          class={`${FIELD_SURFACE} h-8 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 px-2.5 py-1 text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-start placeholder:text-muted-foreground selection:bg-field-selection ${disabled() ? "hover:bg-field-bg" : ""}`}
         />
         <FieldEdges radius={7} invalid={props.previewDomain?.invalid} />
       </View>
