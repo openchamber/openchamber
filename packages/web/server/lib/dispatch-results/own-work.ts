@@ -19,7 +19,7 @@ export interface OwnWork {
 interface OwnWorkOptions {
   jobs: Pick<SessionActivityProbe, 'fetchBackgroundJobs' | 'fetchSubagentLink'>;
   sources: (() => OwnWorkSources) | undefined;
-  dispatched: (sessionId: string, active: ReadonlySet<string>) => string[];
+  dispatched: (sessionId: string, active: ReadonlySet<string>, answerOwed?: boolean) => string[];
   readShell: (shellId: string, directory: string) => Promise<ShellState | null>;
 }
 
@@ -124,5 +124,8 @@ export const createOwnWork = ({ jobs, sources, dispatched, readShell }: OwnWorkO
     };
   };
 
-  return { read };
+  const awaitsWake = async (sessionId: string, active: ReadonlySet<string>) =>
+    dispatched(sessionId, active, true).length > 0 || (await readSources(sessionId, [])).running.length > 0;
+
+  return { read, awaitsWake };
 };

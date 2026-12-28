@@ -38,8 +38,8 @@ the UI owns arming goals and presenting their state.
 - The job list is read again after the message tail so work started by that
   turn, including subagent shells and images, holds the audit before it nudges
   the agent over running work.
-- A wait on other work is a wait on work OpenCode reports live. A subagent
-  job counts only while its child session is in `/api/session/active`
+- A wait on work OpenCode runs is a wait on work OpenCode reports live. A
+  subagent job counts only while its child session is in `/api/session/active`
   (`../opencode/session-activity.js`), so a job record left `running` by an
   OpenCode that stopped mid-subagent holds no goal.
 - No tick ends on an active goal without either an armed recheck or an event
@@ -209,6 +209,15 @@ before touching the filesystem). Rationale: metadata rides every
      the turn is audited as it stands: a command running that long is most
      likely a server left running. Resume, and a turn that ended in an error or
      abort, do not wait. An unreadable list is unknown and rechecks;
+    - what else will wake the session (`awaitsWake`, read after the commands):
+     a wait it started, its running workflow run, or a session on this machine
+     that still owes it an answer. The goal rechecks until that is over, for at
+     most 6 hours from the end of the last turn, and once more after it is over
+     because its message may still be on the way (so a stopped wait costs one
+     recheck). A hold for a busy child session, such as a workflow agent, asks
+     `awaitsWake` too, and a hold once known stays through a busy child. Resume
+     and a turn that ended in an error or abort do not wait; an unreadable list
+     rechecks;
    - token accounting as a SNAPSHOT of the latest completed assistant turn:
      `input + cache.read + output`. Earlier turns' inputs and outputs fold
      into the next turn's cache, so the latest snapshot already carries the
@@ -396,7 +405,8 @@ runtime stop aborts the current read and clears the retry timer.
   (edit/pause/resume/complete/clear). The row's spinner label is
   "Evaluating…" for an active goal on an idle session, and "Waiting for
   subagents…" while a session under it runs, read from the live status index
-  (`hasActiveSubagent` in `sync/global-session-status.ts`).
+  (`hasActiveSubagent` in `sync/global-session-status.ts`). A goal that holds
+  for a command or a wait still reads "Evaluating…".
 - Sidebar glyph next to the date in `SessionNodeItem`.
 - `components/sections/openchamber/SessionGoalCheckerField.tsx` — Settings →
   Chat → Goal: Jev or the small model checks progress
@@ -528,6 +538,15 @@ A round waits for its background commands because their results wake the session
 and an early audit can prompt over unfinished work. A command still running after
 30 minutes is likely a server, so the loop audits the turn as it stands; goal
 instructions require stopping commands that never finish before each final report.
+
+### Why the hold for a wake ends after 6 hours and not when the wait does
+
+A wait can stay listed when no wake is coming: a child interrupted by an
+OpenCode restart with no completed turn, a pull request watch whose save failed
+after it fired, a workflow run that could not resume after a restart. A goal
+that never goes on is worse than one prompt too many. An extension wait already
+gives up after six hours of failed checks. Each new turn may hold again, so with
+20 turns a quiet pull request is still waited for over 5 days.
 
 ### Why accounting persists before prompting and not after
 

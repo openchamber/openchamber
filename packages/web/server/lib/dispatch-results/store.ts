@@ -22,6 +22,7 @@ const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
   && !entry.watching && !entry.waiting && !entry.checkIn;
 
 export const hasSettled = (entry: DispatchEntry) => owesNothing({ ...entry, waiting: undefined });
+export const owesAnswer = (entry: DispatchEntry) => !owesNothing({ ...entry, watching: undefined, waiting: entry.waiting?.escalated ? undefined : entry.waiting });
 
 const longestIdleFirst = (left: DispatchEntry, right: DispatchEntry) => {
   const leftCursor = left.afterIdleId ?? '';
