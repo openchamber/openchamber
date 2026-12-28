@@ -24,8 +24,7 @@ describe("pages of one browser", { concurrency: true }, () => {
     if (!browser) return
     const page = await browser.newPage()
     try {
-      const languages = await page.evaluate("navigator.languages")
-      assert.equal(languages[0], "en-US")
+      assert.deepEqual(await page.evaluate("navigator.languages"), ["en-US"])
     } finally {
       await page.dispose()
     }
