@@ -8,14 +8,19 @@ import { runNextTask } from '@/lib/timing/runNextTask';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import { I18nProvider } from '@/lib/i18n';
-import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { getChatDraftIdentityKey, workDraftComposerKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { PermissionRequest, Session } from '@/lib/opencode/model';
 import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import type { GuestCommandEntry } from '@/lib/guests/commands';
+import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
+import { UNCONFIRMED_SEND_KEY_PREFIX } from '@/lib/unconfirmedSends';
 import type { QueuedMessage } from '@/stores/messageQueueStore';
+import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { getSafeSessionStorage, getSafeStorage, listStorageKeys } from '@/stores/utils/safeStorage';
 import { useInputStore } from '@/sync/input-store';
 import { toast } from '@/components/ui';
 import type { SpaceTarget } from '@/lib/spaces/space-model-offer';
@@ -33,6 +38,7 @@ import { setPanelCommentSaver } from '@/lib/contextWindow/panelCommentEdits';
 import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
 import { useParallelComposer } from '../parallel/useParallelComposer';
 import { beginPreparation, type ComposerSendHandlers } from './composerSendHandlers';
+import { NEW_CHAT_DRAFT_DIRECTORY } from './composerDraftIdentity';
 import { offerComposerVideo, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { useComposerSubmission } from './useComposerSubmission';
 
@@ -42,6 +48,7 @@ const OTHER_ID = 'ses_other';
 const WORKER_ID = 'ses_worker';
 const SUBAGENT_ID = 'ses_subagent';
 const SPACE_ID = 'a1b2c3d4e5f6';
+const GUEST_COMMANDS: GuestCommandEntry[] = [{ guestId: 'fixture-guest', guestName: 'Fixture guest', command: { name: 'lookup' } }];
 let liveText = createComposerText('');
 const composerRef = { current: null };
 
@@ -73,12 +80,18 @@ const isToastAction = (value: Action | React.ReactNode | undefined): value is Ac
     Boolean(value && value instanceof Object && 'label' in value && 'onClick' in value)
 );
 
+const unconfirmedFor = (text: string): string[] => [...new Set([getSafeStorage(), getSafeSessionStorage()].flatMap((storage) => (
+    listStorageKeys(storage).filter((key) => key.startsWith(UNCONFIRMED_SEND_KEY_PREFIX) && JSON.parse(storage.getItem(key) ?? 'null')?.text === text)
+)))];
+
 type SentCall = {
     content: string;
     delivery?: 'steer';
     sessionId?: string;
     files?: string[];
     context?: string;
+    draftId?: number;
+    draftTarget?: 'chat' | 'project';
 };
 
 let submission: ReturnType<typeof useComposerSubmission>;
@@ -110,12 +123,21 @@ type ProbeProps = {
     sessionPhase: 'idle' | 'busy' | 'retry';
     queuedMessages?: QueuedMessage[];
     waitForPendingAttachments?: () => Promise<boolean>;
-    sessionId?: string;
+    readOnSend?: () => Promise<void>;
+    readFailure?: string;
+    sessionId?: string | null;
     directory?: string;
     filesToSend?: string[];
+    attachedFiles?: AttachedFile[];
+    onClearAttachedFiles?: (owner: ChatDraftIdentity | null) => void;
     uploadTarget?: 'btw' | 'parallel';
     spaceTarget?: SpaceTarget | null;
     commentTarget?: InlineCommentDraftTarget | null;
+    draftTarget?: 'chat' | 'project';
+    draftId?: number;
+    guestCommands?: GuestCommandEntry[];
+    onRestoreDraft?: (owner: ChatDraftIdentity | null, text: string) => void;
+    onReferences?: (owner: ChatDraftIdentity | null, references: ComposerReference[]) => void;
 };
 
 function Probe({
@@ -125,12 +147,21 @@ function Probe({
     sessionPhase,
     queuedMessages = [],
     waitForPendingAttachments,
+    readOnSend,
+    readFailure,
     sessionId = PARENT_ID,
     directory = DIR,
     filesToSend = [],
+    attachedFiles = [],
+    onClearAttachedFiles,
     uploadTarget,
     spaceTarget = null,
     commentTarget = null,
+    draftTarget,
+    draftId = 7,
+    guestCommands = [],
+    onRestoreDraft,
+    onReferences,
 }: ProbeProps) {
     const composerText = React.useMemo(() => createComposerText(text), [text]);
     liveText = composerText;
@@ -143,12 +174,17 @@ function Probe({
     });
     parallelComposer = parallel;
     const runtimeKey = getRuntimeKey();
+    const draftOpen = draftTarget !== undefined;
     const identity = React.useMemo(
-        () => ({ runtimeKey, directory, sessionId }),
-        [directory, runtimeKey, sessionId],
+        () => ({
+            runtimeKey,
+            directory: draftTarget === 'chat' ? NEW_CHAT_DRAFT_DIRECTORY : directory,
+            sessionId: sessionId ?? (draftTarget === 'project' ? workDraftComposerKey('work-1') : null),
+        }),
+        [directory, draftTarget, runtimeKey, sessionId],
     );
     const target = React.useMemo(
-        () => ({ runtimeKey, directory, sessionId }),
+        () => (sessionId ? { runtimeKey, directory, sessionId } : null),
         [directory, runtimeKey, sessionId],
     );
 
@@ -178,6 +214,10 @@ function Probe({
                     sent.files = attachments.map((file) => file.filename);
                 }
                 if (commentTarget) sent.context = (additionalParts ?? []).map((part) => part.text).join('\n');
+                if (options?.draftSnapshot) {
+                    sent.draftId = options.draftSnapshot.draftId;
+                    sent.draftTarget = options.draftSnapshot.target;
+                }
                 sentCalls.push(sent);
                 if (deliveryGate) await deliveryGate;
                 if (sendFailure) throw sendFailure;
@@ -217,19 +257,20 @@ function Probe({
                 collapsed: true,
                 parentPromoted: false,
             },
-            newSessionDraftOpen: false,
+            newSessionDraftOpen: draftOpen,
             newSessionDraft: {
-                draftId: 0,
-                open: false,
-                directoryOverride: null,
+                draftId,
+                open: draftOpen,
+                directoryOverride: draftTarget === 'project' ? directory : null,
                 parentID: null,
-                target: 'project',
+                target: draftTarget ?? 'project',
+                ...(draftOpen && { workDraftId: 'work-1' }),
             },
             btwDirectory: null,
             currentSessionDirectoryForSync: DIR,
             currentDirectory: DIR,
             snippetDirectory: directory,
-            attachedFiles: [],
+            attachedFiles,
             inputMode: 'normal',
             btwSessionId: null,
             activeRuntimeKey: runtimeKey,
@@ -240,7 +281,7 @@ function Probe({
             consumePendingSyntheticParts: () => null,
             isPromotedBtwSession: false,
             projectActionsRef: { current: null },
-            clearAttachedFiles: () => {},
+            clearAttachedFiles: (owner) => { onClearAttachedFiles?.(owner ?? null); },
             btwComposerSessionId: null,
             sessionFolder: { tracked: false, missing: false, confirmed: false, recheck: () => {}, markMissing: () => {}, clearSendMark: () => {} },
             spaceTarget,
@@ -267,7 +308,7 @@ function Probe({
         },
         language: {
             readSessionMentionsBeforeSend: async () => true,
-            guestCommands: [],
+            guestCommands,
             availableSkills: [],
             linkedReferences: references,
             setOpenSharedPageKey: reveal ?? (() => {}),
@@ -280,7 +321,7 @@ function Probe({
         runtime: { runtimeTrackers: undefined },
         draftHistory: {
             handoffDraft: () => {},
-            restoreDraft: () => {},
+            restoreDraft: (owner, text) => { onRestoreDraft?.(owner, text); },
             updateAwayDraft: (owner, update) => { awayDrafts.push({ sessionId: owner.sessionId, text: update('draft in A') }); },
             persistDraftImmediately: () => {},
             clearDraft: (_owner, taken) => {
@@ -298,12 +339,15 @@ function Probe({
         mobileShell: { mobileShell: { holdSend: () => {} } },
         props: {},
         mentionAttachments: {
-            prepareReadOnSendMentions: async () => ({ status: 'ready', prepared: new Map() }),
+            prepareReadOnSendMentions: async () => {
+                await readOnSend?.();
+                return readFailure ? { status: 'failed', filename: readFailure } : { status: 'ready', prepared: new Map() };
+            },
             mentionableAgents: () => [],
             extractInlineFileMentions: (value) => ({ sanitizedText: value, attachments: [] }),
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
         },
-        referenceDrafts: { updateLinkedReferencesFor: () => {} },
+        referenceDrafts: { updateLinkedReferencesFor: (owner, update) => { if (onReferences) onReferences(owner, update([])); } },
         queueActions: { restoreQueuedToDraft: (messages, key) => { restoredQueuedCalls.push({ count: messages.length, runtimeKey: key }); } },
     });
     sendHandlers.handleSubmitRef.current = submission.handleSubmit;
@@ -746,6 +790,206 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
         await act(async () => { await submit; });
 
         expect(sentCalls).toEqual([]);
+    });
+
+    test('a first Send waiting for a mention cannot submit after leaving and returning to No project', async () => {
+        const read = deferred<void>();
+        const started = deferred<void>();
+        const props: ProbeProps = {
+            text: 'old @file.txt', sessionPhase: 'idle', sessionId: null, draftTarget: 'chat',
+            readOnSend: () => { started.resolve(); return read.promise; },
+        };
+        renderProbe(props);
+        let send!: Promise<void>;
+        await act(async () => { send = submission.handleSubmit(); await started.promise; });
+
+        renderProbe({ ...props, draftTarget: 'project', directory: '/project' });
+        renderProbe(props);
+        act(() => liveText.set('edited draft'));
+        read.resolve();
+        await act(async () => { await send; });
+
+        expect(sentCalls).toEqual([]);
+        expect(liveText.get()).toBe('edited draft');
+    });
+
+    test('a new Send in the returning No project draft goes out once while the old read is still pending', async () => {
+        const read = deferred<void>();
+        const started = deferred<void>();
+        let reads = 0;
+        const props: ProbeProps = {
+            text: 'old @file.txt', sessionPhase: 'idle', sessionId: null, draftTarget: 'chat',
+            readOnSend: () => {
+                reads += 1;
+                if (reads !== 1) return Promise.resolve();
+                started.resolve();
+                return read.promise;
+            },
+        };
+        renderProbe(props);
+        let oldSend!: Promise<void>;
+        await act(async () => { oldSend = submission.handleSubmit(); await started.promise; });
+        renderProbe({ ...props, draftTarget: 'project', directory: '/project' });
+        renderProbe(props);
+        act(() => liveText.set('edited @file.txt'));
+
+        try {
+            await act(async () => { await submission.handleSubmit(); });
+            expect(sentCalls.map(({ content }) => content)).toEqual(['edited @file.txt']);
+        } finally {
+            read.resolve();
+            await act(async () => { await oldSend; });
+        }
+        expect(sentCalls.map(({ content }) => content)).toEqual(['edited @file.txt']);
+    });
+
+    test('a late file-read failure does not report an error in the returning No project draft', async () => {
+        const read = deferred<void>();
+        const started = deferred<void>();
+        const error = spyOn(toast, 'error').mockReturnValue('failed');
+        const props: ProbeProps = {
+            text: 'old @file.txt', sessionPhase: 'idle', sessionId: null, draftTarget: 'chat', readFailure: 'file.txt',
+            readOnSend: () => { started.resolve(); return read.promise; },
+        };
+        try {
+            renderProbe(props);
+            let send!: Promise<void>;
+            await act(async () => { send = submission.handleSubmit(); await started.promise; });
+            renderProbe({ ...props, draftTarget: 'project', directory: '/project' });
+            renderProbe(props);
+            act(() => liveText.set('edited draft'));
+
+            read.resolve();
+            await act(async () => { await send; });
+            expect(error).not.toHaveBeenCalled();
+            expect(sentCalls).toEqual([]);
+            expect(liveText.get()).toBe('edited draft');
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    test('a stale first Send cannot clear attachments on the returning No project draft when it fails', async () => {
+        const read = deferred<void>();
+        const started = deferred<void>();
+        const cleared: Array<ChatDraftIdentity | null> = [];
+        const attachment: AttachedFile = {
+            id: 'old', file: new File(['old'], 'old.txt'), filename: 'old.txt', mimeType: 'text/plain',
+            size: 3, source: 'local', dataUrl: 'data:text/plain;base64,b2xk',
+        };
+        const props: ProbeProps = {
+            text: 'old @file.txt', sessionPhase: 'idle', sessionId: null, draftTarget: 'chat',
+            readOnSend: () => { started.resolve(); return read.promise; },
+            attachedFiles: [attachment], onClearAttachedFiles: (owner) => cleared.push(owner),
+        };
+        sendFailure = new Error('offline');
+        try {
+            renderProbe(props);
+            let send!: Promise<void>;
+            await act(async () => { send = submission.handleSubmit(); await started.promise; });
+            renderProbe({ ...props, draftTarget: 'project', directory: '/project' });
+            renderProbe(props);
+            act(() => liveText.set('edited draft'));
+
+            read.resolve();
+            await act(async () => { await send; });
+            expect(sentCalls).toEqual([]);
+            expect(cleared).toEqual([]);
+            expect(liveText.get()).toBe('edited draft');
+        } finally {
+            sendFailure = null;
+        }
+    });
+
+    test('a guest command that fails after leaving restores and reports against its own draft', async () => {
+        const started = deferred<void>();
+        const result = deferred<GuestResolveOutcome>();
+        const unregister = registerGuestResolver('fixture-guest', async (request) => {
+            expect(request).toEqual({ command: 'lookup', args: '42' });
+            started.resolve();
+            return result.promise;
+        });
+        const restored: Array<{ owner: string | null | undefined; text: string }> = [];
+        const error = spyOn(toast, 'error').mockReturnValue('failed');
+        const props: ProbeProps = {
+            text: '/lookup 42', sessionPhase: 'idle', guestCommands: GUEST_COMMANDS,
+            onRestoreDraft: (owner, text) => { restored.push({ owner: owner?.sessionId, text }); },
+        };
+        try {
+            renderProbe(props);
+            let send!: Promise<void>;
+            await act(async () => { send = submission.handleSubmit(); await started.promise; });
+            expect(liveText.get()).toBe('');
+            renderProbe({ ...props, text: 'draft B', sessionId: OTHER_ID });
+            result.resolve({ ok: false, reason: 'error', message: 'offline' });
+            await act(async () => { await send; });
+            expect(restored).toEqual([{ owner: PARENT_ID, text: '/lookup 42' }]);
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(liveText.get()).toBe('draft B');
+            expect(sentCalls).toEqual([]);
+        } finally {
+            unregister();
+            error.mockRestore();
+        }
+    });
+
+    test('a guest command result that arrives after leaving is attached to its own draft', async () => {
+        const started = deferred<void>();
+        const result = deferred<GuestResolveOutcome>();
+        const unregister = registerGuestResolver('fixture-guest', async () => { started.resolve(); return result.promise; });
+        const linked: Array<{ owner: string | null | undefined; ids: string[] }> = [];
+        const props: ProbeProps = {
+            text: '/lookup 42', sessionPhase: 'idle', guestCommands: GUEST_COMMANDS,
+            onReferences: (owner, references) => { linked.push({ owner: owner?.sessionId, ids: references.flatMap((reference) => reference.kind === 'guest' ? [reference.id] : []) }); },
+        };
+        try {
+            renderProbe(props);
+            let send!: Promise<void>;
+            await act(async () => { send = submission.handleSubmit(); await started.promise; });
+            renderProbe({ ...props, text: 'draft B', sessionId: OTHER_ID });
+            result.resolve({ ok: true, item: { providerId: 'fixture-guest', id: '42', title: 'Issue 42', url: 'https://example.test/42' } });
+            await act(async () => { await send; });
+            expect(linked).toEqual([{ owner: PARENT_ID, ids: ['42'] }]);
+            expect(liveText.get()).toBe('draft B');
+            expect(sentCalls).toEqual([]);
+        } finally {
+            unregister();
+        }
+    });
+
+    test('a magic prompt that resolves after leaving settles its unconfirmed send and restores its own draft', async () => {
+        const started = deferred<void>();
+        const result = deferred<Response>();
+        const realFetch = globalThis.fetch.bind(globalThis);
+        const network = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+            const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+            if (url.includes('/api/magic-prompts')) {
+                started.resolve();
+                return result.promise;
+            }
+            return realFetch(input, init);
+        });
+        const restored: Array<{ owner: string | null | undefined; text: string }> = [];
+        const props: ProbeProps = {
+            text: '/summary', sessionPhase: 'idle',
+            onRestoreDraft: (owner, text) => { restored.push({ owner: owner?.sessionId, text }); },
+        };
+        try {
+            renderProbe(props);
+            let send!: Promise<void>;
+            await act(async () => { send = submission.handleSubmit(); await started.promise; });
+            expect(liveText.get()).toBe('');
+            expect(unconfirmedFor('/summary').length).toBeGreaterThan(0);
+            renderProbe({ ...props, text: 'draft B', sessionId: OTHER_ID });
+            result.resolve(Response.json({ version: 1, overrides: {} }));
+            await act(async () => { await send; });
+            expect(restored).toEqual([{ owner: PARENT_ID, text: '/summary' }]);
+            expect(unconfirmedFor('/summary')).toEqual([]);
+            expect(liveText.get()).toBe('draft B');
+            expect(sentCalls).toEqual([]);
+        } finally {
+            network.mockRestore();
+        }
     });
 
     test('Send in another session goes out once while the first still waits for its attachment', async () => {

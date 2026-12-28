@@ -16,6 +16,7 @@ export type SubmitOptions = {
     presetText?: string;
     onDispatched?: (settled: Promise<void>) => void;
     startedInDraft?: string | null;
+    draftVisit?: symbol;
     composerTextAtStart?: string;
     panelAsked?: boolean;
 };
