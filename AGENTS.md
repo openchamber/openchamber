@@ -18,7 +18,7 @@ Fix the cause with the smallest sufficient change. In the same change correct th
 
 Run concrete cases that could still break the fix.
 
-Local work and commits need no second agent. Before publishing nontrivial code, the coordinator or solo author arranges one independent `review-changes` review of the finished diff to catch missed callers and edge cases. Count a qualifying review already done.
+Before publishing nontrivial code, the coordinator or solo author arranges one independent `review-changes` review of the finished diff to catch missed callers and edge cases. Count a qualifying review already done.
 
 ## Correctness Invariants
 
