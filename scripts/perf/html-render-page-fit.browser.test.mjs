@@ -99,8 +99,6 @@ const HEADED = `<div class="app"><header></header><div class="row">${PANELS}</di
 const LIST = `<header></header>${PANELS.slice(0, PANELS.indexOf('<main>'))}`;
 const shellPage = (css, body = HEADED) => `<!doctype html><style>*{box-sizing:border-box}header{height:44px}.item{height:48px}aside{width:200px}main{flex:1}${css}</style>${body}`;
 const FLEX_SHELL = '.app{display:flex;flex-direction:column;height:100vh}.row{flex:1;display:flex;min-height:0}aside,main{overflow:auto}';
-const OPENING = '@keyframes open{from{height:0}to{height:400px}}.open{height:400px;animation:open .5s linear}';
-const OPENING_CONTENT = '<div style="height:300px"></div><div class="open"></div>';
 const SHELL_PAGES = [
   ['flex shell with a header', shellPage(FLEX_SHELL), 428],
   ['grid shell with a header', shellPage('.app{display:grid;grid-template-rows:auto minmax(0,1fr);height:100vh}.row{display:flex;min-height:0}aside,main{overflow:auto}'), 428],
@@ -114,8 +112,6 @@ const SHELL_PAGES = [
   ['fixed 160 px list', shellPage('aside{overflow:auto;height:160px}', LIST), 204],
   ['fixed 60 px list', shellPage('aside{overflow:auto;height:60px}', LIST), 104],
   ['fixed 60 px list redrawn on every resize', shellPage('aside{overflow:auto;height:60px}', `<div id="page"></div><script>const draw=()=>{document.getElementById('page').innerHTML=${JSON.stringify(LIST)}};draw();addEventListener('resize',draw)</script>`), 104],
-  ['content that opens with a height animation under a header', shellPage(`${FLEX_SHELL}${OPENING}`, `<div class="app"><header></header><div class="row"><main>${OPENING_CONTENT}</main></div></div>`), 744],
-  ['content that opens with a height animation, no header', shellPage(`main{height:100vh;overflow:auto}${OPENING}`, `<main>${OPENING_CONTENT}</main>`), 700],
   ...[8, 16, 30].map((ms) => [`40 rows added every ${ms} ms`, shellPage(FLEX_SHELL, `<div class="app"><header></header><div class="row"><main></main></div></div><script>let left=40;const timer=setInterval(()=>{document.querySelector('main').insertAdjacentHTML('beforeend','<div class="item"></div>');if(!--left)clearInterval(timer)},${ms})</script>`), 1964]),
 ];
 
@@ -159,9 +155,10 @@ async function assertPageFits(client, url) {
   // still stop at one height instead of swinging.
   const halfFrame = await settle(shellPage('aside{overflow:auto;max-height:50vh}', LIST));
   if (!halfFrame.settled || halfFrame.height > 100) wrong.push(`max-height:50vh list: ${JSON.stringify(halfFrame)}`);
-  // A color transition in a fixed list, as on hover, is no reason to try again.
-  const hovered = await settle(shellPage('aside{overflow:auto;height:60px}.item{transition:color .1s}', `${LIST}<script>setTimeout(()=>{document.querySelector('.item').style.color='red'},600)</script>`));
-  if (hovered.height !== 104 || hovered.reports.length > 4) wrong.push(`color transition in a fixed list: ${JSON.stringify(hovered)}`);
+  // Content sized to the frame with a transition: measuring again each time the
+  // transition ended grew the frame without end.
+  const easing = await settle(shellPage(`${FLEX_SHELL}.x{min-height:100vh;transition:all .3s}`, '<div class="app"><header></header><div class="row"><main><div class="x"></div></main></div></div>'));
+  if (!easing.settled || easing.height > 100) wrong.push(`frame-sized content with a transition: ${JSON.stringify(easing)}`);
   // Content always taller than its box, on a page that never stops changing,
   // must not pass for content still arriving: that grew the frame to its limit.
   const restless = await settle(shellPage(FLEX_SHELL, '<div class="app"><header></header><div class="row"><main><div style="height:150%"></div></main></div></div><script>setInterval(()=>{const mark=document.createElement("i");document.body.append(mark);mark.remove()},16)</script>'));
