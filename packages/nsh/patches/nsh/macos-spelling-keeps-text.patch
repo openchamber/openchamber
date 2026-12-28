@@ -1,0 +1,322 @@
+diff --git a/crates/nsh-core/src/element/host.rs b/crates/nsh-core/src/element/host.rs
+index 062769d..277f87f 100644
+--- a/crates/nsh-core/src/element/host.rs
++++ b/crates/nsh-core/src/element/host.rs
+@@ -808,8 +808,9 @@ impl Input {
+         self.bind_prop(mode, |mode: AutoCapitalize| Prop::AutoCapitalize(mode))
+     }
+ 
+-    /// The system's corrections (default on): spelling and, on iOS and
+-    /// macOS, smart quotes, dashes and text replacement.
++    /// The system's corrections (default on): spelling and, on iOS, smart
++    /// quotes, dashes and text replacement. macOS only marks misspelled words
++    /// and expands the user's own text replacements.
+     pub fn auto_correct(self, on: impl IntoReactive<bool>) -> Self {
+         self.bind_prop(on, |on: bool| Prop::AutoCorrect(on))
+     }
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+index d68307f..ae5a506 100644
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -749,7 +749,8 @@ pub struct InputConfig {
+     /// Automatic capitalization.
+     pub auto_capitalize: AutoCapitalize,
+     /// The system's corrections: spelling, smart quotes and dashes, text
+-    /// replacement.
++    /// replacement. macOS only marks misspelled words and expands the user's
++    /// own text replacements.
+     pub auto_correct: bool,
+     /// Several lines (return inserts a line break).
+     pub multiline: bool,
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 5328f50..37c8e0a 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -3139,6 +3139,19 @@ fn undo_replayed() {
+     }
+ }
+ 
++/// Leaves typed words as they are, as Chromium does: the system never corrects
++/// or capitalizes them, nor turns quotes and dashes into others. With
++/// `correct` it still marks misspelled words and expands the user's own text
++/// replacements (Keyboard › Text Input), when those are on.
++fn keep_written(text: &NSTextView, correct: bool) {
++    text.setAutomaticSpellingCorrectionEnabled(false);
++    text.setAutomaticQuoteSubstitutionEnabled(false);
++    text.setAutomaticDashSubstitutionEnabled(false);
++    text.setAutomaticTextReplacementEnabled(
++        correct && NSSpellChecker::isAutomaticTextReplacementEnabled(),
++    );
++}
++
+ /// `window`'s field editor for inputs (made the first time).
+ fn field_editor(mtm: MainThreadMarker, window: &objc2_app_kit::NSWindow) -> Retained<NSTextView> {
+     FIELD_EDITORS.with_borrow_mut(|editors| {
+@@ -4009,6 +4022,10 @@ impl InputState {
+         let storage = unsafe { view.textStorage() };
+         apply_kern(&view, storage.as_deref(), input_kern(&config.style));
+         apply_text_locale(&view, storage.as_deref(), config.locale);
++        keep_written(
++            &view,
++            config.auto_correct && !config.secure && !config.visible_password(),
++        );
+         Some(view)
+     }
+ 
+@@ -4595,19 +4612,7 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+             // Never in a password shown as plain text.
+             let correct = config.auto_correct && !config.visible_password();
+             text.setContinuousSpellCheckingEnabled(correct);
+-            text.setAutomaticSpellingCorrectionEnabled(correct);
+-            // Smart quotes, dashes and text replacement are the system's
+-            // corrections too: off with `autoCorrect`, else the user's
+-            // settings (Keyboard › Text Input), so typed code stays as typed.
+-            text.setAutomaticQuoteSubstitutionEnabled(
+-                correct && NSSpellChecker::isAutomaticQuoteSubstitutionEnabled(),
+-            );
+-            text.setAutomaticDashSubstitutionEnabled(
+-                correct && NSSpellChecker::isAutomaticDashSubstitutionEnabled(),
+-            );
+-            text.setAutomaticTextReplacementEnabled(
+-                correct && NSSpellChecker::isAutomaticTextReplacementEnabled(),
+-            );
++            keep_written(text, correct);
+             apply_paragraph(text, storage, &style);
+             apply_kern(text, Some(storage), input_kern(&config.style));
+             let applied = apply_text_locale(text, Some(storage), config.locale);
+diff --git a/crates/nsh-platform-macos/tests/native/input_keeps_text.rs b/crates/nsh-platform-macos/tests/native/input_keeps_text.rs
+new file mode 100644
+index 0000000..ccc20c7
+--- /dev/null
++++ b/crates/nsh-platform-macos/tests/native/input_keeps_text.rs
+@@ -0,0 +1,200 @@
++//! What is typed stays as typed: the system may mark a misspelled word but
++//! never corrects or capitalizes it, nor turns quotes, dashes and two spaces
++//! into others. The user's own text replacements follow the system's setting. Read from the
++//! editors of a real `AppView`, where `autoCorrect` is on by default.
++//!
++//! `NSH_INPUT_KEEPS_TEXT_CHECK_ONLY=1` runs this check alone.
++
++use std::time::{Duration, Instant};
++
++use nsh_base::input;
++use nsh_core::prelude::*;
++use nsh_platform_macos::{
++    self as platform,
++    objc2::{MainThreadMarker, MainThreadOnly, Message, rc::Retained},
++    objc2_app_kit::{
++        NSAccessibility, NSApplication, NSBackingStoreType, NSEvent, NSEventMask, NSEventModifierFlags,
++        NSEventType, NSSpellChecker, NSTextField, NSTextView, NSView, NSWindow,
++        NSWindowStyleMask,
++    },
++    objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSProcessInfo, NSRect, NSSize, NSString},
++};
++
++#[component]
++fn Page() -> impl IntoElement {
++    let field = |id: &'static str| input().test_id(id).w(px(240.0)).h(px(40.0));
++    view()
++        .size_full()
++        .p(px(16.0))
++        .gap(px(8.0))
++        .child(field("line"))
++        .child(field("line off").auto_correct(false))
++        .child(field("password").masked(true))
++        .child(field("area").multiline(true))
++        .child(field("area off").multiline(true).auto_correct(false))
++}
++
++fn find(view: &NSView, matches: &dyn Fn(&NSView) -> bool) -> Option<Retained<NSView>> {
++    if matches(view) {
++        return Some(view.retain());
++    }
++    view.subviews()
++        .iter()
++        .find_map(|child| find(&child, matches))
++}
++
++/// Puts the keyboard into input `id` and returns the text view that takes it.
++fn edit(window: &NSWindow, root: &NSView, id: &str) -> Option<Retained<NSTextView>> {
++    let input = find(root, &|v| {
++        v.accessibilityIdentifier()
++            .is_some_and(|s| s.to_string() == id)
++    })?;
++    if let Some(area) = find(&input, &|v| v.downcast_ref::<NSTextView>().is_some()) {
++        window.makeFirstResponder(Some(&area));
++        return area.downcast().ok();
++    }
++    let field = find(&input, &|v| {
++        v.downcast_ref::<NSTextField>().is_some() && !v.isHiddenOrHasHiddenAncestor()
++    })?;
++    window.makeFirstResponder(Some(&field));
++    field
++        .downcast_ref::<NSTextField>()?
++        .currentEditor()?
++        .downcast()
++        .ok()
++}
++
++/// Presses and lets go of the key that writes `letter`, through the app's
++/// event queue as from a keyboard.
++fn press(window: &NSWindow, letter: char) {
++    let text = NSString::from_str(letter.encode_utf8(&mut [0; 4]));
++    let code = if letter == ' ' { 49 } else { 0 };
++    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
++        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
++            kind,
++            NSPoint::new(0.0, 0.0),
++            NSEventModifierFlags::empty(),
++            NSProcessInfo::processInfo().systemUptime(),
++            window.windowNumber(),
++            None,
++            &text,
++            &text,
++            false,
++            code,
++        )
++        .expect("a key event");
++        NSApplication::sharedApplication(window.mtm()).postEvent_atStart(&event, false);
++    }
++}
++
++/// Runs the app's own event loop: the system looks at the app's current event.
++fn settle(seconds: f64) {
++    let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
++    let until = NSDate::dateWithTimeIntervalSinceNow(seconds);
++    // SAFETY: the default run loop mode is a constant.
++    while let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
++        NSEventMask::Any,
++        Some(&until),
++        unsafe { NSDefaultRunLoopMode },
++        true,
++    ) {
++        app.sendEvent(&event);
++    }
++}
++
++pub(super) fn run() {
++    let mtm = MainThreadMarker::new().unwrap();
++    let app = NSApplication::sharedApplication(mtm);
++    app.finishLaunching();
++    // SAFETY: window creation and ownership on the main thread.
++    let window = unsafe {
++        NSWindow::initWithContentRect_styleMask_backing_defer(
++            NSWindow::alloc(mtm),
++            NSRect::new(NSPoint::new(200.0, 200.0), NSSize::new(400.0, 320.0)),
++            NSWindowStyleMask::Titled,
++            NSBackingStoreType::Buffered,
++            false,
++        )
++    };
++    // SAFETY: retained here through close.
++    unsafe { window.setReleasedWhenClosed(false) };
++    let surface = platform::AppView::new(
++        mtm,
++        platform::AppOptions {
++            size: (400, 320),
++            ..Default::default()
++        },
++    );
++    let root = surface.view();
++    window.setContentView(Some(&root));
++    surface.load(platform::App::Rust(platform::Root::of::<Page>()));
++    window.makeKeyAndOrderFront(None);
++    app.activate();
++
++    let typed = "їжак teh \"a\" -- word  then ";
++    let mut changed = Vec::new();
++    let replaces = NSSpellChecker::isAutomaticTextReplacementEnabled();
++    println!("input_keeps_text: the user's replacements are on: {replaces}");
++    // A text view as the system makes it shows what the user's settings do.
++    let plain = NSTextView::initWithFrame(
++        NSTextView::alloc(mtm),
++        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(300.0, 40.0)),
++    );
++    root.addSubview(&plain);
++    window.makeFirstResponder(Some(&plain));
++    for letter in typed.chars() {
++        press(&window, letter);
++        settle(0.03);
++    }
++    settle(0.5);
++    println!("input_keeps_text: the system's own view: {:?}", plain.string().to_string());
++    plain.removeFromSuperview();
++    // The two single-line inputs share the window's editor, so the first one
++    // comes back after the one that turns `autoCorrect` off.
++    for (id, on) in [
++        ("line", true),
++        ("line off", false),
++        ("password", false),
++        ("line", true),
++        ("area", true),
++        ("area off", false),
++    ] {
++        let deadline = Instant::now() + Duration::from_secs(5);
++        let text = loop {
++            if let Some(text) = edit(&window, &root, id) {
++                break text;
++            }
++            assert!(Instant::now() < deadline, "{id} takes no text");
++            settle(0.05);
++        };
++        text.setString(&NSString::from_str(""));
++        for letter in typed.chars() {
++            press(&window, letter);
++            settle(0.03);
++        }
++        settle(0.5);
++        let got = text.string().to_string();
++        println!("input_keeps_text: {id}: {got:?}");
++        if got != typed {
++            changed.push(format!("{id}: {got:?}"));
++        }
++        let switched = [
++            text.isAutomaticSpellingCorrectionEnabled(),
++            text.isAutomaticQuoteSubstitutionEnabled(),
++            text.isAutomaticDashSubstitutionEnabled(),
++            text.isAutomaticTextReplacementEnabled(),
++        ];
++        if switched != [false, false, false, on && replaces] {
++            changed.push(format!(
++                "{id}: words, quotes, dashes, replacements {switched:?}"
++            ));
++        }
++        if id.starts_with("area") && text.isContinuousSpellCheckingEnabled() != on {
++            changed.push(format!("{id}: marks"));
++        }
++    }
++
++    surface.stop();
++    window.close();
++    assert!(changed.is_empty(), "{}", changed.join("\n"));
++}
+diff --git a/crates/nsh-platform-macos/tests/native/main.rs b/crates/nsh-platform-macos/tests/native/main.rs
+index 33c8856..057ef73 100644
+--- a/crates/nsh-platform-macos/tests/native/main.rs
++++ b/crates/nsh-platform-macos/tests/native/main.rs
+@@ -71,6 +71,8 @@ mod input_focus;
+ #[cfg(target_os = "macos")]
+ mod input_hidden;
+ #[cfg(target_os = "macos")]
++mod input_keeps_text;
++#[cfg(target_os = "macos")]
+ mod input_line_height;
+ #[cfg(target_os = "macos")]
+ mod input_press;
+@@ -283,6 +285,8 @@ fn main() {
+                 input_clip::run();
+             } else if std::env::var_os("NSH_INPUT_PRESS_CHECK_ONLY").is_some() {
+                 input_press::run();
++            } else if std::env::var_os("NSH_INPUT_KEEPS_TEXT_CHECK_ONLY").is_some() {
++                input_keeps_text::run();
+             } else if std::env::var_os("NSH_INPUT_RESTYLE_CHECK_ONLY").is_some() {
+                 input_restyle::run();
+             } else if std::env::var_os("NSH_REMOVED_FOCUS_CHECK_ONLY").is_some() {
+@@ -443,6 +447,7 @@ fn main() {
+                 input_baseline::run();
+                 input_align::run();
+                 input_line_height::run();
++                input_keeps_text::run();
+                 input_restyle::run();
+                 input_press::run();
+                 removed_focus::run();
