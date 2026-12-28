@@ -1,0 +1,194 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 70871a4..b5bcd8d 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -514,6 +514,9 @@ impl Default for ScrollState {
+ #[derive(Debug, Default)]
+ struct InputState {
+     value: String,
++    /// What the input shows while a `value` JS set waits for the commit.
++    /// Only with [`dirty::INPUT_VALUE`]; `None` for a view that is new.
++    shown_value: Option<String>,
+     /// JS set `value` (or `defaultValue`) at least once.
+     value_set: bool,
+     /// Edits reported by the platform.
+@@ -3744,10 +3747,15 @@ impl<M: TextEngine> Core<M> {
+     /// for layout and for stale-value detection.
+     pub fn input_changed(&mut self, id: NodeId, text: &str, count: u32) {
+         let Ok(key) = self.key(id) else { return };
+-        let Some(input) = self.nodes[key as usize].input.as_mut() else {
++        let node = &mut self.nodes[key as usize];
++        let Some(input) = node.input.as_mut() else {
+             return;
+         };
+         input.count = count;
++        // The edit replaces a value that waits, and the input shows it.
++        if input.shown_value.take().is_some() {
++            node.dirty &= !dirty::INPUT_VALUE;
++        }
+         if input.value != text {
+             input.value.clear();
+             input.value.push_str(text);
+@@ -8979,8 +8987,18 @@ impl<M: TextEngine> Core<M> {
+                 if let Some(input) = node.input.as_mut() {
+                     input.value_set = true;
+                     if input.value != value {
+-                        input.value = value;
+-                        flags |= dirty::INPUT_VALUE;
++                        let old = std::mem::replace(&mut input.value, value);
++                        if node.dirty & dirty::INPUT_VALUE == 0 {
++                            input.shown_value = Some(old);
++                            flags |= dirty::INPUT_VALUE;
++                        } else if input.shown_value.as_ref() == Some(&input.value) {
++                            // Back at what the input shows, as after two
++                            // edits JS echoes in one turn: sent, it would be
++                            // stale if the user typed on, and the platform
++                            // would drop a selection set in this batch.
++                            input.shown_value = None;
++                            node.dirty &= !dirty::INPUT_VALUE;
++                        }
+                         self.measure_input(key);
+                     }
+                 }
+@@ -11630,6 +11648,7 @@ impl<M: TextEngine> Core<M> {
+         if let Some(input) = node.input.as_mut() {
+             input.content = None;
+             flags |= dirty::INPUT;
++            input.shown_value = None;
+             if !input.value.is_empty() {
+                 flags |= dirty::INPUT_VALUE;
+             }
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index a48dfb0..e70a01b 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -7321,6 +7321,55 @@ fn input_values_from_js_and_native_edits() {
+     assert!(c.commit().is_none());
+ }
+ 
++#[test]
++fn an_input_value_js_brings_back_to_what_shows_is_not_sent() {
++    fn set(c: &mut Core<FakeEngine>, text: &str) {
++        c.apply(Op::SetProp {
++            id: 2,
++            prop: Prop::Value(text.into()),
++        })
++        .unwrap();
++    }
++    fn sent(c: &mut Core<FakeEngine>) -> Option<(String, u32)> {
++        c.commit()?.items.into_iter().find_map(|item| match item {
++            MountItem::InputValue { id: 2, text, count } => Some((text, count)),
++            _ => None,
++        })
++    }
++    let mut c = input_core();
++    c.commit();
++    // Two edits heard in one turn: JS echoes both once it hears them.
++    c.input_changed(2, "a", 1);
++    c.input_changed(2, "ab", 2);
++    set(&mut c, "a");
++    set(&mut c, "ab");
++    assert_eq!(sent(&mut c), None);
++    // JS keeps the first of two edits: the input shows another text.
++    c.input_changed(2, "abc", 3);
++    c.input_changed(2, "abcd", 4);
++    set(&mut c, "abc");
++    assert_eq!(sent(&mut c), Some(("abc".into(), 4)));
++    // The input shows what was sent now: the text of its last edit is a change.
++    set(&mut c, "abcd");
++    assert_eq!(sent(&mut c), Some(("abcd".into(), 4)));
++    set(&mut c, "x");
++    set(&mut c, "abcd");
++    assert_eq!(sent(&mut c), None);
++    // An edit after a value that waits replaces it.
++    set(&mut c, "x");
++    c.input_changed(2, "abcde", 5);
++    assert_eq!(sent(&mut c), None);
++    set(&mut c, "");
++    assert_eq!(sent(&mut c), Some(("".into(), 5)));
++
++    // A new view shows nothing yet: it gets the value, however it came.
++    let mut c = input_core();
++    for text in ["a", "b", "a"] {
++        set(&mut c, text);
++    }
++    assert_eq!(sent(&mut c), Some(("a".into(), 0)));
++}
++
+ /// An input with `style`, in a row with `flex: 1` when `flex`, or alone, in a
+ /// view its content sizes.
+ fn hugged_input(style: &[(&str, StyleValue<'_>)], flex: bool) -> Core<FakeEngine> {
+diff --git a/crates/nsh-engine/tests/engine/focus.rs b/crates/nsh-engine/tests/engine/focus.rs
+index 38ed387..8a1765d 100644
+--- a/crates/nsh-engine/tests/engine/focus.rs
++++ b/crates/nsh-engine/tests/engine/focus.rs
+@@ -225,3 +225,69 @@ fn a_panel_hears_the_focus_come_in_and_leave() {
+     focus(Some(c), b);
+     until_log(&rx, "log in|out|in");
+ }
++
++/// Two edits JS hears in one turn, then a letter it puts before them: the
++/// value it echoes is what the input shows, so the batch has no value that a
++/// platform could find stale and drop the selection with.
++#[test]
++fn a_selection_after_two_edits_in_one_turn_comes_without_a_value() {
++    let app = r#"import { mount, signal, View } from "nsh";
++import { Input } from "nsh/base";
++const text = signal("");
++let input: any;
++mount(() => (
++  <View onPress={() => { input.setSelection(1, 1); input.insertText("z"); }}>
++    <Input ref={(n: any) => (input = n)} value={text()} onChange={({ value }) => text.set(value)} />
++  </View>
++));
++"#;
++    let (tx, rx) = crossbeam_channel::unbounded();
++    let config = crate::components::app_config(app, Default::default(), None, None);
++    let mut engine =
++        nsh_engine::LocalEngine::start(config, ApproxTextEngine, ChannelSink(tx)).unwrap();
++    let control = engine.control();
++    engine.pump();
++    let first: Vec<_> = rx.try_iter().flat_map(|b| b.items).collect();
++    let input = first
++        .iter()
++        .find_map(|item| match item {
++            MountItem::Create {
++                id,
++                kind: nsh_core::ViewKind::Input,
++            } => Some(*id),
++            _ => None,
++        })
++        .unwrap();
++    let button = first
++        .iter()
++        .find_map(|item| match item {
++            MountItem::Events { id, events } if events.contains(EventKind::Press) => Some(*id),
++            _ => None,
++        })
++        .unwrap();
++    for (count, text) in [(1, "a"), (2, "ab")] {
++        control.dispatch_event(
++            input,
++            EventKind::ChangeText,
++            EventPayload::Text {
++                text: text.into(),
++                count,
++            },
++        );
++    }
++    control.dispatch_event(button, EventKind::Press, EventPayload::None);
++    engine.pump();
++    let seen: Vec<_> = rx
++        .try_iter()
++        .flat_map(|b| b.items)
++        .filter_map(|item| match item {
++            MountItem::InputValue { text, count, .. } => Some(format!("value {text} {count}")),
++            MountItem::Command { command, .. } => Some(format!("{command:?}")),
++            _ => None,
++        })
++        .collect();
++    assert_eq!(
++        seen,
++        ["SetSelection { start: 1, end: 1 }", "InsertText(\"z\")"]
++    );
++}
