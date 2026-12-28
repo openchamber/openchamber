@@ -13,7 +13,7 @@ The lead fills the first block and pastes the whole file as the task. It replace
 
 1. `~/.openchamber-nsh/land/land copy NAME`, then `cd ~/.openchamber-nsh/land/copies/NAME`. Edit only there. Nothing runs on this Mac.
 2. Looks: `~/.openchamber-nsh/loop compare UNIT` lists every difference with its source line. Behavior: `~/.openchamber-nsh/loop pair FILE --only NAME` plays React and NSH. If the brief reproduced it, skip this step.
-3. Edit. Add or extend one test that fails without the fix. Text checks of the source don't count.
+3. Edit. Add or extend one test that fails without the fix. Where only the pair can see it, keep the scenario in `tools/nsh-lab/loop/scenarios` and say so in the report. Text checks of the source don't count.
 4. Prove and land with one command, in the background:
    `~/.openchamber-nsh/land/land finish -m "fix(nsh): what a person sees" --pair FILE --only NAME --test TESTFILE`
    It runs the tests, types, lint, pair and submit. Don't run them separately before it. Several scenarios go in one `--only a,b`: a repeated flag keeps only the last.

@@ -16,7 +16,7 @@ description: Use when coordinating or planning work on the NSH port (`port/nsh`)
 ## Plan a round
 
 - **Look for the bottleneck in the agents, not in the queue.** The landing queue never was it. Waiting agents and replays of whole suites were.
-- **Give each fix a short scenario of its own and tests chosen by the files it touches.** That took an edit to its result from 86 s to 14 to 17 s.
+- **Give each fix a short scenario of its own and tests chosen by the files it touches.** That took an edit to its result from 86 s to 14 to 17 s with `composer.mjs --only recall`. A scenario that waits by itself takes longer: 25.6 and 27.2 s in a measured trial.
 - **Write a brief with the few files that matter**, from [BRIEF.md](../../../tools/nsh-lab/BRIEF.md). Never hand an agent a pile to read: a folder of 148 notes cost 2.4 million tokens and five compactions, and nothing was written.
 - **Never force an early compaction on a worker.** It loses what it just learned and reads it again.
 - **A failure that several agents meet gets one owner and a repair of its cause.** Otherwise each of them works around it, and the gate stays broken.

@@ -6,7 +6,7 @@
     },
     "BRIEF.md": {
       "executable": false,
-      "sha256": "4155d7f65c12145733652484dc38ada6f5973028c4b284f5df566d778f9e7f7a"
+      "sha256": "fab6d52d3da4763eaf93558a1c809e5072d45a9b0198dcd8b33ad5d3512ab664"
     },
     "DOCUMENTATION.md": {
       "executable": false,
@@ -1242,7 +1242,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "9ffb61fb1d9605a31b4098380fd8681de66946f6f87eac01b7d71b2ae0277283"
+      "sha256": "c712743dee113a924aeb2e1b696714391736de6741085f0f744d61450e6719e8"
     },
     "loop/admission.py": {
       "executable": false,

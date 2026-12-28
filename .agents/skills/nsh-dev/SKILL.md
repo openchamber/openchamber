@@ -37,7 +37,7 @@ Your task is a filled [fix brief](../../../tools/nsh-lab/BRIEF.md)? Follow the b
 
 Change them in the same landing as the code:
 
-- You repair a listed defect: delete its row. You find one and don't repair it: add a row with what a person sees and how to see it.
+- You repair a listed defect: delete its row. Repaired in part: rewrite the row to what is left. You find one and don't repair it: add a row with what a person sees and how to see it.
 - You land, drop or park a change: change `parked-work.md`. You add a missing feature: change `not-in-this-cut.md`.
 - **A security lead never goes into the repository, which is public.** Tell the lead, who keeps `~/.openchamber-nsh/handover/security-open.md`.
 
@@ -50,7 +50,7 @@ Change them in the same landing as the code:
 cd ~/.openchamber-nsh/land/copies/my-topic
 ```
 
-One copy per task. If one with your name exists, look at `git status` there first: it may hold work that did not land. Stay on your base while you work, because the queue puts your change on top of what others land. Run `loop update` when you need their work or a command says that you both edited a file.
+One copy per task. If one with your name exists, look at `git status` there first: it may hold work that did not land. You may commit in the copy or leave the edits uncommitted: the queue takes everything since the copy left the branch and writes its own commit with your `-m`. Stay on your base while you work, because the queue puts your change on top of what others land. Run `loop update` when you need their work or a command says that you both edited a file.
 
 ### 2. See what is wrong
 
@@ -62,11 +62,15 @@ loop probe 'await side.click({ label: "Settings" })'
 
 A unit is a folder of `packages/nsh/units`. `compare` does not see borders, corners, shadows, icons or motion.
 
+Some units differ on a clean branch too, because React's reading holds parts that NSH draws as one: `file-position-editor` (94 differences), `code-mirror-editor`, `markdown-body-components`. Run the same command in a copy without edits before you believe such a row. What stands inside an editor needs `probe` or a scenario.
+
 ### 3. Write a short scenario of your own
 
 Take the closest file in `tools/nsh-lab/loop/scenarios`, or save your probe steps with `loop probe save FILE`. Keep it to the steps that show your change: a whole-suite scenario costs minutes for every edit. [How to write one](../../../tools/nsh-lab/loop/README.md#scenarios).
 
 Record what a person sees with `note`. Use `motion` for anything that opens, closes, moves or answers the pointer. Note only facts that stay the same from run to run.
+
+Keep the scenario in `tools/nsh-lab/loop/scenarios` if it guards the fix, and [refresh the inventory](references/commands.md#change-the-lab), which lists every file there. Otherwise keep it outside the copy.
 
 ### 4. Edit, then look again
 
@@ -75,9 +79,11 @@ loop test tests/ui/button.test.tsx                  # the test files of what you
 loop try tools/nsh-lab/loop/scenarios/composer.mjs --only recall
 ```
 
-`loop try` plays only NSH, against React's kept answer. It is the quick look after each edit and no proof for a landing. Play a new scenario with it until it reaches its end. After an edit of React, the server or Rust use `loop pair`.
+`loop try` plays only NSH, against React's kept answer. It is the quick look after each edit and no proof for a landing. Play a new scenario with it until it reaches its end. **Look at the picture after the first `same`**: the lines compare only what you noted. For a fill or a border, note the place of the text beside it too. After an edit of React, the server or Rust use `loop pair`.
 
 ### 5. Land
+
+Look for `Cut:` in `land status` first. If there is one and it does not name your copy, run the command below with `--no-submit` in place of `-m`, then read [A cut](references/landing.md#a-cut).
 
 ```sh
 land finish -m "fix(nsh): what a person sees" --test tests/ui/button.test.tsx --pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
@@ -95,9 +101,9 @@ Measured in December 2026. Ask `land status` for today's landing times.
 
 | Step | Time | Why |
 |---|---|---|
-| Edit to result with `loop try` | 14 to 17 s | Your files are bundled over a compiled base, and only NSH plays |
+| Edit to result with `loop try` | 14 to 36 s | Your files are bundled over a compiled base, and only NSH plays. Measured: 14 to 17 s with `composer.mjs --only recall`; 25.6 and 27.2 s with a scenario that itself waits about 10 s; 35.5 s with the same one when React had to play too, the first time and after an edit of the scenario |
 | One test file | 5 s, up to 38 s if it opens the whole chat | |
-| `loop pair`, one short scenario | 16 to 60 s | `motion` plays the apps one after the other |
+| `loop pair`, one short scenario | 16 to 60 s, 43 s with that same scenario | `motion` plays the apps one after the other |
 | Small landing from `land finish` | about 3 min at the median | The queue itself takes about a minute |
 | Rust of ours | 1 to 2 min for each step more | Cargo compiles our crate |
 | Engine patch | several minutes more | The patched crates and all that use them compile again |
@@ -110,8 +116,8 @@ So try an idea in TypeScript before Rust, name your tests and your scenario, and
 
 | Change | Proof |
 |---|---|
-| Small: looks, spacing, wording, one component | Its own tests and one pair, both in one `land finish`. No second round, no `--wide`, no reviewer |
-| Code shared by three or more screens, shared state, sync, security, engine patches, the landing tools, or over 150 lines outside tests | The same, `loop test --wide`, and one review of the finished diff |
+| Small: looks, spacing, wording, one component | Its own tests and one pair, both in one `land finish`. Add a test that fails without the fix. Where only the pair can see it, keep the scenario in the repository and say so in your report. No second round, no `--wide`, no reviewer |
+| Code shared by three or more screens, also when only one of them uses what you add, shared state, sync, security, engine patches, the landing tools, or over 150 lines outside tests | The same, `loop test --wide`, and one review of the finished diff |
 | Engine patch that moves text or changes the value of a field | The above and a trial on a Mac **before** landing. The web pair cannot show what AppKit does |
 | Markdown only | No pair and no tests. Land it with `land submit -m "docs(nsh): ..."`, because `land finish` asks for a pair here too |
 | A merge of main | A pair, then `land submit`. `land finish` refuses merges |
@@ -136,4 +142,5 @@ So try an idea in TypeScript before Rust, name your tests and your scenario, and
 
 - `packages/nsh/DOCUMENTATION.md` is over 300 KB. `grep -n '^#'` it and read one section. The same goes for `packages/nsh/DESKTOP.md`.
 - The nearest `DOCUMENTATION.md` under `packages/nsh/src/app/*` owns the rules of that part.
+- What an engine component accepts: `loop inspect 'grep -n -A40 "interface EditorStyles" packages/nsh/.nsh/types/nsh/base.d.ts'`. The types exist only on the server. If a style is in the types and does nothing, read the component in the [patched sources](references/engine-patches.md#write-a-patch).
 - How the lab works inside: [its documentation](../../../tools/nsh-lab/DOCUMENTATION.md).

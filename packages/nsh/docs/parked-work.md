@@ -1,58 +1,50 @@
 # Parked work
 
-Changes that are written and not on `port/nsh`, as of 28 December 2026. The state comes from `land stale`, the recorded pairs and the notes of their authors. Nothing was run again for this list.
+Changes that are written and not on `port/nsh`, as of 28 December 2026. The state comes from `land stale`, the recorded pairs, the notes of their authors, and each patch tried on `70bf7f3067` by Git alone. No parked change was built, tested or compared again for this list.
 
-**The only full original of each change is the uncommitted tree of its landing copy**, `~/.openchamber-nsh/land/copies/NAME` on the maintainer's Mac. Never reset, clean or drop such a copy. A second copy as a patch is `~/.openchamber-nsh/archive/parked-copies/NAME.patch.gz`; its first line names the base. To bring one back, in a fresh copy from `land copy`:
+Each change is saved in `~/.openchamber-nsh/parked/NAME` on the maintainer's Mac: `change.patch`, `base.txt` with its base commit and, where one is left, `scenario/`. Its landing copy may still be in `~/.openchamber-nsh/land/copies/NAME`. To bring one back:
 
 ```sh
-gzip -dc ~/.openchamber-nsh/archive/parked-copies/NAME.patch.gz | tail -n +2 | git apply -3
+~/.openchamber-nsh/land/land copy NAME-2 && cd ~/.openchamber-nsh/land/copies/NAME-2
+git apply -3 ~/.openchamber-nsh/parked/NAME/change.patch   # leaves conflict marks where it clashes
 ```
 
-`main-into-port` has no patch, because it is too large. `loop` and `land` are the commands of the [`nsh-dev` skill](../../../.agents/skills/nsh-dev/SKILL.md). If a [cut](../../../.agents/skills/nsh-dev/references/landing.md#a-cut) is on, the lead adds the name first.
+[main-into-port](#main-into-port) is saved in another form. `doc-trial-look` and the two Windows browser copies exist only as copies, so never clean or drop those. `loop` and `land` are the commands of the [`nsh-dev` skill](../../../.agents/skills/nsh-dev/SKILL.md). If a [cut](../../../.agents/skills/nsh-dev/references/landing.md#a-cut) is on, the lead adds the name first.
 
 Update this list in the landing that lands, drops or parks a change. `land stale` shows what is missing here.
 
 ## Every parked change, before it lands
 
-1. `loop update` in its copy.
+1. Bring it back as above, or `loop update` in its copy.
 2. Read the diff against what landed since its base.
 3. Run its tests and its pair again. Old results do not count for new files.
 4. If it is not trivial, one `review-changes` review of the finished diff.
-5. The command below. `S` is `~/.openchamber-nsh/archive/parked-scenarios`.
+5. The command below. Write `$P` as `~/.openchamber-nsh/parked`, or set it first: `P=~/.openchamber-nsh/parked`.
 
-## Ready, in this order
+## Finished on their base
 
-### interface-size-px-boxes-3
+### doc-trial-look
 
-Boxes, gaps and lists grow with Interface font size, as in React. 254 files, base `89761d1397`.
+A highlighted line in Files starts at the gutter, 6 px before its text, as in React, and so does an open Git change. The comment card and the edge of the gutter stand where React's do. 4 files, committed in its copy as `26660a0ce1` on `70bf7f3067`.
 
-- Proven on its base: the `interface-size.mjs` pair has no differences, its tests passed, `land finish --no-submit` said READY.
-- Left: the update and a recheck. A review scenario at 100% and 130% still had one difference before the last pair; look at it. The permission card's height limit follows the window at 100% too.
-
-```sh
-land finish -m 'fix(nsh): let boxes, gaps and lists grow with Interface font size as in React' --pair tools/nsh-lab/loop/scenarios/interface-size.mjs
-```
-
-### raw-html-picture-gap
-
-Gaps around pictures written as HTML in Markdown match React. 7 files with an engine patch, base `77dc576b54`. It goes right after the one above.
-
-- Proven on its base: the pair has no differences, READY.
-- Left: a review found that images split by blank lines, and images in footnotes, add 10.4 px. Repair that first. `split.mjs` and `readme.mjs` beside the scenario may show it.
+- Proven on its base: the `editor-line-fill.mjs` pair has no differences, 21 tests in 4 files and `loop gate` passed. `land finish` was never run.
+- Left: `loop test --wide` and one review, because `CodeMirrorEditor` is shared. The strip behind an open comment card still starts 6 px late and ends 2 px early: the engine cuts each block to the text area, so that needs an engine patch and can land apart. No test guards the fill, only the scenario. Not looked at: phones, a desktop package, long lines scrolled sideways.
 
 ```sh
-land finish -m 'fix(nsh): keep the gaps around HTML pictures in Markdown as in React' --pair S/raw-html-picture-gap/document-pictures.mjs
+land finish -m 'fix(nsh): start a highlighted line in Files at the gutter as in React' --test tests/ui/render-file-source-editor.test.tsx tests/ui/code-mirror-editor.test.tsx tests/ui/code-mirror-editor-git-hunks.test.tsx tests/ui/file-position-editor.test.tsx --pair tools/nsh-lab/loop/scenarios/editor-line-fill.mjs
 ```
+
+In the same landing the row `editor-line-fill-6px` of the [known defects](known-defects-and-differences.md) shrinks to the strip behind the comment card.
 
 ### closed-thinking-plain-preview
 
 A closed thinking row shows plain text without Markdown signs. 6 files with Rust, base `e9a6748639`.
 
 - Proven on its base: the pair has no differences on desktop and phone, READY.
-- Left: only the steps for every change.
+- Left: clashes in `mod.rs` and `needs-engine.ts`, and one review of the Rust.
 
 ```sh
-land finish -m 'fix(nsh): show plain text in a closed thinking row' --pair S/closed-thinking-plain-preview/thinking.mjs
+land finish -m 'fix(nsh): show plain text in a closed thinking row' --pair $P/closed-thinking-plain-preview/scenario/thinking.mjs
 ```
 
 ### one-model-button
@@ -60,17 +52,26 @@ land finish -m 'fix(nsh): show plain text in a closed thinking row' --pair S/clo
 The model and agent pickers are one button each on touch screens, and a held finger shows a background command in a tooltip. 5 files, base `05037199cb`.
 
 - Proven on its base: the pair has no differences on a phone and a tablet.
-- Left: it never went through `land finish --no-submit`. A separate picture scenario had one difference.
+- Left: applies without a clash. It never went through `land finish --no-submit`. A separate picture scenario had one difference.
 
 ```sh
-land finish -m 'fix(nsh): make the model and agent pickers one button each on touch screens' --pair S/one-model-button/touch.mjs
+land finish -m 'fix(nsh): make the model and agent pickers one button each on touch screens' --pair $P/one-model-button/scenario/touch.mjs
 ```
 
 ## After the main merge
 
 ### main-into-port
 
-Main up to version 2.12.1 (`39b3bfa64c`) merged into the port at `84294eb5aa`. About 5,800 files, an open merge without unmerged files.
+Main up to version 2.12.1 (`39b3bfa64c`) merged into the port at `84294eb5aa`. About 5,800 files, an open merge without unmerged files, in the copy `main-into-port`.
+
+It has a backup in `~/.openchamber-nsh/parked/main-into-port`: `HEAD` and `MERGE_HEAD` name the two parents, `worktree-vs-head.patch.gz` holds every changed file that Git knows, and `untracked.tgz` six new files. On 28 December these commands gave exactly the files of the copy, in a throwaway clone. If the copy is lost, in a fresh copy:
+
+```sh
+B=~/.openchamber-nsh/parked/main-into-port
+git checkout --detach "$(cat $B/HEAD)"
+git merge --no-commit --no-ff -s ours "$(cat $B/MERGE_HEAD)"
+gzip -dc $B/worktree-vs-head.patch.gz | git apply && tar xzf $B/untracked.tgz
+```
 
 - Proven on 27 December: the full suite with 18,565 passed and nothing new failing, 15 of 16 start scenarios, all 26 Settings pages, types and the bundle. The sixteenth, `typed-at-start`, also fails on the port without the merge.
 - Not run again after the last repair, in Settings > Snippets: the full suite and the start scenarios.
@@ -89,10 +90,10 @@ Play `start.mjs` before `whole.mjs`: the last pair is the one that counts. `land
 The card of a page, message or plan that an agent wants to share gets its recipients and sends them. On the branch the card in the chat is drawn but not connected. 22 files, base `15f43915f7`. It adds about 31 s to a web package, because the page's script is built with it. Desktop packages do not contain that script yet.
 
 - Proven on its base: the pair has no differences for pages, messages and plans on desktop and phone, READY.
-- Left: move it onto the merge. Main changed the same screens. `waiting-recipient-actions` creates the same file `recipient-time.ts`, so land one and update the other.
+- Left: after `waiting-recipient-actions`, which creates the same file `recipient-time.ts`. Main changed the same screens. Clashes in `DOCUMENTATION.md`, `PageRow.tsx`, `shared-page-card.tsx` and `react.jsonl.xz`: record that one again, never merge it. One review.
 
 ```sh
-land finish -m 'feat(nsh): connect the card of a shared page to its recipients' --pair S/shared-page-card/card.mjs
+land finish -m 'feat(nsh): connect the card of a shared page to its recipients' --pair $P/shared-page-card/scenario/card.mjs
 ```
 
 ### waiting-recipient-actions
@@ -100,19 +101,19 @@ land finish -m 'feat(nsh): connect the card of a shared page to its recipients' 
 Resend, Cancel, Dismiss and "Use a link", and the times, in the list of pages that wait for an answer. 9 files, base `d962c7f8dc`.
 
 - Proven on its base: the pair has no differences, with Ukrainian and German times.
-- Left: the same as above. `shared-phone-text-sizes` changes the same list for phones.
+- Left: applies without a clash today, but main changed the same screens. It goes before `shared-page-card`. `shared-phone-text-sizes` changes the same list for phones.
 
 ```sh
-land finish -m 'fix(nsh): wire the recipient actions and times of shared pages' --pair S/waiting-recipient-actions/actions.mjs
+land finish -m 'fix(nsh): wire the recipient actions and times of shared pages' --pair $P/waiting-recipient-actions/scenario/actions.mjs
 ```
 
 ## Waits for a decision or a review
 
 | Change | What it does | Waits for | Then |
 |---|---|---|---|
-| `markdown-link-favicons`, 13 files, engine patch | Site icons beside links in Markdown. The pair had no differences | The maintainer: the names of linked sites go to DuckDuckGo's icon service | Its scenario is gone. Write a new one, then `land finish -m 'feat(nsh): show site icons beside links in Markdown' --pair NEW` |
-| `undrawn-spacing`, 7 files | React's spacing after a page that cannot be drawn in the chat | The lead: one difference of 1 px has to be accepted or repaired | Its scenario is gone too. `land finish -m "fix(nsh): keep React's spacing after a page that cannot be drawn" --pair NEW` |
-| `editor-ssh-tabs`, 17 files, engine patch | Site icons on the Mac's browser panel tabs | A security review. The questions for it are in `~/.openchamber-nsh/handover/security-open.md`. Never run on a real Mac | `land finish -m 'feat(nsh): show site icons on browser panel tabs' --pair tools/nsh-lab/loop/scenarios/panel-tabs.mjs`, then a look on a Mac |
+| `markdown-link-favicons`, 13 files, engine patch | Site icons beside links in Markdown. The pair had no differences | The maintainer: the names of linked sites go to DuckDuckGo's icon service | Clashes in `view.rs`, `nsh.json`, `series`, `part-text.tsx` and `markdown-renderer-impl.tsx`, one review, then `land finish -m 'feat(nsh): show site icons beside links in Markdown' --pair $P/markdown-link-favicons/scenario/favicons.mjs`. The scenario may not be the last version that was played |
+| `undrawn-spacing`, 7 files | React's spacing after a page that cannot be drawn in the chat | The lead: one difference of 1 px has to be accepted or repaired | Clashes in 6 of its 7 files, so writing it again is probably shorter. `land finish -m "fix(nsh): keep React's spacing after a page that cannot be drawn" --pair $P/undrawn-spacing/scenario/page-gap.mjs`. The scenario may not be the last version that was played |
+| `editor-ssh-tabs`, 17 files, engine patch | Site icons on the Mac's browser panel tabs | A security review. The questions for it are in `~/.openchamber-nsh/handover/security-open.md`. Never run on a real Mac | A clash in `series`, a trial on a Mac, then `land finish -m 'feat(nsh): show site icons on browser panel tabs' --pair tools/nsh-lab/loop/scenarios/panel-tabs.mjs` |
 
 ## Windows browser panel
 
@@ -142,9 +143,9 @@ None of these may land on its present evidence.
 
 | Change | What it does | State |
 |---|---|---|
-| `shared-phone-text-sizes`, 4 files | Text sizes in the list of sent pages | READY on its base. `land finish -m 'fix(nsh): match text sizes of sent pages on phones' --pair S/shared-phone-text-sizes/sizes.mjs`, after `waiting-recipient-actions` |
-| `phone-extension-marks`, 4 files | Extension marks in the phone's chat list | Compared before its last edits. Its scenario is gone |
-| `w7-phone-task-text`, 10 files | Text sizes in the scheduled task editor | One difference left. Its scenario is gone |
+| `shared-phone-text-sizes`, 4 files | Text sizes in the list of sent pages | READY on its base. Clash only in the generated `page-classes.cases.json`: make it again with `bun tools/page-css/generate.mjs` through `loop sh`. `land finish -m 'fix(nsh): match text sizes of sent pages on phones' --pair $P/shared-phone-text-sizes/scenario/sizes.mjs`, after `waiting-recipient-actions` |
+| `phone-extension-marks`, 4 files | Extension marks in the phone's chat list | Compared before its last edits. Applies without a clash. The scenario of that pair is gone |
+| `w7-phone-task-text`, 10 files | Text sizes in the scheduled task editor | In its last pair the open lists were not read on the NSH side. Clashes in 5 files. It changes the shared `select.tsx` and `date-time.tsx`, so also `loop test --wide` and one review. `$P/w7-phone-task-text/scenario/final.mjs` is what is left of its scenarios |
 | `rtl-text-fields`, 2 files | What is left of the direction of Arabic and Hebrew fields | Do not land. The branch solved it another way |
 
 ## Owed by the lab
@@ -154,4 +155,4 @@ None of these may land on its present evidence.
 
 ## Safe to drop, after a last look
 
-At least four fifths of each is on the branch by another way: `stale-small-1`, `stale-small-2`, `lab-round-flaky`, `go-to-symbol`, `zoomed-picture-drag`, `phone-camera-capture`, `side-chat-permission-controls`, `w9-engine-tests`. `lab-proof-size` landed as `d99f7d646c`. `lab-oldtree` first has to prove that the stand-in `packages/nsh/scripts/nsh-zod.sh` can go. `win-clicks` stays until the driver steps `tray` and `hotkey` are landed from it.
+At least four fifths of each is on the branch by another way: `stale-small-1`, `stale-small-2`, `lab-round-flaky`, `go-to-symbol`, `zoomed-picture-drag`, `phone-camera-capture`, `side-chat-permission-controls`, `win-clicks`. `lab-proof-size` landed as `d99f7d646c`. `lab-oldtree` first has to prove that the stand-in `packages/nsh/scripts/nsh-zod.sh` can go. `w9-engine-tests` landed in part as `19c83405c5`; do not land the rest, a patch of it is kept.

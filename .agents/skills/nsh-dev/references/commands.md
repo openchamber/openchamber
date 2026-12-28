@@ -22,7 +22,7 @@
 | Run a command on the server | `loop sh 'COMMAND'`, `loop inspect 'COMMAND'` to read without sending edits |
 | Move to the newest base | `loop update`, `--marks` after an overlap, old folders in `loop saved` |
 | Land | `land finish -m "..."`, `land submit -m "..."` |
-| Which proofs still count | `land kept` |
+| Which proofs still count | `land kept`. No output: it knows of none, so `land finish` runs them all |
 | What a reviewer reads | `land review` |
 | Find forgotten work | `land stale` |
 | Differences found after a landing | `land news` |

@@ -2,7 +2,7 @@
 
 Taken on 28 December 2026 from the notes of the port and matched with the titles of what landed until `63a6c260d0`. **Nothing here was replayed for this list.** An entry can be repaired already, so the first step is always to see it on today's branch:
 
-- looks: `loop compare UNIT`
+- looks: `loop compare UNIT`, or a scenario for a border, an icon or what stands inside an editor
 - behavior: `loop probe start`, then the steps in the entry
 - a desktop entry: on a package, through the owner of that machine
 
@@ -71,7 +71,7 @@ Not a defect but slow: the first start of a new Windows package, because Defende
 | `side-return-older-text` | One chat shown in two places can keep older text after one of them closes, until the next read | No known steps | Read |
 | `side-row-own-signals` | A side panel row can stop updating after the main chat leaves the same session | No way found to reach it | Read |
 | `plan-source-comment-looks` | The comment field in a plan's source has the code font, rows of 24 px instead of 20 and an empty strip below | Project knowledge > Plans > a plan > eye off, comment on a line | Seen |
-| `editor-line-fill-6px` | A highlighted line in Files starts at the text, in React 6 px before it | Open a file, comment on a line | Seen |
+| `editor-line-fill-6px` | A highlighted line in Files starts at the text, in React 6 px before it | Open a file, comment on a line | Seen. Repaired in the parked [`doc-trial-look`](parked-work.md#doc-trial-look) except for the strip behind an open comment card |
 | `hunk-pill-cut-one-line` | The Stage and Revert pill of a one-line diff is cut at its lower edge | Git, a file with one changed line | Read |
 | `hunk-pill-blocks-clicks` | An invisible box around that pill takes clicks on the code below | The same, with comments on | Read |
 | `menu-size-one-pixel` | Some menus and one Settings button are 1 to 2 px off React | `loop pair` of the display menu at 1454 px | Seen |
@@ -133,6 +133,7 @@ These come from a sweep of old tasks on 27 December. Their copies are gone or ne
 | The message field does not get the focus back when the person returns from another app. Seen in four starts driven by a script, never by hand | switch to another app and back, type |
 | Quitting during an install on an SSH machine and connecting again within about 13 s gives an npm error, ENOTEMPTY. A later try works | an SSH machine without OpenChamber |
 | Windows: Redo right after a corrected word brings the correction back until the next letter | correct a word from the menu, Ctrl+Z, Ctrl+Y |
+| Five rare shapes of pictures written as HTML in Markdown keep wrong gaps after `9d1519773e`. Its author did not write down which | a Markdown document with `<img>` in unusual places, by a pair with React |
 | A long link in a narrow message chip overflows | a prompt with a long URL in a narrow window |
 | Toggling a comment from a quote, pinning a chat into a folder | the menus of both |
 | The item preview draws itself again every 0.3 s | a draft of the repair in `packages/ui` is `ui-referenceCache-stable-fallbacks.patch` in `~/.openchamber-nsh/salvage` |

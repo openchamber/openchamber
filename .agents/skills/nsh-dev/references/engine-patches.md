@@ -13,7 +13,7 @@ A patch outside a `series` is applied by nobody. It is a pull request for the NS
 
 ## Write a patch
 
-1. `loop sh 'sh packages/nsh/scripts/nsh-patches.sh'` makes the patched sources on the server, under `nsh-patched-*/current`. The script overwrites that folder, so copy your edits out before you run it again.
+1. `loop sh 'sh packages/nsh/scripts/nsh-patches.sh'` makes the patched sources on the server and prints nothing. They are in `$OPENCHAMBER_NSH_HOME/nsh-patched-VERSION/current/crates`: `loop inspect 'ls -d $OPENCHAMBER_NSH_HOME/nsh-patched-*/current/crates'` names the folder. To read only, use what is there and skip the script. The script overwrites that folder, so copy your edits out before you run it again.
 2. Name the file for what it does, without a number: `list-late-rows-below-sticky.patch`. Add its line to `series`. Two authors' additions merge by themselves. The order of old lines is not yours to change.
 3. Put a note beside it with the same name and `.md`: what a person saw, the cause in the engine, what the patch changes, and how it is tested. It is also the text of the pull request to the NSH team.
 4. A new prop is declared beside the patch in `NAME.d.ts`, because the types come with the pinned release.

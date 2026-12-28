@@ -15,6 +15,10 @@ What a person who knows OpenChamber will miss in the NSH app, as of 28 December 
 | Phones: iOS, Android and phone layouts beyond what landed | Parked by the maintainer's order of work | The desktop cut |
 | Page elements in place of the canvas on the web (`?page-dom`) | Landed and off. Files, Board and the first opening of a chat are slower with it than in React | Speed, then Safari, Firefox and phones |
 
+## Missing in the lab
+
+`loop` has had no command that times speed since 27 December 2026: `loop pair --timing` was removed. `--profile` shows where the time goes, not how long it takes. Agree with the lead on what measures a speed change.
+
 ## Never shown by a script
 
 Each needs a person once per system: dictation into the message, a note, a todo and a comment with a real microphone; dead keys and input methods; copying and dragging a file from Finder; the caret on a screen that is not Retina; typing outside a field with the real Ukrainian layout.

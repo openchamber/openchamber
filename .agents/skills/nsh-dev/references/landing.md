@@ -43,4 +43,4 @@ Otherwise finish with `land finish --no-submit`, keep the copy and send the lead
 
 ## Before you leave
 
-`land stale` lists copies with work that is not on the branch. Every edit there is uncommitted, so `land drop --discard` loses it. Name each such copy, what is proven and what is left in your report.
+`land stale` lists copies with work that is not on the branch. It leaves out copies used in the last two hours, so name your own yourself. The work exists only in the copy, so `land drop --discard` loses it. Name each such copy, what is proven and what is left in your report.
