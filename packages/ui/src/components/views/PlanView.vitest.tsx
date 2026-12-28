@@ -10,6 +10,7 @@ type PlanFixture = {
   stored: { raw: string; progress?: { done: number; total: number }; failContext: boolean };
   writes: string[];
   requests: string[];
+  releaseContext: (fail?: boolean) => void;
 };
 
 const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, options: {
@@ -17,6 +18,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   viewMode?: 'edit' | 'preview';
   progress?: { done: number; total: number };
   cachedProgress?: { done: number; total: number };
+  holdContext?: boolean;
 } = {}) => {
   const dom = new Window({ url: 'http://runtime.test' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -42,6 +44,8 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   const planLink = () => ({ ...planBase(), progress: stored.progress });
   const writes: string[] = [];
   const requests: string[] = [];
+  let contextGate: Promise<boolean> | null = null;
+  let releaseContext: (fail?: boolean) => void = () => {};
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime.test');
     requests.push(`${url.pathname}${url.search}`);
@@ -59,6 +63,11 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
       return Response.json({ ...planBase(), raw: stored.raw, body: stored.raw, path: null });
     }
     if (url.pathname.startsWith('/api/project-context/')) {
+      const gate = contextGate;
+      if (gate) {
+        contextGate = null;
+        if (await gate) return Response.json({ error: 'offline' }, { status: 503 });
+      }
       if (stored.failContext) return Response.json({ error: 'offline' }, { status: 503 });
       return Response.json({ notes: [], todos: [], plans: [planLink()], sharedPlansDir: null });
     }
@@ -87,13 +96,16 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
       await act(async () => { await useProjectContextStore.getState().load(projectRef, { force: true }); });
       stored.progress = progress;
     }
+    if (options.holdContext) {
+      contextGate = new Promise<boolean>((resolve) => { releaseContext = (fail) => resolve(fail === true); });
+    }
     await act(async () => root.render(<I18nProvider><ThemeSystemProvider><RuntimeAPIContext.Provider value={apis}>
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory="/plan-fixture">
         <PlanView savedProjectPlan={{ projectRef, planId: 'A' }} />
       </SyncProvider>
     </RuntimeAPIContext.Provider></ThemeSystemProvider></I18nProvider>));
     await wait(30);
-    await run({ host, wait, stored, writes, requests });
+    await run({ host, wait, stored, writes, requests, releaseContext });
   } finally {
     await act(async () => root.unmount());
     useProjectContextStore.getState().reset();
@@ -198,6 +210,50 @@ test('an open plan shows current server progress on first display over a stale c
     raw: '# Plan A\n\n## Steps\n\n- [x] One\n- [x] Two\n- [ ] Three\n\nFresh on disk',
     progress: { done: 2, total: 3 },
     cachedProgress: { done: 1, total: 3 },
+  });
+});
+
+test('a standalone open plan refreshes progress when connectivity returns during its first context read', async () => {
+  const { useProjectContextStore } = await import('@/stores/useProjectContextStore');
+  const projectRef = { id: 'plan-fixture', path: '/plan-fixture' };
+  await withPlanView(async ({ host, wait, requests, releaseContext }) => {
+    const contextReads = () => requests.filter((path) => /^\/api\/project-context\/[^/]+$/.test(path)).length;
+    const planReads = () => requests.filter((path) => path.endsWith('/plans/A')).length;
+    for (let turn = 0; turn < 20 && (
+      !host.querySelector('.typography-markdown-body')?.textContent?.includes('Fresh on disk')
+      || planReads() < 2
+      || contextReads() < 2
+      || !useProjectContextStore.getState().getEntry(projectRef).loading
+    ); turn += 1) {
+      await wait(10);
+    }
+    expect(host.querySelector('.typography-markdown-body')?.textContent).toContain('Fresh on disk');
+    expect(planReads()).toBe(2);
+    expect(host.textContent).toContain('1/3');
+    expect(useProjectContextStore.getState().getEntry(projectRef).loading).toBe(true);
+    const readsWhileHeld = contextReads();
+
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    for (let turn = 0; turn < 20 && planReads() < 3; turn += 1) await wait(10);
+    expect(planReads()).toBe(3);
+
+    await act(async () => { releaseContext(true); });
+    for (let turn = 0; turn < 20 && (
+      contextReads() < readsWhileHeld + 1
+      || useProjectContextStore.getState().getEntry(projectRef).loading
+      || useProjectContextStore.getState().getEntry(projectRef).error
+    ); turn += 1) {
+      await wait(10);
+    }
+
+    expect(host.textContent).toContain('2/3');
+    expect(useProjectContextStore.getState().getEntry(projectRef).error).toBeNull();
+    expect(contextReads()).toBe(readsWhileHeld + 1);
+  }, {
+    raw: '# Plan A\n\n## Steps\n\n- [x] One\n- [x] Two\n- [ ] Three\n\nFresh on disk',
+    progress: { done: 2, total: 3 },
+    cachedProgress: { done: 1, total: 3 },
+    holdContext: true,
   });
 });
 

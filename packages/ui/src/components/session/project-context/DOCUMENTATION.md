@@ -287,7 +287,7 @@ plan or returning to the list restarts the panel's observer with a fresh read;
 the panel marks its `PlanView` as already observed so opening one does not fetch
 twice. A `PlanView` opened outside the panel (a phone's fullscreen plan or a
 pinned plan) refreshes its owner's context on its first visible, online
-observer read and retries after a failed refresh on a later observer read.
+observer read, when a refresh is still in flight, and after a failed refresh.
 Every open plan refreshes the same counts whenever it accepts an external edit,
 whether an event, file watch or poll finds it, keeping the title and list
 counts current even while the list is hidden. The answer carries counts, never

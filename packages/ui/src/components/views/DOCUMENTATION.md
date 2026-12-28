@@ -40,9 +40,9 @@ stores own durable state and shared caches.
   so debounce cancellation cannot lose typing or race the reload.
 - A plan missing on initial read stays unsaveable so the editor cannot recreate
   a deleted document. A `PlanView` opened outside its panel refreshes its owner's
-  project context on its first visible, online observer read and retries a
-  failed refresh on a later observer read, while a panel-owned view leaves the
-  initial refresh to its panel. Every open plan refreshes the context when it
+  project context on its first visible, online observer read, when a refresh is
+  still in flight, and after a failed refresh, while a panel-owned view leaves
+  the initial refresh to its panel. Every open plan refreshes the context when it
   accepts an external update of clean text, whether an event, file watch or
   poll finds it; server-side progress stays current, unsaved edits retain
   priority, and a failed refresh keeps the last snapshot. A move waits for a

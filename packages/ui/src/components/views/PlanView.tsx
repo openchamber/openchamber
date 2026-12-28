@@ -504,10 +504,9 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     };
     let firstRead = true;
     const release = observeProjectContext(savedPlanProjectRef, () => {
-      if (!projectContextObserved && (firstRead || useProjectContextStore.getState().getEntry(savedPlanProjectRef).error)) {
-        firstRead = false;
-        void refreshContext();
-      }
+      const { loading, error } = useProjectContextStore.getState().getEntry(savedPlanProjectRef);
+      if (!projectContextObserved && (firstRead || loading || error)) void refreshContext();
+      firstRead = false;
       return poll();
     });
     let interval = window.setInterval(() => { void poll(); }, 2000);
