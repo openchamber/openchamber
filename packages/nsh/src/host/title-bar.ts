@@ -11,8 +11,8 @@ import { track } from "../state/bind";
 import { dialogOpen } from "../ui/dialog/open-dialogs";
 import { menuOpen } from "../ui/dropdown-menu/menu-window-dismiss";
 import { rem } from "../ui/root-size";
-import { macWindowTitleBar, macosMajorOf, titleBarLayout } from "./title-bar-layout";
-import type { TitleBarChrome, TitleBarLayout } from "./title-bar-layout";
+import { dragsByWholeBody, macWindowTitleBar, macosMajorOf, titleBarLayout } from "./title-bar-layout";
+import type { StartScreen, TitleBarChrome, TitleBarLayout } from "./title-bar-layout";
 import { desktopWindowsAvailable as desktopAvailable } from "./desktop-windows";
 import { appPage } from "./page";
 import { windowOverlay } from "./window-overlay";
@@ -53,6 +53,8 @@ export function currentTitleBar(): TitleBarLayout {
 }
 
 export const windowDragEnabled = (): boolean => (desktopAvailable || windowOverlay() !== null) && !dialogOpen() && !menuOpen();
+
+export const startScreenDrag = (screen: StartScreen) => (dragsByWholeBody(screen) ? { windowDrag: windowDragEnabled() } : undefined);
 
 export const needsResizeEdges = (): boolean =>
   platform.os === "linux" && titleBarChrome() === "frameless" && windowState()?.mode === "normal";

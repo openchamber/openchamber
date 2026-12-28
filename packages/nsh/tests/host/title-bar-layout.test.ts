@@ -1,12 +1,17 @@
 import { describe, expect, test } from "nsh/test";
 
-import { macosMajorOf, macWindowTitleBar, titleBarLayout } from "../../src/host/title-bar-layout";
+import { dragsByWholeBody, macosMajorOf, macWindowTitleBar, titleBarLayout } from "../../src/host/title-bar-layout";
 import { overlayInsets } from "../../src/host/window-overlay";
 
 const mac = { chrome: "mac", macosMajor: 26, lightsShown: true, direction: "ltr", controlsSide: "right" } as const;
 const frameless = { ...mac, chrome: "frameless", lightsShown: false } as const;
 
 describe("title bar layout", () => {
+  test("before the chat only the chooser drags the window by its body, every other screen by the title bar strip", () => {
+    const screens = ["starting", "looking", "connected", "recovery", "chooser"] as const;
+    expect(screens.filter(dragsByWholeBody)).toEqual(["chooser"]);
+  });
+
   test("macOS keeps the header clear of the window buttons, and gives the room back in full screen", () => {
     expect(titleBarLayout(mac)).toMatchObject({ height: 44, startInset: 88, headerEnd: 10 });
     expect(titleBarLayout({ ...mac, lightsShown: false })).toMatchObject({ height: 44, startInset: 12, headerEnd: 10 });

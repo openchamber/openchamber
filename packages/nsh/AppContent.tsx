@@ -177,7 +177,7 @@ export function Shell() {
     );
   };
   if (titleBarChrome() !== "frameless") return screen();
-  const integratedTitleBar = () => !replay && !diagnostics && !phoneSurface() && view() === "app";
+  const integratedTitleBar = () => !replay && !diagnostics && !phoneSurface() && view() === "app" && shownConnection() !== null;
   return (
     <View class="relative flex-1 bg-background text-[1rem] leading-[1.5] font-normal text-foreground antialiased">
       {!integratedTitleBar() ? (

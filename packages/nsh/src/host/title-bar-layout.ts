@@ -8,6 +8,10 @@ import type { WindowOverlay } from "./window-overlay";
 
 export type TitleBarChrome = "mac" | "frameless" | "system" | "none";
 
+export type StartScreen = "starting" | "looking" | "connected" | "recovery" | "chooser";
+
+export const dragsByWholeBody = (screen: StartScreen): boolean => screen === "chooser";
+
 export type TitleBarInput = {
   chrome: TitleBarChrome;
   macosMajor: number;

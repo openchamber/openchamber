@@ -10,7 +10,7 @@ import { probeMobileServer } from "../app/mobile-connect/server-probe";
 import { readMobileSavedConnections } from "../app/mobile-connect/saved-connections";
 import { askPageServerDirectly } from "../host/fetch";
 import { phoneSurface } from "../host/phone-surface";
-import { currentTitleBar, windowDragEnabled } from "../host/title-bar";
+import { currentTitleBar, startScreenDrag, windowDragEnabled } from "../host/title-bar";
 import { connectAppWindow, openDefaultHost } from "../app/connection/host-actions";
 import { onAnotherServer, serverConnection } from "../app/connection/server-connection";
 import type { WindowRequest } from "../desktop/window-request";
@@ -241,7 +241,7 @@ export function DiscoveringScreen() {
     );
   }
   return (
-    <View desktop={{ windowDrag: windowDragEnabled() }} class="flex-1 items-center justify-center bg-background">
+    <View desktop={startScreenDrag("starting")} class="flex-1 items-center justify-center bg-background">
       <Text class="text-[13px] text-muted-foreground">{status().state === "connecting" ? "Connecting to OpenChamber…" : "Starting the local OpenChamber server…"}</Text>
     </View>
   );

@@ -2,7 +2,7 @@ import { cleanup, effect, signal, View } from "nsh";
 import type { Accessor } from "nsh";
 import type { LocalServer, Status } from "openchamber-native";
 
-import { windowDragEnabled } from "../../host/title-bar";
+import { startScreenDrag } from "../../host/title-bar";
 import { ChooserScreen } from "../../ui/chooser-screen";
 import { DesktopConnectionRecovery } from "../../ui/desktop-connection-recovery";
 
@@ -80,7 +80,7 @@ export function OnboardingHost(props: OnboardingHostProps) {
     const current = phase();
     if (current === "chooser") {
       return (
-        <View testID={props.testID} desktop={{ windowDrag: windowDragEnabled() }} class="flex-1 bg-background text-foreground">
+        <View testID={props.testID} desktop={startScreenDrag(current)} class="flex-1 bg-background text-foreground">
           <ChooserScreen
             testID={part(props.testID, "chooser")}
             localAvailable
@@ -96,7 +96,7 @@ export function OnboardingHost(props: OnboardingHostProps) {
       const server = connection.status().server;
       const redacted = connection.redact(server);
       return (
-        <View testID={props.testID} desktop={{ windowDrag: windowDragEnabled() }} class="flex-1 bg-background text-foreground">
+        <View testID={props.testID} desktop={startScreenDrag(current)} class="flex-1 bg-background text-foreground">
           <DesktopConnectionRecovery
             testID={part(props.testID, "recovery")}
             variant="remote-unreachable"
@@ -109,6 +109,6 @@ export function OnboardingHost(props: OnboardingHostProps) {
         </View>
       );
     }
-    return <View testID={part(props.testID, current)} desktop={{ windowDrag: windowDragEnabled() }} class="flex-1 bg-background" />;
+    return <View testID={part(props.testID, current)} desktop={startScreenDrag(current)} class="flex-1 bg-background" />;
   };
 }

@@ -112,6 +112,7 @@ A tracker item can start in its mapped project or an override. The worktree adap
 
 - macOS hides the system bar and keeps the window buttons, at Electron's `trafficLightPosition`: the same point, the close button's top left corner from the window's. The bar's `height` is the header's, so the buttons' container reaches down to them.
 - Windows and Linux without a native frame use `WindowsWindowControls`. `AppShell` integrates the buttons in its header; the window's shared wrapper supplies a draggable bar with the same buttons on every other screen. The wrapper also supplies `WindowResizeEdges` on Linux. Windows resizes a frameless window itself.
+- Before the chat only the title bar strip drags and zooms the window, except on the chooser, which React drags by its whole body (`startScreenDrag`). On macOS the engine drags the hidden bar where no view sets `windowDrag`, so a full-window screen leaves the prop out. `false` would turn the strip off too.
 - A control inside a drag region needs `windowDrag: false` only when it takes no press (the title, a draft's tab): a view with a press handler is excluded already.
 - The window buttons' side is physical: in a right-to-left interface the 88 pt go to the header's end.
 
