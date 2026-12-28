@@ -1174,7 +1174,8 @@ skips it, the card shows no load status, and it takes no options: OpenCode reads
 package to install. The Git forms are the ones OpenCode 2 documents — the
 hosted shortcuts (`github:`, `gitlab:`, `bitbucket:`, `gist:`), the `git+`
 transports (`git+https://`, `git+ssh://`, `git+file://`) and bare `git://`,
-each with an optional `#ref` and npm `::path:` subdirectory. A Git spec must
+each with an optional `#ref` and npm `::path:` subdirectory, and optionally the
+package name in front (`name@git+https://…`). A Git spec must
 not reach the npm registry: the registry answers 405 to a name containing a
 colon, which the UI reads as an unreachable registry, and a Git spec has no npm
 version to check for updates. The registry route returns `git-ok` for such a

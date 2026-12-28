@@ -161,6 +161,15 @@ describe('isGitSpec', () => {
     expect(spec.parsedKindForSpec('git@github.com:acme/opencode-plugin.git')).toBe('git');
   });
 
+  test('accepts a package name in front of a git spec', () => {
+    expect(spec.isGitSpec('plugin@git+file:///srv/plugins/opencode-plugin#main')).toBe(true);
+    expect(spec.isGitSpec('plugin@git+https://github.com/acme/opencode-plugin.git#main')).toBe(true);
+    expect(spec.isGitSpec('@acme/plugin@git+ssh://git@github.com/acme/opencode-plugin.git')).toBe(true);
+    expect(spec.isGitSpec('plugin@git@github.com:acme/opencode-plugin.git')).toBe(true);
+    expect(spec.isGitSpec('plugin@github:acme/opencode-plugin')).toBe(true);
+    expect(spec.isGitSpec('plugin@acme/opencode-plugin')).toBe(true);
+  });
+
   test('does not claim npm specs, paths, or a bare URL', () => {
     expect(spec.isGitSpec('foo')).toBe(false);
     expect(spec.isGitSpec('@scope/foo@1.2.3')).toBe(false);
@@ -168,6 +177,9 @@ describe('isGitSpec', () => {
     expect(spec.isGitSpec('./local.js')).toBe(false);
     // A bare https URL is not one of the documented git forms.
     expect(spec.isGitSpec('https://github.com/acme/opencode-plugin.git')).toBe(false);
+    expect(spec.isGitSpec('plugin@https://github.com/acme/opencode-plugin.git')).toBe(false);
+    expect(spec.isGitSpec('plugin@npm:@acme/opencode-plugin@1.2.3')).toBe(false);
+    expect(spec.isGitSpec('plugin@file:../opencode-plugin')).toBe(false);
   });
 });
 
@@ -177,6 +189,7 @@ describe('parsedKindForSpec', () => {
     // the registry with the literal spec and reported it unreachable.
     expect(spec.parsedKindForSpec('github:acme/opencode-plugin')).toBe('git');
     expect(spec.parsedKindForSpec('git+ssh://git@github.com/acme/plugin.git#main')).toBe('git');
+    expect(spec.parsedKindForSpec('@acme/plugin@git+ssh://git@github.com/acme/plugin.git#main')).toBe('git');
   });
 
   test('classifies OpenCode 2 control entries, which name no package', () => {

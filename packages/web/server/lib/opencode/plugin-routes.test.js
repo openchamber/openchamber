@@ -297,6 +297,19 @@ describe('opencode plugin routes', () => {
     expect(getNpmInfo).not.toHaveBeenCalled();
   });
 
+  test('GET /registry reports a Git spec with a package name in front as Git', async () => {
+    const getNpmInfo = mock(async () => ({ ok: false, status: 404, error: 'Package not found in the registry' }));
+    createRegistryApp(getNpmInfo);
+
+    const gitSpec = 'my-unpublished-plugin@git+file:///srv/plugins/opencode-plugin#main';
+    const response = await request(app)
+      .get(`/api/config/plugins/registry?specs=${encodeURIComponent(gitSpec)}`)
+      .expect(200);
+
+    expect(response.body.results).toEqual([{ kind: 'git-ok', spec: gitSpec }]);
+    expect(getNpmInfo).not.toHaveBeenCalled();
+  });
+
   test('GET /registry skips control entries without querying npm', async () => {
     // `-hooks` disables a plugin; querying npm for it answered 404 and the card
     // showed it as an invalid plugin.
