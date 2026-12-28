@@ -370,10 +370,9 @@ describe('when to link', () => {
     expect(entries[MEMORY]).toBe('');
   });
 
-  test('says the ok/data wrapper is tools.openchamber only and MCP tools return their payload as-is', () => {
-    expect(WAIT_GUIDANCE).toContain('check ok before data. That wrapper is tools.openchamber only');
-    expect(WAIT_GUIDANCE).toContain('bm_read is flat');
-    expect(WAIT_GUIDANCE).toContain('bm_search is {result:{results}}');
+  test('says the ok/data wrapper covers every OpenChamber tool and no MCP tool', () => {
+    expect(WAIT_GUIDANCE).toContain('tools.openchamber and tools.openchamber_* return a JSON string: JSON.parse it, check ok before data.');
+    expect(WAIT_GUIDANCE).toContain('Other tools, MCP included, have no such wrapper');
   });
 
   test('control actions share the Code Mode call path and leave subagent work alone', () => {
