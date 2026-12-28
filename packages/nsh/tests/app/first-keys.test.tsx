@@ -4,6 +4,7 @@ import type { App } from "nsh/test";
 const EARLY = "id:desktop-first-keys";
 const FIELD = "id:composer-input";
 const PASSWORD = "id:gate-password";
+const EDGES = ["id:edge", "id:tab-stop-edge", "id:column-edge"];
 
 const press = async (app: App, keys: string[]) => {
   for (const key of keys) await app.keyboard.press(key);
@@ -89,7 +90,7 @@ for (const platform of ["macos", "windows"] as const) {
     await app.waitUntil(() => app.value(FIELD) === "ab");
   });
 
-  for (const place of ["id:plain", ...(platform === "macos" ? ["id:scroll-bar"] : []), "id:chat-text", "text:Connecting to OpenChamber…"]) {
+  for (const place of ["id:plain", ...(platform === "macos" ? ["id:scroll-bar"] : []), "id:chat-text", "text:Connecting to OpenChamber…", ...EDGES]) {
     test(`a click on ${place} before the message field exists keeps the letters around it on ${platform}`, async () => {
       const app = await start();
       await press(app, ["a", "b"]);
@@ -105,6 +106,41 @@ for (const platform of ["macos", "windows"] as const) {
       await press(app, ["f"]);
       await app.waitUntil(() => app.value(FIELD) === "abcdef");
     });
+  }
+
+  for (const edge of EDGES) {
+    test(`a drag of ${edge} before the message field exists keeps the letters around it on ${platform}`, async () => {
+      const app = await start();
+      await press(app, ["a", "b"]);
+      await app.dragAndHold(edge, { x: 20, y: 0 });
+      await app.clock.runFor(400);
+      await app.drop();
+      await app.clock.runFor(60);
+      await press(app, ["c"]);
+      await app.host.send("shell");
+      await app.host.send("composer");
+      await app.waitUntil(() => app.value(FIELD) === "abc");
+    });
+  }
+
+  for (const edge of EDGES) {
+    for (const gap of [0, 1, 20]) {
+      test(`a letter ${gap} ms after a drag of ${edge} that the message field came in follows the early ones on ${platform}`, async () => {
+        const app = await start();
+        await app.host.send("shell");
+        await app.waitFor("text:Shell");
+        await press(app, ["a", "b"]);
+        await app.dragAndHold(edge, { x: 30, y: 0 });
+        await app.clock.runFor(40);
+        await app.host.send("composer");
+        await app.clock.runFor(60);
+        expect(app.value(FIELD)).toBe("ab");
+        await app.drop();
+        await app.clock.runFor(gap);
+        await press(app, ["c"]);
+        await app.waitUntil(() => app.value(FIELD) === "abc");
+      });
+    }
   }
 
   test(`letters typed only after a click on plain space reach the message field on ${platform}`, async () => {

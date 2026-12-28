@@ -1,6 +1,7 @@
 import { cleanup, createAnimatedValue, platform, Text, View } from "nsh";
 
 import { MIN_COLUMN_PX } from "./column-resize-handle.states";
+import { edgePress } from "./edge-press";
 
 export type ColumnResizeHandleProps = {
   label: string;
@@ -9,6 +10,7 @@ export type ColumnResizeHandleProps = {
   onResizeEnd: (width: number) => void;
   onReset: () => void;
   rtl?: boolean;
+  tabStop?: boolean;
   testID?: string;
 };
 
@@ -30,7 +32,9 @@ export function ColumnResizeHandle(props: ColumnResizeHandleProps) {
   return (
     <View
       testID={props.testID}
+      {...edgePress}
       role="adjustable"
+      focusable={props.tabStop ?? false}
       accessibilityLabel={props.label}
       accessibilityValue={{ text: `${Math.round(props.width)}` }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}

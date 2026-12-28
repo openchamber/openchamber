@@ -1,8 +1,8 @@
-import { cleanup, inputModality, platform, signal, untracked, View } from "nsh";
+import { cleanup, effect, inputModality, platform, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import type { JSX, MouseEvent, ViewRef } from "nsh";
 
-import { messageFieldHasKeyboard } from "../host/focus";
+import { focusedField, messageFieldHasKeyboard } from "../host/focus";
 
 type Takes = (text: string, removed: string, waits?: boolean) => boolean;
 
@@ -24,7 +24,7 @@ let hasFocus = false;
 let landing: ReturnType<typeof setTimeout> | undefined;
 let arriving: ReturnType<typeof setTimeout> | undefined;
 let pressing = false;
-let press: { onNothing: boolean; held: boolean; released: boolean } | null = null;
+let press: { onNothing: boolean; held: boolean; released: boolean; onChatText?: boolean } | null = null;
 let focusInside = false;
 let focusOnChatText = false;
 let chatTextSelected = false;
@@ -86,11 +86,11 @@ const pressStarted = () => {
   if (macos || pressing) awaitPress();
 };
 
-const pressedNothing = () => {
+export const pressedNothing = (): void => {
   if (press) press.onNothing = true;
 };
 
-const pressEnded = () => {
+export const pressEnded = (): void => {
   if (!press) return;
   press.held = false;
   handOver();
@@ -119,6 +119,13 @@ const focusArrived = () => {
   else handOver();
 };
 
+const messageFieldCame = () => {
+  if (handedOver || !takes || press?.onChatText) return;
+  pressing = false;
+  if (press) press.onNothing = false;
+  handOver();
+};
+
 const focusCameInside = () => {
   focusInside = true;
   if (messageFieldHasKeyboard()) return;
@@ -135,6 +142,7 @@ export const scrollBarPressed = (): void => {
 
 export const chatTextTookFocus = (has: boolean, takesLetters: boolean): void => {
   focusOnChatText = has && takesLetters;
+  if (has && press) press.onChatText = true;
   if (!has) awaitPress();
 };
 
@@ -163,6 +171,9 @@ export function giveFirstKeys(next: Takes): void {
 export function FirstKeys() {
   if (untracked(shown)) ending = setTimeout(end, COMPOSER_WAIT_MS);
   cleanup(end);
+  effect(() => {
+    if (focusedField()?.messageField) untracked(messageFieldCame);
+  });
   return <>{() => shown() ? (
     <View accessibilityElementsHidden class="pointer-events-none absolute bottom-0 left-1/2 h-5 w-px overflow-hidden opacity-0">
       <Input testID="desktop-first-keys" ref={(node) => { field = node; }} autoFocus multiline autoCorrect={false} autoCapitalize="none"

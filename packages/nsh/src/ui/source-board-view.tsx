@@ -10,6 +10,7 @@ import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
 import { DROPDOWN_TRIGGER_FILL } from "./dropdown-trigger/dropdown-trigger";
 import { HairlineLight, HairlineRing } from "./edge";
+import { edgePress } from "./edge-press";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
@@ -225,39 +226,42 @@ function ResizeHandle(props: { id?: string; width: () => number; rtl: boolean; c
     active.set(false);
   };
   cleanup(stop);
-  return <View
-    testID={props.id}
-    role="adjustable"
-    focusable
-    accessibilityLabel={t("sourceBoard.list.resize")}
-    accessibilityValue={{ now: props.width() }}
-    captureKeys={["ArrowLeft", "ArrowRight", "Shift+ArrowLeft", "Shift+ArrowRight"]}
-    onKeyDown={({ key, modifiers }) => {
-      if (key !== "ArrowLeft" && key !== "ArrowRight") return;
-      const step = modifiers.shift ? 40 : 10;
-      props.change(props.width() + delta(key === "ArrowLeft" ? -step : step));
-    }}
-    pan={{ x: drag }}
-    onPanStart={() => {
-      stop();
-      const token = dragToken;
-      start = props.width();
-      drag.set(0);
-      active.set(true);
-      timer = setInterval(() => {
-        void drag.getValue().then((value) => {
-          if (token === dragToken) props.change(start + delta(value));
-        });
-      }, 16);
-    }}
-    onPanEnd={({ translation, cancelled }) => {
-      stop();
-      if (!cancelled) props.change(start + delta(translation.x));
-    }}
-    style={{ cursor: "col-resize" }}
-    class="absolute inset-y-0 -start-1.5 z-10 w-[13px] items-center group"
-  >
-    <View class={`h-full w-px group-hover:bg-interactive-selection group-focus-visible:bg-interactive-selection ${active() ? "bg-interactive-selection" : "bg-edge"}`} />
+  return <View {...edgePress} class="absolute inset-y-0 -start-1.5 z-10 w-[13px]">
+    <View
+      testID={props.id}
+      {...edgePress}
+      role="adjustable"
+      focusable
+      accessibilityLabel={t("sourceBoard.list.resize")}
+      accessibilityValue={{ now: props.width() }}
+      captureKeys={["ArrowLeft", "ArrowRight", "Shift+ArrowLeft", "Shift+ArrowRight"]}
+      onKeyDown={({ key, modifiers }) => {
+        if (key !== "ArrowLeft" && key !== "ArrowRight") return;
+        const step = modifiers.shift ? 40 : 10;
+        props.change(props.width() + delta(key === "ArrowLeft" ? -step : step));
+      }}
+      pan={{ x: drag }}
+      onPanStart={() => {
+        stop();
+        const token = dragToken;
+        start = props.width();
+        drag.set(0);
+        active.set(true);
+        timer = setInterval(() => {
+          void drag.getValue().then((value) => {
+            if (token === dragToken) props.change(start + delta(value));
+          });
+        }, 16);
+      }}
+      onPanEnd={({ translation, cancelled }) => {
+        stop();
+        if (!cancelled) props.change(start + delta(translation.x));
+      }}
+      style={{ cursor: "col-resize" }}
+      class="absolute inset-0 items-center group"
+    >
+      <View class={`h-full w-px group-hover:bg-interactive-selection group-focus-visible:bg-interactive-selection ${active() ? "bg-interactive-selection" : "bg-edge"}`} />
+    </View>
   </View>;
 }
 

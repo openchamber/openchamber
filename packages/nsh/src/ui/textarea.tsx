@@ -5,7 +5,7 @@ import { Input } from "nsh/base";
 import { onFieldLeave, reportFocus } from "../host/focus";
 import { touchType } from "../host/touch-type";
 import { dialogTextField } from "./dialog/focus-scope";
-
+import { edgePress } from "./edge-press";
 import { FieldEdges, useFieldEscape } from "./input/input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
@@ -187,6 +187,7 @@ export function Textarea(props: TextareaProps) {
           {props.endSlot}
           <View
             testID={props.testID ? `${props.testID}-resize` : undefined}
+            {...edgePress}
             role="adjustable"
             accessibilityLabel={props.resizeLabel ?? "Resize textarea"}
             {...pan.panHandlers}

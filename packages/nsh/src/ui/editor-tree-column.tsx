@@ -8,6 +8,7 @@ import { direction, t } from "../lib/i18n";
 import type { LayoutDirection } from "../lib/i18n";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
+import { edgePress } from "./edge-press";
 import { createSizeTransition, PANEL_EASING } from "./motion/size-transition";
 import { desktopWindowsAvailable as desktopAvailable } from "../host/desktop-windows";
 
@@ -106,9 +107,9 @@ export function EditorTreeColumn(props: EditorTreeColumnProps) {
       )}
       {hasGrip() && (
         <View
+          {...edgePress}
           testID={id("grip")}
           role="adjustable"
-          focusable={false}
           accessibilityLabel={t("contextPanel.actions.resizePanelAria")}
           accessibilityValue={{ min: clampContextEditorTreeWidth(0), max: clampContextEditorTreeWidth(Infinity), now: width() }}
           accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}

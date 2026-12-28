@@ -15,6 +15,7 @@ import { EMPTY_COMPARISON_DIFF, isFindRevealFor } from "./diff-data";
 import { FileList, FileTree } from "./diff-file-navigation";
 import { DiffFindBar } from "./diff-find-bar";
 import { DiffViewToolbar, useDiffToolbarFit } from "./diff-view-toolbar";
+import { edgePress } from "./edge-press";
 import { GitRepositoryUnreadableState } from "./git-repository-unreadable-state";
 import { Icon } from "./icon";
 import { MultiFileDiffEntry, type MultiFileDiffEntryProps } from "./multi-file-diff-entry";
@@ -242,13 +243,13 @@ export function DiffView(props: DiffViewProps = {}) {
             reviewedPaths={reviewed()}
             onToggleReviewed={props.onToggleReviewed ?? (() => {})}
           />
-          <View class="absolute inset-y-0 end-0 w-2" onKeyDown={(event) => {
+          <View {...edgePress} class="absolute inset-y-0 end-0 w-2" onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             const step = event.modifiers.shift ? 40 : 10;
             const delta = (event.key === "ArrowRight" ? step : -step) * (direction() === "rtl" ? -1 : 1);
             resize((props.fileTreeWidth ?? sidebarWidth()) + delta);
           }}>
-            <ColumnResizeHandle testID={id("resize")} label={t("diffView.fileTree.resize")} width={props.fileTreeWidth ?? sidebarWidth()} onResize={resize} onResizeEnd={resize} onReset={() => resize(240)} rtl={direction() === "rtl"} />
+            <ColumnResizeHandle tabStop testID={id("resize")} label={t("diffView.fileTree.resize")} width={props.fileTreeWidth ?? sidebarWidth()} onResize={resize} onResizeEnd={resize} onReset={() => resize(240)} rtl={direction() === "rtl"} />
           </View>
         </View>
       ) : showSidebar() ? (

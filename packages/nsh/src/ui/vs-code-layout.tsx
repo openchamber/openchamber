@@ -12,6 +12,7 @@ import { Button } from "./button";
 import { ChatView } from "./chat-view";
 import { ContextUsageDisplay } from "./context-usage-display/context-usage-display";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
+import { edgePress } from "./edge-press";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
@@ -260,7 +261,7 @@ function SidebarPane(props: { width: number; id?: string; onSize?: (width: numbe
   cleanup(finish);
   return <View testID={part(props.id, "sidebar-pane")} class="relative h-full shrink-0 overflow-hidden border-e border-border" style={{ width: widthDraft() ?? props.width }}>
     <SessionSidebar mobileVariant allowReselect hideDirectoryControls />
-    <View testID={part(props.id, "resize")} role="adjustable" accessibilityLabel={t("vscodeLayout.actions.resizeSessionsSidebarAria")}
+    <View {...edgePress} testID={part(props.id, "resize")} role="adjustable" accessibilityLabel={t("vscodeLayout.actions.resizeSessionsSidebarAria")}
       accessibilityValue={{ now: widthDraft() ?? props.width, min: WIDTH_MIN, max: WIDTH_MAX }} pan={{ x: resize }}
       onPanStart={() => {
         finish();

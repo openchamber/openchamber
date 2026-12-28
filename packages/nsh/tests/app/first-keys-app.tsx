@@ -18,6 +18,9 @@ import { StartupScreen } from "../../src/desktop/startup-screen";
 import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { select } from "../../src/state/bind";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
+import { ColumnResizeHandle } from "../../src/ui/column-resize-handle";
+import { edgePress } from "../../src/ui/edge-press";
+import { ResizableSidebarColumn } from "../../src/ui/resizable-sidebar-column";
 import { TerminalViewport } from "../../src/ui/terminal-viewport";
 import { terminalFixtureTheme } from "../../src/ui/terminal-viewport.states";
 import { modelControlsSeed } from "../../src/ui/model-controls.states";
@@ -86,6 +89,15 @@ host.on("other", () => other?.focus());
 host.on("select", () => chatTextSelection("word"));
 const chatFocused = signal(false);
 
+const edgeWidth = signal(160);
+const Edges = () => (
+  <View class="h-8 w-[480px] flex-row">
+    <View testID="edge" {...edgePress} class="h-8 w-40" onPanStart={() => undefined} />
+    <ResizableSidebarColumn width={edgeWidth()} onWidthChange={edgeWidth.set} clamp={(width) => width} defaultWidth={160} minWidth={100} minContentWidth={0} label="Column" gripTestID="tab-stop-edge" class="h-8" />
+    <View class="relative h-8 w-40"><ColumnResizeHandle tabStop testID="column-edge" label="Tree" width={edgeWidth()} onResize={edgeWidth.set} onResizeEnd={edgeWidth.set} onReset={() => undefined} /></View>
+  </View>
+);
+
 const presses = signal(0);
 const Content = () => (
   <View testID="window" class="flex-1 bg-background">
@@ -98,6 +110,7 @@ const Content = () => (
     <FocusArea testID="read-only-chat-text" onFocusChange={(has) => chatTextTookFocus(has, false)} />
     <Text>{`chat focused:${chatFocused()}`}</Text>
     <FocusArea testID="resize-handle" />
+    <Edges />
     <Text>{`sink:${sink()}`}</Text>
     {shell() ? <Gate><View class="flex-1">
       <ShortcutBridge />

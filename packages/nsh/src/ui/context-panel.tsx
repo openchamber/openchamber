@@ -21,6 +21,7 @@ import type { ContextPanelRevealMenuItemProps } from "./context-panel-reveal-men
 import { CLOSED_ZONE_SIZE, clampContextZoneSize, contextZoneSize, draggedTreeWidth } from "./context-panel-size";
 import { ContextPanelContent } from "./context-sidebar-tab";
 import { ContextZoneWindowButtons } from "./context-zone-window-buttons";
+import { edgePress } from "./edge-press";
 import { RAISED_SHADOW, WorkspacePanelEdge } from "./elevation";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
@@ -368,6 +369,7 @@ export function ContextPanel(props: ContextPanelProps) {
       <View class="absolute size-px opacity-0" ref={(ref) => { focusSink = ref; }} focusable={sinkTakesFocus()} onFocus={() => sinkFocused.set(true)} onBlur={() => { sinkFocused.set(false); sinkLeft.set(untracked(open)); }} />
       {open() && !center() ? (
         <View
+          {...edgePress}
           testID={id("resize")}
           class={vertical() ? "absolute inset-x-0 top-1 z-50 h-2" : `absolute bottom-2 top-0 z-50 w-2 ${zone() === "right" ? "start-1" : "end-1"}`}
           style={{ cursor: vertical() ? "row-resize" : "col-resize" }}

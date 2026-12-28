@@ -1,6 +1,8 @@
 import { keymap, PanResponder, signal, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { edgePress } from "./edge-press";
+
 const KEY_STEP = 16;
 const KEY_STEP_LARGE = 64;
 
@@ -83,27 +85,34 @@ export function ResizableSidebarColumn(props: ResizableSidebarColumnProps) {
     >
       {props.children}
       <View
-        testID={props.gripTestID}
-        role="adjustable"
-        accessibilityLabel={props.label}
-        accessibilityValue={{ min: props.minWidth, max: props.clamp(Number.POSITIVE_INFINITY), now: width(), text: `${width()}` }}
-        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-        onAccessibilityAction={({ actionName }) =>
-          props.onWidthChange(fitWidth(width() + (actionName === "increment" ? KEY_STEP : -KEY_STEP)))
-        }
-        focusable
-        onFocus={bindKeys}
-        onBlur={() => {
-          unbind?.();
-          unbind = undefined;
-        }}
-        onPress={(event) => {
-          if (event.clickCount === 2) props.onWidthChange(props.defaultWidth);
-        }}
+        {...edgePress}
         onLayout={({ bounds }) => rtl.set(bounds.origin.x < (measured() || width()) / 2)}
-        {...pan.panHandlers}
-        class={`absolute inset-y-0 -end-[2px] z-20 w-[5px] transition-colors hover:bg-resize-grip-hover focus-visible:bg-interactive-focus-ring ${dragWidth() !== null ? "bg-interactive-border" : ""}`}
-      />
+        class="absolute inset-y-0 -end-[2px] z-20 w-[5px]"
+      >
+        <View
+          testID={props.gripTestID}
+          role="adjustable"
+          accessibilityLabel={props.label}
+          accessibilityValue={{ min: props.minWidth, max: props.clamp(Number.POSITIVE_INFINITY), now: width(), text: `${width()}` }}
+          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+          onAccessibilityAction={({ actionName }) =>
+            props.onWidthChange(fitWidth(width() + (actionName === "increment" ? KEY_STEP : -KEY_STEP)))
+          }
+          {...edgePress}
+          focusable
+          onFocus={bindKeys}
+          onBlur={() => {
+            unbind?.();
+            unbind = undefined;
+          }}
+          onPress={(event) => {
+            if (event.clickCount === 2) props.onWidthChange(props.defaultWidth);
+          }}
+          {...pan.panHandlers}
+          style={{ cursor: "col-resize" }}
+          class={`absolute inset-0 transition-colors hover:bg-resize-grip-hover focus-visible:bg-interactive-focus-ring ${dragWidth() !== null ? "bg-interactive-border" : ""}`}
+        />
+      </View>
     </View>
   );
 }

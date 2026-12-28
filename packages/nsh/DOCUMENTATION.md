@@ -502,6 +502,8 @@ On the web, a focus that code moves shows if the focus before it showed ([our en
 
 Where React calls `preventDefault` on a button's mouse down, wrap the button in `KeepFieldFocus` (`src/ui/keep-field-focus.tsx`): the text field keeps the focus and the button stays a Tab stop. The rows above the composer and the folder dialog use it.
 
+Spread `edgePress` (`src/ui/edge-press.ts`) on every panel edge the user drags, so that a drag or a click there leaves the keyboard in the terminal, the editor or the field that had it. `focusable: false` keeps the field, and its empty `onPress` stops the press from reaching a focusable view around the edge. Its `onPressDown` and `onPressUp` tell `src/desktop/first-keys.tsx` that the press chose no other place to type, so letters typed before the message field is ready are kept. An edge that is also a Tab stop with arrow keys keeps its own focusable view inside a view that carries `edgePress`, and spreads `edgePress` too, before its own `focusable` and `onPress`, as `src/ui/resizable-sidebar-column.tsx` does.
+
 ### Why a button and a select fill differently on focus
 
 React lays `--interactive-hover` over a button's own fill while the button has visible keyboard focus, and that overlay replaces the hover one. Neutral, outline and secondary buttons hover with the same overlay, so `src/ui/button.tsx` gives them their hover token on focus, also while pressed; the other variants, and a button whose caller sets its own background, take `FOCUS_FILL`. A caller's own `focus-visible:bg-*` wins.

@@ -29,6 +29,7 @@ import { ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { DiffFindBar } from "./diff-find-bar";
 import { DropdownMenu, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DROPDOWN_MENU_POPUP_CLASS } from "./dropdown-menu/dropdown-menu";
 import { DropdownTrigger } from "./dropdown-trigger/dropdown-trigger";
+import { edgePress } from "./edge-press";
 import { GitRepositoryUnreadableState } from "./git-repository-unreadable-state";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
@@ -136,11 +137,14 @@ function TocResize(props: { width: number; max: number; ltr: boolean; onWidth: (
     onPanResponderTerminate: () => dragging.set(false),
   });
   return (
-    <View testID={props.testID} {...pan.panHandlers} focusable role="adjustable"
-      accessibilityLabel={t("walkthrough.toc.resize")} accessibilityValue={{ min: TOC_MIN_WIDTH, max: props.max, now: props.width }}
-      onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}
-      class={cx("w-1 shrink-0 hit-slop-x-1 hover:bg-interactive-selection focus-visible:bg-interactive-selection", dragging() && "bg-interactive-selection")}
-    />
+    <View {...edgePress} class="relative w-1 shrink-0 hit-slop-x-1">
+      <View testID={props.testID} {...edgePress} {...pan.panHandlers} focusable role="adjustable"
+        accessibilityLabel={t("walkthrough.toc.resize")} accessibilityValue={{ min: TOC_MIN_WIDTH, max: props.max, now: props.width }}
+        onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}
+        style={{ cursor: "col-resize" }}
+        class={cx("absolute inset-0 hit-slop-x-1 hover:bg-interactive-selection focus-visible:bg-interactive-selection", dragging() && "bg-interactive-selection")}
+      />
+    </View>
   );
 }
 
