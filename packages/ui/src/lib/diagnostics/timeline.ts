@@ -1,3 +1,5 @@
+import { OpencodeApiError } from '@/lib/opencode/client';
+
 export type DiagnosticEvent = {
   at: number;
   source: string;
@@ -25,6 +27,10 @@ const SAFE_ERROR_MESSAGES = new Set([
 
 const rendererErrorMessage = (error?: Error | null, fallback?: string): string | undefined => {
   try {
+    if (error instanceof OpencodeApiError) {
+      const reason = /^(unexpected status|transport failure)$/.test(error.detail) ? `: ${error.detail}` : '';
+      return `${error.operation} failed${error.status ? ` (${error.status})` : ''}${reason}`;
+    }
     const message = error instanceof Error ? error.message : fallback;
     if (!message || message.length > 256) return undefined;
     if (SAFE_ERROR_MESSAGES.has(message)) return message;
@@ -32,11 +38,6 @@ const rendererErrorMessage = (error?: Error | null, fallback?: string): string |
     if (read) return `Cannot read properties of ${read[1]} (reading [property])`;
     const write = /^Cannot set properties of (null|undefined) \(setting ['"][^'"\r\n]{1,80}['"]\)$/.exec(message);
     if (write) return `Cannot set properties of ${write[1]} (setting [property])`;
-    const apiFailure = /^([a-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*) failed(?: \((\d{3})\))?: (.+)$/.exec(message);
-    if (apiFailure) {
-      const reason = apiFailure[3] === 'unexpected status' || apiFailure[3] === 'transport failure' ? `: ${apiFailure[3]}` : '';
-      return `${apiFailure[1]} failed${apiFailure[2] ? ` (${apiFailure[2]})` : ''}${reason}`;
-    }
   } catch { /* Error objects may have custom message getters. */ }
   return undefined;
 };
