@@ -12,6 +12,7 @@ const text = signal(String(host.params.saved ?? ""));
 let start = text().length;
 let end = start;
 const quiet = host.params.quiet === "1";
+const late = host.params.late === "1";
 
 const Composer = () => {
   const editing = createComposerEditing({ initialText: text() });
@@ -37,7 +38,7 @@ const Composer = () => {
     },
     insertText: (typed) => {
       insert(typed);
-      queueMicrotask(tell);
+      if (!late) queueMicrotask(tell);
     },
   };
   // SAFETY: the composer's editing calls only the methods of `field`.

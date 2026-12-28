@@ -23,7 +23,7 @@ type Span = { from: number; to: number };
 export type LinkRead = { links: readonly string[]; done: Promise<void> };
 export type LinkChip = { link: string; title: string; hint?: string; icon?: ChipIcon };
 
-export type EditorWrite = { over?: Span; pasted?: string | null; focus?: boolean; select?: { start: number; end: number } };
+export type EditorWrite = { over?: Span; before?: string; pasted?: string | null; focus?: boolean; select?: { start: number; end: number } };
 
 export type DraftLanguage = {
   onText: (text: string, mentions: readonly string[]) => void;

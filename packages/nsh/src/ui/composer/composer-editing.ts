@@ -387,7 +387,7 @@ export function createComposerEditing(props: ComposerProps) {
     hearChange();
   };
 
-  const write = (text: string, { over, pasted, focus, select: selected }: EditorWrite = {}) => {
+  const write = (text: string, { over, before = untracked(draft), pasted, focus, select: selected }: EditorWrite = {}) => {
     if (!input || !hasInput()) {
       const { start, end } = insertionRange();
       writeWithoutInput(text, over ?? { from: start, to: end }, selected);
@@ -397,7 +397,6 @@ export function createComposerEditing(props: ComposerProps) {
     programmatic = true;
     if (pasted !== undefined) pastedText = pasted;
     const { from, to } = over ?? { from: selection.start, to: selection.end };
-    const before = untracked(draft);
     const end = from + text.length;
     written = { text: before.slice(0, from) + text + before.slice(to), selection: selected ?? { start: end, end } };
     if (over) input.setSelection(over.from, over.to);
@@ -406,13 +405,14 @@ export function createComposerEditing(props: ComposerProps) {
   };
   let firstTyped: string | null = null;
   const typeFirst = (text: string, removed: string, focus: boolean) => edit(() => {
-    const kept = untracked(draft);
-    const before = firstTyped !== null && kept.startsWith(firstTyped) ? firstTyped : kept;
+    const told = untracked(draft);
+    const before = firstTyped ?? told;
+    const kept = told.startsWith(before) ? told : before;
     const from = before.endsWith(removed) ? before.length - removed.length : before.length;
     firstTyped = before.slice(0, from) + text;
     if (!text && !removed) return "done";
     const end = firstTyped.length + kept.length - before.length;
-    write(text, { over: { from, to: before.length }, focus, select: { start: end, end } });
+    write(text, { over: { from, to: before.length }, before: kept, focus, select: { start: end, end } });
     if (hasInput()) input?.setSelection(FIELD_END, FIELD_END);
     return "changes";
   });
