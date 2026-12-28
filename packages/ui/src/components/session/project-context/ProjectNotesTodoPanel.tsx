@@ -456,6 +456,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
         <PlanView
           key={planViewGeneration}
           visible={visible}
+          projectContextObserved
           leading={withBack ? (
             <KnowledgeBackButton
               label={t('rightSidebar.contextNotesTodo.plans.actions.back')}

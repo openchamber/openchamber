@@ -482,6 +482,7 @@ test('opening a plan from the list shows server progress changed since the list 
   await settle();
   expect(host.textContent).toContain('1/3');
 
+  const readsBeforeOpen = reads;
   serverContext = { ...serverContext, plans: [{ ...plan, progress: { done: 2, total: 3 } }] };
   planRaw = '# List refresh\n\n## Steps\n\n- [x] One\n- [x] Two\n- [ ] Three\n\nUpdated body';
   const planButton = [...host.querySelectorAll<HTMLButtonElement>('li button')]
@@ -493,6 +494,7 @@ test('opening a plan from the list shows server progress changed since the list 
   }
   expect(host.querySelector('.typography-markdown-body')?.textContent).toContain('Updated body');
   expect(host.textContent).toContain('2/3');
+  expect(reads).toBe(readsBeforeOpen + 1);
 });
 
 test('a hidden plan list reads once when it becomes visible', async () => {

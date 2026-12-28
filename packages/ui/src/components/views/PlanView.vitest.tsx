@@ -16,7 +16,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   raw?: string;
   viewMode?: 'edit' | 'preview';
   progress?: { done: number; total: number };
-  seedContext?: boolean;
+  cachedProgress?: { done: number; total: number };
 } = {}) => {
   const dom = new Window({ url: 'http://runtime.test' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -36,10 +36,10 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   const previousFetch = globalThis.fetch;
   const stored: PlanFixture['stored'] = { raw: options.raw ?? '# Plan A\n\nOriginal', progress: options.progress, failContext: false };
   if (options.viewMode) dom.localStorage.setItem('openchamber:plan:md-viewer-mode', JSON.stringify(options.viewMode));
-  const planLink = () => ({
+  const planBase = () => ({
     id: 'A', file: 'A.md', title: 'Plan A', createdAt: 1, pinned: false,
-    progress: stored.progress,
   });
+  const planLink = () => ({ ...planBase(), progress: stored.progress });
   const writes: string[] = [];
   const requests: string[] = [];
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -56,7 +56,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
         stored.raw = raw;
         return Response.json({ plan: planLink(), raw });
       }
-      return Response.json({ ...planLink(), raw: stored.raw, body: stored.raw, path: null });
+      return Response.json({ ...planBase(), raw: stored.raw, body: stored.raw, path: null });
     }
     if (url.pathname.startsWith('/api/project-context/')) {
       if (stored.failContext) return Response.json({ error: 'offline' }, { status: 503 });
@@ -81,8 +81,11 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
   try {
     useProjectContextStore.getState().reset();
-    if (options.seedContext) {
+    if (options.cachedProgress) {
+      const progress = stored.progress;
+      stored.progress = options.cachedProgress;
       await act(async () => { await useProjectContextStore.getState().load(projectRef, { force: true }); });
+      stored.progress = progress;
     }
     await act(async () => root.render(<I18nProvider><ThemeSystemProvider><RuntimeAPIContext.Provider value={apis}>
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory="/plan-fixture">
@@ -143,7 +146,7 @@ test('an open plan takes agent saves and file edits while clean and keeps unsave
 test('an external plan edit refreshes server progress for the header and keeps it when the read fails', async () => {
   const { useProjectContextStore } = await import('@/stores/useProjectContextStore');
   const projectRef = { id: 'plan-fixture', path: '/plan-fixture' };
-  await withPlanView(async ({ host, stored, wait, requests }) => {
+  await withPlanView(async ({ host, stored, wait, requests, writes }) => {
     const contextReads = () => requests.filter((path) => /^\/api\/project-context\/[^/]+$/.test(path)).length;
     expect(host.textContent).toContain('1/3');
     expect(contextReads()).toBe(1);
@@ -165,14 +168,36 @@ test('an external plan edit refreshes server progress for the header and keeps i
     ); turn += 1) {
       await wait(10);
     }
-    expect(host.querySelector('.typography-markdown-body')?.textContent).toContain('Fresh body after failed refresh');
+    const bodyAfterFailure = host.querySelector('.typography-markdown-body')?.textContent;
+    expect(bodyAfterFailure).toContain('Fresh body after failed refresh');
     expect(contextReads()).toBe(3);
     expect(useProjectContextStore.getState().getEntry(projectRef).error).toBe('offline');
     expect(host.textContent).toContain('2/3');
+
+    stored.failContext = false;
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    for (let turn = 0; turn < 20 && !host.querySelector('[title="Done"]'); turn += 1) await wait(10);
+    expect(host.querySelector('.typography-markdown-body')?.textContent).toBe(bodyAfterFailure);
+    expect(host.querySelector('[title="Done"]')).not.toBeNull();
+    expect(useProjectContextStore.getState().getEntry(projectRef).error).toBeNull();
+    expect(contextReads()).toBe(4);
+    expect(writes).toEqual([]);
   }, {
     raw: '# Plan A\n\n## Steps\n\n- [x] One\n- [ ] Two\n- [ ] Three',
     progress: { done: 1, total: 3 },
-    seedContext: true,
+  });
+});
+
+test('an open plan shows current server progress on first display over a stale cached list', async () => {
+  await withPlanView(async ({ host, requests }) => {
+    expect(host.querySelector('.typography-markdown-body')?.textContent).toContain('Fresh on disk');
+    expect(host.textContent).toContain('2/3');
+    const contextReads = requests.filter((path) => /^\/api\/project-context\/[^/]+$/.test(path)).length;
+    expect(contextReads).toBe(2);
+  }, {
+    raw: '# Plan A\n\n## Steps\n\n- [x] One\n- [x] Two\n- [ ] Three\n\nFresh on disk',
+    progress: { done: 2, total: 3 },
+    cachedProgress: { done: 1, total: 3 },
   });
 });
 
