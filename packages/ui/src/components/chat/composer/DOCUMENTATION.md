@@ -1915,7 +1915,11 @@ command can leave the queue untouched and delivery can take only part of it.
    files, linked reference chips and non-empty text go to the new directory, the old directory's text
   is cleared, and confirmed mentions are dropped because they name the old
   directory's files. A draft already saved for the new directory stays above
-  the moved text, and the moved text is not selected as a restored draft.
+  the moved text, and the caret keeps its place. A draft read from storage
+  comes back with the caret after its text, so typing goes on from there; only
+  a fork's prompt comes back selected. During a composition the editor still
+  holds the previous text, so the restore leaves the caret alone and the editor
+  places it when it writes the draft.
   Opening another new-session draft gets a new id, so a feature that opens
   one elsewhere with its own prompt leaves the typed draft where it was.
   Fork replay text and files arrive in `input-store.pendingComposerRestore`,
