@@ -5,6 +5,7 @@ import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, 
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { archiveServerModules } from "./server-archive.mjs";
 
 const NODE_VERSION = "24.14.1";
 const NODE_SHA256 = {
@@ -15,7 +16,7 @@ const NODE_SHA256 = {
 const PAYLOAD_INPUTS = [
   "package.json", "postcss.config.js", "bun.lock", "bun-patches", "scripts",
   "packages/web", "packages/electron", "packages/sdk", "packages/ui", "packages/extensions", "packages/account-core",
-  "packages/nsh/tools/desktop/packaging.mjs",
+  "packages/nsh/tools/desktop/packaging.mjs", "packages/nsh/tools/desktop/server-archive.mjs", "packages/nsh/tools/desktop/server-modules.mjs",
 ];
 const WEB_SOURCES = [
   "packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "postcss.config.js", "bun.lock", "bun-patches",
@@ -103,6 +104,7 @@ export async function serverPayload() {
     await copy(join(electron, "resources/ripgrep"), join(target, "ripgrep"));
     await copy(join(web, "build/server/built-in-extensions"), join(target, "built-in-extensions"));
     await step("server: modules", () => copyModules(join(target, "node_modules")));
+    if (windows) await step("server: archive", () => archiveServerModules(target));
     if (changed) {
       const once = join(folder, `changed-${process.pid}`);
       await move(target, once);
