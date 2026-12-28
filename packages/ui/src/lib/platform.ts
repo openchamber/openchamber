@@ -2,6 +2,8 @@ import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 
 export const isLinuxPlatform = (): boolean => navigator.platform.toLowerCase().startsWith('linux');
 
+export const isAndroidBrowser = (): boolean => /Android/i.test(globalThis.navigator?.userAgent ?? '');
+
 export const isCapacitorApp = (): boolean => {
   if (typeof window === 'undefined') return false;
   const capacitor = (window as typeof window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;

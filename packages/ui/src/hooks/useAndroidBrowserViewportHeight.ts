@@ -1,86 +1,53 @@
 import React from 'react';
 
-import { isCapacitorApp } from '@/lib/platform';
-import { onNextFrame } from '@/lib/timing/onNextFrame';
+import { isAndroidBrowser, isCapacitorApp } from '@/lib/platform';
 
-const SHELL_SELECTOR = '.oc-mobile-app-shell';
-
-const isAndroidBrowser = (): boolean => /Android/i.test(globalThis.navigator?.userAgent ?? '');
-
-const isStandaloneDisplayMode = (): boolean => (
-  window.matchMedia?.('(display-mode: standalone)').matches === true
-  || window.matchMedia?.('(display-mode: fullscreen)').matches === true
-);
-
-const isEditableElementFocused = (): boolean => {
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement)) return false;
-  return active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable;
-};
-
-const isNativeKeyboardActive = (): boolean => {
-  const root = document.documentElement;
-  if (root.getAttribute('data-oc-mobile-keyboard-mode') !== 'native') return false;
-  return root.classList.contains('oc-browser-keyboard-open') || isEditableElementFocused();
-};
+function viewportProbe(height: '100lvh' | '100svh') {
+  const probe = document.createElement('div');
+  probe.style.cssText = `position:fixed;top:0;visibility:hidden;pointer-events:none;height:${height};width:env(safe-area-max-inset-bottom, 0px)`;
+  return probe;
+}
 
 export function useAndroidBrowserViewportHeight(): void {
   React.useLayoutEffect(() => {
-    if (isCapacitorApp() || isStandaloneDisplayMode() || !isAndroidBrowser()) {
-      return;
-    }
-    const shell = document.querySelector<HTMLElement>(SHELL_SELECTOR);
-    const vv = window.visualViewport;
-    if (!shell || !vv) return;
+    if (!isAndroidBrowser() || isCapacitorApp() || !globalThis.ResizeObserver) return;
+    const shell = document.querySelector<HTMLElement>('.oc-mobile-app-shell');
+    const viewport = window.visualViewport;
+    const browser = window.matchMedia('(display-mode: browser)');
+    if (!shell || !viewport || !browser.matches) return;
+    const portrait = window.matchMedia('(orientation: portrait)');
 
-    let current = shell.style.maxHeight;
-    let cancelFrame: (() => void) | undefined;
-
-    const setMaxHeight = (next: string) => {
-      if (next === current) return;
-      current = next;
-      shell.style.maxHeight = next;
-    };
-
+    const large = viewportProbe('100lvh');
+    const small = viewportProbe('100svh');
+    document.body.append(large, small);
+    const original = shell.style.maxHeight;
     const apply = () => {
-      if (isNativeKeyboardActive()) return;
-      if (Number.isFinite(vv.scale) && vv.scale > 1.01) {
-        setMaxHeight('');
-        return;
-      }
-      const visibleBottom = Math.floor(Math.max(0, vv.offsetTop) + vv.height);
-      if (!Number.isFinite(visibleBottom) || visibleBottom <= 0) return;
-      setMaxHeight(`${visibleBottom}px`);
+      const { height, width: maxInset } = large.getBoundingClientRect();
+      const { height: screenHeight, availHeight } = window.screen;
+      // external: #9703 Chrome can count the split toolbar in every viewport and report 100lvh taller than the screen.
+      const available = availHeight + maxInset;
+      const oversized = browser.matches && portrait.matches && Math.abs(viewport.scale - 1) < 0.01
+        && height > screenHeight && availHeight > 0 && maxInset > 0
+        && available <= screenHeight && available > small.getBoundingClientRect().height;
+      const next = oversized ? `calc(100dvh - ${height - available}px)` : original;
+      if (shell.style.maxHeight !== next) shell.style.maxHeight = next;
     };
 
-    const scheduleApply = () => {
-      apply();
-      cancelFrame?.();
-      cancelFrame = onNextFrame(() => {
-        cancelFrame = undefined;
-        apply();
-      });
-    };
-
-    scheduleApply();
-    vv.addEventListener('resize', apply);
-    vv.addEventListener('scroll', apply);
+    const observer = new ResizeObserver(apply);
+    observer.observe(large);
+    observer.observe(small);
+    apply();
+    viewport.addEventListener('resize', apply);
     window.addEventListener('resize', apply);
-    window.addEventListener('orientationchange', scheduleApply);
     window.addEventListener('pageshow', apply);
-    document.addEventListener('visibilitychange', apply);
-    document.addEventListener('focusout', scheduleApply);
-
     return () => {
-      cancelFrame?.();
-      vv.removeEventListener('resize', apply);
-      vv.removeEventListener('scroll', apply);
+      observer.disconnect();
+      viewport.removeEventListener('resize', apply);
       window.removeEventListener('resize', apply);
-      window.removeEventListener('orientationchange', scheduleApply);
       window.removeEventListener('pageshow', apply);
-      document.removeEventListener('visibilitychange', apply);
-      document.removeEventListener('focusout', scheduleApply);
-      shell.style.maxHeight = '';
+      large.remove();
+      small.remove();
+      shell.style.maxHeight = original;
     };
   }, []);
 }

@@ -244,28 +244,26 @@
 
 }
 
-/* Mobile safe area defaults across browsers, PWAs and WebViews. Non-iOS
-   browsers on Android 15+ draw edge-to-edge under viewport-fit=cover, so they
-   need the env() tokens in browser tabs too, not only in standalone. Capacitor
-   Android overrides these later to prefer its inline --safe-area-inset-* vars. */
-:root.device-mobile:not(.desktop-runtime),
-:root.device-tablet:not(.desktop-runtime),
-:root.mobile-pointer:not(.desktop-runtime) {
-  --oc-safe-area-top: env(safe-area-inset-top, 0px);
-  --oc-safe-area-right: env(safe-area-inset-right, 0px);
-  --oc-safe-area-bottom: env(safe-area-inset-bottom, 0px);
-  --oc-safe-area-bottom-visual: clamp(0px, calc(var(--oc-safe-area-bottom) * 0.35), 12px);
-  --oc-safe-area-left: env(safe-area-inset-left, 0px);
-}
-
-:root.device-mobile:not(.desktop-runtime) .header-safe-area,
-:root.device-tablet:not(.desktop-runtime) .header-safe-area,
-:root.mobile-pointer:not(.desktop-runtime) .header-safe-area {
-  padding-top: var(--oc-safe-area-top);
-}
-
 /* iOS PWA Adaptations */
+
+/* iOS safe area defaults (applies to PWA + Safari) */
 @supports (-webkit-touch-callout: none) {
+  :root.device-mobile:not(.desktop-runtime),
+  :root.device-tablet:not(.desktop-runtime),
+  :root.mobile-pointer:not(.desktop-runtime) {
+    --oc-safe-area-top: env(safe-area-inset-top, 0);
+    --oc-safe-area-right: env(safe-area-inset-right, 0);
+    --oc-safe-area-bottom: env(safe-area-inset-bottom, 0);
+    --oc-safe-area-bottom-visual: clamp(0px, calc(var(--oc-safe-area-bottom) * 0.35), 12px);
+    --oc-safe-area-left: env(safe-area-inset-left, 0);
+  }
+
+  :root.device-mobile:not(.desktop-runtime) .header-safe-area,
+  :root.device-tablet:not(.desktop-runtime) .header-safe-area,
+  :root.mobile-pointer:not(.desktop-runtime) .header-safe-area {
+    padding-top: var(--oc-safe-area-top);
+  }
+
   :root.oc-capacitor-app [data-sonner-toaster][data-y-position='top'] {
     top: calc(env(safe-area-inset-top, 0px) + 16px) !important;
   }
@@ -274,7 +272,7 @@
 /* Phase 1: iOS PWA safe area handling - Enhanced positioning approach */
 @media (display-mode: standalone) {
   /* iOS-specific safe area handling. The --oc-safe-area-* tokens and the
-     .header-safe-area padding are already set by the unconditional mobile block
+     .header-safe-area padding are already set by the unconditional iOS block
      above; only the standalone-specific rules live here. */
   @supports (-webkit-touch-callout: none) {
     :root.device-mobile:not(.desktop-runtime) .main-content-safe-area,
@@ -350,10 +348,24 @@
     }
   }
 
-  /* Fallback for non-iOS standalone mode. The --oc-safe-area-* tokens and
-     .header-safe-area padding are already set by the unconditional mobile block
-     above; only the standalone-specific rules live here. */
+  /* Fallback for non-iOS standalone mode */
   @supports not (-webkit-touch-callout: none) {
+    :root.device-mobile:not(.desktop-runtime),
+    :root.device-tablet:not(.desktop-runtime),
+    :root.mobile-pointer:not(.desktop-runtime) {
+      --oc-safe-area-top: env(safe-area-inset-top, 0);
+      --oc-safe-area-right: env(safe-area-inset-right, 0);
+      --oc-safe-area-bottom: env(safe-area-inset-bottom, 0);
+      --oc-safe-area-bottom-visual: clamp(0px, calc(var(--oc-safe-area-bottom) * 0.35), 12px);
+      --oc-safe-area-left: env(safe-area-inset-left, 0);
+    }
+
+    :root.device-mobile:not(.desktop-runtime) .header-safe-area,
+    :root.device-tablet:not(.desktop-runtime) .header-safe-area,
+    :root.mobile-pointer:not(.desktop-runtime) .header-safe-area {
+      padding-top: var(--oc-safe-area-top);
+    }
+
     :root.device-mobile:not(.desktop-runtime) .main-content-safe-area,
     :root.device-tablet:not(.desktop-runtime) .main-content-safe-area,
     :root.mobile-pointer:not(.desktop-runtime) .main-content-safe-area {
@@ -530,11 +542,14 @@
   }
 }
 
-/* Android native safe areas. Capacitor injects the real insets as
-   --safe-area-inset-* inline vars on <html> (env() still reads 0 on Android
-   WebViews without the safe-area passthrough fix, and Android 15 enforces
-   edge-to-edge while ignoring StatusBar overlay:false), so prefer Capacitor's
-   inline vars over the generic mobile env() defaults above. */
+/* Android native safe areas. Every --oc-safe-area-* definition above is gated
+   behind -webkit-touch-callout (iOS) or display-mode: standalone, neither of
+   which matches the Capacitor Android WebView — so the Android app used to rely
+   entirely on StatusBar overlay:false insetting the WebView natively. Android 15
+   enforces edge-to-edge and ignores that call, leaving content under the status
+   bar. Capacitor injects the real insets as --safe-area-inset-* inline vars on
+   <html> (env() still reads 0 on WebViews without the safe-area passthrough
+   fix), so read those first and fall back to env(). */
 :root.oc-capacitor-app.oc-platform-android {
   --oc-safe-area-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   --oc-safe-area-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
@@ -570,17 +585,6 @@
 
 :root.oc-capacitor-app.oc-platform-android .oc-bottom-safe-surface {
   padding-bottom: var(--oc-safe-area-bottom);
-}
-
-/* Non-iOS mobile browsers (Android Chrome edge-to-edge) draw full-cover drawers,
-   sheets and fullscreen surfaces behind the bottom navigation/gesture bar too.
-   iOS stays on its softer visual inset. */
-@supports not (-webkit-touch-callout: none) {
-  :root.device-mobile:not(.desktop-runtime):not(.oc-capacitor-app) .oc-bottom-safe-surface,
-  :root.device-tablet:not(.desktop-runtime):not(.oc-capacitor-app) .oc-bottom-safe-surface,
-  :root.mobile-pointer:not(.desktop-runtime):not(.oc-capacitor-app) .oc-bottom-safe-surface {
-    padding-bottom: var(--oc-safe-area-bottom);
-  }
 }
 
 :root.oc-capacitor-app.oc-platform-android [data-sonner-toaster][data-y-position='top'] {
@@ -903,23 +907,12 @@
   visibility: hidden;
 }
 
-/* Non-iOS mobile browser tabs (Android 15+ Chrome) draw edge-to-edge under
-   viewport-fit=cover and report the covered navigation/gesture bar in
-   env(safe-area-inset-bottom). Pad the resting composer by that inset so it
-   clears the bar; when the inset is 0 this matches pb-4, and while the
-   keyboard is up it drops back to pb-4. iOS Safari tabs keep their own bottom
-   chrome spacing, and installed PWAs override this below with their fixed floor. */
-@supports not (-webkit-touch-callout: none) {
-  :root:not(.desktop-runtime):not(.oc-capacitor-app):not(.oc-browser-keyboard-open) .oc-mobile-composer {
-    padding-bottom: calc(1rem + var(--oc-safe-area-bottom, 0px));
-  }
-}
-
-/* Installed PWA (standalone) safe areas. Standalone runs the page edge-to-edge
-   (viewport-fit=cover) without browser chrome and iOS 26 standalone can report
-   env(safe-area-inset-bottom) as 0, so the composer keeps a fixed floor here.
-   The Capacitor shell has its own choreography (--oc-app-bottom-safe + keyboard
-   FLIP) and does not match. */
+/* Installed PWA (standalone) safe areas. In the in-browser page Safari's own
+   chrome covers the home indicator and status bar, and the Capacitor shell has
+   its own choreography (--oc-app-bottom-safe + keyboard FLIP) — neither matches
+   display-mode: standalone, so this block is PWA-only and cannot regress them.
+   Standalone runs the page edge-to-edge (viewport-fit=cover), so the composer
+   needs real top/bottom safe-area room of its own. */
 @media (display-mode: standalone) {
   /* Bottom: reserve home-indicator room under the composer while the keyboard
      is down. The generic .bottom-safe-area token is intentionally capped at
@@ -1019,17 +1012,6 @@
 :root.oc-capacitor-app.oc-platform-android:not(.oc-android-below-status-bar)
   [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"] {
   padding-bottom: calc(1rem + var(--oc-safe-area-bottom, 0px));
-}
-
-@supports not (-webkit-touch-callout: none) {
-  :root.device-mobile:not(.desktop-runtime):not(.oc-capacitor-app)
-    [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"],
-  :root.device-tablet:not(.desktop-runtime):not(.oc-capacitor-app)
-    [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"],
-  :root.mobile-pointer:not(.desktop-runtime):not(.oc-capacitor-app)
-    [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"] {
-    padding-bottom: calc(1rem + var(--oc-safe-area-bottom, 0px));
-  }
 }
 
 [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"][data-starting-style],
