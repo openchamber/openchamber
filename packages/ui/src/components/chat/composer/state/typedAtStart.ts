@@ -4,7 +4,7 @@ import { useInputStore } from '@/sync/input-store';
 import { endAppStart, isAppStarting, isStartChat, wasKeptFromBefore } from '@/sync/start-chat';
 import { moveAddedReferences, readLinkedReferences } from '../linkedReferenceDrafts';
 
-export type StartText = {
+type StartText = {
     readonly old: string;
     readonly text: string;
     readonly oldAt: number | null;
