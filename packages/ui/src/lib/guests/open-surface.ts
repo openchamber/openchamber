@@ -45,7 +45,6 @@ type OpenGuestSurfaceOptions = {
 
 const isShown = (directory: string, mode: ContextPanelMode): boolean => {
   const state = useUIStore.getState();
-  if (state.sidebarExtension?.directory === directory && state.sidebarExtension.tab.mode === mode) return state.isSidebarOpen;
   return shownContextModes(state.contextPanelByDirectory[directory], state.contextSurfaceZones).has(mode);
 };
 
@@ -82,6 +81,14 @@ const openGuestSurfaceOnDesktop = (mode: ContextPanelMode, directory: string | n
   }
   const key = directory ? normalizeContextPanelDirectoryKey(directory) : '';
   if (!key) return { ok: false, code: 'NO_DIRECTORY', message: 'No chat or project is open.' };
+  const state = useUIStore.getState();
+  const slot = state.sidebarExtension;
+  if (slot?.directory === key && slot.tab.mode === mode) {
+    state.openContextPanelTab(key, {
+      ...slot.tab, targetDirectory: targetDirectory ?? null, targetSessionId: targetSessionId ?? null,
+    });
+    return { ok: true };
+  }
   if (targetDirectory !== undefined || targetSessionId !== undefined) {
     useUIStore.getState().openContextPanelTab(key, {
       mode, targetDirectory: targetDirectory ?? null, targetSessionId: targetSessionId ?? null,

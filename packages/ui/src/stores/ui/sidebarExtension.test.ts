@@ -19,7 +19,7 @@ const state = useUIStore.getState;
 const move = (directory: string, tabId: string, to: ContextZone | 'sidebar') => state().moveExtensionPanel({ directory, tabId, to });
 const shown = (directory: string, zone: ContextZone) => {
   const panel = state().contextPanelByDirectory[directory];
-  return getZoneView(panel, zone).isOpen ? resolveZoneActiveTab(panel, state().contextSurfaceZones, zone) : null;
+  return panel && getZoneView(panel, zone).isOpen ? resolveZoneActiveTab(panel, state().contextSurfaceZones, zone) : null;
 };
 
 beforeEach(() => {
@@ -119,6 +119,45 @@ describe('moving an extension panel to the sidebar', () => {
     expect(openGuestSurface({ mode: one, directory: '/repo', supported: true })).toEqual({ ok: true });
     expect(state().sidebarExtension?.tab).toMatchObject({ targetDirectory: null, targetSessionId: null });
     expect(state().contextPanelByDirectory['/repo'].tabs).toEqual([]);
+  });
+
+  test('reopens the same sidebar tab from the rail and from a guest request', () => {
+    const id = `${one}:custom`;
+    state().openContextPanelTab('/repo', {
+      mode: one, dedupeKey: 'custom', targetDirectory: '/worktree', targetSessionId: 'old-session',
+    });
+    expect(move('/repo', id, 'sidebar')).toBe(true);
+    state().setSidebarOpen(false);
+    state().openContextSurface('/repo', one);
+    expect(state().isSidebarOpen).toBe(true);
+    expect(state().sidebarExtension?.tab).toMatchObject({ id, targetDirectory: null, targetSessionId: null });
+
+    expect(openGuestSurface({ mode: one, directory: '/repo', supported: true, targetSessionId: 'new-session' })).toEqual({ ok: true });
+    expect(state().sidebarExtension?.tab).toMatchObject({ id, targetSessionId: 'new-session' });
+    expect(openGuestSurface({ mode: one, directory: '/repo', supported: true })).toEqual({ ok: true });
+    expect(state().sidebarExtension?.tab).toMatchObject({ id, targetSessionId: null });
+    expect(state().contextPanelByDirectory['/repo'].tabs).toEqual([]);
+  });
+
+  test('closing the sidebar tab by its directory and id also stops it from following other chats', () => {
+    state().openContextPanelTab('/repo', { mode: one });
+    state().setPanelsRememberedPerFolder('/repo', false);
+    expect(move('/repo', one, 'sidebar')).toBe(true);
+    state().closeContextPanelTab('/unrelated', one);
+    expect(state().sidebarExtension?.tab.id).toBe(one);
+    state().closeContextPanelTab('/repo', one);
+    expect(state().sidebarExtension).toBeNull();
+    state().showSharedContextPanels('/other', [one]);
+    expect(shown('/other', 'right')).toBeNull();
+  });
+
+  test('retargeting a sidebar tab keeps its existing path and fallback title', () => {
+    state().openContextPanelTab('/repo', { mode: one, targetPath: '/fixture', sessionTitleFallback: 'Fixture title' });
+    expect(move('/repo', one, 'sidebar')).toBe(true);
+    state().openContextPanelTab('/repo', { mode: one, targetSessionId: 'new-session' });
+    expect(state().sidebarExtension?.tab).toMatchObject({
+      targetPath: '/fixture', sessionTitleFallback: 'Fixture title', targetSessionId: 'new-session',
+    });
   });
 
   test('leaves the sidebar panel in place when the browser blocks detaching', async () => {

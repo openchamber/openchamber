@@ -10,12 +10,13 @@ import type { InstalledGuest } from './types.ts';
 export const closeGuestTabsEverywhere = (mode: PluginContextPanelMode, keep?: (directory: string) => boolean): void => {
   const ui = useUIStore.getState();
   const slot = ui.sidebarExtension;
-  if (slot?.tab.mode === mode && !keep?.(slot.directory)) {
-    useUIStore.setState({ sidebarExtension: null });
-  }
-  for (const [directory, panel] of Object.entries(ui.contextPanelByDirectory)) {
+  const slottedTab = slot?.tab.mode === mode ? slot : null;
+  const directories = new Set(Object.keys(ui.contextPanelByDirectory));
+  if (slottedTab) directories.add(slottedTab.directory);
+  for (const directory of directories) {
     if (keep?.(directory)) continue;
-    const tabIds = panel.tabs.filter((tab) => tab.mode === mode).map((tab) => tab.id);
+    const tabIds = (ui.contextPanelByDirectory[directory]?.tabs ?? []).filter((tab) => tab.mode === mode).map((tab) => tab.id);
+    if (slottedTab?.directory === directory) tabIds.push(slottedTab.tab.id);
     if (tabIds.length > 0) {
       ui.closeContextPanelTabs(directory, tabIds, { onlyHere: true });
     }

@@ -225,7 +225,12 @@ export const createContextTabActions: UIStoreSlice<
           return {
             sidebarExtension: {
               ...slot,
-              tab: { ...slot.tab, ...requested, mode: slot.tab.mode },
+              tab: {
+                ...requested,
+                mode: slot.tab.mode,
+                targetPath: requested.targetPath ?? slot.tab.targetPath,
+                sessionTitleFallback: requested.sessionTitleFallback ?? slot.tab.sessionTitleFallback,
+              },
             },
             isSidebarOpen: reveals || state.isSidebarOpen,
           };
@@ -599,11 +604,17 @@ export const createContextTabActions: UIStoreSlice<
     set((state) => {
       const placement = state.contextSurfaceZones;
       const prev = state.contextPanelByDirectory[normalizedDirectory];
-      const current = touchContextPanelState(prev, placement);
-      if (!current.tabs.some((tab) => normalizedTabIds.includes(tab.id))) {
-        return state;
+      const slot = state.sidebarExtension;
+      const localSlot = slot?.directory === normalizedDirectory ? slot : null;
+      const closedSlot = localSlot && normalizedTabIds.includes(localSlot.tab.id) ? localSlot : null;
+      const sidebarPatch = closedSlot ? { sidebarExtension: null } : {};
+      if (!prev?.tabs.some((tab) => normalizedTabIds.includes(tab.id))) {
+        if (!closedSlot) return state;
+        if (options?.onlyHere || shownContextModes(prev, placement).has(closedSlot.tab.mode)) return sidebarPatch;
+        return { ...sidebarPatch, ...sharedPanelClosed(state, closedSlot.tab.mode) };
       }
 
+      const current = touchContextPanelState(prev, placement);
       const next = closeContextPanelTabs(current, normalizedTabIds, placement);
       let contextZoneReturnStack = state.contextZoneReturnStack;
 
@@ -620,12 +631,16 @@ export const createContextTabActions: UIStoreSlice<
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
       const closed = {
+        ...sidebarPatch,
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
       };
       if (options?.onlyHere) return closed;
+      const previouslyShown = shownContextModes(current, placement);
       const stillShown = shownContextModes(next, placement);
-      return [...shownContextModes(current, placement)]
+      if (closedSlot) previouslyShown.add(closedSlot.tab.mode);
+      else if (localSlot) stillShown.add(localSlot.tab.mode);
+      return [...previouslyShown]
         .filter((mode) => !stillShown.has(mode))
         .reduce((patch, mode) => ({ ...patch, ...sharedPanelClosed({ ...state, ...patch }, mode) }), closed);
     });
