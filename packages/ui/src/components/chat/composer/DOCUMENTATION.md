@@ -370,7 +370,8 @@ objective keeps 40px either way. Other statuses keep their layout.
 `scripts/perf/session-goal-row.browser.test.mjs` checks that every translation
 shows whole beside Resume at 360, 375 and 390px with a long objective and a
 token budget, in Liberation Sans and in a wider face standing in for DejaVu
-Sans, and that a wide row shows the whole count.
+Sans, and that a wide row shows the whole count. It measures the row inline
+and in the session activity card, where Resume may wrap below the hint.
 
 While a session's first send is pending (`pendingDraftSends` in
 `session-ui-store`, from Enter in the draft until the request that starts the
