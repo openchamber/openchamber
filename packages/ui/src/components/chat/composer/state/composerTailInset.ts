@@ -14,8 +14,6 @@ export const resolveComposerTailInset = (restingHeight: number, height: number):
     height + FLOATING_COMPOSER_GAP_PX - FLOATING_COMPOSER_GROWTH_ALLOWANCE_PX,
 );
 
-// The model line a closed phone composer hides comes back as it grows. It counts as
-// part of the resting composer then, or opening alone would use up the growth allowance.
 const restingHeightAt = (column: HTMLElement, resting: number, height: number): number => (
     columnsWithRestedModelLine.has(column) && height > resting
         ? Math.min(height, resting + RESTED_MODEL_LINE_HEIGHT_PX)
