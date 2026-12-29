@@ -28,12 +28,19 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
     import { ChatTranscriptContext } from '@/components/chat/column/ChatTranscriptContext';
     import { I18nContext } from '@/lib/i18n/react-context';
     import { dict } from '@/lib/i18n/messages/en';
+    import { useUIStore } from '@/stores/useUIStore';
     import '@/index.css';
 
     const headings = Array.from({ length: 12 }, (_, i) => 'Descriptive column ' + (i + 1));
     const values = Array.from({ length: 12 }, (_, i) => 'Entry ' + (i + 1) + ' in the table');
+    const wideHeaderHeadings = ['Brand groups', 'SO evitado 24 / 25', 'CSO pan asociado 24 / 25', 'STOCK sano sacrificado 24 / 25'];
+    const wideHeaderRows = [
+      ['TOP3: Chedraui, Soriana, City Market', '72.7 % / 78.2 %', '56.7 % / 81.0 %', '60.2 % / 58.2 %'],
+      ['TOP5: + La Comer, Fresko', '79.9 % / 88.1 %', '63.6 % / 86.7 %', '69.2 % / 66.6 %'],
+      ['TOP7: + HEB, Costco', '92.8 % / 88.1 %', '90.4 % / 86.7 %', '82.7 % / 66.8 %'],
+    ];
     const makeNode = () => ({ type: 'element', tagName: 'table', properties: {}, children: [] });
-    const nodes = [makeNode(), makeNode(), makeNode(), makeNode(), makeNode()];
+    const nodes = [makeNode(), makeNode(), makeNode(), makeNode(), makeNode(), makeNode()];
     const i18n = { locale: 'en', direction: 'ltr', locales: ['en'], setLocale() {}, label: x => x, t: key => dict[key] ?? key };
     const presentation = { settled: true, chatTableExpansion: true, tableWidthScope: undefined };
     const root = createRoot(document.getElementById('app'));
@@ -45,7 +52,15 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
       </MarkdownTable>;
     }
 
-    function renderFixture(dir = 'ltr', width = 1150, tableDir = undefined) {
+    function WideHeadersTable({ node, dir }) {
+      return <MarkdownTable node={node} dir={dir}>
+        <thead><tr>{wideHeaderHeadings.map((text, i) => <th key={i} data-streamdown="table-header-cell">{text}</th>)}</tr></thead>
+        <tbody>{wideHeaderRows.map((row, r) => <tr key={r}>{row.map((text, c) => <td key={c} data-streamdown="table-cell">{text}</td>)}</tr>)}</tbody>
+      </MarkdownTable>;
+    }
+
+    function renderFixture(dir = 'ltr', width = 1150, tableDir = undefined, freshWideHeaders = false) {
+      if (freshWideHeaders) nodes[5] = makeNode();
       flushSync(() => root.render(
         <I18nContext.Provider value={i18n}>
           <MarkdownPresentationContext.Provider value={presentation}>
@@ -61,6 +76,7 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
                         <blockquote id="quote"><Table node={nodes[2]} /></blockquote>
                         <ul><li id="list-item"><Table node={nodes[3]} /></li></ul>
                         <details id="disclosure" open><summary>More</summary><Table node={nodes[4]} /></details>
+                        <div id="wide-headers"><WideHeadersTable node={nodes[5]} dir={tableDir} /></div>
                       </div>
                     </div>
                   </div>
@@ -71,7 +87,8 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
         </I18nContext.Provider>
       ));
     }
-    Object.assign(window, { renderFixture });
+    const setTableWrap = (wrap) => flushSync(() => useUIStore.getState().setTableCellWrap(wrap));
+    Object.assign(window, { renderFixture, setTableWrap });
   `);
 
   const server = await serveFixture({ root: fixture });
@@ -245,6 +262,76 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
     await evaluate('window.renderFixture("ltr", 720)');
     await settle();
     assert.equal((await metrics()).toggle, false, 'no expansion when the chat is not wider than the message');
+
+    // Long multi-word headers with short body cells expand into spare chat width
+    // so headers stay on a single line without overflowing the message column.
+    const wideHeaderMetrics = () => evaluate(`(() => {
+      const column = document.querySelector('.chat-message-column');
+      const wrapper = document.querySelector('#wide-headers [data-streamdown="table-wrapper"]');
+      const table = wrapper?.querySelector('[data-streamdown="table"]');
+      const scroller = wrapper?.querySelector('.overlay-scrollbar-container');
+      const bounds = el => {
+        const r = el?.getBoundingClientRect();
+        return r ? { left: r.left, right: r.right, width: r.width } : null;
+      };
+      const headers = [...(table?.querySelectorAll('th') ?? [])].map((th) => {
+        const range = document.createRange();
+        range.selectNodeContents(th);
+        return {
+          text: th.textContent?.trim(),
+          rects: range.getClientRects().length,
+          width: Math.round(th.getBoundingClientRect().width),
+        };
+      });
+      return {
+        layout: table?.dataset.ocTableLayout ?? null,
+        wrap: wrapper?.dataset.tableWrap ?? null,
+        column: bounds(column),
+        wrapper: bounds(wrapper),
+        scrollWidth: scroller?.scrollWidth ?? 0,
+        clientWidth: scroller?.clientWidth ?? 0,
+        headers,
+      };
+    })()`);
+
+    await evaluate('document.documentElement.setAttribute("data-chat-width", "full")');
+    for (const { dir, tableDir, wrap } of [
+      { dir: 'ltr', tableDir: undefined, wrap: false },
+      { dir: 'ltr', tableDir: undefined, wrap: true },
+      { dir: 'rtl', tableDir: 'rtl', wrap: false },
+      { dir: 'rtl', tableDir: 'rtl', wrap: true },
+    ]) {
+      await evaluate(`window.setTableWrap(${wrap})`);
+      await evaluate(`window.renderFixture(${JSON.stringify(dir)}, 1150, ${JSON.stringify(tableDir)})`);
+      await settle();
+      const wide = await wideHeaderMetrics();
+      assert.equal(wide.layout, 'fixed', JSON.stringify(wide));
+      assert.equal(wide.wrap, String(wrap), JSON.stringify(wide));
+      assert.equal(wide.headers.length, 4, JSON.stringify(wide));
+      for (const header of wide.headers) {
+        assert.equal(header.rects, 1, `header "${header.text}" wrapped (${dir}, wrap=${wrap}): ${JSON.stringify(wide)}`);
+      }
+      assert.ok(wide.wrapper.left >= wide.column.left - 1, `table left stays inside column (${dir}, wrap=${wrap}): ${JSON.stringify(wide)}`);
+      assert.ok(wide.wrapper.right <= wide.column.right + 1, `table right stays inside column (${dir}, wrap=${wrap}): ${JSON.stringify(wide)}`);
+      assert.ok(wide.scrollWidth <= wide.clientWidth + 1, `table fits without horizontal overflow (${dir}, wrap=${wrap}): ${JSON.stringify(wide)}`);
+    }
+
+    // Header measurement inherits the table's font size (--text-sm), not the
+    // surrounding .markdown-content font size (--text-markdown), so scaled chat
+    // fonts and VS Code typography still keep headers on one line.
+    await evaluate(`(() => {
+      const root = document.documentElement;
+      root.style.setProperty('--text-markdown', '10px');
+      root.style.setProperty('--text-sm', '14px');
+      window.setTableWrap(false);
+      window.renderFixture('ltr', 1150, undefined, true);
+    })()`);
+    await settle();
+    const scaled = await wideHeaderMetrics();
+    for (const header of scaled.headers) {
+      assert.equal(header.rects, 1, `header "${header.text}" wrapped with scaled --text-markdown: ${JSON.stringify(scaled)}`);
+    }
+    assert.ok(scaled.scrollWidth <= scaled.clientWidth + 1, `scaled table fits without horizontal overflow: ${JSON.stringify(scaled)}`);
   } finally {
     const within = (promise, milliseconds) => Promise.race([promise, wait(milliseconds)]);
     client?.close();

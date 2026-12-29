@@ -100,6 +100,7 @@ export function MarkdownTableCell({ node, style, ...props }: React.ComponentProp
 type TableMeasurement = {
   node: Element | undefined;
   natural: number[];
+  preferred: number[];
   available: number;
   font: string;
   wrap: boolean;
@@ -139,28 +140,53 @@ const recallMeasurement = (node: Element | undefined, wrap: boolean, dir: string
 const MIN_COLUMN = 120;
 const WIDE_COLUMN = 280;
 
-function fitColumns(natural: number[], available: number, wrap: boolean): number[] {
+function fitColumns(natural: number[], available: number, wrap: boolean, preferred?: number[]): number[] {
   const widths = natural.map((width) => Math.min(Math.max(MIN_COLUMN, available || 320), width));
-  if (!wrap || available <= 0) return widths;
-  let open = widths.map((_, index) => index);
-  let remaining = available;
-  while (open.length) {
-    const share = remaining / open.length;
-    const fitting = open.filter((index) => widths[index] <= share);
+  if (wrap && available > 0) {
+    let open = widths.map((_, index) => index);
+    let remaining = available;
+    while (open.length) {
+      const share = remaining / open.length;
+      const fitting = open.filter((index) => widths[index] <= share);
+      if (!fitting.length) {
+        const width = share < MIN_COLUMN ? WIDE_COLUMN : Math.floor(share);
+        for (const index of open) widths[index] = Math.max(Math.min(MIN_COLUMN, natural[index]), Math.min(natural[index], width));
+        break;
+      }
+      for (const index of fitting) remaining -= widths[index];
+      open = open.filter((index) => widths[index] > share);
+    }
+  }
+  if (available <= 0 || !preferred) return widths;
+  let spare = available - widths.reduce((sum, width) => sum + width, 0);
+  if (spare <= 0) return widths;
+  let open = widths
+    .map((width, index) => (preferred[index] > width ? index : -1))
+    .filter((index) => index >= 0);
+  while (open.length && spare > 0) {
+    const share = spare / open.length;
+    const fitting = open.filter((index) => preferred[index] - widths[index] <= share);
     if (!fitting.length) {
-      const width = share < MIN_COLUMN ? WIDE_COLUMN : Math.floor(share);
-      for (const index of open) widths[index] = Math.max(Math.min(MIN_COLUMN, natural[index]), Math.min(natural[index], width));
+      const grant = Math.floor(share);
+      if (grant > 0) {
+        for (const index of open) widths[index] += grant;
+      }
       break;
     }
-    for (const index of fitting) remaining -= widths[index];
-    open = open.filter((index) => widths[index] > share);
+    for (const index of fitting) {
+      spare -= preferred[index] - widths[index];
+      widths[index] = preferred[index];
+    }
+    open = open.filter((index) => preferred[index] > widths[index]);
   }
   return widths;
 }
 
-function headingWidths(cells: HTMLTableCellElement[], host: HTMLElement): number[] {
+function headingWidths(cells: HTMLTableCellElement[], host: HTMLElement, font: string, fontSize: string) {
   const holder = host.ownerDocument.createElement('div');
   holder.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;contain:layout style';
+  if (font) holder.style.font = font;
+  else if (fontSize) holder.style.fontSize = fontSize;
   const pairs = cells.map((cell) => {
     const make = (width: 'max-content' | 'min-content') => {
       const copy = cell.ownerDocument.createElement(cell.localName);
@@ -173,11 +199,15 @@ function headingWidths(cells: HTMLTableCellElement[], host: HTMLElement): number
     return { full: make('max-content'), min: make('min-content') };
   });
   host.append(holder);
-  const widths = pairs.map(({ full, min }) => (
-    Math.ceil(Math.max(Math.min(full.getBoundingClientRect().width, MIN_COLUMN), min.getBoundingClientRect().width)) + 1
-  ));
+  const compact: number[] = [];
+  const full: number[] = [];
+  for (const { full: fullCell, min: minCell } of pairs) {
+    const fullWidth = fullCell.getBoundingClientRect().width;
+    compact.push(Math.ceil(Math.max(Math.min(fullWidth, MIN_COLUMN), minCell.getBoundingClientRect().width)) + 1);
+    full.push(Math.ceil(fullWidth) + 1);
+  }
   holder.remove();
-  return widths;
+  return { compact, full };
 }
 
 function cellText(node: Node, markdown: boolean): string {
@@ -273,12 +303,15 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
     }
     const headRow = rows.find((row) => row.parentElement?.tagName === 'THEAD');
     const headings = headRow ? Array.from(headRow.cells) : [];
+    let preferred = natural;
     if (bodyRows.length && headings.length && table.parentElement) {
-      headingWidths(headings, table.parentElement).forEach((width, index) => {
+      const measuredHeadings = headingWidths(headings, table.parentElement, font, tableStyle.fontSize);
+      measuredHeadings.compact.forEach((width, index) => {
         natural[index] = Math.max(natural[index] ?? 0, width);
       });
+      preferred = natural.map((width, index) => Math.max(width, measuredHeadings.full[index] ?? 0));
     }
-    setMeasurement(rememberMeasurement({ node, natural, available, font, wrap, dir: props.dir, surface, typography, chat }, remeasure.drawn));
+    setMeasurement(rememberMeasurement({ node, natural, preferred, available, font, wrap, dir: props.dir, surface, typography, chat }, remeasure.drawn));
   }, [node, measured, chatTableExpansion, inMainChat, props.dir, wrap, surface, remeasure]);
   useMarkdownTableMeasurement(ref, wrapper, settled, chatTableExpansion && inMainChat, measured !== null, measure);
   const tableId = tableWidthScope && !purpose ? `${tableWidthScope}#${tableHeadings(node)}` : null;
@@ -295,7 +328,7 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
   const isExpanded = expanded && canExpand;
   const expandedGeometry = isExpanded ? measured?.chat ?? null : null;
   const fitted = React.useMemo(() => (
-    measured ? fitColumns(measured.natural, expandedGeometry?.available ?? measured.available, wrap) : null
+    measured ? fitColumns(measured.natural, expandedGeometry?.available ?? measured.available, wrap, measured.preferred) : null
   ), [measured, expandedGeometry, wrap]);
   const widths = React.useMemo(() => {
     const shown = dragged ? { ...userWidths, [dragged.column]: dragged.width } : userWidths;
@@ -323,7 +356,7 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
   }, [tableId, fitted, node, userWidths]);
   const collapsedLayout = React.useMemo(() => {
     if (!expandedGeometry || !measured) return null;
-    const collapsed = fitColumns(measured.natural, measured.available, wrap).map((width, column) => userWidths[column] ?? width);
+    const collapsed = fitColumns(measured.natural, measured.available, wrap, measured.preferred).map((width, column) => userWidths[column] ?? width);
     return {
       widths: collapsed.join(','),
       capped: collapsed.map((width, index) => (measured.natural[index] > width ? '1' : '0')).join(''),
