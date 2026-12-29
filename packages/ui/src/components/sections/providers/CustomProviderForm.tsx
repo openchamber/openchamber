@@ -44,7 +44,7 @@ import {
   type FieldErrors,
   type HeaderFieldErrors,
   type ModelFieldErrors,
-  type ProviderConfigScope,
+  type CustomProviderCreateScope,
 } from './custom-provider-form';
 import { CanonicalProviderPicker } from './CanonicalProviderPicker';
 import { providerCreationAttempt } from './provider-creation-attempt';
@@ -60,8 +60,6 @@ const hasClientCertificate = (form: CustomProviderFormState | undefined): boolea
 );
 
 export type CatalogProviders = ConnectableProvider[] | 'loading' | 'failed';
-
-export type CustomProviderCreateScope = Exclude<ProviderConfigScope, 'custom'>;
 
 type CustomProviderFormProps = {
   directory?: string | null;
@@ -97,7 +95,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const remote = Boolean(nodeIdOfLocation(directory));
   const canSaveToProject = !remote && hasSettingsCheckout(directory ?? null);
   const [createScope, setCreateScope] = React.useState<CustomProviderCreateScope>('user');
-  const [configWritten, setConfigWritten] = React.useState(false);
+  const [writtenID, setWrittenID] = React.useState<string | null>(null);
+  const projectName = canSaveToProject ? directory?.split(/[\\/]/).filter(Boolean).at(-1) : undefined;
+  const projectScopeLabel = [t('settings.common.scope.project'), projectName].filter(Boolean).join(' · ');
   const [form, setForm] = React.useState<CustomProviderFormState>(
     () => initialValues ?? createEmptyCustomProviderForm(),
   );
@@ -261,7 +261,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       form: { ...form, discovery: isEdit ? discovery : discovery ?? undefined, models: automaticPlaceholder ? [] : form.models },
       t,
       existingProviderIDs,
-      editingProviderID: isEdit || (remote && directory && providerCreationAttempt(directory, form.providerID.trim()).pending()) ? form.providerID.trim() : undefined,
+      editingProviderID: isEdit || writtenID === form.providerID.trim() || (remote && directory && providerCreationAttempt(directory, form.providerID.trim()).pending()) ? form.providerID.trim() : undefined,
       allowExistingAuth: isEdit && allowExistingAuth,
     });
     setErr(output.err);
@@ -279,7 +279,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     }
     const writtenIDs = new Map(form.models.map((model) => [model.row, model.id.trim()]));
     await onSubmit(output.result, () => {
-      setConfigWritten(true);
+      setWrittenID(output.result?.providerID ?? null);
       setForm((previous) => ({
         ...previous,
         models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
@@ -333,16 +333,16 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               <Select
                 value={createScope}
                 onValueChange={(value) => setCreateScope(value === 'project' ? 'project' : 'user')}
-                disabled={busy || configWritten}
+                disabled={busy || writtenID !== null}
               >
                 <SelectTrigger aria-label={t('settings.providers.page.custom.field.scope.label')} className="w-full">
                   <SelectValue>
-                    {createScope === 'project' ? t('settings.common.scope.project') : t('settings.common.scope.global')}
+                    {createScope === 'project' ? projectScopeLabel : t('settings.common.scope.global')}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="user">{t('settings.common.scope.global')}</SelectItem>
-                  <SelectItem value="project" disabled={!canSaveToProject}>{t('settings.common.scope.project')}</SelectItem>
+                  <SelectItem value="project" disabled={!canSaveToProject}>{projectScopeLabel}</SelectItem>
                 </SelectContent>
               </Select>
               {createScope === 'project' ? (

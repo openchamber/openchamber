@@ -58,7 +58,7 @@ import { ProviderAccounts } from './ProviderAccounts';
 import { ProviderAccountSwitchToggle } from './ProviderAccountSwitchToggle';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import { CustomProviderForm, type CatalogProviders, type CustomProviderCreateScope } from './CustomProviderForm';
+import { CustomProviderForm, type CatalogProviders } from './CustomProviderForm';
 import { ProviderLogoImageControl } from './ProviderLogoImageControl';
 import { MachineProviderLogoControl } from './MachineProviderLogoControl';
 import { MachineProviderDiscovery } from './MachineProviderDiscovery';
@@ -76,7 +76,9 @@ import {
   isConfigDefinedCustomProvider,
   isCustomOpenAICompatibleProvider,
   providerToEditFormState,
+  customProviderSaveScope,
   resolveProviderConfigScope,
+  type CustomProviderCreateScope,
   type CustomProviderFormState,
   type CustomProviderPersistPlan,
   type ProviderConfigScope,
@@ -302,9 +304,8 @@ export const ProvidersPage: React.FC = () => {
     try {
       await persistCustomProvider(plan, {
         directory: settingsDirectory, remote, current,
-        resolveScope: () => editingCustomProviderId
-          ? (editingCustomScope ?? resolveProviderConfigScope(providerSources[editingCustomProviderId]))
-          : createScope,
+        resolveScope: () => customProviderSaveScope(createScope, editingCustomProviderId
+          ? { scope: editingCustomScope, sources: providerSources[editingCustomProviderId] } : null),
       }, {
         t, setCustomProviderIcon, applyLogoPlan, onConfigWritten,
         onKeyFailure: () => setCustomAuthFailureHint(t('settings.providers.page.custom.authFailure.keyAfterConfig')),

@@ -318,7 +318,8 @@ test('a new provider is saved globally unless the project is chosen', async () =
       option.click();
     });
   };
-  await choose('Project');
+  await choose('Project · app');
+  expect(scopeTrigger().textContent).toContain('Project · app');
   expect(container.textContent).toContain('anyone with access to the project files');
   await save();
   await choose('Global');
@@ -335,6 +336,30 @@ test('the project cannot be chosen without one, or on a paired machine', async (
     expect(option('Global').hasAttribute('data-disabled')).toBe(false);
     cleanups.pop()?.();
   }
+});
+
+test('a listed ID is refused as a duplicate unless this form wrote it, so a retry can go through', async () => {
+  const saved: string[] = [];
+  const Page = () => {
+    const [ids, setIds] = React.useState<ReadonlySet<string>>(new Set());
+    return (
+      <CustomProviderForm directory="/work/app" existingProviderIDs={ids} catalogProviders={catalog} initialValues={{ ...savedProvider, apiKey: 'sk-test' }}
+        onSubmit={(plan, onConfigWritten) => { saved.push(plan.providerID); if (saved.length > 1) onConfigWritten(); setIds(new Set([plan.providerID])); }} />
+    );
+  };
+  const container = await render(<Page />);
+  const save = () => act(async () => buttonByText(container, 'Save provider').click());
+  await save();
+  await save();
+  expect(saved).toEqual(['campus-llm']);
+  cleanups.pop()?.();
+
+  saved.push('written');
+  const retried = await render(<Page />);
+  const retry = () => act(async () => buttonByText(retried, 'Save provider').click());
+  await retry();
+  await retry();
+  expect(saved).toEqual(['campus-llm', 'written', 'campus-llm', 'campus-llm']);
 });
 
 test('the scope locks once the config is written, whatever fails afterwards, and editing never offers it', async () => {
