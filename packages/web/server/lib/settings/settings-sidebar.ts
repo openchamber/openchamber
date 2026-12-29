@@ -5,7 +5,7 @@ import type { JsonValue } from '../shared/json-values.js';
 import { isBoolean } from '../shared/object-guards.js';
 import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
 
-const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'projects'];
+const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'workstreams', 'projects'];
 const SIDEBAR_SECTIONS_STORED_MAX = 24 + SIDEBAR_BUILTIN_SECTION_IDS.length;
 const sidebarSectionNameSchema = z.string().trim().min(1).transform((value) => value.slice(0, 60));
 const sidebarPageIds = sidebarStringList(z.string().trim().min(1).max(128));

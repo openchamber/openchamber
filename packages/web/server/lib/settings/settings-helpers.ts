@@ -21,6 +21,7 @@ import { sanitizeChatEnumSettings, type ChatEnumSettings } from './settings-chat
 import { sanitizeChangesViewSettings, type ChangesViewSettings } from './settings-changes-view.js';
 import { sanitizeMachineSettings } from './settings-machines.js';
 import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings, type SidebarSection } from './settings-sidebar.js';
+import { sanitizeWorkstreams, type Workstream } from './settings-workstreams.js';
 import { sanitizeUsageDisplaySettings, type UsageDisplaySettings } from '../quota/usage-display-settings.js';
 import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings, type SessionGoalLimitSettings } from './settings-session-limits.js';
@@ -195,6 +196,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     projects?: NonNullable<ReturnType<Normalization['sanitizeProjects']>>;
     sidebarSections?: SidebarSection[];
     sidebarPinLists?: { id: string; name: string }[];
+    workstreams?: Workstream[];
     draftStarters?: { type: 'command' | 'skill'; name: string }[];
     selectionQuickReplies?: { icon: string; prompt: string }[];
     fileTreeSide?: 'left' | 'right';
@@ -568,6 +570,9 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       result.sidebarWorktreeNameByBranch = candidate.sidebarWorktreeNameByBranch;
     }
     sanitizeSidebarSettings(candidate, result);
+    if (Array.isArray(candidate.workstreams)) {
+      result.workstreams = sanitizeWorkstreams(candidate.workstreams);
+    }
 
     if (Array.isArray(candidate.securityScopedBookmarks)) {
       result.securityScopedBookmarks = normalizeStringArray(candidate.securityScopedBookmarks);

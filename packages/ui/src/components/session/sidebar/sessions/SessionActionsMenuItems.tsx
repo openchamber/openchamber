@@ -30,7 +30,11 @@ import { getSessionPinList } from '@/lib/sessionPins';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { getLeadAvatar } from '@/lib/sessionLead';
 import { setSessionLead } from '@/sync/session-lead';
+import { setSessionWorkstream } from '@/sync/session-actions';
 import { takeOverSession } from '@/sync/session-take-over';
+import { getSessionWorkstreamId, resolveWorkstreamId } from '@/lib/workstreams';
+import { openManageWorkstreams, requestNewWorkstream } from '../workstreams/workstreamActions';
+import { WorkstreamMenu } from '../workstreams/WorkstreamMenu';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { DEFAULT_PIN_LIST } from '@/lib/sidebarSections';
 import { formatDirectoryName } from '@/lib/utils';
@@ -164,6 +168,14 @@ export function SessionActionsMenuItems({
     void takeOverSession(session.id, directory).catch(() => toast.error(t('sessions.sidebar.session.takeOver.failed')));
   };
 
+  const workstreams = useSessionDisplayStore((state) => state.workstreams);
+  const currentWorkstreamId = resolveWorkstreamId(workstreams, getSessionWorkstreamId(session));
+  const workstreamTarget = directory ?? session.directory ?? null;
+  const assignWorkstream = (workstreamId: string | null) => {
+    if (!workstreamTarget) return;
+    void setSessionWorkstream(session.id, workstreamTarget, workstreamId)
+      .catch(() => toast.error(t('sessions.sidebar.workstream.assignFailed')));
+  };
   const leadAvatar = getLeadAvatar(session);
   const isLead = leadAvatar !== null;
   const canLead = !isVSCode && !archived && !isSubtaskSession && !isOperatorChildSession(session);
@@ -593,6 +605,18 @@ export function SessionActionsMenuItems({
             .catch(() => toast.error(t('sessions.sidebar.session.pin.unpinFailed')));
         }}
       />
+      {!isSubtaskSession ? (
+        <WorkstreamMenu
+          slots={slots}
+          current={currentWorkstreamId}
+          triggerClassName="[&>svg]:me-1"
+          itemClassName="[&>svg]:me-1"
+          onSelect={assignWorkstream}
+          onLeave={() => assignWorkstream(null)}
+          onNew={() => requestNewWorkstream(workstreamTarget ? { directory: workstreamTarget, sessionId: session.id } : null)}
+          onManage={openManageWorkstreams}
+        />
+      ) : null}
       {worktreePin ? (
         <PinToMenu
           slots={slots}

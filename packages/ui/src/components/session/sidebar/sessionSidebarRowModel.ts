@@ -46,13 +46,13 @@ export type SessionSidebarWorkEntry =
   | { kind: 'draft'; draft: SessionDraft; projectId: string };
 export type SessionSidebarTimelineEntry = SessionSidebarWorkEntry & { activity: TimelineActivity };
 
-export type SessionSidebarActivityKey = 'pages' | 'pinned' | 'work' | 'chats' | 'timeline' | `section:${string}`;
+export type SessionSidebarActivityKey = 'pages' | 'pinned' | 'work' | 'chats' | 'timeline' | 'workstreams' | `section:${string}`;
 
 export const sidebarSectionActivityKey = (id: string): `section:${string}` => `section:${id}`;
 
 const DEFAULT_BLOCKS: readonly SessionSidebarBlock[] = [{ kind: 'chats' }, { kind: 'pinned' }, { kind: 'work' }, { kind: 'projects' }];
 
-export const SIDEBAR_ACTIVITY_KEYS: readonly SessionSidebarActivityKey[] = ['pages', 'chats', 'pinned', 'work', 'timeline'];
+export const SIDEBAR_ACTIVITY_KEYS: readonly SessionSidebarActivityKey[] = ['pages', 'chats', 'pinned', 'work', 'workstreams', 'timeline'];
 export const isPinnedZoneRowKey = (rowKey: string): boolean => /^activity:(?:section:[^/:]+\/)?pinned:/.test(rowKey);
 export const PROJECTS_CAPTION_COLLAPSE_KEY = 'projects';
 
@@ -90,7 +90,7 @@ type RowBase = { key: string; estimateSize: number; underMachine?: true; treeGui
 export type SessionSidebarRow =
   | (RowBase & { kind: 'activity-header'; activityKey: SessionSidebarActivityKey; collapsed: boolean; label?: string; preview?: boolean; loading?: boolean; collapsedNodes?: readonly SessionNode[] })
   | (RowBase & { kind: 'project-header'; section: ProjectSection; collapsed: boolean; collapsedNodes?: readonly SessionNode[] })
-  | (RowBase & { kind: 'caption'; caption: 'projects' | `section:${string}` | `computer:${string}`; collapsed: boolean; label?: string; preview?: boolean; computer?: { nodeId: string | null }; collapsedNodes?: readonly SessionNode[] })
+  | (RowBase & { kind: 'caption'; caption: 'projects' | 'workstreams-archived' | `section:${string}` | `computer:${string}` | `workstream:${string}`; collapsed: boolean; label?: string; preview?: boolean; computer?: { nodeId: string | null }; nested?: true; collapsedNodes?: readonly SessionNode[] })
   | (RowBase & { kind: 'date-header'; day: TimelineDay | null; detailed: boolean })
   | (RowBase & { kind: 'group-header'; group: SessionGroup; groupKey: string; projectId: string | null; collapsed: boolean; empty: boolean; allSessions: readonly Session[]; depth: number; mixed: boolean; detailed: boolean })
   | (RowBase & { kind: 'folder-header'; depth: number; group: SessionGroup; folder: SessionFolder; displayName: string; scopeKey: string; scopeDirectory: string | null; ownerKey: string | null; nodes: readonly SessionNode[]; activityNodes: readonly SessionNode[]; projectId: string | null; archived: boolean; collapsed: boolean; empty: boolean; deleteSessions: readonly Session[]; subFolderCount: number; memberCount: number; dropEnabled: boolean; mixed: boolean })
@@ -98,7 +98,7 @@ export type SessionSidebarRow =
   | (RowBase & { kind: 'draft'; draft: SessionDraft; depth: number; projectId: string | null; mixed: boolean; detailed: boolean })
   | (RowBase & { kind: 'remote-session'; remote: RemoteSessionRef; depth: number; mixed: boolean })
   | (RowBase & { kind: 'run'; run: MultiRunSummary; depth: number; laneNodes: readonly SessionNode[]; blockingSessionIds: readonly string[]; projectId: string | null; projectLabel: string | null; groupDirectory: string | null; renderContext: SessionSidebarRenderContext; expansionKey: string; expanded: boolean; detailed: boolean })
-  | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived' | 'section' | 'section-loading' | 'section-failed'; depth?: number })
+  | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived' | 'section' | 'section-loading' | 'section-failed' | 'workstreams'; depth?: number })
   | (RowBase & { kind: 'status'; status: SessionSidebarGroupStatus; group: SessionGroup; groupKey: string; depth?: number; flat?: boolean; detailed?: boolean })
   | (RowBase & { kind: 'show-control'; more: boolean; fewer: boolean; hiddenNodes: SessionNode[]; containerKey: string; currentCount: number; requestedCount: number; increment: number; depth?: number; flat?: boolean; detailed?: boolean })
   | (RowBase & { kind: 'page'; pageId: string; open: boolean })
@@ -930,6 +930,51 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     appendWorkEntries(entries, `activity:${activityKey}`, `activity:${activityKey}`, true);
   };
 
+  const appendWorkstreams = (block: Extract<SessionSidebarBlock, { kind: 'workstreams' }>): void => {
+    const activeWorkstreams = block.workstreams.filter((workstream) => workstream.archivedAt === undefined);
+    const archivedWorkstreams = block.workstreams.filter((workstream) => workstream.archivedAt !== undefined);
+    const allNodes = (): readonly SessionNode[] => activeWorkstreams.flatMap((workstream) => collectWorkEntryActivityNodes(workstream.entries));
+    if (appendActivityHeader('workstreams', undefined, undefined, allNodes)) return;
+    if (activeWorkstreams.length === 0) {
+      push({ kind: 'empty', key: 'activity:workstreams:empty', estimateSize: STATUS_ESTIMATE, emptyKind: 'workstreams', depth: 1 });
+    }
+    const appendWorkstream = (workstream: Extract<SessionSidebarBlock, { kind: 'workstreams' }>['workstreams'][number]): void => {
+      const caption = `workstream:${workstream.id}` as const;
+      const collapsed = args.collapsedActivities.has(caption);
+      const nodes = collectWorkEntryActivityNodes(workstream.entries);
+      push({
+        kind: 'caption',
+        key: keyFor(`caption:${caption}`),
+        estimateSize: SECTION_HEADER_ESTIMATE,
+        caption,
+        collapsed,
+        label: workstream.name,
+        nested: true,
+        collapsedNodes: collapsed ? nodes : undefined,
+      });
+      if (collapsed || workstream.entries.length === 0) return;
+      const containerKey = `workstream:${workstream.id}`;
+      appendWorkEntries(workstream.entries, containerKey, containerKey, true);
+    };
+    for (const workstream of activeWorkstreams) appendWorkstream(workstream);
+    if (archivedWorkstreams.length === 0) return;
+    const archivedCaption = 'workstreams-archived' as const;
+    const archivedCollapsed = args.collapsedActivities.has(archivedCaption);
+    push({
+      kind: 'caption',
+      key: keyFor(`caption:${archivedCaption}`),
+      estimateSize: SECTION_HEADER_ESTIMATE,
+      caption: archivedCaption,
+      collapsed: archivedCollapsed,
+      nested: true,
+      collapsedNodes: archivedCollapsed
+        ? archivedWorkstreams.flatMap((workstream) => collectWorkEntryActivityNodes(workstream.entries))
+        : undefined,
+    });
+    if (archivedCollapsed) return;
+    for (const workstream of archivedWorkstreams) appendWorkstream(workstream);
+  };
+
   const selectedSection = args.singleProjectMode
     ? args.sections.find((section) => section.project.id === args.singleProjectId)
       ?? args.authoritativeSections.find((section) => section.project.id === args.singleProjectId)
@@ -1090,6 +1135,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       case 'pinned': appendPinned(block); break;
       case 'work': appendWork(); break;
       case 'custom': appendCustom(block); break;
+      case 'workstreams': appendWorkstreams(block); break;
       case 'project-group': appendProjectGroup(block); break;
       case 'projects': appendProjects(block); break;
     }

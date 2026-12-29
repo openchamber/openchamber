@@ -19,7 +19,7 @@ const facts = (overrides: Partial<SidebarWorkFacts> = {}): SidebarWorkFacts => (
 
 describe('sidebarSectionsSchema', () => {
   test('an empty list is the default order, and what is not a list is rejected', () => {
-    expect(sidebarSectionsSchema.parse([]).map((entry) => entry.id)).toEqual(['pages', 'chats', 'pinned', 'work', 'projects']);
+    expect(sidebarSectionsSchema.parse([]).map((entry) => entry.id)).toEqual(['pages', 'chats', 'pinned', 'work', 'workstreams', 'projects']);
     expect(sidebarSectionsSchema.safeParse('junk').success).toBe(false);
   });
 
@@ -34,7 +34,7 @@ describe('sidebarSectionsSchema', () => {
       { kind: 'builtin', id: 'chats' },
     ]);
     // Pages leads, Pinned follows Chats, as by default, and In work follows Pinned.
-    expect(sections.map((entry) => entry.id)).toEqual(['pages', 'projects', 'mine', 'chats', 'pinned', 'work']);
+    expect(sections.map((entry) => entry.id)).toEqual(['pages', 'projects', 'mine', 'chats', 'pinned', 'work', 'workstreams']);
     const mine = sections.find((entry) => entry.id === 'mine');
     expect(mine).toMatchObject({ kind: 'custom', name: 'Mine', grouping: 'time', claims: false, hideWhenEmpty: true });
     expect(mine?.kind === 'custom' ? mine.filter.states : null).toEqual(['running']);
@@ -48,7 +48,7 @@ describe('sidebarSectionsSchema', () => {
       { kind: 'builtin', id: 'work' },
       { kind: 'builtin', id: 'projects' },
     ]);
-    expect(sections.map((entry) => entry.id)).toEqual(['pages', 'chats', 'pinned', 'mine', 'work', 'projects']);
+    expect(sections.map((entry) => entry.id)).toEqual(['pages', 'chats', 'pinned', 'mine', 'work', 'workstreams', 'projects']);
   });
 
   test('an order that has Pages keeps it where the user put it', () => {
@@ -59,7 +59,7 @@ describe('sidebarSectionsSchema', () => {
       { kind: 'builtin', id: 'projects' },
       { kind: 'builtin', id: 'pages' },
     ]);
-    expect(sections.map((entry) => entry.id)).toEqual(['chats', 'pinned', 'work', 'projects', 'pages']);
+    expect(sections.map((entry) => entry.id)).toEqual(['chats', 'pinned', 'work', 'workstreams', 'projects', 'pages']);
   });
 
   test('a section keeps the folders it asks for, and a group of projects drops them', () => {

@@ -46,7 +46,9 @@ import { SortableSidebarSection } from './SortableSidebarSection';
 import { sectionDragId, sectionIdOfRow } from './sectionDrag';
 import { sessionDetailedRowPaddingLeft, sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import { FolderFailureText } from '../list/FolderFailureText';
+import { Icon } from '@/components/icon/Icon';
 import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarComputerHeading, SessionSidebarDateHeading } from '../sessionSidebarHeaderPresentation';
+import { requestNewWorkstream } from '../workstreams/workstreamActions';
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from '../sessionSidebarActivityLabels';
 import { useSidebarPages } from '../pages/useSidebarPages';
 import { SidebarPageRow } from '../pages/SidebarPageRow';
@@ -376,6 +378,10 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             : null}
           onToggle={() => toggleActivityZone(row, { model, actions })}
           onNewChat={() => {
+            if (row.activityKey === 'workstreams') {
+              requestNewWorkstream(null);
+              return;
+            }
             guardGuestPageLeave(() => {
               useUIStore.getState().closeMainSurfaces();
               if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
@@ -601,18 +607,33 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
         ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
         : null;
       if (row.computer) return <SessionSidebarComputerHeading nodeId={row.computer.nodeId} label={row.label} collapsed={row.collapsed} alwaysShowActions={view.alwaysShowActions} statusIndicator={statusIndicator} onToggle={() => toggleProjectsCaption(row, { model })} />;
-      return sortableSection(row, row.label ?? t('sessions.sidebar.activity.projectsTitle'), <SessionSidebarCaption
-        label={row.label}
+      const workstreamId = row.caption.startsWith('workstream:') ? row.caption.slice('workstream:'.length) : null;
+      const label = row.caption === 'workstreams-archived' ? t('sessions.sidebar.workstream.archived') : row.label;
+      return sortableSection(row, label ?? t('sessions.sidebar.activity.projectsTitle'), <SessionSidebarCaption
+        label={label}
         preview={row.preview === true}
         collapsed={row.collapsed}
         alwaysShowActions={view.alwaysShowActions}
         addsProjects={row.caption === 'projects'}
+        nested={row.nested === true}
+        workstreamId={workstreamId}
         statusIndicator={statusIndicator}
         onToggle={() => toggleProjectsCaption(row, { model })}
       />);
     }
     if (row.emptyKind === 'sidebar') return model.emptyState;
     if (row.emptyKind === 'search') return model.searchEmptyState;
+    if (row.emptyKind === 'workstreams') {
+      return <button
+        type="button"
+        onClick={() => requestNewWorkstream(null)}
+        className="inline-flex items-center gap-1.5 py-1 text-start typography-micro text-muted-foreground oc-control-focus outline-none hover:text-foreground"
+        style={{ paddingInlineStart: rowTextInset }}
+      >
+        <Icon name="add" className="size-3.5" />
+        {t('sessions.sidebar.workstream.new')}
+      </button>;
+    }
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : row.emptyKind === 'section-loading' ? t('sessions.sidebar.group.empty.loadingSessions') : row.emptyKind === 'section-failed' ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;

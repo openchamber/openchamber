@@ -95,6 +95,67 @@ const args = (sections: ProjectSection[]): SessionSidebarRowModelArgs => ({
 });
 
 describe('buildSessionSidebarRowModel', () => {
+  test('the workstreams section shows its workstreams, lists sessions before projects and repeats sessions in their projects', () => {
+    const input = args([project([group([node('a')])])]);
+    input.blocks = [
+      { kind: 'pinned' },
+      { kind: 'workstreams', workstreams: [{ id: 'w1', name: 'Release', entries: sessionWorks([timelineItem('a')]) }] },
+      { kind: 'projects' },
+    ];
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const headerIndex = rows.findIndex((row) => row.kind === 'activity-header' && row.activityKey === 'workstreams');
+    const workstreamIndex = rows.findIndex((row) => row.kind === 'caption' && row.caption === 'workstream:w1');
+    const sessions = rows.flatMap((row, index) => (row.kind === 'session' ? [{ index, id: row.node.session.id, repeat: row.repeat === true }] : []));
+    expect(headerIndex).toBeGreaterThanOrEqual(0);
+    expect(workstreamIndex).toBe(headerIndex + 1);
+    expect(rows[workstreamIndex]).toMatchObject({ label: 'Release', nested: true });
+    expect(sessions).toEqual([{ index: workstreamIndex + 1, id: 'a', repeat: false }, { index: rows.length - 1, id: 'a', repeat: true }]);
+  });
+
+  test('the workstreams section remains visible with an empty create row and keeps empty workstreams', () => {
+    const input = args([project([group([node('a')])])]);
+    input.blocks = [
+      { kind: 'workstreams', workstreams: [] },
+      { kind: 'projects' },
+    ];
+    const emptyRows = buildSessionSidebarRowModel(input).rows;
+    expect(emptyRows[0]).toMatchObject({ kind: 'activity-header', activityKey: 'workstreams' });
+    expect(emptyRows[1]).toMatchObject({ kind: 'empty', emptyKind: 'workstreams' });
+
+    input.blocks = [
+      { kind: 'workstreams', workstreams: [{ id: 'w1', name: 'Release', entries: [] }] },
+      { kind: 'projects' },
+    ];
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.map((row) => row.kind === 'caption' ? row.label : row.kind)).toEqual(['activity-header', 'Release', 'project-header', 'session']);
+  });
+
+  test('archived workstreams move under the archived caption and can be restored from the menu', () => {
+    const input = args([project([group([node('a')])])]);
+    input.blocks = [
+      {
+        kind: 'workstreams',
+        workstreams: [
+          { id: 'w1', name: 'Active', entries: [] },
+          { id: 'w2', name: 'Old', archivedAt: 10, entries: [] },
+        ],
+      },
+      { kind: 'projects' },
+    ];
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.map((row) => row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstream:w1', 'workstreams-archived', 'workstream:w2', 'project-header', 'session']);
+
+    input.collapsedActivities = new Set(['workstreams-archived']);
+    const collapsed = buildSessionSidebarRowModel(input).rows;
+    expect(collapsed.map((row) => row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstream:w1', 'workstreams-archived', 'project-header', 'session']);
+    expect(collapsed[2]).toMatchObject({ collapsed: true });
+
+    input.blocks = [{ kind: 'workstreams', workstreams: [{ id: 'w2', name: 'Old', archivedAt: 10, entries: [] }] }];
+    input.collapsedActivities = new Set();
+    const onlyArchived = buildSessionSidebarRowModel(input).rows;
+    expect(onlyArchived.map((row) => row.kind === 'empty' ? row.emptyKind : row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstreams', 'workstreams-archived', 'workstream:w2']);
+  });
+
   test('Sessions keeps space and machine worktree rows grouped, including machine pins', () => {
     const space = group([node('space-root')], {
       id: 'space:one', isMain: false, directory: '/spaces/one',

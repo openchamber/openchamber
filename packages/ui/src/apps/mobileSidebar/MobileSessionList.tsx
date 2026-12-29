@@ -1,4 +1,5 @@
 import React from 'react';
+import { Icon } from '@/components/icon/Icon';
 import type { SessionProjectListProps } from '@/components/session/sidebar/projects/SessionProjectScroller';
 import {
   applyShowControl,
@@ -29,6 +30,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { ContextMenuGroup } from '@/components/ui/context-menu';
 import { RemoteSessionRow } from '@/components/session/sidebar/sessions/RemoteSessionRow';
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchShowMore, SidebarSearchMore } from '@/components/session/sidebar/SidebarConversationRow';
+import { requestNewWorkstream } from '@/components/session/sidebar/workstreams/workstreamActions';
 
 const FLAT_TEXT_INSET_PX = 12;
 const NO_FIRST_VISIBLE = (): void => undefined;
@@ -68,7 +70,11 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
   const renderRow = React.useCallback((row: SessionSidebarRow): React.ReactNode => {
     switch (row.kind) {
       case 'activity-header':
-        return <MobileZoneHeader row={row} onToggle={() => toggleActivityZone(row, { model, actions })} />;
+        return <MobileZoneHeader
+          row={row}
+          onToggle={() => toggleActivityZone(row, { model, actions })}
+          onCreate={row.activityKey === 'workstreams' ? () => requestNewWorkstream(null) : undefined}
+        />;
       case 'caption':
         return <MobileProjectsCaption row={row} onToggle={() => toggleProjectsCaption(row, { model })} />;
       case 'date-header':
@@ -134,6 +140,17 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
       case 'empty':
         if (row.emptyKind === 'sidebar') return model.emptyState;
         if (row.emptyKind === 'search') return model.searchEmptyState;
+        if (row.emptyKind === 'workstreams') {
+          return <button
+            type="button"
+            onClick={() => requestNewWorkstream(null)}
+            className="inline-flex items-center gap-1.5 py-1 text-start typography-micro text-muted-foreground oc-control-focus outline-none hover:text-foreground"
+            style={{ paddingInlineStart: geometry.textLeft(row.depth ?? 0) }}
+          >
+            <Icon name="add" className="size-3.5" />
+            {t('sessions.sidebar.workstream.new')}
+          </button>;
+        }
         return <div className="py-1 typography-micro text-muted-foreground" style={{ paddingInlineStart: geometry.textLeft(row.depth ?? 0) }}>
           {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : row.emptyKind === 'section-loading' ? t('sessions.sidebar.group.empty.loadingSessions') : row.emptyKind === 'section-failed' ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.noArchivedSessions')}
         </div>;

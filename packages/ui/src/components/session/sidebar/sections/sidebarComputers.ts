@@ -35,9 +35,10 @@ export const resolveSidebarComputer = (machine: MachineSidebar, options: {
     keepPinnedInPlace: options.keepPinnedInPlace,
     customSections: true,
     pages: false,
-  }).map((section) => (
-    section.kind === 'custom' ? { ...section, section: { ...section.section, id: idOn(machine, section.section.id) } } : section
-  )),
+  }).flatMap((section) => {
+    if (section.kind === 'workstreams') return [];
+    return [section.kind === 'custom' ? { ...section, section: { ...section.section, id: idOn(machine, section.section.id) } } : section];
+  }),
 });
 
 export const resolveComputersMembership = ({ sections, computers, projectIds, candidates, isPinned, isEligible, computerOf, factsOf, now }: {
@@ -96,12 +97,13 @@ const listsAnything = (block: SessionSidebarBlock): boolean => {
 
 const NO_ENTRIES: readonly SessionSidebarWorkEntry[] = [];
 
-export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups, entriesById, pages, focusPending, names }: {
+export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups, entriesById, workstreams, pages, focusPending, names }: {
   sections: readonly VisibleSidebarSection[];
   computers: readonly SidebarComputer[];
   membership: SidebarSectionMembership;
   chatGroups: ReadonlyMap<string, SessionGroup>;
   entriesById: ReadonlyMap<string, readonly SessionSidebarWorkEntry[]>;
+  workstreams?: readonly { id: string; name: string; archivedAt?: number; entries: readonly SessionSidebarWorkEntry[] }[];
   pages: readonly { id: string; open: boolean }[];
   focusPending: 'loading' | 'failed' | undefined;
   names: Record<'hub' | 'machine' | 'chats' | 'pinned' | 'work' | 'projects', string>;
@@ -115,6 +117,7 @@ export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups
     switch (section.kind) {
       case 'pages': return { kind: 'pages', pages };
       case 'projects': return { kind: 'projects', excludedProjectIds: membership.claimedProjectIds };
+      case 'workstreams': return { kind: 'workstreams', workstreams: workstreams ?? [] };
       case 'custom': return customBlock(section);
       default: return { kind: section.kind };
     }

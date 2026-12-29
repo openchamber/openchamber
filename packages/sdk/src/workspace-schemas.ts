@@ -21,16 +21,19 @@ const worktree = z.object({
 });
 export const guestWorkspaceQuerySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('projects') }).strict(),
+  z.object({ kind: z.literal('workstreams') }).strict(),
   z.object({ kind: z.literal('worktrees'), projectId: identity }).strict(),
   z.object({ kind: z.literal('sessions'), projectId: identity }).strict(),
 ]);
 export const guestWorkspaceSnapshotSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('projects'), state, projects: z.array(z.object({ id: identity, name: z.string(), directory: identity })) }),
+  z.object({ kind: z.literal('workstreams'), state, workstreams: z.array(z.object({ id: identity, name: z.string() })) }),
   z.object({ kind: z.literal('worktrees'), projectId: identity, state, worktrees: z.array(worktree) }),
   z.object({ kind: z.literal('sessions'), projectId: identity, state,
     coverage: z.array(z.object({ directory: identity, state })),
     sessions: z.array(z.object({
       id: identity, title: z.string(), projectId: identity, directory: identity,
+      workstreamId: identity.nullable().optional(),
       agent: z.string().optional(),
       parentId: identity.nullable(),
       createdAt: z.number(), updatedAt: z.number(), archivedAt: z.number().nullable(), worktree: worktree.nullable(),

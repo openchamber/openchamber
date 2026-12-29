@@ -23,6 +23,8 @@ import { checkoutHoldsDirectory, checkoutHoldsSubfolder } from '@/lib/worktrees/
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { requestGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useUIStore } from '@/stores/useUIStore';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { getSessionWorkstreamId, resolveWorkstreamId } from '@/lib/workstreams';
 import { computeSessionTokenTotals } from '@/components/chat/work-status/contextUsage';
 import type { WorktreeMetadata } from '@/types/worktree';
 
@@ -105,6 +107,7 @@ export const projectSession = (session: Session, projectId: string, guestId: str
   }
   return {
     id: session.id, title: session.title || session.id, projectId, directory,
+    workstreamId: resolveWorkstreamId(useSessionDisplayStore.getState().workstreams, getSessionWorkstreamId(session)),
     ...(session.agent ? { agent: session.agent } : {}),
     parentId: session.parentID ?? null, createdAt: session.time.created, updatedAt: session.time.updated,
     archivedAt: session.time.archived || null, worktree,
@@ -133,6 +136,10 @@ export const readGuestWorkspace = (query: GuestWorkspaceQuery, guestId: string):
   if (query.kind === 'projects') return {
     kind: 'projects', state: projects.serverSnapshotFailed ? 'error' : projects.hasServerSnapshot ? 'ready' : 'loading',
     projects: projects.hasServerSnapshot ? projects.projects.map((project) => ({ id: project.id, name: project.label || project.path.split('/').pop() || project.path, directory: project.path })) : [],
+  };
+  if (query.kind === 'workstreams') return {
+    kind: 'workstreams', state: 'ready',
+    workstreams: useSessionDisplayStore.getState().workstreams.map((workstream) => ({ id: workstream.id, name: workstream.name })),
   };
   const project = projects.projects.find((entry) => entry.id === query.projectId);
   const topology = useSessionUIStore.getState();
@@ -206,8 +213,11 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
     const unsubs = [useProjectsStore.subscribe((state, previous) => {
       if (state.projects !== previous.projects || state.hasServerSnapshot !== previous.hasServerSnapshot || state.serverSnapshotFailed !== previous.serverSnapshotFailed) update();
     })];
-    if (query.kind !== 'projects') unsubs.push(useSessionUIStore.subscribe((state, previous) => {
+    if (query.kind === 'worktrees' || query.kind === 'sessions') unsubs.push(useSessionUIStore.subscribe((state, previous) => {
       if (state.availableWorktreesByProject !== previous.availableWorktreesByProject || state.worktreeDiscoveryByProject !== previous.worktreeDiscoveryByProject || state.worktreeMetadata !== previous.worktreeMetadata) update();
+    }));
+    if (query.kind === 'workstreams' || query.kind === 'sessions') unsubs.push(useSessionDisplayStore.subscribe((state, previous) => {
+      if (state.workstreams !== previous.workstreams) update();
     }));
     if (query.kind === 'sessions') {
       const manager = getSyncChildStores();

@@ -5,6 +5,7 @@ export const ACTIVITY_TITLE_KEY = {
   pinned: 'sessions.sidebar.activity.pinnedTitle',
   work: 'sessions.sidebar.work.title',
   chats: 'sessions.sidebar.activity.chatsTitle',
+  workstreams: 'sessions.sidebar.workstream.manageTitle',
   timeline: 'sessions.sidebar.activity.projectsTitle',
 } as const;
 

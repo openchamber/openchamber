@@ -14,6 +14,7 @@ import {
   type SidebarPinList,
   type SidebarSectionEntry,
 } from '@/lib/sidebarSections';
+import { workstreamsSchema, type Workstream } from '@/lib/workstreams';
 
 type ProjectSortOrder = 'manual' | 'a-z' | 'z-a' | 'date-added' | 'recent';
 
@@ -56,12 +57,14 @@ type SessionDisplayStore = {
   groupWorktreeSessions: boolean;
   sections: SidebarSectionEntry[];
   pinLists: SidebarPinList[];
+  workstreams: Workstream[];
   hiddenSections: string[];
   pageOrder: string[];
   hiddenPages: string[];
   sectionsOwner: string | null;
   setSections: (sections: SidebarSectionEntry[]) => void;
   setPinLists: (lists: SidebarPinList[]) => void;
+  setWorkstreams: (workstreams: Workstream[]) => void;
   setHiddenSections: (ids: string[]) => void;
   setPageOrder: (ids: string[]) => void;
   setHiddenPages: (ids: string[]) => void;
@@ -167,12 +170,14 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       groupWorktreeSessions: true,
       sections: [...DEFAULT_SIDEBAR_SECTIONS],
       pinLists: [],
+      workstreams: [],
       hiddenSections: [],
       pageOrder: [],
       hiddenPages: [],
       sectionsOwner: null,
       setSections: (sections) => set({ sections: sidebarSectionsSchema.parse(sections), sectionsOwner: getRuntimeKey() }),
       setPinLists: (lists) => set({ pinLists: sidebarPinListsSchema.parse(lists), sectionsOwner: getRuntimeKey() }),
+      setWorkstreams: (workstreams) => set({ workstreams: workstreamsSchema.parse(workstreams), sectionsOwner: getRuntimeKey() }),
       setHiddenSections: (ids) => set({ hiddenSections: hiddenSidebarSectionsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
       setPageOrder: (ids) => set({ pageOrder: sidebarPageIdsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
       setHiddenPages: (ids) => set({ hiddenPages: sidebarPageIdsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
@@ -197,7 +202,13 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
         // SAFETY: `migrate` has already brought the stored state to this version's shape.
         const state = (persisted ?? {}) as Partial<SessionDisplayStore>;
         const sections = sidebarSectionsSchema.safeParse(state.sections ?? current.sections);
-        return { ...current, ...state, sections: sections.success ? sections.data : [...DEFAULT_SIDEBAR_SECTIONS] };
+        const workstreams = workstreamsSchema.safeParse(state.workstreams ?? current.workstreams);
+        return {
+          ...current,
+          ...state,
+          sections: sections.success ? sections.data : [...DEFAULT_SIDEBAR_SECTIONS],
+          workstreams: workstreams.success ? workstreams.data : [],
+        };
       },
     },
   ),
@@ -215,7 +226,7 @@ export const useSidebarRowDisplay = (): Pick<SessionDisplayStore, 'showChatsSect
 export const dropSectionsOfOtherInstance = (runtimeKey: string): void => {
   const state = useSessionDisplayStore.getState();
   if (state.sectionsOwner === null || state.sectionsOwner === runtimeKey || isTransientRuntimeKey(runtimeKey)) return;
-  useSessionDisplayStore.setState({ sections: [...DEFAULT_SIDEBAR_SECTIONS], pinLists: [], hiddenSections: [], pageOrder: [], hiddenPages: [], sectionsOwner: null });
+  useSessionDisplayStore.setState({ sections: [...DEFAULT_SIDEBAR_SECTIONS], pinLists: [], workstreams: [], hiddenSections: [], pageOrder: [], hiddenPages: [], sectionsOwner: null });
 };
 subscribeRuntimeEndpointWillChange(({ runtimeKey }) => dropSectionsOfOtherInstance(runtimeKey));
 queueMicrotask(() => dropSectionsOfOtherInstance(getRuntimeKey()));

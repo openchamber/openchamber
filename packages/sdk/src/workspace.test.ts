@@ -3,7 +3,7 @@ import { guestMessageSchema, hostMessageSchema } from './protocol.ts';
 import { parseManifestJson } from './parse.ts';
 import { resolvePageEntry } from './manifest.ts';
 import { GUEST_STORAGE_VALUE_BYTES } from './workspace.ts';
-import { guestWorkspaceSnapshotSchema } from './workspace-schemas.ts';
+import { guestWorkspaceQuerySchema, guestWorkspaceSnapshotSchema } from './workspace-schemas.ts';
 
 const envelope = { channel: 'openchamber.sdk', v: 1, id: 'test' };
 describe('extension workspace contracts', () => {
@@ -15,6 +15,18 @@ describe('extension workspace contracts', () => {
       const snapshot = { kind: 'sessions', projectId: 'project', state: 'ready', coverage: [], sessions: [record] };
       expect(guestWorkspaceSnapshotSchema.parse(snapshot)).toEqual(snapshot);
     }
+  });
+  test('workstream queries list definitions and session records carry one workstream or none', () => {
+    const query = { kind: 'workstreams' };
+    expect(guestWorkspaceQuerySchema.parse(query)).toEqual(query);
+    const snapshot = { kind: 'workstreams', state: 'ready', workstreams: [{ id: 'w1', name: 'Release' }] };
+    expect(guestWorkspaceSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    const session = { id: 'session', title: 'Session', projectId: 'project', directory: '/project', workstreamId: 'w1',
+      parentId: null, createdAt: 1, updatedAt: 1, archivedAt: null, worktree: null,
+      activity: 'unknown', outcome: null, items: [] };
+    const sessions = { kind: 'sessions', projectId: 'project', state: 'ready', coverage: [], sessions: [session] };
+    expect(guestWorkspaceSnapshotSchema.parse(sessions)).toEqual(sessions);
+    expect(guestWorkspaceSnapshotSchema.safeParse({ ...sessions, sessions: [{ ...session, workstreamId: null }] }).success).toBe(true);
   });
   test('session lists keep usage while remaining compatible with older hosts', () => {
     const session = { id: 'session', title: 'Session', projectId: 'project', directory: '/project',

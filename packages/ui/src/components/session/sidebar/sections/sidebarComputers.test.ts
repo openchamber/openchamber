@@ -54,6 +54,27 @@ test("each machine's projects and pinned sessions are listed under its own headi
   ]);
 });
 
+test('workstreams section follows saved sidebar order and stays visible when empty', () => {
+  const entry = { kind: 'session' as const, item: { node: { session: { id: 'work-session' } } as never, projectId: 'app', groupDirectory: '/app', secondaryMeta: null } };
+  type TestSection = { kind: 'pinned'; claims: boolean } | { kind: 'workstreams'; claims: boolean } | { kind: 'projects' };
+  const membership = (sections: TestSection[]) => resolveComputersMembership({
+    sections, computers: [], projectIds: new Set(['app']), candidates: { pinned: [], work: [], all: [] },
+    isPinned: () => false, computerOf: () => null, factsOf, now: 0,
+  });
+  const build = (sections: TestSection[], workstreams?: { id: string; name: string; entries: typeof entry[] }[]) => buildSidebarBlocks({
+    sections, computers: [], membership: membership(sections), chatGroups: new Map(), entriesById: new Map(),
+    ...(workstreams !== undefined ? { workstreams } : {}),
+    pages: [], focusPending: undefined,
+    names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
+  }).map((block) => block.kind === 'workstreams' ? `workstreams:${block.workstreams.map((workstream) => `${workstream.name}:${workstream.entries.length}`).join(',')}` : block.kind);
+  const beforeProjects: TestSection[] = [{ kind: 'pinned', claims: false }, { kind: 'workstreams', claims: false }, { kind: 'projects' }];
+  expect(build(beforeProjects, [{ id: 'w1', name: 'Release', entries: [entry] }])).toEqual(['pinned', 'workstreams:Release:1', 'projects']);
+  expect(build(beforeProjects, [])).toEqual(['pinned', 'workstreams:', 'projects']);
+  const beforePinned: TestSection[] = [{ kind: 'workstreams', claims: false }, { kind: 'pinned', claims: false }, { kind: 'projects' }];
+  expect(build(beforePinned, [])).toEqual(['workstreams:', 'pinned', 'projects']);
+  expect(build([{ kind: 'pinned', claims: false }, { kind: 'projects' }])).toEqual(['pinned', 'projects']);
+});
+
 test('machine section excludes projects by machine-local ID and follows live turns', () => {
   const marks = parseNodeMarks([{
     id: ID, name: 'island', state: 'complete', reach: 'online',

@@ -10,6 +10,7 @@ export type SessionSidebarBlock =
   | { kind: 'pinned'; machine?: { id: string; nodeId: string; name: string; entries: readonly SessionSidebarWorkEntry[] } }
   | { kind: 'work' }
   | { kind: 'custom'; id: string; name: string; entries: readonly SessionSidebarWorkEntry[]; hideWhenEmpty: boolean; preview: boolean; pending?: 'loading' | 'failed' }
+  | { kind: 'workstreams'; workstreams: readonly { id: string; name: string; archivedAt?: number; entries: readonly SessionSidebarWorkEntry[] }[] }
   | SessionSidebarProjectGroup
   | { kind: 'projects'; excludedProjectIds?: ReadonlySet<string> };
 
