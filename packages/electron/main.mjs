@@ -3340,10 +3340,10 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
         ? browserWindow
         : (state.mainWindow && !state.mainWindow.isDestroyed() ? state.mainWindow : null);
       if (!target) return false;
+      if (process.platform === 'darwin') app.focus({ steal: true });
       if (target.isMinimized()) target.restore();
       showWindow(target);
       target.focus();
-      app.focus?.({ steal: true });
       return true;
     }
 
