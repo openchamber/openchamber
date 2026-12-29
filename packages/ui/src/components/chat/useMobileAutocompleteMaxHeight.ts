@@ -2,6 +2,8 @@ import React from 'react';
 
 const STRIPS_ABOVE_TRANSCRIPT = '[data-lead-digest], [data-pinned-row]';
 
+const ACTIVITY_CARD_INSETS_AND_BORDERS_PX = 2 * 5 + 2 * 1;
+
 const lowestStripBottom = (el: HTMLElement, mainTop: number): number | undefined => {
     let lowest: number | undefined;
     for (const strip of el.closest('[data-composer-bound]')?.querySelectorAll<HTMLElement>(STRIPS_ABOVE_TRANSCRIPT) ?? []) {
@@ -49,9 +51,7 @@ export const useMobileAutocompleteMaxHeight = (
             }
             const available = Math.max(0, Math.floor(measuredBottom - boundaryTop - 8));
             if (mode === 'activity') {
-                // Apply before paint on viewport changes and keep the same
-                // limit through the card's closing animation.
-                const noSpace = available < 12; // two 5px insets and two 1px borders
+                const noSpace = available < ACTIVITY_CARD_INSETS_AND_BORDERS_PX;
                 el.toggleAttribute('data-no-space', noSpace);
                 el.style.setProperty('--oc-activity-space', `${noSpace ? 0 : available}px`);
                 return;

@@ -112,10 +112,10 @@
 
 .oc-activity-pill [data-activity-part] > span {
   max-width: 15rem;
-  animation: oc-activity-label var(--oc-motion-popup-duration) var(--oc-motion-popup-easing);
+  animation: oc-activity-label var(--oc-motion-popup-duration) cubic-bezier(0.26, 0.2, 0.13, 1);
 }
 .oc-activity-pill [data-activity-part] > svg {
-  animation: oc-activity-label var(--oc-motion-popup-duration) var(--oc-motion-popup-easing);
+  animation: oc-activity-label var(--oc-motion-popup-duration) cubic-bezier(0.26, 0.2, 0.13, 1);
 }
 
 @keyframes oc-activity-label {
@@ -132,7 +132,7 @@
 .oc-activity-pill > button:last-child { padding-inline: .125rem .375rem; }
 .oc-activity-pill > button:last-child svg,
 .oc-activity-heading > svg:last-child {
-  transition: transform var(--oc-motion-layout-duration) var(--oc-motion-layout-easing);
+  transition: transform var(--oc-motion-layout-duration) cubic-bezier(0.217, 0.267, 0.068, 1.106);
 }
 .oc-activity-pill > button:last-child[aria-expanded=true] svg { transform: rotate(180deg); }
 .oc-activity-pill > [data-activity-part] + [data-activity-part]::before,

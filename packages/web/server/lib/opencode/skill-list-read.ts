@@ -84,7 +84,6 @@ export const createSkillListReader = ({ discoverSkills, mergeDiscoveredSkills, i
       : mergeDiscoveredSkills(onDisk, openCode.skills);
     return {
       skills: listed.map((skill) => listRow(skill, isManagedSkillPath(skill.path, directory))),
-      // Settings also includes disk-only entries. Only a full runtime answer can describe model guidance.
       modelSkillIds: openCode.answered
         ? openCode.skills.flatMap((skill) => skill.modelSkillId ? [skill.modelSkillId] : [])
         : openCode.modelSkillIds,

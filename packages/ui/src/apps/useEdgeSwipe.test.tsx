@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { useEdgeSwipe } from './useEdgeSwipe';
+import { useDrawerDrag, useEdgeSwipe } from './useEdgeSwipe';
 
 describe('edge swipe selection isolation', () => {
   let root: Root;
@@ -37,14 +37,18 @@ describe('edge swipe selection isolation', () => {
     root = createRoot(host);
     const Harness = ({ enabled }: { enabled?: boolean }) => {
       const ref = React.useRef<HTMLElement>(null);
+      const drag = useDrawerDrag(ref);
       useEdgeSwipe(ref, {
         enabled,
+        onLeftDrag: drag,
+        onRightDrag: drag,
         onLeftEdgeSwipe: () => opened.push('left'),
         onRightEdgeSwipe: () => opened.push('right'),
       });
       return (
         <main ref={ref}>
           <p>Selectable rendered message text</p>
+          <div data-composer-slot="flow"><textarea /></div>
           <div data-scroller style={{ overflowX: 'auto' }}><table><tbody><tr><td>Wide cell</td></tr></tbody></table></div>
         </main>
       );
@@ -74,7 +78,7 @@ describe('edge swipe selection isolation', () => {
   const touch = (type: string, x: number, y = 100, target: HTMLElement = text) => {
     const point = { clientX: x, clientY: y };
     const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
-      touches: type === 'touchstart' ? [point] : [],
+      touches: type === 'touchstart' || type === 'touchmove' ? [point] : [],
       changedTouches: [point],
     });
     target.dispatchEvent(event);
@@ -109,9 +113,62 @@ describe('edge swipe selection isolation', () => {
     expect(opened).toEqual(['left']);
   });
 
+  test('the composer owns touches inside it and blocks chat swipes while focused', () => {
+    const input = document.querySelector('textarea')!;
+    touch('touchstart', 70, 100, input);
+    touch('touchend', 180, 100, input);
+    input.focus();
+    touch('touchstart', 70);
+    input.blur();
+    touch('touchend', 180);
+    expect(opened).toEqual([]);
+  });
+
+  test('a vertical scroll cannot become a drawer swipe', () => {
+    touch('touchstart', 80);
+    touch('touchmove', 82, 120);
+    touch('touchend', 180, 125);
+    expect(opened).toEqual([]);
+  });
+
+  test('a focused composer behind a drawer does not block dismissal', () => {
+    const composer = document.createElement('div');
+    composer.dataset.composerSlot = 'flow';
+    const input = document.createElement('textarea');
+    composer.append(input);
+    document.body.append(composer);
+    input.focus();
+    touch('touchstart', 310);
+    touch('touchmove', 220);
+    touch('touchend', 220);
+    expect(opened).toEqual(['right']);
+  });
+
   for (const side of ['left', 'right']) {
     const startX = side === 'left' ? 20 : 370;
     const endX = side === 'left' ? 140 : 250;
+
+    test(`${side}: follows the finger, rolls back on retreat or cancellation and commits at 56px`, () => {
+      const x = (distance: number) => side === 'left' ? 112 + distance : 278 - distance;
+      const drawer = text.parentElement!;
+      touch('touchstart', x(1));
+      touch('touchend', x(100));
+      touch('touchstart', x(0));
+      touch('touchmove', x(90));
+      expect(drawer.style.getPropertyValue('--drawer-offset')).toBe(side === 'left' ? '90px' : '-90px');
+      touch('touchmove', x(40));
+      touch('touchend', x(40));
+      expect(drawer.hasAttribute('data-dragging')).toBe(false);
+      touch('touchstart', x(0));
+      touch('touchmove', x(60));
+      touch('touchcancel', x(60));
+      expect(drawer.hasAttribute('data-dragging')).toBe(false);
+      expect(opened).toEqual([]);
+      touch('touchstart', x(0));
+      touch('touchmove', x(56));
+      touch('touchend', x(56));
+      expect(opened).toEqual([side]);
+    });
 
     test(`${side}: ordinary edge swipes still open the drawer`, () => {
       touch('touchstart', startX);

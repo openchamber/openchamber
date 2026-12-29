@@ -19,13 +19,23 @@ This module owns the walkthrough wire contract, HTTP reads and mutations, and pu
   and emails as code spans so no viewer autolinks them, and uses diff fences
   longer than any backtick run in the patch. A file header covers only
   consecutive hunks of one scope and patch header, so a staged and a working
-  edit of one file stay separate diffs. HTML treats lines as file metadata only
-  before a patch's first hunk; inside a hunk the first character is the diff
-  marker, so an added `++count;` is an addition. The standalone HTML escapes
+  edit of one file stay separate diffs. Markdown keeps the original patch.
+  HTML omits Git headers and newline markers and strips one diff prefix per
+  source line, so an added `++count;` keeps both plus signs. Each hunk resets
+  the old and new line counters. A completely empty line inside a hunk is a
+  context line, because `diff.suppressBlankEmpty` drops its space; empty lines
+  past the hunk's length are ignored. Blank rows hold a `<br>`, since browsers
+  leave empty blocks out of a copied selection. CSS displays both numbers outside the
+  selectable source text. The standalone HTML escapes
   text, has no scripts or external resources and sets a `default-src 'none'`
   policy. Its contents and Story citations link to generated local IDs.
   Patches use native details elements. The diagram uses the same sanitized
   SVG as chat, falling back to a list of edges if rendering fails.
+  HTML embeds the default OpenChamber light and dark palettes and precomputes
+  syntax colours for each side of each hunk separately, so a deleted delimiter
+  cannot recolour the new code. Its row tints use the same mixes as
+  `pierreDiffTint.ts`. Unknown languages,
+  oversized lines and lexer failures keep escaped plain text and row colours.
 
 ## Decisions
 

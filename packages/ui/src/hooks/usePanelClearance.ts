@@ -1,5 +1,5 @@
 import React from 'react';
-import { publishFloatingPanelClearance, readFloatingPanelTailReserve, withdrawFloatingPanelClearance } from '../state/composerInsetReaders';
+import { publishFloatingPanelClearance, readFloatingPanelTailReserve, withdrawFloatingPanelClearance } from '@/components/chat/composer/state/composerInsetReaders';
 
 interface FloatingPanelEntry {
     clearance: number;

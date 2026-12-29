@@ -3,7 +3,8 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { hasOpenDropdown } from '@/hooks/keyboard-shortcut-dom';
+import { useActivityPillLayout } from '@/hooks/useActivityPillLayout';
+import { useActivityCardDismiss, useActivitySectionInView } from '@/hooks/useActivityCard';
 import { useShownSession } from '../../column/useShownSession';
 import { useMobileAutocompleteMaxHeight } from '../../useMobileAutocompleteMaxHeight';
 import { ActivityDisclosure, Registry } from './activityDisclosure';
@@ -26,8 +27,6 @@ type Entry = {
 };
 export type RegisterActivity = (item: Entry) => () => void;
 
-// The row owns its subscriptions and actions. Only rows that actually have
-// content contribute to the panel. Full-screen editors keep them inline.
 export function ActivityItem(props: Entry) {
     const register = React.useContext(Registry);
     React.useLayoutEffect(() => register?.(props), [register, props]);
@@ -76,8 +75,6 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     const anchor = React.useRef<HTMLDivElement>(null);
     const rail = React.useRef<HTMLDivElement>(null);
     const arrow = React.useRef<HTMLButtonElement>(null);
-    // Rows register in layout effects. During the handoff keep only the inert
-    // pill in place so matching segments reconcile before the next paint.
     const switching = !items.length;
     const first = segments[0];
     const onlyDone = segments.length === 1 && first.kind === 'done';
@@ -102,6 +99,8 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     React.useLayoutEffect(() => {
         const previous = lastUrgent.current;
         lastUrgent.current = { kind: urgentKind, attention, requestKeys };
+        setExpanded(open => open.every(k => items.some(item => item.kind === k))
+            ? open : open.filter(k => items.some(item => item.kind === k)));
         if (switching) {
             setOpen(false);
             setTarget(null);
@@ -115,76 +114,15 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
             setOpen(false);
             setTarget(null);
         }
-    }, [attention, urgentKind, requestKeys, reveal, expanded, target, switching]);
-    React.useLayoutEffect(() => {
-        setExpanded(previous => previous.every(k => items.some(item => item.kind === k))
-            ? previous : previous.filter(k => items.some(item => item.kind === k)));
-    }, [items]);
-
-    // The status lives in a sibling layer. Follow the actual pill through
-    // width transitions without measuring or resizing the rail itself.
-    React.useLayoutEffect(() => {
-        const pill = rail.current?.querySelector<HTMLElement>('.oc-activity-pill');
-        const slot = pill?.closest<HTMLElement>('[data-composer-slot]');
-        if (!pill || !slot || !globalThis.ResizeObserver) return;
-        const observer = new ResizeObserver(([entry]) => {
-            const width = entry.borderBoxSize[0]?.inlineSize ?? pill.offsetWidth;
-            slot.style.setProperty('--oc-activity-pill-width', `${width}px`);
-        });
-        observer.observe(pill, { box: 'border-box' });
-        return () => {
-            observer.disconnect();
-            slot.style.removeProperty('--oc-activity-pill-width');
-        };
-    }, []);
+    }, [attention, urgentKind, requestKeys, reveal, expanded, target, switching, items]);
 
     const layoutKey = JSON.stringify(segments.map(item => [item.kind, item.label, item.count, Boolean(item.quick)]));
-    React.useLayoutEffect(() => {
-        const box = rail.current;
-        const pill = box?.querySelector<HTMLElement>('.oc-activity-pill');
-        if (!box || !pill) return;
-        const parts = Array.from(pill.querySelectorAll<HTMLElement>('[data-activity-part]'));
-        const quick = pill.querySelector<HTMLElement>('.oc-activity-quick');
-        const disclosure = arrow.current;
-        const fit = () => {
-            const available = box.clientWidth;
-            if (!available) return;
-            pill.removeAttribute('data-compact');
-            for (const part of parts) part.removeAttribute('data-short');
-            quick?.removeAttribute('hidden');
-            const width = () => Array.from(pill.children).reduce((sum, child) => sum + child.getBoundingClientRect().width, 6);
-            if (disclosure) disclosure.hidden = onlyDone;
-            const fits = onlyDone && !!quick && width() <= available;
-            if (disclosure) disclosure.hidden = fits;
-            setDoneFits(fits);
-            if (fits) setOpen(false);
-            for (let i = parts.length - 1; i > 0 && width() > available; i--) parts[i].setAttribute('data-short', '');
-            if (width() > available) quick?.setAttribute('hidden', '');
-            if (width() > available) pill.setAttribute('data-compact', '');
-            pill.style.width = `${Math.min(available, Math.ceil(width()))}px`;
-        };
-        fit();
-        const observer = globalThis.ResizeObserver && new ResizeObserver(fit);
-        observer?.observe(box);
-        return () => observer?.disconnect();
-    }, [layoutKey, onlyDone]);
-
-    React.useLayoutEffect(() => {
-        const scroller = card.current;
-        if (!scroller || !open || !target) return;
-        const section = scroller.querySelector<HTMLElement>(`[data-section="${target}"]`);
-        if (!section) return;
-        const show = () => {
-            const top = section.offsetTop - 5;
-            const bottom = top + section.offsetHeight + 10;
-            if (top < scroller.scrollTop || section.offsetHeight > scroller.clientHeight) scroller.scrollTop = top;
-            else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight;
-        };
-        show();
-        const observer = globalThis.ResizeObserver && new ResizeObserver(show);
-        for (const child of scroller.children) observer?.observe(child);
-        return () => observer?.disconnect();
-    }, [target, open, items]);
+    const onFit = React.useCallback((fits: boolean) => {
+        setDoneFits(fits);
+        if (fits) setOpen(false);
+    }, []);
+    useActivityPillLayout({ rail, disclosure: arrow, layoutKey, onlyDone, onFit });
+    useActivitySectionInView(card, open ? target : null, items);
 
     const toggle = (kind: Kind) => {
         if (!expanded.includes(kind)) return reveal(kind);
@@ -196,25 +134,8 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
         if (card.current?.contains(document.activeElement)) arrow.current?.focus({ preventScroll: true });
         setOpen(false);
     }, []);
-    React.useEffect(() => {
-        const column = anchor.current?.closest<HTMLElement>('[data-composer-bound]') ?? anchor.current;
-        if (!open || !column) return;
-        const escape = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || hasOpenDropdown()) return;
-            event.preventDefault();
-            event.stopPropagation();
-            close();
-        };
-        const outside = (event: MouseEvent) => {
-            if (event.target instanceof Node && !anchor.current?.contains(event.target)) setOpen(false);
-        };
-        column.addEventListener('keydown', escape);
-        document.addEventListener('click', outside, true);
-        return () => {
-            column.removeEventListener('keydown', escape);
-            document.removeEventListener('click', outside, true);
-        };
-    }, [open, close]);
+    const hide = React.useCallback(() => setOpen(false), []);
+    useActivityCardDismiss(anchor, { open, onEscape: close, onOutside: hide });
     const quick = segments.find(item => item.quick);
     const activeSegment = open && current && expanded.includes(current) ? current : null;
     const surface = 'oc-glass-floating border border-black/[0.06] dark:border-white/[0.08]';

@@ -1,4 +1,5 @@
-import { discoverSkills, isManagedSkillPath, mergeDiscoveredSkills, type DiscoveredSkill } from './opencodeConfig';
+import { mergeDiscoveredSkills, type DiscoveredSkill } from './discovered-skills';
+import { discoverSkills, isManagedSkillPath } from './opencodeConfig';
 import { buildSkillListResponse } from '../../web/server/lib/opencode/external-skill-switches.js';
 
 export const buildSkillsListResponse = (

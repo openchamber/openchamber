@@ -2,7 +2,7 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import { GlassPopupMotion } from './GlassPopupMotion';
 import { ActivityDisclosure } from './activityDisclosure';
-import { usePanelClearance } from './usePanelClearance';
+import { usePanelClearance } from '@/hooks/usePanelClearance';
 
 interface ComposerFloatingPanelProps {
     header: React.ReactNode;

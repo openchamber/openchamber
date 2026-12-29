@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { walkthroughExportFile } from './export';
+import { getDefaultTheme } from '@/lib/theme/themes';
 import type { I18nParams } from '@/lib/i18n';
 import type { WalkthroughHunk, WalkthroughResult } from './types';
 
@@ -160,7 +161,7 @@ describe('walkthroughExportFile', () => {
     expect(/<(script|img|link|iframe|b)\b/i.test(html)).toBe(false);
     expect(/<[^>]*\b(src|href(?!="#[\w-]+")|on\w+)=/i.test(html)).toBe(false);
     expect(html).toContain('&lt;/script&gt;&lt;script&gt;alert(2)&lt;/script&gt;');
-    expect(html).toContain('<span class="add">+const s = &quot;````&quot;;</span>');
+    expect(html).toContain('<span class="add" data-lines="     1"><span style="color:var(--md-token-storageModifier)">const </span>');
     expect(html).toContain('<h2 dir="auto">walkthrough.uncovered.title(1)</h2><p class="muted" dir="auto">Version bump.</p>');
     expect(html).toContain('<span class="path" dir="ltr">package.json</span>');
     expect(html.match(/<article id=/g)?.length).toBe(3);
@@ -214,8 +215,9 @@ describe('walkthroughExportFile', () => {
     expect(markdown).toContain(`\`\`\`diff\n${working.patch}\`\`\``);
     const html = await (await walkthroughExportFile(both, 'html', t))!.text();
     expect(html.match(/<pre /g)?.length).toBe(2);
-    expect(html).toContain('index 111..222 100644');
-    expect(html).toContain('index 222..333 100644');
+    expect(html).not.toContain('index 111..222');
+    expect(html).not.toContain('index 222..333');
+    expect(html.match(/>two</g)?.length).toBe(2);
   });
 
   it('colours added and removed lines that start with ++ or -- as changes', async () => {
@@ -223,8 +225,64 @@ describe('walkthroughExportFile', () => {
       hunks: [hunk('math', 'src/math.ts', '---count;\n+++count;')],
       hunkCount: 1,
     }), 'html', t))!.text();
-    expect(html).toContain('<span class="meta">--- a/src/math.ts</span><span class="meta">+++ b/src/math.ts</span>');
-    expect(html).toContain('<span class="del">---count;</span><span class="add">+++count;</span>');
+    expect(/diff --git|--- a\/|[+]{3} b\/|@@/.test(html)).toBe(false);
+    expect(html.replace(/<span style="[^"]*">([^<]*)<\/span>/g, '$1')).toContain('<span class="del" data-lines=" 1    ">--count;</span><span class="add" data-lines="     1">++count;</span>');
+  });
+
+  it('numbers both sides independently across gaps and ignores Git newline markers', async () => {
+    const patch = '@@ -88,2 +90,3 @@ label\n kept\n-old\n\\ No newline at end of file\n+  indented\n+\n@@ -391,0 +394 @@\n+last\n';
+    const html = await (await walkthroughExportFile(result({
+      hunks: [{ ...hunk('math', 'sample.ocunknown', ''), patch }], hunkCount: 1,
+    }), 'html', t))!.text();
+    expect(html.match(/data-lines="[^"]*">[^<]*/g)).toEqual([
+      'data-lines=" 88   90">kept',
+      'data-lines=" 89     ">old',
+      'data-lines="      91">  indented',
+      'data-lines="      92">',
+      'data-lines="     394">last',
+    ]);
+    expect(html).toContain('class="add gap"');
+    expect(html).toContain('data-lines="      92"><br></span>');
+    expect(html).not.toContain('No newline');
+  });
+
+  it('counts unprefixed blank context without treating trailing newlines as code', async () => {
+    const patch = '@@ -1,3 +1,3 @@\n alpha\n\n-beta\n+changed\n\n';
+    const html = await (await walkthroughExportFile(result({
+      hunks: [{ ...hunk('math', 'sample.ocunknown', ''), patch }], hunkCount: 1,
+    }), 'html', t))!.text();
+    expect(html.match(/data-lines="[^"]*">[^<]*/g)).toEqual([
+      'data-lines=" 1   1">alpha', 'data-lines=" 2   2">',
+      'data-lines=" 3    ">beta', 'data-lines="     3">changed',
+    ]);
+  });
+
+  it('embeds both app palettes, keeps TSX sides separate and escapes code', async () => {
+    const body = '-/* removed\n+const view = <Button title="A & B" />;\n-*/\n+// </span><script>alert(1)</script>';
+    const html = await (await walkthroughExportFile(result({
+      hunks: [hunk('math', 'src/Button.tsx', body)], hunkCount: 1,
+    }), 'html', t))!.text();
+    for (const dark of [false, true]) {
+      const { surface, syntax } = getDefaultTheme(dark).colors;
+      expect(html).toContain(`--paper:${surface.background};`);
+      expect(html).toContain(`--code:${syntax.base.background};`);
+      expect(html).toContain(`--md-syntax-string:${syntax.base.string};`);
+    }
+    expect(html).toContain('var(--md-token-jsxTag)">Button');
+    expect(html).toContain('var(--md-syntax-string)">"A &amp; B"');
+    expect(html).toContain('var(--md-syntax-comment)">*/');
+    expect(html).not.toContain('<script>');
+  });
+
+  it('retains plain rows for unknown formats and oversized lines', async () => {
+    const long = 'a'.repeat(1500);
+    const html = await (await walkthroughExportFile(result({
+      hunks: [hunk('math', 'src/a.ts', `+${long}\n+const x = 1;`), hunk('pkg', 'data.ocunknown', '+<raw>')],
+      hunkCount: 2,
+    }), 'html', t))!.text();
+    expect(html).toContain(`<span class="add" data-lines="     1">${long}</span>`);
+    expect(html).toContain('var(--md-token-storageModifier)">const ');
+    expect(html).toContain('<span class="add" data-lines="     1">&lt;raw&gt;</span>');
   });
 
   it('names a file by its exact path and survives a patch full of backtick runs', async () => {

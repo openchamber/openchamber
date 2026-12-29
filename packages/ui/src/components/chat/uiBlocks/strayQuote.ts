@@ -48,8 +48,6 @@ function leavesExpression(text: string): boolean {
   return open.length > 0;
 }
 
-// Only paired words inside a single label are safe to draw. A comma or
-// bracket in either fragment can mean the next value lost a delimiter.
 function quotedWords(source: string, cut: QuotedString, next: QuotedString, between: string): boolean {
   if (cut.quote !== '"' || cut.close === null || next.close === null) return false;
   const before = source.slice(cut.open + 1, cut.close);
