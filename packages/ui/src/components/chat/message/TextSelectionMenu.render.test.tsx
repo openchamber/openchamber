@@ -24,6 +24,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { readLinkedReferences, useLinkedReferenceDrafts } from '../composer/linkedReferenceDrafts';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
+import { createTurnHeldCheck } from '../timeline/useSupersededTurns';
 import { ChatColumnActionsContext, ChatColumnSessionContext, useChatColumnActions } from '../chatColumnSession';
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { dispatchFrameSelection } from './frameSelection';
@@ -265,7 +266,7 @@ describe('TextSelectionMenu render subscriptions', () => {
     const MessageBody = ({ row }: { row: string }) => {
       const ref = React.useRef<HTMLDivElement>(null);
       return (
-        <div ref={ref} data-row={row}>
+        <div ref={ref} data-row={row} data-turn-row={row}>
           <TextSelectionMenu containerRef={ref} readingKey="message-1" canReadAloud={false} />
           <p>Checking the source before the answer</p>
         </div>
@@ -322,6 +323,15 @@ describe('TextSelectionMenu render subscriptions', () => {
     });
     afterEach(async () => {
       await act(async () => useUIStore.setState({ isMobile: settings.isMobile }));
+    });
+
+    test('holds the turn an open comment quotes', async () => {
+      const controller = createMobileCommentDraftController();
+      controller.setScope({ runtimeKey: getRuntimeKey(), directory, sessionKey: sessionId });
+      const body = await renderBody('answer', controller);
+      await commentOn(body, 'W');
+      expect(document.querySelector('[data-comment-turn]')?.getAttribute('data-comment-turn')).toBe('answer');
+      expect(createTurnHeldCheck()('answer')).toBe(true);
     });
 
     test('offers dictation beside Attach only when microphone capture and the setting are available', async () => {

@@ -22,7 +22,11 @@ const readHeldTurns = (): ReadonlySet<string> => {
     };
     const selection = document.getSelection();
     if (selection && !selection.isCollapsed) holdAround(selection.anchorNode);
-    for (const editor of document.querySelectorAll('textarea, [contenteditable="true"]')) holdAround(editor);
+    for (const editor of document.querySelectorAll('textarea, [contenteditable="true"], [data-comment-turn]')) {
+        const turnId = editor.getAttribute('data-comment-turn');
+        if (turnId) held.add(turnId);
+        else holdAround(editor);
+    }
     return held;
 };
 
