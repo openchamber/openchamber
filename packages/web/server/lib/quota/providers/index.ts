@@ -29,6 +29,7 @@ import * as hyper from './hyper.js';
 import * as kimi from './kimi.js';
 import * as mistral from './mistral.js';
 import * as nanogpt from './nanogpt.js';
+import * as nan from './nan.js';
 import * as openai from './openai.js';
 import * as openrouter from './openrouter.js';
 import * as zai from './zai.js';
@@ -122,6 +123,12 @@ const registry: QuotaProviderRegistry = {
     providerName: nanogpt.providerName,
     isConfigured: nanogpt.isConfigured,
     fetchQuota: nanogpt.fetchQuota
+  },
+  nan: {
+    providerId: nan.providerId,
+    providerName: nan.providerName,
+    isConfigured: nan.isConfigured,
+    fetchQuota: nan.fetchQuota
   },
   'github-copilot': {
     providerId: copilot.providerId,

@@ -23,6 +23,7 @@ const builtInIntegrationAliases = new Map([
   ['minimax-coding-plan', []],
   ['mistral', []],
   ['nano-gpt', ['nanogpt', 'nano_gpt']],
+  ['nan', ['nan-builders', 'nanbuilders', 'nan_builders']],
   ['neuralwatt', []],
   ['ollama-cloud', ['ollamacloud']],
   ['opencode', []],
