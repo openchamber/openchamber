@@ -174,6 +174,7 @@ describe('MobileHeader session title', () => {
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.closest('header')).toBeNull();
+    expect(trigger?.nextElementSibling?.getAttribute('aria-owns')).toBe(dialog?.id);
     expect(dialog?.parentElement?.style.paddingLeft).toBe('calc(320px + var(--oc-safe-area-left, 0px))');
     expect(dialog?.parentElement?.style.paddingRight).toBe('calc(40px + var(--oc-safe-area-right, 0px))');
   });

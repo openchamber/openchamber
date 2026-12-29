@@ -110,6 +110,7 @@ const MetadataRow: React.FC<{
 );
 
 const SessionMetadataOverlay: React.FC<{
+  id: string;
   open: boolean;
   onClose: () => void;
   anchorRef: React.RefObject<HTMLElement | null>;
@@ -119,7 +120,7 @@ const SessionMetadataOverlay: React.FC<{
   isUsageLoading: boolean;
   isUsageStale: boolean;
   timeFormatPreference: TimeFormatPreference;
-}> = ({ open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, isUsageStale, timeFormatPreference }) => {
+}> = ({ id, open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, isUsageStale, timeFormatPreference }) => {
   const { t } = useI18n();
   const panelRef = React.useRef<HTMLDivElement>(null);
   const [shouldRender, setShouldRender] = React.useState(open);
@@ -213,7 +214,7 @@ const SessionMetadataOverlay: React.FC<{
     <OverlayPortal>
       <div
         ref={wrapperRef}
-        className="fixed inset-x-0 bottom-0 top-[calc(var(--oc-safe-area-top,0px)+var(--oc-header-height,56px))] z-20 pointer-events-none"
+        className="fixed inset-x-0 bottom-0 top-[calc(var(--oc-safe-area-top,0px)+var(--oc-header-height,56px))] z-30 pointer-events-none"
         style={{
           paddingLeft: `calc(${chatInsets.left}px + var(--oc-safe-area-left, 0px))`,
           paddingRight: `calc(${chatInsets.right}px + var(--oc-safe-area-right, 0px))`,
@@ -221,6 +222,7 @@ const SessionMetadataOverlay: React.FC<{
       >
         <div
           ref={panelRef}
+          id={id}
           role="dialog"
           aria-label={t('mobile.header.openMetadataAria')}
           className={cn(
@@ -350,6 +352,7 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
 }) {
   const { t } = useI18n();
   const metadataTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const dialogId = React.useId();
   const activeSessionMessages = useSessionMessages(currentSessionId ?? '', effectiveDirectory || undefined);
   const providers = useConfigStore((state) => state.providers);
   const currentProviderId = useConfigStore((state) => state.currentProviderId);
@@ -444,8 +447,10 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
             : contextDisplay?.state === 'compacted' ? null : 0}
         />
       </button>
+      {open ? <span className="absolute" aria-owns={dialogId} /> : null}
       <GuestMachine nodeId={quotaMachine}>
         <SessionMetadataOverlay
+          id={dialogId}
           open={open}
           onClose={() => onOpenChange(false)}
           anchorRef={metadataTriggerRef}
