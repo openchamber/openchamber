@@ -66,6 +66,7 @@ interface CatalogBody {
 }
 interface MutationFields { content?: JsonValue; scope?: JsonValue; source?: JsonValue; renameTo?: JsonValue; targetPath?: JsonValue }
 interface WireSkill {
+  autoinvoke?: boolean;
   id?: unknown;
   name?: unknown;
   path?: unknown;
@@ -306,6 +307,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
           if (!name || !location) {
             return null;
           }
+          const modelSkillId = item?.autoinvoke !== false && isString(item?.description)
+            ? asNonEmptyString(item?.id) ?? name
+            : undefined;
           if (location === '<built-in>') {
             const separator = name.indexOf(':');
             if (req.query.machineOnly === '1' && separator > 0) {
@@ -316,6 +320,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
             }
             return {
               id: asNonEmptyString(item?.id) ?? name,
+              ...(modelSkillId ? { modelSkillId } : {}),
               name,
               path: location,
               scope: SKILL_SCOPE.USER,
@@ -327,6 +332,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
           if (req.query.machineOnly === '1' && !isManagedSkillPath(location, null)) return null;
           const inferred = inferSkillScopeAndSourceFromPath(location, projectAncestors);
           const skill: ListedSkill = {
+            ...(modelSkillId ? { modelSkillId } : {}),
             name,
             path: location,
             scope: inferred.scope,
@@ -367,7 +373,10 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         if (getOpenCodePort()) await waitForLocationPlugins(openCodeClient(directory)).catch(() => false);
         return fetchOpenCodeDiscoveredSkills(directory, req);
       });
-      res.json(buildSkillListResponse(list.skills, getManagedOpenCodeProcessEnv(), !list.complete));
+      res.json({
+        ...buildSkillListResponse(list.skills, getManagedOpenCodeProcessEnv(), !list.complete),
+        modelSkillIds: list.modelSkillIds,
+      });
     } catch (error) {
       console.error('Failed to list skills:', error);
       res.status(500).json({ error: 'Failed to list skills' });

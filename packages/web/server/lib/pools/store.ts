@@ -101,7 +101,7 @@ function taskDetails(task: Item) {
   const report = task.attempt ? task.attempt.report : task;
   return {
     ...taskFields(task),
-    key: task.key, brief: task.brief, acceptance: task.acceptance, resources: task.resources, phases: task.phases,
+    key: task.key, brief: task.brief, authority: task.authority, acceptance: task.acceptance, resources: task.resources, phases: task.phases,
     question: task.question, answer: task.answer, decisions: task.decisions,
     evidence: report?.evidence, findings: report?.findings, artifacts: report?.artifacts,
     updates: task.attempt?.updates?.map(publicReport),

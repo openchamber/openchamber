@@ -10,6 +10,30 @@ const ALIASES = new Map([
 const walkthrough = (chapters) => ({ title: 'Change', focus: 'why', chapters });
 
 describe('normalizeWalkthrough', () => {
+  it('keeps the first file chosen by the author and presents each patch in line order', () => {
+    const files = [
+      { path: 'test.ts', hunks: [{ alias: 'h3' }] },
+      { path: 'main.ts', hunks: [{ alias: 'h1' }, { alias: 'h2' }] },
+    ];
+    const result = normalizeWalkthrough(walkthrough([{ stops: [
+      { hunks: ['h1'], prose: ' ' },
+      { hunks: ['h2', 'h3', 'h1', 'h2'], prose: 'The changed guard and its test.' },
+    ] }]), ALIASES, files);
+    expect(result.chapters[0].stops[0].hunkIds).toEqual([...ALIASES.values()]);
+  });
+
+  it('keeps branches but discards malformed or oversized diagrams without losing prose', () => {
+    const flow = [{ from: 'Save', to: 'Queue', when: 'Offline' }, { from: 'Save', to: 'Sync', when: 'Online' }];
+    const story = 'Write offline.\n\n[Save](#h1,h3) and [sync](#h1) or [skip](#h99).';
+    const stops = [{ prose: 'Keeps the draft.', hunks: ['h1'], story: 'Ignore', diagram: flow }];
+    const results = [flow, [...flow, null], Array(10).fill(flow[0])].map(diagram =>
+      normalizeWalkthrough({ ...walkthrough([{ stops }]), story, diagram }, ALIASES));
+    expect(results.map((entry) => entry.diagram)).toEqual([flow, undefined, undefined]);
+    expect(results[0].story).toBe(story);
+    expect(results[0].references).toEqual({ h1: ALIASES.get('h1'), h3: ALIASES.get('h3') });
+    expect(results[0].chapters[0].stops[0]).not.toHaveProperty('story');
+    expect(results[0].chapters[0].stops[0]).not.toHaveProperty('diagram');
+  });
   it('maps aliases to real hunk ids and assigns stable local ids', () => {
     const result = normalizeWalkthrough(walkthrough([
       {

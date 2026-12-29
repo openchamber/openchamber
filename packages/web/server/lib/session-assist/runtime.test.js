@@ -203,6 +203,39 @@ describe('session assist runtime', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    { name: 'keeps replies in the language of the answer when another agent wrote the prompt in English', text: 'Лишилось дві речі. Робити обидві?', quote: 'Робити обидві?', kept: ['Так, роби обидві.'], recap: 'Знайдено причину.' },
+    { name: 'drops replies in a script that neither the prompt nor the answer uses', text: 'Two things left. Do both?', quote: 'Do both?', kept: [], recap: '' },
+  ])('$name', async ({ text, quote, kept, recap }) => {
+    const records = [
+      { id: 'msg_idle', type: 'idle', outcome: 'succeeded' },
+      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
+      { id: 'msg_u', type: 'user', text: 'Find the cause. Report to the user in Ukrainian.' },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const isList = new URL(String(input)).pathname.endsWith('/message');
+      const body = isList ? { data: records, cursor: {} } : { data: { id: 'ses_1', location: { directory: '/repo' } } };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    const persistSessionAssist = vi.fn(async () => undefined);
+    const { runtime, finished } = makeRuntime({
+      persistSessionAssist,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      isSessionArchived: async () => false,
+      getSmallModelService: async () => ({
+        describeSmallModel: async () => ({ inputCharBudget: 20_000, inputTokenCap: null }),
+        generateSmallModelText: async () => ({ text: JSON.stringify({ recap: 'Знайдено причину.', quote, replies: ['Так, роби обидві.'] }) }),
+      }),
+    });
+
+    runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    await finished();
+
+    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({ recap, quote, replies: kept });
+    vi.unstubAllGlobals();
+  });
+
   // A client keeps a left chat's OpenCode location until its assist is done:
   // the assist reads the session's directory, which would start it again.
   describe('pending announcements', () => {

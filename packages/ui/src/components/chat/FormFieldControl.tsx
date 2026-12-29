@@ -3,7 +3,6 @@ import type { FormField } from '@/lib/opencode/model';
 import { useEmojiPicker } from '@/components/emoji/useEmojiPicker';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Radio } from '@/components/ui/radio';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
@@ -186,12 +185,14 @@ return (
                                 )}
                             >
                                 <div className="flex items-center gap-2">
-                                    <span inert className="contents">
-                                        {multiple ? (
-                                            <Checkbox checked={selected} onChange={toggle} disabled={isResponding} />
-                                        ) : (
-                                            <Radio checked={selected} onChange={toggle} disabled={isResponding} deselectable />
-                                        )}
+                                    <span aria-hidden className={cn(
+                                        'oc-control-choice oc-control-ink flex size-3.5 shrink-0 items-center justify-center',
+                                        multiple ? 'rounded-[calc(4px*var(--oc-corners,1))]' : 'rounded-full',
+                                        selected ? 'bg-[var(--oc-control-solid)] text-[var(--oc-control-ink)]' : 'border border-foreground/40',
+                                    )}>
+                                        {selected && (multiple
+                                            ? <Icon name="check" className="size-3" />
+                                            : <span className="size-1.5 rounded-full bg-[var(--oc-control-ink)]" />)}
                                     </span>
                                     <span
                                         className={cn(

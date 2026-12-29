@@ -76,7 +76,7 @@ describe('useMobileAutocompleteMaxHeight', () => {
         void happyWindow.happyDOM.close();
     });
 
-    const mountPanel = async ({ chatViewportVisible = true, digestVisible = true, pinnedVisible = false, bodyBottom = BODY_BOTTOM, belowLeadDigest = true }: { chatViewportVisible?: boolean; digestVisible?: boolean; pinnedVisible?: boolean; bodyBottom?: number; belowLeadDigest?: boolean } = {}) => {
+    const mountPanel = async ({ chatViewportVisible = true, digestVisible = true, pinnedVisible = false, bodyBottom = BODY_BOTTOM, belowLeadDigest = true, activity = false }: { chatViewportVisible?: boolean; digestVisible?: boolean; pinnedVisible?: boolean; bodyBottom?: number; belowLeadDigest?: boolean; activity?: boolean } = {}) => {
         const { createRoot } = await import('react-dom/client');
         const { useMobileAutocompleteMaxHeight } = await import('./useMobileAutocompleteMaxHeight');
 
@@ -105,7 +105,7 @@ describe('useMobileAutocompleteMaxHeight', () => {
 
         const bodyRef = React.createRef<HTMLDivElement>();
         const Panel = () => {
-            const available = useMobileAutocompleteMaxHeight(bodyRef, true, 568, 0, belowLeadDigest ? 'btw' : 'default');
+            const available = useMobileAutocompleteMaxHeight(bodyRef, true, 568, 0, activity ? 'activity' : belowLeadDigest ? 'btw' : 'default');
             return <div ref={bodyRef}>{available ?? 'none'}</div>;
         };
         await act(async () => rootApi.render(<Panel />));
@@ -152,6 +152,24 @@ describe('useMobileAutocompleteMaxHeight', () => {
 
         return { main, chatViewport, hiddenViewport, composer, body, setBodyBottom, showDigest: () => setDigestVisible(true), setPinnedVisible };
     };
+
+    test('activity fits even when the keyboard leaves less than a normal panel minimum', async () => {
+        const { body, setBodyBottom, composer } = await mountPanel({ activity: true });
+        const space = () => body.style.getPropertyValue('--oc-activity-space');
+        setBodyBottom(DIGEST_BOTTOM + 68);
+        ResizeObserverStub.resize(composer);
+        expect(space()).toBe('60px');
+        Object.defineProperty(window, 'visualViewport', { configurable: true, value: Object.assign(new happyWindow.EventTarget(), { offsetTop: DIGEST_BOTTOM + 40 }) });
+        window.dispatchEvent(new Event('oc:keyboard-settled'));
+        expect(space()).toBe('20px');
+        setBodyBottom(DIGEST_BOTTOM);
+        ResizeObserverStub.resize(composer);
+        expect(space()).toBe('0px');
+        expect(body.hasAttribute('data-no-space')).toBe(true);
+        setBodyBottom(BODY_BOTTOM);
+        ResizeObserverStub.resize(composer);
+        expect(body.hasAttribute('data-no-space')).toBe(false);
+    });
 
     test('keeps the panel below the lead digest row', async () => {
         const { body } = await mountPanel();

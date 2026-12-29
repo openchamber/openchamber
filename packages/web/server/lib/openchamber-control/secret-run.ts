@@ -1,6 +1,7 @@
 import { isRecord, isString } from '../shared/guards.js';
 import { MAX_SECRET_VALUE_LENGTH, isSecretName } from '../environment/variables.js';
 import { runCommand } from '../spaces/run-command.js';
+import { stripUiPasswordEnv } from '../ui-auth/password-env.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import type { PageWaitOptions, createPageAnswers } from './render-page.js';
 import type { ActionContext } from './contracts.js';
@@ -307,9 +308,11 @@ const lastChars = (text: string) => (text.length > OUTPUT_LIMIT ? { text: text.s
 
 const runOnce = async ({ program, args, timeoutMs }: Pick<ReturnType<typeof normalizeSecretRun>, 'program' | 'args' | 'timeoutMs'>, { values, directory, signal}: { values: SecretValues; directory: string; signal: AbortSignal | undefined }): Promise<SecretCommandResult> => {
   try {
+    const env = { ...process.env };
+    stripUiPasswordEnv(env);
     const { code, stdout, stderr } = await runCommand(program, args, {
       cwd: directory,
-      env: { ...process.env, ...values },
+      env: { ...env, ...values },
       timeoutMs,
       signal,
       killTree: true,

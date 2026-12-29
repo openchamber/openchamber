@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { I18nContext, type I18nContextValue } from '@/lib/i18n/react-context';
 import { LOCALES, type Locale } from '@/lib/i18n/runtime';
 import { dispatchToolViewEvent } from '@/lib/openchamberEvents';
+import { notifySettingsSynced } from '@/lib/settingsSynced';
 import { ChildStoreManager } from '@/sync/child-store';
 import { SessionMessageLoader } from '@/sync/session-message-loader';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
@@ -33,6 +34,7 @@ let root: Root;
 let runtime: SyncRuntime;
 let requests: z.infer<typeof controlRequestSchema>[];
 let state: OverviewState | undefined;
+let refresh: NonNullable<OverviewState['data']>['refresh'];
 
 const Probe = () => {
   const overview = useOverview({ sessionId: SESSION, directory: DIRECTORY, sent: 0, agents: false });
@@ -60,6 +62,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   requests = [];
   state = undefined;
+  refresh = { running: false, needed: true, nextAllowedAt: null, error: null };
   const dom = new Window({ url: 'https://local.test/' });
   Object.defineProperty(dom.document, 'hidden', { configurable: true, value: false });
   const fetchStub = async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -68,7 +71,7 @@ beforeEach(() => {
       sessionId: SESSION, stale: false, summary: '', summaryAt: null,
       pools: [{ poolId: 'pool', revision: 2, goal: 'Release', state: 'done', total: 1, done: 1, running: 0, blocked: 0, closedAt: 123456 }],
       evidence: [], decisions: [], nextBefore: null,
-      refresh: { running: false, needed: true, nextAllowedAt: null, error: null },
+      refresh,
       strategy: { enabled: false, running: false, error: null, lastReviewAt: null },
     });
   };
@@ -106,6 +109,20 @@ afterEach(async () => {
     else Reflect.deleteProperty(globalThis, name);
   }
   jest.useRealTimers();
+});
+
+test('a settings save rechecks the model after failure even within the cooldown', async () => {
+  refresh = { running: false, needed: true, nextAllowedAt: Date.now() + 900_000, error: 'unavailable', reason: 'no-response' };
+  await render('en');
+  expect(state?.data?.refresh.reason).toBe('no-response');
+  expect(requests.map(request => request.action)).toEqual(['lead.overview', 'lead.refreshOverview']);
+  requests = [];
+  dispatchToolViewEvent({ type: 'openchamber:lead-overview-changed', properties: { sessionId: SESSION } });
+  await settle();
+  expect(requests.map(request => request.action)).toEqual(['lead.overview']);
+  notifySettingsSynced();
+  await settle();
+  expect(requests.map(request => request.action)).toEqual(['lead.overview', 'lead.overview', 'lead.refreshOverview']);
 });
 
 test('preserves permanent closure separately from a completed queue', async () => {

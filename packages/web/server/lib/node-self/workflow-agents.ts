@@ -51,6 +51,7 @@ interface Turn {
 }
 
 export interface NodeWorkflowAgentsOptions {
+  syncTeam?: ReturnType<typeof import('../session-knowledge/runtime.js').createSessionKnowledgeRuntime>['syncTeam'];
   poolMailbox?: ReturnType<typeof createPoolMailbox>;
   dataDir: string;
   sessions: Sessions;
@@ -68,7 +69,7 @@ const failure = (error: Error): WorkflowTurnOutcome => ({ state: 'error', text: 
 const storageKey = (hub: string, requestId: string) => crypto.createHash('sha256').update(JSON.stringify([hub, requestId])).digest('hex');
 const cancelledAdmission = () => new OpenChamberControlError('The hub cancelled this workflow admission', 409, { code: 'workflow_admission_cancelled' });
 
-export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, poolMailbox, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
+export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, poolMailbox, syncTeam, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
   const armed = new Map<string, AbortController>();
   const controllers = new Set<AbortController>();
   const lifetime = new AbortController();
@@ -209,6 +210,11 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
         afterIdleId: prior?.afterIdleId,
         beforePrompt: async (afterIdleId) => {
           if (!sessionId) throw new Error('The workflow prompt has no session');
+          if (input.team && input.runId.startsWith('pool_') && syncTeam) {
+            if (!await syncTeam(sessionId, input.directory, { ...input.team, owner: input.runId, hub: caller.hub })) {
+              throw new Error('Could not update the worker’s instructions before starting the task');
+            }
+          }
           if (prior?.afterIdleId === undefined) await file.update({ sessionId, afterIdleId });
           release = bindTurn(sessionId, turn, file, signal.signal);
         },
@@ -315,6 +321,13 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       throw new OpenChamberControlError(NO_TRANSIT.message, NO_TRANSIT.status, { code: NO_TRANSIT.code });
     }
     switch (request.action) {
+      case 'workflow-agent.team-rules': {
+        if (!syncTeam) throw new OpenChamberControlError('Team instructions are unavailable', 503);
+        const { members, rules } = request.input;
+        const results = await Promise.allSettled(members.map(({ sessionId, owner }) =>
+          syncTeam(sessionId, '', { owner, hub: caller.hub, rules })));
+        return { updated: results.filter(result => result.status === 'fulfilled' && result.value).length };
+      }
       case 'workflow-agent.pool-notice':
         if (!poolMailbox) throw new OpenChamberControlError('Squad messaging is unavailable', 503);
         await poolMailbox.notice(caller.hub, request.input);

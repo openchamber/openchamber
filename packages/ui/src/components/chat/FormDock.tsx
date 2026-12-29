@@ -16,6 +16,8 @@ import { readWebSearchConsent } from '@/lib/opencode/websearch';
 import { useUIStore } from '@/stores/useUIStore';
 import { useScopedBlockingForms, useRecoveredQuestions } from '@/sync/sync-context';
 import { revealWaitingPage, useRequestReveal } from '@/sync/request-reveal';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { ActivityDisclosure, useSessionActivity } from './composer/ui/activityDisclosure';
 import { useIsRequestFromSubagent } from './requestSource';
 import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
@@ -60,24 +62,32 @@ const FormDockView: React.FC<FormDockProps> = ({ sessionId, directory, hidden })
     const recovered = useRecoveredQuestions(sessionId, directory);
     const recoveredFirst = form ? undefined : recovered[0];
     const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+    const { t } = useI18n();
+    const activity = useSessionActivity();
+    const firstRequest = form ?? recoveredFirst?.form;
+    const present = (content: React.ReactNode) => {
+        if (!activity) return <AnimatePresence initial={false}>{content}</AnimatePresence>;
+        if (hidden || !firstRequest) return null;
+        return (
+            <ActivityItem kind="question" icon="question" label={t('chat.activity.question')}
+                requestKeys={[...forms, ...recovered.map(item => item.form)].map(request => dockKey(request, directory, runtimeKey))}
+                attention={readingHistory || inChat ? undefined : dockKey(firstRequest, directory, runtimeKey)} color="var(--status-warning)">
+                {content}
+            </ActivityItem>
+        );
+    };
     if (inChat) {
         const first = form ?? recoveredFirst?.form;
-        return (
-            <AnimatePresence initial={false}>
-                {hidden || !first ? null : (
+        return present(hidden || !first ? null : (
                     <FormDockPointer
                         key="in-chat"
                         sessionId={sessionId}
                         form={first}
                         waitingForms={[...forms, ...recovered.map((item) => item.form)]}
                     />
-                )}
-            </AnimatePresence>
-        );
+        ));
     }
-    return (
-        <AnimatePresence initial={false}>
-            {hidden ? null : form ? (
+    return present(hidden ? null : form ? (
                 webSearchConsent
                     ? <WebSearchConsentDock key={dockKey(form, directory, runtimeKey)} form={form} consent={webSearchConsent} />
                     : <FormDockPanel key={dockKey(form, directory, runtimeKey)} form={form} forms={forms} directory={directory} runtimeKey={runtimeKey} readingHistory={readingHistory} />
@@ -91,9 +101,7 @@ const FormDockView: React.FC<FormDockProps> = ({ sessionId, directory, hidden })
                     readingHistory={readingHistory}
                     recovered={recoveredFirst}
                 />
-            ) : null}
-        </AnimatePresence>
-    );
+            ) : null);
 };
 
 const FormDockPointer: React.FC<{
@@ -175,8 +183,10 @@ const FormDockPanel: React.FC<{
         if (readingHistory && collapse === 'open' && !answerField?.isConnected) setCollapse('reading');
         if (!readingHistory && collapse === 'reading') setCollapse('open');
     }
-    const collapsed = collapse !== 'open';
+    const disclosure = React.useContext(ActivityDisclosure);
+    const collapsed = disclosure ? !disclosure.expanded : collapse !== 'open';
     const toggleCollapsed = () => {
+        if (disclosure) return disclosure.toggle();
         if (collapsed) setCollapse('open');
         else setCollapse(readingHistory ? 'reading' : 'user');
     };
@@ -189,7 +199,10 @@ const FormDockPanel: React.FC<{
     const [showErrors, setShowErrors] = React.useState(false);
     const waiting = forms.length - 1;
     const formIds = React.useMemo(() => forms.map((item) => item.id), [forms]);
-    useRequestReveal(formIds, React.useCallback(() => setCollapse('open'), []));
+    useRequestReveal(formIds, React.useCallback(() => {
+        setCollapse('open');
+        disclosure?.reveal();
+    }, [disclosure]));
 
     const appliedSignatureRef = React.useRef(fieldsSignature);
     React.useEffect(() => {
@@ -248,9 +261,9 @@ const FormDockPanel: React.FC<{
         });
     }, [currentFieldIsExternal, currentFieldKey]);
 
-    const handleSubmit = React.useCallback(async () => {
+    const handleSubmit = React.useCallback(async (nextValues = values) => {
         if (respondingRef.current || isChatActionUnavailable()) return;
-        if (!canSubmit) {
+        if (nextValues === values ? !canSubmit : missingRequiredKeys(fields, nextValues).length > 0) {
             setShowErrors(true);
             const firstMissing = shown.findIndex((field) => missing.includes(field.key));
             if (firstMissing >= 0) setStep(firstMissing);
@@ -259,7 +272,7 @@ const FormDockPanel: React.FC<{
         respondingRef.current = true;
         setResponding('submit');
         try {
-            const answer = buildFormAnswer(fields, values);
+            const answer = buildFormAnswer(fields, nextValues);
             if (recovered) {
                 await sessionActions.sendRecoveredFormAnswer(recovered, serializeFormAnswerAsMarkdown(form, answer));
             } else {
@@ -346,6 +359,13 @@ const FormDockPanel: React.FC<{
 
     const title = form.title?.trim() || t('chat.formCard.inputNeeded');
     const stepLabel = (field: FormField, index: number) => field.title?.trim() || t('chat.questionCard.questionFallback', { index: String(index + 1) });
+    const singleChoice = disclosure && !recovered && fields.length === 1 && currentField?.type === 'string' && currentField.options?.length;
+    const choose = (key: string, patch: Partial<FormValues[string]>) => {
+        updateValue(key, patch);
+        if (singleChoice && patch.selected?.length === 1 && !patch.custom) {
+            void handleSubmit({ ...values, [key]: { ...valueOf(values, key), ...patch } });
+        }
+    };
 
     return (
         <ComposerFloatingPanel
@@ -371,14 +391,14 @@ const FormDockPanel: React.FC<{
                             {t('chat.formCard.fromSubagent')}
                         </span>
                     ) : null}
-                    <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
+                    {(!disclosure || shown.length > 1) && <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
                         {t('chat.formDock.progress', { current: String(currentStep + 1), total: String(shown.length) })}
-                    </span>
+                    </span>}
                 </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{collapsed ? t('chat.formDock.expandAria') : t('chat.formDock.collapseAria')}</TooltipContent>
                 </Tooltip>
-                {!collapsed ? (
+                {!collapsed && (!disclosure || shown.length > 1) ? (
                     <div className="flex shrink-0 items-center gap-1" role="tablist">
                         {shown.map((field, index) => (
                             <Tooltip key={field.key}>
@@ -456,7 +476,7 @@ const FormDockPanel: React.FC<{
                                     missing={missing}
                                     showErrors={showErrors}
                                     isResponding={isResponding}
-                                    updateValue={updateValue}
+                                    updateValue={choose}
                                     onTextKeyDown={handleTextKeyDown}
                                 />
                             )

@@ -75,6 +75,11 @@ describe('SessionSidebarRows section spacing', () => {
     }
   });
 
+  test('a collapsed zone leaves a smaller gap before the next heading', () => {
+    const rows = buildSessionSidebarRowModel({ ...input(true), collapsedActivities: new Set(['chats']) }).rows;
+    expect(spacingBefore(rows, 'activity-header', 'activity:work:header')).toBe('pb-2');
+  });
+
   test('the desktop captions the projects when zones list above them, with no gap between caption and project', () => {
     const captioned = buildSessionSidebarRowModel({ ...input(true), projectsCaption: true }).rows;
     const caption = captioned.findIndex((row) => row.kind === 'caption');

@@ -23,9 +23,9 @@ export const REPORT_PARAMETER_PROPERTIES = {
   summary: { type: 'string', description: 'For the agent that runs this session: brief and to the point, the result or where things stand, in plain words' },
   waitingFor: { type: 'string', description: 'waiting: short phrase for what will wake this session, such as the background command or subagent you started' },
   waitingOn: { type: 'array', items: { type: 'string' }, description: 'waiting: the ids of what will wake this session: a background shell (sh_…), a subagent or session (ses_…), a wait or a workflow run. Left out, the wait is bound to everything this session runs now. You are woken when one of them ends or is gone' },
-  minutes: { type: 'integer', minimum: 1, maximum: REPORT_MAX_MINUTES, description: 'waiting: how long that should take' },
+  minutes: { type: 'integer', minimum: 1, maximum: REPORT_MAX_MINUTES, description: 'waiting: optional estimate for the board. It never triggers a reminder' },
   question: { type: 'string', description: 'needs-decision: the decision you need, in plain text' },
-  waitOver: { type: 'boolean', description: 'waiting, needs-decision: true when what you reported waiting for before has come or is no longer needed. Left out, that wait goes on with its first report time and first estimate, also across a question and its answer' },
+  waitOver: { type: 'boolean', description: 'waiting, needs-decision: true when the previous wait has ended. Otherwise its start time carries across a question and its answer. Waiting on entirely new work starts a new wait' },
 };
 
 export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands as the last call of every turn. The owner may defer routine results. Decisions and failures go through immediately. A mismatch says what to fix, so call again until accepted, then end your turn.';
@@ -56,7 +56,7 @@ export const SQUAD_REPORT_HOOK = `
         if (!report) return
         draft.tools.openchamber_report = {
           ...report,
-          description: "Include state and summary. For progress or waiting add only evidence; waiting also accepts minutes (estimated duration, 1–1440). Send knowledge and tasks in the final report. With needs-decision use question for a decision or help:{task,reason} to ask the owner for another worker. A help request ends your turn and starts nobody. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
+          description: "Include state and summary. For progress or waiting you may add evidence. For waiting name what will wake you in waitingFor and list its IDs in waitingOn. Omit IDs to wait on all running jobs. Set waitOver when replacing a previous wait. Optional minutes is for the board only. Send knowledge and tasks in the final report. Knowledge is only for a rule, path or measured number another task needs. What landed, status and commit messages go in summary or evidence. With needs-decision use question for a decision or help:{task,reason} to ask the owner for another worker. A help request ends your turn and starts nobody. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
           input: { type: "object", properties: { parameters: ${JSON.stringify(squadParameters)} }, required: ["parameters"] },
         }
       } else if (report?.input?.properties?.parameters) {

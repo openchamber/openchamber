@@ -217,7 +217,7 @@ it('finishes a Pages audit with three findings, keeps it unaccepted and scopes f
   await done(await next('audit'), fail);
   expect(await act('result', squadId)).toMatchObject({ state: 'done', outcome: 'fail', accepted: 0,
     tasks: [{ state: 'done', accepted: false, findings, history: [{ report: { findings } }] }] });
-  await expect(act('accept', squadId, { key: 'audit', reason: 'Finished' })).rejects.toThrow(/passing evidence/);
+  await expect(act('accept', squadId, { key: 'audit', reason: 'Finished' })).rejects.toThrow(/only a pass can be accepted/);
   const fix = { key: 'fix', brief: 'Fix', followUp: { squadId, key: 'audit', attempt: 1, findingId: 'Links' } };
   await expect(act('create', undefined, { ...goal, tasks: [fix] }, 'stranger')).rejects.toThrow(/owned/);
   const follow = await start([fix]);

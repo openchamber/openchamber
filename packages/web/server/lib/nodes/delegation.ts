@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { JsonObject } from '../event-stream/contracts.js';
 import { isJsonObject } from '../event-stream/guards.js';
+import { isString } from '../shared/guards.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { Delegations } from './delegations.js';
@@ -48,7 +49,7 @@ const forwardedCreateSchema = z.object({
   goalTokenBudget: z.number().optional().catch(undefined),
 });
 
-type MachineCreateInput = z.infer<typeof forwardedCreateSchema> & { directory: string; requireSlot?: true; remoteOwner?: { sessionId: string; ownWork?: false; returnResult?: false; chosenByAuto?: true } };
+type MachineCreateInput = z.infer<typeof forwardedCreateSchema> & { directory: string; requireSlot?: true; remoteOwner?: { sessionId: string; ownWork?: false; returnResult?: false; chosenByAuto?: true; authority?: string; teamRules?: string } };
 
 export const RESULT_PENDING_NOTE = 'The session runs on that machine in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; every later answer of it comes the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
 export const RESULT_NOT_SCHEDULED = { status: 'not-scheduled', note: 'The machine did not dispatch the prompt, so no answer is scheduled for this request.' } as const;
@@ -160,7 +161,8 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
     return (holderOf(sessionId) ?? nodeId) !== nodeId || delegations.nodeOf(sessionId) !== null;
   };
 
-  const start = async ({ node, chosenBy, parentSessionId, input, contextDirectory, owned, requireSlot }: {
+  const start = async ({ node, chosenBy, parentSessionId, input, contextDirectory, owned, requireSlot, bindWake }: {
+    bindWake?: ((item: string) => void) | undefined;
     node: NodeRecord;
     chosenBy: 'caller' | 'auto';
     parentSessionId: string | null;
@@ -178,6 +180,8 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
     if (requireSlot) forwarded.requireSlot = true;
     if ((owned || returnResult) && parentSessionId) {
       forwarded.remoteOwner = { sessionId: parentSessionId };
+      if (owned && isString(input.authority)) forwarded.remoteOwner.authority = input.authority;
+      if (owned && input.teamRules) forwarded.remoteOwner.teamRules = input.teamRules;
       if (!owned) forwarded.remoteOwner.ownWork = false;
       if (!returnResult) forwarded.remoteOwner.returnResult = false;
       if (chosenBy === 'auto') forwarded.remoteOwner.chosenByAuto = true;
@@ -199,6 +203,7 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
     if (!scheduled) record.returnResult = false;
     if (forwarded.title) record.title = forwarded.title;
     try {
+      if (scheduled) bindWake?.(`${node.id}:${created.data.sessionId}`);
       await delegations.add(record);
     } catch (error) {
       throw new OpenChamberControlError(`The session started on ${node.name}, but this hub could not record it, so it will not nest under you: ${error instanceof Error ? error.message : String(error)}`, 500, started);

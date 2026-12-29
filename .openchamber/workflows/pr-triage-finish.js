@@ -9,8 +9,8 @@ export const meta = {
 // decisions and what to land. limit caps only Validate (default 3).
 // The coordinator submits each PENDING_CI commit to GitHub; this workflow
 // neither pushes nor runs CI checks locally.
-const SKILL = '.agents/skills/triage-prs/SKILL.md';
-const FINISH = 'bash .agents/skills/triage-prs/scripts/staged-finish.sh';
+const SKILL = '.agents/skills/github-triage/references/pull-requests.md';
+const FINISH = 'bash .agents/skills/github-triage/scripts/staged-finish.sh';
 const SOL = 'openai/gpt-6.1-sol';
 // The review runs on another model than the fix, so it reads what Opus read past.
 const OPUS = 'claude-agent/opus#medium';
@@ -152,7 +152,7 @@ ${fromPort
     ? `1. ${worktree(number)} already holds the PR ported onto main as one commit at HEAD, authored by the PR's author; do not run prep.sh. Run \`${finish('start-port', number)}\` with the coordinator checkout as workdir. Resolve any conflicts in the PR worktree and continue there with \`git -c core.hooksPath=/dev/null rebase --continue\`. Then run \`${finish('seal-port', number)}\` with the coordinator checkout as workdir before editing anything. If it refuses, return BLOCKED; do not edit or commit on main. Report the pinned SHA printed by seal-port as base.
 2. Apply the brief: it lists the review's findings on the port and the maintainer-side decisions. Weigh each finding as "Answering Review Findings" in the openchamber-change-discipline skill says: fix what is wrong in the case this PR is for, and every regression the PR causes, with the smallest fix and a test that fails without it; decline the rest in one line with evidence. A part the brief says to cut is searched for in the whole diff and removed there too.
 3. Keep the port's subject unless it no longer fits.`
-    : `1. With the coordinator checkout as workdir, run \`TRIAGE_SKIP_INSTALL=1 TRIAGE_WT=${worktree(number)} TRIAGE_STATE=${state(number)} .agents/skills/triage-prs/scripts/prep.sh ${number}\`. It stages the whole PR on current origin/main. Stop if prep fails; on CONFLICTS resolve each file in the PR worktree against what main does now. Report the full SHA of HEAD as base.
+    : `1. With the coordinator checkout as workdir, run \`TRIAGE_SKIP_INSTALL=1 TRIAGE_WT=${worktree(number)} TRIAGE_STATE=${state(number)} .agents/skills/github-triage/scripts/prep.sh ${number}\`. It stages the whole PR on current origin/main. Stop if prep fails; on CONFLICTS resolve each file in the PR worktree against what main does now. Report the full SHA of HEAD as base.
 2. Read the PR's timeline (\`gh pr view ${number} --comments\`, its reviews and \`gh pr checks ${number}\`) and apply the brief. Take the essence; a concern you leave out is searched for in the whole staged diff and removed there too.`}
 
 ${workRules(number)}

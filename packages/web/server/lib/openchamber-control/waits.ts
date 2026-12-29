@@ -38,6 +38,10 @@ const EXTENSION_WAIT_ID_PREFIX = 'wait_';
 
 const sourceSchema = z.string().trim();
 const waitIdSchema = z.string().trim().min(1);
+const startedSchema = z.union([
+  z.object({ waiting: z.object({ waitId: z.string().min(1) }) }).transform(({ waiting }) => waiting.waitId),
+  z.object({ watching: z.object({ url: z.string().min(1) }) }).transform(({ watching }) => watching.url),
+]);
 const jsonTextSchema = z.string().transform((text, context) => {
   try {
     return JSON.parse(text);
@@ -65,16 +69,17 @@ const readWaitId = (input: ControlInput) => {
   return url.success ? url.data : undefined;
 };
 
-export const runWaitAction = async ({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory }: WaitActionRequest) => {
+const runAction = async ({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory }: WaitActionRequest) => {
   const prSource = prWatch?.waitSource() ?? null;
 
   if (action === 'wait.list') {
     const listed = await extensionWaits.listWaits(sessionID);
     if (!prSource || !prWatch) return listed;
-    const [timer, ...extensions] = listed.sources;
+    const { sources } = listed;
+    const afterTimer = sources.findIndex(({ source }) => source === 'timer') + 1;
     return {
+      sources: [...sources.slice(0, afterTimer), prSource, ...sources.slice(afterTimer)],
       waiting: [...await prWatch.listWaits(sessionID), ...listed.waiting],
-      sources: [timer, prSource, ...extensions].filter(Boolean),
     };
   }
 
@@ -105,4 +110,22 @@ export const runWaitAction = async ({ action, input, sessionID, extensionWaits, 
     return prWatch.watch({ sessionID, directory, url: readPrWaitUrl(input) });
   }
   return extensionWaits.startWait({ sessionID, directory, source: input.source, args: input.args });
+};
+
+export const runWaitAction = async (request: WaitActionRequest) => {
+  if (request.action !== 'wait.start') return runAction(request);
+  const { waitId: _replaced, ...input } = request.input;
+  const replaced = waitIdSchema.safeParse(request.input.waitId);
+  const started = await runAction({ ...request, input });
+  if (!replaced.success) return started;
+  const waitId = replaced.data;
+  const created = startedSchema.safeParse(started);
+  if (created.success && (waitId === created.data || waitId.startsWith(`${created.data}/`))) return started;
+  try {
+    await runAction({ ...request, action: 'wait.stop', input: { waitId } });
+  } catch (error) {
+    const fields = controlErrorFields(error);
+    if (fields?.statusCode !== 404 && fields?.status !== 404) throw error;
+  }
+  return started;
 };

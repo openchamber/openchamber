@@ -115,6 +115,7 @@ import { useSessionWorktreeStore } from "./session-worktree-store"
 import { getAttachedSessionDirectory } from "./session-worktree-contract"
 import type { SetCurrentSessionOptions } from "./session-selection-options"
 import { captureRuntimeInstance, getRuntimeKey, isTransientRuntimeKey } from "@/lib/runtime-switch"
+import { endAppStart } from "./start-chat"
 import { clearLastActiveSession, persistLastActiveSession, readLastActiveSession } from "./last-session-cache"
 import { createSessionDraftId, useSessionDraftsStore } from "@/stores/useSessionDraftsStore"
 import { persistWorktreeTopology, readPersistedWorktreeTopology } from "./worktree-topology-cache"
@@ -1314,11 +1315,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     }
   },
 
-
-
   openNewSessionDraft: (options) => {
-    if (!options?.automatic) admissionNavigationRevision += 1
     if (!options?.automatic) {
+      admissionNavigationRevision += 1
+      endAppStart()
       clearLastActiveSession(runtimeMemoryKey())
     }
     const projectsState = useProjectsStore.getState()

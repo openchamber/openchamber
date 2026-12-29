@@ -8,10 +8,9 @@ import type { NodeMark } from '@/lib/locations/nodes-store';
 import { isSessionPinned } from '@/lib/sessionPins';
 import type { RowPlace, SessionGroup, SessionNode, WorktreePin } from './types';
 import { computerHeadingRow, headedMachineOf, machineChatGroupsOf, type SessionSidebarBlock, type SessionSidebarProjectGroup } from './sessionSidebarBlocks';
-import type { ProjectSection } from './projects/sessionProjectRender';
 import { collectUnfiledRoots, compareNodes, orderRootNodes, splitSessionWorktrees } from './sessionRowWorktrees';
 import { isPinnedWorktreePlacement, worktreeForSection, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
-import { buildGroupRenderDescriptors } from './projects/sessionProjectRender';
+import { buildGroupRenderDescriptors, type ProjectSection } from './projects/sessionProjectRender';
 import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNodes, type BlockingBadgeSessionScope } from './sessions/sessionNodeItemUtils';
 import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, createFolderOwnerKeys } from './sessions/sessionFolderIdentity';
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
@@ -888,7 +887,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const collapsed = appendActivityHeader('pages');
     if (!collapsed) {
       for (const page of block.pages) {
-        push({ kind: 'page', key: `page:${page.id}`, estimateSize: SESSION_ESTIMATE, pageId: page.id, open: page.open });
+        push({ kind: 'page', key: `page:${page.id}`, estimateSize: 28, pageId: page.id, open: page.open });
       }
     }
     pageRowCount += rows.length - start;
@@ -1007,7 +1006,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (timeEntries) {
       const { foldered, entries } = projectTimelineSessionFolders(args.sections, args.foldersMap, args.sessionRows, excluded, timeEntries,
         (section) => collectFiledWorktrees(buildGroupRenderDescriptors(section, { mainWorkspaceOnly: false })));
-      const headed = entries.length > 0 || foldered.length > 0;
+      const headed = args.sections.length > 0 || entries.length > 0;
       if (headed) {
         const collapsed = appendActivityHeader('timeline', undefined, undefined, () => [...collectWorkEntryActivityNodes(entries), ...foldered.flatMap(({ rootGroup }) => rootGroup.sessions.filter((node) => !isMovedToZone(node.session.id)))]);
         if (!collapsed) {
@@ -1092,6 +1091,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       case 'custom': appendCustom(block); break;
       case 'project-group': appendProjectGroup(block); break;
       case 'projects': appendProjects(block); break;
+      case 'no-projects': push({ kind: 'empty', key: 'sidebar:empty', estimateSize: 106, emptyKind: 'sidebar' }); break;
     }
   }
 

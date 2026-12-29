@@ -9,6 +9,7 @@ import type { GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 export type FileReferenceSource = 'path' | 'href';
 
 export interface MermaidControls {
+  compactLayout?: boolean;
   download?: boolean;
   copy?: boolean;
   showPanZoomControls?: boolean;

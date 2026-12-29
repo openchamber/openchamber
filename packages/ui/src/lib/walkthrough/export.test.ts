@@ -10,6 +10,15 @@ import type { WalkthroughHunk, WalkthroughResult } from './types';
 const t = (key: string, params?: I18nParams) =>
   params ? `${key}(${Object.values(params).join(',')})` : key;
 
+it('marks stale citations in the article in both formats', async () => {
+  const item = result();
+  item.walkthrough!.story = 'See [this change](#h1).';
+  item.walkthrough!.references = { h1: 'missing-story-only' };
+  for (const format of ['markdown', 'html'] as const) {
+    expect(await (await walkthroughExportFile(item, format, t))!.text()).toContain('walkthrough.stop.staleShort');
+  }
+});
+
 const toString = (node: Root | RootContent): string =>
   'value' in node ? node.value : 'children' in node ? node.children.map(toString).join('') : '';
 
@@ -70,8 +79,25 @@ const result = (overrides: Partial<WalkthroughResult> = {}): WalkthroughResult =
 });
 
 describe('walkthroughExportFile', () => {
+  it('links the article to covered and uncovered patches and nests Markdown sections', async () => {
+    const item = result();
+    item.walkthrough!.story = '## Overview\n\nSee [both changes](#h1,h2) and **tests**.';
+    item.walkthrough!.references = { h1: 'math', h2: 'pkg' };
+    const html = await (await walkthroughExportFile(item, 'html', t))!.text();
+    expect(html).toContain('<a href="#patch-1-0">both changes</a><a href="#patch-other-0"><sup>[2]</sup></a>');
+    expect(html).toContain('<strong>tests</strong>');
+    for (const [, target] of html.matchAll(/href="#([^"]+)"/g)) {
+      expect(html.split(`id="${target}"`)).toHaveLength(2);
+    }
+    expect(html).toContain('<details open id="patch-other-0"><summary>');
+    const md = await (await walkthroughExportFile(item, 'markdown', t))!.text();
+    expect(md).toContain('## walkthrough.story\n\n### Overview');
+    expect(md).toContain('---\n\n## walkthrough.code');
+    expect(md).toContain('#### 1. add takes numbers');
+  });
+
   it('writes every stop in order with its warnings, code and the uncovered tail', async () => {
-    const file = walkthroughExportFile(result(), 'markdown', t);
+    const file = await walkthroughExportFile(result(), 'markdown', t);
     expect(file?.name).toBe('walkthrough-typed-img-src-x-onerror-alert-1-math-日本語.md');
     expect(file?.type).toContain('text/markdown');
     const text = await file!.text();
@@ -108,40 +134,41 @@ describe('walkthroughExportFile', () => {
   it('says once that every step is outdated, as the panel does', async () => {
     const gone = result({ hunks: [], hunkCount: 0 });
     for (const format of ['markdown', 'html'] as const) {
-      const text = await walkthroughExportFile(gone, format, t, true)!.text();
+      const text = await (await walkthroughExportFile(gone, format, t, true))!.text();
       expect(text.split('walkthrough.outdated.title').length - 1).toBe(1);
       expect(text).toContain('walkthrough.outdated.description(3)');
       expect(text).not.toContain('walkthrough.stale.banner');
       expect(text).not.toContain('walkthrough.stop.');
       expect(text).toContain('Gone now.');
     }
-    expect(await walkthroughExportFile(gone, 'markdown', t)!.text()).not.toContain('walkthrough.stop.noCode');
+    expect(await (await walkthroughExportFile(gone, 'markdown', t))!.text()).not.toContain('walkthrough.stop.noCode');
   });
 
   it('keeps model text from opening fences, HTML or links in Markdown', async () => {
-    const text = await walkthroughExportFile(result(), 'markdown', t)!.text();
+    const text = await (await walkthroughExportFile(result(), 'markdown', t))!.text();
     expect(text).toContain('Now typed. \\`\\`\\` not a fence \\`\\`\\` \\</script>\\<script>alert(2)\\</script> \\[x](javascript:alert(3))');
     expect(text).toContain('`````diff\ndiff --git a/src/math.ts');
     expect(text).toContain('+const s = "````";\n`````');
   });
 
   it('writes a standalone HTML page where model text cannot run or load anything', async () => {
-    const file = walkthroughExportFile(result(), 'html', t);
+    const file = await walkthroughExportFile(result(), 'html', t);
     expect(file?.name.endsWith('.html')).toBe(true);
     const html = await file!.text();
     expect(html.startsWith('<!doctype html><html lang="ar" dir="rtl">')).toBe(true);
     expect(html).toContain('content="default-src \'none\'; style-src \'unsafe-inline\'"');
     expect(/<(script|img|link|iframe|b)\b/i.test(html)).toBe(false);
-    expect(/<[^>]*\b(src|href|on\w+)=/i.test(html)).toBe(false);
+    expect(/<[^>]*\b(src|href(?!="#[\w-]+")|on\w+)=/i.test(html)).toBe(false);
     expect(html).toContain('&lt;/script&gt;&lt;script&gt;alert(2)&lt;/script&gt;');
     expect(html).toContain('<span class="add">+const s = &quot;````&quot;;</span>');
-    expect(html).toContain('<h2 dir="auto">walkthrough.uncovered.title(1)</h2><h4 class="path" dir="ltr">package.json</h4><p class="muted" dir="auto">Version bump.</p>');
-    expect(html.match(/<article>/g)?.length).toBe(3);
+    expect(html).toContain('<h2 dir="auto">walkthrough.uncovered.title(1)</h2><p class="muted" dir="auto">Version bump.</p>');
+    expect(html).toContain('<span class="path" dir="ltr">package.json</span>');
+    expect(html.match(/<article id=/g)?.length).toBe(3);
   });
 
   it('keeps model prose literal in GFM: no emphasis, code or autolinks', async () => {
     const prose = 'Match foo*bar*baz and _x_ with `cmd`, see https://example.com/a_b. or www.example.org, after _https://example.net, mail dev@example.com';
-    const file = walkthroughExportFile(result({
+    const file = await walkthroughExportFile(result({
       walkthrough: {
         title: 'T',
         focus: '',
@@ -182,20 +209,20 @@ describe('walkthroughExportFile', () => {
       hunks: [staged, working],
       hunkCount: 2,
     });
-    const markdown = await walkthroughExportFile(both, 'markdown', t)!.text();
+    const markdown = await (await walkthroughExportFile(both, 'markdown', t))!.text();
     expect(markdown).toContain(`\`\`\`diff\n${staged.patch}\`\`\``);
     expect(markdown).toContain(`\`\`\`diff\n${working.patch}\`\`\``);
-    const html = await walkthroughExportFile(both, 'html', t)!.text();
+    const html = await (await walkthroughExportFile(both, 'html', t))!.text();
     expect(html.match(/<pre /g)?.length).toBe(2);
     expect(html).toContain('index 111..222 100644');
     expect(html).toContain('index 222..333 100644');
   });
 
   it('colours added and removed lines that start with ++ or -- as changes', async () => {
-    const html = await walkthroughExportFile(result({
+    const html = await (await walkthroughExportFile(result({
       hunks: [hunk('math', 'src/math.ts', '---count;\n+++count;')],
       hunkCount: 1,
-    }), 'html', t)!.text();
+    }), 'html', t))!.text();
     expect(html).toContain('<span class="meta">--- a/src/math.ts</span><span class="meta">+++ b/src/math.ts</span>');
     expect(html).toContain('<span class="del">---count;</span><span class="add">+++count;</span>');
   });
@@ -203,7 +230,7 @@ describe('walkthroughExportFile', () => {
   it('names a file by its exact path and survives a patch full of backtick runs', async () => {
     const path = 'docs/release  notes.md';
     const body = `+${'a`'.repeat(1_000_000)}`;
-    const file = walkthroughExportFile(result({
+    const file = await walkthroughExportFile(result({
       walkthrough: { title: 'T', focus: '', chapters: [], routine: [{ path, note: '' }] },
       hunks: [hunk('notes', path, body)],
       hunkCount: 1,
@@ -215,8 +242,8 @@ describe('walkthroughExportFile', () => {
     expect(code && toString(code)).toBe(hunk('notes', path, body).patch.replace(/\n$/, ''));
   });
 
-  it('exports nothing for a result without a walkthrough', () => {
-    expect(walkthroughExportFile(result({ walkthrough: null }), 'markdown', t)).toBeNull();
-    expect(walkthroughExportFile(result({ walkthrough: null }), 'html', t)).toBeNull();
+  it('exports nothing for a result without a walkthrough', async () => {
+    expect(await walkthroughExportFile(result({ walkthrough: null }), 'markdown', t)).toBeNull();
+    expect(await walkthroughExportFile(result({ walkthrough: null }), 'html', t)).toBeNull();
   });
 });

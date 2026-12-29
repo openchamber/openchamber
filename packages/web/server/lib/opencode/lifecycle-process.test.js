@@ -317,7 +317,7 @@ describe.skipIf(process.platform === 'win32')('managed OpenCode restart', () => 
 
 describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server', () => {
   const linux = ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'moved desktop listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost'];
-  const darwin = ['busy', 'old OpenCode version', 'different binary', 'changed config', 'reused PID', 'legacy record', 'redacted environment', 'wrong credential', 'unverified listener', 'unreadable birth after probe', 'unreadable birth during restart', 'binary wrapper', 'IPv6 localhost'];
+  const darwin = ['busy', 'titled process', 'old OpenCode version', 'different binary', 'changed config', 'reused PID', 'legacy record', 'redacted environment', 'wrong credential', 'unverified listener', 'unreadable birth after probe', 'unreadable birth during restart', 'binary wrapper', 'IPv6 localhost'];
   for (const [platform, scenarios] of [['linux', linux], ['darwin', darwin]]) for (const scenario of scenarios) {
     it(`recovers safely on ${platform} with ${scenario}`, async () => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-adopt-'));
@@ -367,7 +367,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
           return { stdout: Buffer.concat([
             Buffer.from(`${execPath}\0${workDirectory}\0${families}\0`),
             args,
-            Buffer.from(`${execPath}\0\0opencode\0serve\0OPENCODE_PASSWORD=argv-is-not-env\0${redactEnvironment ? '\0' : `${workerEnv}\0`}`),
+            Buffer.from(`${execPath}\0\0${scenario === 'titled process' ? `OpenCode${'\0'.repeat(290)}` : 'opencode\0serve\0OPENCODE_PASSWORD=argv-is-not-env\0'}${redactEnvironment ? '\0' : `${workerEnv}\0`}`),
           ]) };
         };
         const createRegistry = () => {
@@ -514,7 +514,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             await next.runtime.triggerHealthCheck();
             expect(next.state.openCodeProcess.pid).not.toBe(original.pid);
             expect(next.state.isOpenCodeReady).toBe(true);
-          } else if (retried || ['busy', 'binary wrapper', 'IPv6 localhost'].includes(scenario)) {
+          } else if (retried || ['busy', 'titled process', 'binary wrapper', 'IPv6 localhost'].includes(scenario)) {
             expect(next.state.openCodeProcess.pid).toBe(original.pid);
             expect(next.state.openCodePort).toBe(port);
             expect(await (await next.active()).json()).toEqual([{ id: 'working-turn' }]);

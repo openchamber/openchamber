@@ -1,6 +1,6 @@
 import { BLOCK_PATH_TOKEN_RE, localPathFromFileUrl, normalizeReferencePath, parseFileReference } from '../fileReferenceParser';
 import { fileReferenceExists, findUniqueFileByName, isLookupableFilePath } from '../fileReferenceStat';
-import { isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
+import { isFilePathWithinDirectory, isForeignNetworkPath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { ConfirmedCodePath } from './streamdownCode';
 import React from 'react';
@@ -142,7 +142,7 @@ export function resolveMarkdownFile(raw: string, directory: string, purpose: Fil
   }
   if (!reference || !directory || !isLikelyFilePath(reference.path, purpose, explicitHref)) return null;
   const path = toAbsoluteFilePath(directory, reference.path, { preserveWhitespace: explicitHref });
-  return path ? { ...reference, resolvedPath: onUpstreamOf(directory, path) } : null;
+  return path && !isForeignNetworkPath(path, directory) ? { ...reference, resolvedPath: onUpstreamOf(directory, path) } : null;
 }
 
 async function confirmMarkdownFile(raw: string, directory: string, inputKind: FileReferenceSource = 'path'): Promise<string | null> {

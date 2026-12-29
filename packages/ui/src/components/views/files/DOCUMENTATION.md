@@ -979,7 +979,7 @@ on open. Results are never written over from a failed calculation.
 ### Why these renderers
 
 Sending the file to Office Online or Google's viewer would take its contents to
-a third party, which `enterprise-boundary` rules out. `@docmentis/udoc-viewer`
+a third party, which [enterprise policy](../../../../../../.agents/skills/security-boundaries/references/enterprise.md) rules out. `@docmentis/udoc-viewer`
 draws closest to the original, but its WASM engine is proprietary and needs
 online authorization. SheetJS on npm is stuck on an old release with known
 vulnerabilities, and the workbook reader already existed for chat attachments.

@@ -28,7 +28,25 @@ export const replySchema = z.object({
 
 export const createLeadJournal = (dataDir: string, error: (message: string, status: number) => Error) => {
   let connection: SqliteConnection | undefined;
-  const database = () => connection ??= openOrchestrator(dataDir);
+  const database = () => {
+    if (connection) return connection;
+    const db = openOrchestrator(dataDir);
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS lead_summary_failures(
+        owner TEXT PRIMARY KEY, attempted INTEGER NOT NULL, reason TEXT, choice TEXT, retry INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS lead_summary_cleanup AFTER DELETE ON lead_summaries BEGIN
+          DELETE FROM lead_summary_failures WHERE owner=OLD.owner;
+        END;
+        CREATE TRIGGER IF NOT EXISTS lead_summary_retry AFTER UPDATE OF attempted ON lead_summaries BEGIN
+          DELETE FROM lead_summary_failures WHERE owner=OLD.owner;
+        END;`);
+      connection = db;
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  };
   const insert = (owner: string, value: Decision) => {
     database().run(`INSERT INTO lead_decisions(owner,id,supersedes,revision,body) VALUES(?,?,?,?,?)`,
       [owner, value.id, value.supersedes ?? null, value.questionRevision ?? null, JSON.stringify(value)]);
@@ -152,7 +170,7 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
     db.transaction(() => {
       db.run('INSERT OR IGNORE INTO pool_artifact_revocations(pool) SELECT id FROM pools WHERE owner=?', [owner]);
       db.run('DELETE FROM pool_artifacts WHERE pool IN (SELECT id FROM pools WHERE owner=?)', [owner]);
-      for (const table of ['lead_assignments', 'lead_publications', 'lead_objectives', 'lead_directions', 'lead_workers', 'lead_intervals', 'lead_decisions', 'lead_pending_answers', 'lead_facts', 'lead_quota_cursors', 'lead_clocks', 'lead_summaries', 'lead_pool_rows', 'lead_strategy', 'lead_reviews']) db.run(`DELETE FROM ${table} WHERE owner=?`, [owner]);
+      for (const table of ['board_marks', 'lead_assignments', 'lead_publications', 'lead_objectives', 'lead_directions', 'lead_workers', 'lead_intervals', 'lead_decisions', 'lead_pending_answers', 'lead_facts', 'lead_quota_cursors', 'lead_clocks', 'lead_summaries', 'lead_pool_rows', 'lead_strategy', 'lead_reviews']) db.run(`DELETE FROM ${table} WHERE owner=?`, [owner]);
     });
   };
   const rememberObjective = (owner: string, brief: string) => {
