@@ -318,9 +318,8 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
                 .filter((server) => server.scope === 'user').map((server) => server.name.replace(/[/\\]/g, encodeURIComponent)));
               if (!globalMcpServers.has(name.slice(0, separator))) return null;
             }
-            return {
+            const builtIn: ListedSkill = {
               id: asNonEmptyString(item?.id) ?? name,
-              ...(modelSkillId ? { modelSkillId } : {}),
               name,
               path: location,
               scope: SKILL_SCOPE.USER,
@@ -328,17 +327,19 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
               description,
               content,
             };
+            if (modelSkillId) builtIn.modelSkillId = modelSkillId;
+            return builtIn;
           }
           if (req.query.machineOnly === '1' && !isManagedSkillPath(location, null)) return null;
           const inferred = inferSkillScopeAndSourceFromPath(location, projectAncestors);
           const skill: ListedSkill = {
-            ...(modelSkillId ? { modelSkillId } : {}),
             name,
             path: location,
             scope: inferred.scope,
             source: inferred.source,
             description,
           };
+          if (modelSkillId) skill.modelSkillId = modelSkillId;
           if (content) {
             skill.content = content;
           }
