@@ -33,8 +33,8 @@ import { parseDelimitedText, setDelimitedFields, type TableDelimiter } from './d
 import { reversalOf, shiftColumnChange, shiftRowChange, stepHistory, type TableEdit, type TableHistoryEntry } from './tableHistory';
 import { columnName } from '@/sync/document-attachments';
 import { markSeen, traceTableRows } from './cellTraces';
-import { chartProgram } from './tableChart';
-import { cellParts, columnSlots, fromTsv, selectionSummary, sortedRowOrder, toTsv, type SortDirection } from './tableCells';
+import { cellParts, columnSlots, fromTsv, sortedRowOrder, toTsv, type SortDirection } from './tableCells';
+import { useSelectionFigures } from './useSelectionFigures';
 
 const ROW_HEIGHT_ESTIMATE = 25;
 const MIN_COLUMN_CHARS = 4;
@@ -258,13 +258,8 @@ export const TableGrid: React.FC<{
     : []), [range, viewRows, rows]);
   const reference = (viewIndex: number, column: number) => `${columnName(column)}${rowLabels?.[viewRows[viewIndex]] ?? viewRows[viewIndex] + 2}`;
   const rangeName = range ? (isMultiCell ? `${reference(range.top, range.left)}:${reference(range.bottom, range.right)}` : reference(range.top, range.left)) : '';
-  const selection = React.useMemo(() => (isMultiCell ? selectionSummary(rangeRows.flat()) : null), [isMultiCell, rangeRows]);
+  const { selection, selectionChart } = useSelectionFigures(rows, header, pinnedRows, isMultiCell ? range : null, rangeRows);
   const [chartOpen, setChartOpen] = React.useState(false);
-  const selectionChart = React.useMemo(() => {
-    if (!isMultiCell || !range) return null;
-    const headings = (pinnedRows > 0 ? rows[0] : header).slice(range.left, range.right + 1);
-    return chartProgram(rangeRows, headings);
-  }, [isMultiCell, range, pinnedRows, rows, header, rangeRows]);
   const selectionFacts = selection ? [
     selection.sum ? t('filesView.artifact.table.selectionSum', { value: selection.sum }) : '',
     selection.average ? t('filesView.artifact.table.selectionAverage', { value: selection.average }) : '',
