@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
+import { sessionParentId } from '../session-lineage.js';
 import { runGitCommand } from '../git/service.js';
 import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
 import { createMachineFileSeal, verifyMachineFileKey } from '../node-self/file-seal.js';
@@ -18,6 +19,7 @@ import { digestMoveData, MOVE_TRANSCRIPT_BYTES, moveDigestSchema, movePurpose, s
 import { originOf } from './send-project.js';
 
 export const MOVE_PEER_ROUTE = '/api/openchamber/node/session-move/v3';
+const sessionPageSchema = z.object({ data: z.array(z.unknown()), cursor: z.object({ next: z.string().nullish() }).optional() }).loose();
 const session = { sessionId: moveSessionId };
 const transaction = { ...session, operation: moveOperationId };
 const moveProjectEntrySchema = z.object({ directory: z.string(), name: z.string(), identity: z.string() });
@@ -163,18 +165,29 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
     return { exported: parsed, directory: parsed.info.location.directory };
   };
 
-  const assertNoChildren = async (sessionId: string) => {
+  const assertNoChildren = async (sessionId: string, directory?: string) => {
     const children = await openCode('GET', `/api/session?parentID=${encodeURIComponent(sessionId)}&limit=1`);
     const parsed = withData(z.array(z.unknown())).safeParse(children.body);
     if (children.status !== 200 || !parsed.success) throw new IntakeError('export_failed', 'The session tree could not be read', 409);
     if (parsed.data.data.length > 0) throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
+    if (!directory) return;
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page += 1) {
+      const listed = await openCode('GET', `/api/session?directory=${encodeURIComponent(directory)}&limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const listedPage = sessionPageSchema.safeParse(listed.body);
+      if (listed.status !== 200 || !listedPage.success) throw new IntakeError('export_failed', 'The session tree could not be read', 409);
+      if (listedPage.data.data.some((record) => sessionParentId(record) === sessionId)) throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
+      cursor = listedPage.data.cursor?.next ?? null;
+      if (!cursor) return;
+    }
+    throw new IntakeError('export_failed', 'The session tree could not be read', 409);
   };
 
   const getSource = async (sessionId: string) => {
     if (journal.getLocal(sessionId)) throw new IntakeError('session_moved', 'This session already moved');
     await assertIdle(sessionId);
     const loaded = await load(sessionId);
-    await assertNoChildren(sessionId);
+    await assertNoChildren(sessionId, loaded.directory);
     const state = await readCheckoutState(loaded.directory);
     const origin = await originOf(state.projectRoot);
     if (!origin) throw new IntakeError('no_remote', 'The project has no remote the machine could fetch from', 400);

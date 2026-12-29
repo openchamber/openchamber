@@ -30,6 +30,7 @@ const REMOTE = { id: NODE, name: 'Island' };
 const ID = 'ses_00000000original';
 const REMOTE_URL = 'ssh://git@example.invalid/team/app.git';
 const roots = [];
+const listedSessions = [];
 const coordinators = [];
 const databases = [];
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
@@ -46,6 +47,7 @@ async function identity() {
 }
 
 afterEach(async () => {
+  listedSessions.length = 0;
   for (const coordinator of coordinators.splice(0)) coordinator.close();
   for (const database of databases.splice(0)) database.close();
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
@@ -136,6 +138,7 @@ async function fixture(seed = async () => {}) {
       openMachineFilePayload: (value, purpose) => openMachineFilePayload(keys, value, purpose),
       openCode: async (method, route, payload) => {
         if (route.startsWith('/api/session?parentID=')) return answer(200, { data: [] });
+        if (route.startsWith('/api/session?directory=')) return answer(200, { data: listedSessions });
         if (route.endsWith('/export')) {
           const id = route.split('/').at(-2);
           const exported = sessions.get(id);
@@ -214,6 +217,12 @@ async function fixture(seed = async () => {}) {
 const moveOut = ({ coordinator, remote }, destination) => coordinator.move(LOCAL, REMOTE, ID, remote.directory, false, destination);
 
 describe('session moves', () => {
+  it('refuses a move when a child is linked only in metadata', async () => {
+    const stand = await fixture();
+    listedSessions.push({ id: 'ses_metadata_child', metadata: { openchamber: { kind: 'operator-child', parentID: ID } } });
+    await expect(stand.coordinator.plan(LOCAL, REMOTE, ID)).rejects.toMatchObject({ code: 'child_session', status: 409 });
+  });
+
   it('refuses an empty untracked file on Windows before accessing the destination', async () => {
     const stand = await fixture();
     const directory = path.join(stand.remote.directory, 'does-not-exist');
@@ -937,6 +946,7 @@ echo 'ref: ${ref}' > '${elsewhereHead}'
       sessions: {
         openCode: async (method, route) => {
           if (route.startsWith('/api/session?parentID=')) return { status: 200, body: { data: [] } };
+          if (route.startsWith('/api/session?directory=')) return { status: 200, body: { data: [] } };
           if (route.endsWith('/export')) return { status: 200, body: { data: stand.local.sessions.get(ID) } };
           return { status: 404, body: null };
         },
