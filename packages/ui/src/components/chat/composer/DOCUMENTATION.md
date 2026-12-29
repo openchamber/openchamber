@@ -41,8 +41,8 @@ Each segment reveals its section and scrolls it into view without closing
 the others. Clicking the current segment again, clicking outside, pressing
 Escape or using the arrow closes the card. The open sections and draft
 answers survive closing. Suggested replies sit inside the desktop composer
-above its text field as separate one-click pills. They wrap as a group,
-keeping each option one line tall. Mobile and expanded editors retain the
+above its text field as compact one-click text rows with a chat icon.
+Short replies share a line. Mobile and expanded editors retain the
 group dismiss action.
 New requests and blockers reveal themselves, permissions first. The panel
 opens over the transcript at the full width of the input column. The card

@@ -76,7 +76,7 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
   if (!assist || replies.length === 0 || hidden) return null;
 
   if (desktop) return (
-    <div role="group" aria-label={t('chat.suggestion.groupAria')} className="oc-reply-pills flex flex-wrap gap-1.5 px-2.5 pt-2 pb-0.5" data-reply-options="">
+    <div role="group" aria-label={t('chat.suggestion.groupAria')} className="oc-reply-rows relative flex flex-wrap gap-x-1" data-reply-options="">
       {replies.map(reply => (
         <Tooltip key={reply} onOpenChange={(open, event) => {
           const label = event.trigger?.querySelector('span');
@@ -86,8 +86,8 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
             <button type="button" disabled={offline || sending}
               onClick={() => { void handleSend(reply); }}
               onMouseDown={event => event.preventDefault()}
-              className="oc-control-focus oc-surface-floating flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-edge px-2.5 typography-meta text-start disabled:opacity-50">
-              <Icon name="arrow-up" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              className="oc-control-focus flex min-w-0 max-w-full items-center rounded-md typography-meta text-start disabled:opacity-50">
+              <Icon name="chat-ai-3" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate">{reply}</span>
             </button>
           </TooltipTrigger>

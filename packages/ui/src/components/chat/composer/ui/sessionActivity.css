@@ -1,12 +1,25 @@
-.oc-reply-pills button {
-  height: 1.75rem;
-  corner-shape: round;
+.oc-reply-rows {
+  padding: .3125rem .375rem .25rem;
+}
+.oc-reply-rows::after {
+  content: '';
+  position: absolute;
+  inset-inline: .8125rem;
+  bottom: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.oc-reply-rows button {
+  height: 1.375rem;
+  padding-inline: .4375rem;
+  gap: .4375rem;
   color: var(--oc-text-intermediate);
 }
-.oc-reply-pills button:enabled:is(:hover,:focus-visible) {
+.oc-reply-rows button:enabled:is(:hover,:focus-visible) {
   color: var(--foreground);
-  background-color: var(--surface-elevated);
+  background-color: color-mix(in srgb, var(--foreground) 5%, transparent);
 }
+.oc-reply-rows button:enabled:is(:hover,:focus-visible) svg { color: inherit; }
 
 .oc-activity-anchor {
   --oc-activity-open-duration: 180ms;
