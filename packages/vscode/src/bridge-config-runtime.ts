@@ -26,13 +26,11 @@ import {
   AGENT_SCOPE,
   COMMAND_SCOPE,
   discoverSkills,
-  mergeDiscoveredSkills,
   getSkillSources,
   createSkill,
   updateSkill,
   renameSkill,
   type SkillScope,
-  type DiscoveredSkill,
   SKILL_SCOPE,
   listMcpConfigs,
   listPluginDirFiles,
@@ -59,6 +57,7 @@ import {
   getWebSearchSource,
   type SnippetScope,
 } from './opencodeConfig';
+import { mergeDiscoveredSkills, type DiscoveredSkill } from './discovered-skills';
 import { deleteSkillSupportingFile, readSkillSupportingFile, writeSkillSupportingFile } from './skill-supporting-files';
 import { parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
 import { saveBehaviorSetting } from './bridge-behavior-settings';

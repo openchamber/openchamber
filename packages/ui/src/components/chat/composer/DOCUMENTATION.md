@@ -36,6 +36,13 @@ session. A change of scope clears disclosure state and removes the old
 card. The pill keeps its matching segments through layout registration
 so identical labels and icons do not replay their entrance. Quick actions
 stay visible and inert until the editor catches up with the pressed chat.
+Rows register in layout effects, so for that moment the new chat has none:
+the panel then draws the old segments and no card, and matching segments
+reconcile before the next paint. Only rows with something to show register;
+without a panel around them they draw inline.
+`hooks/useActivityPillLayout.ts` measures and fits the pill,
+`hooks/useActivityCard.ts` scrolls the revealed section into view and
+closes the card on Escape or an outside click.
 
 Single entries show their own row without a duplicate heading. Lists with
 multiple entries and requests keep collapsible sections. When Looks done
@@ -53,10 +60,15 @@ opens over the transcript at the full width of the input column. The card
 uses the frosted popover surface and the pill stays opaque. On phones and
 desktop it scrolls internally and fits above the pill, leaving 8px below
 the visible top edge, header or pinned rows as the keyboard and editor resize.
+`useMobileAutocompleteMaxHeight` writes that limit to the element itself, so
+it applies before paint and still holds while the card closes. With less room
+than the card's own insets and borders the card is hidden.
 Showing the pill, expanding sections and closing
 the card leave the transcript's scroll position and bottom spacing unchanged.
 The working indicator and return button share the pill's baseline and can
-use all the space up to the half-rem gap before its measured edge.
+use all the space up to the half-rem gap before its measured edge. They sit
+in a sibling layer, so the pill publishes its width as it animates and the
+rail itself is never resized for them.
 On narrow columns the lower-priority text gives way to icons and counts.
 Quick actions remain in their sections when they no longer fit. Full-screen
 editors, history search, message selection and BTW keep their

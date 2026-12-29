@@ -114,7 +114,7 @@ import { useAppFontEffects } from './useAppFontEffects';
 import { useFontsReady } from './useFontsReady';
 import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
 import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
-import { useEdgeSwipe, type DrawerDragRef } from './useEdgeSwipe';
+import { useMobileDrawerSwipes } from './useMobileDrawerSwipes';
 import { chatInsetsOfPanels, useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useNativePushRegistration } from './useNativePushRegistration';
 import { useUnreachableRouteRecheck } from '@/hooks/useUnreachableRouteRecheck';
@@ -375,20 +375,11 @@ const MobileShell: React.FC<{
   }), [showChat, openChangesSurface, openFilesSurface, openSurface]);
 
   const chatMainRef = React.useRef<HTMLElement>(null);
-  const sessionsDrag: DrawerDragRef = React.useRef(null);
-  const workspaceDrag: DrawerDragRef = React.useRef(null);
-  const openSessionsFromEdge = () => {
-    if (isTabletLayout) setSidebarOpen(true);
-    else setSessionsSheetOpen(true);
-  };
-  const openWorkspaceFromEdge = () => openWorkspace();
-  useEdgeSwipe(chatMainRef, {
+  const { sessionsDrag, workspaceDrag } = useMobileDrawerSwipes(chatMainRef, {
     tablet: isTabletLayout,
-    enabled: isTabletLayout || !(sessionsSheetOpen || workspaceOpen || activeSurface || openPlan || openReceivedPage || guestPage),
-    onLeftDrag: (offset) => (direction === 'rtl' ? workspaceDrag : sessionsDrag).current?.(offset),
-    onRightDrag: (offset) => (direction === 'rtl' ? sessionsDrag : workspaceDrag).current?.(offset),
-    onLeftEdgeSwipe: direction === 'rtl' ? openWorkspaceFromEdge : openSessionsFromEdge,
-    onRightEdgeSwipe: direction === 'rtl' ? openSessionsFromEdge : openWorkspaceFromEdge,
+    covered: Boolean(sessionsSheetOpen || workspaceOpen || activeSurface || openPlan || openReceivedPage || guestPage),
+    openSessions: () => (isTabletLayout ? setSidebarOpen : setSessionsSheetOpen)(true),
+    openWorkspace: () => openWorkspace(),
   });
 
   const { settingsBackRef, previewBackRef, parentSessionBackRef, registerSettingsBackHandler, registerPreviewBackHandler, registerParentSessionBack } = useMobileBackHandlers();

@@ -2,8 +2,6 @@ type Signature = (component: string) => readonly string[] | undefined;
 const charts = new Set(['LineChart', 'BarChart', 'Heatmap', 'Waterfall', 'Gantt']);
 const identifier = /^[a-z_]\w*$/;
 
-// Keep literal spelling, including escapes and numeric precision. Reject anything
-// outside the literal subset (notably operators) rather than moving expressions.
 function tokensOf(source: string): string[] | null {
   const token = /\s+|#[^\n]*|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[()[\]{},:=]/y;
   const tokens: string[] = [];
@@ -15,7 +13,6 @@ function tokensOf(source: string): string[] | null {
   return tokens;
 }
 
-// A candidate still has to pass the ordinary parser and full catalog validation.
 export function recoverReply(source: string, signature: Signature): string | null {
   const tokens = tokensOf(source) ?? [];
   if (!tokens.length) return null;
@@ -29,7 +26,6 @@ export function recoverReply(source: string, signature: Signature): string | nul
   for (const start of aliases.keys()) {
     const path: string[] = [];
     let name = start;
-    // Consume each link once, including cycles that have no component at the end.
     for (let target = aliases.get(name); target; target = aliases.get(name)) {
       path.push(name);
       aliases.delete(name);
@@ -92,7 +88,6 @@ export function recoverReply(source: string, signature: Signature): string | nul
       parts[position] = prefix + item;
       if (tokens[at] !== end && !take(',')) return null;
     }
-    // Never fill holes with defaults: optional arguments can only be omitted at the end.
     if (parts.includes(undefined)) return null;
     return (call ? `${first}(` : first) + parts.join(',') + end;
   }

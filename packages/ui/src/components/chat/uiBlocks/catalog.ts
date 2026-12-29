@@ -290,7 +290,7 @@ export type UiBlockParse =
 
 function displaySignature(component: string) {
   const name = blockName.safeParse(component);
-  return name.success && !ANSWER_COMPONENTS.has(component) ? Object.keys(blockProps[name.data].shape) : undefined;
+  return name.success && !ANSWER_COMPONENTS.has(component) ? blockProps[name.data].keyof().options : undefined;
 }
 
 export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
@@ -302,7 +302,6 @@ export function parseUiBlock(source: string, complete: boolean, salvage = false,
     const repaired = parseProgram(closed, complete, salvage, extensions);
     if (repaired.kind === 'ready' && !repaired.dropped.length) return repaired;
   }
-  // lang-core can accept a truncated object string as a second key without reporting an error.
   const checkObject = salvage && source.includes('{') && source.includes(':') && withoutComments(source) === null;
   const escaped = errors.length || checkObject ? escapeStrayQuotes(source) : null;
   const quoteResult = escaped ? parseProgram(escaped.source, true, salvage, extensions) : null;

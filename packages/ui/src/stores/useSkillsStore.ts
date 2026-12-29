@@ -19,6 +19,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationPolicy } from '@/lib/opencode/projection';
 import { filterSkillsByRuntimeFlags } from './skillVisibility';
 import { mergePartialSkills } from './skillsPartialRead';
+import { parseSkillGroup, readListedSkills } from './skillListResponse';
 import { readSkillFile, skillDirectoryQuery } from './skillSupportingFile';
 import {
   applySkillSwitch,
@@ -96,29 +97,6 @@ export interface DiscoveredSkill {
   description?: string;
   group?: string;
   renamable?: boolean;
-}
-
-function parseSkillGroup(path: string): string | undefined {
-  const normalizedPath = path.replace(/\\/g, '/');
-  const idx = normalizedPath.lastIndexOf('/skills/');
-  if (idx === -1) return undefined;
-  const relative = normalizedPath.substring(idx + '/skills/'.length);
-  const parts = relative.split('/');
-  return parts.length >= 3 ? parts[0] : undefined;
-}
-
-interface RawSkillResponse {
-  id?: string;
-  name: string;
-  path: string;
-  scope?: SkillScope;
-  source?: SkillSource;
-  renamable?: boolean;
-  sources?: {
-    md?: {
-      description?: string;
-    };
-  };
 }
 
 interface SkillConfig {
@@ -460,17 +438,7 @@ export const useSkillsStore = create<SkillsStore>()(
                 }
 
                 const data = await response.json();
-                const rawSkills: RawSkillResponse[] = data.skills || [];
-                const configSkills: DiscoveredSkill[] = rawSkills.map((s) => ({
-                  id: s.id ?? skillIdFromPath(s.path, s.name),
-                  name: s.name,
-                  path: s.path,
-                  scope: s.scope ?? 'user',
-                  source: s.source ?? 'opencode',
-                  description: s.sources?.md?.description || '',
-                  group: parseSkillGroup(s.path),
-                  renamable: s.renamable === true,
-                }));
+                const configSkills = readListedSkills(data.skills || []);
 
                 const scannedSkills = filterSkillsByRuntimeFlags(
                   configSkills,

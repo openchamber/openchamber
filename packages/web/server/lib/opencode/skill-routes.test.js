@@ -30,7 +30,6 @@ const startSkillsApp = async ({ projectRoot, overrides = {} }) => {
 
   registerSkillRoutes(app, {
     fs,
-    path,
     os,
     resolveProjectDirectory: async () => ({ directory: projectRoot, error: null }),
     resolveOptionalProjectDirectory: async (req) => {
