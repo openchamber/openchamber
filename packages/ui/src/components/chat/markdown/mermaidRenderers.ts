@@ -9,6 +9,22 @@ type SvgRenderer = {
 };
 export type MermaidRenderer = SvgRenderer | Pick<typeof import('beautiful-mermaid'), 'renderMermaidASCII'>;
 
+export function renderCleanDiagram(renderer: SvgRenderer, source: string, layoutWidth: number) {
+  const { svg, width, height } = renderer.render(source, {
+    links: false, images: false, fontFamily: 'system-ui, sans-serif',
+    maxWidth: layoutWidth || undefined, autoDirection: Boolean(layoutWidth),
+    config: layoutWidth && layoutWidth < 640 ? { flowchart: { nodeSpacing: 12, rankSpacing: 32 } } : undefined,
+  });
+  const clean = renderer.purifier.sanitize(svg, {
+    FORCE_BODY: true,
+    RETURN_DOM_FRAGMENT: true,
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ['a', 'image', 'foreignObject', 'style'],
+    FORBID_ATTR: ['href', 'xlink:href', 'src', 'srcset'],
+  });
+  return { root: clean?.querySelector('svg'), width, height };
+}
+
 let ascii: MermaidRenderer | undefined;
 let core: Pele | undefined;
 let svg: SvgRenderer | undefined;

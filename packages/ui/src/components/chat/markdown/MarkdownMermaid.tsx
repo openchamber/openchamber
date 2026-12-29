@@ -7,7 +7,7 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMarkdownPresentation } from './MarkdownPresentationContext';
 import { createMermaidViewerController, MERMAID_BLOCK_SELECTOR } from './mermaidViewer';
-import { loadedMermaidRenderer, loadMermaidRenderer, type MermaidRenderer } from './mermaidRenderers';
+import { loadedMermaidRenderer, loadMermaidRenderer, renderCleanDiagram, type MermaidRenderer } from './mermaidRenderers';
 
 type MermaidResult = { svg?: string; ascii?: string; width?: number; height?: number };
 const renderCache = new Map<string, MermaidResult>();
@@ -36,19 +36,7 @@ function renderDiagram(renderer: MermaidRenderer, source: string, layoutWidth: n
     if ('renderMermaidASCII' in renderer) {
       result = { ascii: renderer.renderMermaidASCII(source) };
     } else {
-      const { svg, width, height } = renderer.render(source, {
-        links: false, images: false, fontFamily: 'system-ui, sans-serif',
-        maxWidth: layoutWidth || undefined, autoDirection: Boolean(layoutWidth),
-        config: layoutWidth && layoutWidth < 640 ? { flowchart: { nodeSpacing: 12, rankSpacing: 32 } } : undefined,
-      });
-      const clean = renderer.purifier.sanitize(svg, {
-        FORCE_BODY: true,
-        RETURN_DOM_FRAGMENT: true,
-        USE_PROFILES: { svg: true, svgFilters: true },
-        FORBID_TAGS: ['a', 'image', 'foreignObject', 'style'],
-        FORBID_ATTR: ['href', 'xlink:href', 'src', 'srcset'],
-      });
-      const root = clean?.querySelector('svg');
+      const { root, width, height } = renderCleanDiagram(renderer, source, layoutWidth);
       if (!root) return {};
       for (const [key, color] of Object.entries(screenColors)) {
         root.style.setProperty(`--pele-${key}`, layoutWidth && key === 'muted' ? screenColors.fg : color);

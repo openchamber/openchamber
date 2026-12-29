@@ -94,11 +94,12 @@ export const WalkthroughLanguagePicker = ({
   );
 };
 
-export const WalkthroughModelPicker = ({ review, className }: { review: WalkthroughReview; className?: string }) => {
+export const WalkthroughModelPicker = ({ review, className, fieldTrigger }: { review: WalkthroughReview; className?: string; fieldTrigger?: boolean }) => {
   const { t } = useI18n();
   return (
     <ModelSelector
       providerId={review.activeProviderId ?? ''}
+      fieldTrigger={fieldTrigger}
       modelId={review.activeModelId}
       onChange={review.selectModel}
       allowedProviderIds={review.modelProviders ?? []}
@@ -375,7 +376,7 @@ const useWalkthroughExport = (review: ExportableReview) => {
   const fullyOutdated = Boolean(review.view?.isFullyOutdated);
   return async (format: WalkthroughExportFormat) => {
     try {
-      const file = walkthroughExportFile(result, format, t, fullyOutdated);
+      const file = await walkthroughExportFile(result, format, t, fullyOutdated);
       if (!file) return;
       await saveFile(file);
     } catch (error) {
@@ -434,23 +435,25 @@ export const WalkthroughOptions = ({
 }) => {
   const { t } = useI18n();
   const exportWalkthrough = useWalkthroughExport(review);
+  const actionClass = cn('w-full justify-start text-start whitespace-normal h-auto py-1', size === 'mobile' ? 'min-h-9' : 'min-h-7');
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1">
         <span className="typography-meta text-muted-foreground">{t('walkthrough.options.model')}</span>
-        <WalkthroughModelPicker review={review} className={size === 'mobile' ? undefined : 'w-full max-w-none'} />
+        <WalkthroughModelPicker review={review} fieldTrigger className="w-full min-w-0" />
       </div>
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1">
         <span className="typography-meta text-muted-foreground">{t('walkthrough.options.language')}</span>
-        <WalkthroughLanguagePicker review={review} size={size} className={size === 'mobile' ? undefined : 'w-full'} />
+        <WalkthroughLanguagePicker review={review} size={size} className="w-full" />
       </div>
       <WalkthroughGenerateButton review={review} hasView={hasView} size={size === 'mobile' ? 'default' : 'sm'} className="w-full" onActed={onActed} />
+      <div className="flex flex-col gap-0.5 border-t border-border/60 pt-2">
       {hasView && onToggleAllStopsCollapsed && (
         <Button
           type="button"
           variant="ghost"
           size={size === 'mobile' ? 'default' : 'sm'}
-          className="w-full"
+          className={actionClass}
           onClick={() => {
             onToggleAllStopsCollapsed();
             onActed?.();
@@ -464,8 +467,8 @@ export const WalkthroughOptions = ({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
-          className="w-full"
+          size={size === 'mobile' ? 'default' : 'sm'}
+          className={actionClass}
           onClick={() => {
             onOpenChanges();
             onActed?.();
@@ -481,7 +484,7 @@ export const WalkthroughOptions = ({
           type="button"
           variant="ghost"
           size={size === 'mobile' ? 'default' : 'sm'}
-          className="w-full"
+          className={actionClass}
           onClick={() => {
             onActed?.();
             void exportWalkthrough(choice.format);
@@ -495,7 +498,7 @@ export const WalkthroughOptions = ({
         type="button"
         variant="ghost"
         size={size === 'mobile' ? 'default' : 'sm'}
-        className="w-full"
+        className={actionClass}
         onClick={() => {
           openWalkthroughGuide();
           onActed?.();
@@ -504,6 +507,7 @@ export const WalkthroughOptions = ({
         <Icon name="question" className="size-4" />
         {t('walkthrough.help.guide')}
       </Button>
+      </div>
     </div>
   );
 };

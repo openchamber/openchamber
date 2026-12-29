@@ -574,7 +574,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
               <Popover.Positioner side="bottom" align="end" sideOffset={4} className="z-50">
                 <Popover.Popup
                   aria-label={t('walkthrough.options.title')}
-                  className={cn(dropdownMenuPopupClass, 'w-64 max-w-[calc(100vw-2rem)] p-3')}
+                  className={cn(dropdownMenuPopupClass, 'w-64 max-w-[calc(100vw-2rem)] max-h-[var(--available-height)] overflow-y-auto p-2.5')}
                 >
                   <WalkthroughOptions
                     review={review}
