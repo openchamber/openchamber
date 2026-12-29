@@ -11,8 +11,6 @@ const STRICT_MAX_OFF_AXIS_RATIO = 0.4;
 type Drag = (offset: number | null) => void;
 export type DrawerDragRef = React.RefObject<Drag | null>;
 
-// Keep pointer updates off the React render path. Only the committed state
-// controls focus, navigation history and the lifetime of workspace tools.
 export function useDrawerDrag(ref: React.RefObject<HTMLElement | null>, external?: DrawerDragRef, preview?: (value: boolean) => void): Drag {
   const drag = React.useCallback((offset: number | null) => {
     const drawer = ref.current;
@@ -130,7 +128,6 @@ export const useEdgeSwipe = (
       if (!moving) {
         if (Math.max(Math.abs(dx), dy) < INTENT_DISTANCE) return;
         if (distance <= 0 || dy > distance * MAX_OFF_AXIS_RATIO) return cancelSwipe();
-        // Leave native horizontal scrolling alone at a content boundary.
         if (owner === 'content-end' && distance < STRICT_MIN_DISTANCE) return;
         moving = true;
       }
