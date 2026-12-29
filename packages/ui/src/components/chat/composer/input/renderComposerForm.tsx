@@ -261,7 +261,7 @@ export function renderComposerForm({
             )}
             style={isMobile && inputBarOffset > 0 ? { marginBottom: `${inputBarOffset}px` } : undefined}
         >
-            <SessionActivity enabled={!isMobile && !isComposerExpanded && !isBtwActive && !sessionScope.isBtwPanelVisible && !selectionSessionId && !isPromptHistorySearchOpen}>
+            <SessionActivity enabled={!isComposerExpanded && !isBtwActive && !sessionScope.isBtwPanelVisible && !selectionSessionId && !isPromptHistorySearchOpen}>
             {showDesktopDraftPresentation && <div className="chat-input-column self-end" data-draft-targets="">{draftTargets}</div>}
             <div className={cn('chat-input-column relative overflow-visible', isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
                 {!showDesktopDraftPresentation && draftTargets}

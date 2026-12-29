@@ -16,7 +16,7 @@ export const useMobileAutocompleteMaxHeight = (
     enabled: boolean,
     normalMaxHeight = 256,
     minimumHeight = 120,
-    mode: 'default' | 'btw' = 'default',
+    mode: 'default' | 'btw' | 'activity' = 'default',
 ): number | undefined => {
     const [maxHeight, setMaxHeight] = React.useState<number | undefined>(undefined);
     const isBtw = mode === 'btw';
@@ -34,10 +34,10 @@ export const useMobileAutocompleteMaxHeight = (
             const el = containerRef.current;
             if (!el) return;
             const main = el.closest('main');
-            if (!main) return;
+            if (!main && mode !== 'activity') return;
             const visualTop = window.visualViewport?.offsetTop ?? 0;
-            const mainTop = main.getBoundingClientRect().top;
-            const stripBottom = isBtw ? lowestStripBottom(el, mainTop) : undefined;
+            const mainTop = main?.getBoundingClientRect().top ?? 0;
+            const stripBottom = mode !== 'default' ? lowestStripBottom(el, mainTop) : undefined;
             const boundaryTop = Math.max(mainTop, visualTop, stripBottom ?? mainTop);
             const rect = el.getBoundingClientRect();
             const panelRoot = isBtw ? el.closest('[data-floating-panel-root]') : null;
@@ -48,6 +48,14 @@ export const useMobileAutocompleteMaxHeight = (
                 measuredBottom = rootBottom - bodyBottomOffsetRef.current;
             }
             const available = Math.max(0, Math.floor(measuredBottom - boundaryTop - 8));
+            if (mode === 'activity') {
+                // Apply before paint on viewport changes and keep the same
+                // limit through the card's closing animation.
+                const noSpace = available < 12; // two 5px insets and two 1px borders
+                el.toggleAttribute('data-no-space', noSpace);
+                el.style.setProperty('--oc-activity-space', `${noSpace ? 0 : available}px`);
+                return;
+            }
             const next = available < normalMaxHeight ? Math.max(minimumHeight, available) : undefined;
             setMaxHeight((prev) => (prev === next ? prev : next));
         };
@@ -57,7 +65,7 @@ export const useMobileAutocompleteMaxHeight = (
         window.addEventListener('oc:keyboard-settled', measure);
         window.visualViewport?.addEventListener('resize', measure);
         window.visualViewport?.addEventListener('scroll', measure);
-        const observed = isBtw
+        const observed = mode !== 'default'
             ? containerRef.current?.closest('[data-composer-bound]')?.querySelectorAll('[data-scrollbar="chat"], [data-composer-slot]')
             : undefined;
         const ResizeObserverCtor = globalThis.ResizeObserver;

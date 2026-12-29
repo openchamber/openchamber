@@ -123,7 +123,7 @@ export function ComposerSessionHints({ isMobile, draftKey, videoRow, repliesHidd
             {draftOpen ? null : <SessionDoneHintRow sessionId={sessionId} directory={directory} />}
             <div inert={early}>
                 {draftOpen || isMobile ? null : <SessionReviewHintRow sessionId={sessionId} directory={directory} onAIReview={onAIReview} />}
-                <SessionReplyOptions key={sessionId ?? ''} sessionId={sessionId} directory={directory} hidden={early ? covered : repliesHidden} onSend={onSendReply} />
+                <SessionReplyOptions key={sessionId ?? ''} isMobile={isMobile} sessionId={sessionId} directory={directory} hidden={early ? covered : repliesHidden} onSend={onSendReply} />
             </div>
             {early ? null : videoRow}
             {uploads}

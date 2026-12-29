@@ -233,7 +233,7 @@ export const ComposerSlot: React.FC<{
                     </ComposerRecordingSlotContext.Provider>
                 </div>
             ) : promptReadOnly ? (
-                <SessionActivity enabled={!isMobile}>
+                <SessionActivity enabled>
                 <ReadOnlyComposer
                     sessionId={currentSessionId}
                     directory={directory}

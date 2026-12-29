@@ -26,7 +26,7 @@ animation. Do not restore separate draft and session composer branches:
 remounting the editor loses focus and interrupts the transition. Keep the
 existing mobile fixed-position rules unchanged.
 
-### Desktop session activity
+### Session activity
 
 `SessionActivity` collects the live `ActivityItem` entries from the composer
 and its request docks, including the rows available in read-only chats.
@@ -46,14 +46,16 @@ Short replies share a line. Mobile and expanded editors retain the
 group dismiss action.
 New requests and blockers reveal themselves, permissions first. The panel
 opens over the transcript at the full width of the input column. The card
-uses the frosted popover surface and the pill stays opaque.
+uses the frosted popover surface and the pill stays opaque. On phones and
+desktop it scrolls internally and fits above the pill, leaving 8px below
+the visible top edge, header or pinned rows as the keyboard and editor resize.
 Showing the pill, expanding sections and closing
 the card leave the transcript's scroll position and bottom spacing unchanged.
 The working indicator and return button share the pill's baseline and can
 use all the space up to the half-rem gap before its measured edge.
 On narrow columns the lower-priority text gives way to icons and counts.
-Quick actions remain in their sections when they no longer fit. The mobile
-and expanded editors, history search, message selection and BTW keep their
+Quick actions remain in their sections when they no longer fit. Full-screen
+editors, history search, message selection and BTW keep their
 inline rows and separate docks. Files, upload progress, video choices,
 inline comments and draft notes always belong to the editor.
 
@@ -64,7 +66,7 @@ and `FormDock`. They mount inside the composer form, outside both the
 full editor and collapsed mobile pill, with one absolute `bottom-full`
 anchor, input-column width, gap, and glass surface. Appearing, disappearing,
 or collapsing a panel does not resize the transcript or composer.
-Outside desktop activity one panel shows at a time, in this order: an expanded BTW (its sheet or
+Outside session activity one panel shows at a time, in this order: an expanded BTW (its sheet or
 its unsent draft), a permission, a form, then a collapsed BTW strip. A collapsed BTW gives the
 composer back to the parent session, so the parent's own request takes the
 dock and the strip returns once it is answered (`btwHoldsDock`).
@@ -92,7 +94,7 @@ place of Next on the last step; `when`-gated fields join or leave the steps
 as answers change, an `external` field is an information step, Enter in a
 text box moves to the next step and Cmd/Ctrl+Enter submits. Submit is
 enabled only once every question is answered; a submit with a required
-question still open jumps to it. In desktop activity, choosing a preset
+question still open jumps to it. In session activity, choosing a preset
 answer on a live single-field, single-choice question sends it immediately.
 Custom answers, recovered forms, multiple choice and multiple fields keep
 explicit submission. On surfaces with explicit submission a second press on a single question's
@@ -277,7 +279,7 @@ Alt+Enter, Alt+Shift+Enter and Alt+Backspace answer the current request.
 Always allow and its shortcut exist only when the request carries `save`
 patterns: OpenCode remembers nothing from an "always" without them, so the
 question tool's request offers Deny and Allow once. A
-pending permission hides the suggestion. In desktop activity it opens ahead
+pending permission hides the suggestion. In session activity it opens ahead
 of the question, which remains independently accessible. Elsewhere the
 permission hides the form dock.
 The BTW sheet keeps the inline `PermissionCard` for its child session's
@@ -324,7 +326,7 @@ directories, archived spaces, outside/missing-folder banners, and detached
 `HEAD` so stale worktree metadata cannot contradict live git status or folder
 warnings.
 
-Outside desktop activity the composer's top rows render inside the box and inside the mobile pill, so
+Outside session activity the composer's top rows render inside the box and inside the mobile pill, so
 the surface stays one shape. Top to bottom: the session's folder being gone
 (`SessionFolderMissingRow`), a folder the user declined to trust
 (`SessionTrustPausedRow`), worktree setup, the session still

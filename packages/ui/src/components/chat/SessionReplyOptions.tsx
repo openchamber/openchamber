@@ -13,6 +13,7 @@ import { beginReplySend, endReplySend, useReplySends } from './replySends';
 import { useChatQuoteHighlightApi, type ChatQuoteMark } from './hooks/chatQuoteHighlightStore';
 
 interface SessionReplyOptionsProps {
+  isMobile: boolean;
   sessionId: string | null;
   directory?: string;
   hidden: boolean;
@@ -24,9 +25,9 @@ const NO_MARKS: ChatQuoteMark[] = [];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.memo(({ sessionId, directory, hidden, onSend }) => {
+export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.memo(({ sessionId, directory, hidden, onSend, isMobile }) => {
   const { assist, replies, question } = useSessionAssistState(sessionId ?? '', directory);
-  const desktop = useSessionActivity();
+  const desktop = useSessionActivity() && !isMobile;
   const { t } = useI18n();
   const offline = useChatActionUnavailable();
   const [dismissing, setDismissing] = React.useState(false);

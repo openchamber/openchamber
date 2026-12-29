@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { hasOpenDropdown } from '@/hooks/keyboard-shortcut-dom';
 import { useShownSession } from '../../column/useShownSession';
+import { useMobileAutocompleteMaxHeight } from '../../useMobileAutocompleteMaxHeight';
 import { ActivityDisclosure, Registry } from './activityDisclosure';
 import './sessionActivity.css';
 
@@ -76,6 +77,7 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     const first = segments[0];
     const urgent = items.find(item => item.attention);
     const [open, setOpen] = React.useState(Boolean(urgent));
+    useMobileAutocompleteMaxHeight(card, open && !switching, undefined, undefined, 'activity');
     const [expanded, setExpanded] = React.useState<Kind[]>(urgent ? [urgent.kind] : []);
     const [target, setTarget] = React.useState<Kind | null>(urgent?.kind ?? null);
     const [current, setCurrent] = React.useState<Kind | null>(urgent?.kind ?? null);
@@ -224,7 +226,8 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                         </button>
                     </div>
                 </div>
-                {!switching && <div ref={card} id={id} inert={!open} className={`oc-activity-card oc-glass-popover ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
+                {!switching && <div ref={card} id={id} inert={!open}
+                    className={`oc-activity-card oc-glass-popover ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
                     {items.map(item => {
                         const active = expanded.includes(item.kind);
                         const name = `${id}-${item.kind}`;

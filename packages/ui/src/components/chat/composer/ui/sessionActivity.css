@@ -77,6 +77,10 @@
   transition: width var(--oc-motion-layout-duration) var(--oc-motion-layout-easing);
 }
 
+:root.mobile-pointer:not(.desktop-runtime) .oc-activity-pill {
+  height: max(1.75rem, 38px); /* 36px touch target plus the border */
+}
+
 .oc-activity-pill > button,
 .oc-activity-quick {
   position: relative;
@@ -161,7 +165,7 @@
   position: relative;
   margin-bottom: .5rem;
   width: 100%;
-  max-height: min(55dvh, 30rem);
+  max-height: min(55dvh, 30rem, var(--oc-activity-space, 100dvh));
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
@@ -170,6 +174,11 @@
   padding: .3125rem;
   transition: opacity 120ms, clip-path var(--oc-activity-open-duration) var(--oc-motion-layout-easing);
   clip-path: inset(0 round var(--radius-xl));
+}
+.oc-activity-card[data-no-space] {
+  visibility: hidden;
+  padding-block: 0;
+  border-block-width: 0;
 }
 .oc-activity-card[inert] {
   transition-duration: 120ms, var(--oc-motion-layout-duration);
