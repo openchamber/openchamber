@@ -459,6 +459,18 @@ describe('a lead whose reports are batched', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
   });
 
+  it('flushes the batch when a handed-over session is idle and no turn is coming', async () => {
+    const { openCode, sent, runtime, child, end, reported } = await start();
+    openCode.state.sessions.ses_idle = { id: 'ses_idle', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+    openCode.state.records.ses_idle = [];
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_idle', dispatchedAt: 20, follow: true, awaitingTurn: false });
+    await child('ses_one');
+    end('ses_one');
+    await reported(1);
+    await runtime.flushWhenNobodyWorks('ses_parent');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+  });
+
   it('says who works at the moment the batch is delivered, not when it was released', async () => {
     const gate = Promise.withResolvers();
     const { openCode, sent, child, end, reported } = await start({}, { archiveState: () => gate.promise });

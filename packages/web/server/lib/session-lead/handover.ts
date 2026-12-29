@@ -116,7 +116,7 @@ export const createLeadHandover = ({
       throw error;
     }
     await admitOperatorChildNote(client, sessionId, leadId);
-    const registration: Parameters<typeof registerResult>[0] = { parentSessionId: leadId, sessionId, dispatchedAt: handedAt };
+    const registration: Parameters<typeof registerResult>[0] = { parentSessionId: leadId, sessionId, dispatchedAt: handedAt, follow: true, awaitingTurn: false };
     if (lastIdleId !== undefined) registration.afterIdleId = lastIdleId;
     await registerResult(registration)
       .catch((error: Error) => warn('[session-lead] the handed-over session\'s answer will not reach its lead:', error.message));
