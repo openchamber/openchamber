@@ -5,7 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { hasOpenDropdown } from '@/hooks/keyboard-shortcut-dom';
 import { useShownSession } from '../../column/useShownSession';
-import { ActivityDisclosure, Registry, ReplyHost } from './activityDisclosure';
+import { ActivityDisclosure, Registry } from './activityDisclosure';
 import './sessionActivity.css';
 
 const order = ['permission', 'question', 'folder', 'trust', 'machine', 'reverted', 'queue', 'goal', 'review', 'done', 'offer', 'watch', 'wait', 'jobs', 'setup', 'create', 'space', 'agent'] as const;
@@ -34,7 +34,6 @@ export function ActivityItem(props: Entry) {
 
 export function SessionActivity({ enabled, children }: React.PropsWithChildren<{ enabled: boolean }>) {
     const { session, early } = useShownSession();
-    const [replyHost, setReplyHost] = React.useState<HTMLDivElement | null>(null);
     const scope = JSON.stringify([getRuntimeKey(), session.directory, session.sessionId]);
     const [registered, setItems] = React.useState<(Entry & { scope: string })[]>([]);
     const register = React.useCallback<RegisterActivity>((entry) => {
@@ -48,9 +47,10 @@ export function SessionActivity({ enabled, children }: React.PropsWithChildren<{
     const items = React.useMemo(() => registered.filter(item => item.scope === scope), [registered, scope]);
     return (
         <Registry.Provider value={enabled ? register : null}>
-            <ReplyHost.Provider value={enabled ? replyHost : null}>{children}</ReplyHost.Provider>
-            {enabled && <div ref={setReplyHost} inert={early} className="oc-reply-host chat-input-column absolute inset-x-0 bottom-full z-20 pointer-events-none" />}
-            {enabled && items.length > 0 && <ActivityPanel key={scope} items={items} early={early} />}
+            {children}
+            {enabled && registered.length > 0 && (
+                <ActivityPanel items={items} segments={items.length ? items : registered} early={early} />
+            )}
         </Registry.Provider>
     );
 }
@@ -63,14 +63,17 @@ function Mark({ item }: { item: Entry }) {
     return <Icon name={item.icon} aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" style={{ color: item.color }} />;
 }
 
-function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
+function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: Entry[]; early: boolean }) {
     const { t } = useI18n();
     const id = React.useId();
     const card = React.useRef<HTMLDivElement>(null);
     const anchor = React.useRef<HTMLDivElement>(null);
     const rail = React.useRef<HTMLDivElement>(null);
     const arrow = React.useRef<HTMLButtonElement>(null);
-    const first = items[0];
+    // Rows register in layout effects. During the handoff keep only the inert
+    // pill in place so matching segments reconcile before the next paint.
+    const switching = !items.length;
+    const first = segments[0];
     const urgent = items.find(item => item.attention);
     const [open, setOpen] = React.useState(Boolean(urgent));
     const [expanded, setExpanded] = React.useState<Kind[]>(urgent ? [urgent.kind] : []);
@@ -89,6 +92,12 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
     React.useLayoutEffect(() => {
         const previous = lastUrgent.current;
         lastUrgent.current = { kind: urgentKind, attention, requestKeys };
+        if (switching) {
+            setOpen(false);
+            setTarget(null);
+            setCurrent(null);
+            return;
+        }
         if (previous.kind === urgentKind && previous.attention === attention
             && !requestKeys?.some(key => !previous.requestKeys?.includes(key))) return;
         if (urgentKind) reveal(urgentKind);
@@ -96,7 +105,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
             setOpen(false);
             setTarget(null);
         }
-    }, [attention, urgentKind, requestKeys, reveal, expanded, target]);
+    }, [attention, urgentKind, requestKeys, reveal, expanded, target, switching]);
     React.useLayoutEffect(() => {
         setExpanded(previous => previous.every(k => items.some(item => item.kind === k))
             ? previous : previous.filter(k => items.some(item => item.kind === k)));
@@ -119,7 +128,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
         };
     }, []);
 
-    const layoutKey = JSON.stringify(items.map(item => [item.kind, item.label, item.count, Boolean(item.quick)]));
+    const layoutKey = JSON.stringify(segments.map(item => [item.kind, item.label, item.count, Boolean(item.quick)]));
     React.useLayoutEffect(() => {
         const box = rail.current;
         const pill = box?.querySelector<HTMLElement>('.oc-activity-pill');
@@ -142,7 +151,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
         const observer = globalThis.ResizeObserver && new ResizeObserver(fit);
         observer?.observe(box);
         return () => observer?.disconnect();
-    }, [layoutKey, early]);
+    }, [layoutKey]);
 
     React.useLayoutEffect(() => {
         const scroller = card.current;
@@ -190,15 +199,15 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
             document.removeEventListener('click', outside, true);
         };
     }, [open, close]);
-    const quick = !early && items.find(item => item.quick);
+    const quick = segments.find(item => item.quick);
     const activeSegment = open && current && expanded.includes(current) ? current : null;
     const surface = 'oc-glass-floating border border-black/[0.06] dark:border-white/[0.08]';
     return (
         <div ref={anchor} data-inline-picker-host="" className="chat-input-column oc-activity-anchor absolute inset-x-0 bottom-full z-20 pointer-events-none">
             <div className="relative flex flex-col-reverse items-end">
-                <div ref={rail} className="oc-activity-rail">
+                <div ref={rail} className="oc-activity-rail" inert={switching}>
                     <div className={`oc-activity-pill oc-surface-floating ${surface} pointer-events-auto`} role="group" aria-label={t('chat.activity.title')}>
-                        {items.map(item => (
+                        {segments.map(item => (
                             <button type="button" key={item.kind} data-activity-part={item.kind} className="oc-control-focus"
                                 title={item.label} aria-label={item.label} aria-expanded={open && expanded.includes(item.kind)}
                                 aria-current={activeSegment === item.kind ? 'true' : undefined}
@@ -208,14 +217,14 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
                                 {item.count !== undefined && <small>{item.count}</small>}
                             </button>
                         ))}
-                        {quick && <div className="oc-activity-quick">{quick.quick}</div>}
+                        {quick && <div className="oc-activity-quick" inert={early}>{quick.quick}</div>}
                         <button type="button" ref={arrow} aria-label={t('chat.activity.title')} aria-controls={id} aria-expanded={open}
                             className="oc-control-focus" onClick={() => open ? close() : expanded.length ? setOpen(true) : reveal(first.kind)}>
                             <Icon name="arrow-up-s" className="size-3.5" />
                         </button>
                     </div>
                 </div>
-                <div ref={card} id={id} inert={!open} className={`oc-activity-card oc-glass-popover ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
+                {!switching && <div ref={card} id={id} inert={!open} className={`oc-activity-card oc-glass-popover ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
                     {items.map(item => {
                         const active = expanded.includes(item.kind);
                         const name = `${id}-${item.kind}`;
@@ -240,7 +249,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
                             </div>
                         );
                     })}
-                </div>
+                </div>}
             </div>
         </div>
     );

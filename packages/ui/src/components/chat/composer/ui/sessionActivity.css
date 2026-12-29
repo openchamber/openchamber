@@ -1,20 +1,9 @@
-.oc-reply-host {
-  margin-bottom: .5rem;
-}
-.oc-reply-host:empty { display: none; }
-.oc-reply-host:has(~ .oc-activity-anchor),
-[data-composer-slot]:has(.oc-composer-riders .pointer-events-auto:not(:empty)) .oc-reply-host {
-  margin-bottom: 2.75rem;
-}
-.oc-reply-host:has(~ .oc-activity-anchor .oc-activity-card:not([inert])) {
-  visibility: hidden;
-}
-.oc-reply-host button {
+.oc-reply-pills button {
   height: 1.75rem;
   corner-shape: round;
   color: var(--oc-text-intermediate);
 }
-.oc-reply-host button:enabled:is(:hover,:focus-visible) {
+.oc-reply-pills button:enabled:is(:hover,:focus-visible) {
   color: var(--foreground);
   background-color: var(--surface-elevated);
 }

@@ -32,17 +32,18 @@ existing mobile fixed-position rules unchanged.
 and its request docks, including the rows available in read-only chats.
 Each entry keeps its own session subscriptions and actions. Registration
 is local to one composer and scoped to the shown runtime, directory and
-session. A change of scope clears disclosure state without remounting the
-editor. While the pressed chat is shown early, actions that write into its
-editor stay inert until the editor catches up.
+session. A change of scope clears disclosure state and removes the old
+card. The pill keeps its matching segments through layout registration
+so identical labels and icons do not replay their entrance. Quick actions
+stay visible and inert until the editor catches up with the pressed chat.
 
 Each segment reveals its section and scrolls it into view without closing
 the others. Clicking the current segment again, clicking outside, pressing
 Escape or using the arrow closes the card. The open sections and draft
-answers survive closing. Suggested replies sit above the desktop composer
-as separate one-click pills. They wrap as a group, keeping each option one
-line tall. The activity card covers them while open. Inline layouts retain
-the group dismiss action.
+answers survive closing. Suggested replies sit inside the desktop composer
+above its text field as separate one-click pills. They wrap as a group,
+keeping each option one line tall. Mobile and expanded editors retain the
+group dismiss action.
 New requests and blockers reveal themselves, permissions first. The panel
 opens over the transcript at the full width of the input column. The card
 uses the frosted popover surface and the pill stays opaque.

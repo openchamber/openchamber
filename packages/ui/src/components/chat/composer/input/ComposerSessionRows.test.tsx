@@ -65,7 +65,9 @@ const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string
     <SessionActivity enabled={Boolean(own.activity)}>
     <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
       composerRows={<p>composer of {id}</p>} composerAgentName={undefined} onEditQueued={() => {}} onSendQueued={() => {}} />
-    <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async (text) => { sentReplies.push([id, text]); await replyGate; }} onAIReview={() => {}} draftKey={null} videoRow={null} />
+    <div data-composer-hints="">
+      <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async (text) => { sentReplies.push([id, text]); await replyGate; }} onAIReview={() => {}} draftKey={null} videoRow={null} />
+    </div>
     <ComposerSessionContext target={null} className="context" isMobile={false} onOpenAttachment={() => {}} surfaceActive />
     <SessionDocks directory="/repo" hidden={false} />
     </SessionActivity>
@@ -112,6 +114,36 @@ afterEach(async () => {
 afterAll(() => dom.restore());
 
 const OF_A = ['goal of a', 'wait of a', '#71', 'queued in a', 'next goes to plan'];
+
+test('identical done hints keep their pill, label and quick action while switching chats', async () => {
+  const sessions = IDS.map(id => ({
+    ...session(id), metadata: { openchamber: { work: { state: 'open', suggestDoneAt: 9 } } },
+  }));
+  await act(async () => {
+    resetBackgroundShells();
+    useExtensionWaitsStore.setState({ bySession: new Map() });
+    usePrWatchStore.setState({ bySession: new Map() });
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    getSyncChildStores().getChild('/repo')?.setState({ session: sessions });
+  });
+  await column('b', { activity: true });
+  const part = () => host.querySelector<HTMLButtonElement>('[data-activity-part=done]')!;
+  const action = () => host.querySelector<HTMLButtonElement>('.oc-activity-quick button')!;
+  const label = part().querySelector('span');
+  const mark = action();
+  expect(mark.textContent).toContain('Mark done');
+  await act(async () => part().click());
+  await press('a');
+  expect(part().querySelector('span') === label).toBe(true);
+  expect(action() === mark).toBe(true);
+  expect(mark.closest('[inert]')).not.toBeNull();
+  expect(part().getAttribute('aria-expanded')).toBe('false');
+  await open('a');
+  await column('a', { activity: true });
+  expect(part().querySelector('span') === label).toBe(true);
+  expect(action() === mark).toBe(true);
+  expect(mark.closest('[inert]')).toBeNull();
+});
 
 test('desktop activity opens the chosen section without folding its neighbours or losing state on close', async () => {
   await open('a');
@@ -319,7 +351,7 @@ test('desktop replies send directly above the editor while activity stays closed
   await column('b', { activity: true });
   expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
   const reply = button('reply for b')!;
-  expect(reply.closest('.oc-reply-host')).not.toBeNull();
+  expect(reply.closest('[data-composer-hints]')).not.toBeNull();
   expect(host.querySelectorAll('[data-reply-options] button')).toHaveLength(1);
   expect(reply.closest('.oc-activity-anchor')).toBeNull();
   expect(host.querySelector('[data-activity-part=replies]')).toBeNull();
