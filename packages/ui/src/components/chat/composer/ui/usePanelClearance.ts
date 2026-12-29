@@ -8,7 +8,7 @@ interface FloatingPanelEntry {
 
 const mountedPanels = new WeakMap<HTMLElement, FloatingPanelEntry[]>();
 
-export function usePanelClearance(panelRef: React.RefObject<HTMLDivElement | null>, holdReserve: boolean, activity = false) {
+export function usePanelClearance(panelRef: React.RefObject<HTMLDivElement | null>, holdReserve: boolean) {
     const holdReserveRef = React.useRef(holdReserve);
     holdReserveRef.current = holdReserve;
 
@@ -26,7 +26,7 @@ export function usePanelClearance(panelRef: React.RefObject<HTMLDivElement | nul
             const gap = Number.parseFloat(getComputedStyle(panel).marginBottom) || 0;
             const clearance = Math.ceil(panel.getBoundingClientRect().height + gap);
             reserve = holdReserveRef.current ? Math.max(reserve, clearance) : clearance;
-            entry.clearance = activity ? 0 : clearance;
+            entry.clearance = clearance;
             entry.tailReserve = reserve;
             if (panels[panels.length - 1] === entry) {
                 publishFloatingPanelClearance(column, { ...entry });
@@ -51,6 +51,6 @@ export function usePanelClearance(panelRef: React.RefObject<HTMLDivElement | nul
                 publishFloatingPanelClearance(column, { clearance: remaining.clearance, tailReserve: remaining.tailReserve });
             }
         };
-    }, [panelRef, activity]);
+    }, [panelRef]);
 }
 

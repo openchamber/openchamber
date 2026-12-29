@@ -5,7 +5,6 @@ import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { hasOpenDropdown } from '@/hooks/keyboard-shortcut-dom';
 import { useShownSession } from '../../column/useShownSession';
-import { usePanelClearance } from './usePanelClearance';
 import { ActivityDisclosure, Registry } from './activityDisclosure';
 import './sessionActivity.css';
 
@@ -100,7 +99,6 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
             ? previous : previous.filter(k => items.some(item => item.kind === k)));
     }, [items]);
 
-    usePanelClearance(anchor, false, true);
     const layoutKey = JSON.stringify(items.map(item => [item.kind, item.label, item.count, Boolean(item.quick), item.quickKey]));
     React.useLayoutEffect(() => {
         const box = rail.current;

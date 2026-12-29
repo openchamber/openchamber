@@ -1,4 +1,5 @@
 .oc-activity-anchor {
+  --oc-activity-open-duration: 180ms;
   margin-bottom: .5rem;
 }
 
@@ -124,7 +125,7 @@
 .oc-activity-card {
   position: relative;
   margin-bottom: .5rem;
-  width: min(100%, 25rem);
+  width: 100%;
   max-height: min(55dvh, 30rem);
   overflow: auto;
   overscroll-behavior: contain;
@@ -132,10 +133,11 @@
   scrollbar-width: thin;
   border-radius: var(--radius-xl);
   padding: .3125rem;
-  transition: opacity 120ms, clip-path var(--oc-motion-layout-duration) var(--oc-motion-layout-easing);
+  transition: opacity 120ms, clip-path var(--oc-activity-open-duration) var(--oc-motion-layout-easing);
   clip-path: inset(0 round var(--radius-xl));
 }
 .oc-activity-card[inert] {
+  transition-duration: 120ms, var(--oc-motion-layout-duration);
   position: absolute;
   bottom: 100%;
   inset-inline-end: 0;
@@ -189,7 +191,15 @@
   opacity: 0;
   transition: grid-template-rows var(--oc-motion-layout-duration) var(--oc-motion-layout-easing), opacity 150ms;
 }
-.oc-activity-fold[data-open=true] { grid-template-rows: 1fr; opacity: 1; }
+.oc-activity-fold[data-open=true] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition-duration: var(--oc-activity-open-duration), 150ms;
+}
+.oc-activity-pill > button:last-child[aria-expanded=true] svg,
+.oc-activity-heading[aria-expanded=true] > svg:last-child {
+  transition-duration: var(--oc-activity-open-duration);
+}
 .oc-activity-fold > div > .border-b { border: none; }
 .oc-activity-fold .oc-composer-row {
   height: auto;
@@ -221,6 +231,7 @@
   display: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  .oc-activity-anchor { --oc-activity-open-duration: 0ms; --oc-motion-layout-duration: 0ms; }
   .oc-activity-anchor :is(.oc-activity-card,.oc-activity-fold,.oc-activity-pill,button,svg) { transition: none; }
   .oc-activity-pill [data-activity-part] > :is(span,svg) { animation: none; }
 }

@@ -39,8 +39,10 @@ editor stay inert until the editor catches up.
 Each segment reveals its section and scrolls it into view without closing
 the others. The arrow and Escape close the card, preserving the open sections.
 New requests and blockers reveal themselves, permissions first. The panel
-grows above the pill and reserves space at the transcript tail while the
-working indicator and return button stay on the same baseline as the pill.
+opens over the transcript at the full width of the input column.
+Showing the pill, expanding sections and closing
+the card leave the transcript's scroll position and bottom spacing unchanged.
+The working indicator and return button stay on the same baseline as the pill.
 On narrow columns the lower-priority text gives way to icons and counts.
 Quick actions remain in their sections when they no longer fit. The mobile
 and expanded editors, history search, message selection and BTW keep their
