@@ -16,7 +16,6 @@ import type { useComposerAutocompleteState } from './useComposerAutocompleteStat
 import React from 'react';
 import { useUIStore } from '@/stores/useUIStore';
 import { carryColumnLevelToAgent } from '../../columnAgentLevel';
-import { cycleThinkingVariant } from '@/lib/cycleThinkingVariant';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { getCycledPrimaryAgentName } from '../../mobileControlsUtils';
 import { isAutoModel } from '@/lib/routing/autoModel';
@@ -98,10 +97,6 @@ export function useComposerEditorActions({
         const abortTarget = isBtwActive && btwSessionId ? btwSessionId : currentSessionId;
         void abortCurrentOperation(abortTarget || undefined);
     }, [abortCurrentOperation, btwSessionId, clearAbortPrompt, currentSessionId, isBtwActive]);
-
-    const handleCycleThinking = React.useCallback(() => {
-        cycleThinkingVariant(currentSessionId);
-    }, [currentSessionId]);
 
     const handleOpenThinkingPanel = React.useCallback(() => handleOpenMobilePanel('variant'), [handleOpenMobilePanel]);
 
@@ -318,7 +313,7 @@ export function useComposerEditorActions({
 
     return {
         handleCycleAgent, insertTextAtSelection, updateAutocompleteState, markFileMentionPasteSuppression, attachShareLink,
-        clearDropTextSuppression, scheduleDropTextSuppressionExpiry, handleCycleThinking,
+        clearDropTextSuppression, scheduleDropTextSuppressionExpiry,
         handleOpenThinkingPanel, handleComposerChange, updateAutocompleteOverlayPosition, handleAbort,
         autocompleteOverlayPosition, dictationHeightHostRef, dictationContentHeight, dictationHeightLimit,
         useCompactChatPlaceholder, handleDictationContentHeightChange,
