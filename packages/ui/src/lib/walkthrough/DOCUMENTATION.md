@@ -26,6 +26,9 @@ This module owns the walkthrough wire contract, HTTP reads and mutations, and pu
   policy. Its contents and Story citations link to generated local IDs.
   Patches use native details elements. The diagram uses the same sanitized
   SVG as chat, falling back to a list of edges if rendering fails.
+  HTML embeds the default OpenChamber light and dark palettes and precomputes
+  syntax colours for each side of each hunk separately. Unknown languages,
+  oversized lines and lexer failures keep escaped plain text and row colours.
 
 ## Decisions
 

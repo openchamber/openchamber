@@ -4,7 +4,7 @@ import type { WalkthroughEdge, WalkthroughHunk, WalkthroughObservationKind, Walk
 import { diagramSource } from './diagram';
 import { resolveCitation, storyBlocks, type StoryBlock } from './story';
 import { OPEN_CHAMBER_LOGO_ART } from '@/components/ui/openChamberLogoArt';
-import { HTML_STYLE } from './exportStyle';
+import type { loadPatchHighlighter } from './exportHighlight';
 
 export type WalkthroughExportFormat = 'markdown' | 'html';
 
@@ -231,11 +231,19 @@ const diffLineClasses = (lines: string[]): string[] => {
   });
 };
 
-const htmlRuns = (runs: ExportRun[]): string => runs.map((run) => {
+type PatchHighlighter = Awaited<ReturnType<typeof loadPatchHighlighter>>;
+
+const htmlRuns = (runs: ExportRun[], highlight: PatchHighlighter): string => runs.map((run) => {
   const patchLines = run.patch.replace(/\n$/, '').split('\n');
   const classes = diffLineClasses(patchLines);
+  let painted: Map<number, string> | undefined;
+  try {
+    painted = highlight?.(run.path, patchLines, classes);
+  } catch {
+    // A lexer failure leaves the original escaped patch intact.
+  }
   const lines = patchLines
-    .map((line, index) => `<span class="${classes[index]}">${escapeHtml(line)}</span>`)
+    .map((line, index) => `<span class="${classes[index]}">${painted?.get(index) ?? escapeHtml(line)}</span>`)
     .join('');
   return [
     run.note ? `<p class="muted" dir="auto">${escapeHtml(run.note)}</p>` : '',
@@ -276,6 +284,10 @@ const htmlNavigation = (doc: ExportDocument) => {
 };
 
 const toHtml = async (doc: ExportDocument) => {
+  const [{ HTML_STYLE }, highlight] = await Promise.all([
+    import('./exportStyle'),
+    import('./exportHighlight').then(module => module.loadPatchHighlighter()).catch(() => undefined),
+  ]);
   const body: string[] = [`<header><div class="label">${escapeHtml(doc.labels.walkthrough)}</div><h1 dir="auto">${escapeHtml(doc.title)}</h1></header>`];
   if (doc.staleNotice.length > 0) body.push(`<p class="warn" dir="auto">${doc.staleNotice.map(escapeHtml).join('<br>')}</p>`);
   if (doc.story.length) body.push('<section id="story">');
@@ -311,12 +323,12 @@ const toHtml = async (doc: ExportDocument) => {
         body.push(`<ul class="obs">${stop.observations.map((observation) => `<li dir="auto"><span class="tag">${escapeHtml(observation.label)}</span>${escapeHtml(observation.note)}</li>`).join('')}</ul>`);
       }
       body.push(...stop.warnings.map((warning) => `<p class="warn" dir="auto">${escapeHtml(warning)}</p>`));
-      body.push(htmlRuns(stop.runs), '</article>');
+      body.push(htmlRuns(stop.runs, highlight), '</article>');
     }
     body.push('</section>');
   }
   if (doc.uncovered) {
-    body.push('<section id="other">', `<h2 dir="auto">${escapeHtml(doc.uncovered.title)}</h2>`, htmlRuns(doc.uncovered.runs), '</section>');
+    body.push('<section id="other">', `<h2 dir="auto">${escapeHtml(doc.uncovered.title)}</h2>`, htmlRuns(doc.uncovered.runs, highlight), '</section>');
   }
   const languageAttributes = doc.language ? ` lang="${doc.language}" dir="${getLocaleDirection(doc.language)}"` : '';
   return [
