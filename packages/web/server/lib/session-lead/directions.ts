@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { assignmentHistory } from './assignments.js';
 import type { trackBackground } from './background.js';
-import { trackSchema, type LeadDigest, type TrackChange, type DigestChanges } from './metadata.js';
+import { directionLinkIds, trackSchema, type LeadDigest, type TrackChange, type DigestChanges } from './metadata.js';
 import { evidenceSchema, type LeadPool } from './overview.js';
 import type { AgentStanding } from '../dispatch-results/team-standing.js';
 import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
@@ -12,6 +12,8 @@ import type { IndexedSession, SessionIndexChange } from '../session-index/index.
 import type { Delegations } from '../nodes/delegations.js';
 
 const direction = trackSchema.extend({
+  assignmentIds: directionLinkIds.optional(),
+  reportIds: directionLinkIds.optional(),
   closedAt: z.number().nullable(), updatedAt: z.number(), results: z.array(z.string()),
   sessionIds: z.array(z.string()), poolIds: z.array(z.string()),
 });

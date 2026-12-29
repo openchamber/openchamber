@@ -38,9 +38,11 @@ const questionSchema = z.object({
   at: z.number().finite(),
 });
 
+export const directionLinkIds = z.array(z.string().trim().min(1).max(200));
+
 const links = {
-  assignmentIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
-  reportIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+  assignmentIds: directionLinkIds.max(200).optional(),
+  reportIds: directionLinkIds.max(200).optional(),
   goal: z.string().trim().min(1).max(1000).optional(),
   sessionIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
   poolIds: z.array(z.string().trim().min(1).max(200)).max(64).optional(),

@@ -221,6 +221,10 @@ also lists recent report references. `sessionIds` are navigation only:
 sharing a session never imports its previous work. Decisions and questions
 use `directionId`.
 
+Each track update accepts up to 200 assignment IDs and 200 report IDs.
+The journal keeps all distinct links in first-seen order across updates,
+including when the lead closes and resumes a direction.
+
 A message from another worker of the same lead can arrive during an active
 local assignment. Keep that assignment visible only for the uninterrupted
 live interval. The durable supersession still excludes later runs and mixed

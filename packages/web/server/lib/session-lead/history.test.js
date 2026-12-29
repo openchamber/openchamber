@@ -7,6 +7,7 @@ import { createLeadJournal } from './journal.js';
 import { measureAssignment } from '../dispatch-results/assignment.js';
 import { createLeadOverview } from './overview.js';
 import { createDirections } from './directions.js';
+import { parseDigestInput } from './metadata.js';
 import { createStrategy } from './strategy.js';
 import { createLeadTeam } from './team.js';
 import { createLeadActions } from './actions.js';
@@ -48,6 +49,22 @@ const sources = {
 };
 
 describe('lead history', () => {
+  it.each(['assignmentIds', 'reportIds'])('keeps accumulated %s readable beyond the limit for one update', (field) => {
+    const ids = Array.from({ length: 201 }, (_, i) => `link-${i}`);
+    const parse = (links) => parseDigestInput({ tracks: [{ id: 'api', title: 'API', line: 'Testing', [field]: links }] });
+    expect(parse(ids).error).toBeDefined();
+
+    const tracks = createDirections({ journal });
+    tracks.save(owner, undefined, parse(ids.slice(0, 200)).changes.tracks, 1);
+    tracks.save(owner, undefined, parse(ids.slice(200)).changes.tracks, 2);
+    journal.close();
+    journal = createLeadJournal(dataDir, createError);
+    const reopened = createDirections({ journal });
+    expect(reopened.read(owner).get('api')[field]).toEqual(ids);
+    reopened.save(owner, undefined, [{ id: 'api', close: true, [field]: [ids[0], 'last'] }], 3);
+    expect(reopened.read(owner).get('api')).toMatchObject({ closedAt: 3, [field]: [...ids, 'last'] });
+  });
+
   it('shares a large inventory across compact readers, retaining closed history and updating only the active assignment', () => {
     vi.useFakeTimers();
     vi.setSystemTime(100);
