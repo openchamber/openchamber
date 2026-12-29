@@ -14,6 +14,7 @@ import {
   type ContextZonePlacement,
 } from '@/lib/workspace/zones';
 import type { ContextPanelDirectoryState, UIStore } from './types';
+import { removeSidebarExtensionTab } from './sidebarExtension';
 import { closeContextPanelTabs, upsertContextPanelTab, withoutForeignComparisons } from './contextPanelState';
 
 type ContextPanels = Record<string, ContextPanelDirectoryState>;
@@ -112,8 +113,9 @@ export const restoreRememberedPanels = (
   const restored = { ...state.contextPanelByDirectory };
   for (const [directory, saved] of Object.entries(carryShownSurfaces(remembered.byDirectory, remembered.placement, placement))) {
     const retired = state.agentWorkflowToolEnabled ? [] : saved.tabs.filter((tab) => tab.mode === 'workflows').map((tab) => tab.id);
-    const slotted = state.sidebarExtension?.directory === directory ? state.sidebarExtension.tab.id : null;
-    const was = closeContextPanelTabs(saved, slotted ? [...retired, slotted] : retired, placement);
+    const slotted = state.sidebarExtension?.directory === directory ? state.sidebarExtension.tab : null;
+    const available = closeContextPanelTabs(saved, retired, placement);
+    const was = slotted ? removeSidebarExtensionTab(available, slotted, placement) : available;
     const now = state.contextPanelByDirectory[directory];
     const touchedAt = Date.now();
     if (!now) {

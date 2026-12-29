@@ -1,6 +1,8 @@
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { pluginIdFromMode } from '@/lib/surfaces/modes';
+import { useUIStore } from '@/stores/useUIStore';
 
 import { useGuestBadgeStore } from './badge-store.ts';
 import { parseGuestCatalogJson } from './parse.ts';
@@ -67,6 +69,14 @@ const loadGuestCatalogOnce = async (runtimeKey: string): Promise<void> => {
     const previous = useGuestsStore.getState().guests;
     useGuestsStore.getState().replaceCatalog(catalog.guests, runtimeKey, catalog.unreadable, catalog.opencodePlugins);
     closeGuestTabsOutsideChangedFolders(previous, catalog.guests);
+    const slot = useUIStore.getState().sidebarExtension;
+    if (slot) {
+      const id = pluginIdFromMode(slot.tab.mode);
+      if (!catalog.guests.some((guest) => guest.id === id)
+        && !catalog.unreadable.some((guest) => guest.id === id || guest.id === null)) {
+        useUIStore.setState({ sidebarExtension: null });
+      }
+    }
   } catch {
     useGuestsStore.getState().markFailed(runtimeKey, { method: 'GET', path: '/api/guests', kind: 'network' });
   }

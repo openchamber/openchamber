@@ -1,6 +1,19 @@
-import { getZoneView, resolveZoneActiveTab, zoneOfMode } from '@/lib/workspace/zones';
-import { clampContextPanelRoots, touchContextPanelState, upsertContextPanelTab } from './contextPanelState';
-import type { UIStore } from './types';
+import { getZoneView, resolveZoneActiveTab, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
+import { clampContextPanelRoots, closeContextPanelTabs, touchContextPanelState, upsertContextPanelTab } from './contextPanelState';
+import type { ContextZonePlacement } from '@/lib/workspace/zones';
+import type { ContextPanelDirectoryState, ContextPanelTab, UIStore } from './types';
+
+export const removeSidebarExtensionTab = (
+  panel: ContextPanelDirectoryState,
+  tab: ContextPanelTab,
+  placement: ContextZonePlacement,
+): ContextPanelDirectoryState => {
+  const zone = zoneOfMode(placement, tab.mode);
+  const wasShown = getZoneView(panel, zone).isOpen && resolveZoneActiveTab(panel, placement, zone)?.id === tab.id;
+  const closed = closeContextPanelTabs(panel, [tab.id], placement);
+  const fallback = wasShown ? resolveZoneActiveTab(closed, placement, zone) : null;
+  return fallback ? withZoneView(closed, zone, { isOpen: true, activeTabId: fallback.id }) : closed;
+};
 
 export const projectSidebarExtension = (
   { contextPanelByDirectory, contextSurfaceZones, sidebarExtension }: Pick<UIStore, 'contextPanelByDirectory' | 'contextSurfaceZones' | 'sidebarExtension'>,

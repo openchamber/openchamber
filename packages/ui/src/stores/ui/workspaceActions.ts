@@ -5,7 +5,7 @@ import { carryShownSurfaces } from '@/lib/contextWindow/layoutState';
 import { sidebarPanelGuest } from '@/lib/guests/surfaces';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
-import { projectSidebarExtension } from './sidebarExtension';
+import { projectSidebarExtension, removeSidebarExtensionTab } from './sidebarExtension';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { useContextWindowStore } from '@/lib/contextWindow/store';
 import type { ContextZone, ContextZonePlacement } from '@/lib/workspace/zones';
@@ -16,7 +16,6 @@ import { normalizeDirectoryPath, clampContextZoneSize } from './contextTabs';
 import {
   touchContextPanelState,
   clampContextPanelRoots,
-  closeContextPanelTabs,
   pushContextZoneReturnEntry,
   clearContextZoneReturnStack,
   pruneContextZoneReturnStacks,
@@ -328,13 +327,11 @@ export const createWorkspaceActions: UIStoreSlice<
     const placement = state.contextSurfaceZones;
     const from = zoneOfMode(placement, tab.mode);
     const wasShown = getZoneView(panel, from).isOpen && resolveZoneActiveTab(panel, placement, from)?.id === tab.id;
-    const closed = closeContextPanelTabs(panel, [tab.id], placement);
-    const fallback = wasShown ? resolveZoneActiveTab(closed, placement, from) : null;
-    const source = fallback ? withZoneView(closed, from, { isOpen: true, activeTabId: fallback.id }) : closed;
+    const source = removeSidebarExtensionTab(panel, tab, placement);
     const withoutTab = { ...state.contextPanelByDirectory, [key]: source };
     const byDirectory = projectSidebarExtension({ ...state, contextPanelByDirectory: withoutTab }, { reveal: false });
     const sourceClosed = !getZoneView(byDirectory[key], from).isOpen;
-    const sourceFallbackTabId = wasShown ? fallback?.id ?? null : undefined;
+    const sourceFallbackTabId = wasShown ? resolveZoneActiveTab(source, placement, from)?.id ?? null : undefined;
     const stack = sourceClosed
       ? clearContextZoneReturnStack(state.contextZoneReturnStack, key, from)
       : state.contextZoneReturnStack;

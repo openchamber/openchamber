@@ -103,6 +103,7 @@ describe('moving an extension panel to the sidebar', () => {
       state().showSharedContextPanels('/repo', [one, 'notes']);
       state().setPanelsRememberedPerFolder('/repo', true);
       expect(state().sidebarExtension?.tab).toMatchObject({ id: one, targetSessionId: 'pinned' });
+      expect(shown('/repo', 'right')?.id).toBe('notes');
       expect(state().contextPanelByDirectory['/repo'].tabs.some((tab) => tab.id === one)).toBe(false);
     });
   }

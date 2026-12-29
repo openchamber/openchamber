@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { useUIStore } from '@/stores/useUIStore';
 import { loadGuestCatalog, reloadGuestCatalog } from './load-catalog';
 import { useGuestsStore } from './store';
 
@@ -50,6 +51,30 @@ describe('catalog request diagnostics', () => {
       expect(state.guests).toEqual([hello]);
       expect(state.unreadable).toEqual([{ id: 'newer', name: 'Newer', builtIn: false }]);
     } finally { fetch.mockRestore(); }
+  });
+
+  test('clears a sidebar panel only when the catalog confirms the extension is gone', async () => {
+    const originalUI = useUIStore.getState();
+    const guest = { id: 'sidebar', name: 'Sidebar', icon: 'window', entry: 'index.html', capabilities: { requested: [], granted: [] } };
+    const mode = 'plugin:sidebar';
+    const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ guests: [guest] }));
+    try {
+      await loadGuestCatalog();
+      useUIStore.getState().openContextPanelTab('/sidebar-test', { mode });
+      expect(useUIStore.getState().moveExtensionPanel({ directory: '/sidebar-test', tabId: mode, to: 'sidebar' })).toBe(true);
+      fetch.mockResolvedValue(new Response('', { status: 500 }));
+      await reloadGuestCatalog();
+      expect(useUIStore.getState().sidebarExtension?.tab.mode).toBe(mode);
+      fetch.mockResolvedValue(Response.json({ guests: [{ ...guest, capabilities: { requested: ['future'], granted: [] } }] }));
+      await reloadGuestCatalog();
+      expect(useUIStore.getState().sidebarExtension?.tab.mode).toBe(mode);
+      fetch.mockResolvedValue(Response.json({ guests: [] }));
+      await reloadGuestCatalog();
+      expect(useUIStore.getState().sidebarExtension).toBeNull();
+    } finally {
+      useUIStore.setState(originalUI, true);
+      fetch.mockRestore();
+    }
   });
 
   test('a change announced while a read is out is read again after it', async () => {
