@@ -98,11 +98,11 @@ export const readDispatchOutcome = (records: unknown[], dispatchedAt: number, af
   };
 };
 
-export const hasUnendedTurn = (records: unknown[]) => {
-  const newest = records
-    .map((record) => parsedData(recordTypeSchema.safeParse(record))?.type)
-    .find((type) => type === 'user' || type === 'assistant' || type === 'idle');
-  return newest === 'user' || newest === 'assistant';
+const turnRecordSchema = z.object({ type: z.enum(['user', 'assistant', 'idle']), time: z.object({ created: timeSchema }).catch({ created: 0 }) });
+
+export const hasUnendedTurn = (records: unknown[], startedAt = 0) => {
+  const [newest, ...older] = records.flatMap((record) => parsedData(turnRecordSchema.safeParse(record)) ?? []);
+  return Boolean(newest && newest.type !== 'idle' && ([newest, ...older].find(({ type }) => type === 'user') ?? newest).time.created >= startedAt);
 };
 
 export interface FollowedTurn {

@@ -108,7 +108,7 @@ its optional runtime behavior; passing `undefined` preserves the existing timeou
 
 ## Entry and persistence
 
-`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, reportId?, follow?, awaitingTurn?, targetIdleId?, held?, watching?, outgoing?, reportAt?, silent?, waiting?, episode?, interim?, promptedAt?, checkIn?, reminded?, unreported?, statusNote? }` in
+`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, reportId?, follow?, awaitingTurn?, targetIdleId?, held?, watching?, outgoing?, reportAt?, silent?, waiting?, episode?, interim?, promptedAt?, handedIdle?, checkIn?, reminded?, unreported?, statusNote? }` in
 `<data-dir>/dispatch-results.json`, written atomically through a serialized
 write chain, owner-readable only. A file lock serializes writers across server
 processes. Each write updates only the entries changed by that operation and
@@ -353,7 +353,20 @@ registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
 began is the baseline). A registration for a pair that already has a follower
 folds into it, marks it `awaitingTurn` again and takes no new place, so it is
-accepted at 200 too. An entry stored before
+accepted at 200 too. A session handed over while idle has nothing to answer yet,
+so its entry, new or reused, is also marked `handedIdle` unless it still owes an
+answer, and counts as `stopped` until a prompt goes to it; otherwise the lead's
+batch waited its full time for a turn nobody had asked for. `awaitingTurn` still
+keeps its place at 200 until its next answer went out. An entry can lack the
+mark: an older server stored it, or dropped the field when it rewrote the file.
+A tick adds it to a local entry when the session is idle, its inbox, read before
+its history, holds no prompt, its history shows no open turn and none after the
+baseline, and `dispatchedAt` and `promptedAt` are 30 seconds old, so no prompt can
+be on its way. Until then it looks again; while the inbox holds a prompt or
+cannot be read, every 30 seconds. A last turn with no idle record, because the
+OpenCode version wrote none or the process died, counts as open for five minutes
+in which nothing runs, as for an archived session; one that began after the
+hand-over stays open. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.

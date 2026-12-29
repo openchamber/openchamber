@@ -1,9 +1,12 @@
 import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import type { SessionActivityProbe } from '../opencode/session-activity.js';
 import { mergeAsked } from './asked.js';
 import type { DispatchEntry } from './runtime.js';
+import { UNENDED_WAIT_MS } from './result-text.js';
+import { hasUnendedTurn, turnsAfter } from './turns.js';
 
 interface StoreOptions {
   filePath: string;
@@ -21,7 +24,46 @@ const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
   && !entry.awaitingTurn && !entry.messageId && !entry.targetIdleId && !entry.held && !entry.outgoing
   && !entry.watching && !entry.waiting && !entry.checkIn;
 
-export const hasSettled = (entry: DispatchEntry) => owesNothing({ ...entry, waiting: undefined });
+export const hasSettled = (entry: DispatchEntry) => owesNothing({
+  ...entry, waiting: undefined, awaitingTurn: entry.handedIdle ? undefined : entry.awaitingTurn,
+});
+
+const PROMPT_GRACE_MS = 30_000;
+const promptSchema = z.object({ type: z.literal('user') });
+
+export const holdsPrompt = (inbox: unknown[] | null | undefined) => Boolean(inbox?.some((item) => promptSchema.safeParse(item).success));
+
+export const mayBeIdleHandover = (entry: DispatchEntry) => Boolean(entry.awaitingTurn) && !entry.handedIdle && !entry.remoteOwner;
+
+export const settleIdleHandovers = async (entries: readonly DispatchEntry[], records: unknown[], inbox: unknown[] | null, now: number, nothingRunsSince: Map<string, number>, persist: (ids: string[]) => Promise<void>) => {
+  const settled: string[] = [];
+  let left: number | undefined;
+  for (const entry of entries) {
+    const { id, dispatchedAt, promptedAt = 0 } = entry;
+    if (!mayBeIdleHandover(entry) || !hasSettled({ ...entry, handedIdle: true })) continue;
+    if (hasUnendedTurn(records, dispatchedAt) || turnsAfter(records, entry).length > 0) continue;
+    let readyAt = Math.max(dispatchedAt, promptedAt) + PROMPT_GRACE_MS;
+    if (!inbox || holdsPrompt(inbox)) readyAt = now + PROMPT_GRACE_MS;
+    else if (hasUnendedTurn(records)) {
+      const since = nothingRunsSince.get(id) ?? now;
+      nothingRunsSince.set(id, since);
+      readyAt = Math.max(readyAt, since + UNENDED_WAIT_MS);
+    }
+    if (readyAt > now) left = Math.min(left ?? Infinity, readyAt - now);
+    else {
+      entry.handedIdle = true;
+      settled.push(id);
+    }
+  }
+  await persist(settled);
+  return left;
+};
+
+const awaitTurn = (entry: DispatchEntry, handedIdle: boolean | undefined) => {
+  if (!handedIdle) delete entry.handedIdle;
+  else if (!entry.awaitingTurn) entry.handedIdle = true;
+  entry.awaitingTurn = true;
+};
 
 const longestIdleFirst = (left: DispatchEntry, right: DispatchEntry) => {
   const leftCursor = left.afterIdleId ?? '';
@@ -36,7 +78,7 @@ interface Change {
   after: DispatchEntry | undefined;
 }
 
-type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked'>;
+type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked' | 'handedIdle'>;
 
 const samePair = (left: DispatchEntry, right: SentMessage) =>
   !left.lastMessage && left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
@@ -112,8 +154,8 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
 
   const markSent = async (local: DispatchEntry, sent: SentMessage) => {
     const mark = (entry: DispatchEntry) => {
-      entry.awaitingTurn = true;
-      entry.promptedAt = sent.dispatchedAt;
+      awaitTurn(entry, sent.handedIdle);
+      if (!sent.handedIdle) entry.promptedAt = sent.dispatchedAt;
       mergeAsked(entry, sent.asked);
       return persist([entry.id]);
     };
@@ -148,7 +190,8 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
         const follower = Array.from(latest.values()).find(takesPrompt);
         if (follower) {
           if (entries.has(follower.id)) return { follower, freed: [] };
-          const asked = { ...follower, awaitingTurn: true as const };
+          const asked = { ...follower };
+          awaitTurn(asked, entry.handedIdle);
           next.set(follower.id, asked);
           return { follower: asked, freed: [] };
         }
