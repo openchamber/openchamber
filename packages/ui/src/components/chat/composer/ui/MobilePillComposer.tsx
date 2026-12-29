@@ -36,7 +36,6 @@ export interface MobilePillComposerProps {
     attachments?: React.ReactNode;
     modelLine?: React.ReactNode;
     modelLineMayRest?: boolean;
-    backgroundWork?: React.ReactNode;
     onExpand: () => void;
     onPrimaryAction: () => void;
     onPickLocalFiles: () => void;
@@ -69,7 +68,6 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         attachments,
         modelLine,
         modelLineMayRest = false,
-        backgroundWork,
         onExpand,
         onPrimaryAction,
         onPickLocalFiles,
@@ -108,7 +106,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
             >
             {topRow}
             {attachments}
-            <div className={cn('flex h-12 min-w-0 items-center gap-x-0.5 ps-2.5 pe-3.5', backgroundWork && '@container/composer-row')}>
+            <div className="flex h-12 min-w-0 items-center gap-x-0.5 ps-2.5 pe-3.5">
                 <div className="composer-mobile-actions flex flex-shrink-0 items-center">
                     <ComposerAttachmentControls
                         isVSCode={isVSCode}
@@ -141,7 +139,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     </span>
                 </button>
                 <div className="flex flex-shrink-0 items-center gap-x-1">
-                {offline && (canPrimaryAction || canAbort) ? <span className="max-w-24 typography-micro text-muted-foreground">{canPrimaryAction ? sendLabel : t('connection.unavailable.reconnectToStop')}</span> : backgroundWork}
+                {offline && (canPrimaryAction || canAbort) ? <span className="max-w-24 typography-micro text-muted-foreground">{canPrimaryAction ? sendLabel : t('connection.unavailable.reconnectToStop')}</span> : null}
                 {showDictation ? (
                     <Tooltip>
                     <TooltipTrigger asChild>

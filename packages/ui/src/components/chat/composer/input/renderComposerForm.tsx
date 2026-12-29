@@ -89,7 +89,7 @@ type Dependencies = {
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'canAbort' | 'canSend' | 'isPageWaiting'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'isVSCode'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
-    rows: Pick<ReturnType<typeof useComposerRows>, 'composerTopRows' | 'contextRows' | 'sessionContextRows' | 'mobileModelAgentRow' | 'modelLineMayRest' | 'backgroundWork' | 'backgroundWorkSheet' | 'videoPending'>;
+    rows: Pick<ReturnType<typeof useComposerRows>, 'composerTopRows' | 'contextRows' | 'sessionContextRows' | 'mobileModelAgentRow' | 'modelLineMayRest' | 'videoPending'>;
     filePicker: Pick<ReturnType<typeof useComposerFilePicker>, 'handlePickLocalFiles'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'openGitHubPicker' | 'repositoryProvider'>;
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleAbort' | 'autocompleteOverlayPosition' | 'dictationHeightHostRef' | 'dictationContentHeight' | 'dictationHeightLimit' | 'useCompactChatPlaceholder' | 'handleDictationContentHeightChange'>;
@@ -164,7 +164,7 @@ export function renderComposerForm({
         && (currentSessionPhase !== 'idle' || autoReviewRunning) && (!localCommand || queueableLocalCommand);
     const { isVSCode } = runtime;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
-    const { composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, modelLineMayRest, backgroundWork, backgroundWorkSheet, videoPending } = rows;
+    const { composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, modelLineMayRest, videoPending } = rows;
     const { handlePickLocalFiles } = filePicker;
     const { openGitHubPicker, repositoryProvider } = referencePicker;
     const {
@@ -311,7 +311,6 @@ export function renderComposerForm({
                         )}
                         modelLine={mobileModelAgentRow}
                         modelLineMayRest={modelLineMayRest}
-                        backgroundWork={backgroundWork}
                         onExpand={mobileShell.expand}
                         onPrimaryAction={handlePrimaryAction}
                         onPickLocalFiles={handlePickLocalFiles}
@@ -549,7 +548,6 @@ export function renderComposerForm({
                         onRunInParallel={!isMobile && !isBtwActive && !columnPinned ? handleRunInParallel : undefined}
                         parallelRun={parallelRun}
                         waitingForOpenCode={waitingForOpenCode}
-                        backgroundWork={backgroundWork}
                     />
                     {mobileModelAgentRow}
                     </div>
@@ -578,7 +576,6 @@ export function renderComposerForm({
                 ) : null}
                 </div>
                 </ComposerUnderMessageSelectionContext.Provider>
-                {backgroundWorkSheet}
                 {isMobile && !isBtwActive ? (
                     <MemoModelControls
                         className="hidden"

@@ -79,7 +79,6 @@ interface ComposerFooterProps {
     onRunInParallel?: () => void;
     parallelRun?: { runCount: number; launching: boolean; onLaunch: () => void } | null;
     waitingForOpenCode: boolean;
-    backgroundWork?: React.ReactNode;
 }
 
 function OpenCodeStartupNote({ className }: { className?: string }) {
@@ -148,7 +147,6 @@ function ComposerFooterView(props: ComposerFooterProps) {
         onRunInParallel,
         parallelRun = null,
         waitingForOpenCode,
-        backgroundWork,
     } = props;
 
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
@@ -206,7 +204,6 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             /> : null}
                             {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
                         </div>
-                        {backgroundWork ? <div className="@container/background-work -me-0.5 flex min-w-0 flex-1 justify-end empty:hidden">{backgroundWork}</div> : null}
                         <div className="flex items-center min-w-0 gap-x-1 justify-end">
                             {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
                             <div className="flex items-center gap-x-1 flex-shrink-0">

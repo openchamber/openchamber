@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { act, useEffect, useState } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { installDom } from '@/components/chat/engine/native/testing/dom';
@@ -28,8 +28,7 @@ const { getInlineCommentDraftKey, useInlineCommentDraftStore } = await import('@
 const sessionActions = await import('@/sync/session-actions');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useFolderMissing } = await import('@/components/session/sidebar/projects/useProjectFolderMissing');
-const { useBtwStore } = await import('@/stores/useBtwStore');
-const { ComposerBackgroundWork, ComposerBackgroundWorkSheet, ComposerSessionContext, ComposerSessionHints, ComposerSessionRows } = await import('./ComposerSessionRows');
+const { ComposerSessionContext, ComposerSessionHints, ComposerSessionRows } = await import('./ComposerSessionRows');
 
 const session = (id: string): Session => ({
   id, projectID: 'project', directory: '/repo', title: id, cost: 0, time: { created: 1, updated: 1 },
@@ -56,25 +55,15 @@ function Probe({ gone }: { gone: boolean }) {
   return null;
 }
 
-function FoldedWork({ id }: { id: string }) {
-  const [openings, setOpenings] = useState(0);
-  const composer = { sessionId: id, directory: '/repo', draftOpen: false };
-  return <>
-    <ComposerBackgroundWork {...composer} besideDraft={false} onOpen={() => setOpenings((current) => current + 1)} />
-    <ComposerBackgroundWorkSheet {...composer} openings={openings} />
-  </>;
-}
-
 const sentReplies: string[][] = [];
 let replyGate: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
-const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean; folded?: boolean } = {}) => act(async () => root.render(
+const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean } = {}) => act(async () => root.render(
   <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Probe gone={own.folderMissing === true} /><ChatColumnSessionContext.Provider value={{ sessionId: id, directory: '/repo' }}>
     <Transcript id="a" />
-    {own.folded ? <FoldedWork id={id} /> : null}
     <SessionActivity enabled={Boolean(own.activity)}>
-    <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} foldBackgroundWork={own.folded === true} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
+    <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
       composerRows={<p>composer of {id}</p>} composerAgentName={undefined} onEditQueued={() => {}} onSendQueued={() => {}} />
     <div data-composer-hints="">
       <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async (text) => { sentReplies.push([id, text]); await replyGate; }} onAIReview={() => {}} draftKey={null} videoRow={null} />
@@ -316,59 +305,6 @@ test('a row that finished while its session was hidden does not come back', asyn
   await press('a');
   expect(host.textContent).toContain('goal of a');
   for (const text of ['Background commands', 'wait of a', 'next goes to plan', 'no longer exists']) expect(host.textContent).not.toContain(text);
-});
-
-const workButton = () => host.querySelector<HTMLButtonElement>('[data-background-work]');
-const workSheet = () => document.querySelector('[role="dialog"]');
-
-test('folded background work takes the waits and the commands out of the rows and leaves the rest', async () => {
-  await open('a');
-  await column('a');
-  for (const text of ['wait of a', 'Background commands: 2', 'goal of a', '#71', 'queued in a']) expect(host.textContent).toContain(text);
-  expect(workButton()).toBeNull();
-  await column('a', { folded: true });
-  for (const text of ['wait of a', 'Background commands']) expect(host.textContent).not.toContain(text);
-  for (const text of ['goal of a', '#71', 'queued in a']) expect(host.textContent).toContain(text);
-  expect(workButton()?.getAttribute('aria-label')).toBe('Waiting on a timer or an extension: 1, Background commands: 2');
-});
-
-test('the background work button counts the chat a switch opens, and its sheet lists that chat', async () => {
-  await act(async () => applyBackgroundShellEvents('/repo', [{ type: 'shell.ended', properties: { shellID: 'sh_a1', end: { kind: 'removed' }, endedAt: 2 } }]));
-  await column('b', { folded: true });
-  expect(workButton()?.getAttribute('aria-label')).toContain('Background commands: 2');
-  await open('a');
-  await column('a', { folded: true });
-  expect(workButton()?.getAttribute('aria-label')).toContain('Background commands: 1');
-  await act(async () => workButton()?.click());
-  for (const text of ['run a2', 'wait of a']) expect(workSheet()?.textContent).toContain(text);
-  expect(workSheet()?.textContent).not.toContain('run b1');
-});
-
-test('an open background work sheet leaves with its chat and does not come back with it', async () => {
-  await column('b', { folded: true });
-  await act(async () => workButton()?.click());
-  expect(workSheet()?.textContent).toContain('run b1');
-  await open('a');
-  await column('a', { folded: true });
-  expect(workSheet()).toBeNull();
-  await open('b');
-  await column('b', { folded: true });
-  expect(workSheet()).toBeNull();
-  await act(async () => workButton()?.click());
-  expect(workSheet()?.textContent).toContain('run b1');
-});
-
-test('a side question hides the background work of its chat and closes the sheet', async () => {
-  await column('b', { folded: true });
-  await act(async () => workButton()?.click());
-  expect(workSheet()).not.toBeNull();
-  const { byParent } = useBtwStore.getState();
-  await act(async () => useBtwStore.setState({ byParent: { b: { pending: true } } }));
-  expect(workButton()).toBeNull();
-  expect(workSheet()).toBeNull();
-  await act(async () => useBtwStore.setState({ byParent }));
-  expect(workButton()).not.toBeNull();
-  expect(workSheet()).toBeNull();
 });
 
 test('the context rows and a pending permission of the pressed chat replace those of the chat it leaves', async () => {

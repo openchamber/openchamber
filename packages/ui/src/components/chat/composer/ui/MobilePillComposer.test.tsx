@@ -60,7 +60,6 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
                 stopIconSizeClass="stop-icon-size"
                 modelLine={<p>Opus, high, Build</p>}
                 modelLineMayRest={options.modelLineMayRest}
-                backgroundWork={<button type="button">2 commands</button>}
                 onExpand={() => {}}
                 onPrimaryAction={() => { primaryActions += 1; }}
                 onPickLocalFiles={() => {}}
@@ -182,19 +181,6 @@ describe('MobilePillComposer', () => {
         expect(await renderPill({ ...idle, turnEnded: true, modelLineMayRest: true })).not.toContain('Opus, high, Build');
         expect(await renderPill({ ...idle, turnEnded: true })).toContain('Opus, high, Build');
         expect(await renderPill({ ...idle, turnEnded: false, modelLineMayRest: true })).toContain('Opus, high, Build');
-    });
-
-    test('an outage explains a blocked draft or Stop in place of the background work, and leaves it otherwise', async () => {
-        const chat = { hasContent: false, newSessionDraftOpen: false };
-        expect(await renderPill({ ...chat, hasContent: true })).toContain('2 commands');
-        expect(await renderPill({ ...chat, offline: true })).toContain('2 commands');
-
-        const draft = await renderPill({ ...chat, hasContent: true, offline: true });
-        expect(draft).not.toContain('2 commands');
-        expect(draft).toContain('Reconnect to send</span>');
-        const run = await renderPill({ ...chat, canAbort: true, offline: true });
-        expect(run).not.toContain('2 commands');
-        expect(run).toContain('Reconnect to stop</span>');
     });
 
     test('renders the mic button when dictation is enabled and supported', async () => {
