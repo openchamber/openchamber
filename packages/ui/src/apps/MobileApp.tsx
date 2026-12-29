@@ -115,7 +115,7 @@ import { useFontsReady } from './useFontsReady';
 import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
 import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
 import { useEdgeSwipe } from './useEdgeSwipe';
-import { useMobileChatInsets } from '@/lib/mobileChatInsets';
+import { chatInsetsOfPanels, useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useNativePushRegistration } from './useNativePushRegistration';
 import { useUnreachableRouteRecheck } from '@/hooks/useUnreachableRouteRecheck';
 import { useNativeWidgetSync } from './useNativeWidgetSync';
@@ -345,9 +345,9 @@ const MobileShell: React.FC<{
   const offEnd = direction === 'rtl' ? '-100%' : '100%';
 
   React.useEffect(() => {
-    useMobileChatInsets.setState({ left: sidebarWidth, right: workspacePanelWidth });
+    useMobileChatInsets.setState(chatInsetsOfPanels(sidebarWidth, workspacePanelWidth, direction));
     return () => useMobileChatInsets.setState({ left: 0, right: 0 });
-  }, [sidebarWidth, workspacePanelWidth]);
+  }, [direction, sidebarWidth, workspacePanelWidth]);
 
   useChatWidthAttribute();
 
