@@ -51,6 +51,13 @@ Directory sync stores hold only active sessions, while archived sessions remain 
 
 ### Why transcript order follows server sequence
 
+Saved `location-switched` records can name the previous directory. A live
+`session.moved` event can omit it, and the session patch can already point at
+the destination. For a new live move, the preceding move in this session's
+transcript supplies the previous directory when available. A replay keeps the
+original record's source. This lets chat hide a repeated move to the same
+folder without hiding a return to it.
+
 OpenCode pages are ordered by insertion sequence, while message timestamps can contain clock skew and sortable ID prefixes can roll over. The loader reverses descending pages into transcript order, merges overlapping windows by identity, and decides which held records survive a replacing window from the read itself, never from their clocks. Live messages append in event order, above any record still waiting in the inbox: OpenCode admits a waiting record after everything already in the transcript, so appended below it a reply's next step sat under a prompt it did not answer and jumped over it at delivery, which moved the chat by a row. A history page with no record in common with the transcript goes above the waiting records for the same reason, and a delivery is placed again even when its creation time did not change, so a record admitted ahead of an older waiting one does not stay below it. A delivery moves a pending record to its admission position, and same-millisecond synthetic context is inserted before an already optimistic prompt. A prompt this client sends while a record already waits or a turn runs counts as waiting too until the server echoes it, and it goes last: the inbox is first in, first out, so a report already waiting there is admitted ahead of it, and a running turn admits it after the current step at the earliest. Placed above the report as a live message, the prompt showed over it and dropped under it at delivery. A prompt sent to an idle session with nothing waiting stays a live message: counted as waiting, it let a reply that arrived before its echo, or after an echo lost in a stream gap, go above the prompt it answers.
 
 ### Why inbox replay follows the held record's state

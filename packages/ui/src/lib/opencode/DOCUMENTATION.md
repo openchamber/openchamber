@@ -246,8 +246,10 @@ generic rendering.
   Our OpenCode plugin asks the model for it, and a call without it keeps the
   raw command.
 - Notice rows avoid duplicating context chips, tool completions, child reports
-  and specialized cards. Instruction changes appear only for an environment
-  move; plugin descriptions remain verbatim. Page answers parse the JSON line
+  and specialized cards. Only `location-switched` supplies a move notice, both
+  from the live `session.moved` event and from history. An instruction update
+  can repeat the current directory when other environment details change.
+  Plugin descriptions remain verbatim. Page answers parse the JSON line
   inside the envelope by splitting on `\n`, since JSON retains U+2028 and U+2029
   and a regex dot stops at them. Notices during work belong to that step's
   Activity rows.

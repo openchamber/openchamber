@@ -81,7 +81,7 @@ const cases: [string, Message][] = [
     ['plugin', synthetic('plugin')],
     ['restart', synthetic('restart', { notice: 'restart' })],
     ['command failed', synthetic('command', { source: 'shell', state: 'error' })],
-    ['moved', { id: 'moved', role: 'system', sessionID, time, text: 'Working directory: /project/work', metadata: { notice: 'instructions', instructionSources: ['core/environment'] } }],
+    ['moved', { id: 'moved', role: 'location-switched', sessionID, time, directory: '/project/work' }],
     ['pull request', synthetic('pr', { source: 'openchamber-pr-watch', url: 'https://github.com/example/repo/pull/42', events: ['checks-failed'], failedChecks: ['CI'] }, '<openchamber-pull-request number="42">')],
     ['extension wait', synthetic('wait', { source: 'openchamber-wait', subject: 'Quota', outcome: 'ended', summary: 'Quota reset' })],
     ['timer', synthetic('timer', { source: 'openchamber-wait', subject: 'Timer', outcome: 'fired', summary: '', extension: null, type: 'timer', minutes: 2 })],
