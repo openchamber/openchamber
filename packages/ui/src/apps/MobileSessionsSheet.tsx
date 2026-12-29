@@ -79,7 +79,7 @@ import { MobileSessionList } from './mobileSidebar/MobileSessionList';
 import { MobileRowDisplayItems } from './mobileSidebar/MobileRowDisplayItems';
 import { useMobileSessionsSearch } from './mobileSidebar/useMobileSessionsSearch';
 import { MobileSidebarActionsProvider, useMobileSidebarRowsStore, type MobileSidebarActions } from './mobileSidebar/mobileSidebarState';
-import { useEdgeSwipe } from './useEdgeSwipe';
+import { useDrawerDrag, useEdgeSwipe, type DrawerDragRef } from './useEdgeSwipe';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from '@/components/ui/mobileHeader';
 
@@ -87,6 +87,7 @@ type MobileSessionsSheetProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   variant?: 'drawer' | 'sidebar';
+  dragRef?: DrawerDragRef;
   footer?: {
     instanceLabel: string | null;
     onOpenInstances?: () => void;
@@ -168,9 +169,11 @@ const SortableProjectRow: React.FC<{ project: ReorderProject }> = ({ project }) 
   );
 };
 
-export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, onOpenChange, variant = 'drawer', footer }) => {
+export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, onOpenChange, variant = 'drawer', footer, dragRef }) => {
   const { t } = useI18n();
-  const listActive = useActiveAfterSlideStarts(open);
+  const [dragging, setDragging] = React.useState(false);
+  const listVisible = useActiveAfterSlideStarts(open || dragging);
+  const listActive = open && listVisible;
   const liveSessions = useAllLiveSessions();
   const projects = useProjectsStore((state) => state.projects);
   const manualProjectOrder = useProjectsStore((state) => state.manualProjectOrder);
@@ -522,7 +525,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         ) : null}
         <div className={cn('flex min-h-0 flex-1 flex-col', (editingOrder || empty) && 'hidden')}>
           <MobileSidebarActionsProvider value={sidebarActions}>
-            <SessionSidebar mobileVariant isVisible={listActive} phone={phoneList} />
+            <SessionSidebar mobileVariant isVisible={listVisible} phone={phoneList} />
           </MobileSidebarActionsProvider>
         </div>
 
@@ -634,6 +637,8 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 
   return (
     <MobileSessionsDrawerContainer
+      dragRef={dragRef}
+      onDragChange={setDragging}
       open={open}
       onClose={close}
       onSwipeClose={() => {
@@ -665,8 +670,6 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 
 const DRAWER_ROOT_ID = 'mobile-surface-root';
 const DRAWER_ENTER_DELAY_MS = 16;
-const DRAWER_ENTER_DURATION_MS = 320;
-const DRAWER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 const useActiveAfterSlideStarts = (open: boolean): boolean => {
   const [active, setActive] = React.useState(open);
@@ -693,27 +696,26 @@ const MobileSessionsDrawerContainer: React.FC<{
   open: boolean;
   onClose: () => void;
   onSwipeClose?: () => void;
+  onDragChange: (dragging: boolean) => void;
+  dragRef?: DrawerDragRef;
   ariaLabel: string;
   children: React.ReactNode;
-}> = ({ open, onClose, onSwipeClose, ariaLabel, children }) => {
+}> = ({ open, onClose, onSwipeClose, ariaLabel, children, dragRef, onDragChange }) => {
   const { direction } = useI18n();
   const rootRef = React.useRef<HTMLElement | null>(null);
   const drawerRef = React.useRef<HTMLElement>(null);
-  const [entered, setEntered] = React.useState(false);
-  const [visible, setVisible] = React.useState(open);
+  const drag = useDrawerDrag(drawerRef, dragRef, onDragChange);
   const onCloseRef = React.useRef(onClose);
   React.useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
-  const onSwipeCloseRef = React.useRef(onSwipeClose);
-  React.useEffect(() => {
-    onSwipeCloseRef.current = onSwipeClose;
-  }, [onSwipeClose]);
-
-  const closeFromEdge = () => (onSwipeCloseRef.current ?? onCloseRef.current)();
+  const closeFromEdge = onSwipeClose ?? onClose;
+  const dragClose = (offset: number | null) => {
+    if (offset === null || !useMobileSidebarRowsStore.getState().revealedKey) drag(offset);
+  };
   useEdgeSwipe(drawerRef, {
     enabled: open,
-    ...(direction === 'rtl' ? { onLeftEdgeSwipe: closeFromEdge } : { onRightEdgeSwipe: closeFromEdge }),
+    ...(direction === 'rtl' ? { onLeftEdgeSwipe: closeFromEdge, onLeftDrag: dragClose } : { onRightEdgeSwipe: closeFromEdge, onRightDrag: dragClose }),
   });
 
   if (typeof document !== 'undefined' && !rootRef.current) {
@@ -725,17 +727,6 @@ const MobileSessionsDrawerContainer: React.FC<{
     }
     rootRef.current = root;
   }
-
-  React.useEffect(() => {
-    if (open) {
-      setVisible(true);
-      const id = window.setTimeout(() => setEntered(true), DRAWER_ENTER_DELAY_MS);
-      return () => window.clearTimeout(id);
-    }
-    setEntered(false);
-    const id = window.setTimeout(() => setVisible(false), DRAWER_ENTER_DURATION_MS + 40);
-    return () => window.clearTimeout(id);
-  }, [open]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -756,6 +747,7 @@ const MobileSessionsDrawerContainer: React.FC<{
   return createPortal(
     <section
       ref={drawerRef}
+      data-phone-drawer={direction === 'rtl' ? 'right' : 'left'}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
@@ -763,10 +755,6 @@ const MobileSessionsDrawerContainer: React.FC<{
       className="oc-keyboard-inset-surface oc-side-safe-area oc-window-top fixed inset-0 z-50 flex flex-col bg-background text-foreground"
       style={{
         paddingTop: 'var(--oc-safe-area-top, 0px)',
-        transform: entered ? 'none' : direction === 'rtl' ? 'translateX(100%)' : 'translateX(-100%)',
-        transition: `transform ${DRAWER_ENTER_DURATION_MS}ms ${DRAWER_EASING}`,
-        visibility: visible ? 'visible' : 'hidden',
-        pointerEvents: open ? 'auto' : 'none',
       }}
     >
       <div className="flex h-full min-h-0 flex-col">

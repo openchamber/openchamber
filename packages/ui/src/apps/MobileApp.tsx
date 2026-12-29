@@ -114,7 +114,7 @@ import { useAppFontEffects } from './useAppFontEffects';
 import { useFontsReady } from './useFontsReady';
 import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
 import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
-import { useEdgeSwipe } from './useEdgeSwipe';
+import { useEdgeSwipe, type DrawerDragRef } from './useEdgeSwipe';
 import { chatInsetsOfPanels, useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useNativePushRegistration } from './useNativePushRegistration';
 import { useUnreachableRouteRecheck } from '@/hooks/useUnreachableRouteRecheck';
@@ -375,12 +375,18 @@ const MobileShell: React.FC<{
   }), [showChat, openChangesSurface, openFilesSurface, openSurface]);
 
   const chatMainRef = React.useRef<HTMLElement>(null);
+  const sessionsDrag: DrawerDragRef = React.useRef(null);
+  const workspaceDrag: DrawerDragRef = React.useRef(null);
   const openSessionsFromEdge = () => {
     if (isTabletLayout) setSidebarOpen(true);
     else setSessionsSheetOpen(true);
   };
   const openWorkspaceFromEdge = () => openWorkspace();
   useEdgeSwipe(chatMainRef, {
+    tablet: isTabletLayout,
+    enabled: isTabletLayout || !(sessionsSheetOpen || workspaceOpen || activeSurface || openPlan || openReceivedPage || guestPage),
+    onLeftDrag: (offset) => (direction === 'rtl' ? workspaceDrag : sessionsDrag).current?.(offset),
+    onRightDrag: (offset) => (direction === 'rtl' ? sessionsDrag : workspaceDrag).current?.(offset),
     onLeftEdgeSwipe: direction === 'rtl' ? openWorkspaceFromEdge : openSessionsFromEdge,
     onRightEdgeSwipe: direction === 'rtl' ? openSessionsFromEdge : openWorkspaceFromEdge,
   });
@@ -543,6 +549,7 @@ const MobileShell: React.FC<{
         {!isTabletLayout ? (
           <MobileSessionsSheet
             open={sessionsSheetOpen}
+            dragRef={sessionsDrag}
             onOpenChange={setSessionsSheetOpen}
             footer={sessionsFooter}
           />
@@ -569,6 +576,7 @@ const MobileShell: React.FC<{
           >
             <ErrorBoundary>
               <MobileWorkspaceDrawer
+                dragRef={isTabletLayout ? undefined : workspaceDrag}
                 open={workspaceAsPanel ? workspaceSlide.placed : workspaceOpen} closing={!workspaceOpen}
                 onClose={closeWorkspace}
                 tab={workspaceTab}
