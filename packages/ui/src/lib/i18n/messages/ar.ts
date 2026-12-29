@@ -2244,6 +2244,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.undo': 'تم التراجع إلى {preview}',
   'chat.revert.toast.redo': 'تمت الإعادة',
   'chat.revert.toast.filesUnchanged': 'تم التراجع في المحادثة. لم تتغير الملفات.',
+  "chat.revert.toast.skippedChildren": "تم التراجع عن هذه الدردشة فقط. لم يتم التراجع عن: {names}. لم تتم إعادة الموجز ولوحة المهام.",
   "chat.revert.actions.conversationOnly": "إرجاع المحادثة فقط",
   "chat.revert.actions.conversationAndFiles": "إرجاع المحادثة والملفات",
   "chat.revert.toast.stagedFiles": "تم تجهيز إرجاع للملفات في هذه الجلسة. استعده أو أرسل رسالة جديدة قبل إرجاع المحادثة فقط.",

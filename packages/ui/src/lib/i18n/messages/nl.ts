@@ -2391,6 +2391,7 @@ export const dict: LocaleDictionary = {
   'chat.revert.toast.undo': 'Teruggedraaid naar {preview}',
   'chat.revert.toast.redo': 'Opnieuw uitgevoerd',
   'chat.revert.toast.filesUnchanged': 'Chat teruggedraaid. Bestanden zijn niet gewijzigd.',
+  "chat.revert.toast.skippedChildren": "Alleen deze chat is teruggedraaid. Niet teruggedraaid: {names}. De brief en het takenbord zijn niet teruggedraaid.",
   "chat.revert.actions.conversationOnly": "Alleen gesprek terugdraaien",
   "chat.revert.actions.conversationAndFiles": "Gesprek en bestanden terugdraaien",
   "chat.revert.toast.stagedFiles": "In deze sessie staat het terugdraaien van bestanden al klaar. Maak dit ongedaan of stuur een nieuw bericht voordat je alleen het gesprek terugdraait.",

@@ -2161,6 +2161,7 @@ export const dict: LocaleDictionary = {
   'chat.revert.toast.undo': 'Revenu à {preview}',
   'chat.revert.toast.redo': 'Refait',
   "chat.revert.toast.filesUnchanged": "Retour en arrière dans la conversation. Les fichiers n'ont pas été modifiés.",
+  "chat.revert.toast.skippedChildren": "Seul ce chat a été restauré. Non restaurés : {names}. Le brief et le tableau des tâches n'ont pas été restaurés.",
   "chat.revert.actions.conversationOnly": "Revenir en arrière dans la conversation seule",
   "chat.revert.actions.conversationAndFiles": "Revenir en arrière dans la conversation et les fichiers",
   "chat.revert.toast.stagedFiles": "Un retour en arrière des fichiers est déjà en attente dans cette session. Annulez-le ou envoyez un nouveau message avant de revenir en arrière dans la conversation seule.",

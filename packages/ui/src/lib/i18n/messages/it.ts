@@ -2133,6 +2133,7 @@ export const dict = {
   'chat.revert.toast.undo': "Annullato fino a {preview}",
   'chat.revert.toast.redo': "Ripetuto",
   'chat.revert.toast.filesUnchanged': "Chat ripristinata. I file non sono stati modificati.",
+  "chat.revert.toast.skippedChildren": "È stata ripristinata solo questa chat. Non ripristinati: {names}. Il brief e la task board non sono stati ripristinati.",
   "chat.revert.actions.conversationOnly": "Riavvolgi solo la conversazione",
   "chat.revert.actions.conversationAndFiles": "Riavvolgi conversazione e file",
   "chat.revert.toast.stagedFiles": "In questa sessione è già in sospeso un ripristino dei file. Annullalo o invia un nuovo messaggio prima di riavvolgere solo la conversazione.",

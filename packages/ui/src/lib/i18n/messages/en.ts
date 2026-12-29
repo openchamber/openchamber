@@ -2390,6 +2390,7 @@ export const dict = {
   'chat.revert.toast.undo': 'Reverted to {preview}',
   'chat.revert.toast.redo': 'Redone',
   "chat.revert.toast.filesUnchanged": "Chat reverted. Files weren't changed.",
+  "chat.revert.toast.skippedChildren": "Rewound this chat only. Not reverted: {names}. The brief and task board were not rolled back.",
   "chat.revert.actions.conversationOnly": "Rewind conversation only",
   "chat.revert.actions.conversationAndFiles": "Rewind conversation and files",
   "chat.revert.toast.stagedFiles": "A file rewind is already staged in this session. Restore it or send a new message before rewinding the conversation only.",

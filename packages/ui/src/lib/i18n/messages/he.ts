@@ -2243,6 +2243,7 @@ export const dict = {
   'chat.revert.toast.undo': 'הוחזר אל {preview}',
   'chat.revert.toast.redo': 'בוצע שוב',
   'chat.revert.toast.filesUnchanged': 'השיחה הוחזרה. הקבצים לא שונו.',
+  "chat.revert.toast.skippedChildren": "השיחה הזו הוחזרה בלבד. לא הוחזרו: {names}. הבריף ולוח המשימות לא הוחזרו.",
   "chat.revert.actions.conversationOnly": "החזרת השיחה בלבד",
   "chat.revert.actions.conversationAndFiles": "החזרת השיחה והקבצים",
   "chat.revert.toast.stagedFiles": "כבר יש החזרת קבצים בהמתנה בשיחה הזו. בטלו אותה או שלחו הודעה חדשה לפני החזרת השיחה בלבד.",

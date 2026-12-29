@@ -1,7 +1,7 @@
 
 import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
 import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
-import { assertRevertRestoresSafe, clearWithoutFileRestore, clearDescendantReverts, descendantRevertCutoff, planRevertTree, readRevertMode, revertTurns, stageDescendantReverts, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
+import { assertRevertRestoresSafe, clearWithoutFileRestore, clearDescendantReverts, descendantRevertCutoff, planRevertTree, readRevertMode, revertTurns, stageDescendantReverts, stageRevertRemovingFolders, type RevertTurn, type SkippedDescendant } from "./revert-stage"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
@@ -2271,16 +2271,16 @@ export function runRevertOperation<T>(sessionId: string, action: () => Promise<T
   return tracked
 }
 
-export function revertToMessage(sessionId: string, messageId: string, options?: { refresh?: boolean; files?: boolean; redoFrom?: string }): Promise<NonNullable<Session["revert"]>> {
+export function revertToMessage(sessionId: string, messageId: string, options?: { refresh?: boolean; files?: boolean; redoFrom?: string; onSkippedChildren?: (skipped: SkippedDescendant[]) => void }): Promise<NonNullable<Session["revert"]>> {
   return runRevertOperation(sessionId, async () => {
     const isCurrentRuntime = captureRuntimeInstance()
     if (options?.refresh) await refetchSessionMessages(sessionId)
     if (!isCurrentRuntime()) throw new Error("Runtime changed while waiting for the revert.")
-    return stageRevertToMessage(sessionId, messageId, options?.files, options?.redoFrom)
+    return stageRevertToMessage(sessionId, messageId, options?.files, options?.redoFrom, options?.onSkippedChildren)
   })
 }
 
-async function stageRevertToMessage(sessionId: string, messageId: string, requestedFiles?: boolean, redoFrom?: string): Promise<NonNullable<Session["revert"]>> {
+async function stageRevertToMessage(sessionId: string, messageId: string, requestedFiles?: boolean, redoFrom?: string, onSkippedChildren?: (skipped: SkippedDescendant[]) => void): Promise<NonNullable<Session["revert"]>> {
   const isCurrentRuntime = captureRuntimeInstance()
   const assertRuntime = () => {
     if (!isCurrentRuntime()) throw new Error("Runtime changed while staging the revert.")
@@ -2327,8 +2327,9 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
 
   if (files !== false && !(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
-  const descendants = await planRevertTree({ sessionId, messageId: revertMessageID, directory }, files === false ? [] : getDescendantSessions(sessionId),
+  const { plans: descendants, skipped } = await planRevertTree({ sessionId, messageId: revertMessageID, directory }, files === false ? [] : getDescendantSessions(sessionId),
     descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow, files)
+  onSkippedChildren?.(skipped)
   const stageDescendants = () => stageDescendantReverts(descendants, assertRuntime, async (plan) => (
     await stageAndReadRevert(plan.sessionId, plan.messageId, plan.turns, plan.directory, assertRuntime)
   ).session, mirrorSessionIntoKnownStores)
