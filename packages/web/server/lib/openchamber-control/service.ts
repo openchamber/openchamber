@@ -25,7 +25,7 @@ import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
 import { readWorkSettings } from '../session-work/settings.js';
 import { createWorkMembership } from '../session-work/membership.js';
-import { createSessionListing, positiveInteger } from './session-listing.js';
+import { createSessionListing, positiveInteger, type SessionListingDependencies } from './session-listing.js';
 import { listedSession } from './listed-session.js';
 import { isPinnedMetadata, userStatePatch } from '../session-work/state.js';
 import { z } from 'zod';
@@ -80,7 +80,7 @@ interface ControlSettings {
   agentTerminalToolEnabled?: unknown;
 }
 
-export interface ControlDependencies {
+export interface ControlDependencies extends Pick<SessionListingDependencies, 'listProjectWorktreeDirectories'> {
   readSettingsFromDiskMigrated: () => Promise<ControlSettings | null>;
   sanitizeProjects: (projects: ControlSettings['projects']) => { id: string; path: string; label?: string }[];
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
@@ -229,7 +229,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     now = Date.now,
     isHiddenSession = () => false,
     sessionFoldersStore = null,
-    resolveWorktreeRoot, machineWork = null,
+    resolveWorktreeRoot, listProjectWorktreeDirectories, machineWork = null,
   } = dependencies;
 
   const wait = (duration: number, signal?: AbortSignal) => {
@@ -396,7 +396,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     withArchiveEntry,
     isHiddenSession,
     workMembership,
-    assertSessionExists,
+    assertSessionExists, listProjectWorktreeDirectories,
     sessionService, updateSessionMetadata, boundWaits: dispatchResults,
   });
 

@@ -12,6 +12,7 @@ import type { SessionReportDependencies } from './session-report.js';
 import type { WatchedItem } from '../dispatch-results/bound-wait.js';
 import type { createWorkMembership } from '../session-work/membership.js';
 import type { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
+import { listProjectWorktreeDirectories as listProjectWorktreeDirectoriesDefault } from './project-worktree-directories.js';
 
 type Mutable<Value> = { -readonly [Key in keyof Value]: Value[Key] };
 type Statuses = Awaited<ReturnType<ControlClient['session']['active']>>;
@@ -25,7 +26,7 @@ export const positiveInteger = <Fallback extends number | null>(value: ControlIn
   return number;
 };
 
-interface SessionListingDependencies {
+export interface SessionListingDependencies {
   assertSingleScope: (input: ControlInput) => void;
   resolveReadDirectory: (input: ControlInput, contextDirectory: ControlInput['directory']) => Promise<string | null | undefined>;
   readSessionWorkSettings: () => Promise<{ enabled: boolean; pinnedInWork: boolean; doneHint: boolean }>;
@@ -39,6 +40,7 @@ interface SessionListingDependencies {
   sessionService: Pick<ReturnType<typeof createOpenChamberSessionService>, 'archive'>;
   updateSessionMetadata: SessionReportDependencies['updateSessionMetadata'];
   boundWaits: { readWork: NonNullable<SessionReportDependencies['readWork']>; boundWait: (sessionId: string) => WatchedItem[] | null } | null;
+  listProjectWorktreeDirectories?: ((projectDirectory: string) => Promise<string[]>) | null | undefined;
 }
 
 export const createSessionListing = ({
@@ -55,6 +57,7 @@ export const createSessionListing = ({
   sessionService,
   updateSessionMetadata,
   boundWaits,
+  listProjectWorktreeDirectories = listProjectWorktreeDirectoriesDefault,
 }: SessionListingDependencies) => {
   const FILTERED_PAGE_SIZE = 200;
   const { report } = createSessionReport({
@@ -81,11 +84,26 @@ export const createSessionListing = ({
     const owner = peers && caller ? sessionParentId(await assertSessionExists(await getClient(), caller)) : caller;
     if (peers && !owner) throw new OpenChamberControlError('peers needs a session another agent on this machine runs; this one has no such owner', 400);
     const terms = (asNonEmptyString(input.query) ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-    const scoped = Boolean(asNonEmptyString(input.projectId) || asNonEmptyString(input.directory));
+    const projectID = asNonEmptyString(input.projectId);
+    const scoped = Boolean(projectID || asNonEmptyString(input.directory));
     const owned = mine || peers;
     const filtered = inWork || busy || leads || owned;
     const everywhere = filtered && !scoped;
     const directory = everywhere ? null : await resolveReadDirectory(input, contextDirectory);
+    const directories: Array<string | null | undefined> = [directory];
+    if (!everywhere && projectID && directory && listProjectWorktreeDirectories) {
+      const extraDirectories = await listProjectWorktreeDirectories(directory).catch((error) => {
+        console.warn('[session.list] could not read linked worktrees:', error instanceof Error ? error.message : String(error));
+        return [];
+      });
+      const seenDirectories = new Set([directory]);
+      for (const rawCandidate of extraDirectories) {
+        const candidate = asNonEmptyString(rawCandidate);
+        if (!candidate || seenDirectories.has(candidate)) continue;
+        seenDirectories.add(candidate);
+        directories.push(candidate);
+      }
+    }
     const limit = positiveInteger(input.limit, filtered ? null : 10, 'limit');
     const { enabled: workEnabled, pinnedInWork, doneHint } = await readSessionWorkSettings();
     if (inWork && !workEnabled) throw new OpenChamberControlError('In work is turned off in Settings', 409);
@@ -97,48 +115,58 @@ export const createSessionListing = ({
     const runningCount = busy ? Object.keys(statuses ?? {}).length : 0;
 
     const collected: ListedSession[] = [];
-    const full = () => limit !== null && collected.length >= limit;
-    const seenCursors = new Set();
     const seenSessionIds = new Set();
     let runningSeen = 0;
-    let cursor;
-    while (!(busy && runningSeen >= runningCount)) {
-      const listInput: Mutable<SessionListInput> = {};
-      if (directory) listInput.directory = directory;
-      if (input.children !== true) listInput.parentID = null;
-      if (filtered || terms.length > 0) listInput.limit = FILTERED_PAGE_SIZE;
-      if (cursor) listInput.cursor = cursor;
-      const response = await client.session.list(listInput);
-      const page = await Promise.all((Array.isArray(response?.data) ? response.data : []).map(withArchiveEntry));
-      for (const record of page) {
-        const id = asNonEmptyString(record?.id);
-        if (isHiddenSession(id, record)) continue;
-        if (owned && !(isOperatorChildSession(record) && sessionParentId(record) === owner && id !== (peers ? caller : null))) continue;
-        if (!owned && input.children !== true && isListedAsChild(record)) continue;
-        if (id) {
-          if (seenSessionIds.has(id)) continue;
-          seenSessionIds.add(id);
+    for (const targetDirectory of directories) {
+      if (busy && runningSeen >= runningCount) break;
+      const directoryClient = targetDirectory === directory ? client : await getClient(targetDirectory ?? '');
+      const seenCursors = new Set();
+      let directoryCollected = 0;
+      let cursor;
+      while (!(busy && runningSeen >= runningCount)) {
+        if (limit !== null && directoryCollected >= limit) break;
+        const listInput: Mutable<SessionListInput> = {};
+        if (targetDirectory) listInput.directory = targetDirectory;
+        if (input.children !== true) listInput.parentID = null;
+        if (filtered || terms.length > 0) listInput.limit = FILTERED_PAGE_SIZE;
+        if (cursor) listInput.cursor = cursor;
+        const response = await directoryClient.session.list(listInput);
+        const page = await Promise.all((Array.isArray(response?.data) ? response.data : []).map(withArchiveEntry));
+        for (const record of page) {
+          const id = asNonEmptyString(record?.id);
+          if (isHiddenSession(id, record)) continue;
+          if (owned && !(isOperatorChildSession(record) && sessionParentId(record) === owner && id !== (peers ? caller : null))) continue;
+          if (!owned && input.children !== true && isListedAsChild(record)) continue;
+          if (id) {
+            if (seenSessionIds.has(id)) continue;
+            seenSessionIds.add(id);
+          }
+          const running = Boolean(id && statuses?.[id]);
+          if (running) runningSeen += 1;
+          if (input.all !== true && record?.time?.archived) continue;
+          if (busy && !running) continue;
+          if (leads && !isLead(record)) continue;
+          if (terms.length > 0) {
+            const title = (asNonEmptyString(record?.title) ?? '').toLowerCase();
+            if (!terms.every((term) => title.includes(term))) continue;
+          }
+          const session = listedSession(record, workEnabled ? { membership: workMembership, pinnedInWork, doneHint } : null);
+          if (inWork && !session.inWork) continue;
+          const childReport = mine ? sessionReportMetadataSchema.safeParse(record.metadata).data ?? null : null;
+          collected.push(childReport ? { ...session, report: reportForSessionList(childReport, id ? boundWaits?.boundWait(id) ?? null : null) } : session);
+          directoryCollected += 1;
+          if (limit !== null && directoryCollected >= limit) break;
         }
-        const running = Boolean(id && statuses?.[id]);
-        if (running) runningSeen += 1;
-        if (input.all !== true && record?.time?.archived) continue;
-        if (busy && !running) continue;
-        if (leads && !isLead(record)) continue;
-        if (terms.length > 0) {
-          const title = (asNonEmptyString(record?.title) ?? '').toLowerCase();
-          if (!terms.every((term) => title.includes(term))) continue;
-        }
-        const session = listedSession(record, workEnabled ? { membership: workMembership, pinnedInWork, doneHint } : null);
-        if (inWork && !session.inWork) continue;
-        const childReport = mine ? sessionReportMetadataSchema.safeParse(record.metadata).data ?? null : null;
-        collected.push(childReport ? { ...session, report: reportForSessionList(childReport, id ? boundWaits?.boundWait(id) ?? null : null) } : session);
-        if (full()) break;
+        if (limit !== null && directoryCollected >= limit) break;
+        const next = asNonEmptyString(response?.cursor?.next);
+        if (!next || page.length === 0 || seenCursors.has(next)) break;
+        seenCursors.add(next);
+        cursor = next;
       }
-      if (full()) break;
-      const next = asNonEmptyString(response?.cursor?.next);
-      if (!next || page.length === 0 || seenCursors.has(next)) break;
-      seenCursors.add(next);
-      cursor = next;
+    }
+    if (directories.length > 1) {
+      collected.sort((left, right) => (right.updated ?? 0) - (left.updated ?? 0));
+      if (limit !== null && collected.length > limit) collected.length = limit;
     }
 
     const sessions = wantStatus

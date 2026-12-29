@@ -257,9 +257,8 @@ export const createSessionOwnershipIndex = (
     return root && projectOwner && nodeId && scopeDirectory ? { projectId: projectOwner.projectId, projectRoot: projectOwner.projectRoot, scopeDirectory, kind: 'node', nodeId, checkoutDirectory: root } : null;
   };
 
-  const resolveFallbackOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
+  const resolveFallbackOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null, canonicalOwner: DirectoryOwner | null): DirectoryOwner | null => {
     if (isVSCode) return null;
-    const canonicalOwner = canonicalOwnerByOpenCodeProjectId.get(getOpenCodeProjectId(session) ?? '') ?? null;
     if (nodeIdOfLocation(sessionDirectory)) return resolveNodeWorktreeOwner(session, sessionDirectory) ?? (sessionDirectory && goneDirectories.has(sessionDirectory) ? canonicalOwner : null);
     return canonicalOwner;
   };
@@ -272,6 +271,14 @@ export const createSessionOwnershipIndex = (
     for (const session of input) {
       const sessionDirectory = resolveSessionDirectory(session);
       const exactOwner = resolveOwner(sessionDirectory);
+      const exactDirectoryOwner = sessionDirectory ? ownerByDirectory.get(sessionDirectory) : undefined;
+      const canonicalOwner = canonicalOwnerByOpenCodeProjectId.get(getOpenCodeProjectId(session) ?? '') ?? null;
+      const preferredOwner = exactOwner?.kind === 'project'
+        && exactOwner !== exactDirectoryOwner
+        && canonicalOwner
+        && canonicalOwner.projectRoot.length > exactOwner.projectRoot.length
+        ? canonicalOwner
+        : exactOwner;
       const association = !exactOwner && !isVSCode && !session.time?.archived && !session.parentID
         ? nestedSessionOwners?.get(session.id)
         : undefined;
@@ -280,10 +287,10 @@ export const createSessionOwnershipIndex = (
         && projectByRoot.get(association.projectRoot)?.id === association.projectId
         ? ownerByDirectory.get(association.projectRoot)
         : null;
-      const nestedWorktreeOwner = exactOwner?.nodeId && sessionDirectory && machineWorktrees.rootOf(sessionDirectory)
+      const nestedWorktreeOwner = preferredOwner?.nodeId && sessionDirectory && machineWorktrees.rootOf(sessionDirectory)
         ? resolveNodeWorktreeOwner(session, sessionDirectory)
         : null;
-      const owner = nestedWorktreeOwner ?? exactOwner ?? associationOwner ?? resolveFallbackOwner(session, sessionDirectory);
+      const owner = nestedWorktreeOwner ?? preferredOwner ?? associationOwner ?? resolveFallbackOwner(session, sessionDirectory, canonicalOwner);
       if (!owner) continue;
       bySessionId.set(session.id, owner);
       const projectSessions = target.get(owner.projectId);
