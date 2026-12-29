@@ -438,10 +438,13 @@ test('a quote hint is drawn in the interface language with a literal escape, and
   expect(host.textContent).toContain(hint);
   expect(hint).toContain('\\"');
   expect(reported).toEqual([[STRAY_QUOTE_ERROR]]);
-  await show('reply', 'root = Stack([Text("Press "Save" now"), Badge("draft", "info")])', { kind: 'reply', submit: null, answered: null });
+  await show('reply', 'root = Stack([Text("Keep, "Drop" now"), Badge("draft", "info")])', { kind: 'reply', submit: null, answered: null });
   expect(host.textContent).toContain('draft');
   expect(host.textContent).toContain(hint);
   expect(host.textContent).not.toContain(STRAY_QUOTE_ERROR);
+  await show('chart', 'root = Stack([BarChart(["Team "A" today","B"],[Series("Sales",[6,3])])])', { kind: 'reply', submit: null, answered: null });
+  expect(host.textContent).toContain('Team "A" today');
+  expect(host.textContent).not.toContain(hint);
 });
 
 test('an unused definition does not stop the block from drawing and is named under it', async () => {

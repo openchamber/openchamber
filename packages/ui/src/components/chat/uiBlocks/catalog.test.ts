@@ -108,9 +108,24 @@ describe('parseUiBlock', () => {
     expect(parseUiBlock('root = Stack([Text("Use "a", "b" or c")])', true)).toEqual(cut);
     expect(parseUiBlock('root = Stack([Text("Open "#7500" now")])', true)).toEqual(cut);
     expect(parseUiBlock('root = Stack([Text("Open "https://a.dev/b" now")])', true)).toEqual(cut);
-    const parsed = parseUiBlock('root = Stack([Text("Press "Save" now"), Badge("draft", "info")])', true, true);
+    const parsed = parseUiBlock('root = Stack([Text("Keep, "Drop" now"), Badge("draft", "info")])', true, true);
     if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
     expect(parsed.dropped).toEqual([STRAY_QUOTE_ERROR]);
+  });
+
+  test('finished replies recover quoted labels and series without changing the chart data', () => {
+    for (const chart of ['LineChart', 'BarChart', 'Heatmap']) {
+      const source = `root = Stack([chart])\nchart = ${chart}(["Team "Альфа" today","Feb"], [Series("Plan "A"",[3,5])])`;
+      const expected = parseUiBlock(source.replace('"Альфа"', '\\"Альфа\\"').replace('"A"', '\\"A\\"'), true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(source, true, true)).toEqual(expected);
+      expect(parseUiBlock(source, true).kind).toBe('invalid');
+    }
+  });
+
+  test('ambiguous separators and interactive replies keep their diagnostics', () => {
+    expect(parseUiBlock('root = Stack([Text("Keep, "Drop" now")])', true, true)).toMatchObject({ dropped: [STRAY_QUOTE_ERROR] });
+    expect(parseUiBlock('root = Stack([Text("Press "Save" now"), Button("OK")])', true, true)).toEqual({ kind: 'invalid', errors: [STRAY_QUOTE_ERROR] });
   });
 
   test('an error the quote did not cause stays, on a page and under a partial reply', () => {

@@ -297,7 +297,12 @@ export function parseUiBlock(source: string, complete: boolean, salvage = false,
   }
   const escaped = complete && errors.length ? escapeStrayQuotes(source) : null;
   if (escaped === null) return parsed;
-  const remaining = parseProblems(parseProgram(escaped, complete, salvage, extensions));
+  const repaired = parseProgram(escaped.source, complete, salvage, extensions);
+  const remaining = parseProblems(repaired);
+  if (salvage && escaped.paired && repaired.kind === 'ready' && !remaining.length && !repaired.unused.length
+    && withoutComments(escaped.source) !== null && !asksSomething(escaped.source) && !answeringFrame(repaired.root, extensions)) {
+    return repaired;
+  }
   if (remaining.includes(INCOMPLETE_ERROR)) return parsed;
   const unmatched = [...remaining];
   const unchanged = errors.every((error) => {
