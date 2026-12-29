@@ -3,7 +3,7 @@ import { updateDesktopSettings } from '@/lib/persistence';
 import { createWorkstreamId, WORKSTREAM_NAME_MAX, WORKSTREAMS_MAX, type Workstream } from '@/lib/workstreams';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 
-export type WorkstreamSessionTarget = { directory: string; sessionId: string };
+type WorkstreamSessionTarget = { directory: string; sessionId: string };
 
 type WorkstreamsUiState = {
   createRequest: { target: WorkstreamSessionTarget | null } | null;

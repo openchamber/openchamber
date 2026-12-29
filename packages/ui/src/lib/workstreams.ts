@@ -13,7 +13,7 @@ const workstreamArchivedAtSchema = z.unknown().transform((value): number | undef
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 ));
 
-export const workstreamSchema = z.object({
+const workstreamSchema = z.object({
   id: workstreamIdSchema,
   name: workstreamNameSchema,
   archivedAt: workstreamArchivedAtSchema.optional(),
