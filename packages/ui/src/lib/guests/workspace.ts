@@ -20,7 +20,9 @@ import { requestGuestSessionFocus } from '@/lib/router/messageFocus';
 import { openSessionInOwner } from '@/lib/contextWindow/panel';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { checkoutHoldsDirectory, checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
-import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { isOpencodeNotFound, opencodeClient } from '@/lib/opencode/client';
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { admitUnlistedSession } from '@/sync/unlisted-session';
 import { requestGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useUIStore } from '@/stores/useUIStore';
 import { computeSessionTokenTotals } from '@/components/chat/work-status/contextUsage';
@@ -241,18 +243,33 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
   return () => { current.listeners.delete(listener); if (current.listeners.size === 0) current.dispose(); };
 };
 
+const resolveUnlistedGuestSessionDirectory = async (sessionId: string): Promise<string> => {
+  const activeDirectory = useSessionUIStore.getState().currentSessionDirectory ?? opencodeClient.getDirectory();
+  const isCurrentRuntime = captureRuntimeInstance();
+  try {
+    const admitted = await admitUnlistedSession(sessionId, { activeDirectory }, isCurrentRuntime);
+    if (admitted) return admitted;
+  } catch (error) {
+    if (!isOpencodeNotFound(error)) {
+      throw new HostRequestError('HOST_UNAVAILABLE', 'Could not look up the session.');
+    }
+  }
+  throw new HostRequestError('NO_SESSION', 'Session is not available.');
+};
+
 export const openGuestSession = async (sessionId: string, messageId?: string, afterOpen?: () => void): Promise<void> => {
-  const session = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
-  if (!session?.directory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
+  const existing = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
+  const directory = existing?.directory ?? await resolveUnlistedGuestSessionDirectory(sessionId);
   const decision = await requestGuestPageLeave();
   if (!decision.allowed) {
     throw new HostRequestError('HOST_REJECTED', 'The user chose to stay on the current page with unsaved changes.');
   }
   const latest = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
-  if (!latest?.directory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
+  const targetDirectory = latest?.directory ?? (useGlobalSessionsStore.getState().hasLoaded ? undefined : directory);
+  if (!targetDirectory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
   decision.run(() => {
     requestGuestSessionFocus(sessionId, messageId);
-    useSessionUIStore.getState().setCurrentSession(sessionId, latest.directory);
+    useSessionUIStore.getState().setCurrentSession(sessionId, targetDirectory);
     useUIStore.getState().closeMainSurfaces();
   });
   if (afterOpen) afterDelay(0, () => decision.run(afterOpen));

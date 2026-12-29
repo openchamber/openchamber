@@ -7,14 +7,15 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { ChildStoreManager } from '@/sync/child-store';
 import { setSyncRefs } from '@/sync/sync-refs';
-import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
+import { createRuntimeOpencodeClient, OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
+import { HostRequestError } from '@openchamber/sdk';
 import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
 import { applySessionEventToGlobalSessions } from '@/sync/session-event-router';
 import { applySessionLiveWorkEvents, resetSessionLiveWork } from '@/sync/session-live-work';
 import { applyGlobalBlockingRequestEvents, applyWaitingPageEvent, readHostBlockingRequestsSnapshot, resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import type { OpenCodeEvent } from '@opencode/client';
 import { translateWireEvent } from '@/lib/opencode/events';
-import { projectSession, readGuestWorkspace, observeGuestWorkspace } from './workspace';
+import { openGuestSession, projectSession, readGuestWorkspace, observeGuestWorkspace } from './workspace';
 import { guestMay } from './capabilities';
 
 const session = (id: string, directory: string): Session => ({
@@ -427,5 +428,48 @@ describe('extension workspace projection', () => {
     expect(projectSession(linked('desk'), 'p', 'desk', worktrees).items).toEqual([{ id: 'T1' }]);
     expect(projectSession(linked('desk'), 'p', 'desk', worktrees, nodeId).items).toEqual([{ id: 'T1' }]);
     expect(projectSession(linked(panel), 'p', 'desk', worktrees, 'ffffffffffff').items).toEqual([]);
+  });
+});
+
+describe('openGuestSession unlisted fallback', () => {
+  test('fetches and opens an unlisted session that exists on the server', async () => {
+    const remote = session('unlisted-worktree-session', '/b-tree');
+    const getUnscoped = spyOn(opencodeClient, 'getSessionUnscoped').mockResolvedValue(remote);
+    const setCurrent = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockResolvedValue(undefined);
+    try {
+      await openGuestSession(remote.id);
+      expect(getUnscoped.mock.calls).toEqual([[remote.id]]);
+      expect(useGlobalSessionsStore.getState().entityById.get(remote.id)?.directory).toBe('/b-tree');
+      expect(setCurrent.mock.calls).toEqual([[remote.id, '/b-tree']]);
+    } finally {
+      setCurrent.mockRestore();
+      getUnscoped.mockRestore();
+    }
+  });
+
+  test('rejects with NO_SESSION when the server does not have the session', async () => {
+    const getUnscoped = spyOn(opencodeClient, 'getSessionUnscoped').mockRejectedValue(
+      new OpencodeApiError('session.get', 'Session not found', { status: 404 }),
+    );
+    try {
+      const error = await openGuestSession('missing-session').then(() => null, (cause: unknown) => cause);
+      expect(error).toBeInstanceOf(HostRequestError);
+      expect(error instanceof HostRequestError ? error.code : null).toBe('NO_SESSION');
+    } finally {
+      getUnscoped.mockRestore();
+    }
+  });
+
+  test('rejects with HOST_UNAVAILABLE on non-404 server lookup failures', async () => {
+    const getUnscoped = spyOn(opencodeClient, 'getSessionUnscoped').mockRejectedValue(
+      new OpencodeApiError('session.get', 'Internal error', { status: 500 }),
+    );
+    try {
+      const error = await openGuestSession('error-session').then(() => null, (cause: unknown) => cause);
+      expect(error).toBeInstanceOf(HostRequestError);
+      expect(error instanceof HostRequestError ? error.code : null).toBe('HOST_UNAVAILABLE');
+    } finally {
+      getUnscoped.mockRestore();
+    }
   });
 });
