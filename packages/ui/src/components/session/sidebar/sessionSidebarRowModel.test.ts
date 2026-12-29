@@ -130,30 +130,35 @@ describe('buildSessionSidebarRowModel', () => {
     expect(rows.map((row) => row.kind === 'caption' ? row.label : row.kind)).toEqual(['activity-header', 'Release', 'project-header', 'session']);
   });
 
-  test('archived workstreams move under the archived caption and can be restored from the menu', () => {
+  test('archived workstreams are separate from active ones and the archived caption can collapse', () => {
     const input = args([project([group([node('a')])])]);
     input.blocks = [
       {
         kind: 'workstreams',
-        workstreams: [
-          { id: 'w1', name: 'Active', entries: [] },
-          { id: 'w2', name: 'Old', archivedAt: 10, entries: [] },
-        ],
+        workstreams: [{ id: 'w1', name: 'Active', entries: [] }],
       },
       { kind: 'projects' },
+      {
+        kind: 'workstreams-archived',
+        workstreams: [{ id: 'w2', name: 'Old', archivedAt: 10, entries: [] }],
+      },
     ];
     const rows = buildSessionSidebarRowModel(input).rows;
-    expect(rows.map((row) => row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstream:w1', 'workstreams-archived', 'workstream:w2', 'project-header', 'session']);
+    expect(rows.map((row) => row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstream:w1', 'project-header', 'session', 'workstreams-archived', 'workstream:w2']);
 
     input.collapsedActivities = new Set(['workstreams-archived']);
     const collapsed = buildSessionSidebarRowModel(input).rows;
-    expect(collapsed.map((row) => row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstream:w1', 'workstreams-archived', 'project-header', 'session']);
-    expect(collapsed[2]).toMatchObject({ collapsed: true });
+    expect(collapsed.map((row) => row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstream:w1', 'project-header', 'session', 'workstreams-archived']);
+    expect(collapsed.at(-1)).toMatchObject({ collapsed: true });
 
-    input.blocks = [{ kind: 'workstreams', workstreams: [{ id: 'w2', name: 'Old', archivedAt: 10, entries: [] }] }];
+    input.blocks = [
+      { kind: 'workstreams', workstreams: [] },
+      { kind: 'projects' },
+      { kind: 'workstreams-archived', workstreams: [{ id: 'w2', name: 'Old', archivedAt: 10, entries: [] }] },
+    ];
     input.collapsedActivities = new Set();
     const onlyArchived = buildSessionSidebarRowModel(input).rows;
-    expect(onlyArchived.map((row) => row.kind === 'empty' ? row.emptyKind : row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstreams', 'workstreams-archived', 'workstream:w2']);
+    expect(onlyArchived.map((row) => row.kind === 'empty' ? row.emptyKind : row.kind === 'caption' ? row.caption : row.kind)).toEqual(['activity-header', 'workstreams', 'project-header', 'session', 'workstreams-archived', 'workstream:w2']);
   });
 
   test('Sessions keeps space and machine worktree rows grouped, including machine pins', () => {

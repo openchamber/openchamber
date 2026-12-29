@@ -113,16 +113,22 @@ export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups
       ? { kind: 'project-group', id: section.id, name: section.name, projectIds: membership.projectGroups.get(section.id) ?? [], hideWhenEmpty: section.hideWhenEmpty, preview }
       : { kind: 'custom', id: section.id, name: section.name, entries: entriesById.get(section.id) ?? NO_ENTRIES, hideWhenEmpty: section.hideWhenEmpty, preview, pending: focus ? focusPending : undefined }
   );
+  const activeWorkstreams = (workstreams ?? []).filter((workstream) => workstream.archivedAt === undefined);
+  const archivedWorkstreams = (workstreams ?? []).filter((workstream) => workstream.archivedAt !== undefined);
+  const workstreamsShown = sections.some((section) => section.kind === 'workstreams');
+  const archivedWorkstreamBlock: SessionSidebarBlock[] = workstreamsShown && archivedWorkstreams.length > 0
+    ? [{ kind: 'workstreams-archived', workstreams: archivedWorkstreams }]
+    : [];
   const hubBlocks = sections.map((section): SessionSidebarBlock => {
     switch (section.kind) {
       case 'pages': return { kind: 'pages', pages };
       case 'projects': return { kind: 'projects', excludedProjectIds: membership.claimedProjectIds };
-      case 'workstreams': return { kind: 'workstreams', workstreams: workstreams ?? [] };
+      case 'workstreams': return { kind: 'workstreams', workstreams: activeWorkstreams };
       case 'custom': return customBlock(section);
       default: return { kind: section.kind };
     }
   });
-  if (computers.length === 0) return hubBlocks;
+  if (computers.length === 0) return [...hubBlocks, ...archivedWorkstreamBlock];
   const computerBlocks = computers.flatMap((computer): SessionSidebarBlock[] => {
     const blocks = computer.sections.flatMap((section): SessionSidebarBlock[] => {
       switch (section.kind) {
@@ -150,12 +156,13 @@ export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups
       ? [{ kind: 'computer', nodeId: computer.nodeId, name: computer.name || names.machine }, ...blocks]
       : [];
   });
-  if (computerBlocks.length === 0) return hubBlocks;
+  if (computerBlocks.length === 0) return [...hubBlocks, ...archivedWorkstreamBlock];
   const pagesLead = sections[0]?.kind === 'pages' ? 1 : 0;
   return [
     ...hubBlocks.slice(0, pagesLead),
     { kind: 'computer', nodeId: null, name: names.hub },
     ...hubBlocks.slice(pagesLead),
     ...computerBlocks,
+    ...archivedWorkstreamBlock,
   ];
 };
