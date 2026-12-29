@@ -17,7 +17,10 @@ belong to `../DOCUMENTATION.md`.
   are recorded only when their value changes. User overrides remove their
   names from that record.
 - AppImage cleanup removes launcher-added directories and launcher-created
-  empty library/data entries. Empty PATH entries and system XDG defaults stay.
+  empty library/data entries, including entries under a previous instance's
+  `/tmp/.mount_*` mount left in the environment by an auto-update relaunch;
+  entries under the current mount that the launcher did not add stay. Empty
+  PATH entries and system XDG defaults stay.
   `ARGV0` changes zsh's external-command argv and can break virtual environments.
   Bun's native environment may retain it after a JavaScript deletion, so Linux
   also attempts libc `unsetenv`. Missing FFI support remains harmless.
