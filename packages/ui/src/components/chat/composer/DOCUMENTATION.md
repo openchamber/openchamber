@@ -2990,8 +2990,9 @@ Three publishers feed the store:
 
 - **The agent's question** (`SessionReplyOptions`). The sentence the ready replies
   answer, with `tone: 'question'`: an info-colored fill without an underline or a popover,
-  because there is no comment to open. It stays while the replies are hidden and
-  goes with the next turn or a dismissal.
+  because there is no comment to open. A quote alone never gets a highlight.
+  At least one nonempty suggested reply must be available. The mark stays
+  while typing temporarily hides the buttons and goes with the next turn or a dismissal.
   In a chat shown before its column opens, `column/EarlyQuestionHighlight.tsx`
   paints it until the column's layer does.
   Its fill is stronger in a dark theme through the `--oc-chat-question-tint` variable.
