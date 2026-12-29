@@ -19,7 +19,6 @@ function palette(dark: boolean) {
     '--code': syntax.base.background,
     '--green': 'var(--md-syntax-inserted)',
     '--red': 'var(--md-syntax-deleted)',
-    // Match the row mixes in pierreDiffTint.ts.
     '--add': `color-mix(in lab,var(--code) ${dark ? 90 : 91}%,var(--green))`,
     '--del': `color-mix(in lab,var(--code) ${dark ? 91.5 : 94}%,var(--red))`,
   };

@@ -243,8 +243,6 @@ const diffLines = (patch: string): ExportLine[] => {
       continue;
     }
     if (old === undefined) continue;
-    // diff.suppressBlankEmpty omits the space on blank context lines.
-    // Only count those inside the hunk, never the patch's trailing newlines.
     if (line === '' ? old >= oldEnd || current >= currentEnd : !/^[ +-]/.test(line)) continue;
     const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : 'ctx';
     rows.push({ kind, text: line.slice(1), old: kind === 'add' ? '' : old++, current: kind === 'del' ? '' : current++, gap });
@@ -261,13 +259,12 @@ const htmlRuns = (runs: ExportRun[], highlight: PatchHighlighter): string => run
   try {
     painted = highlight?.(run.path, rows);
   } catch {
-    // A lexer failure leaves the original escaped patch intact.
+    painted = undefined;
   }
   const width = rows.reduce((max, row) => Math.max(max, String(row.old).length, String(row.current).length), 2);
   const lines = rows
     .map(({ kind, old, current, text, gap }, index) => {
       const numbers = `${String(old).padStart(width)}  ${String(current).padStart(width)}`;
-      // Browsers omit empty blocks from a copied selection.
       const content = text ? painted?.get(index) ?? escapeHtml(text) : '<br>';
       return `<span class="${kind}${gap ? ' gap' : ''}" data-lines="${numbers}">${content}</span>`;
     })

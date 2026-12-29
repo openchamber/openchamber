@@ -14,7 +14,6 @@ export async function loadPatchHighlighter() {
     const rendered = new Map<number, string>();
     if (lang === 'text') return rendered;
 
-    // Parse each side separately so deleted delimiters cannot affect the new code.
     const paint = (indices: number[], old: boolean) => {
       if (!indices.length || (old && !indices.some(i => lines[i].kind === 'del'))) return;
       const code = indices.map(i => lines[i].text).join('\n');
