@@ -36,6 +36,7 @@ mock.module('vscode', () => ({
     get workspaceFolders() {
       return currentWorkspaceFolders;
     },
+    getWorkspaceFolder: (uri) => currentWorkspaceFolders.find((folder) => uri.fsPath.startsWith(folder.uri.fsPath)),
     updateWorkspaceFolders,
   },
   Uri: {
@@ -150,6 +151,20 @@ describe('VS Code system bridge editor:openFile', () => {
       { scheme: 'file', fsPath: '/workspace/source.ts' },
       { selection: new Range(position, position) },
     );
+  });
+
+  test('reveals only workspace folders in Explorer', async () => {
+    const folder = { scheme: 'file', fsPath: import.meta.dir };
+    const file = { scheme: 'file', fsPath: import.meta.path };
+    const open = ({ fsPath }) => handleSystemBridgeMessage({ id: 'open', type: 'editor:openFile', payload: { path: fsPath } }, undefined, deps);
+
+    currentWorkspaceFolders = [{ name: 'src', uri: folder }];
+    await open(folder);
+    await open(file);
+    currentWorkspaceFolders = [];
+    await open(folder);
+
+    expect(executeCommand.mock.calls).toEqual([['revealInExplorer', folder], ['vscode.open', file, {}], ['vscode.open', folder, {}]]);
   });
 });
 

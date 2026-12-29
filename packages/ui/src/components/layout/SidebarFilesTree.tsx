@@ -34,6 +34,7 @@ import { useFileTreeGitMarks } from './sidebarFilesTree/useFileTreeGitMarks';
 import { useFileTreeListing } from './sidebarFilesTree/useFileTreeListing';
 import { useFileTreeOpening } from './sidebarFilesTree/useFileTreeOpening';
 import { useFileTreeToggle } from './sidebarFilesTree/useFileTreeToggle';
+import { useFileTreeDirectoryReveal } from '@/hooks/useFileTreeDirectoryReveal';
 import { useVirtualFileTree } from './sidebarFilesTree/useVirtualFileTree';
 import { useFileReveal } from '@/hooks/useFileReveal';
 import { useInitializeOpenInApps } from '@/components/views/files/useFileOpenInApps';
@@ -81,7 +82,9 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
   const expandedPathSet = React.useMemo(() => new Set(expandedPaths), [expandedPaths]);
   const selectedPath = useFilesViewTabsStore((state) => (root ? (state.byRoot[root]?.selectedPath ?? null) : null));
   const expandPath = useFilesViewTabsStore((state) => state.expandPath);
+  const expandPaths = useFilesViewTabsStore((state) => state.expandPaths);
   const collapseAllExpandedPaths = useFilesViewTabsStore((state) => state.collapseAllExpandedPaths);
+  const [shownFolders] = React.useState(() => new Set<string>());
   const contextTabs = useUIStore((state) => (panelRoot ? (state.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelRoot)]?.tabs ?? EMPTY_CONTEXT_TABS) : EMPTY_CONTEXT_TABS));
   const openContextFilePaths = React.useMemo(() => new Set(
     contextTabs
@@ -96,7 +99,10 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
     showHidden,
     showGitignored,
     expandedPaths,
+    shownFolders,
   });
+  const selectedDirectoryPath = useFileTreeDirectoryReveal({ root, panelRoot, selectedPath, shownFolders, expandPaths, refreshRoot, setSearchQuery });
+  const highlightedPath = selectedDirectoryPath ?? selectedPath;
   const { searchResults, searching } = useFileNameSearch({
     visible,
     currentDirectory,
@@ -166,7 +172,7 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
     childrenByDir,
     expandedPathSet,
     loadErrorsByDir,
-    selectedPath,
+    selectedPath: highlightedPath,
     moveDragPath,
     slidingRowPaths,
     treeListRef,
@@ -183,7 +189,7 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
         node={node}
         root={root}
         isExpanded={isExpanded}
-        isActive={selectedPath === node.path}
+        isActive={highlightedPath === node.path}
         isBrowserClient={isBrowserClient}
         depth={depth}
         isOpen={!isDir && openContextFilePaths.has(node.path)}

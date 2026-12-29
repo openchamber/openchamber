@@ -72,6 +72,7 @@ export const createContextTabActions: UIStoreSlice<
   | 'openContextDiff'
   | 'openCommentLocation'
   | 'openContextFile'
+  | 'openContextDirectory'
   | 'openContextFileAtLine'
   | 'openContextOverview'
   | 'openContextPreview'
@@ -315,6 +316,7 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
+    set({ pendingDirectoryReveal: null });
     get().setPendingFileFocusPath(normalizedFilePath);
     get().setPendingFileNavigation(null);
     if (options?.expanded) {
@@ -324,6 +326,25 @@ export const createContextTabActions: UIStoreSlice<
         get().toggleContextPanelExpanded(normalizedDirectory, zone);
       }
     }
+  },
+
+  openContextDirectory: (directory, path, hiddenFolder) => {
+    const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
+    const normalizedPath = normalizeContextTargetPath(path);
+    if (!normalizedDirectory || !normalizedPath) {
+      return;
+    }
+
+    const state = get();
+    if (!shownContextModes(state.contextPanelByDirectory[normalizedDirectory], state.contextSurfaceZones).has('file')) {
+      state.openContextSurface(normalizedDirectory, 'file');
+    }
+    set({
+      contextEditorTreeVisible: true,
+      pendingFileFocusPath: null,
+      pendingFileNavigation: null,
+      pendingDirectoryReveal: { directory: normalizedDirectory, path: normalizedPath, hiddenFolder },
+    });
   },
 
   openContextFileAtLine: (directory, filePath, line, column, options) => {
@@ -336,6 +357,7 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
+    set({ pendingDirectoryReveal: null });
     get().setPendingFileFocusPath(null);
     get().setPendingFileNavigation({
       path: normalizedFilePath,

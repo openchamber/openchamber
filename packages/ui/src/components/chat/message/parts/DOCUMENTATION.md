@@ -19,6 +19,7 @@ Use this doc when you ask an agent to change tool/header/description behavior.
     The file keeps the name of the grouped Activity block it used to hold.
   - Contains static tool short description logic (`getToolShortDescription`).
   - If you want to change how `read/grep/perplexity/webfetch/...` look in compact mode, edit here.
+  - `openStaticToolFile` opens Read and skill paths for both renderers. It reveals a project folder in the Files tree or the mobile browser, and VS Code picks the editor or Explorer itself. Neither list leaves the project, so a folder outside it opens as a file does and shows that error.
 
 - `ToolPart.tsx`
   - The entry of expandable tool rows (shell/edit/write/question/subagent + fallback). It only composes: it picks the row for the call (`BackgroundShellToolPartContent`, `SubagentToolPartContent`, `ShellToolPartContent` or `ToolPartContent`) and wraps it in `ToolPartErrorBoundary`.

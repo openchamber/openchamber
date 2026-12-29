@@ -48,7 +48,7 @@ function readEntry() {
     let context: NativeContext;
     button.onclick = (event) => {
         stopClick(event);
-        openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path, current.offset);
+        void openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path, current.offset);
     };
     imageButton.onclick = (event) => {
         stopClick(event);
@@ -123,7 +123,7 @@ function skillEntry() {
     let context: NativeContext;
     node.onclick = (event) => {
         stopClick(event);
-        if (current.path) openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path);
+        if (current.path) void openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path);
         else openSkillSettings(current.name, context.directory);
     };
     return (entry: typeof current, nextContext: NativeContext) => {

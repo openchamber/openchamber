@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
 import { SyncProvider } from '@/sync/sync-context';
+import { FilesystemError } from '@/lib/api/files-errors';
+import { useUIStore } from '@/stores/useUIStore';
+import { openStaticToolFile } from '@/components/chat/message/parts/staticToolDetails';
 
 const installDom = () => {
   const win = new Window({ url: 'http://localhost' });
@@ -123,5 +126,69 @@ describe('mobile Files row menus', () => {
     await longPress('beta.ts');
     expect(openMenus().length).toBe(1);
     expect(visibleActions()).toEqual(['Copy Path']);
+  });
+
+  test('a read directory opens its browser listing without mounting a file preview', async () => {
+    const { I18nProvider } = await import('@/lib/i18n');
+    const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+    const { createWebAPIs } = await import('../../../web/src/api/index');
+    const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+    const { MobileFilesSurface } = await import('./MobileFilesSurface');
+
+    useDirectoryStore.setState({ currentDirectory: ROOT_DIRECTORY });
+    useUIStore.setState({ pendingDirectoryReveal: null, pendingFileFocusPath: null, pendingFileNavigation: null, contextPanelByDirectory: {} });
+    const listed: string[] = [];
+    let filesOpened = 0;
+    const webApis = createWebAPIs();
+    const apis = {
+      ...webApis,
+      files: {
+        ...webApis.files,
+        statFile: async () => { throw new FilesystemError('Specified path is not a file', { status: 400 }); },
+        listDirectory: async (directory: string, options?: { respectGitignore?: boolean }) => {
+          listed.push(directory);
+          if (directory === `${ROOT_DIRECTORY}/dist`) {
+            return { directory, entries: options?.respectGitignore ? [] : [{ name: 'bundle.js', path: `${directory}/bundle.js`, isDirectory: false }] };
+          }
+          return { directory, entries: directory === `${ROOT_DIRECTORY}/src`
+            ? [{ name: 'index.ts', path: `${ROOT_DIRECTORY}/src/index.ts`, isDirectory: false }]
+            : [{ name: 'src', path: `${ROOT_DIRECTORY}/src`, isDirectory: true }] };
+        },
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        <SyncProvider sdk={SYNC_SDK} directory={ROOT_DIRECTORY}>
+          <I18nProvider>
+            <RuntimeAPIContext.Provider value={apis}>
+              <MobileFilesSurface />
+            </RuntimeAPIContext.Provider>
+          </I18nProvider>
+        </SyncProvider>,
+      );
+    });
+    for (let round = 0; round < 50 && !document.body.textContent?.includes('src'); round += 1) {
+      await act(async () => {});
+    }
+    const read = (path: string) => act(async () => {
+      await openStaticToolFile(ROOT_DIRECTORY, apis, { openChanges: () => {}, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => {}, openPlan: () => {}, openSharedPage: () => {} }, path);
+    });
+    await read('src');
+    for (let round = 0; round < 50 && !document.body.textContent?.includes('index.ts'); round += 1) {
+      await act(async () => {});
+    }
+
+    expect(filesOpened).toBe(1);
+    expect(listed).toContain(`${ROOT_DIRECTORY}/src`);
+    expect(document.body.textContent).toContain('index.ts');
+    expect(useUIStore.getState().pendingFileFocusPath).toBeNull();
+    expect(useUIStore.getState().pendingDirectoryReveal).toBeNull();
+
+    await read('dist');
+    for (let round = 0; round < 50 && !document.body.textContent?.includes('bundle.js'); round += 1) {
+      await act(async () => {});
+    }
+    expect(document.body.textContent).toContain('bundle.js');
   });
 });

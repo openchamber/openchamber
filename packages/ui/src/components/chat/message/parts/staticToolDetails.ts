@@ -1,9 +1,13 @@
 import { z } from 'zod';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
+import { findHiddenFolder } from '@/components/views/files/hiddenFolders';
+import { beginChangedFileOpen, createLatestRequestGate } from '@/components/views/files/openChangedFileWithoutRepository';
 import type { RuntimeAPIs } from '@/lib/api/types';
+import { getDirectoryShowHidden } from '@/lib/directoryShowHidden';
 import { getDirectoryForFilePath, isFilePathWithinDirectory, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { toolDescription } from '@/lib/opencode/tools';
 import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { TurnActivityRecord } from '../../lib/turns/types';
 
 const optionalString = z.string().optional();
@@ -67,25 +71,38 @@ export const getToolShortDescription = (activity: TurnActivityRecord): string | 
     return path === null ? null : path.slice(path.lastIndexOf('/') + 1);
 };
 
-export const openStaticToolFile = (
+const staticToolOpenGate = createLatestRequestGate();
+
+export const openStaticToolFile = async (
     currentDirectory: string,
     runtime: RuntimeAPIs | null,
     mobileActions: MobileAppActions | null,
     filePath: string,
     offset?: number,
-): void => {
+): Promise<void> => {
     const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
     if (!absolutePath) return;
     if (runtime?.editor) {
         void runtime.editor.openFile(absolutePath, offset);
         return;
     }
+    const isCurrent = beginChangedFileOpen(staticToolOpenGate, useSessionUIStore.getState().currentSessionId);
+    const isDirectory = isFilePathWithinDirectory(absolutePath, currentDirectory)
+        && await runtime?.files.statFile?.(absolutePath, { directory: currentDirectory })
+            .then(() => false, (error) => error instanceof Error && error.message === 'Specified path is not a file');
+    const showHidden = Boolean(mobileActions) || getDirectoryShowHidden();
+    const hiddenFolder = isDirectory && runtime
+        ? await findHiddenFolder(runtime.files, normalizeFilePath(currentDirectory), absolutePath, showHidden)
+        : null;
+    if (!isCurrent()) return;
     const uiStore = useUIStore.getState();
     const fileDirectory = getDirectoryForFilePath(currentDirectory, absolutePath);
     const contextDirectory = mobileActions || !isFilePathWithinDirectory(absolutePath, currentDirectory)
         ? currentDirectory || fileDirectory
         : fileDirectory;
-    if (offset && Number.isFinite(offset)) {
+    if (isDirectory) {
+        uiStore.openContextDirectory(contextDirectory, absolutePath, hiddenFolder);
+    } else if (offset && Number.isFinite(offset)) {
         uiStore.openContextFileAtLine(contextDirectory, absolutePath, Math.max(1, Math.trunc(offset)), 1);
     } else {
         uiStore.openContextFile(contextDirectory, absolutePath);

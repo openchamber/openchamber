@@ -8,6 +8,7 @@ import { areDirectoryNodesEqual } from '@/components/views/files/fileTreeStatus'
 import { AUTO_RELIST_MAX_ENTRIES, useFileTreeChanges, type FileTreeChangeBatch } from '@/components/views/files/useFileTreeChanges';
 import { opencodeClient } from '@/lib/opencode/client';
 import { cancelWhenLayoutSettled, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { childPath, isInShownFolder, listWithShownFolders } from '@/components/views/files/hiddenFolders';
 import { expandedFoldersOnScreen } from '@/components/views/files/view/fileViewPaths';
 import { sortNodes, type FileNode } from './fileNode';
 import { getParentPath, getRootPrefix, isAbsolutePath, normalizePath, shouldIgnoreEntryName } from './treePaths';
@@ -21,12 +22,14 @@ export const useFileTreeListing = ({
   showHidden,
   showGitignored,
   expandedPaths,
+  shownFolders,
 }: {
   root: string;
   visible: boolean;
   showHidden: boolean;
   showGitignored: boolean;
   expandedPaths: string[];
+  shownFolders: ReadonlySet<string>;
 }) => {
   const visibleRef = React.useRef(visible);
   visibleRef.current = visible;
@@ -89,10 +92,11 @@ export const useFileTreeListing = ({
   }, [cacheKey, root]);
 
   const mapDirectoryEntries = React.useCallback((dirPath: string, entries: Array<{ name: string; path: string; isDirectory: boolean }>): FileNode[] => {
+    const isShown = (name: string) => isInShownFolder(childPath(dirPath, name), shownFolders);
     const nodes = entries
       .filter((entry) => entry && typeof entry.name === 'string' && entry.name.length > 0)
-      .filter((entry) => showHidden || !entry.name.startsWith('.'))
-      .filter((entry) => showGitignored || !shouldIgnoreEntryName(entry.name))
+      .filter((entry) => showHidden || !entry.name.startsWith('.') || isShown(entry.name))
+      .filter((entry) => showGitignored || !shouldIgnoreEntryName(entry.name) || isShown(entry.name))
       .map<FileNode>((entry) => {
         const name = entry.name;
         const normalizedEntryPath = normalizePath(entry.path || '');
@@ -107,7 +111,7 @@ export const useFileTreeListing = ({
       });
 
     return sortNodes(nodes);
-  }, [showGitignored, showHidden]);
+  }, [showGitignored, showHidden, shownFolders]);
 
   const loadDirectory = React.useCallback(async (dirPath: string, isCancelled?: () => boolean, force = false) => {
     if (!visibleRef.current || isCancelled?.()) return;
@@ -119,10 +123,9 @@ export const useFileTreeListing = ({
     return directoryRequests.run(normalizedDir, async (ownsRequest) => {
       const stale = () => !ownsRequest() || getRuntimeKey() !== requestRuntime;
       try {
-        const respectGitignore = !showGitignored;
-        const entries = files.listDirectory
+        const entries = await listWithShownFolders(async (respectGitignore) => (files.listDirectory
           ? (await files.listDirectory(normalizedDir, { respectGitignore })).entries
-          : await opencodeClient.listLocalDirectory(normalizedDir, { respectGitignore });
+          : opencodeClient.listLocalDirectory(normalizedDir, { respectGitignore })), normalizedDir, !showGitignored, shownFolders);
         if (stale()) return;
         entryCountByDirRef.current.set(normalizedDir, entries.length);
         const mapped = mapDirectoryEntries(normalizedDir, entries);
@@ -143,7 +146,7 @@ export const useFileTreeListing = ({
         setLoadErrorsByDir((prev) => ({ ...prev, [normalizedDir]: message }));
       }
     }, force);
-  }, [directoryRequests, files, mapDirectoryEntries, showGitignored]);
+  }, [directoryRequests, files, mapDirectoryEntries, showGitignored, shownFolders]);
 
   const refreshRoot = React.useCallback(async () => {
     if (!root) return;

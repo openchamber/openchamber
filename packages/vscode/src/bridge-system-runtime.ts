@@ -350,12 +350,17 @@ export async function handleSystemBridgeMessage(
     case 'editor:openFile': {
       const { path: filePath, line, column } = payload as { path: string; line?: number; column?: number };
       try {
+        const uri = vscode.Uri.file(filePath);
+        if (vscode.workspace.getWorkspaceFolder(uri) && (await fs.promises.stat(filePath).catch(() => null))?.isDirectory()) {
+          await vscode.commands.executeCommand('revealInExplorer', uri);
+          return { id, type, success: true };
+        }
         const options: vscode.TextDocumentShowOptions = {};
         if (typeof line === 'number') {
           const pos = new vscode.Position(Math.max(0, line - 1), column || 0);
           options.selection = new vscode.Range(pos, pos);
         }
-        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(filePath), options);
+        await vscode.commands.executeCommand('vscode.open', uri, options);
         return { id, type, success: true };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
