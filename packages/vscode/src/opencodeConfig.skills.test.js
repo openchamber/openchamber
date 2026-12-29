@@ -8,14 +8,13 @@ import { skillRequest } from '../webview/skillRequest';
 import { deleteBridgeSkill } from './bridge-skill-deletion';
 
 import {
-  BUILT_IN_SKILL_LOCATION,
   createSkill,
   deleteSkill,
   discoverSkills,
   getSkillSources,
-  mergeDiscoveredSkills,
   updateSkill,
 } from './opencodeConfig';
+import { BUILT_IN_SKILL_LOCATION, mergeDiscoveredSkills } from './discovered-skills';
 import {
   deleteSkillSupportingFile,
   readSkillSupportingFile,
