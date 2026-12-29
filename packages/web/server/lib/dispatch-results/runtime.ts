@@ -97,7 +97,6 @@ export interface DispatchRegistration {
   afterIdleId?: string | null;
   remoteOwner?: RemoteEntryOwner;
   follow?: boolean;
-  awaitingTurn?: boolean;
   chosenByAuto?: true;
   prompt?: SentPrompt;
 }
@@ -670,7 +669,7 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, awaitingTurn, chosenByAuto, prompt }: DispatchRegistration) => {
+  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto, prompt }: DispatchRegistration) => {
     const parent = parsedData(sessionIdSchema.safeParse(parentSessionId));
     const watched = parsedData(sessionIdSchema.safeParse(sessionId));
     if (!parent || !watched) throw new TypeError('parentSessionId and sessionId must be session ids');
@@ -678,8 +677,7 @@ export function createDispatchResultsRuntime({
     const at = parsedData(timeSchema.safeParse(dispatchedAt));
     if (at === null) throw new TypeError('dispatchedAt must be a timestamp');
     await load();
-    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at };
-    if (awaitingTurn !== false) entry.awaitingTurn = true;
+    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at, awaitingTurn: follow && !prompt ? undefined : true };
     if (remoteOwner) entry.remoteOwner = remoteEntryOwnerSchema.parse(remoteOwner);
     if (follow) entry.follow = true;
     if (chosenByAuto) entry.chosenByAuto = true;
