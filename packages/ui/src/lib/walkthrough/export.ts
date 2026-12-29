@@ -217,33 +217,60 @@ const escapeHtml = (text: string): string => text
   .replace(/"/g, '&quot;')
   .replace(/'/g, '&#39;');
 
-const diffLineClasses = (lines: string[]): string[] => {
-  let inHunk = false;
-  return lines.map((line) => {
-    if (line.startsWith('@@')) {
-      inHunk = true;
-      return 'hunk';
+export interface ExportLine {
+  kind: 'add' | 'del' | 'ctx';
+  text: string;
+  old: number | '';
+  current: number | '';
+  gap: boolean;
+}
+
+const diffLines = (patch: string): ExportLine[] => {
+  const rows: ExportLine[] = [];
+  let old: number | undefined;
+  let current = 0;
+  let oldEnd = 0;
+  let currentEnd = 0;
+  let gap = false;
+  for (const line of patch.split('\n')) {
+    const header = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/.exec(line);
+    if (header) {
+      old = Number(header[1]);
+      oldEnd = old + Number(header[2] ?? 1);
+      current = Number(header[3]);
+      currentEnd = current + Number(header[4] ?? 1);
+      gap = rows.length > 0;
+      continue;
     }
-    if (!inHunk) return 'meta';
-    if (line.startsWith('+')) return 'add';
-    if (line.startsWith('-')) return 'del';
-    return 'ctx';
-  });
+    if (old === undefined) continue;
+    // diff.suppressBlankEmpty omits the space on blank context lines.
+    // Only count those inside the hunk, never the patch's trailing newlines.
+    if (line === '' ? old >= oldEnd || current >= currentEnd : !/^[ +-]/.test(line)) continue;
+    const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : 'ctx';
+    rows.push({ kind, text: line.slice(1), old: kind === 'add' ? '' : old++, current: kind === 'del' ? '' : current++, gap });
+    gap = false;
+  }
+  return rows;
 };
 
 type PatchHighlighter = Awaited<ReturnType<typeof loadPatchHighlighter>>;
 
 const htmlRuns = (runs: ExportRun[], highlight: PatchHighlighter): string => runs.map((run) => {
-  const patchLines = run.patch.replace(/\n$/, '').split('\n');
-  const classes = diffLineClasses(patchLines);
+  const rows = diffLines(run.patch);
   let painted: Map<number, string> | undefined;
   try {
-    painted = highlight?.(run.path, patchLines, classes);
+    painted = highlight?.(run.path, rows);
   } catch {
     // A lexer failure leaves the original escaped patch intact.
   }
-  const lines = patchLines
-    .map((line, index) => `<span class="${classes[index]}">${painted?.get(index) ?? escapeHtml(line)}</span>`)
+  const width = rows.reduce((max, row) => Math.max(max, String(row.old).length, String(row.current).length), 2);
+  const lines = rows
+    .map(({ kind, old, current, text, gap }, index) => {
+      const numbers = `${String(old).padStart(width)}  ${String(current).padStart(width)}`;
+      // Browsers omit empty blocks from a copied selection.
+      const content = text ? painted?.get(index) ?? escapeHtml(text) : '<br>';
+      return `<span class="${kind}${gap ? ' gap' : ''}" data-lines="${numbers}">${content}</span>`;
+    })
     .join('');
   return [
     run.note ? `<p class="muted" dir="auto">${escapeHtml(run.note)}</p>` : '',

@@ -62,7 +62,7 @@ figure{background:var(--surface);margin:1.8rem 0;padding:1.25rem;border-radius:1
   --pele-border:var(--muted);--pele-muted:var(--ink);--pele-surface:var(--tint);--pele-surface-alt:var(--surface)}
 figure svg{display:block;margin:auto;max-width:100%;height:auto}
 article{margin:2rem 0 3rem}
-.muted,.meta,.num{color:var(--muted)}
+.muted,.num{color:var(--muted)}
 .num{font: .85rem var(--mono);display:inline-block;min-width:2em}
 h3 .num{color:var(--accent)}
 .tag{display:inline-block;margin-inline-start:.75rem;vertical-align:.15em;background:var(--tint);border-radius:5px;
@@ -82,9 +82,10 @@ summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
 .counts span:first-child{color:var(--green)}
 pre{margin:0;overflow:auto;padding:.5rem 0;text-align:left;font:13px/1.6 var(--mono);tab-size:4;background:var(--code);color:var(--md-syntax-foreground)}
 pre code{display:block;min-width:max-content;font:inherit}
-pre code>span{display:block;padding:0 1rem;min-height:1.6em;white-space:pre}
+pre code>span{display:block;padding-inline-end:1rem;min-height:1.6em;white-space:pre}
+pre code>span::before{content:attr(data-lines);display:inline-block;white-space:pre;padding:0 1rem;color:var(--muted);user-select:none;-webkit-user-select:none}
+pre code>.gap{margin-top:1rem}
 .add{background:var(--add)}.del{background:var(--del)}
-.hunk,.meta{color:var(--muted);font-size:.92em}
 @media(max-width:900px){
   body{display:block;padding:0 5vw 4rem}
   nav{position:static;display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin:0 0 2rem;padding:.9rem 0;border-bottom:1px solid var(--line);max-height:none}
