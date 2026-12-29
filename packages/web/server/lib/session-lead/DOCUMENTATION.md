@@ -106,6 +106,12 @@ entries (`../session-knowledge/`), the control service routes the actions
   share a pending generation and a failed attempt retains the previous summary.
   `configured-only` accepts the user's Small Model or OpenCode's configured
   title model. The default chat model and other providers are never substitutes.
+  On `refresh.error: unavailable`, optional `refresh.reason` distinguishes a
+  successful lookup with no choice (`not-configured`) from a selected model
+  that could not supply text (`no-response`). A failed lookup stays `failed`.
+  The journal stores these details in `lead_summary_failures`, joined by owner
+  and attempt time. The summary row, error values and database version stay
+  readable by older servers. Older `unavailable` records have no reason.
 
 ### The team as the lead reads it
 
@@ -157,13 +163,16 @@ current records. Elapsed time and spend alone cannot trigger a rewrite.
 Only new current decisions (latest 8), newly published replies and new or
 changed open questions contribute excerpts. Together they get 4,800 characters
 so a long transcript cannot make a short update expensive. Only a refresh reads
-the marked assistant messages by ID. Activity and old news stay out. A locale
-change with no new excerpts can use the previous text for translation.
+the marked assistant messages by ID. Activity and old news stay out. Every
+update includes up to 800 characters of the previous summary as data, subject
+to correction by the records. The entire input stays below 12,800 characters.
 `summaryOutdated` marks the last success when inputs change or a source is stale.
 `refresh.needed` requires something to summarize. Incomplete sources prevent a start.
 Each success stores the start time, fingerprint and fact cursor of its input.
 Changes during generation stay pending for the next visible Overview refresh,
 at least 15 minutes after the attempt started. Failures keep the previous success.
+If no generation request went out, the retry delay is 30 seconds. After a failed
+attempt a different configured model or variant permits an immediate retry.
 Writing a summary does not change its own inputs.
 
 ### Why the summary fingerprint includes the UI locale

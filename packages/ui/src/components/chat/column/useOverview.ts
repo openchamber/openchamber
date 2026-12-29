@@ -3,13 +3,14 @@ import { z } from 'zod';
 import { useI18n, type Locale } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { useLeadOverviewSync } from '@/hooks/useLeadOverview';
+import { locationOf } from '@/lib/locations/location';
+import { useLeadModelChanges, useLeadOverviewSync } from '@/hooks/useLeadOverview';
 import { squadOutcomeSchema } from '@/hooks/usePoolDetails';
 import { retainSummary, summaryDeadline } from './leadPresentation';
 
 type Props = { sessionId: string; directory: string; digestAt?: number; sent: number; agents: boolean };
 
-const error = z.enum(['unavailable', 'failed', 'trust']).nullable();
+const error = z.enum(['unavailable', 'failed', 'trust']);
 const records = z.object({
   pools: z.array(z.object({
     poolId: z.string(), revision: z.number(), goal: z.string(), state: z.string(), total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
@@ -32,8 +33,9 @@ const records = z.object({
 const historySchema = records.pick({ decisions: true }).extend({ nextBefore: z.number().nullable() });
 const overviewSchema = records.extend({
   sessionId: z.string(), stale: z.boolean(), summary: z.string(), summaryAt: z.number().nullable(), summaryOutdated: z.boolean().optional(),
-  refresh: z.object({ running: z.boolean(), needed: z.boolean(), nextAllowedAt: z.number().nullable(), error }),
-  strategy: z.object({ enabled: z.boolean(), running: z.boolean(), error, lastReviewAt: z.number().nullable() }),
+  refresh: z.object({ running: z.boolean(), needed: z.boolean(), nextAllowedAt: z.number().nullable(), error: error.nullable(),
+    reason: z.enum(['not-configured', 'no-response']).optional() }),
+  strategy: z.object({ enabled: z.boolean(), running: z.boolean(), error: error.nullable(), lastReviewAt: z.number().nullable() }),
   nextBefore: z.number().nullable(),
 });
 type Overview = z.infer<typeof overviewSchema>;
@@ -64,6 +66,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
   const request = React.useRef<AbortController | null>(null);
   const explicit = React.useRef<Promise<void> | null>(null);
   const generation = React.useRef(0);
+  const checkModel = React.useRef(true);
   const refresh = React.useRef<{ controller: AbortController; result: Promise<Overview> } | null>(null);
   const stopRefresh = React.useCallback(() => {
     refresh.current?.controller.abort();
@@ -103,7 +106,10 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
       const { running, needed } = page.refresh;
       const waitUntil = summaryDeadline(page, Date.now());
       setDeadline(waitUntil);
-      if (agents || document.hidden || !(running || (!page.stale && needed && waitUntil === null))) return;
+      if (agents || document.hidden) return;
+      const recheck = checkModel.current && page.refresh.error;
+      checkModel.current = false;
+      if (!(running || (!page.stale && needed && (waitUntil === null || recheck)))) return;
       setBusy('refresh');
       if (!refresh.current) {
         const controller = new AbortController();
@@ -149,6 +155,11 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     request.current = null;
   }, []);
   const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: agents || busy ? null : deadline, active: available && (!agents || settingsOpen) }, run, abort, stopRefresh);
+  const changed = React.useCallback(() => {
+    checkModel.current = true;
+    reload();
+  }, [reload]);
+  useLeadModelChanges(available && !!data?.refresh.needed && !!data.refresh.error && locationOf(directory).kind === 'local', changed);
   return { data, busy, failed, reload: () => {
     if (!data) {
       setFailed(false);

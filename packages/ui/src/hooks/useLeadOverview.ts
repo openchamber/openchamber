@@ -6,6 +6,8 @@ import { EMPTY_DIGEST_DRAFT, keepDigestItems, type DigestDraft } from '@/compone
 import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import type { getLeadDigest } from '@/lib/sessionLead';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { subscribeToSettingsSynced } from '@/lib/settingsSynced';
+import { subscribeToConfigChanges } from '@/lib/configSync';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { runNextTask } from '@/lib/timing/runNextTask';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
@@ -83,6 +85,15 @@ type OverviewSignals = {
   sent: number;
   deadline: number | null;
 };
+
+export function useLeadModelChanges(active: boolean, changed: () => void) {
+  React.useEffect(() => {
+    if (!active) return;
+    const settings = subscribeToSettingsSynced(changed);
+    const config = subscribeToConfigChanges(changed);
+    return () => { settings(); config(); };
+  }, [active, changed]);
+}
 
 export function useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline, active }: OverviewSignals, run: () => Promise<void>, abort: () => void, stopRefresh?: () => void) {
   const viewing = useLeadVisible() && active;

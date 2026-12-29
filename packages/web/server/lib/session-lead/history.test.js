@@ -790,6 +790,7 @@ describe('lead history', () => {
       vi.setSystemTime(3 * HOUR);
       expect((await call('lead.refreshOverview')).summary).toBe('New settings');
       for (const [{ prompt }] of generateOverview.mock.calls.slice(1)) {
+        expect(prompt).toContain('Previous summary, still true unless a record contradicts it:\nOffline support');
         expect(prompt).toContain('Public reply two');
         expect(prompt).toContain('Choose theme revision 2');
         expect(prompt).toContain('Keep the switch');
@@ -826,6 +827,8 @@ describe('lead history', () => {
   });
 
   it('bounds the entire model input on a large board and leaves incomplete boards pending', async () => {
+    journal.database().run('INSERT INTO lead_summaries(owner,attempted,generated,summary) VALUES(?,?,?,?)',
+      [owner, 1, 1, 'Previous result. '.repeat(200)]);
     const { board } = facts();
     for (let index = 0; index < 320; index++) {
       const task = index < 240;
@@ -865,7 +868,8 @@ describe('lead history', () => {
     expect(prompt).toContain('msg_199');
     expect(prompt).toContain('Мобільний клієнт 99');
     expect(prompt).toContain('Синхронізація 11');
-    expect(system.length + prompt.length).toBeLessThan(12_000);
+    expect(prompt.split('Previous summary, still true unless a record contradicts it:\n')[1]).toHaveLength(800);
+    expect(system.length + 2 + prompt.length).toBeLessThan(12_800);
     board.at += HOUR;
     board.spend.tokens = 1e8;
     expect((await refresh()).refresh.needed).toBe(false);
@@ -888,6 +892,7 @@ describe('lead history', () => {
     expect(second.summaryOutdated).toBe(false);
     expect(second.refresh.needed).toBe(false);
     expect(generate.mock.calls[1][0].system).toContain('Simplified Chinese');
+    expect(generate.mock.calls[1][0].prompt).toContain('Previous summary, still true unless a record contradicts it:\nSummary');
   });
 
   it('shares one generation between overlapping refreshes in different languages', async () => {
@@ -1065,6 +1070,7 @@ describe('lead history', () => {
     const clients = Promise.all([refresh(), refresh()]);
     expect(read().refresh.running).toBe(true);
     expect(generate).toHaveBeenCalledTimes(2);
+    expect(generate.mock.calls[1][0].prompt).toContain('Previous summary, still true unless a record contradicts it:\nWaiting for a build');
     journal.add(owner, { topic: 'Chat', decision: 'Keep manual stop', reason: 'User control' }, at);
     const started = at;
     at += 2580;

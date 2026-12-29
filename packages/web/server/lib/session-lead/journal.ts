@@ -28,7 +28,25 @@ export const replySchema = z.object({
 
 export const createLeadJournal = (dataDir: string, error: (message: string, status: number) => Error) => {
   let connection: SqliteConnection | undefined;
-  const database = () => connection ??= openOrchestrator(dataDir);
+  const database = () => {
+    if (connection) return connection;
+    const db = openOrchestrator(dataDir);
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS lead_summary_failures(
+        owner TEXT PRIMARY KEY, attempted INTEGER NOT NULL, reason TEXT, choice TEXT, retry INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS lead_summary_cleanup AFTER DELETE ON lead_summaries BEGIN
+          DELETE FROM lead_summary_failures WHERE owner=OLD.owner;
+        END;
+        CREATE TRIGGER IF NOT EXISTS lead_summary_retry AFTER UPDATE OF attempted ON lead_summaries BEGIN
+          DELETE FROM lead_summary_failures WHERE owner=OLD.owner;
+        END;`);
+      connection = db;
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  };
   const insert = (owner: string, value: Decision) => {
     database().run(`INSERT INTO lead_decisions(owner,id,supersedes,revision,body) VALUES(?,?,?,?,?)`,
       [owner, value.id, value.supersedes ?? null, value.questionRevision ?? null, JSON.stringify(value)]);

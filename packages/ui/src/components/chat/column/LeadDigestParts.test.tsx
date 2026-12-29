@@ -11,9 +11,11 @@ import type { BoardNeeds } from './LeadBoard';
 import type { BoardRow, LeadBoard as Board, LeadBoardState } from '@/hooks/useLeadBoard';
 import { useNeedsYou, type SessionAsk } from '@/hooks/useNeedsYou';
 import { I18nProvider } from '@/lib/i18n';
+import { parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import { runNextTask } from '@/lib/timing/runNextTask';
 import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { applyGlobalBlockingRequestEvents, useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { SyncProvider } from '@/sync/sync-context';
@@ -344,24 +346,92 @@ test('a waiting session leaves its section at once, and one the panel cannot rea
 const emptyOverview: OverviewState = {
   data: undefined, busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, reload: () => {}, run: async () => {},
 };
-test('a failed update keeps the generated summary first without a manual news section', async () => {
+type OverviewData = NonNullable<OverviewState['data']>;
+const showSummary = (refresh: Partial<OverviewData['refresh']>, summary = '', stale = false, directory = '/repo', failed = false) => {
   const overview: OverviewState = {
-    ...emptyOverview,
+    ...emptyOverview, failed,
     data: {
-      sessionId: 'ses_lead', stale: true, summary: 'Offline files now open.', summaryAt: 900, summaryOutdated: true,
+      sessionId: 'ses_lead', stale, summary, summaryAt: summary ? 900 : null, summaryOutdated: stale,
       pools: [], decisions: [], evidence: [], nextBefore: null,
-      refresh: { running: false, needed: true, nextAllowedAt: 1000, error: 'failed' },
+      refresh: { running: false, needed: true, nextAllowedAt: 1000, error: null, ...refresh },
       strategy: { enabled: false, running: false, error: null, lastReviewAt: null },
     },
   };
-  const { reads, wait } = controlReads();
-  await render(<LeadScope directory="/repo" sessionId="ses_lead" overview={overview} summaryTab={false}
+  return render(<LeadScope directory={directory} sessionId="ses_lead" overview={overview} summaryTab={false}
     needs={{ ...needs, count: 0 }} sent={0} needsYou={null} suggestions={null} send={null} />);
+};
+for (const [reason, message] of [
+  ['not-configured', 'No Small Model is set to write the summary.'],
+  ['no-response', 'The selected Small Model did not respond.'],
+  [undefined, 'Could not write the summary.'],
+] as const) {
+  test(`Small Model settings open from a ${reason ?? 'legacy'} summary error`, async () => {
+    await showSummary({ error: 'unavailable', reason });
+    expect(host.querySelector('[data-lead-intro] [role="status"]')?.textContent).toBe(`${message} Small model settings`);
+    const previous = useUIStore.getState();
+    try {
+      await click(buttonNamed('Small model settings'));
+      expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
+      expect(useUIStore.getState().settingsJumpRequest).toEqual({ page: 'sessions', itemId: 'sessions.small-model' });
+    } finally {
+      useUIStore.setState(previous);
+    }
+  });
+}
+test('a remote summary names its own machine and never links to the host settings', async () => {
+  const previous = useNodesStore.getState();
+  const id = '123456789abc';
+  try {
+    useNodesStore.getState().applyMarks(parseNodeMarks([{ id, name: 'Lab Mac', state: 'complete', reach: 'online' }]) ?? []);
+    for (const reason of ['not-configured', 'no-response'] as const) {
+      await showSummary({ error: 'unavailable', reason }, '', false, `/nodes/${id}/repo`);
+      const note = host.querySelector('[data-lead-intro] [role="status"]');
+      expect(note?.textContent).toContain('Lab Mac');
+      expect(note?.querySelector('button')).toBeNull();
+    }
+  } finally {
+    await act(async () => useNodesStore.setState(previous));
+  }
+});
+test('a failed join cannot turn a running generation into a summary failure', async () => {
+  await showSummary({ running: true, error: 'failed' }, 'Previous result', false, '/repo', true);
+  expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Previous result');
+  expect(host.querySelector('[data-lead-intro] [role="status"]')).toBeNull();
+});
+test('failed and refused summaries explain the gap without blaming the model settings', async () => {
+  for (const error of ['trust', 'failed'] as const) {
+    await showSummary({ error });
+    expect(host.querySelector('[data-lead-intro] [role="status"]')?.textContent).toBe('Could not write the summary.');
+    expect(buttonNamed('Small model settings')).toBeUndefined();
+  }
+});
+test('a running attempt, a pending first summary and a current summary show no failure', async () => {
+  await showSummary({ running: true, error: 'failed' });
+  expect(host.querySelector('[data-lead-intro]')).toBeNull();
+  await showSummary({});
+  expect(host.querySelector('[data-lead-intro]')).toBeNull();
+  await showSummary({ needed: false, error: 'unavailable', reason: 'not-configured' }, 'Offline files now open.');
+  expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Offline files now open.');
+  expect(host.querySelector('[data-lead-intro] [role="status"]')).toBeNull();
+});
+test('VS Code has no summary setup prompt', async () => {
+  Object.assign(win, { __VSCODE_CONFIG__: { panelType: 'chat' } });
+  await showSummary({ error: 'unavailable', reason: 'not-configured' });
+  expect(host.querySelector('[data-lead-intro]')).toBeNull();
+});
+test('a failed update keeps the generated summary first without a manual news section', async () => {
+  const { reads, wait } = controlReads();
+  await showSummary({ error: 'failed' }, 'Offline files now open.', true);
   await wait(1);
   await reads[0].answer(board());
   expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Offline files now open.');
+  expect(host.querySelector('[data-lead-intro] [role="status"]')?.textContent).toBe('Could not update the summary.');
   expect(host.querySelector('[data-lead-intro] time')?.getAttribute('datetime')).toBe(new Date(900).toISOString());
   expect(host.querySelector('[data-lead-sources]')).toBeNull();
+  await showSummary({ error: 'unavailable', reason: 'no-response' }, 'Offline files now open.', true);
+  expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Offline files now open.');
+  expect(host.querySelector('[data-lead-intro] [role="status"]')?.textContent).toContain('Could not update the summary. The selected Small Model did not respond.');
+  expect(buttonNamed('Small model settings')).toBeDefined();
 });
 const showPage = (waiting: Partial<BoardNeeds> = {}) => render(<LeadScope directory="/repo" sessionId="ses_lead" overview={emptyOverview} summaryTab={false}
   needs={{ ...needs, count: 0, ...waiting }} sent={0} needsYou={<p>Your turn</p>} suggestions={null} send={null} />);

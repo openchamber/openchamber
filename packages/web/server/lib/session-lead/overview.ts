@@ -4,11 +4,12 @@ import { publishedText, summaryChanges, summaryPrompt, type PublishedMessage, ty
 import { assignmentSchema } from '../dispatch-results/assignment.js';
 import { dispatchResultBody, type DispatchResultMessage } from '../dispatch-results/message.js';
 import { getTrustRefusal } from '../small-model/client.js';
-import { generateSmallModelText } from '../small-model/index.js';
+import { configuredModelChanged, ConfiguredSmallModelError, generateSmallModelText } from '../small-model/index.js';
 import type { LeadJournal } from './journal.js';
 import { DEFAULT_LANGUAGE, type Language } from '../walkthrough/languages.js';
 
 const COOLDOWN = 15 * 60_000;
+const DISCOVERY_RETRY = 30_000;
 const count = z.number().int().nonnegative();
 const poolSchema = z.object({
   poolId: z.string(), goal: z.string(), state: z.string(), revision: count, closedAt: count.optional(),
@@ -40,8 +41,11 @@ const summarySchema = z.object({
   attempted: count, generated: count.nullable(), summary: z.string(), through: count,
   basis: z.string().nullish(),
   error: z.enum(['unavailable', 'trust', 'failed']).nullable(),
+  reason: z.enum(['not-configured', 'no-response']).nullable(),
+  choice: z.string().nullable(), retry: count.nullable(),
 });
 type Summary = z.infer<typeof summarySchema>;
+const nextAttempt = (saved: Summary) => saved.retry ?? saved.attempted + COOLDOWN;
 export type OverviewLocale = string;
 
 export interface OverviewSources {
@@ -144,7 +148,9 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
       if (recent.size > 4) recent.delete(recent.keys().next().value ?? '');
     }
     const evidence = page.evidence;
-    const row = db().get('SELECT * FROM lead_summaries WHERE owner=?', [owner]);
+    const row = db().get(`SELECT s.*, f.reason, f.choice, f.retry FROM lead_summaries s
+      LEFT JOIN lead_summary_failures f ON f.owner=s.owner AND f.attempted=s.attempted AND s.error IS NOT NULL
+      WHERE s.owner=?`, [owner]);
     const saved = row ? summarySchema.parse(row) : null;
     return { stale, pools, evidence, through, saved };
   };
@@ -165,24 +171,33 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
       summaryOutdated: Boolean(saved?.summary && (stale || changed)),
       refresh: {
         running: flights.has(owner), needed,
-        nextAllowedAt: saved ? saved.attempted + COOLDOWN : null, error: saved?.error ?? null,
+        nextAllowedAt: saved ? nextAttempt(saved) : null, error: saved?.error ?? null,
+        reason: saved?.reason ?? undefined,
       },
     };
   };
   const summarize = async (owner: string, directory: string, signal: AbortSignal, facts: SummaryFacts, language: Language) => {
     const snapshot = inputs(owner);
     const { through, saved, stale } = snapshot;
-    const attempted = now();
+    const started = now();
     const session = identity?.(owner);
     const ownsAttempt = () => !signal.aborted && eligible(owner) && identity?.(owner) === session;
-    if (!directory || !eligible(owner) || stale || (saved && attempted < saved.attempted + COOLDOWN)) return;
+    if (!directory || !eligible(owner) || stale) return;
     const changes = summaryInput(owner, saved, facts, language);
     if (!changes.needed || !facts.board.complete || facts.board.unread.length) return;
+    if (saved && started < nextAttempt(saved)) {
+      if (!saved.choice || !await configuredModelChanged(directory, saved.choice, signal).catch(() => false)) return;
+      if (!ownsAttempt()) return;
+    }
+    const attempted = Math.max(started, (saved?.attempted ?? -1) + 1);
     db().run(`INSERT INTO lead_summaries(owner,attempted,error) VALUES(?,?,'failed')
       ON CONFLICT(owner) DO UPDATE SET attempted=excluded.attempted,error='failed'
-      WHERE lead_summaries.attempted<=?`, [owner, attempted, attempted - COOLDOWN]);
+      WHERE lead_summaries.attempted=?`, [owner, attempted, saved?.attempted ?? null]);
     if (db().get('SELECT changes() AS claimed')?.claimed !== 1) return;
     let failure: Summary['error'] = 'failed';
+    let reason: Summary['reason'] = null;
+    let choice: string | null = null;
+    let requested = false;
     try {
       const choices = journal.page(owner, undefined, true).decisions;
       const replies = changes.replies.length ? await Promise.all(changes.replies.map(async id =>
@@ -190,6 +205,8 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
       if (!ownsAttempt()) return;
       const result = await generate({
         directory, selection: 'configured-only', signal, timeoutMs: 45_000, onOverflow: 'error', maxOutputTokens: 600,
+        onConfiguredModel: key => { choice = key; },
+        onRequest: () => { requested = true; },
         ...summaryPrompt(language, facts, changes, choices, replies, saved?.summary ?? ''),
       });
       if (!result.text.trim() || !ownsAttempt()) return;
@@ -198,9 +215,17 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
       return;
     } catch (cause) {
       if (getTrustRefusal(cause)) failure = 'trust';
-      else if (z.object({ statusCode: z.union([z.literal(404), z.literal(503)]) }).safeParse(cause).success) failure = 'unavailable';
+      else if (cause instanceof ConfiguredSmallModelError) {
+        failure = 'unavailable';
+        reason = cause.reason;
+      }
     }
-    if (ownsAttempt()) db().run('UPDATE lead_summaries SET error=? WHERE owner=? AND attempted=?', [failure, owner, attempted]);
+    if (ownsAttempt()) db().transaction(() => {
+      db().run('UPDATE lead_summaries SET error=? WHERE owner=? AND attempted=?', [failure, owner, attempted]);
+      if (db().get('SELECT changes() AS updated')?.updated !== 1) return;
+      db().run('INSERT OR REPLACE INTO lead_summary_failures(owner,attempted,reason,choice,retry) VALUES(?,?,?,?,?)',
+        [owner, attempted, reason, choice, attempted + (requested ? COOLDOWN : DISCOVERY_RETRY)]);
+    });
   };
   const ensureSummary = async (owner: string, directory: string, facts: SummaryFacts, language: Language = DEFAULT_LANGUAGE) => {
     let flight = flights.get(owner);

@@ -14,6 +14,9 @@ import { waitingSessionIds } from '@/hooks/useNeedsYou';
 import { LeadPageValues, useLeadPages, usePageValue } from '@/hooks/useLeadPages';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { locationOf } from '@/lib/locations/location';
+import { useNodeMark } from '@/lib/locations/nodes-store';
+import { useSpaceNameOf } from '@/lib/spaces/space-mark';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
 import { LeadBoard, LeadTotal, type BoardNeeds } from './LeadBoard';
@@ -56,6 +59,21 @@ function Clamped({ children }: { children: React.ReactNode }) {
   </>;
 }
 
+function SummarySettings({ directory }: { directory: string }) {
+  const { t } = useI18n();
+  const location = locationOf(directory);
+  const machine = useNodeMark(location.kind === 'node' ? location.nodeId : null);
+  const space = useSpaceNameOf(directory);
+  if (location.kind !== 'local') {
+    const name = location.kind === 'node' ? machine?.name || location.nodeId : space || location.spaceId;
+    return <span className="break-words">{t('chat.leadDigest.summary.remoteSettings', { machine: `\u2068${name}\u2069` })}</span>;
+  }
+  return <Button variant="link" size="xs" className="h-auto min-h-6 px-0 pointer-coarse:min-h-9"
+    onClick={() => useUIStore.getState().openSettingsAt('sessions', 'sessions.small-model')}>
+    {t('settings.openchamber.visual.goal.checker.smallModelLink')}
+  </Button>;
+}
+
 export function LeadScope(props: React.ComponentProps<typeof LeadPages>) {
   return <LeadPages key={JSON.stringify([props.directory, props.sessionId])} {...props} />;
 }
@@ -90,7 +108,11 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   const scopeKey = brief ? 'brief' : 'overview';
   const intro = data?.summary.trim();
   const refreshing = overview.busy === 'refresh' || (data?.refresh.running && !overview.failed);
-  const summary = intro ? <section data-lead-intro="" className="space-y-1.5 px-2">
+  const error = available && data?.refresh.needed && !data.refresh.running && !refreshing ? data.refresh.error : null;
+  const reason = error === 'unavailable' ? data?.refresh.reason : null;
+  const modelHint = reason === 'not-configured' ? t('chat.leadDigest.summary.noModel')
+    : reason === 'no-response' ? t('chat.leadDigest.summary.noResponse') : null;
+  const summary = intro || error ? <section data-lead-intro="" className="space-y-1.5 px-2">
     <h3 className="flex items-center gap-2 typography-meta font-medium text-[var(--oc-text-intermediate)]">
       {t('chat.questionCard.summaryTab')}
       {refreshing ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
@@ -98,7 +120,12 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
         {date(data.summaryAt)}
       </time> : null}
     </h3>
-    <Clamped><SimpleMarkdownRenderer content={intro} className="typography-meta text-foreground [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} /></Clamped>
+    {intro ? <Clamped><SimpleMarkdownRenderer content={intro} className="typography-meta text-foreground [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} /></Clamped> : null}
+    {error ? <div role="status" className="typography-meta text-muted-foreground">
+      {intro ? t('chat.leadDigest.summary.updateFailed') : modelHint ?? t('chat.leadDigest.summary.failed')}
+      {intro && modelHint ? ` ${modelHint}` : null}
+      {error === 'unavailable' ? <> <SummarySettings directory={directory} /></> : null}
+    </div> : null}
   </section> : null;
   const shown = overall && board.failed ? { ...overview, failed: false, data: data && { ...data, stale: false } } : overview;
   return (
