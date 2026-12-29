@@ -76,6 +76,15 @@ describe('environment runtime', () => {
     expect(runtime.projectStatus('path_project')).toMatchObject({ state: 'applied', count: 2 });
   });
 
+  it('keeps UI credentials out of project environment commands and agent overrides', async () => {
+    await store.updateUser({ variables: { OPENCHAMBER_UI_PASSWORD: 'user' } });
+    await store.updateProject('path_project', { command: 'direnv export json', variables: { OPENCHAMBER_UI_PASSWORD_FILE: '/project' } });
+    const spawn = vi.fn(() => fakeChild({ stdout: '{"OPENCHAMBER_UI_PASSWORD":"test","TOOL":"ok"}' }));
+    const runtime = createRuntime({ spawn, commandBaseEnv: () => ({ PATH: '/usr/bin', OPENCHAMBER_UI_PASSWORD_FILE: '/host' }) });
+    expect(await runtime.forAgentShell(projectPath)).toEqual({ TOOL: 'ok' });
+    expect(spawn.mock.calls[0][1].env).toEqual({ PATH: '/usr/bin' });
+  });
+
   it('keeps a character the command output splits between two chunks', async () => {
     await store.updateProject('path_project', { command: 'direnv export json' });
     const output = Buffer.from('{"NAME":"Київ"}');

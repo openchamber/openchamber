@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { prepareManagedOpenCodeEnv, withManagedOpenCodeProxy } from './managed-opencode-env.js';
 
 import { dropOverriddenProxyVariables, managedOpenCodeProxyEnv, managedOpenCodeSpawnEnv, nodeHonorsProxyEnv, sameProxyValue } from './managed-proxy-env.js';
 
@@ -24,6 +25,21 @@ const runChild = async (env, args) => {
   const [code] = await once(child, 'close');
   return { code, stdout: stdout.trim(), stderr };
 };
+
+it('keeps UI credentials with the host across managed web and extension launches', async () => {
+  const host = { OPENCHAMBER_UI_PASSWORD: 'test', OPENCHAMBER_UI_PASSWORD_FILE: '/test/path', OPENCODE_PASSWORD: 'child' };
+  const prepared = prepareManagedOpenCodeEnv(host);
+  const web = managedOpenCodeSpawnEnv(prepared, { env: { OpenChamber_UI_Password: 'override', OPENCHAMBER_UI_PASSWORD_FILE: '/override' } });
+  for (const env of [web.env, withManagedOpenCodeProxy(prepared)]) {
+    const result = await runChild(env, ['-e', `
+      if (Object.keys(process.env).some(key => /^OPENCHAMBER_UI_PASSWORD(_FILE)?$/i.test(key))) process.exit(1);
+      if (process.env.OPENCODE_PASSWORD !== 'child') process.exit(2);
+    `]);
+    expect(result.code).toBe(0);
+  }
+  expect(host.OPENCHAMBER_UI_PASSWORD).toBe('test');
+  expect(host.OPENCHAMBER_UI_PASSWORD_FILE).toBe('/test/path');
+});
 
 describe('the managed OpenCode child behind a proxy', () => {
   const servers = [];

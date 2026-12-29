@@ -364,8 +364,9 @@ constructor retains its existing `Object.assign` behavior.
   asked fields, each non-empty, plus the ones the user ticked to remember;
   the values pass the wait in memory, never through its data. The command
   runs once with `runCommand` from `../spaces/run-command.js`, without a
-  shell, in the session's directory, with the values added to the server's
-  environment, stdin closed, the process tree killed on Stop, a chat message
+  shell, in the session's directory. It removes the inherited UI password
+  and password file path before adding the approved values. It closes stdin
+  and kills the process tree on Stop, a chat message
   or `timeoutMs` (default 2 minutes, at most 10), on every platform that
   module supports, Windows included. stdout and stderr are kept in a 1 MB
   window, every value is replaced by `[secret:NAME]`, and the last 32,000
