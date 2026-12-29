@@ -67,6 +67,7 @@ export const eventSchema = z.object({
 });
 export type WatchEvent = z.infer<typeof eventSchema>;
 export const batchSchema = z.object({
+  stoppedAt: z.number().optional(),
   sessionID: z.string(), id: z.string(), text: z.string(), description: z.string(), early: z.literal(true).optional(),
   metadata: z.object({
     source: z.literal('openchamber-watch'), watchId, batchId: z.string(), count: z.number(),

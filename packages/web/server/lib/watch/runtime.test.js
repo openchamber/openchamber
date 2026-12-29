@@ -6,6 +6,8 @@ import { buildDispatchResultMessage } from '../dispatch-results/message.js';
 import { createResultDelivery } from '../nodes/result-delivery.js';
 import { openOrchestrator } from '../orchestrator/database.js';
 import { createWatchRuntime } from './runtime.js';
+import { createWatchServer } from './server.js';
+import { createModelSwitchOwnerNotice } from '../limit-failover/owner-notice.js';
 import { prepareWake } from './handoff.js';
 import { routeAssignments } from '../openchamber-control/assignment-routing.js';
 
@@ -165,6 +167,100 @@ describe('a lead that started no watch', () => {
     await drained();
   };
   beforeEach(() => leads.add(owner));
+
+  const live = (active = {}, inbox = [], time = {}, check = async () => work, get = async () => ({ time })) => {
+    runtime.stop();
+    const session = {
+      active: async () => active, inbox: { list: async () => inbox }, get,
+      synthetic: async message => sent.push(message),
+    };
+    runtime = createWatchServer({
+      client: () => ({ session }), lead, dataDir: directory, archiveState: async () => 'active',
+      recordReport: () => {}, broadcast: () => {}, readWork: check,
+    });
+    work.busy = false;
+  };
+
+  it('wakes the lead once when a quiet fallback notice is still in the inbox', async () => {
+    const inbox = [];
+    const tell = createModelSwitchOwnerNotice(() => ({ session: {
+      get: async () => ({ id: 'ses_child', metadata: { openchamber: { kind: 'operator-child', parentID: owner } } }),
+      synthetic: async ({ sessionID, resume, text, metadata }) => {
+        expect(sessionID).toBe(owner);
+        expect(resume).toBe(false);
+        inbox.push({ type: 'synthetic', payload: { text, metadata } });
+      },
+    } }));
+    live({}, inbox);
+    expect(await tell({ kind: 'model', sessionId: 'ses_child', providerId: 'a', modelId: 'one', toProviderId: 'b', toModelId: 'two' })).toBe(true);
+    await accept('stop');
+    await drained();
+    expect(sent).toMatchObject([{ resume: true, text: expect.stringContaining('The last work') }]);
+  });
+
+  it.each(['active', 'queued', 'finished'])('consumes the last stop when a lead is already %s', async state => {
+    const active = state === 'active' ? { [owner]: { type: 'running' } } : {};
+    const inbox = state === 'queued' ? [{ type: 'synthetic', payload: { metadata: { source: 'shell' } } }] : [];
+    const time = {};
+    live(active, inbox, time, async () => {
+      if (state === 'finished') time.idle = Date.now() + 1;
+      return work;
+    });
+    await accept('stop');
+    await drained();
+    delete active[owner];
+    inbox.length = 0;
+    await drained();
+    expect(sent).toEqual([]);
+  });
+
+  it('queues a question, a missing result and an explicit answer behind the current publish turn', async () => {
+    live({ [owner]: { type: 'running' } });
+    await accept('decision', 'needs-decision', 'ses_question');
+    await runtime.reports.accept(owner, 'missing', report(undefined, 'Stopped', 'ses_missing'), true);
+    prepareWake('session.send', { wakeOnDone: true }, owner, true, runtime).assigned({ sessionId: 'ses_one', promptDispatched: true });
+    await accept('requested', 'done', 'ses_one');
+    await drained();
+    expect(sent).toHaveLength(3);
+    expect(sent.every(message => message.delivery === 'queue' && message.resume)).toBe(true);
+  });
+
+  it('checks for a later turn before retrying a stop across restart', async () => {
+    const get = vi.fn().mockRejectedValue(new Error('offline'));
+    live({}, [], {}, undefined, get);
+    await accept('stop');
+    await drained();
+    expect(get).toHaveBeenCalled();
+    live({}, [], { idle: Date.now() });
+    await drained();
+    expect(sent).toEqual([]);
+  });
+
+  it('withdraws a pending stop when new work starts during the final owner check', async () => {
+    const checking = Promise.withResolvers();
+    const read = Promise.withResolvers();
+    live({}, [], {}, undefined, () => { checking.resolve(); return read.promise; });
+    await accept('earlier');
+    await checking.promise;
+    work.busy = true;
+    runtime.started(owner);
+    read.resolve({ time: {} });
+    await drained();
+    expect(sent).toEqual([]);
+    work.busy = false;
+    await accept('later', 'done', 'ses_next');
+    await drained();
+    expect(sent.map(s => s.text)).toEqual([expect.stringContaining('ses_next')]);
+  });
+
+  it('still wakes an idle lead for the last child or squad even after an earlier turn', async () => {
+    live({}, [], { idle: Date.now() - 500 });
+    await accept('child');
+    await drained();
+    runtime.started(owner);
+    await drained();
+    expect(sent.map(s => s.text)).toEqual([expect.stringContaining('The last work'), expect.stringContaining('The last work')]);
+  });
 
   it('keeps finished work and negative results off the lead’s session while other work runs', async () => {
     expect(await accept('a')).toBe(true);

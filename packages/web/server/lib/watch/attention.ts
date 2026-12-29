@@ -28,16 +28,23 @@ export function createAttention(db: SqliteConnection, now: () => number) {
     db.run('INSERT OR REPLACE INTO watch_attention VALUES(?,?)', [owner, JSON.stringify(current)]);
   };
   const remove = (owner: string) => db.run('DELETE FROM watch_attention WHERE owner=?', [owner]);
-  const signal = (owner: string, text: string) => {
+  const discardStop = (owner: string) => db.run("DELETE FROM watch_deliveries WHERE owner=? AND json_extract(payload,'$.stoppedAt') IS NOT NULL", [owner]);
+  const ownResult = (owner: string) => db.transaction(() => {
+    discardStop(owner);
+    const current = read(owner);
+    if (current.armed) save(owner, { ...current, covered: true, last: '' });
+  });
+  const signal = (owner: string, text: string, stoppedAt?: number) => {
     const id = createMessageId(now());
     const alarm: Batch = {
-      sessionID: owner, id, text, description: 'Team alert',
+      sessionID: owner, id, text, description: 'Team alert', stoppedAt,
       metadata: { source: 'openchamber-watch', watchId: LEAD_WATCH, batchId: id, count: 1, kind: 'alarm' },
     };
     db.run('INSERT INTO watch_deliveries VALUES(?,?,?)', [id, owner, JSON.stringify(alarm)]);
   };
   const cursor = (owner: string) => Number(db.get('SELECT max(seq) AS seq FROM watch_events WHERE owner=?', [owner])?.seq ?? 0);
   const started = (owner: string, assignments: { item: string; choice: WakeChoice }[] = [], after?: number) => db.transaction(() => {
+    discardStop(owner);
     const current = read(owner);
     if (!assignments.length) return save(owner, { ...current, armed: true, covered: false, last: '' });
     const next = assignments.some(a => a.item.startsWith('squad_'))
@@ -91,11 +98,12 @@ export function createAttention(db: SqliteConnection, now: () => number) {
     if (reason) signal(owner, [reason, note, answer].filter(Boolean).join('\n'));
   };
   const reported = (owner: string, result: Completion) => {
+    discardStop(owner);
     const current = read(owner);
     complete(owner, current, result);
     save(owner, current);
   };
-  const settle = (owner: string, revision: string, snapshot: WorkSnapshot) => db.transaction(() => {
+  const settle = (owner: string, revision: string, snapshot: WorkSnapshot, checkedAt: number) => db.transaction(() => {
     const current = read(owner);
     if (current.revision !== revision || !current.armed) return;
     for (const result of snapshot.completed) {
@@ -108,13 +116,13 @@ export function createAttention(db: SqliteConnection, now: () => number) {
       return;
     }
     if (!snapshot.busy) {
-      if (!current.covered) signal(owner, ['The last work you had running stopped.', current.last].filter(Boolean).join('\n'));
+      if (!current.covered) signal(owner, ['The last work you had running stopped.', current.last].filter(Boolean).join('\n'), checkedAt);
       current.armed = false;
     }
     if (!snapshot.busy || snapshot.completed.length) save(owner, current);
   });
   return {
-    started, reported, settle, read, remove, cursor,
+    started, ownResult, reported, settle, read, remove, cursor, discardStop,
     owners: () => db.all("SELECT owner FROM watch_attention WHERE json_extract(body,'$.armed')=1").map(r => String(r.owner)),
   };
 }

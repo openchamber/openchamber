@@ -52,10 +52,7 @@ export function createTeamServices({ dataDir, sessionLead, syncTeam, client, rea
       return { busy: team.busy || squads.busy || independentWork, independentWork, completed: squads.completed };
     },
   });
-  sessionLead.watchWork((owner, started) => {
-    if (started) watchRuntime.started(owner);
-    else watchRuntime.reports.check(owner);
-  });
+  sessionLead.watchWork(watchRuntime.workChanged);
   const dispatchResultsRuntime = createDispatchResultsRuntime({
     sharesFilesystem: () => agents.sharesFilesystem?.() ?? false,
     watchReports: watchRuntime.reports, readRemoteTeam: sessionLead.readRemoteTeam,

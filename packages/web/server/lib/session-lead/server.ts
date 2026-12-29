@@ -156,7 +156,7 @@ export const createSessionLeadServer = ({
     },
     notify: async (sessionID, directory, reviewId, advice, signal) => {
       await openCode(directory).session.synthetic({
-      sessionID, id: reviewId, delivery: 'steer', resume: true,
+      sessionID, id: reviewId, delivery: 'queue', resume: true,
       metadata: { source: 'openchamber-strategy', reviewId },
       text: `Suggestions about the method. They are optional experiments, not instructions, approvals or obligations. Use one only if it helps the original goal. No report or reply is expected.\n${advice}`,
       }, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });

@@ -81,8 +81,20 @@ describe('a background reply the user has not seen', () => {
   it('reminds the lead once about a question card it did not publish, even when the turn spans pages', async () => {
     await settle([[idle, answer, tool], [extra, report, start]], [card]);
     expect(synthetic).toHaveBeenCalledTimes(1);
-    expect(synthetic.mock.calls[0][0]).toMatchObject({ sessionID: owner, resume: true, metadata: { source: PUBLISH_REMINDER_SOURCE } });
+    expect(synthetic.mock.calls[0][0]).toMatchObject({ sessionID: owner, delivery: 'queue', resume: true, metadata: { source: PUBLISH_REMINDER_SOURCE } });
     expect(synthetic.mock.calls[0][0].text).toContain(question.title);
+  });
+
+  it.each(['succeeded', 'interrupted', 'failed'])('publishes the immediate answer when a later queued turn %s before idle', async outcome => {
+    const queued = { id: 'queued', type: 'synthetic', metadata: { source: 'openchamber-watch', kind: 'alarm' } };
+    await settle([[{ ...idle, outcome }, { ...answer, id: 'later' }, extra, queued], [answer, tool, report, start]], [tool.id]);
+    expect(metadata.openchamber.leadPublished).toEqual({ answer: true });
+    expect(synthetic).not.toHaveBeenCalled();
+  });
+
+  it('publishes two requested answers in one execution separately', async () => {
+    await settle([[idle, { ...answer, id: 'second' }, extra, { id: 'next', type: 'user' }, answer, tool, report, start]], [extra.id, tool.id]);
+    expect(metadata.openchamber.leadPublished).toEqual({ answer: true, second: true });
   });
 
   it('says when a tool call cancelled the publication', async () => {

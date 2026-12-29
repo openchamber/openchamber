@@ -11,6 +11,7 @@ import type { WakeChoice } from './contracts.js';
 import { FAILURES_TOLD, quotaNews, readSample, type ProviderReading } from './quota.js';
 
 interface Options {
+  asleep?: (owner: string, stoppedAt: number) => Promise<boolean>;
   onDeferred?: (owner: string) => void;
   readWork?: (owner: string, requested: string[]) => Promise<WorkSnapshot | null>;
   dataDir: string;
@@ -25,7 +26,7 @@ interface Options {
 const RETRY = 30_000;
 const failure = (fields: ReturnType<typeof controlErrorFields>) => fields?._tag ?? fields?.status ?? fields?.statusCode;
 
-export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send, readUsage, recordReport, onDeferred, lead, readWork }: Options) => {
+export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send, readUsage, recordReport, onDeferred, lead, readWork, asleep }: Options) => {
   let store: ReturnType<typeof openWatchStore> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -126,7 +127,15 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
       const outcome = await sendSyntheticWithConflictRecovery(batch.id, {
         now,
         isCurrent: () => !stopped && open().hasDelivery(deliveredId),
-        send: (id) => send(id === batch.id ? batch : { ...batch, id, metadata: { ...batch.metadata, batchId: id } }),
+        send: async (id) => {
+          const obsolete = batch.stoppedAt !== undefined && asleep && !await asleep(batch.sessionID, batch.stoppedAt);
+          if (stopped || !open().hasDelivery(id)) return false;
+          if (obsolete) {
+            open().attention.discardStop(batch.sessionID);
+            return false;
+          }
+          await send(id === batch.id ? batch : { ...batch, id, metadata: { ...batch.metadata, batchId: id } });
+        },
         rotateId: rotatedDeliveries.has(batch.id)
           ? undefined
           : async (conflictingId) => {
@@ -140,7 +149,10 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
           },
         onConflict: (event) => console.warn(formatSyntheticConflictWarning('watch', { sessionID: batch.sessionID, entityId: batch.metadata.watchId }, event)),
       });
-      if (outcome === 'aborted') return;
+      if (outcome === 'aborted') {
+        rotatedDeliveries.delete(deliveredId);
+        return;
+      }
     } catch (error) {
       if (stopped) return;
       const code = failure(controlErrorFields(error));
@@ -160,6 +172,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     timer.unref?.();
   };
   const checkWork = async (owner: string) => {
+    const checkedAt = now();
     const current = open().attention.read(owner);
     if (!current.armed || (!sessionsBusy && !readWork)) return;
     const requested = current.requests.filter(r => !r.done).map(r => r.item);
@@ -168,7 +181,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     const busy = work?.busy || !sessionsBusy ? work?.busy : await sessionsBusy(owner);
     if (stopped) return;
     if (!work || busy == null) throw new Error('Team activity unknown');
-    open().attention.settle(owner, current.revision, { ...work, busy });
+    open().attention.settle(owner, current.revision, { ...work, busy }, checkedAt);
   };
   const drain = async () => {
     const db = existing();
@@ -270,5 +283,14 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
       console.warn('[watch] could not clear session subscriptions', failure(controlErrorFields(error)) ?? 'unavailable');
     }
   };
-  return { subscriptions, reports, started, cursor, validateGroup, execute, registerRoutes, read, readQuota, reconcile, stop, remove };
+  const workChanged = (owner: string, running: boolean, ownResult = false) => {
+    if (stopped) return;
+    if (running) {
+      started(owner);
+      return;
+    }
+    if (ownResult) existing()?.attention.ownResult(owner);
+    reports.check(owner);
+  };
+  return { subscriptions, reports, started, workChanged, cursor, validateGroup, execute, registerRoutes, read, readQuota, reconcile, stop, remove };
 };

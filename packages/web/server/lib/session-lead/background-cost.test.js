@@ -19,8 +19,8 @@ it('releases the last-work check after a remote job ends or the disconnected mac
     strategy: { start() {}, checkpoint() {}, pause() {}, stop() {} },
     overview: { cancel() {}, stop() {} },
   });
-  const job = (node, status) => team.background.observe({ data: { info: {
-    id: 'build', sessionID: 'worker', status, kind: 'shell', time: { started: Date.now() },
+  const job = (node, status, sessionID = 'worker') => team.background.observe({ data: { info: {
+    id: 'build', sessionID, status, kind: 'shell', time: { started: Date.now() },
   } } }, node);
   const dataDir = await mkdtemp(join(tmpdir(), 'lead-jobs-'));
   const sent = [];
@@ -32,9 +32,14 @@ it('releases the last-work check after a remote job ends or the disconnected mac
       return snapshot && { busy: snapshot.busy, completed: [] };
     },
   });
-  team.watchWork((owner, started) => started ? watch.started(owner) : watch.reports.check(owner));
+  team.watchWork(watch.workChanged);
   try {
     await team.background.recover();
+    job(undefined, 'running', 'lead');
+    job(undefined, 'completed', 'lead');
+    await watch.reconcile();
+    await watch.reconcile();
+    expect(sent).toEqual([]);
     job('first', 'running');
     job('second', 'running');
     team.dropNode('first');

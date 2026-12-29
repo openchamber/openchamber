@@ -93,7 +93,7 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     }
     return null;
   };
-  let onWork: ((owner: string, started: boolean) => void) | undefined;
+  let onWork: ((owner: string, started: boolean, ownResult?: boolean) => void) | undefined;
   const update = (key: string, owner: string | null) => {
     const previous = participants.get(key);
     if (owner === previous) return;
@@ -107,7 +107,7 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
         strategy.checkpoint(previous);
       }
       roster?.transition(previous, key, false);
-      if (key !== previous) onWork?.(previous, false);
+      if (key !== previous) onWork?.(previous, false, key === `job:${previous}`);
     }
     if (!owner) return;
     participants.set(key, owner);

@@ -3,15 +3,19 @@
 `lead.publish` stages the invoking assistant step in `lead_publications` under
 the calling lead and its current mark. Code Mode nested call IDs differ from
 the outer tool ID, so use the plugin's message ID. On idle or reconnect,
-read through that step in descending history. Only its immediate final text
-answer in a successful turn qualifies. Steering or another tool cancels it.
+read through that step in descending history. Keep the next step across page
+boundaries. Only the immediate completed final text answer qualifies. Steering
+or another tool before the answer cancels it. OpenCode can process several
+queued turns before writing one idle record. Once another input follows the
+answer, that idle outcome belongs to a later turn. Even a failed or interrupted
+later turn leaves the completed answer publishable.
 Merge `openchamber.leadPublished[answerID] = true` before removing the request;
 replay writes the same key.
 
 `lead.digest` stages each question card it opens or changes in the same table,
 with a `["card",messageID,revision]` anchor, so an older server drops the row
 as an unknown step. When a background turn succeeds and nothing from it
-reached Chat, `publish-reminder.ts` wakes the lead once if the turn left an
+reached Chat, `publish-reminder.ts` queues one reminder if the turn left an
 open card or a cancelled `lead.publish`. A turn the user started or joined, an
 interrupted turn, a turn a reminder started, an answered card, and an archived
 or reverted session get none. The rows go only after the reminder is sent, so
@@ -324,7 +328,7 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   Capacity advice requires a parallelism objective, a ready task and cited
   feasibility. A concurrency limit alone says nothing about free machines.
   Empty advice is valid. Reviews never request progress reports.
-  The lead reads them in its knowledge entry. A nonempty review can send one
+  The lead reads them in its knowledge entry. A nonempty review can queue one
   `openchamber-strategy` notice with the review ID while the team is active;
   an idle team gets the knowledge without a wake. The wake itself adds no time.
 
@@ -756,8 +760,10 @@ Activity and it may hold what the user should not have to read.
 ### Why the lead is woken by exception and looks at its own cadence
 
 Every report used to start a lead turn, so the lead's attention followed its
-agents' turn ends. Blocking questions, missing results and the last work
-stopping now wake it automatically (`../watch/`). A lead can ask to wake
+agents' turn ends. Blocking questions and missing results reach the lead
+between turns. The last work stopping wakes an idle lead only when nothing
+else wakes it (`../watch/`). OpenCode already wakes the lead for its own
+background commands. A lead can ask to wake
 on completion in the assignment itself, or set an alarm for later. It reads
 `lead.board` when it needs the other results, waiting times and spend.
 A script wait remains for a condition only

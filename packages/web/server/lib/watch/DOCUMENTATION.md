@@ -39,8 +39,21 @@ turns ended without action. Waiting accounted for 78.6% of child messages.
   workflow runs, dispatches and their inboxes. Unknown activity waits for
   a retry. A revision change invalidates a check in flight. The transition
   to idle consumes the alarm in the same transaction as its queued message.
-  A result that already woke the lead covers that same stop. Reading the
-  board or finishing a lead turn cannot rearm it.
+  A result that already woke the lead covers that same stop. In particular,
+  OpenCode sends the lead its own background job results. A child's job
+  wakes the child instead, so that exception belongs to the owner alone.
+  Before each send, including a retry, Watch checks the lead's active
+  status, inbox and last idle time against the start of the stop check.
+  It discards the fallback if the lead is working, has a wake queued, has
+  since taken a turn, or started new work. The inbox omits `resume`, so
+  only user prompts and known waking sources count. A model switch notice
+  (`resume: false`) or an unknown synthetic source leaves the wake intact.
+  A discarded stop aborts delivery. Only a successful send is acknowledged.
+  Reading the board or finishing a lead turn cannot rearm it.
+- Team alerts and lead quota notices use `delivery: "queue"` with `resume: true`. A question,
+  missing result or requested answer still reaches a busy lead after its
+  current turn. Steering any of these between `lead.publish` and the
+  final answer would cancel publication.
 - A lead can still set a quota watch and use `wait.start` for named alarms.
   Legacy batch schedules and frozen batch deliveries retire on the lead's
   machine. Their complete events remain readable with `watch.read`.
