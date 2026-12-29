@@ -42,6 +42,7 @@ import {
     htmlRenderFileName,
     htmlRenderMarksMessage,
     htmlRenderPointerMessage,
+    htmlRenderReportSizeMessage,
     htmlRenderRevealMessage,
     htmlRenderSubmitReply,
     htmlRenderThemeMessage,
@@ -307,6 +308,9 @@ function HtmlRenderDocument({
             }
         };
         window.addEventListener('message', handleMessage);
+        // A hidden chat stops listening while its page stays loaded, so a height
+        // sent meanwhile is lost and the page would not repeat it.
+        frameRef.current?.contentWindow?.postMessage(htmlRenderReportSizeMessage(), '*');
         return () => window.removeEventListener('message', handleMessage);
     }, [onContentHeight, onTryHeight, partId]);
 

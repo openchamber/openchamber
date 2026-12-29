@@ -9,6 +9,7 @@ import {
     htmlRenderClearSelectionMessage,
     htmlRenderMarksMessage,
     htmlRenderPointerMessage,
+    htmlRenderReportSizeMessage,
     htmlRenderRevealMessage,
     htmlRenderSubmitReply,
     readHtmlRenderFrameMessage,
@@ -1173,6 +1174,11 @@ describe('the page height', () => {
             settleFrame,
             setContent: (height: number) => { content = height; },
             setCap: (height: number) => { cap = height; },
+            // The page answers in its next frame, once a chat shown again has layout.
+            askForSize: async () => {
+                page.send(htmlRenderReportSizeMessage());
+                await new Promise((resolve) => win.requestAnimationFrame(resolve));
+            },
             giveFrame: (height: number) => {
                 frameHeight = height;
                 win.dispatchEvent(new win.Event('resize'));
@@ -1202,6 +1208,13 @@ describe('the page height', () => {
         const settled = shell.asked().length;
         for (const height of [797, 428, 797, 428]) shell.giveFrame(height);
         expect(shell.asked()).toHaveLength(settled);
+    });
+
+    test('sends its height again when the host asks, though it has not changed', async () => {
+        const shell = mountShell((frame) => frame - 44);
+        expect(shell.sizes()).toEqual([400]);
+        await shell.askForSize();
+        expect(shell.sizes()).toEqual([400, 400]);
     });
 
     test('corrects the host when the content shrinks and returns before the frame resizes', () => {

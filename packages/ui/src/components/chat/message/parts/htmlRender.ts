@@ -30,6 +30,7 @@ const MESSAGE_PREFIX = 'openchamber:html-render:';
 const THEME_MESSAGE = `${MESSAGE_PREFIX}theme`;
 const SIZE_MESSAGE = `${MESSAGE_PREFIX}size`;
 const TRY_SIZE_MESSAGE = `${MESSAGE_PREFIX}try-size`;
+const REPORT_SIZE_MESSAGE = `${MESSAGE_PREFIX}report-size`;
 const OPEN_LINK_MESSAGE = `${MESSAGE_PREFIX}open-link`;
 const OPEN_IMAGE_MESSAGE = `${MESSAGE_PREFIX}open-image`;
 const ANSWER_STATE_MESSAGE = `${MESSAGE_PREFIX}answer-state`;
@@ -266,7 +267,7 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("oc-html-ren
     + `Y=function(){var i=window.innerHeight-document.documentElement.clientHeight;return i&&Math.max(i,G);},z=function(){QA(0);var r=document.documentElement,d=document.body,v=r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height,m=N,i,b,g;`
     + `if(d&&!/^(?:hidden|clip|scroll|auto)$/.test(getComputedStyle(d).overflowY)){b=d.getBoundingClientRect();b=b.top+window.scrollY+(d.clientTop+d.scrollHeight)*(d.offsetHeight?b.height/d.offsetHeight:1);if(b>v)v=b;}if(N){N=0;W();}`
     + `for(i=0;i<P.length;i++){b=P[i].getBoundingClientRect();if(getComputedStyle(P[i]).position==="absolute"&&(b.width||b.height)&&b.bottom+window.scrollY>v)v=b.bottom+window.scrollY;}`
-    + `g=HG(v,d,r,m);v=Math.abs(g);i=Y();v=Math.abs(v-window.innerHeight)<1?window.innerHeight:Math.ceil(v);if(g>0&&i&&!(i===G&&v===window.innerHeight))v+=i;G=i;r.style.overflowY=v>window.innerHeight+1?"auto":"hidden";b=!!(HT&&HT.l);if(v===h&&b===HP)return;i=h&&!b&&!HP&&v===window.innerHeight;if(i)return;h=v;HP=b;window.parent.postMessage({type:b?${JSON.stringify(TRY_SIZE_MESSAGE)}:${JSON.stringify(SIZE_MESSAGE)},height:v},"*");};window.addEventListener("resize",z);`
+    + `g=HG(v,d,r,m);v=Math.abs(g);i=Y();v=Math.abs(v-window.innerHeight)<1?window.innerHeight:Math.ceil(v);if(g>0&&i&&!(i===G&&v===window.innerHeight))v+=i;G=i;r.style.overflowY=v>window.innerHeight+1?"auto":"hidden";b=!!(HT&&HT.l);if(v===h&&b===HP)return;i=h&&!b&&!HP&&v===window.innerHeight;if(i)return;h=v;HP=b;window.parent.postMessage({type:b?${JSON.stringify(TRY_SIZE_MESSAGE)}:${JSON.stringify(SIZE_MESSAGE)},height:v},"*");};window.addEventListener("resize",z);window.addEventListener("message",function(e){if(e.source!==window.parent||!e.data||e.data.type!==${JSON.stringify(REPORT_SIZE_MESSAGE)})return;h=undefined;requestAnimationFrame(z);});`
     + `if(window.ResizeObserver){var o=new ResizeObserver(z);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}`
     + `document.addEventListener("DOMContentLoaded",z);window.addEventListener("load",z);`
     + `var SE=function(n){var e=n&&(n.nodeType===1?n:n.parentElement);if(!e)return false;if(e.tagName==="INPUT")return /^(?:text|search|url|tel|email|password|number)$/.test(e.type);if(e.tagName==="TEXTAREA")return true;return !/^(?:SELECT|BUTTON)$/.test(e.tagName)&&!!e.isContentEditable;},`
@@ -411,6 +412,8 @@ export function insertHeadMarkup(html: string, markup: string): string {
 }
 
 export const htmlRenderThemeMessage = (theme: HtmlRenderTheme) => ({ type: THEME_MESSAGE, ...theme });
+
+export const htmlRenderReportSizeMessage = () => ({ type: REPORT_SIZE_MESSAGE });
 
 export const htmlRenderPointerMessage = (over: boolean) => ({ type: POINTER_MESSAGE, over });
 

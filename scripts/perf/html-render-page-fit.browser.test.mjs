@@ -23,7 +23,7 @@ async function createPageFitFixture() {
   const fixture = createFixtureDir('html-render-page-fit');
   writeFileSync(path.join(fixture, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module" src="/fixture.ts"></script></body></html>');
   writeFileSync(path.join(fixture, 'fixture.ts'), `
-    import { buildHtmlRenderDocument, clampHtmlRenderHeight, readHtmlRenderFrameMessage } from '@/components/chat/message/parts/htmlRender';
+    import { buildHtmlRenderDocument, clampHtmlRenderHeight, htmlRenderReportSizeMessage, readHtmlRenderFrameMessage } from '@/components/chat/message/parts/htmlRender';
 
     const theme = { appearance: 'light', variables: { '--background': '#fff' } };
     const IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='616' height='900'%3E%3C/svg%3E";
@@ -85,6 +85,52 @@ async function createPageFitFixture() {
       frame.srcdoc = buildHtmlRenderDocument(html, theme as never, {});
       document.body.append(frame);
     });
+
+    // Leaves the chat once the page has its first height, changes the page
+    // while nobody listens, then comes back and asks for the height, as the
+    // chat does. Resolves to the height before leaving and the one after.
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    (window as unknown as {
+      returnToPage: (html: string, hidden: 'display' | 'visibility', before: number, after: number) => Promise<number[]>;
+    }).returnToPage = async (html, hidden, before, after) => {
+      const frame = document.createElement('iframe');
+      // Sandboxed as in the chat: the page then runs in its own process and
+      // hears the request before it has layout again.
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+      frame.style.cssText = 'border:0;display:block;width:720px;height:48px';
+      const listen = (event: MessageEvent) => {
+        const message = event.source === frame.contentWindow ? readHtmlRenderFrameMessage(event) : null;
+        if (message?.kind === 'size' || message?.kind === 'try-size') frame.style.height = clampHtmlRenderHeight(message.height) + 'px';
+      };
+      const settleAt = async (height: number) => {
+        // Reading the height at once would lay the page out before it hears
+        // the request, which the chat does not do.
+        await pause(50);
+        for (let waited = 0; waited < 4000 && frame.clientHeight !== height; waited += 50) await pause(50);
+        await pause(300);
+        return frame.clientHeight;
+      };
+      window.addEventListener('message', listen);
+      frame.srcdoc = buildHtmlRenderDocument(html, theme as never, {});
+      document.body.append(frame);
+      const first = await settleAt(before);
+
+      window.removeEventListener('message', listen);
+      if (hidden === 'display') frame.style.display = 'none';
+      else frame.style.visibility = 'hidden';
+      await pause(100);
+      frame.contentWindow?.postMessage('add-rows', '*');
+      await pause(300);
+
+      frame.style.display = 'block';
+      frame.style.visibility = 'visible';
+      window.addEventListener('message', listen);
+      frame.contentWindow?.postMessage(htmlRenderReportSizeMessage(), '*');
+      const last = await settleAt(after);
+      window.removeEventListener('message', listen);
+      frame.remove();
+      return [first, last];
+    };
   `);
   return { fixture, ...await serveFixture({ root: fixture }) };
 }
@@ -159,6 +205,15 @@ async function assertPageFits(client, url) {
   for (const [name, html, height] of SHELL_PAGES) {
     const page = await settle(html);
     if (page.height !== height || !page.settled) wrong.push(`${name}: expected ${height}, got ${JSON.stringify(page)}`);
+  }
+  // A chat the user left is hidden without layout, or on desktop keeps it. What
+  // the page reported meanwhile is lost, so it answers when the chat returns.
+  const growing = shellPage(FLEX_SHELL, `<div class="app"><header></header><div class="row"><main>${'<div class="item"></div>'.repeat(5)}</main></div></div><script>addEventListener('message',(event)=>{if(event.data==='add-rows')document.querySelector('main').insertAdjacentHTML('beforeend','<div class="item"></div>'.repeat(5))})</script>`);
+  for (const hidden of ['display', 'visibility']) {
+    for (let round = 1; round <= 4; round += 1) {
+      const heights = await evaluate(`window.returnToPage(${JSON.stringify(growing)}, '${hidden}', 284, 524)`);
+      if (heights[0] !== 284 || heights[1] !== 524) wrong.push(`changed while hidden by ${hidden}, round ${round}: expected 284 then 524, got ${JSON.stringify(heights)}`);
+    }
   }
   // Its height follows the frame, so growing never shows all of it. It must
   // still stop at one height instead of swinging.
