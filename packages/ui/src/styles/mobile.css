@@ -509,8 +509,17 @@
 }
 
 :root.device-mobile:not(.desktop-runtime) {
-  --oc-header-height: var(--oc-mobile-header-height);
+  --oc-mobile-header-height: 44px;
+  --oc-mobile-header-button: clamp(36px, var(--spacing-9), calc(var(--oc-mobile-header-height) - 1px));
   --oc-mobile-header-top: var(--oc-safe-area-top);
+  --oc-header-height: calc(var(--oc-mobile-header-top) + var(--oc-mobile-header-height));
+}
+
+/* Buttons and pickers grow with text size, the bar does not: they end inside
+   it, clear of a bottom border. */
+:root.device-mobile:not(.desktop-runtime) .oc-header-row button {
+  min-height: 0;
+  max-height: calc(var(--oc-mobile-header-height) - 1px);
 }
 
 :root.device-mobile.oc-capacitor-app:not(.oc-platform-android) {

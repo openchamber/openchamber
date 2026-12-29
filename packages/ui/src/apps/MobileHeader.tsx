@@ -90,7 +90,7 @@ export const MobileHeader: React.FC<{
         className="oc-mobile-header relative z-30 flex shrink-0 items-center gap-1 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
         style={{ paddingTop: 'var(--oc-mobile-header-top, 0px)' }}
       >
-        <div className="oc-header-row flex h-[var(--oc-mobile-header-height,44px)] w-full items-center gap-1">
+        <div className="oc-header-row flex h-[var(--oc-mobile-header-height)] w-full items-center gap-1">
           <button
             type="button"
             className={MOBILE_HEADER_BUTTON_CLASS}
@@ -105,7 +105,7 @@ export const MobileHeader: React.FC<{
             ref={titleRef}
             type="button"
             className={cn(
-              'group/title flex max-h-full min-w-0 items-center rounded-md px-2 py-1.5 text-start',
+              'group/title flex min-w-0 items-center rounded-md px-2 py-1.5 text-start',
               compactTitle ? 'shrink' : 'flex-1',
             )}
             aria-label={t('sessions.switcher.openAria')}
