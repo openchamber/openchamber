@@ -1,3 +1,24 @@
+.oc-reply-host {
+  margin-bottom: .5rem;
+}
+.oc-reply-host:empty { display: none; }
+.oc-reply-host:has(~ .oc-activity-anchor),
+[data-composer-slot]:has(.oc-composer-riders .pointer-events-auto:not(:empty)) .oc-reply-host {
+  margin-bottom: 2.75rem;
+}
+.oc-reply-host:has(~ .oc-activity-anchor .oc-activity-card:not([inert])) {
+  visibility: hidden;
+}
+.oc-reply-host button {
+  height: 1.75rem;
+  corner-shape: round;
+  color: var(--oc-text-intermediate);
+}
+.oc-reply-host button:enabled:is(:hover,:focus-visible) {
+  color: var(--foreground);
+  background-color: var(--surface-elevated);
+}
+
 .oc-activity-anchor {
   --oc-activity-open-duration: 180ms;
   margin-bottom: .5rem;
@@ -26,7 +47,15 @@
 /* The two riders live outside the editor. Reserve the leading lane only
    when the working indicator or the return button actually occupies it. */
 [data-composer-slot]:has(.oc-activity-anchor) .oc-composer-riders .chat-input-column > div {
-  max-width: 35%;
+  max-width: calc(100% - var(--oc-activity-pill-width, 65%) - .5rem);
+}
+[data-composer-slot]:has(.oc-activity-anchor) .oc-composer-riders [role=status] {
+  min-width: 0;
+}
+[data-composer-slot]:has(.oc-activity-anchor) .oc-composer-riders [role=status] > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 [data-composer-slot]:has(.oc-composer-riders .pointer-events-auto:not(:empty)) .oc-activity-rail {

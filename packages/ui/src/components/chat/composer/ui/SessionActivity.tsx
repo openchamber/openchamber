@@ -5,7 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { hasOpenDropdown } from '@/hooks/keyboard-shortcut-dom';
 import { useShownSession } from '../../column/useShownSession';
-import { ActivityDisclosure, Registry } from './activityDisclosure';
+import { ActivityDisclosure, Registry, ReplyHost } from './activityDisclosure';
 import './sessionActivity.css';
 
 const order = ['permission', 'question', 'folder', 'trust', 'machine', 'reverted', 'queue', 'goal', 'review', 'done', 'offer', 'watch', 'wait', 'jobs', 'setup', 'create', 'space', 'agent'] as const;
@@ -34,6 +34,7 @@ export function ActivityItem(props: Entry) {
 
 export function SessionActivity({ enabled, children }: React.PropsWithChildren<{ enabled: boolean }>) {
     const { session, early } = useShownSession();
+    const [replyHost, setReplyHost] = React.useState<HTMLDivElement | null>(null);
     const scope = JSON.stringify([getRuntimeKey(), session.directory, session.sessionId]);
     const [registered, setItems] = React.useState<(Entry & { scope: string })[]>([]);
     const register = React.useCallback<RegisterActivity>((entry) => {
@@ -47,7 +48,8 @@ export function SessionActivity({ enabled, children }: React.PropsWithChildren<{
     const items = React.useMemo(() => registered.filter(item => item.scope === scope), [registered, scope]);
     return (
         <Registry.Provider value={enabled ? register : null}>
-            {children}
+            <ReplyHost.Provider value={enabled ? replyHost : null}>{children}</ReplyHost.Provider>
+            {enabled && <div ref={setReplyHost} inert={early} className="oc-reply-host chat-input-column absolute inset-x-0 bottom-full z-20 pointer-events-none" />}
             {enabled && items.length > 0 && <ActivityPanel key={scope} items={items} early={early} />}
         </Registry.Provider>
     );
@@ -99,6 +101,23 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
         setExpanded(previous => previous.every(k => items.some(item => item.kind === k))
             ? previous : previous.filter(k => items.some(item => item.kind === k)));
     }, [items]);
+
+    // The status lives in a sibling layer. Follow the actual pill through
+    // width transitions without measuring or resizing the rail itself.
+    React.useLayoutEffect(() => {
+        const pill = rail.current?.querySelector<HTMLElement>('.oc-activity-pill');
+        const slot = pill?.closest<HTMLElement>('[data-composer-slot]');
+        if (!pill || !slot || !globalThis.ResizeObserver) return;
+        const observer = new ResizeObserver(([entry]) => {
+            const width = entry.borderBoxSize[0]?.inlineSize ?? pill.offsetWidth;
+            slot.style.setProperty('--oc-activity-pill-width', `${width}px`);
+        });
+        observer.observe(pill, { box: 'border-box' });
+        return () => {
+            observer.disconnect();
+            slot.style.removeProperty('--oc-activity-pill-width');
+        };
+    }, []);
 
     const layoutKey = JSON.stringify(items.map(item => [item.kind, item.label, item.count, Boolean(item.quick)]));
     React.useLayoutEffect(() => {

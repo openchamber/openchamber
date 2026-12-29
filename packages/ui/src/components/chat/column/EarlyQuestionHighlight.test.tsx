@@ -32,11 +32,11 @@ const session = (id: string, replies = ['Yes']): Session => ({
 const sdk = OpenCode.make({ baseUrl: 'http://question.test', fetch: () => new Promise<Response>(() => undefined) });
 const marked = () => [...(highlights.get('oc-chat-question') ?? [])].map((range) => range.toString());
 
-test.each([
+for (const { name, replies, expected } of [
   { name: 'with a suggested reply', replies: ['Yes'], expected: ['Ship a?'] },
   { name: 'without suggestions', replies: [], expected: [] },
   { name: 'with only whitespace', replies: ['  '], expected: [] },
-])('early chat question highlight $name', async ({ replies, expected }) => {
+]) test(`early chat question highlight ${name}`, async () => {
   const setCurrentSession = useSessionUIStore.getState().setCurrentSession;
   useSessionUIStore.setState({ setCurrentSession: async (id) => { useSessionUIStore.setState({ currentSessionId: id }); } });
   const sessions = [session('a', replies), session('b')];

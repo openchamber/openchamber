@@ -1,4 +1,6 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
+import { ReplyHost, useSessionActivity } from './composer/ui/activityDisclosure';
 import { Icon } from '@/components/icon/Icon';
 import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -25,6 +27,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.memo(({ sessionId, directory, hidden, onSend }) => {
   const { assist, replies, question } = useSessionAssistState(sessionId ?? '', directory);
+  const desktop = useSessionActivity();
+  const host = React.useContext(ReplyHost);
   const { t } = useI18n();
   const offline = useChatActionUnavailable();
   const [dismissing, setDismissing] = React.useState(false);
@@ -72,6 +76,28 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
   };
 
   if (!assist || replies.length === 0 || hidden) return null;
+
+  if (desktop) return host && createPortal(
+    <div role="group" aria-label={t('chat.suggestion.groupAria')} className="flex flex-wrap gap-1.5" data-reply-options="">
+      {replies.map(reply => (
+        <Tooltip key={reply} onOpenChange={(open, event) => {
+          const label = event.trigger?.querySelector('span');
+          if (open && label && label.scrollWidth <= label.clientWidth) event.cancel();
+        }}>
+          <TooltipTrigger asChild>
+            <button type="button" disabled={offline || sending}
+              onClick={() => { void handleSend(reply); }}
+              onMouseDown={event => event.preventDefault()}
+              className="oc-control-focus oc-surface-floating oc-glass-floating pointer-events-auto flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-edge px-2.5 typography-meta text-start disabled:opacity-50">
+              <Icon name="arrow-up" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span dir="auto" className="truncate">{reply}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="max-w-xs break-words">{reply}</TooltipContent>
+        </Tooltip>
+      ))}
+    </div>, host, sessionId,
+  );
 
   const options = (
     <>

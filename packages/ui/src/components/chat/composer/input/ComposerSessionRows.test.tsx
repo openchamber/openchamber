@@ -319,6 +319,8 @@ test('desktop replies send directly above the editor while activity stays closed
   await column('b', { activity: true });
   expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
   const reply = button('reply for b')!;
+  expect(reply.closest('.oc-reply-host')).not.toBeNull();
+  expect(host.querySelectorAll('[data-reply-options] button')).toHaveLength(1);
   expect(reply.closest('.oc-activity-anchor')).toBeNull();
   expect(host.querySelector('[data-activity-part=replies]')).toBeNull();
   await act(async () => reply.click());
