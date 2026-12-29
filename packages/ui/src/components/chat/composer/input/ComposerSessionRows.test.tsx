@@ -125,6 +125,13 @@ test('desktop activity opens the chosen section without folding its neighbours o
   await act(async () => part('queue').click());
   expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
   expect(part('queue').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => part('jobs').click());
+  expect(part('jobs').getAttribute('aria-current')).toBe('true');
+  expect(part('queue').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => part('jobs').click());
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+  await act(async () => part('queue').click());
+  expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
   await act(async () => arrow().click());
   expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
   await act(async () => arrow().click());
@@ -176,6 +183,10 @@ test('permission and question coexist, direct choice sends once and a multi-sele
       form: { a: [{ id: 'form_b', sessionID: 'a', title: 'Timers?', fields: [{ key: 'timer', type: 'multiselect', options }] }] },
     }));
     await act(async () => button('Real timer')!.click());
+    expect(part('question').getAttribute('aria-expanded')).toBe('true');
+    await act(async () => host.querySelector('p')!.click());
+    expect(part('question').getAttribute('aria-expanded')).toBe('false');
+    await act(async () => part('question').click());
     expect(reply).toHaveBeenCalledTimes(1);
     await act(async () => button('Submit')!.click());
     expect(reply.mock.calls[1]).toEqual(['a', 'form_b', { timer: ['real'] }]);
@@ -301,6 +312,17 @@ test('a request card leaves and shows with its chat, without motion', async () =
     if (own) Object.defineProperty(prototype, 'animate', own);
     else Reflect.deleteProperty(prototype, 'animate');
   }
+});
+
+test('desktop replies send directly above the editor while activity stays closed', async () => {
+  sentReplies.length = 0;
+  await column('b', { activity: true });
+  expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
+  const reply = button('reply for b')!;
+  expect(reply.closest('.oc-activity-anchor')).toBeNull();
+  expect(host.querySelector('[data-activity-part=replies]')).toBeNull();
+  await act(async () => reply.click());
+  expect(sentReplies).toEqual([['b', 'reply for b']]);
 });
 
 test('the ready replies change with the pressed chat and send only to its session', async () => {

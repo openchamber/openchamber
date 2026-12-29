@@ -37,9 +37,13 @@ editor. While the pressed chat is shown early, actions that write into its
 editor stay inert until the editor catches up.
 
 Each segment reveals its section and scrolls it into view without closing
-the others. The arrow and Escape close the card, preserving the open sections.
+the others. Clicking the current segment again, clicking outside, pressing
+Escape or using the arrow closes the card. The open sections and draft
+answers survive closing. Suggested replies appear directly above the text
+field as one-click buttons, with a single dismiss action for the group.
 New requests and blockers reveal themselves, permissions first. The panel
-opens over the transcript at the full width of the input column.
+opens over the transcript at the full width of the input column. The card
+uses the frosted popover surface and the pill stays opaque.
 Showing the pill, expanding sections and closing
 the card leave the transcript's scroll position and bottom spacing unchanged.
 The working indicator and return button stay on the same baseline as the pill.

@@ -8,7 +8,7 @@ import { useShownSession } from '../../column/useShownSession';
 import { ActivityDisclosure, Registry } from './activityDisclosure';
 import './sessionActivity.css';
 
-const order = ['permission', 'question', 'folder', 'trust', 'machine', 'reverted', 'queue', 'goal', 'review', 'done', 'offer', 'replies', 'watch', 'wait', 'jobs', 'setup', 'create', 'space', 'agent'] as const;
+const order = ['permission', 'question', 'folder', 'trust', 'machine', 'reverted', 'queue', 'goal', 'review', 'done', 'offer', 'watch', 'wait', 'jobs', 'setup', 'create', 'space', 'agent'] as const;
 type Kind = typeof order[number];
 type Entry = {
     kind: Kind;
@@ -20,7 +20,6 @@ type Entry = {
     attention?: string;
     requestKeys?: string[];
     quick?: React.ReactNode;
-    quickKey?: string;
     children: React.ReactNode;
 };
 export type RegisterActivity = (item: Entry) => () => void;
@@ -74,8 +73,10 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
     const [open, setOpen] = React.useState(Boolean(urgent));
     const [expanded, setExpanded] = React.useState<Kind[]>(urgent ? [urgent.kind] : []);
     const [target, setTarget] = React.useState<Kind | null>(urgent?.kind ?? null);
+    const [current, setCurrent] = React.useState<Kind | null>(urgent?.kind ?? null);
     const reveal = React.useCallback((kind: Kind) => {
         setOpen(true);
+        setCurrent(kind);
         setExpanded(prev => prev.includes(kind) ? prev : [...prev, kind]);
         setTarget(kind);
     }, []);
@@ -99,7 +100,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
             ? previous : previous.filter(k => items.some(item => item.kind === k)));
     }, [items]);
 
-    const layoutKey = JSON.stringify(items.map(item => [item.kind, item.label, item.count, Boolean(item.quick), item.quickKey]));
+    const layoutKey = JSON.stringify(items.map(item => [item.kind, item.label, item.count, Boolean(item.quick)]));
     React.useLayoutEffect(() => {
         const box = rail.current;
         const pill = box?.querySelector<HTMLElement>('.oc-activity-pill');
@@ -143,6 +144,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
 
     const toggle = (kind: Kind) => {
         if (!expanded.includes(kind)) return reveal(kind);
+        if (current === kind) setCurrent(null);
         setTarget(null);
         setExpanded(prev => prev.filter(k => k !== kind));
     };
@@ -159,20 +161,29 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
             event.stopPropagation();
             close();
         };
+        const outside = (event: MouseEvent) => {
+            if (event.target instanceof Node && !anchor.current?.contains(event.target)) setOpen(false);
+        };
         column.addEventListener('keydown', escape);
-        return () => column.removeEventListener('keydown', escape);
+        document.addEventListener('click', outside, true);
+        return () => {
+            column.removeEventListener('keydown', escape);
+            document.removeEventListener('click', outside, true);
+        };
     }, [open, close]);
     const quick = !early && items.find(item => item.quick);
-    const surface = 'oc-surface-floating oc-glass-floating border border-black/[0.06] dark:border-white/[0.08]';
+    const activeSegment = open && current && expanded.includes(current) ? current : null;
+    const surface = 'oc-glass-floating border border-black/[0.06] dark:border-white/[0.08]';
     return (
-        <div ref={anchor} className="chat-input-column oc-activity-anchor absolute inset-x-0 bottom-full z-20 pointer-events-none">
+        <div ref={anchor} data-inline-picker-host="" className="chat-input-column oc-activity-anchor absolute inset-x-0 bottom-full z-20 pointer-events-none">
             <div className="relative flex flex-col-reverse items-end">
                 <div ref={rail} className="oc-activity-rail">
-                    <div className={`oc-activity-pill ${surface} pointer-events-auto`} role="group" aria-label={t('chat.activity.title')}>
+                    <div className={`oc-activity-pill oc-surface-floating ${surface} pointer-events-auto`} role="group" aria-label={t('chat.activity.title')}>
                         {items.map(item => (
                             <button type="button" key={item.kind} data-activity-part={item.kind} className="oc-control-focus"
                                 title={item.label} aria-label={item.label} aria-expanded={open && expanded.includes(item.kind)}
-                                aria-controls={`${id}-${item.kind}`} onClick={() => reveal(item.kind)}>
+                                aria-current={activeSegment === item.kind ? 'true' : undefined}
+                                aria-controls={`${id}-${item.kind}`} onClick={() => activeSegment === item.kind ? close() : reveal(item.kind)}>
                                 <Mark item={item} />
                                 <span key={item.label} className="truncate">{item.label}</span>
                                 {item.count !== undefined && <small>{item.count}</small>}
@@ -185,7 +196,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
                         </button>
                     </div>
                 </div>
-                <div ref={card} id={id} inert={!open} className={`oc-activity-card ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
+                <div ref={card} id={id} inert={!open} className={`oc-activity-card oc-glass-popover ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
                     {items.map(item => {
                         const active = expanded.includes(item.kind);
                         const name = `${id}-${item.kind}`;
@@ -203,7 +214,7 @@ function ActivityPanel({ items, early }: { items: Entry[]; early: boolean }) {
                                         {item.count !== undefined && <span className="typography-micro tabular-nums text-muted-foreground">{item.count}</span>}
                                         <Icon name="arrow-right-s" className="size-3.5 rtl:rotate-180" />
                                     </button>
-                                    <div id={`${name}-body`} className="oc-activity-fold" data-open={active} inert={!active || (early && ['queue', 'offer', 'replies'].includes(item.kind))}>
+                                    <div id={`${name}-body`} className="oc-activity-fold" data-open={active} inert={!active || (early && ['queue', 'offer'].includes(item.kind))}>
                                         <div className="overflow-hidden min-h-0">{item.children}</div>
                                     </div>
                                 </>}

@@ -12,6 +12,10 @@
   padding-bottom: 2.25rem;
 }
 
+.oc-activity-anchor > .oc-inline-picker {
+  pointer-events: auto;
+}
+
 .oc-activity-rail {
   display: flex;
   justify-content: flex-end;
@@ -117,7 +121,7 @@
   background: transparent;
   box-shadow: none;
 }
-.oc-activity-pill > [aria-expanded=true] { color: var(--oc-text-intermediate); }
+.oc-activity-pill > [aria-current=true] { color: var(--oc-text-intermediate); }
 .oc-activity-pill button:is(:hover,:focus-visible,:active),
 .oc-activity-heading:hover { color: var(--foreground); }
 .oc-activity-pill .oc-activity-quick button:is(:hover,:active) { color: var(--foreground); }
