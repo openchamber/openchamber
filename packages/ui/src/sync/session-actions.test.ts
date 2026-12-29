@@ -698,7 +698,7 @@ import type { State } from "./types"
 import type { DirectoryStore } from "./child-store"
 import type { AssistantMessage, Message, Metadata, Part, Session, SessionStatus, SyntheticMessage, ToolPart, UserMessage } from "@/lib/opencode/model"
 import type { LinkedGuestIssue, LinkedIssue } from "@/lib/linkedIssues"
-import { DEFERRED_ANSWER_LEAD_IN, DEFERRED_QUESTION_NOTE, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
+import { DEFERRED_ANSWER_LEAD_IN, DEFERRED_QUESTION_NOTE, deriveRecoveredQuestions, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { buildFormAnswer, type FormValues } from "../components/chat/formCardState"
 import { serializeFormAnswerAsMarkdown } from "../components/chat/formSerializers"
 import { createOptimisticItem } from "./optimistic"
@@ -4546,6 +4546,53 @@ describe("revertToMessage passes session directory", () => {
     await Promise.all([reverting, sending])
     expect(sentBeforeStage).toBe(false)
     expect(sent).toBe(true)
+  })
+
+  test("rewinding a turn dismisses the question it removes", async () => {
+    resetRecoverableQuestions()
+    const session = sessionFixture("session-a")
+    sessionRecords.set(session.id, session)
+    const prompt: Message = { id: "msg_1", sessionID: session.id, role: "user", time: { created: 2 } }
+    const ask: Message = { id: "msg_ask", sessionID: session.id, role: "assistant", agent: "build", providerID: "fixture", modelID: "repro", time: { created: 3, completed: 4 } }
+    const askPart: Part = {
+      id: "tool_ask",
+      sessionID: session.id,
+      messageID: ask.id,
+      callID: "call_1",
+      tool: "question",
+      type: "tool",
+      state: { status: "running", input: {}, time: { start: 3 } },
+    }
+    const form: FormRequest = {
+      ...buildForm("q-1", session.id),
+      metadata: { kind: "question", tool: { messageID: ask.id, id: askPart.id } },
+    }
+    const store = createStore({}, {
+      session: [session],
+      message: { [session.id]: [prompt, ask] },
+      part: { [ask.id]: [askPart] },
+      form: { [session.id]: [form] },
+    })
+    noteQuestionFormSnapshot("/test/project", [form])
+
+    const { setActionRefs } = await import("./session-actions")
+    const { revertAndReportFiles } = await import("./revert-outcome")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    await revertAndReportFiles(session.id, prompt.id, false)
+
+    expect(replyCalls.filter((call) => call.method === "form.cancel")).toEqual([{
+      method: "form.cancel",
+      params: { sessionID: session.id, formID: "q-1", directory: "/test/project", message: undefined },
+    }])
+    expect(store.getState().form[session.id]).toBe(undefined)
+    const recovery = useRecoverableQuestionsStore.getState()
+    const recovered = deriveRecoveredQuestions(
+      { form: {}, part: { [ask.id]: [{ ...askPart, state: { status: "error", input: {}, error: "Tool execution interrupted", errorType: "aborted", time: { start: 3, end: 4 } } }] } },
+      { seen: recovery.seen, outcomes: recovery.outcomes, dispositions: recovery.dispositions },
+      new Set([session.id]),
+    )
+    expect(recovered).toEqual([])
   })
 
   for (const [support, message] of [

@@ -216,6 +216,22 @@ export function noteLocalFormCancelled(sessionID: string, formID: string, messag
   if (message === undefined) closeQuestion(sessionID, formID, "dismissed")
 }
 
+export function dismissRecoveredQuestionsForSession(
+  sessionID: string,
+  toolMessageIDs?: ReadonlySet<string>,
+): void {
+  useRecoverableQuestionsStore.setState((state) => {
+    let outcomes: Map<string, ClosedOutcome> | undefined
+    for (const [key, entry] of state.seen) {
+      if (entry.sessionID !== sessionID || state.outcomes.has(key)) continue
+      if (toolMessageIDs && !toolMessageIDs.has(entry.tool.messageID)) continue
+      outcomes ??= new Map(state.outcomes)
+      outcomes.set(key, "dismissed")
+    }
+    return outcomes ? { outcomes } : state
+  })
+}
+
 export async function readLiveForms<T>(
   read: () => Promise<FormRequest[]>,
   apply: (forms: FormRequest[], isRemoved: (form: FormRequest) => boolean) => T,

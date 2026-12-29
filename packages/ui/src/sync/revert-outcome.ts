@@ -3,6 +3,7 @@ import type { Message, Session } from "@/lib/opencode/model"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { revertToMessage } from "./session-actions"
+import { dismissQuestionsOnRewind } from "./rewind-questions"
 import { getKnownSessionDirectory } from "./known-session"
 
 const hasNoSnapshot = (message: Message) => message.role === "assistant" && !message.snapshot?.start
@@ -32,6 +33,7 @@ export async function revertAndReportFiles(sessionId: string, messageId: string,
     }
     throw error
   }
+  if (isCurrentRuntime()) await dismissQuestionsOnRewind(sessionId)
   if (files === false) return { filesUnchanged: isCurrentRuntime() }
   let filesUnchanged = !staged.snapshot
   try {

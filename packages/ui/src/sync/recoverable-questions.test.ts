@@ -8,6 +8,7 @@ import {
   DEFERRED_QUESTION_NOTE,
   deferredAnswerMetadata,
   deriveRecoveredQuestions,
+  dismissRecoveredQuestionsForSession,
   formReleaseKey,
   formToolLink,
   formTurnHold,
@@ -807,5 +808,33 @@ describe("the same form id in two sessions", () => {
     await submitRecoveredAnswer("ses_a", "frm_same", send)
     await submitRecoveredAnswer("ses_b", "frm_same", send)
     expect(sends).toBe(3)
+  })
+})
+
+describe("a rewind closes the questions it removes", () => {
+  const ask = (formID: string, messageID: string): FormRequest => ({
+    ...questionForm(formID),
+    metadata: { kind: "question", tool: { messageID, id: `tool_${messageID}` } },
+  })
+  const deadAsk = (messageID: string): ToolPart => ({ ...turnDeathPart(), id: `tool_${messageID}`, messageID })
+  const view: RecoverableQuestionStoreView = {
+    form: {},
+    part: { msg_old: [deadAsk("msg_old")], msg_new: [deadAsk("msg_new")] },
+  }
+  const recoveredFormIDs = () => deriveRecoveredQuestions(view, recoveryView(), allSessions).map((entry) => entry.form.id)
+
+  beforeEach(() => {
+    noteQuestionFormSnapshot("/repo", [ask("frm_old", "msg_old"), ask("frm_new", "msg_new")])
+  })
+
+  test("closes only the turns inside the rewind", () => {
+    expect(recoveredFormIDs()).toEqual(["frm_old", "frm_new"])
+    dismissRecoveredQuestionsForSession("ses_ask", new Set(["msg_new"]))
+    expect(recoveredFormIDs()).toEqual(["frm_old"])
+  })
+
+  test("closes every question of the session when no turns are named", () => {
+    dismissRecoveredQuestionsForSession("ses_ask")
+    expect(recoveredFormIDs()).toEqual([])
   })
 })
