@@ -2328,8 +2328,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
   if (files !== false && !(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
   const { plans: descendants, skipped } = await planRevertTree({ sessionId, messageId: revertMessageID, directory }, files === false ? [] : getDescendantSessions(sessionId),
-    descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow, files)
-  onSkippedChildren?.(skipped)
+    descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow, files); onSkippedChildren?.(skipped)
   const stageDescendants = () => stageDescendantReverts(descendants, assertRuntime, async (plan) => (
     await stageAndReadRevert(plan.sessionId, plan.messageId, plan.turns, plan.directory, assertRuntime)
   ).session, mirrorSessionIntoKnownStores)
