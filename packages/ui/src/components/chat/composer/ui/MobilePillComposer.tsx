@@ -97,6 +97,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
             >
             <div
                 data-mobile-composer-pill="true"
+                data-model-line-rests={modelLineRests ? "" : undefined}
                 data-composer-box="true"
                 data-theme-part="composer"
                 className={cn(

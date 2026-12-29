@@ -759,6 +759,10 @@ still grown (work started by something else) gets the full gap. The rule and the
 height per column live in `state/composerTailInset.ts`; the mobile morph uses
 the same rule to announce how far the transcript's end moves, which is less
 than the slot's height change whenever part of it is taken from the gap.
+A closed phone composer that hides its model line is 36px shorter. Once it grows,
+that line counts as part of the resting height, so an open composer leaves the
+transcript's end where it would with the line always shown, and the activity pill
+above the box does not cover the last row.
 Only the composer itself at its natural height sets
 the resting height: what stands in for it in the slot (a subagent's read-only
 banner, the mobile comment composer) carries `data-composer-transient`, and a
