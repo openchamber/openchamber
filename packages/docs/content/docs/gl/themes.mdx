@@ -82,6 +82,10 @@ A imaxe queda quieta detrás do chat mentres se abren e se pechan os paneis. `di
 
 `"corners": 0` fai cadradas todas as esquinas, `1` mantén as esquinas propias de OpenChamber e `2` fainas o dobre de redondeadas.
 
+### Degradados na barra lateral e na cabeceira
+
+`parts.sidebar.gradient` e `parts.header.gradient` pintan un degradado linear ou radial na barra lateral ou na cabeceira mentres o chat e as tarxetas conservan as súas cores. Un degradado é `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` ou `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` vai de 0 a 360 graos (180 por defecto), `geometry` é `circle` ou `ellipse` (`ellipse` por defecto) e `position` usa os nomes de posición do fondo. `stops` contén de 2 a 16 cores cunha `position` opcional de 0 a 100; os puntos translúcidos difuminan cara ao fondo da ventá.
+
 ### Partes
 
 `parts` define opcións para partes da aplicación:

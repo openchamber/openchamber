@@ -82,6 +82,10 @@ Das Bild bleibt hinter dem Chat stehen, während Panels auf- und zugehen. `dim` 
 
 `"corners": 0` macht alle Ecken eckig, `1` behält die Ecken von OpenChamber, und `2` macht sie doppelt so rund.
 
+### Verläufe für Seitenleiste und Kopfzeile
+
+`parts.sidebar.gradient` und `parts.header.gradient` zeichnen einen linearen oder radialen Verlauf hinter die Seitenleiste oder Kopfzeile, während Chat und Karten ihre Farben behalten. Ein Verlauf ist `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` oder `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` reicht von 0 bis 360 Grad (Standard 180), `geometry` ist `circle` oder `ellipse` (Standard `ellipse`) und `position` nutzt die Namen der Hintergrundposition. `stops` enthält 2 bis 16 Farben mit optionaler `position` von 0 bis 100 Prozent; durchscheinende Stopps blenden in den Fensterhintergrund über.
+
 ### Teile
 
 `parts` setzt Optionen für Teile der App:

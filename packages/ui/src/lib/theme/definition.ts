@@ -45,12 +45,22 @@ const between = (min: number, max: number) => z.number().min(min).max(max);
 const edge = z.object({ color, width: z.number().int().min(0).max(4).optional() });
 const shadow = z.object({ color, x: between(-32, 32).optional(), y: between(-32, 32).optional(), blur: between(0, 64).optional(), spread: between(-16, 16).optional() });
 const pattern = z.object({ kind: z.enum(['grid', 'dots']), color, size: between(8, 128).optional() });
+const position = z.enum(['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right']);
+const gradientStop = z.object({ color, position: between(0, 100).optional() });
+const gradientStops = z.array(gradientStop).min(2).max(16);
+const gradient = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('linear'), angle: between(0, 360).optional(), stops: gradientStops }),
+  z.object({ kind: z.literal('radial'), geometry: z.enum(['circle', 'ellipse']).optional(), position: position.optional(), stops: gradientStops }),
+]);
 const fill = (part: string) => z.object({ background: lenient(color, `parts.${part}.background`) });
+const gradientFill = (part: string) => z.object({ gradient: lenient(gradient, `parts.${part}.gradient`) });
 const rowLook = (name: string) => z.object({ background: lenient(color, `parts.sessionRow.${name}.background`), foreground: lenient(color, `parts.sessionRow.${name}.foreground`) });
 const parts = z.object({
   chat: lenient(fill('chat'), 'parts.chat'),
   contextPanel: lenient(fill('contextPanel'), 'parts.contextPanel'),
   workStatus: lenient(fill('workStatus'), 'parts.workStatus'),
+  sidebar: lenient(gradientFill('sidebar'), 'parts.sidebar'),
+  header: lenient(gradientFill('header'), 'parts.header'),
   userMessage: lenient(z.object({
     background: lenient(color, 'parts.userMessage.background'),
     foreground: lenient(color, 'parts.userMessage.foreground'),
@@ -83,7 +93,7 @@ const backgroundLayers = {
 const background = z.object({
   image: lenient(z.string().min(1), 'background.image'),
   fit: lenient(z.enum(['cover', 'contain', 'tile']), 'background.fit'),
-  position: lenient(z.enum(['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right']), 'background.position'),
+  position: lenient(position, 'background.position'),
   ...backgroundLayers,
 });
 const variant = (name: string) => lenient(z.object({

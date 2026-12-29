@@ -82,6 +82,10 @@ L'image reste fixe derrière le chat pendant que les panneaux s'ouvrent et se fe
 
 `"corners": 0` rend tous les coins carrés, `1` garde les coins d'OpenChamber, et `2` les rend deux fois plus arrondis.
 
+### Dégradés de la barre latérale et de l’en-tête
+
+`parts.sidebar.gradient` et `parts.header.gradient` peignent un dégradé linéaire ou radial sur la barre latérale ou l’en-tête pendant que le chat et les cartes gardent leurs couleurs. Un dégradé est `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` ou `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` va de 0 à 360 degrés (180 par défaut), `geometry` vaut `circle` ou `ellipse` (`ellipse` par défaut) et `position` reprend les noms des positions d’arrière-plan. `stops` contient 2 à 16 couleurs avec une `position` facultative de 0 à 100 ; les arrêts translucides se fondent dans l’arrière-plan de la fenêtre.
+
 ### Parties
 
 `parts` définit des options pour des parties de l'app :

@@ -79,6 +79,27 @@ describe('compact theme definitions', () => {
     expect(themeSchema.safeParse(malformed).success).toBe(false);
     expect(themeListSchema.parse([malformed, minimal, null]).map((theme) => theme.metadata.id)).toEqual(['minimal']);
   });
+
+  test('keeps typed sidebar and header gradients and drops malformed ones leniently', () => {
+    const theme = requireTheme({
+      ...minimal,
+      parts: {
+        sidebar: { gradient: { kind: 'linear', angle: 180, stops: [{ color: '#f59e0b58' }, { color: '#f59e0b00', position: 90 }] } },
+        header: { gradient: { kind: 'radial', geometry: 'circle', position: 'top-left', stops: [{ color: '#10b98140' }, { color: '#10b98100', position: 100 }] } },
+      },
+    });
+    expect(theme.parts?.sidebar?.gradient).toEqual({ kind: 'linear', angle: 180, stops: [{ color: '#f59e0b58' }, { color: '#f59e0b00', position: 90 }] });
+    expect(theme.parts?.header?.gradient).toEqual({ kind: 'radial', geometry: 'circle', position: 'top-left', stops: [{ color: '#10b98140' }, { color: '#10b98100', position: 100 }] });
+    const malformed = requireTheme({
+      ...minimal,
+      parts: {
+        sidebar: { gradient: { kind: 'linear', angle: 400, stops: [{ color: '#f59e0b58' }, { color: '#f59e0b00' }] } },
+        header: { gradient: { kind: 'linear', stops: [{ color: '#10b98140' }] } },
+      },
+    });
+    expect(malformed.parts?.sidebar?.gradient).toBeUndefined();
+    expect(malformed.parts?.header?.gradient).toBeUndefined();
+  });
 });
 
 describe('Catppuccin built-in palettes', () => {

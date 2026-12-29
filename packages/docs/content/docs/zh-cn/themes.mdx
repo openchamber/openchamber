@@ -82,6 +82,10 @@ mkdir -p ~/.config/openchamber/themes
 
 `"corners": 0` 让所有角变成直角，`1` 保留 OpenChamber 自己的圆角，`2` 让圆角加倍。
 
+### 侧栏与顶栏渐变
+
+`parts.sidebar.gradient` 和 `parts.header.gradient` 可以在侧栏或顶栏上绘制线性或径向渐变，聊天和卡片保持原有颜色。渐变格式为 `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` 或 `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`。`angle` 为 0 到 360 度（默认 180）；`geometry` 为 `circle` 或 `ellipse`（默认 `ellipse`），`position` 使用背景位置的取值。`stops` 包含 2 到 16 个颜色，可带 0 到 100 的 `position`；半透明色标会淡出到窗口背景。
+
 ### 部件
 
 `parts` 为应用的各个部件设置选项：
