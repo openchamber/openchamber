@@ -1899,27 +1899,25 @@ function readSendDismissableRequests<T extends { id: string }>(
   return copiesByRequest
 }
 
-export async function dismissOpenPermissionsForSession(sessionId: string): Promise<boolean> {
+export function dismissOpenPermissionsForSession(sessionId: string): Promise<boolean> {
+  const isCurrentRuntime = captureRuntimeInstance()
   const toDismiss = [...readSendDismissableRequests(sessionId, (state) => state.permission).values()]
-  if (toDismiss.length === 0) return false
+  if (toDismiss.length === 0) return Promise.resolve(false)
 
   for (const [{ sessionId: scopedSessionId, request: permission }] of toDismiss) {
     removePermissionRequestFromChildStores(scopedSessionId, permission.id)
   }
 
-  await Promise.all(
-    toDismiss.map(async (copies) => {
-      const [{ sessionId: scopedSessionId, request: permission }] = copies
-      try {
-        await dismissPermission(scopedSessionId, permission.id)
-      } catch (error) {
-        if (isPermissionRequestNotFoundError(error)) return
-        console.error("[session-actions] Failed to dismiss open permission on send:", error)
-        for (const copy of copies) restorePermissionRequest(copy.store, copy.sessionId, copy.request)
-      }
-    }),
-  )
-  return true
+  for (const copies of toDismiss) {
+    const [{ sessionId: scopedSessionId, request: permission }] = copies
+    void dismissPermission(scopedSessionId, permission.id).catch((error) => {
+      if (isPermissionRequestNotFoundError(error)) return
+      console.error("[session-actions] Failed to dismiss open permission on send:", error)
+      if (!isCurrentRuntime()) return
+      for (const copy of copies) restorePermissionRequest(copy.store, copy.sessionId, copy.request)
+    })
+  }
+  return Promise.resolve(true)
 }
 
 
@@ -2220,18 +2218,15 @@ export async function dismissOpenFormsForSession(
     removeFormRequestFromChildStores(scopedSessionId, form.id)
   }
 
-  await Promise.all(
-    toDismiss.map(async (copies) => {
-      const [{ sessionId: scopedSessionId, request: form }] = copies
-      try {
-        await cancelForm(scopedSessionId, form.id)
-      } catch (error) {
-        if (error instanceof Error && isFormGoneError(error)) return
-        console.error("[session-actions] Failed to cancel open form on send:", error)
-        for (const copy of copies) restoreFormRequest(copy.store, copy.sessionId, copy.request)
-      }
-    }),
-  )
+  for (const copies of toDismiss) {
+    const [{ sessionId: scopedSessionId, request: form }] = copies
+    void cancelForm(scopedSessionId, form.id).catch((error) => {
+      if (error instanceof Error && isFormGoneError(error)) return
+      console.error("[session-actions] Failed to cancel open form on send:", error)
+      if (!isCurrentRuntime()) return
+      for (const copy of copies) restoreFormRequest(copy.store, copy.sessionId, copy.request)
+    })
+  }
   return { dismissed: true, deferred }
 }
 

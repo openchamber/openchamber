@@ -10,7 +10,7 @@ import { useConnectionRecoveryStore } from '@/components/connection/connectionRe
 import { I18nProvider } from '@/lib/i18n';
 import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { opencodeClient } from '@/lib/opencode/client';
-import type { PermissionRequest, Session } from '@/lib/opencode/model';
+import type { FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
 import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { QueuedMessage } from '@/stores/messageQueueStore';
@@ -63,6 +63,13 @@ const makePermission = (id: string, sessionID: string): PermissionRequest => ({
     resources: ['notes.secret'],
 });
 
+const makeForm = (id: string, sessionID: string): FormRequest => ({
+    id,
+    sessionID,
+    title: 'Confirm',
+    fields: [{ key: 'ok', type: 'boolean' }],
+});
+
 const deferred = <T,>() => {
     let resolve!: (value: T) => void;
     const promise = new Promise<T>((done) => { resolve = done; });
@@ -89,6 +96,7 @@ let childStores: ChildStoreManager;
 let replySpy: ReturnType<typeof spyOn>;
 const sentCalls: SentCall[] = [];
 let deliveryGate: Promise<void> | null = null;
+let permissionReplyGate: Promise<void> | null = null;
 let sendFailure: Error | null = null;
 const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
 const awayDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
@@ -344,6 +352,7 @@ beforeEach(() => {
 
     replySpy = spyOn(opencodeClient, 'replyToPermission').mockImplementation(async (sessionID, requestID, reply) => {
         replyCalls.push({ sessionID, requestID, reply });
+        if (permissionReplyGate) await permissionReplyGate;
         return true;
     });
 });
@@ -957,6 +966,92 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
         } finally {
             globalThis.fetch = originalFetch;
             switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'url:default' });
+        }
+    });
+});
+
+describe('useComposerSubmission slow form/permission dismissal (#9789)', () => {
+    const installShownDraftQueueGuard = () => {
+        sendHandlers.handleQueueMessageRef.current = async (startedInDraft) => {
+            const currentKey = shownDraft.current ? getChatDraftIdentityKey(shownDraft.current) : null;
+            if (startedInDraft !== undefined && startedInDraft !== currentKey) return;
+            if (!sendHandlers.preparationsRef.current.has(startedInDraft ?? null)) queuedDrafts.push(startedInDraft);
+        };
+    };
+
+    test('queues immediately while form.cancel is pending, so switching sessions right after does not drop the send', async () => {
+        const pendingCancel = deferred<boolean>();
+        const cancelSpy = spyOn(opencodeClient, 'cancelForm').mockImplementation(() => pendingCancel.promise);
+        const store = childStores.ensureChild(DIR, { bootstrap: false });
+        store.setState({
+            session: [makeSession(PARENT_ID), makeSession(OTHER_ID)],
+            form: { [PARENT_ID]: [makeForm('frm_slow', PARENT_ID)] },
+        });
+        installShownDraftQueueGuard();
+
+        try {
+            renderProbe({ text: 'ship it now', sessionPhase: 'idle' });
+            const parentDraftKey = shownDraft.current ? getChatDraftIdentityKey(shownDraft.current) : null;
+
+            let submitted = false;
+            const send = submission.handleSubmit().then(() => { submitted = true; });
+            await act(async () => {
+                for (let i = 0; i < 16; i += 1) await Promise.resolve();
+            });
+
+            renderProbe({ text: 'unfinished B', sessionPhase: 'idle', sessionId: OTHER_ID });
+
+            expect(submitted).toBe(true);
+            expect(store.getState().form[PARENT_ID]).toBeUndefined();
+            expect(queuedDrafts).toEqual([parentDraftKey]);
+            expect(sentCalls).toEqual([]);
+            expect(liveText.get()).toBe('unfinished B');
+
+            pendingCancel.resolve(true);
+            await act(async () => { await send; });
+            expect(queuedDrafts).toEqual([parentDraftKey]);
+            expect(liveText.get()).toBe('unfinished B');
+        } finally {
+            pendingCancel.resolve(true);
+            cancelSpy.mockRestore();
+        }
+    });
+
+    test('queues immediately while permission.reply is pending, so switching sessions right after does not drop the send', async () => {
+        const pendingReply = deferred<void>();
+        permissionReplyGate = pendingReply.promise;
+        const store = childStores.ensureChild(DIR, { bootstrap: false });
+        store.setState({
+            session: [makeSession(PARENT_ID), makeSession(OTHER_ID)],
+            permission: { [PARENT_ID]: [makePermission('perm_slow', PARENT_ID)] },
+        });
+        installShownDraftQueueGuard();
+
+        try {
+            renderProbe({ text: 'continue without perm', sessionPhase: 'idle' });
+            const parentDraftKey = shownDraft.current ? getChatDraftIdentityKey(shownDraft.current) : null;
+
+            let submitted = false;
+            const send = submission.handleSubmit().then(() => { submitted = true; });
+            await act(async () => {
+                for (let i = 0; i < 16; i += 1) await Promise.resolve();
+            });
+
+            renderProbe({ text: 'unfinished B', sessionPhase: 'idle', sessionId: OTHER_ID });
+
+            expect(submitted).toBe(true);
+            expect(store.getState().permission[PARENT_ID]).toBeUndefined();
+            expect(queuedDrafts).toEqual([parentDraftKey]);
+            expect(sentCalls).toEqual([]);
+            expect(liveText.get()).toBe('unfinished B');
+
+            pendingReply.resolve();
+            await act(async () => { await send; });
+            expect(queuedDrafts).toEqual([parentDraftKey]);
+            expect(liveText.get()).toBe('unfinished B');
+        } finally {
+            permissionReplyGate = null;
+            pendingReply.resolve();
         }
     });
 });
