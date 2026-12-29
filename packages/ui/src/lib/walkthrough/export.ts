@@ -247,6 +247,8 @@ const htmlRuns = (runs: ExportRun[]): string => runs.map((run) => {
 
 const htmlDiagram = async (edges: WalkthroughEdge[]) => {
   const source = diagramSource(edges);
+  const relationships = `<ul>${edges.map(({ from, to, when }) =>
+    `<li dir="ltr"><bdi>${escapeHtml(from)}</bdi> ${when ? `(${escapeHtml(when)}) ` : ''}→ <bdi>${escapeHtml(to)}</bdi></li>`).join('')}</ul>`;
   try {
     const { loadMermaidRenderer, loadedMermaidRenderer, renderCleanDiagram } = await import('@/components/chat/markdown/mermaidRenderers');
     await loadMermaidRenderer('svg', source);
@@ -256,10 +258,9 @@ const htmlDiagram = async (edges: WalkthroughEdge[]) => {
       if (root) return `<figure dir="ltr">${root.outerHTML}</figure>`;
     }
   } catch {
-    // A missing renderer must not lose the relationships in an offline export.
+    return relationships;
   }
-  return `<ul>${edges.map(({ from, to, when }) =>
-    `<li dir="ltr"><bdi>${escapeHtml(from)}</bdi> ${when ? `(${escapeHtml(when)}) ` : ''}→ <bdi>${escapeHtml(to)}</bdi></li>`).join('')}</ul>`;
+  return relationships;
 };
 
 const htmlNavigation = (doc: ExportDocument) => {
