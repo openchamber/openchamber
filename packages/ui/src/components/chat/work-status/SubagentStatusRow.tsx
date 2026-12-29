@@ -20,10 +20,9 @@ const RunningDuration: React.FC<{ sessionId: string }> = ({ sessionId }) => {
 };
 
 const useRowAgentLabel = (row: SubagentRow) => {
-  const { t } = useI18n();
   const directory = sessionReadDirectory(row.child.id, row.child.directory);
   const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
-  return row.agent ? agentLabelById(agents, row.agent, t) : undefined;
+  return row.agent ? agentLabelById(agents, row.agent) : undefined;
 };
 
 const SubagentIdentity: React.FC<{ row: SubagentRow }> = ({ row }) => {

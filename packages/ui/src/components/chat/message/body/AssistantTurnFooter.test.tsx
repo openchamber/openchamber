@@ -93,9 +93,9 @@ describe('assistant turn footer agent', () => {
         expect(await renderFooter(undefined)).toBeUndefined();
     });
 
-    test('keeps the built-in translation until the catalog arrives with a custom name', async () => {
+    test('keeps the built-in id until the catalog arrives with a custom name', async () => {
         await useI18nStore.getState().setLocale('uk');
-        expect(await renderFooter('build', [])).toBe('·Розробка');
+        expect(await renderFooter('build', [])).toBe('·build');
         await act(async () => useConfigStore.setState({ agents: catalog }));
         expect(label()).toBe('·Race Engineer');
     });

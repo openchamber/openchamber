@@ -1,6 +1,8 @@
 import type { Agent } from '@/lib/opencode/model';
-import { agentLabel, agentLabelById, type Translate } from '@/lib/agentLabel';
+import { agentLabel, agentLabelById } from '@/lib/agentLabel';
 import { getProviderModelDisplayName, type DisplayProvider } from '@/lib/modelDisplay';
+
+type Translate = (key: 'chat.modelControls.selectAgent') => string;
 
 export type MobileControlsPanel = 'model' | 'agent' | 'variant' | null;
 
@@ -38,13 +40,13 @@ const capitalizeLabel = (value: string) => value.charAt(0).toUpperCase() + value
 
 export const getAgentDisplayName = (agents: Agent[], agentName: string | undefined, t: Translate) => {
     if (agentName) {
-        return agentLabelById(agents, agentName, t);
+        return agentLabelById(agents, agentName);
     }
 
     const primaryAgents = agents.filter((agent) => isPrimaryMode(agent.mode));
     const buildAgent = primaryAgents.find((agent) => agent.name === 'build');
     const fallbackAgent = buildAgent || primaryAgents[0] || agents[0];
-    return fallbackAgent ? agentLabel(fallbackAgent, t) : t('chat.modelControls.selectAgent');
+    return fallbackAgent ? agentLabel(fallbackAgent) : t('chat.modelControls.selectAgent');
 };
 
 export const getModelDisplayName = (

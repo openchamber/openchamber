@@ -4,15 +4,14 @@ import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { agentLabelById, type Translate } from '@/lib/agentLabel';
+import { agentLabelById } from '@/lib/agentLabel';
 import type { Agent } from '@/lib/opencode/model';
 
 export function subtaskAgentLabel(
     agents: readonly Pick<Agent, 'name' | 'displayName' | 'native'>[],
     agent: string | undefined,
-    t: Translate,
 ): string {
-    return !agent || agent === 'subagent' ? 'Subagent' : agentLabelById(agents, agent, t);
+    return !agent || agent === 'subagent' ? 'Subagent' : agentLabelById(agents, agent);
 }
 
 export function useOpenSubtask() {

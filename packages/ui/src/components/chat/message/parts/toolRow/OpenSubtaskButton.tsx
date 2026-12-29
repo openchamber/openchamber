@@ -16,7 +16,7 @@ export const OpenSubtaskButton: React.FC<{
     const openSubtask = useOpenSubtask();
     const directory = useChatTranscriptDirectory();
     const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
-    const agentLabel = subtaskAgentLabel(agents, agent, t);
+    const agentLabel = subtaskAgentLabel(agents, agent);
     const label = t('chat.toolPart.openSubtask', { type: agentLabel });
 
     const handleOpen = (event: React.MouseEvent) => {
