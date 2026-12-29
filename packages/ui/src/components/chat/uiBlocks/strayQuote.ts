@@ -57,7 +57,7 @@ function quotedWords(source: string, cut: QuotedString, next: QuotedString, betw
   return /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u.test(between)
     && !between.endsWith(' ')
     && (!before || before.endsWith(' '))
-    && (!after || after.startsWith(' '))
+    && (!after || /^[ .!?]/.test(after))
     && !/[,()[\]{}\\\r\n]/.test(before + after);
 }
 

@@ -69,14 +69,50 @@ describe('parseUiBlock', () => {
     expect(errorsOf('root = Stack([Badge("x", "info", tone: "error")])')).toEqual(["Named arguments aren't supported: pass tone by position"]);
   });
 
-  test('a reply block that keeps its sound parts names the key under them', () => {
-    const parsed = parseUiBlock('root = Stack([Text("kept"), Badge("x", tone: "info")])', true, true);
-    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
-    expect(parsed.dropped).toEqual(["Named arguments aren't supported: pass tone by position"]);
+  test('reply recovery preserves all values exactly as in a positional block', () => {
+    const chart = 'BarChart(["A","B"],[Series("S",[-3.5,null])])';
+    const cases = [
+      [`root = ${chart}`, `root = Stack([${chart}])`],
+      [chart, `root = Stack([${chart}])`],
+      [`chart = ${chart}`, `chart = ${chart}\nroot = Stack([chart])`],
+      ['root = Stack([Text("kept"), Badge("x", tone: "info")])', 'root = Stack([Text("kept"), Badge("x","info")])'],
+      ['root = Stack([Card("Title",Text("Item"))])', 'root = Stack([Card("Title",[Text("Item")])])'],
+      ['root = Stack([Card("Title",item)])\nitem = Text("Item")', 'root = Stack([Card("Title",[item])])\nitem = Text("Item")'],
+      ['root = Stack([Card("Title",item)])\nitem = alias\nalias = Text("Item")', 'root = Stack([Card("Title",[item])])\nitem = alias\nalias = Text("Item")'],
+      ['root = Stack([LineChart(["x"],s)])\ns = data\ndata = Series("X",[0])', 'root = Stack([LineChart(["x"],[s])])\ns = data\ndata = Series("X",[0])'],
+      ['root = Stack([LineChart(["x"],s)])\ns = Series("X",[0])', 'root = Stack([LineChart(["x"],[s])])\ns = Series("X",[0])'],
+      ['root = BarChart(series: Series(values:[-3.5,null], name:"S"), # data\n labels:["A","B"])', `root = Stack([${chart}])`],
+      ['root = Stack([Steps([{title:"Run "build" first",status:"done"}])])', 'root = Stack([Steps([{title:"Run \\"build\\" first",status:"done"}])])'],
+      ['root = Stack([Steps([{title:"Run "build"."}], direction:"row")])', 'root = Stack([Steps([{title:"Run \\"build\\"."}], "row")])'],
+      ['root = Stack([Card(children: Text("label: a, # // ]"), title:"Title")])', 'root = Stack([Card("Title",[Text("label: a, # // ]")])])'],
+    ];
+    for (const [broken, fixed] of cases) {
+      const expected = parseUiBlock(fixed, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(broken, true, true)).toEqual(expected);
+    }
+  });
+
+  test('recovery never invents values, chooses between duplicates or rewrites forms', () => {
+    for (const body of [
+      'Badge(label:"A",label:"B")', 'Badge("A",label:"B")', 'Badge(label:"A","info")',
+      'Badge(text:"A")', 'Callout("A", title:"B")', 'BarChart(["A","B"],Series("s",[1]))',
+      'Card("Title",Series("s",[1]))', 'Card("Title",Button("Go"))', 'Card("Title",missing)',
+      'Steps([{title:"Run "build" first"}]), Button("OK")',
+    ]) {
+      const result = parseUiBlock(`root = Stack([${body}])`, true, true);
+      expect(result.kind === 'invalid' || (result.kind === 'ready' && result.dropped.length > 0)).toBe(true);
+    }
   });
 
   test('a form with a key stays invalid in a reply and names the key', () => {
     expect(parseUiBlock('root = Stack([Choice("a", ["x"], label: "Pick")])', true, true)).toEqual({ kind: 'invalid', errors: ["Named arguments aren't supported: pass label by position"] });
+  });
+
+  test('ambiguous object quotes cannot silently truncate steps or selectable answers', () => {
+    for (const body of ['Steps([{title:"Run, "build" first"}])', 'Choice("q",[{label:"Run, "build" first"},"Other"])']) {
+      expect(parseUiBlock(`root = Stack([${body}])`, true, true)).toEqual({ kind: 'invalid', errors: [STRAY_QUOTE_ERROR] });
+    }
   });
 
   test('a key the parser never read keeps the real error', () => {

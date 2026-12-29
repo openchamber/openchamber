@@ -166,9 +166,11 @@ A block with an error shows the parser's reasons and a folded "Source". The sour
 
 One bad part used to cost the whole block: GLM wrote two charts and a table, then a `Details("Method notes")` with no children, and the user got an error in their place. A `Details` with no children is not an error at all now and draws nothing, since it holds nothing to lose. A reply has no second try, since the agent has finished and never hears of it, so a block that only shows things draws what is sound, with the reasons and the folded source under it. A form stays whole, because a form that lost an option or a button takes an answer to a different question. A form is told by its calls as the parser reads them, so a string or comment that only names a field, such as `Text("Press Button( to continue")`, does not make one; where a fence outside strings or a quote that does not close cleanly makes that reading unsure, any mention of a field counts. A page stays whole too: its reasons go back to the agent, which draws it again. The parser can also recover quoted words and missing closing parentheses as described below.
 
-### Why a named argument gets its own error and stays unsupported
+### Recovering a finished display-only reply
 
-Signatures print as `label: string`, so agents write `Choice("a", [...], label: "Pick")`. The parser reads `label` as a variable and the value as one more argument, and its errors ("takes 4 arg(s), got 5", "Undefined names: label") never name the cause: agents repeated the same call. A finished block with errors is scanned with the library's tokenizer for a key where a call takes an argument, and that one error replaces the rest, since a key shifts every argument after it and the others mislead. The scan also reads what the parser skips, such as comments, so it counts only when the parser reports an excess argument or the key as an undefined name. A reply's block that keeps its sound parts lists this line under them. Supporting the keys was the alternative; the language's spec binds by position and the guidance says so.
+`recoverReply` builds a candidate from literal values, references and built-in display calls. It can wrap a single chart in `Stack`, put a single component in a list for children, tabs or chart series, and order named arguments by the component's `blockProps` keys. These fixes can apply together. A positional prefix can precede named arguments. Unknown keys, repeated positions, gaps and expressions stop recovery. The ordinary parser checks the whole candidate, including the number of readings per label. The renderer accepts it only when no part was dropped and no definition was left unused. The stored reply stays unchanged.
+
+Pages and forms keep the positional syntax. For example, in `Choice("a", [...], label: "Pick")` the parser reads `label` as a variable and the value as one more argument. If recovery cannot apply, a key in a call gets its own error when the parser reports an excess argument or the key as an undefined name. This avoids blaming text in comments.
 
 ### Why a stray quote gets its own error
 
@@ -176,7 +178,7 @@ A `"` inside a `"..."` string ends the string there, and the parser reads the re
 
 Matching token shapes was the alternative; it hid unrelated errors, since a string followed by a word is also what arguments without commas look like (`Badge("x" tone)`). So text between two strings counts only when it touches one of the quotes, and not when its brackets are unbalanced: escaping would then swallow part of another call along with its errors. Text glued to quotes on both sides is scanned as text even when it holds a comment marker, as in `"Open "#7500" now"`; other comments are skipped. A missing closing quote can still read the same way, as in `["Keep, "Drop"]`, which is why the hint says a quote may be missing. The agent gets the hint in English (`STRAY_QUOTE_ERROR`); the block and a shared page show it in the reader's language.
 
-Known gap: a stray quote in an object value, as in `Steps([{title: "Run "build" first"}])`, gets no error from lang-core, so the cut title draws without a hint.
+In `Steps([{title: "Run "build" first"}])`, lang-core accepts `build` as another key and silently cuts the title. Finished replies check suspicious object strings even when the parser reports success. If the repair is ambiguous or would change a form, the reply shows the quote error instead of displaying a truncated label.
 
 ### Why a missing `)` at a line's end is repaired and other slips are not
 

@@ -81,6 +81,7 @@ const draw = (source: string, submit?: (answer: Answer) => Promise<void>) => ren
 type ReplySubmit = NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'reply' }>['submit']>;
 const drawReply = (source: string, submit: ReplySubmit) => render(source, { kind: 'reply', submit, answered: null });
 const buttons = () => [...host.querySelectorAll('button')].map((button) => button.textContent);
+
 const option = (label: string) => [...host.querySelectorAll('span')].find((element) => element.textContent === label);
 const send = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Send');
 const press = async (label: string) => {
@@ -128,6 +129,16 @@ test('a small change on top of a large total keeps its sign and magnitude', asyn
   await draw('root = Stack([Waterfall("Base",100000000000000,[{label:"Extra",delta:1}],"Final")])');
   expect(host.textContent).toContain('+1');
   expect(host.textContent).toContain('100 000 000 000 001');
+});
+
+test('finished chat replies draw recovered charts and the full step title', async () => {
+  await loadMarkdownRendererModule();
+  await draw('root = BarChart(series: Series("Sales",[6,3]), labels: ["Jan","Feb"])');
+  expect(host.textContent).toContain('Jan');
+  expect(host.textContent).toContain('Feb');
+  await draw('root = Stack([Card("Deploy", Steps([{title:"Run "build" first"}], direction:"row"))])');
+  expect(host.textContent).toContain('Deploy');
+  expect(host.textContent).toContain('Run "build" first');
 });
 
 test('a history cell keeps the readings for copying and preserves Markdown in ordinary cells', async () => {
