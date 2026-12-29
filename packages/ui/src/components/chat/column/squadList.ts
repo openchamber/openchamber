@@ -1,6 +1,6 @@
 import type { SquadRow } from '@/hooks/usePoolDetails';
 
-export const squadGroups = ['blocked', 'running', 'queued', 'done', 'cancelled'] as const;
+const squadGroups = ['blocked', 'running', 'queued', 'done', 'cancelled'] as const;
 export type SquadGroup = { state: SquadRow['state']; tasks: SquadRow[] };
 
 const addsNothing = ({ state, outcome }: SquadRow) => state === 'queued' || (state === 'done' && outcome === 'pass');

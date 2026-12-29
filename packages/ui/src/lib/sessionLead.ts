@@ -26,7 +26,7 @@ const trackSchema = z.object({
   sessionId: z.string().optional().catch(undefined),
 });
 
-export type LeadTrack = z.infer<typeof trackSchema>;
+type LeadTrack = z.infer<typeof trackSchema>;
 
 const questionBeforeCardsSchema = z.union([
   z.string().transform((question) => ({ question, options: new Array<string>(), recommended: undefined })),
@@ -179,7 +179,7 @@ const reportSchema = z.object({
   }),
 });
 
-export type SessionReport = z.infer<typeof reportSchema>['openchamber']['report'];
+type SessionReport = z.infer<typeof reportSchema>['openchamber']['report'];
 
 export const readSessionReport = (session: Session | null | undefined): SessionReport | null => (
   parseMetadata(reportSchema, session?.metadata).data?.openchamber.report ?? null
