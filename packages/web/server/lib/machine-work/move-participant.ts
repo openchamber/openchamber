@@ -176,7 +176,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
       const listed = await openCode('GET', `/api/session?directory=${encodeURIComponent(directory)}&limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
       const listedPage = sessionPageSchema.safeParse(listed.body);
       if (listed.status !== 200 || !listedPage.success) throw new IntakeError('export_failed', 'The session tree could not be read', 409);
-      if (listedPage.data.data.some((record) => sessionParentId(record) === sessionId)) throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
+      if (listedPage.data.data.some((record) => sessionParentId(record as Record<string, unknown>) === sessionId)) throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
       cursor = listedPage.data.cursor?.next ?? null;
       if (!cursor) return;
     }
