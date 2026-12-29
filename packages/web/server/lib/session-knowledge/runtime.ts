@@ -108,7 +108,7 @@ export const SESSION_LINK_GUIDANCE = 'For control actions use tools.openchamber 
 
 export const WORK_NAME_GUIDANCE = "Call work.name once the task is clear: up to 4 words naming the task, never a step, in the language of the user's latest message. A branch name stays in English. Rename only for a different task. Keep user names.";
 
-export const WAIT_GUIDANCE = 'Code Mode: JSON.parse openchamber results, check ok before data. Use wait.start only for pending work that will not wake you itself.'
+export const WAIT_GUIDANCE = 'Code Mode: tools.openchamber and tools.openchamber_* return a JSON string: JSON.parse it, check ok before data. Other tools, MCP included, have no such wrapper and each returns its own shape, so look at the first reply before reading its fields. Use wait.start only for pending work that will not wake you itself.'
   + ' A background subagent or an ownWork session that reports back wakes you itself, so end your turn at dispatch and wait for that report instead of arming a timer for it.'
   + ' Check wait.list, register {source:"script",args:{code,minutes,hours}} for one model-free check and wake, then end turn. No polling or recurring model calls. A recurring check for a duty the user gave you: schedule.create with a check command, which wakes you only on a finding.';
 

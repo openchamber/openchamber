@@ -370,6 +370,11 @@ describe('when to link', () => {
     expect(entries[MEMORY]).toBe('');
   });
 
+  test('says the ok/data wrapper covers every OpenChamber tool and no MCP tool', () => {
+    expect(WAIT_GUIDANCE).toContain('tools.openchamber and tools.openchamber_* return a JSON string: JSON.parse it, check ok before data.');
+    expect(WAIT_GUIDANCE).toContain('Other tools, MCP included, have no such wrapper');
+  });
+
   test('control actions share the Code Mode call path and leave subagent work alone', () => {
     expect(SESSION_LINK_GUIDANCE).toContain('tools.openchamber inside execute');
     expect(SESSION_LINK_GUIDANCE).toContain('if execute is unavailable call openchamber directly');
