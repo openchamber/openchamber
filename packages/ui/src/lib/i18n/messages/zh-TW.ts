@@ -1660,6 +1660,8 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.tab.menu.closeToLeft': '關閉左側分頁',
   'contextPanel.tab.menu.closeToRight': '關閉右側分頁',
   'contextPanel.tab.menu.closeAll': '關閉所有分頁',
+  'contextPanel.zone.moveSidebar': '移至側欄',
+  'contextPanel.zone.movePanel': '移動面板',
   'contextPanel.zone.moveLeft': '將面板移到左側',
   'contextPanel.zone.moveBottom': '將面板移到底部',
   'contextPanel.zone.moveRight': '將面板移到右側',

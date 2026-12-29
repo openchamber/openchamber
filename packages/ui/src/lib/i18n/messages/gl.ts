@@ -1633,6 +1633,8 @@ export const dict: LocaleDictionary = {
   "contextPanel.tab.menu.closeToLeft": "Pechar as lapelas da esquerda",
   "contextPanel.tab.menu.closeToRight": "Pechar as lapelas da dereita",
   "contextPanel.tab.menu.closeAll": "Pechar todas as lapelas",
+  "contextPanel.zone.moveSidebar": "Mover á barra lateral",
+  "contextPanel.zone.movePanel": "Mover o panel",
   "contextPanel.zone.moveLeft": "Mover o panel á esquerda",
   "contextPanel.zone.moveBottom": "Mover o panel abaixo",
   "contextPanel.zone.moveRight": "Mover o panel á dereita",

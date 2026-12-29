@@ -32,6 +32,7 @@ import { useProjectRepoStatus } from './sidebar/projects/useProjectRepoStatus';
 import { ProjectEditDialog } from '@/components/layout/ProjectEditDialog';
 import { UpdateDialog } from '@/components/ui/UpdateDialog';
 import { SidebarHeader } from './sidebar/shell/SidebarHeader';
+import { SidebarExtensionSlot } from '@/components/layout/SidebarExtensionSlot';
 import { SidebarFooter } from './sidebar/shell/SidebarFooter';
 import { SidebarSearchEmptyState } from './sidebar/shell/SidebarSearchEmptyState';
 import { SessionProjectCollection } from './sidebar/list/SessionProjectCollection';
@@ -86,6 +87,7 @@ interface SessionSidebarProps {
   hideDirectoryControls?: boolean;
   showOnlyMainWorkspace?: boolean;
   listControlsSlot?: HTMLElement | null;
+  supportsExtensionSlot?: boolean;
   phone?: {
     searchQuery: string;
     searchScope: SearchScope;
@@ -105,6 +107,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   hideDirectoryControls = false,
   showOnlyMainWorkspace = false,
   listControlsSlot = null,
+  supportsExtensionSlot = false,
   phone,
 }) => {
   streamPerfMark('react.session_sidebar_render');
@@ -239,17 +242,18 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
 
   React.useEffect(() => {
     let cancelled = false;
+    const worktreeDiscoveryForce = worktreeDiscoveryForceRef.current;
 
     const discoverWorktrees = async () => {
       const isCurrent = captureRuntimeInstance();
-      const discoveryRun = worktreeDiscoveryForceRef.current.begin();
+      const discoveryRun = worktreeDiscoveryForce.begin();
       const connectedAtStart = useConfigStore.getState().isConnected;
       const projectEntries = useProjectsStore.getState().projects;
       if (!discoveryRun.forceAll) {
         useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map(projectEntries.map((project) => [normalizePath(project.path) ?? project.path, 'loading'])) });
       }
       if (projectEntries.length === 0 || isVSCode) {
-        worktreeDiscoveryForceRef.current.settle([]);
+        worktreeDiscoveryForce.settle([]);
         if (!cancelled) {
           rawWorktreesByProjectRef.current = {
             runtimeKey: null,
@@ -309,10 +313,10 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         now: () => Date.now(),
       });
       if (!committed) {
-        worktreeDiscoveryForceRef.current.cancel();
+        worktreeDiscoveryForce.cancel();
         return;
       }
-      worktreeDiscoveryForceRef.current.settle(unresolvedProjectPaths);
+      worktreeDiscoveryForce.settle(unresolvedProjectPaths);
       setUnresolvedWorktreeProjectPaths(unresolvedProjectPaths);
       useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map(projectEntries.map((project) => {
         const path = normalizePath(project.path) ?? project.path;
@@ -328,7 +332,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
 
     return () => {
       cancelled = true;
-      worktreeDiscoveryForceRef.current.cancel();
+      worktreeDiscoveryForce.cancel();
     };
   }, [isVSCode, projectWorktreeDiscoveryKey, requestWorktreeDiscovery, runtimeKey, worktreeDiscoveryRevision]);
 
@@ -730,6 +734,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       />
 
       {collection}
+      {supportsExtensionSlot && !isVSCode ? <SidebarExtensionSlot sidebarVisible={isVisible} /> : null}
 
       <SidebarFooter
         onOpenSettings={handleOpenSettings}

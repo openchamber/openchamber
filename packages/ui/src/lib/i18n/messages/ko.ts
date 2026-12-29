@@ -1646,6 +1646,8 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.tab.menu.closeToLeft': '왼쪽 탭 닫기',
   'contextPanel.tab.menu.closeToRight': '오른쪽 탭 닫기',
   'contextPanel.tab.menu.closeAll': '모든 탭 닫기',
+  'contextPanel.zone.moveSidebar': '사이드바로 이동',
+  'contextPanel.zone.movePanel': '패널 이동',
   'contextPanel.zone.moveLeft': '패널을 왼쪽으로 이동',
   'contextPanel.zone.moveBottom': '패널을 아래로 이동',
   'contextPanel.zone.moveRight': '패널을 오른쪽으로 이동',

@@ -21,7 +21,7 @@ import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import type { ContextSurfaceDescriptor } from '@/lib/surfaces/registry';
 import { isPluginContextPanelMode, machinePluginMode, machinePluginOf, pluginIdFromMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
-import type { ContextPanelDirectoryState } from '@/stores/ui/types';
+import type { ContextPanelDirectoryState, ContextPanelTab } from '@/stores/ui/types';
 
 export type GuestAttachItem = {
   id: string;
@@ -179,19 +179,24 @@ export const useGuestAttachItems = (scope?: GuestScope): GuestAttachItem[] => {
   }, [guests, runtimeKey]);
 };
 
-export const useGuestTabsInScope = (panel: ContextPanelDirectoryState | undefined): ContextPanelDirectoryState | undefined => {
+export const useIsGuestTabInScope = (): ((tab: ContextPanelTab) => boolean) => {
   const status = useGuestsStore((state) => state.status);
   const guests = useGuestsStore((state) => state.guests);
   const paths = useGuestScopeStore((state) => state.paths);
   const isMachineGuestShown = useMachineGuestShown();
+  return React.useCallback((tab) => {
+    if (!isPluginContextPanelMode(tab.mode)) return true;
+    const catalog = { loaded: status !== 'idle' && status !== 'loading', guests };
+    const tabPaths = tab.targetDirectory ? toGuestScopePaths([tab.targetDirectory]) : paths;
+    return machinePluginOf(tab.mode) ? isMachineGuestShown(tab.mode, tabPaths) : !isGuestTabHidden(pluginIdFromMode(tab.mode), catalog, tabPaths);
+  }, [guests, isMachineGuestShown, paths, status]);
+};
+
+export const useGuestTabsInScope = (panel: ContextPanelDirectoryState | undefined): ContextPanelDirectoryState | undefined => {
+  const inScope = useIsGuestTabInScope();
   return React.useMemo(() => {
     if (!panel) return panel;
-    const catalog = { loaded: status !== 'idle' && status !== 'loading', guests };
-    const tabs = panel.tabs.filter((tab) => {
-      if (!isPluginContextPanelMode(tab.mode)) return true;
-      const tabPaths = tab.targetDirectory ? toGuestScopePaths([tab.targetDirectory]) : paths;
-      return machinePluginOf(tab.mode) ? isMachineGuestShown(tab.mode, tabPaths) : !isGuestTabHidden(pluginIdFromMode(tab.mode), catalog, tabPaths);
-    });
+    const tabs = panel.tabs.filter(inScope);
     return tabs.length === panel.tabs.length ? panel : { ...panel, tabs };
-  }, [guests, isMachineGuestShown, panel, paths, status]);
+  }, [inScope, panel]);
 };

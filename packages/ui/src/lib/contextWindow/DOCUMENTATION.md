@@ -99,9 +99,11 @@ with the owner's runtime; the web opens a same-origin popup with
   chat. A surface it has never placed starts there (`panelWindowPlacement`;
   extension surfaces when the catalog lists them, `useContextWindowPanel`);
   one the user moved anywhere is written down explicitly, right included.
-- Detaching carries what the main window showed into the panel window, and
-  closes the main window's zones; closing the panel window carries what it
-  showed back (`carryShownSurfaces`) and drops its entry. Tabs travel per
+- Detaching carries what the main window showed into the panel window,
+  including the sidebar extension tab in its native layout. Successful detach
+  clears the sidebar placement and closes the main window's zones. A blocked
+  or failed detach leaves the sidebar panel in place. Closing the panel window
+  carries what it showed back (`carryShownSurfaces`) and drops its entry. Tabs travel per
   owner (`panels[ownerId]`), so two main windows each keep their own panel.
 - The main window can raise its panel window (`showContextPanelWindow`:
   the desktop shell focuses it, the web focuses the popup, found again by its

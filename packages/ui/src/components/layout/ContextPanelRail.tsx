@@ -90,7 +90,7 @@ import { useSharedContextPanels } from '@/hooks/useSharedContextPanels';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { useGuestListeningStore } from '@/lib/guests/microphone';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
-import { railDockOf, shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
+import { railDockOf, resolveZoneActiveTab, shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
 import { ContextRailSurfacesDialog } from './ContextRailSurfacesDialog';
 import { useContextPanelDetach } from './useContextPanelDetach';
 import { isContextWindow } from '@/lib/contextWindow/role';
@@ -98,6 +98,8 @@ import { returnPanelToOwner } from '@/lib/contextWindow/panel';
 import { ContextRailTooltipDetails } from './ContextRailUsage';
 import { preloadContextSurface } from './contextSurfaceLoaders';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
+import { useZoneHostsStore } from './zoneHosts';
+import { useVisibleSidebarExtension } from './useVisibleSidebarExtension';
 import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
@@ -117,6 +119,8 @@ const countLeadQuestions = (session: Parameters<typeof getLeadDigest>[0]) => get
 
 type RailItemProps = {
   surface: ContextSurfaceDescriptor;
+  directory: string;
+  tabId?: string;
   isActive: boolean;
   showActivityDot: boolean;
   label: string;
@@ -133,6 +137,8 @@ type RailItemProps = {
 
 const ContextPanelRailItem = React.memo<RailItemProps>(({
   surface,
+  directory,
+  tabId,
   isActive,
   showActivityDot,
   label,
@@ -228,7 +234,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
       </Tooltip>
     </ContextMenuTrigger>
     <ContextMenuContent>
-      <ZoneMoveMenuItems mode={surface.mode} />
+      <ZoneMoveMenuItems mode={surface.mode} directory={directory} tabId={tabId} />
     </ContextMenuContent>
     </ContextMenu>
     </div>
@@ -253,6 +259,8 @@ export const ContextPanelRail: React.FC = () => {
   const directoryKey = effectiveDirectory ? normalizeContextPanelDirectoryKey(effectiveDirectory) : '';
 
   const panelState = useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined));
+  const sidebarMode = useVisibleSidebarExtension(directoryKey)?.tab.mode;
+  const sidebarVisible = useZoneHostsStore((state) => state.sidebarVisible);
   const workStatusPanelVisible = useUIStore((state) => state.workStatusPanelVisible);
   const contextRailOrder = useUIStore((state) => state.contextRailOrder);
   const contextRailHiddenSurfaces = useUIStore((state) => state.contextRailHiddenSurfaces);
@@ -533,7 +541,11 @@ export const ContextPanelRail: React.FC = () => {
             orderNumber += 1;
             const label = surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm));
             const gitChangedCount = surface.id === 'git' ? changedFilesCount : 0;
-            const guestBadgeCount = isPluginContextPanelMode(surface.mode) && !shownModes.has(surface.mode)
+            const active = shownModes.has(surface.mode) || (sidebarVisible && surface.mode === sidebarMode);
+            const tabId = panelState && isPluginContextPanelMode(surface.mode) && shownModes.has(surface.mode)
+              ? resolveZoneActiveTab(panelState, contextSurfaceZones, zoneOfMode(contextSurfaceZones, surface.mode))?.id
+              : undefined;
+            const guestBadgeCount = isPluginContextPanelMode(surface.mode) && !active
               ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
               : 0;
             const pagesBadgeCount = surface.id === 'pages' ? waitingPagesCount : 0;
@@ -549,7 +561,9 @@ export const ContextPanelRail: React.FC = () => {
               <ContextPanelRailItem
                 key={surface.id}
                 surface={surface}
-                isActive={shownModes.has(surface.mode)}
+                directory={directoryKey}
+                tabId={tabId}
+                isActive={active}
                 showActivityDot={false}
                 label={label}
                 description={t(changeRequestCopy(surface.descriptionKey, changeRequestTerm))}

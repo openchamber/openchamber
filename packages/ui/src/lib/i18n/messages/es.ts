@@ -1632,6 +1632,8 @@ export const dict: Record<I18nKey, string> = {
   "contextPanel.tab.menu.closeToLeft": "Cerrar pestañas a la izquierda",
   "contextPanel.tab.menu.closeToRight": "Cerrar pestañas a la derecha",
   "contextPanel.tab.menu.closeAll": "Cerrar todas las pestañas",
+  "contextPanel.zone.moveSidebar": "Mover a la barra lateral",
+  "contextPanel.zone.movePanel": "Mover panel",
   "contextPanel.zone.moveLeft": "Mover el panel a la izquierda",
   "contextPanel.zone.moveBottom": "Mover el panel abajo",
   "contextPanel.zone.moveRight": "Mover el panel a la derecha",

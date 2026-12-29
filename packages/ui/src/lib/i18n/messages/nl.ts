@@ -1636,6 +1636,8 @@ export const dict: LocaleDictionary = {
   'contextPanel.tab.menu.closeToLeft': 'Tabbladen links sluiten',
   'contextPanel.tab.menu.closeToRight': 'Tabbladen rechts sluiten',
   'contextPanel.tab.menu.closeAll': 'Alle tabbladen sluiten',
+  'contextPanel.zone.moveSidebar': 'Naar zijbalk verplaatsen',
+  'contextPanel.zone.movePanel': 'Paneel verplaatsen',
   'contextPanel.zone.moveLeft': 'Paneel naar links verplaatsen',
   'contextPanel.zone.moveBottom': 'Paneel naar beneden verplaatsen',
   'contextPanel.zone.moveRight': 'Paneel naar rechts verplaatsen',

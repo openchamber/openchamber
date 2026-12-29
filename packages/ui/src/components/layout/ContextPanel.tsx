@@ -791,7 +791,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           {activeTab ? (
             <>
               <ContextMenuSeparator />
-              <ZoneMoveMenuItems mode={activeTab.mode} />
+              <ZoneMoveMenuItems mode={activeTab.mode} directory={directoryKey} tabId={activeTab.id} />
             </>
           ) : null}
         </>

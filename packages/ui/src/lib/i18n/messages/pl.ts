@@ -1939,6 +1939,8 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.tab.menu.closeToLeft': 'Zamknij karty po lewej',
   'contextPanel.tab.menu.closeToRight': 'Zamknij karty po prawej',
   'contextPanel.tab.menu.closeAll': 'Zamknij wszystkie karty',
+  'contextPanel.zone.moveSidebar': 'Przenieś do paska bocznego',
+  'contextPanel.zone.movePanel': 'Przenieś panel',
   'contextPanel.zone.moveLeft': 'Przenieś panel w lewo',
   'contextPanel.zone.moveBottom': 'Przenieś panel na dół',
   'contextPanel.zone.moveRight': 'Przenieś panel w prawo',

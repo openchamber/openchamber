@@ -101,6 +101,13 @@ export type ContextZoneReturnEntry = {
 
 export type ContextZoneReturnStacks = Record<string, Partial<Record<ContextZone, ContextZoneReturnEntry[]>>>;
 
+export type SidebarExtensionPlacement = {
+  directory: string;
+  tab: ContextPanelTab & { mode: PluginContextPanelMode };
+  sourceFallbackTabId: string | null | undefined;
+  label: string;
+};
+
 type PendingFileNavigation = {
   path: string;
   line: number;
@@ -128,6 +135,7 @@ export interface UIStore {
   sidebarFoldedForSide: 'left' | 'right' | null;
   sidebarWidth: number;
   contextPanelByDirectory: Record<string, ContextPanelDirectoryState>;
+  sidebarExtension: SidebarExtensionPlacement | null;
   contextZoneReturnStack: ContextZoneReturnStacks;
   contextRailOrder: string[];
   contextRailHiddenSurfaces: string[];
@@ -436,6 +444,7 @@ export interface UIStore {
   setContextZoneSize: (zone: ContextZone, size: number) => void;
   setContextZoneExpandedChatSize: (zone: ContextZone, size: number) => void;
   moveContextSurfaceToZone: (mode: ContextPanelMode, zone: ContextZone) => void;
+  moveExtensionPanel: (request: { directory: string; tabId: string; to: ContextZone | 'sidebar' }) => boolean;
   setPanelsRememberedPerFolder: (directory: string, remembered: boolean) => void;
   showSharedContextPanels: (directory: string, available: readonly ContextPanelMode[], arrived?: readonly ContextPanelMode[]) => void;
   setContextRailDock: (dock: RailDock) => void;

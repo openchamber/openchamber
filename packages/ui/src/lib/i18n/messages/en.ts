@@ -1640,6 +1640,8 @@ export const dict = {
   'contextPanel.tab.menu.closeToLeft': 'Close tabs to the left',
   'contextPanel.tab.menu.closeToRight': 'Close tabs to the right',
   'contextPanel.tab.menu.closeAll': 'Close all tabs',
+  'contextPanel.zone.moveSidebar': 'Move to sidebar',
+  'contextPanel.zone.movePanel': 'Move panel',
   'contextPanel.zone.moveLeft': 'Move panel to the left',
   'contextPanel.zone.moveBottom': 'Move panel to the bottom',
   'contextPanel.zone.moveRight': 'Move panel to the right',

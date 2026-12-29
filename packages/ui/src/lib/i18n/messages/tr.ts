@@ -1515,6 +1515,8 @@ export const dict = {
   'contextPanel.tab.menu.closeToLeft': 'Soldaki sekmeleri kapat',
   'contextPanel.tab.menu.closeToRight': 'Sağdaki sekmeleri kapat',
   'contextPanel.tab.menu.closeAll': 'Tüm sekmeleri kapat',
+  'contextPanel.zone.moveSidebar': 'Kenar çubuğuna taşı',
+  'contextPanel.zone.movePanel': 'Paneli taşı',
   'contextPanel.zone.moveLeft': 'Paneli sola taşı',
   'contextPanel.zone.moveBottom': 'Paneli alta taşı',
   'contextPanel.zone.moveRight': 'Paneli sağa taşı',

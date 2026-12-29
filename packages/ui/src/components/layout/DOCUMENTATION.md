@@ -30,6 +30,12 @@ so it has no such menu.
 
 The `pages` surface keeps its tab strip while the header has at least 24rem for it. Narrower, as on a phone, `ContextPagesHeader` shows one title in its place: the surface's name on the list, or a back arrow to the list and the open page's title. The switch is a container query on the header, so a narrow desktop panel gets the same and nothing re-renders on resize. Open pages stay tabs underneath and reachable from the list, which shows every received page.
 
+## Extension panels in the session sidebar
+
+In the desktop web layout and Electron, the context rail menu can move an open local extension panel below the session list. Its More menu returns it to any workspace zone using the existing panel placement rules. The session list keeps its own virtualized scroller. The same keyed pane moves between portal hosts.
+
+The UI store holds one temporary sidebar placement in memory. Moving a second panel returns the previous tab to its native zone in the same update and keeps any active neighbor in front. Saving the layout and opening a panel window both project the sidebar tab back into the native layout with its target. A server change or removal of the extension clears the sidebar placement.
+
 ## Context panel window
 
 `data-theme-part="context-panel"` belongs to the rounded zone card. The

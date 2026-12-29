@@ -3776,6 +3776,8 @@ export const dict = {
   'gitView.publish.pushTo': 'דחיפה אל…',
   'chat.chatInput.waitingForOpenCode': 'ממתין ל-OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'ההודעה תישלח מיד כש-OpenCode יופעל',
+  'contextPanel.zone.moveSidebar': 'העברה לסרגל הצד',
+  'contextPanel.zone.movePanel': 'העברת הלוח',
   'contextPanel.zone.moveLeft': 'העברת החלונית לימין',
   'contextPanel.zone.moveBottom': 'העברת החלונית למטה',
   'contextPanel.zone.moveRight': 'העברת החלונית לשמאל',

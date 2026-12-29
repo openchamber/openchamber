@@ -63,6 +63,7 @@ import { isZoneDisplaced } from './zoneFitWatch';
 import { ZonePane } from './ZonePane';
 import { isZoneExposed } from './zoneInteractiveContext';
 import { guestPaneVisibility } from './guestPaneVisibility';
+import { useVisibleSidebarExtension } from './useVisibleSidebarExtension';
 import { PauseClock } from '@/components/ui/pause-clock';
 
 import { DiffView, FilesView, GitView, GuestPanelContent, WalkthroughView } from './contextSurfaceLoaders';
@@ -89,6 +90,8 @@ export const ContextSurfacePanes: React.FC = () => {
     [effectiveDirectory],
   );
   const panelState = useGuestTabsInScope(useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined)));
+  const sidebar = useVisibleSidebarExtension(directoryKey);
+  const sidebarVisible = useZoneHostsStore((state) => state.sidebarVisible);
   const draftSpace = useDraftRemoteTarget();
   const spacePreparing = draftSpace?.kind === 'preparing';
   const folderGone = useWatchedFolderGone(draftSpace ? null : effectiveDirectory || null);
@@ -423,7 +426,10 @@ export const ContextSurfacePanes: React.FC = () => {
     [tabs],
   );
   const walkthroughTab = React.useMemo(() => tabs.find((tab) => tab.mode === 'walkthrough') ?? null, [tabs]);
-  const pluginTabs = React.useMemo(() => tabs.filter((tab) => isPluginContextPanelMode(tab.mode)), [tabs]);
+  const pluginTabs = React.useMemo(() => {
+    const nativeTabs = tabs.filter((tab) => isPluginContextPanelMode(tab.mode) && tab.id !== sidebar?.tab.id);
+    return sidebar ? [...nativeTabs, sidebar.tab] : nativeTabs;
+  }, [sidebar, tabs]);
   const pageTabs = React.useMemo(() => tabs.filter((tab) => tab.mode === 'pages' && tab.targetPath), [tabs]);
   const guests = useGuestsStore((state) => state.guests);
   const surfaceGuestIds = React.useMemo(
@@ -456,6 +462,7 @@ export const ContextSurfacePanes: React.FC = () => {
   const [seenPluginTabs, setSeenPluginTabs] = React.useState<ReadonlySet<string>>(() => new Set());
   const newlyShownPluginTabs = [...pluginTabs, ...pageTabs].filter((tab) => {
     if (seenPluginTabs.has(tab.id)) return false;
+    if (tab.id === sidebar?.tab.id) return true;
     const zone = zoneFor(tab.mode);
     return zone.isOpen && zone.activeTab?.id === tab.id;
   });
@@ -663,27 +670,39 @@ export const ContextSurfacePanes: React.FC = () => {
       })}
       {pluginTabs.map((tab) => {
         if (!isPluginContextPanelMode(tab.mode)) return null;
+        const inSidebar = tab.id === sidebar?.tab.id;
         const pluginZone = zoneFor(tab.mode);
         if (!seenPluginTabs.has(tab.id)) return null;
         const guestId = pluginIdFromMode(tab.mode);
         const sharedSurface = surfaceGuestIds.has(guestId);
         const docking = surfaceDockings.get(guestId);
-        const shown = pluginZone.activeTab?.id === tab.id;
-        const surfaceMounted = shown && pluginZone.isOpen;
+        const shown = inSidebar ? sidebarVisible : pluginZone.activeTab?.id === tab.id;
+        const isOpen = inSidebar ? sidebarVisible : pluginZone.isOpen;
+        const hidden = inSidebar ? !sidebarVisible : contentHidden(pluginZone.zone);
+        const surfaceMounted = inSidebar || (shown && isOpen);
         if (sharedSurface && !docking && !surfaceMounted) return null;
         const paneVisibility = guestPaneVisibility(shown);
         return (
           <ZonePane
             key={tab.id}
-            zone={pluginZone.zone}
-            interactive={interactive[pluginZone.zone]}
-            isOpen={pluginZone.isOpen}
-            hidden={contentHidden(pluginZone.zone)}
+            zone={inSidebar ? 'sidebar' : pluginZone.zone}
+            interactive={inSidebar ? sidebarVisible : interactive[pluginZone.zone]}
+            isOpen={isOpen}
+            hidden={hidden}
             className={cn('absolute inset-0', paneVisibility.className)}
             inert={paneVisibility.inert}
           >
             <React.Suspense fallback={null}>
-              <GuestPanelContent mode={tab.mode} sharedSurface={sharedSurface} docking={docking ?? null} surfaceMounted={surfaceMounted} machinePageShown={shown && !contentHidden(pluginZone.zone)} panelOpen={Boolean(panelState && getZoneView(panelState, pluginZone.zone).isOpen) || isZoneDisplaced(directoryKey, pluginZone.zone)} pinnedDirectory={tab.targetDirectory ?? undefined} pinnedSessionId={tab.targetSessionId ?? undefined} />
+              <GuestPanelContent
+                mode={tab.mode}
+                sharedSurface={sharedSurface}
+                docking={docking ?? null}
+                surfaceMounted={surfaceMounted}
+                machinePageShown={shown && !hidden}
+                panelOpen={inSidebar ? sidebarVisible : Boolean(panelState && getZoneView(panelState, pluginZone.zone).isOpen) || isZoneDisplaced(directoryKey, pluginZone.zone)}
+                pinnedDirectory={tab.targetDirectory ?? undefined}
+                pinnedSessionId={tab.targetSessionId ?? undefined}
+              />
             </React.Suspense>
           </ZonePane>
         );

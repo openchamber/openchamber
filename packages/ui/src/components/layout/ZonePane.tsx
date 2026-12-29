@@ -1,12 +1,11 @@
 import React from 'react';
 
 import { PauseClock } from '@/components/ui/pause-clock';
-import type { ContextZone } from '@/lib/workspace/zones';
-import { MovablePane } from './MovablePane';
+import { MovablePane, type PaneHost } from './MovablePane';
 import { ZoneClosingContext, ZoneInteractiveContext } from './zoneInteractiveContext';
 
 export const ZonePane: React.FC<{
-  zone: ContextZone;
+  zone: PaneHost;
   isOpen: boolean;
   interactive: boolean;
   hidden: boolean;

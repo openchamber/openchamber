@@ -1,14 +1,23 @@
+import { isPluginContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes';
 import { shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder } from '@/lib/mobileWorkspaceTabs';
 import { carrySurfaceToZone, CONTEXT_ZONES, getZoneView, railDockOf, resolveZoneActiveTab, resolveZoneActiveTabId, withRailDock, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
 import { carryShownSurfaces } from '@/lib/contextWindow/layoutState';
-import type { ContextZonePlacement } from '@/lib/workspace/zones';
+import { sidebarPanelGuest } from '@/lib/guests/surfaces';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { projectSidebarExtension } from './sidebarExtension';
+import { isContextWindow } from '@/lib/contextWindow/role';
+import { useContextWindowStore } from '@/lib/contextWindow/store';
+import type { ContextZone, ContextZonePlacement } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
 import { clampContextEditorTreeWidth, clampGitSidebarWidth, clampWorkflowsSidebarWidth } from './preferences';
-import type { ContextPanelDirectoryState, UIStoreSlice } from './types';
+import type { ContextPanelDirectoryState, UIStore, UIStoreSlice } from './types';
 import { normalizeDirectoryPath, clampContextZoneSize } from './contextTabs';
 import {
   touchContextPanelState,
   clampContextPanelRoots,
+  closeContextPanelTabs,
+  pushContextZoneReturnEntry,
   clearContextZoneReturnStack,
   pruneContextZoneReturnStacks,
   setContextZoneReturnStack,
@@ -24,6 +33,52 @@ import {
   sharedPanelShown,
   startSharingPanels,
 } from './sharedPanels';
+
+const moveContextSurfacePatch = (state: UIStore, mode: ContextPanelMode, zone: ContextZone): Partial<UIStore> => {
+  const from = zoneOfMode(state.contextSurfaceZones, mode);
+  if (from === zone) {
+    return {};
+  }
+
+  const placement: ContextZonePlacement = { ...state.contextSurfaceZones };
+  if (zone === railDockOf(placement)) {
+    delete placement[mode];
+  } else {
+    placement[mode] = zone;
+  }
+
+  const byDirectory: Record<string, ContextPanelDirectoryState> = {};
+  let contextZoneReturnStack = state.contextZoneReturnStack;
+  for (const [directory, panel] of Object.entries(state.contextPanelByDirectory)) {
+    const prevDest = getZoneView(panel, zone);
+    const nextPanel = carrySurfaceToZone(panel, mode, from, zone, placement);
+    const nextDest = getZoneView(nextPanel, zone);
+    byDirectory[directory] = nextPanel;
+    if (!getZoneView(nextPanel, from).isOpen) {
+      contextZoneReturnStack = clearContextZoneReturnStack(contextZoneReturnStack, directory, from);
+    }
+    if (nextDest.isOpen && (nextDest.activeTabId !== prevDest.activeTabId || !prevDest.isOpen)) {
+      contextZoneReturnStack = clearContextZoneReturnStack(contextZoneReturnStack, directory, zone);
+    }
+    const fromStack = contextZoneReturnStack[directory]?.[from];
+    if (fromStack && fromStack.some((entry) => entry.mode === mode)) {
+      contextZoneReturnStack = setContextZoneReturnStack(
+        contextZoneReturnStack,
+        directory,
+        from,
+        fromStack.filter((entry) => entry.mode !== mode),
+      );
+    }
+  }
+
+  return {
+    contextSurfaceZones: placement,
+    contextPanelByDirectory: byDirectory,
+    ...sharedPanelMoved(state, mode, placement),
+    contextZoneReturnStack,
+    expandedContextZone: state.expandedContextZone === from ? null : state.expandedContextZone,
+  };
+};
 
 export const createWorkspaceActions: UIStoreSlice<
   | 'toggleSidebar'
@@ -44,6 +99,7 @@ export const createWorkspaceActions: UIStoreSlice<
   | 'setContextZoneSize'
   | 'setContextZoneExpandedChatSize'
   | 'moveContextSurfaceToZone'
+  | 'moveExtensionPanel'
   | 'setContextRailDock'
   | 'setPanelsRememberedPerFolder'
   | 'showSharedContextPanels'
@@ -231,54 +287,65 @@ export const createWorkspaceActions: UIStoreSlice<
   },
 
   moveContextSurfaceToZone: (mode, zone) => {
-    if (zoneOfMode(get().contextSurfaceZones, mode) === zone) {
-      return;
-    }
-    set((state) => {
-      const from = zoneOfMode(state.contextSurfaceZones, mode);
-      if (from === zone) {
-        return state;
-      }
+    if (zoneOfMode(get().contextSurfaceZones, mode) === zone) return;
+    set((state) => moveContextSurfacePatch(state, mode, zone));
+  },
 
-      const placement: ContextZonePlacement = { ...state.contextSurfaceZones };
-      if (zone === railDockOf(placement)) {
-        delete placement[mode];
-      } else {
-        placement[mode] = zone;
-      }
-
-      const byDirectory: Record<string, ContextPanelDirectoryState> = {};
-      let contextZoneReturnStack = state.contextZoneReturnStack;
-      for (const [directory, panel] of Object.entries(state.contextPanelByDirectory)) {
-        const prevDest = getZoneView(panel, zone);
-        const nextPanel = carrySurfaceToZone(panel, mode, from, zone, placement);
-        const nextDest = getZoneView(nextPanel, zone);
-        byDirectory[directory] = nextPanel;
-        if (!getZoneView(nextPanel, from).isOpen) {
-          contextZoneReturnStack = clearContextZoneReturnStack(contextZoneReturnStack, directory, from);
-        }
-        if (nextDest.isOpen && (nextDest.activeTabId !== prevDest.activeTabId || !prevDest.isOpen)) {
-          contextZoneReturnStack = clearContextZoneReturnStack(contextZoneReturnStack, directory, zone);
-        }
-        const fromStack = contextZoneReturnStack[directory]?.[from];
-        if (fromStack && fromStack.some((entry) => entry.mode === mode)) {
-          contextZoneReturnStack = setContextZoneReturnStack(
-            contextZoneReturnStack,
-            directory,
-            from,
-            fromStack.filter((entry) => entry.mode !== mode),
-          );
-        }
-      }
-
-      return {
-        contextSurfaceZones: placement,
+  moveExtensionPanel: ({ directory, tabId, to }) => {
+    const { detached, detaching } = useContextWindowStore.getState();
+    if (detached || detaching || isContextWindow() || isVSCodeRuntime() || get().isMobile || isMobileSurfaceRuntime()) return false;
+    const key = normalizeDirectoryPath(directory);
+    if (!key) return false;
+    const state = get();
+    const previous = state.sidebarExtension;
+    if (to !== 'sidebar') {
+      if (previous?.directory !== key || previous.tab.id !== tabId) return false;
+      const moved = { ...state, ...moveContextSurfacePatch(state, previous.tab.mode, to) };
+      const panel = touchContextPanelState(moved.contextPanelByDirectory[key], moved.contextSurfaceZones);
+      const active = getZoneView(panel, to).isOpen ? resolveZoneActiveTab(panel, moved.contextSurfaceZones, to) : null;
+      const byDirectory = projectSidebarExtension(moved, { reveal: true });
+      set({
+        contextSurfaceZones: moved.contextSurfaceZones,
         contextPanelByDirectory: byDirectory,
-        ...sharedPanelMoved(state, mode, placement),
-        contextZoneReturnStack,
-        expandedContextZone: state.expandedContextZone === from ? null : state.expandedContextZone,
-      };
+        contextZoneReturnStack: pruneContextZoneReturnStacks(
+          pushContextZoneReturnEntry(moved.contextZoneReturnStack, key, to, active, previous.tab.mode),
+          byDirectory,
+        ),
+        expandedContextZone: moved.expandedContextZone,
+        sharedContextPanels: moved.sharedContextPanels,
+        ...sharedPanelShown(moved, previous.tab.mode),
+        sidebarExtension: null,
+      });
+      return true;
+    }
+    const panel = state.contextPanelByDirectory[key];
+    if (!panel) return false;
+    const tab = panel.tabs.find((candidate) => candidate.id === tabId);
+    if (!tab || !isPluginContextPanelMode(tab.mode)) return false;
+    const guest = sidebarPanelGuest(tab.mode, tab.targetDirectory);
+    if (!guest) return false;
+
+    const placement = state.contextSurfaceZones;
+    const from = zoneOfMode(placement, tab.mode);
+    const wasShown = getZoneView(panel, from).isOpen && resolveZoneActiveTab(panel, placement, from)?.id === tab.id;
+    const closed = closeContextPanelTabs(panel, [tab.id], placement);
+    const fallback = wasShown ? resolveZoneActiveTab(closed, placement, from) : null;
+    const source = fallback ? withZoneView(closed, from, { isOpen: true, activeTabId: fallback.id }) : closed;
+    const withoutTab = { ...state.contextPanelByDirectory, [key]: source };
+    const byDirectory = projectSidebarExtension({ ...state, contextPanelByDirectory: withoutTab }, { reveal: false });
+    const sourceClosed = !getZoneView(byDirectory[key], from).isOpen;
+    const sourceFallbackTabId = wasShown ? fallback?.id ?? null : undefined;
+    const stack = sourceClosed
+      ? clearContextZoneReturnStack(state.contextZoneReturnStack, key, from)
+      : state.contextZoneReturnStack;
+    set({
+      contextPanelByDirectory: byDirectory,
+      contextZoneReturnStack: pruneContextZoneReturnStacks(stack, byDirectory),
+      expandedContextZone: sourceClosed && state.expandedContextZone === from ? null : state.expandedContextZone,
+      sidebarExtension: { directory: key, tab: { ...tab, mode: tab.mode }, sourceFallbackTabId, label: guest.name },
+      isSidebarOpen: true,
     });
+    return true;
   },
 
   setContextRailDock: (dock) => {
@@ -314,7 +381,7 @@ export const createWorkspaceActions: UIStoreSlice<
       }
       return {
         sharedContextPanels: startSharingPanels(
-          state.contextPanelByDirectory,
+          projectSidebarExtension(state, { forSharing: true }),
           state.contextSurfaceZones,
           normalizeDirectoryPath((directory || '').trim()),
         ),
@@ -331,6 +398,7 @@ export const createWorkspaceActions: UIStoreSlice<
       const placement = state.contextSurfaceZones;
       const wanted = sharedPanelInZone(state.sharedContextPanels, placement, zone);
       if (arrived && !(wanted && arrived.includes(wanted))) continue;
+      if (state.sidebarExtension?.directory === normalizedDirectory && state.sidebarExtension.tab.mode === wanted) continue;
       const panel = state.contextPanelByDirectory[normalizedDirectory];
       const tab = panel && getZoneView(panel, zone).isOpen ? resolveZoneActiveTab(panel, placement, zone) : null;
       const shown = tab?.mode;

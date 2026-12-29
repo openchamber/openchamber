@@ -45,6 +45,7 @@ type OpenGuestSurfaceOptions = {
 
 const isShown = (directory: string, mode: ContextPanelMode): boolean => {
   const state = useUIStore.getState();
+  if (state.sidebarExtension?.directory === directory && state.sidebarExtension.tab.mode === mode) return state.isSidebarOpen;
   return shownContextModes(state.contextPanelByDirectory[directory], state.contextSurfaceZones).has(mode);
 };
 

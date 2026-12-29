@@ -1637,6 +1637,8 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.tab.menu.closeToLeft': '左のタブを閉じる',
   'contextPanel.tab.menu.closeToRight': '右のタブを閉じる',
   'contextPanel.tab.menu.closeAll': 'すべてのタブを閉じる',
+  'contextPanel.zone.moveSidebar': 'サイドバーに移動',
+  'contextPanel.zone.movePanel': 'パネルを移動',
   'contextPanel.zone.moveLeft': 'パネルを左へ移動',
   'contextPanel.zone.moveBottom': 'パネルを下へ移動',
   'contextPanel.zone.moveRight': 'パネルを右へ移動',

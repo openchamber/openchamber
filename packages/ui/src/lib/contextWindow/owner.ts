@@ -1,3 +1,4 @@
+import { projectSidebarExtension } from '@/stores/ui/sidebarExtension';
 import { z } from 'zod';
 import { HostRequestError } from '@openchamber/sdk';
 import { openGuestSession } from '@/lib/guests/workspace';
@@ -269,25 +270,46 @@ export const detachContextPanel = async (options: { restoreFrom?: ReadonlySet<st
   }
   const storage = getSafeStorage();
   const ui = useUIStore.getState();
+  const currentOwner = owner;
   const record = readContextWindowRecord(storage);
   const restoredOwner = options.restoreFrom ? latestPanelOwner(record, options.restoreFrom) : null;
   const restored = restoredOwner ? record.panels[restoredOwner] : undefined;
-  const placement = restored?.placement ?? explicitPanelWindowPlacement(panelWindowPlacement(record.placement), record.placement);
+  const windowPlacement = panelWindowPlacement(record.placement);
+  const placement = restored?.placement ?? explicitPanelWindowPlacement(windowPlacement, record.placement);
   const byDirectory = restored
     ? withoutForeignComparisons(restored.byDirectory)
-    : carryShownSurfaces(ui.contextPanelByDirectory, ui.contextSurfaceZones, panelWindowPlacement(record.placement));
-  const base = restoredOwner ? withoutPanelEntry(record, restoredOwner) : record;
-  writeContextWindowRecord(storage, withPanelEntry(base, owner.id, { byDirectory, placement, touchedAt: Date.now() }));
+    : carryShownSurfaces(projectSidebarExtension(ui), ui.contextSurfaceZones, windowPlacement);
+  const entry = { byDirectory, placement, touchedAt: Date.now() };
+  writeContextWindowRecord(storage, withPanelEntry(record, currentOwner.id, entry));
   flushDeferredStorage();
 
-  owner.ready = false;
-  const result = await openPanelWindow(owner.id);
-  if (result !== 'opened') return result;
-  useUIStore.setState({ contextPanelByDirectory: closeEveryZone(useUIStore.getState().contextPanelByDirectory) });
-  setDetached(true);
-  owner.lastFollow = '';
-  waitForPanel(PANEL_START_MS);
-  return 'opened';
+  currentOwner.ready = false;
+  useContextWindowStore.setState({ detaching: true });
+  try {
+    const result = await openPanelWindow(currentOwner.id);
+    const latestRecord = readContextWindowRecord(storage);
+    if (result !== 'opened') {
+      const previous = record.panels[currentOwner.id];
+      writeContextWindowRecord(storage, previous
+        ? withPanelEntry(latestRecord, currentOwner.id, previous)
+        : withoutPanelEntry(latestRecord, currentOwner.id));
+      return result;
+    }
+    if (restoredOwner && restoredOwner !== currentOwner.id) {
+      writeContextWindowRecord(storage, withoutPanelEntry(latestRecord, restoredOwner));
+    }
+    const latest = useUIStore.getState();
+    useUIStore.setState({
+      sidebarExtension: null,
+      contextPanelByDirectory: closeEveryZone(projectSidebarExtension(latest)),
+    });
+    setDetached(true);
+    currentOwner.lastFollow = '';
+    waitForPanel(PANEL_START_MS);
+    return 'opened';
+  } finally {
+    useContextWindowStore.setState({ detaching: false });
+  }
 };
 
 const readHref = (target: Window): string | null => {

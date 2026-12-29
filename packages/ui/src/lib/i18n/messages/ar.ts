@@ -3777,6 +3777,8 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.pushTo': 'دفع إلى…',
   'chat.chatInput.waitingForOpenCode': 'بانتظار OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'ستُرسل الرسالة فور تشغيل OpenCode',
+  'contextPanel.zone.moveSidebar': 'نقل إلى الشريط الجانبي',
+  'contextPanel.zone.movePanel': 'نقل اللوحة',
   'contextPanel.zone.moveLeft': 'نقل اللوحة إلى اليمين',
   'contextPanel.zone.moveBottom': 'نقل اللوحة إلى الأسفل',
   'contextPanel.zone.moveRight': 'نقل اللوحة إلى اليسار',

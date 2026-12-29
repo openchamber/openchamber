@@ -95,7 +95,11 @@ const LeftSidebar = React.memo<{ isMobile: boolean }>(({ isMobile }) => {
             topBar={<SidebarTopBar actionsSlotRef={setListControlsSlot} />}
             peek={peek}
         >
-            <SessionSidebar isVisible={isSidebarOpen || peek.state !== false} listControlsSlot={listControlsSlot} />
+            <SessionSidebar
+                isVisible={isSidebarOpen || peek.state !== false}
+                listControlsSlot={listControlsSlot}
+                supportsExtensionSlot={!isMobile}
+            />
         </Sidebar>
     );
 });

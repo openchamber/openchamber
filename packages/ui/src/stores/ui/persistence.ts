@@ -1,3 +1,4 @@
+import { projectSidebarExtension } from './sidebarExtension';
 import { createDeferredSafeJSONStorage, getSafeStorage, type DeferredPersistStorage } from '../utils/safeStorage';
 import { contextWindowOwnerId } from '@/lib/contextWindow/role';
 import { createContextWindowUIStorage } from '@/lib/contextWindow/storage';
@@ -325,7 +326,7 @@ const uiStorePersistOptions = {
     sidebarFoldedForExpandedZone: false,
     sidebarFoldedForSide: state.sidebarFoldedForSide,
     sidebarWidth: state.sidebarWidth,
-    contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
+    contextPanelByDirectory: withoutForeignComparisons(projectSidebarExtension(state)),
     contextRailOrder: state.contextRailOrder,
     contextRailHiddenSurfaces: state.contextRailHiddenSurfaces,
     mobileWorkspaceTabOrder: state.mobileWorkspaceTabOrder,
@@ -526,7 +527,7 @@ export const contextWindowPersistOptions = (): PersistOptions<UIStore, unknown> 
   }
   return {
     ...uiStorePersistOptions,
-    partialize: (state) => ({ ...uiStorePersistOptions.partialize(state), contextPanelByDirectory: state.contextPanelByDirectory }),
+    partialize: (state) => ({ ...uiStorePersistOptions.partialize(state), contextPanelByDirectory: projectSidebarExtension(state) }),
     storage: createContextWindowUIStorage({
       ownerId,
       version: uiStorePersistOptions.version,
