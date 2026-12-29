@@ -1,5 +1,5 @@
 .oc-reply-rows {
-  padding: .3125rem .375rem .25rem;
+  padding: .375rem .375rem .3125rem;
 }
 .oc-reply-rows::after {
   content: '';
@@ -10,7 +10,7 @@
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 .oc-reply-rows button {
-  height: 1.375rem;
+  height: 1.625rem;
   padding-inline: .4375rem;
   gap: .4375rem;
   color: var(--oc-text-intermediate);

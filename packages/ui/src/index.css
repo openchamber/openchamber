@@ -1584,8 +1584,8 @@ diffs-container {
 }
 
 .device-desktop [data-user-message-actions] {
-  height: 1.625rem;
-  padding-top: 0;
+  height: 1.875rem;
+  padding-top: .25rem;
 }
 
 .device-desktop [data-message-footer] {
