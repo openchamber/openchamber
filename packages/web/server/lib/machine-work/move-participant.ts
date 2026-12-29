@@ -19,7 +19,8 @@ import { digestMoveData, MOVE_TRANSCRIPT_BYTES, moveDigestSchema, movePurpose, s
 import { originOf } from './send-project.js';
 
 export const MOVE_PEER_ROUTE = '/api/openchamber/node/session-move/v3';
-const sessionPageSchema = z.object({ data: z.array(z.unknown()), cursor: z.object({ next: z.string().nullish() }).optional() }).loose();
+const sessionRecordSchema = z.object({ parentID: z.unknown().optional(), metadata: z.unknown().optional() });
+const sessionPageSchema = z.object({ data: z.array(sessionRecordSchema), cursor: z.object({ next: z.string().nullish() }).optional() }).loose();
 const session = { sessionId: moveSessionId };
 const transaction = { ...session, operation: moveOperationId };
 const moveProjectEntrySchema = z.object({ directory: z.string(), name: z.string(), identity: z.string() });
@@ -176,7 +177,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
       const listed = await openCode('GET', `/api/session?directory=${encodeURIComponent(directory)}&limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
       const listedPage = sessionPageSchema.safeParse(listed.body);
       if (listed.status !== 200 || !listedPage.success) throw new IntakeError('export_failed', 'The session tree could not be read', 409);
-      if (listedPage.data.data.some((record) => sessionParentId(record as Record<string, unknown>) === sessionId)) throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
+      if (listedPage.data.data.some((record) => sessionParentId(record) === sessionId)) throw new IntakeError('child_session', 'This session has child sessions that cannot move with it', 409);
       cursor = listedPage.data.cursor?.next ?? null;
       if (!cursor) return;
     }
