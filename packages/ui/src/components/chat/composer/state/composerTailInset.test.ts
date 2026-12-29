@@ -58,8 +58,9 @@ describe('a phone composer whose closed box hides the model line', () => {
     const open = 152;
 
     test('open, it keeps the transcript end as far away as a composer that always shows the line', () => {
-        // SAFETY: the columns are only WeakMap keys here, so any object stands in for them.
+        // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
         const column = {} as HTMLElement;
+        // SAFETY: a WeakMap key too.
         const always = {} as HTMLElement;
         recordRestedModelLine(column);
         expect(recordComposerSlotHeight(column, closed)).toEqual({ tailInset: 144, grown: false });
