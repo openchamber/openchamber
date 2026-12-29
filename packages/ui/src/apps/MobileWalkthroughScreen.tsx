@@ -17,6 +17,7 @@ import { ReadingMode, WalkthroughStory } from '@/components/views/walkthrough/Wa
 import { WalkthroughToc } from '@/components/views/walkthrough/WalkthroughToc';
 import { UnreviewedFilesToggle } from '@/components/views/UnreviewedFilesToggle';
 import { useWalkthroughReview } from '@/components/views/walkthrough/useWalkthroughReview';
+import { useWalkthroughPublish } from '@/components/views/walkthrough/useWalkthroughPublish';
 import { useWalkthroughReviewedFiles } from '@/components/views/walkthrough/useWalkthroughReviewedFiles';
 import { useI18n } from '@/lib/i18n';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
@@ -36,6 +37,7 @@ export const MobileWalkthroughScreen: React.FC<{
   const { t } = useI18n();
   const review = useWalkthroughReview({ directory, target, visible, needsSourceSelection: false, revision });
   const { view } = review;
+  const publication = useWalkthroughPublish(directory, target, review);
   const walkthroughState = useWalkthroughReviewedFiles({
     directory,
     source: target.source,
@@ -60,6 +62,7 @@ export const MobileWalkthroughScreen: React.FC<{
 
   return (
     <ChangeRequestReviewContext.Provider value={reviewContext}>
+    {publication.dialog}
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       <header className={cn(MOBILE_HEADER_CLASS, MOBILE_HEADER_TWO_LINE_CLASS, 'border-b border-edge text-foreground')}>
         <button type="button" className={MOBILE_HEADER_BUTTON_CLASS} aria-label={t('header.actions.backAria')} onClick={goBack}>
@@ -153,6 +156,7 @@ export const MobileWalkthroughScreen: React.FC<{
       <MobileOverlayPanel open={optionsOpen} onClose={() => setOptionsOpen(false)} title={t('walkthrough.options.title')}>
         <WalkthroughOptions
           review={review}
+          onPublish={publication.open}
           hasView={view !== null}
           size="mobile"
           allStopsCollapsed={walkthroughState.allStopsCollapsed}

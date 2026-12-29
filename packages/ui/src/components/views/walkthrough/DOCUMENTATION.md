@@ -14,6 +14,14 @@ published pull request snapshots, comment origins and shared diff search.
 
 ## Invariants
 
+- Publish captures the displayed result when the menu opens the dialog. The
+  desktop export menu, compact options and phone use the same dialog. The
+  default is a private one-day link. Public links require an explicit choice.
+  A publication stays tied to the directory and source across regenerations
+  and PR revisions. Only an explicit update replaces the published HTML.
+  Changing access requires cancelling the old link first. VS Code has no
+  share server and omits the action.
+
 - Story renders a separate Markdown article. Local links on phrases reveal
   the cited hunks below their paragraph. A missing target disables that link
   as a unit. Exports mark affected passages as stale. Citations follow diff

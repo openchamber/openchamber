@@ -386,7 +386,7 @@ const useWalkthroughExport = (review: ExportableReview) => {
   };
 };
 
-export const WalkthroughExportMenu = ({ review, className }: { review: ExportableReview; className?: string }) => {
+export const WalkthroughExportMenu = ({ review, className, onPublish }: { review: ExportableReview; className?: string; onPublish?: () => void }) => {
   const { t } = useI18n();
   const exportWalkthrough = useWalkthroughExport(review);
   if (!exportWalkthrough) return null;
@@ -405,6 +405,10 @@ export const WalkthroughExportMenu = ({ review, className }: { review: Exportabl
         <TooltipContent side="bottom" sideOffset={6}>{t('walkthrough.export.menuAria')}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end">
+        {onPublish && <DropdownMenuItem className="flex items-center gap-2" onClick={onPublish}>
+          <Icon name="link" className="size-4" />
+          {t('walkthrough.publish')}
+        </DropdownMenuItem>}
         {EXPORT_CHOICES.map((choice) => (
           <DropdownMenuItem key={choice.format} className="flex items-center gap-2" onClick={() => { void exportWalkthrough(choice.format); }}>
             <Icon name={choice.icon} className="size-4" />
@@ -418,6 +422,7 @@ export const WalkthroughExportMenu = ({ review, className }: { review: Exportabl
 
 export const WalkthroughOptions = ({
   review,
+  onPublish,
   hasView,
   size = 'default',
   onOpenChanges,
@@ -426,6 +431,7 @@ export const WalkthroughOptions = ({
   onActed,
 }: {
   review: WalkthroughReview;
+  onPublish?: () => void;
   hasView: boolean;
   size?: ControlSize;
   onOpenChanges?: () => void;
@@ -476,6 +482,13 @@ export const WalkthroughOptions = ({
         >
           <Icon name="arrow-left-right" className="size-4" />
           {t('contextPanel.mode.diff')}
+        </Button>
+      )}
+      {onPublish && (
+        <Button type="button" variant="ghost" size={size === 'mobile' ? 'default' : 'sm'} className={actionClass}
+          onClick={() => { onActed?.(); onPublish(); }}>
+          <Icon name="link" className="size-4" />
+          {t('walkthrough.publish')}
         </Button>
       )}
       {exportWalkthrough && EXPORT_CHOICES.map((choice) => (

@@ -58,6 +58,7 @@ import {
 } from './WalkthroughControls';
 import { MENU_GROUP_LABEL_CLASS, openWalkthroughGuide } from './walkthroughAction';
 import { useWalkthroughReview } from './useWalkthroughReview';
+import { useWalkthroughPublish } from './useWalkthroughPublish';
 import { WALKTHROUGH_HEADER_FIT, WALKTHROUGH_HEADER_PICKER_ATTRIBUTE } from './walkthroughHeaderFit';
 import { useWalkthroughReviewedFiles } from './useWalkthroughReviewedFiles';
 import { useToolbarFit } from '@/components/views/useDiffToolbarFit';
@@ -267,6 +268,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
     revision: JSON.stringify([sourceRevision, prPushRevision]),
   });
   const { view } = review;
+  const publication = useWalkthroughPublish(directory, target, review);
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   const walkthroughState = useWalkthroughReviewedFiles({
     directory,
@@ -324,6 +326,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
 
   return (
     <ChangeRequestReviewContext.Provider value={changeRequestReview}>
+    {publication.dialog}
     <div ref={rootRef} data-find-surface="" className="flex h-full min-h-0 flex-col">
       <ContextPanelHeaderToolbar>
       <header
@@ -496,7 +499,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
             </TooltipContent>
           </Tooltip>
 
-          <WalkthroughExportMenu review={review} className="walkthrough-header__option" />
+          <WalkthroughExportMenu review={review} onPublish={publication.open} className="walkthrough-header__option" />
           {headerOffersGeneration && (
             <>
               <WalkthroughLanguagePicker review={review} className="walkthrough-header__option max-w-40" />
@@ -578,6 +581,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 >
                   <WalkthroughOptions
                     review={review}
+                    onPublish={publication.open}
                     hasView={Boolean(view)}
                     onOpenChanges={isPrScope && selectedPr ? openChanges : undefined}
                     allStopsCollapsed={walkthroughState.allStopsCollapsed}
