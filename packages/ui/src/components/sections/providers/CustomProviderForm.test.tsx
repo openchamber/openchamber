@@ -337,8 +337,20 @@ test('the project cannot be chosen without one, or on a paired machine', async (
   }
 });
 
-test('the scope stays put once the config is written and only the key is missing, and editing never offers it', async () => {
-  await render(<CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog} authFailureHint="Key not saved" onSubmit={() => {}} />);
+test('the scope locks once the config is written, whatever fails afterwards, and editing never offers it', async () => {
+  let configSaved = false;
+  const container = await render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog}
+      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, onConfigWritten) => { if (configSaved) onConfigWritten(); }} />,
+  );
+  const save = () => act(async () => buttonByText(container, 'Save provider').click());
+  await save();
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(false);
+  configSaved = true;
+  await save();
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(true);
+  configSaved = false;
+  await save();
   expect(scopeTrigger().hasAttribute('data-disabled')).toBe(true);
   cleanups.pop()?.();
 

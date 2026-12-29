@@ -97,6 +97,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const remote = Boolean(nodeIdOfLocation(directory));
   const canSaveToProject = !remote && hasSettingsCheckout(directory ?? null);
   const [createScope, setCreateScope] = React.useState<CustomProviderCreateScope>('user');
+  const [configWritten, setConfigWritten] = React.useState(false);
   const [form, setForm] = React.useState<CustomProviderFormState>(
     () => initialValues ?? createEmptyCustomProviderForm(),
   );
@@ -277,10 +278,13 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       return;
     }
     const writtenIDs = new Map(form.models.map((model) => [model.row, model.id.trim()]));
-    await onSubmit(output.result, () => setForm((previous) => ({
-      ...previous,
-      models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
-    })), createScope);
+    await onSubmit(output.result, () => {
+      setConfigWritten(true);
+      setForm((previous) => ({
+        ...previous,
+        models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
+      }));
+    }, createScope);
   };
 
   return (
@@ -329,7 +333,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               <Select
                 value={createScope}
                 onValueChange={(value) => setCreateScope(value === 'project' ? 'project' : 'user')}
-                disabled={busy || Boolean(authFailureHint)}
+                disabled={busy || configWritten}
               >
                 <SelectTrigger aria-label={t('settings.providers.page.custom.field.scope.label')} className="w-full">
                   <SelectValue>
