@@ -122,6 +122,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': '会话动态',
+  'chat.activity.permission': '权限',
+  'chat.activity.question': '问题',
+  'chat.activity.queue': '{count} 条排队中',
+  'chat.activity.jobs': '{count} 项运行中',
+  'chat.activity.done': '似乎已完成',
+  'chat.activity.review': '可供审查',
   'agents.builtin.build': '开发',
   'agents.builtin.plan': '规划',
   'agents.builtin.general': '通用',

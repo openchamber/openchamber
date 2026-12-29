@@ -1,6 +1,8 @@
 import React, { memo } from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
@@ -38,7 +40,8 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
   const listId = React.useId();
   const shown = waits.find((wait) => wait.status === 'waking') ?? waits[0];
   const others = waits.filter((wait) => wait !== shown);
-  const expanded = sessionId !== null && openFor === sessionId && others.length > 0;
+  const activity = useSessionActivity();
+  const expanded = sessionId !== null && (activity || openFor === sessionId) && others.length > 0;
   if (openFor !== null && !expanded) setOpenFor(null);
   const arrived = heldList === null ? NO_WAITS : waits.filter((wait) => !heldList.some((held) => held.waitId === wait.waitId)).reverse();
   if (heldList !== null && !expanded) setHeldList(null);
@@ -56,6 +59,9 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
   };
 
   return (
+    <ActivityItem kind="wait" icon="timer" color="var(--status-info)"
+      label={shown.status === 'waking' ? t('chat.extensionWait.status.waking') : t('chat.extensionWait.title', { title: waitSubject(shown, t) })}
+      count={waits.length}>
     <div role="status" className="border-b border-edge">
       <div className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
         {others.length === 0 ? (
@@ -63,7 +69,7 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
             <Icon name="timer" className="size-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
             <WaitText wait={shown} now={now} />
           </>
-        ) : (
+        ) : activity ? null : (
           <Button
             type="button"
             variant="ghost"
@@ -124,6 +130,7 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
         </div>
       ) : null}
     </div>
+    </ActivityItem>
   );
 });
 

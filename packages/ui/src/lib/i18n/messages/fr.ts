@@ -122,6 +122,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
+  'chat.activity.title': 'Activité de la session',
+  'chat.activity.permission': 'Autorisation',
+  'chat.activity.question': 'Question',
+  'chat.activity.queue': '{count} en attente',
+  'chat.activity.jobs': '{count} en cours',
+  'chat.activity.done': 'Travail apparemment terminé',
+  'chat.activity.review': 'Prêt pour la revue',
   'agents.builtin.build': 'Développement',
   'agents.builtin.plan': 'Planification',
   'agents.builtin.general': 'Généraliste',

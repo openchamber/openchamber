@@ -121,6 +121,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'Sitzungsaktivität',
+  'chat.activity.permission': 'Berechtigung',
+  'chat.activity.question': 'Frage',
+  'chat.activity.queue': 'Warteschlange: {count}',
+  'chat.activity.jobs': 'Aktiv: {count}',
+  'chat.activity.done': 'Scheint erledigt',
+  'chat.activity.review': 'Bereit zur Prüfung',
   'agents.builtin.build': 'Entwicklung',
   'agents.builtin.plan': 'Planung',
   'agents.builtin.general': 'Allgemein',

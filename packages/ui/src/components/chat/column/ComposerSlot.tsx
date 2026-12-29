@@ -19,6 +19,7 @@ import { ChatInput } from '../ChatInput';
 import { ConversationContext } from '@/components/dictation/ConversationContext';
 import { BackgroundConversation, VoiceDestination } from './BackgroundConversation';
 import { SessionDocks } from './SessionDocks';
+import { SessionActivity } from '../composer/ui/SessionActivity';
 import { ShownSessionProvider } from './ShownSessionProvider';
 import { composerRadius } from '../composer/input/useComposerPreferences';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
@@ -232,6 +233,7 @@ export const ComposerSlot: React.FC<{
                     </ComposerRecordingSlotContext.Provider>
                 </div>
             ) : promptReadOnly ? (
+                <SessionActivity enabled={!isMobile}>
                 <ReadOnlyComposer
                     sessionId={currentSessionId}
                     directory={directory}
@@ -240,6 +242,7 @@ export const ComposerSlot: React.FC<{
                     sessionStatusType={sessionStatusType}
                     recordingSlot={recordingSlot}
                 />
+                </SessionActivity>
             ) : null}
             {present && (!promptReadOnly || keepComposerMounted) ? (
                 <ComposerRecordingSlotContext.Provider value={recordingSlot}>

@@ -121,6 +121,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'Oturum etkinliği',
+  'chat.activity.permission': 'İzin',
+  'chat.activity.question': 'Soru',
+  'chat.activity.queue': 'Kuyrukta: {count}',
+  'chat.activity.jobs': 'Çalışan: {count}',
+  'chat.activity.done': 'Tamamlanmış görünüyor',
+  'chat.activity.review': 'İncelemeye hazır',
   'agents.builtin.build': 'Geliştirme',
   'agents.builtin.plan': 'Planlama',
   'agents.builtin.general': 'Genel',

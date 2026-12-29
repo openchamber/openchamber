@@ -2,6 +2,8 @@ import React from 'react';
 import { useRevertBarHidden } from '@/sync/revert-bar-visibility';
 import type { Part } from '@/lib/opencode/model';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -66,6 +68,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
     }, [descriptorOf, noTextContent, revertedState, t]);
 
     const takenBack = useRevertBarHidden(sessionId, revertedState.revertMessageID);
+    const activity = useSessionActivity();
 
     if (!sessionId || !revertedState.revertMessageID || items.length === 0 || takenBack) return null;
 
@@ -106,6 +109,15 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
         </Tooltip>
     );
 
+    if (activity) return (
+        <ActivityItem kind="reverted" icon="arrow-go-back" label={t('chat.revertPopover.staged', { count: items.length })}
+            count={items.length} title={t('chat.revertPopover.title')} quick={restoreButton}>
+            <div className="px-3 pb-1 typography-meta">
+                {items.map(item => <div key={item.id} dir="auto" className="truncate py-1">{item.text}</div>)}
+                <div className="flex justify-end">{restoreButton}</div>
+            </div>
+        </ActivityItem>
+    );
     if (items.length === 1) {
         return (
             <div role="group" className={`${ROW_CLASS} border-b border-edge`} aria-label={t('chat.revertPopover.title')}>

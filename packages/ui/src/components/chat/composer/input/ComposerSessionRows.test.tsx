@@ -23,6 +23,7 @@ const { SyncProvider } = await import('@/sync/sync-context');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { ChatColumnSessionContext } = await import('../../chatColumnSession');
 const { SessionDocks } = await import('../../column/SessionDocks');
+const { SessionActivity } = await import('../ui/SessionActivity');
 const { getInlineCommentDraftKey, useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const sessionActions = await import('@/sync/session-actions');
 const { useSelectionStore } = await import('@/sync/selection-store');
@@ -58,14 +59,16 @@ const sentReplies: string[][] = [];
 let replyGate: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
-const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean } = {}) => act(async () => root.render(
+const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean } = {}) => act(async () => root.render(
   <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Probe gone={own.folderMissing === true} /><ChatColumnSessionContext.Provider value={{ sessionId: id, directory: '/repo' }}>
     <Transcript id="a" />
+    <SessionActivity enabled={Boolean(own.activity)}>
     <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
       composerRows={<p>composer of {id}</p>} composerAgentName={undefined} onEditQueued={() => {}} onSendQueued={() => {}} />
     <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async (text) => { sentReplies.push([id, text]); await replyGate; }} onAIReview={() => {}} draftKey={null} videoRow={null} />
     <ComposerSessionContext target={null} className="context" isMobile={false} onOpenAttachment={() => {}} surfaceActive />
     <SessionDocks directory="/repo" hidden={false} />
+    </SessionActivity>
   </ChatColumnSessionContext.Provider></I18nProvider></SyncProvider>,
 ));
 useSessionUIStore.setState({ setCurrentSession: async (id) => { useSessionUIStore.setState({ currentSessionId: id }); } });
@@ -109,6 +112,77 @@ afterEach(async () => {
 afterAll(() => dom.restore());
 
 const OF_A = ['goal of a', 'wait of a', '#71', 'queued in a', 'next goes to plan'];
+
+test('desktop activity opens the chosen section without folding its neighbours or losing state on close', async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const part = (name: string) => host.querySelector<HTMLButtonElement>(`[data-activity-part="${name}"]`)!;
+  const arrow = () => host.querySelector<HTMLButtonElement>('.oc-activity-pill > button:last-child')!;
+  expect(host.querySelectorAll('.oc-activity-pill')).toHaveLength(1);
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+  await act(async () => part('jobs').click());
+  expect(host.querySelector('[data-section=jobs]')?.textContent).toContain('run a1');
+  await act(async () => part('queue').click());
+  expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
+  expect(part('queue').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => arrow().click());
+  expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
+  await act(async () => arrow().click());
+  expect(part('queue').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => {
+    getSyncChildStores().getChild('/repo')?.setState({ permission: { a: [{ id: 'per_a', sessionID: 'a', action: 'webfetch', resources: ['https://example.com/'] }] } });
+  });
+  expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+  expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => arrow().click());
+  const store = getSyncChildStores().getChild('/repo')!;
+  const first = store.getState().permission.a![0];
+  const pending = (id: string) => ({ permission: { a: [first, { ...first, id }] } });
+  await act(async () => store.setState(pending('per_second')));
+  expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+  expect(part('permission').getAttribute('aria-label')).toContain('2');
+  await act(async () => arrow().click());
+  await act(async () => store.setState(pending('per_second')));
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+  await act(async () => store.setState(pending('per_third')));
+  expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+  await open('b');
+  await column('b', { activity: true });
+  expect(part('queue')).toBeNull();
+  expect(part('permission')).toBeNull();
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+});
+
+test('permission and question coexist, direct choice sends once and a multi-select still waits for submit', async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const store = getSyncChildStores().getChild('/repo')!;
+  const reply = spyOn(sessionActions, 'replyToForm').mockResolvedValue(undefined);
+  const options = [{ label: 'Fake timer', value: 'fake' }, { label: 'Real timer', value: 'real' }];
+  const part = (kind: string) => host.querySelector<HTMLButtonElement>(`[data-activity-part="${kind}"]`)!;
+  try {
+    await act(async () => store.setState({
+      permission: { a: [{ id: 'per_a', sessionID: 'a', action: 'webfetch', resources: ['https://example.com/'] }] },
+      form: { a: [{ id: 'form_a', sessionID: 'a', title: 'Timer?', fields: [{ key: 'timer', type: 'string', options }] }] },
+    }));
+    expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+    expect(part('question').getAttribute('aria-expanded')).toBe('false');
+    await act(async () => part('question').click());
+    expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+    await act(async () => button('Fake timer')!.click());
+    expect(reply.mock.calls).toEqual([['a', 'form_a', { timer: 'fake' }]]);
+    await act(async () => store.setState({
+      permission: {},
+      form: { a: [{ id: 'form_b', sessionID: 'a', title: 'Timers?', fields: [{ key: 'timer', type: 'multiselect', options }] }] },
+    }));
+    await act(async () => button('Real timer')!.click());
+    expect(reply).toHaveBeenCalledTimes(1);
+    await act(async () => button('Submit')!.click());
+    expect(reply.mock.calls[1]).toEqual(['a', 'form_b', { timer: ['real'] }]);
+  } finally {
+    reply.mockRestore();
+  }
+});
 
 test('every strip shows its last known state with the pressed chat, before the column opens', async () => {
   expect(host.textContent).toContain('goal of b');

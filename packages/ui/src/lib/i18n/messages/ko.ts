@@ -122,6 +122,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': '세션 활동',
+  'chat.activity.permission': '권한',
+  'chat.activity.question': '질문',
+  'chat.activity.queue': '대기 중 {count}개',
+  'chat.activity.jobs': '실행 중 {count}개',
+  'chat.activity.done': '완료된 것 같아요',
+  'chat.activity.review': '검토 준비 완료',
   'agents.builtin.build': '개발',
   'agents.builtin.plan': '계획',
   'agents.builtin.general': '범용',

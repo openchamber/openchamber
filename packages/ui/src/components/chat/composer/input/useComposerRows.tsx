@@ -97,17 +97,17 @@ export function useComposerRows({
     const creatingSession = Boolean(pendingFirstSend && !pendingFirstSend.sessionCreated && !worktreeSetupPending);
 
     const creatingSessionRow = useShownAfter(creatingSession, CREATING_SESSION_LINE_DELAY_MS)
-        ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.draft.creatingSession')} />
+        ? <ComposerStatusStrip kind="create" icon="loader-4" spin text={t('chat.draft.creatingSession')} />
         : null;
 
     const spaceWaitRow = showDraftTargetSelectors && messageWaitsForSpace
-        ? <ComposerStatusStrip icon="time" text={t('spaces.draft.queued')} />
+        ? <ComposerStatusStrip kind="space" icon="time" text={t('spaces.draft.queued')} />
         : null;
 
     const draftAttachmentNotesRow = newSessionDraftOpen && !currentSessionId && !isBtwActive ? <DraftAttachmentNotes /> : null;
 
     const machineUnavailableRow = showDraftTargetSelectors && unavailableDraftMachine !== null
-        ? <ComposerStatusStrip icon="alert" text={t('chat.chatInput.machines.unavailable', { machine: unavailableDraftMachine })} />
+        ? <ComposerStatusStrip kind="machine" icon="alert" text={t('chat.chatInput.machines.unavailable', { machine: unavailableDraftMachine })} />
         : null;
 
     let agentStatusText: string | undefined;

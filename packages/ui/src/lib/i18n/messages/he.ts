@@ -121,6 +121,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'פעילות בשיחה',
+  'chat.activity.permission': 'הרשאה',
+  'chat.activity.question': 'שאלה',
+  'chat.activity.queue': 'בתור: {count}',
+  'chat.activity.jobs': 'בפעולה: {count}',
+  'chat.activity.done': 'נראה שהעבודה הושלמה',
+  'chat.activity.review': 'מוכן לבדיקה',
   'agents.builtin.build': 'פיתוח',
   'agents.builtin.plan': 'תכנון',
   'agents.builtin.general': 'כללי',

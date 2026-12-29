@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
 import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
@@ -73,9 +74,8 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
 
   if (!assist || replies.length === 0 || hidden) return null;
 
-  return (
-    <div className="flex items-start gap-1 border-b border-edge py-1.5 ps-2 pe-1.5" data-reply-options="">
-      <div role="group" aria-label={t('chat.suggestion.groupAria')} className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+  const options = (
+    <>
         {replies.map((reply) => (
           <Button
             key={reply}
@@ -91,7 +91,12 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
             <span dir="auto" className="min-w-0 break-words">{reply}</span>
           </Button>
         ))}
-      </div>
+    </>
+  );
+  return (
+    <ActivityItem kind="replies" icon="arrow-up" label={t('chat.suggestion.groupAria')} quick={options} quickKey={JSON.stringify(replies)}>
+    <div className="flex items-start gap-1 border-b border-edge py-1.5 ps-2 pe-1.5" data-reply-options="">
+      <div role="group" aria-label={t('chat.suggestion.groupAria')} className="flex min-w-0 flex-1 flex-wrap gap-1.5">{options}</div>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -109,6 +114,7 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
         <TooltipContent side="top" sideOffset={6}>{t('chat.suggestion.dismissAria')}</TooltipContent>
       </Tooltip>
     </div>
+    </ActivityItem>
   );
 });
 
