@@ -74,7 +74,7 @@ export const PullRequestWatchStrip = memo(({ sessionId }: { sessionId: string | 
   const countTerm = terms.every((term) => term === terms[0]) ? terms[0] : 'change';
   const row = (watch: PrWatch) => <WatchRow key={watch.url} watch={watch} urls={urls} onStop={stopOne} />;
   if (activity) return (
-    <ActivityItem kind="watch" icon="git-pull-request" color="var(--status-info)"
+    <ActivityItem kind="watch" icon="git-pull-request" color="var(--status-info)" grouped={watches.length > 1}
       label={watches.length === 1 ? t(changeRequestCopy('chat.prWatch.title', countTerm), { number: watches[0].number })
         : t(changeRequestCopy('chat.prWatch.count', countTerm), { count: watches.length })}>
       {watches.map(row)}

@@ -98,6 +98,7 @@
   transition: color 120ms;
 }
 
+.oc-activity-pill > button[hidden],
 .oc-activity-quick[hidden],
 .oc-activity-pill [data-short] > span,
 .oc-activity-pill small {
@@ -157,7 +158,8 @@
   box-shadow: none;
 }
 .oc-activity-pill > [aria-current=true] { color: var(--oc-text-intermediate); }
-.oc-activity-pill button:is(:hover,:focus-visible,:active),
+.oc-activity-pill > button:disabled { cursor: default; }
+.oc-activity-pill button:enabled:is(:hover,:focus-visible,:active),
 .oc-activity-heading:hover { color: var(--foreground); }
 .oc-activity-pill .oc-activity-quick button:is(:hover,:active) { color: var(--foreground); }
 
@@ -252,6 +254,7 @@
   padding-inline: .5rem;
 }
 .oc-activity-card :not([data-section=queue]) > .oc-activity-fold .oc-composer-row > span.truncate {
+  min-width: min(8rem, calc(100% - 1.5rem));
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -271,9 +274,8 @@
 .oc-activity-card :is([data-section=done],[data-section=offer]) .oc-composer-row {
   justify-content: flex-end;
 }
-.oc-activity-card :is([data-section=done],[data-section=offer]) .oc-composer-row > :is(svg,span.truncate) {
-  display: none;
-}
+.oc-activity-card :is([data-section=wait],[data-section=watch]) .oc-composer-row > svg:first-child { color: var(--status-info); }
+.oc-activity-card [data-section=done] .oc-composer-row > svg:first-child { color: var(--status-success); }
 @media (prefers-reduced-motion: reduce) {
   .oc-activity-anchor { --oc-activity-open-duration: 0ms; --oc-motion-layout-duration: 0ms; }
   .oc-activity-anchor :is(.oc-activity-card,.oc-activity-fold,.oc-activity-pill,button,svg) { transition: none; }

@@ -60,6 +60,7 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
 
   return (
     <ActivityItem kind="wait" icon="timer" color="var(--status-info)"
+      title={waits.length > 1 ? t('sessions.sidebar.session.status.waitingOnExtension') : undefined}
       label={shown.status === 'waking' ? t('chat.extensionWait.status.waking') : t('chat.extensionWait.title', { title: waitSubject(shown, t) })}
       count={waits.length}>
     <div role="status" className="border-b border-edge">

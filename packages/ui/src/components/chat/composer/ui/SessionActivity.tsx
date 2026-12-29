@@ -18,6 +18,7 @@ type Entry = {
     title?: string;
     color?: string;
     count?: number;
+    grouped?: boolean;
     attention?: string;
     requestKeys?: string[];
     quick?: React.ReactNode;
@@ -26,7 +27,7 @@ type Entry = {
 export type RegisterActivity = (item: Entry) => () => void;
 
 // The row owns its subscriptions and actions. Only rows that actually have
-// content contribute a section; a phone or full-screen editor keeps it inline.
+// content contribute to the panel. Full-screen editors keep them inline.
 export function ActivityItem(props: Entry) {
     const register = React.useContext(Registry);
     React.useLayoutEffect(() => register?.(props), [register, props]);
@@ -60,6 +61,10 @@ function isRequest(item: Entry) {
     return item.kind === 'permission' || item.kind === 'question';
 }
 
+function isGrouped(item: Entry) {
+    return item.grouped ?? (item.count ?? 1) > 1;
+}
+
 function Mark({ item }: { item: Entry }) {
     return <Icon name={item.icon} aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" style={{ color: item.color }} />;
 }
@@ -75,6 +80,9 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     // pill in place so matching segments reconcile before the next paint.
     const switching = !items.length;
     const first = segments[0];
+    const onlyDone = segments.length === 1 && first.kind === 'done';
+    const [doneFits, setDoneFits] = React.useState(false);
+    const quickOnly = onlyDone && doneFits;
     const urgent = items.find(item => item.attention);
     const [open, setOpen] = React.useState(Boolean(urgent));
     useMobileAutocompleteMaxHeight(card, open && !switching, undefined, undefined, 'activity');
@@ -137,6 +145,7 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
         if (!box || !pill) return;
         const parts = Array.from(pill.querySelectorAll<HTMLElement>('[data-activity-part]'));
         const quick = pill.querySelector<HTMLElement>('.oc-activity-quick');
+        const disclosure = arrow.current;
         const fit = () => {
             const available = box.clientWidth;
             if (!available) return;
@@ -144,6 +153,11 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
             for (const part of parts) part.removeAttribute('data-short');
             quick?.removeAttribute('hidden');
             const width = () => Array.from(pill.children).reduce((sum, child) => sum + child.getBoundingClientRect().width, 6);
+            if (disclosure) disclosure.hidden = onlyDone;
+            const fits = onlyDone && !!quick && width() <= available;
+            if (disclosure) disclosure.hidden = fits;
+            setDoneFits(fits);
+            if (fits) setOpen(false);
             for (let i = parts.length - 1; i > 0 && width() > available; i--) parts[i].setAttribute('data-short', '');
             if (width() > available) quick?.setAttribute('hidden', '');
             if (width() > available) pill.setAttribute('data-compact', '');
@@ -153,7 +167,7 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
         const observer = globalThis.ResizeObserver && new ResizeObserver(fit);
         observer?.observe(box);
         return () => observer?.disconnect();
-    }, [layoutKey]);
+    }, [layoutKey, onlyDone]);
 
     React.useLayoutEffect(() => {
         const scroller = card.current;
@@ -211,9 +225,10 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                     <div className={`oc-activity-pill oc-surface-floating ${surface} pointer-events-auto`} role="group" aria-label={t('chat.activity.title')}>
                         {segments.map(item => (
                             <button type="button" key={item.kind} data-activity-part={item.kind} className="oc-control-focus"
-                                title={item.label} aria-label={item.label} aria-expanded={open && expanded.includes(item.kind)}
+                                disabled={quickOnly} title={item.label} aria-label={item.label}
+                                aria-expanded={quickOnly ? undefined : open && (expanded.includes(item.kind) || (!isRequest(item) && !isGrouped(item)))}
                                 aria-current={activeSegment === item.kind ? 'true' : undefined}
-                                aria-controls={`${id}-${item.kind}`} onClick={() => activeSegment === item.kind ? close() : reveal(item.kind)}>
+                                aria-controls={quickOnly ? undefined : `${id}-${item.kind}`} onClick={() => activeSegment === item.kind ? close() : reveal(item.kind)}>
                                 <Mark item={item} />
                                 <span key={item.label} className="truncate">{item.label}</span>
                                 {item.count !== undefined && <small>{item.count}</small>}
@@ -226,10 +241,11 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                         </button>
                     </div>
                 </div>
-                {!switching && <div ref={card} id={id} inert={!open}
+                {!switching && !quickOnly && <div ref={card} id={id} inert={!open}
                     className={`oc-activity-card oc-glass-popover ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
                     {items.map(item => {
                         const active = expanded.includes(item.kind);
+                        const grouped = isGrouped(item);
                         const name = `${id}-${item.kind}`;
                         return (
                             <div key={item.kind} data-section={item.kind} id={name}>
@@ -238,14 +254,14 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                                         {item.children}
                                     </ActivityDisclosure.Provider>
                                 ) : <>
-                                    <button type="button" className="oc-activity-heading oc-control-focus" aria-expanded={active}
+                                    {grouped && <button type="button" className="oc-activity-heading oc-control-focus" aria-expanded={active}
                                         aria-controls={`${name}-body`} onClick={() => toggle(item.kind)}>
                                         <Mark item={item} />
                                         <span dir="auto" className="min-w-0 flex-1 truncate oc-ui-start-align">{item.title ?? item.label}</span>
                                         {item.count !== undefined && <span className="typography-micro tabular-nums text-muted-foreground">{item.count}</span>}
                                         <Icon name="arrow-right-s" className="size-3.5 rtl:rotate-180" />
-                                    </button>
-                                    <div id={`${name}-body`} className="oc-activity-fold" data-open={active} inert={!active || (early && ['queue', 'offer'].includes(item.kind))}>
+                                    </button>}
+                                    <div id={`${name}-body`} className="oc-activity-fold" data-open={!grouped || active} inert={(grouped && !active) || (early && ['queue', 'offer'].includes(item.kind))}>
                                         <div className="overflow-hidden min-h-0">{item.children}</div>
                                     </div>
                                 </>}

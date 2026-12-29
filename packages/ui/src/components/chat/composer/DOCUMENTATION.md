@@ -37,8 +37,12 @@ card. The pill keeps its matching segments through layout registration
 so identical labels and icons do not replay their entrance. Quick actions
 stay visible and inert until the editor catches up with the pressed chat.
 
-Each segment reveals its section and scrolls it into view without closing
-the others. Clicking the current segment again, clicking outside, pressing
+Single entries show their own row without a duplicate heading. Lists with
+multiple entries and requests keep collapsible sections. When Looks done
+is the only entry and Mark done fits, the pill has no disclosure. Narrow
+columns can still reach Mark done in the card.
+Each segment reveals its row or section and scrolls it into view without
+closing the others. Clicking the current segment again, clicking outside, pressing
 Escape or using the arrow closes the card. The open sections and draft
 answers survive closing. Suggested replies sit inside the desktop composer
 above its text field as compact one-click text rows with a chat icon.

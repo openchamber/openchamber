@@ -145,6 +145,26 @@ test('identical done hints keep their pill, label and quick action while switchi
   expect(mark.closest('[inert]')).toBeNull();
 });
 
+test('a wait needs a collapsible heading only while it has neighbours of the same kind', async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const waits = useExtensionWaitsStore.getState().bySession.get('a')!;
+  const section = () => host.querySelector('[data-section=wait]')!;
+  const heading = () => section().querySelector<HTMLButtonElement>('.oc-activity-heading');
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-activity-part=wait]')!.click());
+  expect(heading()).toBeNull();
+  expect(section().textContent?.split('wait of a')).toHaveLength(2);
+  expect(section().textContent).toContain('Stop waiting');
+  expect(host.querySelector('[data-section=queue] .oc-activity-heading')).toBeNull();
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map([['a', [...waits, { ...waits[0], waitId: 'second' }]]]) }));
+  expect(heading()?.textContent).toContain('2');
+  await act(async () => heading()!.click());
+  expect(heading()?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map([['a', [...waits]]]) }));
+  expect(heading()).toBeNull();
+  expect(section().querySelector('button')?.closest('[inert]')).toBeNull();
+});
+
 test('desktop activity opens the chosen section without folding its neighbours or losing state on close', async () => {
   await open('a');
   await column('a', { activity: true });
