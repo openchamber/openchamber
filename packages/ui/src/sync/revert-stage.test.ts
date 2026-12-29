@@ -112,6 +112,12 @@ test("checks all snapshot paths after the exact cut, including the open revert's
   }
 })
 
+const childSession = (id: string, title: string): Session => ({
+  id, projectID: "p", directory: "/repo/app", title, cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 1, updated: 1 },
+})
+
 describe("planRevertTree", () => {
   test("lists a child with no user message after the cut, and one whose history could not be read", async () => {
     const history = spyOn(opencodeClient, "getSessionMessages")
@@ -123,8 +129,8 @@ describe("planRevertTree", () => {
       const plan = await planRevertTree(
         { sessionId: "s", messageId: "u2", directory: "/repo/app" },
         [
-          { session: { id: "c1", title: "Review one" } as unknown as Session, directory: "/repo/app" },
-          { session: { id: "c2", title: "Review two" } as unknown as Session, directory: "/repo/app" },
+          { session: childSession("c1", "Review one"), directory: "/repo/app" },
+          { session: childSession("c2", "Review two"), directory: "/repo/app" },
         ],
         200, ok, () => false, true,
       )
