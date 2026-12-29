@@ -1036,28 +1036,32 @@
     {
       "id": "phone-rest",
       "name": "The phone's prompt box at rest",
-      "sources": ["packages/ui/src/components/chat/MobileBackgroundWork.tsx", "packages/ui/src/components/chat/useBackgroundJobs.ts", "packages/ui/src/components/chat/useSessionWaits.ts", "packages/ui/src/components/chat/composer/input/useComposerRows.tsx", "packages/ui/src/components/chat/composer/state/useModelLineRests.ts", "packages/ui/src/components/chat/composer/ui/MobilePillComposer.tsx"],
-      "what": "On a phone the closed prompt box is one line. Background work is a count beside the mic, and the model line shows when the box opens.",
-      "reach": "Open a chat with a command in the background on a phone, then tap the prompt or the count.",
-      "proof": "The closed box shows the count and no agent, the open box shows the agent, and Stop in the list ends the command and takes the count away.",
+      "sources": ["packages/ui/src/components/chat/composer/input/useComposerRows.tsx", "packages/ui/src/components/chat/composer/state/useModelLineRests.ts", "packages/ui/src/components/chat/composer/ui/MobilePillComposer.tsx", "packages/ui/src/components/chat/composer/ui/SessionActivity.tsx"],
+      "what": "On a phone the closed prompt box is one line and the model line shows when it opens or when an agent was picked. Background work is in the session activity pill above the box.",
+      "reach": "Open a chat with a command in the background on a phone, tap the pill, then tap the prompt and pick another agent.",
+      "proof": "The closed box shows no agent, Stop in the pill's card ends the command, the open box shows the agent, and a picked agent stays in the closed box without a row of its own.",
       "scenarios": [
         {
           "id": "background-work",
           "kind": "path",
-          "title": "The closed box counts a background command and hides the model line; its list stops the command",
+          "title": "The closed box hides the model line, the activity pill stops a command, and a picked agent stays in view",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Phone background work"},
             {"do": "session.send", "session": "s", "prompt": "Run the verify watcher in the background."},
             {"do": "open", "session": "s", "phone": true},
-            {"do": "see", "on": "phone.backgroundWork", "text": "1"},
+            {"do": "see", "on": "chat.activityPart", "part": "jobs"},
             {"do": "gone", "on": "phone.composerBox", "text": "Build"},
+            {"do": "click", "on": "chat.activityPart", "part": "jobs"},
+            {"do": "click", "on": "chat.activityStop", "part": "jobs"},
+            {"do": "gone", "on": "chat.activityPart", "part": "jobs"},
             {"do": "click", "on": "phone.expandComposer"},
             {"do": "see", "on": "phone.composerBox", "text": "Build"},
-            {"do": "click", "on": "phone.backgroundWork"},
-            {"do": "see", "on": "phone.backgroundWorkSheet", "text": "Background commands"},
-            {"do": "click", "on": "phone.backgroundWorkStop"},
-            {"do": "gone", "on": "phone.backgroundWorkSheet"},
-            {"do": "gone", "on": "phone.backgroundWork"}
+            {"do": "click", "on": "phone.composerAgent", "agent": "Build"},
+            {"do": "see", "on": "phone.composerBox", "text": "Plan"},
+            {"do": "click", "on": "chat.userBubble", "text": "Run the verify watcher"},
+            {"do": "gone", "on": "composer.editor"},
+            {"do": "see", "on": "phone.composerBox", "text": "Plan"},
+            {"do": "gone", "on": "chat.activityPart", "part": "agent"}
           ]
         }
       ]

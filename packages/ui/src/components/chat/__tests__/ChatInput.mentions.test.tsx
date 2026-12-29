@@ -797,12 +797,12 @@ test('on a phone, a Send tap that queues a follow-up while an input method commi
   }
 });
 
-const finishTurnWithCommandRunning = async (sessionId: string) => {
+const finishTurnWithCommandRunning = async (sessionId: string, agent?: string) => {
   const { applyBackgroundShellEvents } = await import('@/sync/background-shells');
   const finished = session(sessionId, 'Finished chat');
   await act(async () => {
     getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({
-      session: [{ ...finished, time: { ...finished.time, idle: 2 } }], session_status: { [sessionId]: { type: 'idle' } },
+      session: [{ ...finished, agent, time: { ...finished.time, idle: 2 } }], session_status: { [sessionId]: { type: 'idle' } },
     });
     applyBackgroundShellEvents(DIRECTORY, [
       { type: 'shell.started', properties: { shell: { id: `sh_${sessionId}`, sessionID: sessionId, command: 'bun run dev', file: '/tmp/x', startedAt: 1 } } },
@@ -815,73 +815,101 @@ const finishTurnWithCommandRunning = async (sessionId: string) => {
   await settle();
 };
 
-const phoneRows = (container: HTMLElement) => {
-  const box = container.querySelector('[data-composer-box]');
-  return {
-    workButtons: box?.querySelectorAll('[data-background-work]').length,
-    commandRow: box?.textContent?.includes('bun run dev'),
-    modelLine: Boolean(box?.querySelector('[title="Model"]')),
-  };
-};
-
-test('on a phone, a finished chat folds its command and its model line, and an open composer or a waiting draft shows the line', async () => {
+const withFinishedPhoneChat = async (agent: string | undefined, run: (composer: Composer) => Promise<void>, setup?: () => void) => {
   const { resetBackgroundShells } = await import('@/sync/background-shells');
+  const { agentsLoaded, currentAgentName } = useConfigStore.getState();
+  let shown = '';
   try {
-    await withPhoneComposer(async ({ container, sessionId }) => {
-      expect(phoneRows(container)).toEqual({ workButtons: 0, commandRow: false, modelLine: true });
-      await finishTurnWithCommandRunning(sessionId);
-      expect(phoneRows(container)).toEqual({ workButtons: 1, commandRow: false, modelLine: false });
-
-      await expandPhoneComposer(container);
-      expect(phoneRows(container)).toEqual({ workButtons: 1, commandRow: false, modelLine: true });
-      const content = container.querySelector<HTMLElement>('.cm-content')!;
-      await act(async () => EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: 'hello' }, userEvent: 'input.type' }));
-      await act(async () => {
-        content.blur();
-        hideNativeKeyboard();
-      });
-      await settle();
-      expectComposerCollapsedToPill(container);
-      expect(phoneRows(container)).toEqual({ workButtons: 1, commandRow: false, modelLine: true });
+    await withPhoneComposer(async (composer) => {
+      shown = composer.sessionId;
+      if (setup) await act(async () => setup());
+      await finishTurnWithCommandRunning(composer.sessionId, agent);
+      await run(composer);
     }, { expanded: false });
   } finally {
+    await act(async () => observeNativeKeyboardHeight(0));
+    useSelectionStore.getState().clearSessionSelections(shown);
+    useConfigStore.setState({ agentsLoaded, currentAgentName });
     resetBackgroundShells();
   }
+};
+
+const activityKinds = (container: HTMLElement) => Array.from(container.querySelectorAll('[data-activity-part]'), (part) => part.getAttribute('data-activity-part'));
+const modelLineShows = (container: HTMLElement) => Boolean(container.querySelector('[data-composer-box] [title="Model"]'));
+const collapsePhoneComposer = async (container: HTMLElement) => {
+  await act(async () => {
+    container.querySelector<HTMLElement>('.cm-content')!.blur();
+    hideNativeKeyboard();
+  });
+  await settle();
+  expectComposerCollapsedToPill(container);
+};
+
+test('on a phone, a finished chat rests on one line with its command in the activity pill, and an open composer or a waiting draft shows the model line', async () => {
+  await withFinishedPhoneChat(undefined, async ({ container }) => {
+    expect(activityKinds(container)).toEqual(['jobs']);
+    expect(modelLineShows(container)).toBe(false);
+
+    await expandPhoneComposer(container);
+    expect(activityKinds(container)).toEqual(['jobs']);
+    expect(modelLineShows(container)).toBe(true);
+    const content = container.querySelector<HTMLElement>('.cm-content')!;
+    await act(async () => EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: 'hello' }, userEvent: 'input.type' }));
+    await collapsePhoneComposer(container);
+    expect(modelLineShows(container)).toBe(true);
+  });
 });
 
-test('on a phone, the background work button of an open composer puts the keyboard away and opens the sheet', async () => {
-  const { resetBackgroundShells } = await import('@/sync/background-shells');
-  try {
-    await withPhoneComposer(async ({ container, sessionId }) => {
-      await finishTurnWithCommandRunning(sessionId);
-      const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-content')!)!;
-      expect(view.hasFocus).toBe(true);
-      await act(async () => container.querySelector<HTMLButtonElement>('[data-background-work]')!.click());
-      expect(view.hasFocus).toBe(false);
-      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('bun run dev');
-    });
-  } finally {
-    resetBackgroundShells();
-  }
+const primaryAgents = ['build', 'plan'].map((name) => ({
+  id: name, name, displayName: '', mode: 'primary' as const, hidden: false, permissions: [], request: { settings: {}, headers: {}, body: {} },
+}));
+
+test('on a phone, an unsent agent pick is named in the closed composer and adds nothing to the activity pill', async () => {
+  const selections = useSelectionStore.getState();
+  await withFinishedPhoneChat('build', async ({ container, sessionId }) => {
+    const box = () => container.querySelector('[data-composer-box]')?.textContent;
+    await act(async () => selections.followSessionAgent(sessionId, 'build'));
+    await settle();
+    expect(modelLineShows(container)).toBe(false);
+
+    await act(async () => selections.pickSessionAgent(sessionId, 'plan'));
+    await settle();
+    expectComposerCollapsedToPill(container);
+    expect(box()).toContain('Plan');
+    expect(activityKinds(container)).toEqual(['jobs']);
+    expect(container.textContent).not.toContain('Next message goes to');
+
+  }, () => useConfigStore.setState({ agents: primaryAgents, currentAgentName: 'build' }));
+});
+
+test('on a phone, a chat whose next message goes to another agent without a pick keeps the model line', async () => {
+  const selections = useSelectionStore.getState();
+  await withFinishedPhoneChat('retired', async ({ container, sessionId }) => {
+    await act(async () => selections.followSessionAgent(sessionId, 'retired'));
+    await act(async () => selections.saveSessionAgentSelection(sessionId, 'build'));
+    await settle();
+    expect(container.querySelector('[data-composer-box]')?.textContent).toContain('Build');
+    expect(activityKinds(container)).toEqual(['jobs']);
+  }, () => useConfigStore.setState({ agents: primaryAgents, agentsLoaded: true, currentAgentName: 'build' }));
 });
 
 for (const { device, closed, attach } of [
   { device: 'the closed composer of a tablet', closed: true, attach: () => browser.happyDOM.setViewport({ width: 1024, height: 1366 }) },
   { device: 'a phone with a hardware keyboard', closed: false, attach: () => observeNativeKeyboardHeight(50) },
 ]) {
-  test(`${device} keeps the command row and the model line of a finished chat`, async () => {
-    const { resetBackgroundShells } = await import('@/sync/background-shells');
-    try {
-      await withPhoneComposer(async ({ container, sessionId }) => {
-        await act(async () => attach());
-        await finishTurnWithCommandRunning(sessionId);
-        expect(container.querySelector('[data-mobile-composer-pill]') !== null).toBe(closed);
-        expect(phoneRows(container)).toEqual({ workButtons: 0, commandRow: true, modelLine: true });
-      }, { expanded: false });
-    } finally {
-      await act(async () => observeNativeKeyboardHeight(0));
-      resetBackgroundShells();
-    }
+  test(`${device} keeps the model line of a finished chat, so an agent pick needs no row there either`, async () => {
+    const selections = useSelectionStore.getState();
+    await withFinishedPhoneChat('build', async ({ container, sessionId }) => {
+      expect(container.querySelector('[data-mobile-composer-pill]') !== null).toBe(closed);
+      expect(modelLineShows(container)).toBe(true);
+      await act(async () => selections.pickSessionAgent(sessionId, 'plan'));
+      await settle();
+      expect(container.querySelector('[data-composer-box]')?.textContent).toContain('Plan');
+      expect(activityKinds(container)).toEqual(['jobs']);
+    }, () => {
+      useConfigStore.setState({ agents: primaryAgents, currentAgentName: 'build' });
+      attach();
+    });
   });
 }
 

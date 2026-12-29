@@ -112,7 +112,9 @@ export function useComposerRows({
 
     let agentStatusText: string | undefined;
     const { promptAgent, recordedAgent, pickedAgent, reconcilingAgent, routedByAuto, catalog } = agentStatus;
-    if (showAgentStatus && inputMode === 'normal' && promptAgent && recordedAgent && promptAgent !== recordedAgent && !reconcilingAgent) {
+    const agentChanges = Boolean(promptAgent && recordedAgent && promptAgent !== recordedAgent && !reconcilingAgent);
+    // The touch composer keeps the agent's name in the box until the next message goes out, so it needs no row.
+    if (!isMobile && showAgentStatus && inputMode === 'normal' && promptAgent && agentChanges) {
         const queuesFollowUp = followUpBehavior === 'queue' && !isBtwActive && hasContent && !isPageWaiting
             && !isLocalPrompt && (currentSessionPhase !== 'idle' || autoReviewRunning);
         if (!queuesFollowUp || (pickedAgent === promptAgent && currentProviderId && currentModelId)) {
@@ -180,6 +182,6 @@ export function useComposerRows({
 
     return {
         composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, videoPending: videoOffer !== undefined,
-        modelLineMayRest: pillFolds && !newSessionDraftOpen && !draftWaits,
+        modelLineMayRest: pillFolds && !newSessionDraftOpen && !draftWaits && (!agentChanges || routedByAuto),
     };
 }

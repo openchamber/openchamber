@@ -63,6 +63,12 @@ editors, history search, message selection and BTW keep their
 inline rows and separate docks. Files, upload progress, video choices,
 inline comments and draft notes always belong to the editor.
 
+"Next message goes to" (the `agent` entry) is for the desktop composer, where
+Tab switches the agent. The touch composer, on phones and tablets, has no such
+entry: its model line names the agent whenever the next message would go to
+another one, collapsed or open, so the entry would repeat it. With Auto
+selected the line names Auto, which decides the agent of each message.
+
 ### Request panels
 
 `ComposerFloatingPanel` is the shared frame for `BtwPanel`, `PermissionDock`
@@ -639,28 +645,20 @@ and hides when there are none. A count that includes an image reads "In the
 background", and expanding a command in a mixed list leaves the image rows in
 place.
 
-On a phone the extension waits and the background jobs take no rows above the
-input. `MobileBackgroundWork` shows them as one button beside the mic, in the
-collapsed pill and in the footer: a timer with the number of waits, and a job
-icon with the number of commands and media jobs. It opens a sheet with the same
-rows and every Stop. The sheet closes when its last item ends, and work that
-starts later does not open it again. When the footer runs out of room the button
-loses its numbers first and then goes away until the keyboard closes. In the pill
-a draft beside both counts leaves the icons alone, so the text keeps its room, and
-an outage that blocks Send or Stop shows its note in place of the button. A phone
-with a hardware keyboard never collapses the composer, so it keeps the rows, as
-tablets and the read-only banner do.
+On a phone the collapsed composer is one line: it hides the model line when the
+next send holds no surprise (`state/useModelLineRests.ts`), and the open composer
+always shows it. Tablets and a phone with a hardware keyboard always show it.
+The line stays in the collapsed composer for a waiting draft, for a new chat
+until its first turn ends or a second prompt goes out, for a model, effort or
+agent that was picked and not sent yet, and for one that is unavailable. It also
+stays when the model recorded on the session is gone from the catalog, because a
+send then switches to the model shown (`shownModelFallback` in
+`sync/DOCUMENTATION.md`), and when the next message goes to another agent than
+the one recorded on the session without a pick. Auto picks an agent per message,
+so there only a pick counts. A ready reply sends from the collapsed composer with
+one tap, so an agent or model that nobody used yet has to be in view there.
 
-The collapsed pill hides the model line when the next send holds no surprise
-(`state/useModelLineRests.ts`), and the open composer always shows it. The line
-stays in the pill for a waiting draft, for a new chat until its first turn ends
-or a second prompt goes out, for a model, effort or agent that was picked and not
-sent yet, and for one that is unavailable. It also stays when the model recorded
-on the session is gone from the catalog, because a send then switches to the model
-shown (`shownModelFallback` in `sync/DOCUMENTATION.md`). A ready reply sends from
-the pill with one tap, so a pick that nobody used yet has to be in view there.
-
-### Why the pill hides the model line and not only the rows
+### Why the collapsed composer hides the model line
 
 At rest the line costs 36px of the transcript and repeats what the reply footers
 above it already name. The name matters when a message is about to go out, and
