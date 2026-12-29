@@ -44,11 +44,13 @@ import {
   type FieldErrors,
   type HeaderFieldErrors,
   type ModelFieldErrors,
+  type ProviderConfigScope,
 } from './custom-provider-form';
 import { CanonicalProviderPicker } from './CanonicalProviderPicker';
 import { providerCreationAttempt } from './provider-creation-attempt';
 import { CustomProviderModelDiscovery } from './CustomProviderModelDiscovery';
 import { ProviderDiscoveryMode } from './ProviderDiscoveryMode';
+import { hasSettingsCheckout } from '@/hooks/useSettingsDirectory';
 import { useProviderDiscovery } from '@/hooks/useProviderDiscovery';
 import type { ConnectableProvider } from './connectableProviders';
 import { CustomProviderModelRow, type ModelCapabilityList, type ModelTextField } from './CustomProviderModelRow';
@@ -59,6 +61,8 @@ const hasClientCertificate = (form: CustomProviderFormState | undefined): boolea
 
 export type CatalogProviders = ConnectableProvider[] | 'loading' | 'failed';
 
+export type CustomProviderCreateScope = Exclude<ProviderConfigScope, 'custom'>;
+
 type CustomProviderFormProps = {
   directory?: string | null;
   existingProviderIDs: ReadonlySet<string>;
@@ -68,7 +72,7 @@ type CustomProviderFormProps = {
   initialValues?: CustomProviderFormState;
   allowExistingAuth?: boolean;
   authFailureHint?: string | null;
-  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: () => void) => void | Promise<void>;
+  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: () => void, createScope: CustomProviderCreateScope) => void | Promise<void>;
   onCancel?: () => void;
   onDisconnect?: () => void | Promise<void>;
   onOpenSavedProvider?: (id: string) => void;
@@ -91,6 +95,8 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const { t } = useI18n();
   const isEdit = mode === 'edit';
   const remote = Boolean(nodeIdOfLocation(directory));
+  const canSaveToProject = !remote && hasSettingsCheckout(directory ?? null);
+  const [createScope, setCreateScope] = React.useState<CustomProviderCreateScope>('user');
   const [form, setForm] = React.useState<CustomProviderFormState>(
     () => initialValues ?? createEmptyCustomProviderForm(),
   );
@@ -274,7 +280,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     await onSubmit(output.result, () => setForm((previous) => ({
       ...previous,
       models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
-    })));
+    })), createScope);
   };
 
   return (
@@ -313,6 +319,34 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
           />
           {err.providerID ? <p className="mt-1 typography-meta text-[var(--status-error)]">{err.providerID}</p> : null}
         </SettingsStackedField>
+
+        {!isEdit ? (
+          <SettingsStackedField
+            label={t('settings.providers.page.custom.field.scope.label')}
+            info={t('settings.providers.page.custom.field.scope.info')}
+          >
+            <div className="w-full min-w-0">
+              <Select
+                value={createScope}
+                onValueChange={(value) => setCreateScope(value === 'project' ? 'project' : 'user')}
+                disabled={busy || Boolean(authFailureHint)}
+              >
+                <SelectTrigger aria-label={t('settings.providers.page.custom.field.scope.label')} className="w-full">
+                  <SelectValue>
+                    {createScope === 'project' ? t('settings.common.scope.project') : t('settings.common.scope.global')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="user">{t('settings.common.scope.global')}</SelectItem>
+                  <SelectItem value="project" disabled={!canSaveToProject}>{t('settings.common.scope.project')}</SelectItem>
+                </SelectContent>
+              </Select>
+              {createScope === 'project' ? (
+                <p className={cn('mt-1', SETTINGS_HELPER_CLASS)}>{t('settings.providers.page.custom.field.scope.projectNote')}</p>
+              ) : null}
+            </div>
+          </SettingsStackedField>
+        ) : null}
 
         <SettingsStackedField
           label={t('settings.providers.page.custom.field.protocol.label')}

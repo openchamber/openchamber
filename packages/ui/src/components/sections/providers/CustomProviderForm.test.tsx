@@ -281,3 +281,67 @@ test('found models are reviewed once and added as collapsed rows next to the sav
   expect(added.textContent).toContain('200K');
   expect(buttonByText(container, 'tiny').getAttribute('aria-expanded')).toBe('false');
 });
+
+const scopeTrigger = () => {
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Scope"]');
+  if (!trigger) throw new Error('Missing scope select');
+  return trigger;
+};
+
+const openScope = async () => {
+  await act(async () => {
+    const mouseInit: MouseEventInit = { bubbles: true, cancelable: true, button: 0 };
+    scopeTrigger().dispatchEvent(new window.PointerEvent('pointerdown', { ...mouseInit, pointerId: 1, pointerType: 'mouse' }));
+    scopeTrigger().dispatchEvent(new window.MouseEvent('mousedown', mouseInit));
+  });
+  return (name: string) => {
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((candidate) => candidate.textContent?.trim() === name);
+    if (!option) throw new Error(`Missing scope: ${name}`);
+    return option;
+  };
+};
+
+test('a new provider is saved globally unless the project is chosen', async () => {
+  const scopes: string[] = [];
+  const container = await render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog}
+      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, _written, scope) => { scopes.push(scope); }} />,
+  );
+  const save = () => act(async () => buttonByText(container, 'Save provider').click());
+  await save();
+  expect(container.textContent).not.toContain('anyone with access to the project files');
+
+  const choose = async (name: string) => {
+    const option = (await openScope())(name);
+    await act(async () => {
+      option.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse' }));
+      option.click();
+    });
+  };
+  await choose('Project');
+  expect(container.textContent).toContain('anyone with access to the project files');
+  await save();
+  await choose('Global');
+  expect(container.textContent).not.toContain('anyone with access to the project files');
+  await save();
+  expect(scopes).toEqual(['user', 'project', 'user']);
+});
+
+test('the project cannot be chosen without one, or on a paired machine', async () => {
+  for (const directory of [null, '/nodes/0123456789ab@settings', '/nodes/0123456789ab/work/app']) {
+    await render(<CustomProviderForm directory={directory} existingProviderIDs={new Set()} catalogProviders={catalog} onSubmit={() => {}} />);
+    const option = await openScope();
+    expect(option('Project').hasAttribute('data-disabled')).toBe(true);
+    expect(option('Global').hasAttribute('data-disabled')).toBe(false);
+    cleanups.pop()?.();
+  }
+});
+
+test('the scope stays put once the config is written and only the key is missing, and editing never offers it', async () => {
+  await render(<CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog} authFailureHint="Key not saved" onSubmit={() => {}} />);
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(true);
+  cleanups.pop()?.();
+
+  await render(<CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog} mode="edit" initialValues={savedProvider} onSubmit={() => {}} />);
+  expect(document.querySelector('[aria-label="Scope"]')).toBeNull();
+});

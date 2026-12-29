@@ -8,7 +8,7 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { selectSettingsOnlyProvidersForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { BusyButton } from '@/components/sections/BusyButton';
+import { ProviderModelVisibilityActions, ProviderModelVisibilityNotes } from './ProviderModelVisibility';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
@@ -58,7 +58,7 @@ import { ProviderAccounts } from './ProviderAccounts';
 import { ProviderAccountSwitchToggle } from './ProviderAccountSwitchToggle';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import { CustomProviderForm, type CatalogProviders } from './CustomProviderForm';
+import { CustomProviderForm, type CatalogProviders, type CustomProviderCreateScope } from './CustomProviderForm';
 import { ProviderLogoImageControl } from './ProviderLogoImageControl';
 import { MachineProviderLogoControl } from './MachineProviderLogoControl';
 import { MachineProviderDiscovery } from './MachineProviderDiscovery';
@@ -293,7 +293,7 @@ export const ProvidersPage: React.FC = () => {
 
   const { logoBusyId, applyLogoPlan } = useLocalProviderLogoPlan();
 
-  const handleSaveCustomProvider = async (plan: CustomProviderPersistPlan, onConfigWritten: () => void) => {
+  const handleSaveCustomProvider = async (plan: CustomProviderPersistPlan, onConfigWritten: () => void, createScope: CustomProviderCreateScope) => {
     const current = captureRuntimeInstance();
     setAuthBusyKey(`custom:${plan.providerID}`);
     setLastCustomPersistId(plan.providerID);
@@ -304,7 +304,7 @@ export const ProvidersPage: React.FC = () => {
         directory: settingsDirectory, remote, current,
         resolveScope: () => editingCustomProviderId
           ? (editingCustomScope ?? resolveProviderConfigScope(providerSources[editingCustomProviderId]))
-          : 'user',
+          : createScope,
       }, {
         t, setCustomProviderIcon, applyLogoPlan, onConfigWritten,
         onKeyFailure: () => setCustomAuthFailureHint(t('settings.providers.page.custom.authFailure.keyAfterConfig')),
@@ -743,34 +743,10 @@ export const ProvidersPage: React.FC = () => {
       <SettingsSection
         title={t('settings.providers.page.models.title')}
         titleAccessory={modelCountAccessory}
-        headerAction={canHideModels ? (
-          <div className="flex items-center gap-1">
-            <BusyButton
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const allIds = providerModels
-                  .map((model) => (typeof model?.id === 'string' ? model.id : ''))
-                  .filter((id) => id.length > 0);
-                void visibility.set(selectedProvider.id, allIds, 'replace');
-              }}
-              busy={visibility.saving}
-            >
-              {t('settings.providers.page.actions.hideAll')}
-            </BusyButton>
-            <BusyButton
-              variant="outline"
-              size="sm"
-              onClick={() => void visibility.set(selectedProvider.id, [], 'replace')}
-              busy={visibility.saving}
-            >
-              {t('settings.providers.page.actions.showAll')}
-            </BusyButton>
-          </div>
-        ) : undefined}
+        headerAction={canHideModels ? <ProviderModelVisibilityActions providerId={selectedProvider.id} models={providerModels} visibility={visibility} /> : undefined}
         settingsItem="providers.models"
       >
-            {visibility.saveFailed ? <p role="alert" className="typography-meta text-muted-foreground">{t('settings.common.status.saveFailed')}</p> : null}
+            <ProviderModelVisibilityNotes canHide={canHideModels} saveFailed={visibility.saveFailed} />
             <div className="relative mb-2">
               <Icon name="search" className="absolute inset-s-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input
