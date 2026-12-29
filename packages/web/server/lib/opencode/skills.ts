@@ -45,7 +45,7 @@ const BUILT_IN_SKILL_LOCATION = '<built-in>';
 type Scope = DiscoveredSkill['scope'];
 type Source = DiscoveredSkill['source'];
 type Directory = string | null;
-export interface ListedSkill extends DiscoveredSkill { id?: string; content?: string }
+export interface ListedSkill extends DiscoveredSkill { id?: string; content?: string; modelSkillId?: string }
 interface SkillLocation { scope: Scope; source: Source; installationId?: string | undefined }
 interface SkillSelection { scope: Scope | null; path: string | null; source: Source | null }
 type MarkdownFields = { name?: unknown; description?: unknown; metadata?: unknown; 'disable-model-invocation'?: unknown };

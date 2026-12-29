@@ -192,6 +192,34 @@ describe('agent-linked threads in the context section', () => {
     unlink.mockRestore();
   });
 
+  test('counts only runtime skills allowed in the session directory', async () => {
+    const store = getSyncChildStores().getChild(directory);
+    if (!store) throw new Error('Expected directory store');
+    const original = useSkillsStore.getState();
+    try {
+      await act(async () => {
+        useSkillsStore.setState({
+          modelSkillIdsByDirectory: { [directory]: ['demo', 'tools:a', 'tools:b', 'off'], '/other': ['other'] },
+          policiesByDirectory: { [directory]: [{ resource: 'skill:off', effect: 'deny', path: null }] },
+        });
+        store.setState({ session: [{ ...sessionWith([]), permissions: [
+          { action: 'skill', resource: 'tools:*', effect: 'deny' },
+          { action: 'skill', resource: 'tools:b', effect: 'ask' },
+          { action: 'skill', resource: 'DEMO', effect: 'deny' },
+        ] }] });
+      });
+      expect(container.textContent).toContain('2 skills');
+      await act(async () => { useSkillsStore.setState({ skillRulesIgnoreCase: true }); });
+      expect(container.textContent).toContain('1 skill');
+      await publish([]);
+      expect(container.textContent).toContain('3 skills');
+      await act(async () => { useSkillsStore.setState({ modelSkillIdsByDirectory: { [directory]: [] } }); });
+      expect(container.textContent).not.toContain('skills');
+    } finally {
+      await act(async () => { useSkillsStore.setState(original); });
+    }
+  });
+
   test('lists the skills the session loaded and opens each where it lives', async () => {
     const skillCall = (callID: string, id: string, skillDirectory: string): Part => ({
       id: callID, sessionID: sessionId, messageID: 'msg_a', type: 'tool', callID, tool: 'skill',
