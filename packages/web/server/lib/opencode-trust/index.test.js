@@ -898,6 +898,31 @@ describe('createOpenCodeTrust', () => {
     expect(await move(plain, repo)).toBeNull();
   });
 
+  it('checks the folder a new session names in its body', async () => {
+    await write('.opencode/plugins/probe.js', 'export default {}');
+    const plain = path.join(home, 'projects', 'plain');
+    await mkdir(plain, { recursive: true });
+    const trust = makeTrust();
+    const create = (body) => trust.refusalFor({
+      method: 'POST',
+      path: '/api/session',
+      headers: {},
+      readBody: async () => body,
+    });
+
+    expect(await create({ location: { directory: repo } })).toMatchObject({
+      status: 403,
+      body: { code: OPENCODE_TRUST_REQUIRED, directory: repo },
+    });
+    expect(await create({ location: { directory: plain } })).toBeNull();
+    expect(await create({})).toBeNull();
+    expect(await create(undefined)).toBeNull();
+
+    const shown = await trust.handleRoute({ method: 'GET', query: { directory: repo } });
+    await trust.handleRoute({ method: 'POST', body: { directory: repo, fingerprint: shown.body.fingerprint } });
+    expect(await create({ location: { directory: repo } })).toBeNull();
+  });
+
   it('refuses a move whose destination it cannot read', async () => {
     const move = { method: 'POST', path: '/api/session/ses_1/move', headers: {}, resolveSessionDirectory: async () => repo };
     expect((await makeTrust().refusalFor({ ...move, readBody: async () => ({}) }))?.status).toBe(400);

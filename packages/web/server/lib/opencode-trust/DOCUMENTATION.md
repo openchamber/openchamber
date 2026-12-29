@@ -96,6 +96,9 @@ Where the check runs:
   The proxy's worktree checkout gate (`../opencode/proxy.js`) resolves the
   destination with the same `readMoveDestination`, so both gates agree on
   which folder a move opens.
+- Creating a session (`POST /api/session`) is checked against the folder its
+  body names in `location.directory`. A create that names no folder, or whose
+  body the runtime cannot read, is forwarded as before.
 - A session route is checked against the session's folder as well, read from
   OpenCode's session record. The `global` owner is the exception: OpenCode
   files MCP elicitation forms under it, it has no session record, and its

@@ -37,9 +37,11 @@ const GLOBAL_MUTATIONS = [
   { method: 'DELETE', pattern: /^\/api\/debug\/location$/ },
 ];
 const SESSION_MOVE = /^\/api\/session\/([^/]+)\/move$/;
+const SESSION_CREATE = /^\/api\/session\/?$/;
 const MCP_CONNECT = /^\/api\/experimental\/mcp\/([^/]+)\/connect\/?$/i;
 const MOVE_BODY_ERROR = 'A session move needs a JSON body naming its directory';
 const moveBodySchema = z.object({ directory: z.string() });
+const createBodySchema = z.object({ location: z.object({ directory: z.string().trim().min(1) }) });
 
 const SESSION_SCOPED = /^\/api\/(?:experimental\/)?session\/([^/]+)\/.+$/;
 const LOCATION_SCOPED_FORM_OWNER = 'global';
@@ -101,6 +103,11 @@ export const readMoveDestination = async (readBody: ReadTrustBody | undefined, s
     : value.startsWith('~/') ? path.join(homeDirectory, value.slice(2)) : value;
   if (sessionDirectory) return { destination: path.resolve(sessionDirectory, expanded) };
   return { destination: path.isAbsolute(expanded) ? expanded : null };
+};
+
+export const readCreateLocation = async (readBody: ReadTrustBody | undefined): Promise<string | null> => {
+  const parsed = createBodySchema.safeParse(await bodyOrNothing(readBody));
+  return parsed.success ? parsed.data.location.directory : null;
 };
 
 const lowercaseKeys = (headers: OpenCodeTrustRequest['headers']) => Object.fromEntries(
@@ -294,6 +301,10 @@ export const createOpenCodeTrust = ({
       const { refusal, destination } = await readMoveDestination(readBody, sessionDirectory, homeDirectory);
       if (refusal) return refusal;
       if (destination) directories.unshift(destination);
+    }
+    if (normalizedMethod === 'POST' && SESSION_CREATE.test(url.pathname)) {
+      const directory = await readCreateLocation(readBody);
+      if (directory) directories.push(directory);
     }
     if (directories.length === 0) return null;
     for (const directory of new Set(directories)) {
