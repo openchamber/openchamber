@@ -396,7 +396,7 @@ export type Blocker =
   | { reason: 'squad-limit'; running: number; limit: number }
   | { reason: 'role-limit'; role: string; running: number; limit: number }
   | { reason: 'worker'; worker: string; key: string }
-  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing' }
+  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing'; condition?: 'result' | 'pass' | 'accepted'; accepted?: boolean; outcome?: Item['outcome'] }
   | { reason: 'resource'; name: string; squadId: string; key?: string | undefined };
 
 export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
@@ -413,8 +413,15 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   const occupied = running.find(t => (worker && t.attempt?.worker === worker) || (t.replyTo ?? t.key) === source);
   if (occupied) found.push({ reason: 'worker', worker: worker ?? source, key: occupied.key });
   for (const key of dependenciesFor(pool, item)) {
-    const state = pool.tasks.find(t => t.key === key)?.state ?? 'missing';
-    if (!dependencyMet(pool, item, key)) found.push({ reason: 'dependency', key, state });
+    if (dependencyMet(pool, item, key)) continue;
+    const task = pool.tasks.find(t => t.key === key);
+    const blocker: Blocker = { reason: 'dependency', key, state: task?.state ?? 'missing' };
+    if (task?.state === 'done') {
+      blocker.condition = item.dependencyConditions?.[key] ?? 'accepted';
+      if (task.accepted !== undefined) blocker.accepted = task.accepted;
+      if (task.outcome !== undefined) blocker.outcome = task.outcome;
+    }
+    found.push(blocker);
   }
   for (const name of resourcesFor(item)) {
     const holder = held.get(name);

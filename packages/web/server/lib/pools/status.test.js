@@ -6,6 +6,23 @@ const goal = { goal: 'Inspect the release', approvedModels: ['provider/approved'
 const none = () => null;
 const waits = (status) => Object.fromEntries(status.tasks.map(task => [task.key, task.waitingFor]));
 
+it('says why a done dependency still blocks', () => {
+  const pool = create('owner', '/project', {
+    ...goal,
+    tasks: [
+      { key: 'check', brief: 'Check' },
+      { key: 'ship', brief: 'Ship', dependsOn: ['check'] },
+    ],
+  });
+  const check = pool.tasks.find(task => task.key === 'check');
+  check.state = 'done';
+  check.accepted = false;
+  check.outcome = 'partial';
+  expect(waits(poolStatus(pool, [], none, Date.now())).ship).toEqual([
+    { reason: 'dependency', key: 'check', state: 'done', condition: 'accepted', accepted: false, outcome: 'partial' },
+  ]);
+});
+
 it('names every reason a queued task waits, and calls claimable exactly what the scheduler would claim', () => {
   const pool = create('owner', '/project', {
     ...goal, limit: 3, roles: [{ name: 'verify', model: 'provider/approved', limit: 1 }],
