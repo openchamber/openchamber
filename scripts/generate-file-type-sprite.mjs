@@ -113,12 +113,13 @@ lines.push('');
 
 fs.writeFileSync(SPRITE_FILE, lines.join('\n'));
 
-const idLines = [
-  "export const FILE_TYPE_ICON_IDS = new Set<string>([",
-  ...symbols.map((symbol) => `  '${symbol.id}',`),
-  ']);',
-  '',
-];
+const idLines = ['export const FILE_TYPE_ICON_IDS = new Set<string>(['];
+const idsPerLine = 5;
+for (let i = 0; i < symbols.length; i += idsPerLine) {
+  const row = symbols.slice(i, i + idsPerLine).map(({ id }) => `'${id}'`);
+  idLines.push(`  ${row.join(', ')},`);
+}
+idLines.push(']);', '');
 
 fs.writeFileSync(IDS_FILE, idLines.join('\n'));
 console.log(`Generated ${path.relative(ROOT, SPRITE_FILE)} with ${symbols.length} symbols (${files.length} source SVG files)`);

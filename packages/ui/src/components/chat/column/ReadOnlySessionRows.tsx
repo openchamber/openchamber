@@ -16,6 +16,7 @@ import { SessionTrustPausedRow } from '../SessionTrustPausedRow';
 import { ShownSessionProvider } from './ShownSessionProvider';
 import { useShownSession } from './useShownSession';
 import { ReadOnlySessionMetaRow } from './ReadOnlySessionMetaRow';
+import { ActivityItem } from '../composer/ui/SessionActivity';
 
 export const ReadOnlySessionRows: React.FC<{
     sessionId: string | null;
@@ -48,7 +49,11 @@ export const ReadOnlySessionRows: React.FC<{
                 archivedSpace={archivedSpace}
                 hideReturnToParent={hideReturnToParent}
             />
-            {trustPaused && directory ? <SessionTrustPausedRow directory={directory} /> : null}
+            {trustPaused && directory ? (
+                <ActivityItem kind="trust" icon="alert" label={t('chat.trustPaused.action')} color="var(--status-warning)" attention={directory}>
+                    <SessionTrustPausedRow directory={directory} />
+                </ActivityItem>
+            ) : null}
             {worktreeSetupPending ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.worktreeSetup.running')} /> : null}
             <SessionGoalRow sessionId={sessionId} directory={directory} />
             <ShownSessionProvider><AutoReviewStrip /></ShownSessionProvider>

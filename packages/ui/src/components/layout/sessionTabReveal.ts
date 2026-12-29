@@ -1,5 +1,5 @@
 
-export const SESSION_TAB_EDGE_FADE_PX = 24;
+export const SESSION_TAB_EDGE_FADE_PX = 34;
 
 type HorizontalRect = { left: number; right: number };
 

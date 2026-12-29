@@ -35,6 +35,24 @@ describe('theme look', () => {
     expect(look({})).toBe('');
   });
 
+  test('shares explicit session colours with the active tab and leaves list selection alone', () => {
+    const window = new Window();
+    const css = look({
+      parts: { sessionRow: { selectedBackground: '#315277', selectedForeground: '#fefefe' } },
+    });
+    const { document } = window;
+    document.body.innerHTML = `<style>${css}</style>
+      <div class="oc-selected session-row-raised"></div>
+      <div class="session-tab-raised"></div>
+      <div class="oc-selected"></div>`;
+    expect(window.getComputedStyle(document.querySelector('div:last-child')!).backgroundColor).toBe('');
+    for (const node of document.querySelectorAll('.session-row-raised, .session-tab-raised')) {
+      const style = window.getComputedStyle(node);
+      expect(style.backgroundColor).toBe('#315277');
+      expect(style.color).toBe('#fefefe');
+    }
+  });
+
   test('paints a translucent context panel once even when its content fills the canvas', () => {
     const css = look({ parts: { contextPanel: { background: '#25252780' } } });
     expect(css).toContain('background-color: #25252780 !important;');

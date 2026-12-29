@@ -1,5 +1,5 @@
 import { trustDesktopLocalClientToken } from '../client-auth/desktop-local-token.js';
-import { mintOutsideFileGrant } from '../fs/routes.js';
+import { mintOutsideFileGrant } from '../fs/outside-file-grants.js';
 import type { createNotificationEmitterRuntime } from '../notifications/emitter-runtime.js';
 import type { createNotificationTriggerRuntime } from '../notifications/runtime.js';
 import type { attachRealtimeProxy } from '../realtime-proxy.js';

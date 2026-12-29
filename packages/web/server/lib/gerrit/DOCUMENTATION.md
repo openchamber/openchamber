@@ -43,7 +43,7 @@ Target: Gerrit 3.8 or newer, verified against live 3.8.9 and 3.10.9 (see *Verifi
 
 ## Enterprise mode
 
-Gerrit is a new destination for a credential and for what the user writes into votes, messages and comments, at an origin the user entered. It follows Gitea and self-hosted GitLab: a user-initiated action toward a service the user connected is outside the mode today (`enterprise-boundary` skill), and whether enterprise mode should gate self-hosted source-control providers is an open product question for the maintainer.
+Gerrit is a new destination for a credential and for what the user writes into votes, messages and comments, at an origin the user entered. It follows Gitea and self-hosted GitLab: a user-initiated action toward a service the user connected is outside the mode today (`security-boundaries` skill), and whether enterprise mode should gate self-hosted source-control providers is an open product question for the maintainer.
 
 ## Verified against live instances
 

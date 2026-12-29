@@ -240,6 +240,7 @@ describe('skill-routes directory soft fallback', () => {
             name: 'v1-location-skill',
             location: path.join(projectRoot, '.agents', 'skills', 'v1-location-skill'),
             description: 'Delivered with the legacy location field',
+            autoinvoke: false,
           },
           {
             id: 'opencode',
@@ -286,6 +287,7 @@ describe('skill-routes directory soft fallback', () => {
       const byName = new Map(payload.skills.map((skill) => [skill.name, skill]));
 
       expect(byName.has('v2-path-skill')).toBe(true);
+      expect(payload.modelSkillIds).toEqual(['v2-path-skill', 'opencode', 'report']);
       const globalResponse = await fetch(`${appHandle.baseUrl}/api/config/skills?machineOnly=1`);
       expect(globalResponse.status).toBe(200);
       const globalNames = (await globalResponse.json()).skills.map((skill) => skill.name);

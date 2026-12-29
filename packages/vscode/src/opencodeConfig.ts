@@ -2760,6 +2760,7 @@ export type SkillConfigSources = {
 };
 
 export type DiscoveredSkill = {
+  modelSkillId?: string;
   id?: string;
   name: string;
   path: string;

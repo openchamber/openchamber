@@ -1,5 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -205,6 +207,7 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
   const { shells, anyExpanded, stoppingAll, stopAll, rowProps } = useShellList(sessionId ?? '', directory);
   const images = useSessionTreeImages(sessionId ?? '');
   const [expanded, setExpanded] = React.useState(false);
+  const activity = useSessionActivity();
   const listId = React.useId();
 
   const count = shells.length + images.length;
@@ -217,8 +220,12 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
     ...images.map((job) => <MediaRow key={job.id} job={job} directory={directory} fromSubagent={job.sessionID !== sessionId} />),
   ];
 
+  const wrap = (children: React.ReactNode) => (
+    <ActivityItem kind="jobs" icon={shells.length ? 'terminal-box' : images.some(job => job.kind === 'video') ? 'file-video' : 'image'}
+      count={count} title={ariaLabel} label={t('chat.activity.jobs', { count })}>{children}</ActivityItem>
+  );
   if (count === 1) {
-    return (
+    return wrap(
       <div role="group" className="@container/jobs border-b border-edge" aria-label={ariaLabel}>
         <ScrollableOverlay outerClassName={listHeight} disableHorizontal preventOverscroll>
           {rows}
@@ -227,10 +234,10 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
     );
   }
 
-  return (
+  return wrap(
     <div role="group" className="@container/jobs border-b border-edge" aria-label={ariaLabel}>
       <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
-        <Tooltip>
+        {!activity && <Tooltip>
           <TooltipTrigger asChild>
             <Button
               type="button"
@@ -252,7 +259,7 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
             </Button>
           </TooltipTrigger>
           <TooltipContent side="top" sideOffset={6}>{t(expanded ? 'contextTooltips.chat.shellsHide' : 'contextTooltips.chat.shellsShow')}</TooltipContent>
-        </Tooltip>
+        </Tooltip>}
         {shells.length > 0 ? (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -275,7 +282,7 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
           </Tooltip>
         ) : null}
       </div>
-      {expanded ? (
+      {expanded || activity ? (
         <ScrollableOverlay id={listId} outerClassName={listHeight} disableHorizontal preventOverscroll>
           {rows}
         </ScrollableOverlay>

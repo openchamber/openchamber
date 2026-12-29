@@ -14,8 +14,9 @@ interface Options {
   hasLeads?: () => boolean;
   update: (key: string, owner: string | null) => void;
   changedOverview?: ((owner: string) => void) | undefined;
+  recheck?: (owner: string) => void;
 }
-export function trackBackground({ probe, ownerOf, update, changedOverview, untrack, hasLeads = () => true }: Options) {
+export function trackBackground({ probe, ownerOf, update, changedOverview, recheck, untrack, hasLeads = () => true }: Options) {
   const jobs = new Map<string, Job>();
   const bySession = new Map<string, Set<string>>();
   const remove = (job: Job) => {
@@ -34,7 +35,14 @@ export function trackBackground({ probe, ownerOf, update, changedOverview, untra
     jobs.set(job.id, job);
   };
   const running = new Map<string, string>();
-  const unavailable = new Set<string>();
+  const unavailable = new Map<string, { owners: Set<string>; timeout: ReturnType<typeof setTimeout> }>();
+  const connected = (node: string) => {
+    const gap = unavailable.get(node);
+    if (!gap) return;
+    clearTimeout(gap.timeout);
+    unavailable.delete(node);
+    for (const owner of gap.owners) recheck?.(owner);
+  };
   let recovery: Set<string> | undefined;
   let known = false;
   let retry = false;
@@ -90,15 +98,22 @@ export function trackBackground({ probe, ownerOf, update, changedOverview, untra
     const existing = jobs.get(id);
     if (job.status === 'running' && ownerOf(sessionID)) put({ id, sessionID, kind: job.kind, startedAt: job.time.started });
     else if (existing) remove(existing);
-    else return;
+    else if (!node) return;
     reconcile(sessionID);
+    if (node) connected(node);
     if (node && previous && running.get(sessionID) === previous) changedOverview?.(previous);
   };
   const drop = (node: string) => {
+    const owners = new Set<string>();
     for (const job of jobs.values()) if (job.id.startsWith(`${node}:`)) {
       const owner = running.get(job.sessionID);
-      if (owner) unavailable.add(owner);
+      if (owner) owners.add(owner);
       remove(job);
+    }
+    if (owners.size) {
+      const timeout = setTimeout(() => connected(node), 60_000);
+      timeout.unref?.();
+      unavailable.set(node, { owners, timeout });
     }
     reconcile();
   };
@@ -112,11 +127,12 @@ export function trackBackground({ probe, ownerOf, update, changedOverview, untra
     for (const key of bySession.keys()) untrack?.(`job:${key}`);
     bySession.clear();
     running.clear();
+    for (const gap of unavailable.values()) clearTimeout(gap.timeout);
     unavailable.clear();
   };
   const snapshot = (owner: string) => ({
     observedBackgroundOwners: [...running.values()].filter((value) => value === owner).length,
-    localJobSnapshot: known ? 'known' : 'unknown', remoteJobs: unavailable.has(owner) ? 'unknown' : 'observed events only',
+    localJobSnapshot: known ? 'known' : 'unknown', remoteJobs: [...unavailable.values()].some(gap => gap.owners.has(owner)) ? 'unknown' : 'observed events only',
   });
   const remoteWait = (keys: ReadonlySet<string>, since: number) => {
     let image = false;
@@ -127,5 +143,5 @@ export function trackBackground({ probe, ownerOf, update, changedOverview, untra
     }
     return image ? 'image' : undefined;
   };
-  return { recover, observe, reconcile, drop, stop, snapshot, remoteWait };
+  return { recover, observe, reconcile, drop, connected, stop, snapshot, remoteWait };
 }

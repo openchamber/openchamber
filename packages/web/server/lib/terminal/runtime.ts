@@ -13,6 +13,7 @@ import { terminalPlainText } from './plain-text.js';
 import { consumeTerminalThemeQueries, terminalThemeModeReport } from './theme-response.js';
 import { buildTerminalShellLaunch, createTerminalShellResolver, normalizeTerminalShell, terminalShellLaunches } from './shells.js';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv, resolvePosixPtyLaunch } from '../inherited-env.js';
+import { stripUiPasswordEnv } from '../ui-auth/password-env.js';
 import { shutdownTerminalProcesses } from './shutdown.js';
 import { isString as isText } from '../shared/object-guards.js';
 import type { Server } from 'node:http';
@@ -413,6 +414,7 @@ export function createTerminalRuntime({
       try {
         const env: NodeJS.ProcessEnv = { ...inheritedEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor', COLORFGBG: themeMode === 'light' ? '0;15' : '15;0' };
         delete env.NODE_CHANNEL_FD;
+        stripUiPasswordEnv(env);
         delete env.BASH_XTRACEFD; delete env.BASH_ENV; delete env.ENV; delete env.ELECTRON_RUN_AS_NODE;
         stripAppImageArgv0Leak(env);
         stripAppImageLauncherEnv(env);

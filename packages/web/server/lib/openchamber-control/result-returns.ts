@@ -23,7 +23,7 @@ export const createResultReturns = ({ dispatchResults, readSession }: ResultRetu
     return { dispatchResults, parentSessionID };
   };
 
-  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true) => {
+  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true, answerNow = false) => {
     const { parentSessionID } = delivery;
     const afterIdleId = result.baselineIdleRecordId;
     if (result.promptDispatched !== true) {
@@ -39,7 +39,7 @@ export const createResultReturns = ({ dispatchResults, readSession }: ResultRetu
         dispatchedAt,
       };
       if (afterIdleId !== undefined) registration.afterIdleId = afterIdleId;
-      const prompt = sent ? sentPromptOf(result) : undefined;
+      const prompt = sent ? sentPromptOf(result, answerNow) : undefined;
       if (prompt) registration.prompt = prompt;
       if (chosenByAuto || (isRecord(placement) && placement.chosenByAuto === true)) registration.chosenByAuto = true;
       await delivery.dispatchResults.register(registration);
@@ -52,8 +52,8 @@ export const createResultReturns = ({ dispatchResults, readSession }: ResultRetu
     }
   };
 
-  const noteParentMessage = async (result: SessionActionResult, parentSessionId: string, dispatchedAt: number) => {
-    const prompt = result.promptDispatched ? sentPromptOf(result) : undefined;
+  const noteParentMessage = async (result: SessionActionResult, parentSessionId: string, dispatchedAt: number, answerNow = false) => {
+    const prompt = result.promptDispatched ? sentPromptOf(result, answerNow) : undefined;
     if (!prompt || !dispatchResults) return;
     await dispatchResults.noteParentMessage({ parentSessionId, sessionId: result.sessionId, dispatchedAt, prompt }).catch((error: Error) => {
       console.warn(`[OpenChamberControl] could not note a message to ${result.sessionId}; its answer may stay quiet:`, error.message);

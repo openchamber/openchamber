@@ -877,6 +877,9 @@ Installer output is discarded, not forwarded to clients or logs.
 
 ## Public exports (synthetic-conflict.js)
 
+If `send` returns `false` because it skipped the request, delivery returns
+`aborted` on any attempt, including a retry with a replacement ID.
+
 - `isSyntheticConflictError(value)`: type guard matching OpenCode synthetic conflicts (`status === 409`, `statusCode === 409`, or `_tag === 'ConflictError'`).
 - `sendSyntheticWithConflictRecovery(messageId, { send, isCurrent?, rotateId?, onConflict?, now? })`: handles OpenCode 2.x's `POST /api/session/:id/synthetic` contract without treating HTTP 409 as delivered. Valid idempotent retries return HTTP 200 directly. On a first 409, it immediately re-sends the same ID once so OpenCode's `SessionInbox.reconcile` settles a concurrent inbox-to-message promotion race with 200 without duplicating admission. On a second consecutive 409 (confirming an incompatible durable record), it invokes the optional `rotateId` callback (which must persist the replacement ID before returning it) once and sends the replacement; unresolved 409s rethrow so callers retry or fail loudly instead of silently dropping wakes or reports. When `isCurrent` returns false while a conflict is in flight, recovery aborts without re-sending or rotating.
 - `formatSyntheticConflictWarning(scope, { sessionID, entityId? }, event)`: formats strictly metadata-only warning strings (IDs, status 409, ISO timestamp; never message text or payloads).

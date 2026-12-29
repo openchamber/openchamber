@@ -104,7 +104,7 @@
 - Workspace panes retain their tree position across keyboard resizes and folding so an editor's draft and focus survive size-class changes. Closing retains the pending Changes request because it keys the persistent pane. New diff and commit requests are mutually exclusive and consumed once across remounts.
 - Tablet panel opening and closing uses compositor transforms over a width changed once. Width animation repeatedly lays out chat. Closing holds space until the slide ends, except when a size-class change or a displaced panel must release it immediately to avoid squeezing chat between two panels.
 - Resize handles render after panel content at the overlays' stacking level so full-cover editors cannot cover their hit targets. Drag widths update imperatively and commit at release; logical panel sides mirror in RTL. Workspace panels allow more width because diffs, editors and terminals need it.
-- Shell insets publish the actual chat column for body-portaled overlays. Header popovers anchor in their fixed wrapper's coordinate system because transformed ancestors make that wrapper relative to chat; viewport coordinates would count the sidebar offset twice. Open popovers re-anchor on column resize.
+- Shell insets publish the actual chat column for body-portaled overlays as physical sides; in RTL the sidebar's width is the right inset (`chatInsetsOfPanels`). The usage dialog portals to the body and pads its wrapper by these insets and the side safe areas. The session switcher stays beside the header in the shell. Both anchor on tablets in their own fixed wrapper's coordinate system and re-anchor on column resize.
 - Fullscreen surfaces mount heavy children after the enter transition, with a fallback for reduced motion or interruption. Settled surfaces and drawers drop transforms so iOS does not retain a compositing layer clipped to the safe-area viewport. Full-cover drawers own page-scroll locking; inline panels leave chat scrollable.
 - Focus and key handlers retain the latest close callback without rerunning on each parent render, which would steal input focus and collapse the keyboard. Closing layered pages restores their prior focus before a tap expands and focuses the composer. Escape stays with nested pages, terminals, Vim insert mode and IME candidate windows.
 - The sessions drawer stays mounted while hidden to retain its tree and play its exit slide. Its list wakes after the enter slide starts because row rebuilding in the tap frame delays animation. Header and footer hosts use remaining flex height; a full-height child would overflow by the header's height and clip the footer.
@@ -266,9 +266,11 @@ Settings and Instances contain little content for a tablet-wide page, and a cent
 
 The selected directory's live record owns the chat header; a blank live title shows the untitled label. While that record is missing, the global session entity supplies the title for the exact selected ID; the switcher already reads the global session list. The fallback follows the global store's runtime reset and is only used in chat.
 
-### Why the mobile switcher shares the header layer
+### Why the mobile header popovers stay outside the header and share its layer
 
-The switcher wrapper sits beside the header and uses the header's stacking level. At the chat's level, the later collapsed lead digest can paint over the first session title and intercept its taps.
+The header blurs what is behind it, which makes it a backdrop root: glass nested in it can only sample the header, so the chat showed through the usage dialog sharp. The dialog is rendered from a button inside the header, so it portals to the body, and `aria-owns` next to the button keeps it in the header's reading order. The switcher is already a sibling of the header and needs no portal.
+
+Both use the header's stacking level. At the chat's level, the later collapsed lead digest can paint over the first session title and intercept its taps.
 
 ### Why mobile Changes navigation is owned by the project root and not the active repository
 

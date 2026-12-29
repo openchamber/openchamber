@@ -75,6 +75,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -121,6 +122,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': 'セッションのアクティビティ',
+  'chat.activity.permission': '許可',
+  'chat.activity.question': '質問',
+  'chat.activity.queue': '{count} 件待機中',
+  'chat.activity.jobs': '{count} 件実行中',
+  'chat.activity.done': '完了したようです',
+  'chat.activity.review': 'レビュー可能',
   'agents.builtin.build': '開発',
   'agents.builtin.plan': '計画',
   'agents.builtin.general': '汎用',
@@ -321,6 +329,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.ja,
   ...operatorChildrenI18n.ja,
   ...leadI18n.ja,
+  ...leadBoardI18n.ja,
   ...squadI18n.ja,
   ...syncedItemsI18n.ja,
   ...omniSearchI18n.ja,
@@ -498,8 +507,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.terminal': 'ターミナル',
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '設定',
-  'mobile.sessions.empty.noProjectsTitle': 'まだプロジェクトがありません',
-  'mobile.sessions.empty.noProjectsDescription': 'プロジェクトを追加してコードとチャットを始めましょう。',
   'mobile.sessions.newChat': '新しいチャット',
   'mobile.sessions.editOrder': 'プロジェクトの並び替え',
   'mobile.sessions.doneEditing': '完了',
@@ -746,8 +753,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': 'アプリを更新',
   'sessions.sidebar.empty.noSessions.title': 'まだセッションがありません',
   'sessions.sidebar.empty.noSessions.description': '最初のセッションを作成してコーディングを始めましょう。',
-  'sessions.sidebar.empty.noProjects.title': 'プロジェクトはまだありません',
-  'sessions.sidebar.empty.noProjects.description': 'プロジェクトを追加してコーディングを始めましょう。',
+  'sessions.sidebar.empty.noProjects.description': 'コードが入ったフォルダを選択してください。',
   'sessions.sidebar.empty.noMatches.title': '一致するセッションがありません',
   'sessions.sidebar.empty.noMatches.description': '別のタイトルまたはブランチをお試しください。',
   'sessions.sidebar.activity.chatsTitle': 'チャット',

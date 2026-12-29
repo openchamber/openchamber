@@ -236,7 +236,7 @@ Mutation kinds and digests are the provider's own, through `mutations.prepare()`
 
 An installed extension can also be a provider, without a change here: a package whose service declares `provides: ["source-control"]` and whose manifest carries `contributes.sourceControl` (`packages/sdk/GUEST_SERVICES.md`, reference `packages/sdk/examples/source-control-provider/`). The host derives the descriptor (`extension-descriptor.js`), the id (`ext-<guestId>`), the routes (a mounted router) and the account store section; the extension supplies the forge calls. That route fits a Git host whose API can be spoken through the outbound proxy with a personal access token; device flow, uploads, stacks and the reference picker need an in-core provider.
 
-A provider is a new destination for a token and for what the user writes into issues, pull requests and comments. Load the `enterprise-boundary` skill before adding one. Self-hosted GitLab, Gitea, Forgejo and Gerrit are not gated by enterprise mode today, and whether they should be is an open question for the maintainer (`../gitea/DOCUMENTATION.md`, Enterprise mode).
+A provider is a new destination for a token and for what the user writes into issues, pull requests and comments. Load the `security-boundaries` skill before adding one. Self-hosted GitLab, Gitea, Forgejo and Gerrit are not gated by enterprise mode today, and whether they should be is an open question for the maintainer (`../gitea/DOCUMENTATION.md`, Enterprise mode).
 
 ## Invariants
 

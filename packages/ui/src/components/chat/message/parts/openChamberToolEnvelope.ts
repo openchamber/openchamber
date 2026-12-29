@@ -342,7 +342,7 @@ export const workflowResultSchema = z.union([
 export const workflowStoppedSchema = z.object({ runId: z.string(), state: z.string(), reused: z.number().optional().catch(undefined) });
 export const workflowSavedSchema = z.object({ name: z.string(), path: z.string() });
 
-export const leadBriefReadSchema = z.object({ brief: z.string(), strands: z.array(z.object({ id: z.string(), text: z.string() })).catch([]), length: z.number().optional().catch(undefined), limit: z.number(), empty: z.boolean().catch(false), file: text });
+export const leadBriefReadSchema = z.object({ brief: z.string().default(''), strands: z.array(z.object({ id: z.string(), text: z.string() })).catch([]), length: z.number().optional().catch(undefined), limit: z.number(), empty: z.boolean().catch(false), file: text });
 export const leadBriefSavedSchema = z.object({ saved: z.literal(true), length: z.number(), limit: z.number(), file: text });
 
 const digestOptionSchema = z.union([z.string().transform((label) => ({ label, effect: undefined })), z.object({ label: z.string(), effect: text })]);
@@ -370,8 +370,7 @@ const leadDigestSavedBeforeCardsSchema = z.object({
 const leadDigestWrittenSchema = z.object({
   saved: z.literal(true),
   questions: z.array(z.string()),
-  tracks: z.array(z.string()),
-  news: z.number(),
+  news: z.number().optional(),
   answeredRemoved: z.array(z.string()).catch([]),
   droppedFromSuggestions: z.array(z.string()).catch([]),
 });
@@ -443,7 +442,7 @@ export const readLeadDigestView = (answer: z.infer<typeof leadDigestSchema>, inp
   return {
     questions: (nested?.questions ?? call.questions ?? []).map(digestQuestionView),
     tracks: (nested?.tracks ?? call.tracks ?? []).map(digestTrackView),
-    news: nested?.news ?? call.news ?? [],
+    news: answer.news === undefined ? [] : nested?.news ?? call.news ?? [],
     suggestions: nested?.suggestions ?? call.suggestions ?? [],
     answeredRemoved: answer.answeredRemoved,
     dropped: answer.droppedFromSuggestions,
@@ -669,6 +668,7 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'workflow.advance': 'chat.toolPart.openchamber.action.workflowAdvance',
   'workflow.answer': 'chat.toolPart.openchamber.action.workflowAnswer',
   'lead.publish': 'chat.toolPart.openchamber.action.leadPublish',
+  'lead.board': 'chat.toolPart.openchamber.action.leadBoard',
   'lead.team': 'chat.toolPart.openchamber.action.leadTeam',
   'lead.decisions': 'chat.toolPart.openchamber.action.leadDecisions',
   'browser.hover': 'chat.toolPart.openchamber.action.browserHover',

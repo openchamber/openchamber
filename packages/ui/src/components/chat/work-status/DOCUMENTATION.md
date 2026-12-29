@@ -1298,6 +1298,11 @@ The plan the session works on and linked issues and change requests first,
 then pinned knowledge, the skills the session loaded, memory, skills and MCP
 counts.
 
+The skill count uses the session directory's last confirmed OpenCode list,
+excluding skills without descriptions, manual-only skills and denials from
+integration, agent and session rules. Disk scans only populate the installed
+catalog. A partial answer cannot replace a confirmed count.
+
 ### Skills the session loaded
 
 One row per skill, in the order it first loaded, read from the session's

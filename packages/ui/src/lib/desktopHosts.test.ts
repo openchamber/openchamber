@@ -2,6 +2,8 @@ import { describe, expect, mock, test } from 'bun:test';
 import type { RelayTunnelStatus } from '@/lib/relay/tunnel-client';
 import type { AccountMachine } from '@/lib/account/machines';
 import { serveTestHttp } from '@/lib/test-http-server';
+import { encodePairingConnectionPayload } from './connectionPayload';
+import { pairingConnectOrder, type PairingEndpointCandidate } from './pairingCandidates';
 import type { DesktopHost, DesktopHostRelay } from './desktopHosts';
 import { onIdleClock } from '@/test/idle-clock';
 
@@ -85,6 +87,56 @@ describe('importDesktopHostPairing', () => {
     v: 2, pairingId: 'pair_1', secret: 'secret_1', label: 'Proxied', candidates: [{ type: 'lan', url }], headers, serverId,
   })).toString('base64url')}`;
   const installIdBridge = (cmd: string) => (cmd === 'desktop_install_id_get' ? 'install-1' : null);
+
+  test('tries the addresses in the order the confirmation names them, and falls back to the next', async () => {
+    const tried: string[] = [];
+    const serve = (name: string, status: number) => serveTestHttp((_request, response) => {
+      tried.push(name);
+      response.statusCode = status;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ clientToken: 'link-token' }));
+    });
+    const first = await serve('first', 503);
+    const second = await serve('second', 200);
+    const addresses = [first, second].map((server) => server.url.origin);
+    const candidates: PairingEndpointCandidate[] = [
+      { type: 'relay', relayUrl: 'wss://relay.example/ws', serverId: 'srv', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } },
+      { type: 'tunnel', url: addresses[0], priority: 20 },
+      { type: 'lan', url: addresses[1], priority: 10 },
+    ];
+    try {
+      expect(pairingConnectOrder(candidates).map((candidate) => (candidate.type === 'relay' ? 'relay' : candidate.url))).toEqual([...addresses, 'relay']);
+      const link = encodePairingConnectionPayload({ v: 2, pairingId: 'pair_1', secret: 'secret_1', candidates });
+      const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(link, []));
+      expect(tried).toEqual(['first', 'second']);
+      expect(imported.hosts[0]?.url).toBe(addresses[1]);
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  test('never follows a redirect with the one-time secret', async () => {
+    const reached: string[] = [];
+    const elsewhere = await serveTestHttp((request, response) => {
+      reached.push(request.url ?? '');
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ clientToken: 'stolen' }));
+    });
+    const listed = await serveTestHttp((request, response) => {
+      response.statusCode = 307;
+      response.setHeader('Location', `${elsewhere.url.origin}${request.url}`);
+      response.end();
+    });
+    try {
+      const link = encodePairingConnectionPayload({ v: 2, pairingId: 'pair_1', secret: 'secret_1', candidates: [{ type: 'lan', url: listed.url.origin }] });
+      await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(link, [])).catch(() => null);
+      expect(reached).toEqual([]);
+    } finally {
+      listed.close();
+      elsewhere.close();
+    }
+  });
 
   test('cancel during identity verification leaves the one-time desktop link unused', async () => {
     let active = true;

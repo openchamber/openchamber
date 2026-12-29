@@ -8,7 +8,7 @@ import { getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY } from '@/lib/runtime-sw
 import { refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from '@/lib/runtime-url';
-import { isFilePathWithinDirectory } from '@/lib/path-utils';
+import { isFilePathWithinDirectory, isForeignNetworkPath } from '@/lib/path-utils';
 import { isMarkdownDocumentReference, resolveMarkdownDocumentReference } from '@/components/views/files/previews/useMarkdownLocalAssets';
 import { getPreparedMarkdownImageUrl, isLocalMarkdownImageSource, loadMessageImageBlob, loadPreparedImageAsDataUrl, prepareLocalMarkdownImages, resolveMarkdownImageSource, resolveWorkspaceMarkdownImageSource, type PreparedMarkdownImage } from './markdownImageAssets';
 
@@ -26,6 +26,13 @@ type VideoTarget = {
   route: string;
   query?: { path: string; directory?: string; allowOutsideWorkspace?: string; outsideFileGrant?: string };
 };
+
+const asksForNetworkServer = (source: string): boolean => {
+  if (!URL.canParse(source, 'http://app.local')) return false;
+  const { pathname, searchParams } = new URL(source, 'http://app.local');
+  return pathname.toLowerCase().startsWith('/api/') && [...searchParams.values()].some((value) => /^[\s"']*[\\/]{2}/.test(value));
+};
+
 export class VideoPreviewLimit extends Error {
   constructor(readonly target: VideoTarget, readonly reason: 'size' | 'deadline') {
     super('Video preview stopped at its limit');
@@ -113,6 +120,7 @@ export class MarkdownMediaOwner {
       return source;
     }
     if (/^data:/i.test(source)) return resolveMarkdownImageSource(source, signal);
+    if ((mode === 'local' || (mode === 'document' && !documentAssets)) && asksForNetworkServer(source)) throw new Error('Media source is unavailable');
     if (video && this.runtimeKey === MOBILE_DISCONNECTED_RUNTIME_KEY) throw new Error('Runtime disconnected');
     if (mode === 'document') {
       if (!documentAssets) {
@@ -124,6 +132,7 @@ export class MarkdownMediaOwner {
       }
       if (!isMarkdownDocumentReference(source)) throw new Error('Document source is unavailable');
       const path = resolveMarkdownDocumentReference(documentAssets.filePath, source);
+      if (isForeignNetworkPath(path, documentAssets.filePath)) throw new Error('Document source is unavailable');
       const workspace = documentAssets.workspaceRoot;
       const query = { path, directory: workspace || undefined, allowOutsideWorkspace: workspace && isFilePathWithinDirectory(path, workspace) ? undefined : 'true' };
       if (video) {

@@ -87,13 +87,13 @@ it('places every member in one state and counts them', async () => {
     works: 'working', asks: 'blocked', waits: 'waiting', stuck: 'blocked', gaveup: 'idle', over: 'waiting', held: 'waiting',
     done: 'done', failed: 'failed', decides: 'needs-decision', free: 'idle',
   });
-  expect(totals).toMatchObject({ members: 11, working: 1, blocked: 2, waiting: 3, done: 1, failed: 1, needsDecision: 1, idle: 2, unknown: 0, stalled: 2 });
+  expect(totals).toMatchObject({ members: 11, working: 1, blocked: 2, waiting: 3, done: 1, failed: 1, needsDecision: 1, idle: 2, unknown: 0 });
   expect(await member('waits')).toMatchObject({
-    model: 'p/m', stateSince: NOW - 39 * MINUTE, stalled: false, idle: false,
+    model: 'p/m', stateSince: NOW - 39 * MINUTE, idle: false,
     wait: { for: 'the build', ageMinutes: 39, firstEstimate: 20, estimate: 60, reports: 3, running: ['shell sh_1 (bun run build)'] },
   });
-  expect((await member('over')).stalled).toBe(true);
-  expect(await member('held')).toMatchObject({ stalled: null, wait: { firstEstimate: null, ageMinutes: 1 } });
+  expect(await member('over')).toMatchObject({ state: 'waiting', wait: { ageMinutes: 40 } });
+  expect(await member('held')).toMatchObject({ wait: { firstEstimate: null, ageMinutes: 1 } });
   expect(await member('free')).toMatchObject({ idle: true, stateSince: 5, wait: undefined });
   expect((await member('done')).lastReport.summary.length).toBeLessThanOrEqual(240);
 });
@@ -107,9 +107,9 @@ it('shows the wait of a child whose turn is still open by its first estimate and
   ] });
   busy('ses_a');
   busy('ses_b');
-  expect(await member('ses_a')).toMatchObject({ state: 'working', stalled: true, wait: { for: 'the build', ageMinutes: 69, firstEstimate: 3, estimate: 12, reports: 2 } });
+  expect(await member('ses_a')).toMatchObject({ state: 'working', wait: { for: 'the build', ageMinutes: 69, firstEstimate: 3, estimate: 12, reports: 2 } });
   // A wait set aside for a question is no wait while the child has not said so again.
-  expect(await member('ses_b')).toMatchObject({ state: 'working', stalled: false, wait: undefined });
+  expect(await member('ses_b')).toMatchObject({ state: 'working', wait: undefined });
 });
 
 it('does not call a reused child done until it reports on its newest assignment', async () => {
@@ -157,8 +157,8 @@ it('reads a remote wait from the report that carries it and leaves the estimate 
   const wait = { since: NOW - 40 * MINUTE, at: NOW, minutes: 60, first: 20, reports: 2, waitingFor: 'the build' };
   report('ses_new', 'waiting', { origin: node, wait });
   report('ses_older', 'waiting', { origin: node });
-  expect(await member('ses_new', 'Linux')).toMatchObject({ state: 'waiting', stalled: true, wait: { for: 'the build', ageMinutes: 40, firstEstimate: 20, reports: 2 } });
-  expect(await member('ses_older', 'Linux')).toMatchObject({ state: 'waiting', stateSince: NOW, stalled: null, wait: { firstEstimate: null, since: null } });
+  expect(await member('ses_new', 'Linux')).toMatchObject({ state: 'waiting', wait: { for: 'the build', ageMinutes: 40, firstEstimate: 20, reports: 2 } });
+  expect(await member('ses_older', 'Linux')).toMatchObject({ state: 'waiting', stateSince: NOW, wait: { firstEstimate: null, since: null } });
   vi.setSystemTime(NOW + 1);
   report('ses_new', 'waiting', { origin: node, wait: { ...wait, escalated: true } });
   expect((await member('ses_new', 'Linux')).state).not.toBe('waiting');
@@ -193,4 +193,18 @@ it('says its answer is incomplete before the index is ready and refuses a sessio
   expect(await read()).toMatchObject({ complete: false, totals: { unknown: 1, idle: 0 } });
   await expect(server.actions.execute('lead.team', {}, 'ses_a')).rejects.toMatchObject({ status: 409 });
   await expect(server.actions.execute('lead.team', { sessionId: owner }, null)).rejects.toMatchObject({ status: 400 });
+});
+
+it('shows output times without paths or an estimate-based diagnosis', async () => {
+  const on = [
+    { kind: 'shell', id: 'sh_1', label: 'build', lastOutputAt: NOW - 10, file: '/private/out', directory: '/private' },
+    { kind: 'shell', id: 'sh_2', label: 'verify', lastOutputAt: NOW - 5 },
+  ];
+  const { member } = await start({ rows: [child('ses_a')], waits: [waitingEntry('ses_a', 720, { first: undefined, minutes: undefined, on })] });
+  const row = await member('ses_a');
+  expect(row.state).toBe('waiting');
+  expect(row).not.toHaveProperty('hung');
+  expect(row).not.toHaveProperty('stalled');
+  expect(row.wait).toMatchObject({ lastOutputAt: NOW - 5, firstEstimate: null, estimate: null, ageMinutes: 720 });
+  expect(row.wait.on[0]).toEqual({ kind: 'shell', id: 'sh_1', label: 'build', lastOutputAt: NOW - 10 });
 });

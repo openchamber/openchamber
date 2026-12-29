@@ -2155,10 +2155,11 @@ for (const pinned of [false, true]) {
     skillRequests.length = 0;
     const searches: string[] = [];
     try {
-      await withComposer(async ({ type, rows }) => {
+      await withComposer(async ({ view, type, rows }) => {
         useFileSearchStore.setState({ searchFiles: async (directory) => { searches.push(directory); return []; } });
         expect(commands.mock.calls.map(([directory]) => directory)).toEqual(pinned ? [] : [DIRECTORY]);
         expect(skillRequests).toEqual(pinned ? [] : [DIRECTORY]);
+        await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' } }));
         await type('@file');
         expect(searches.length).toBeGreaterThan(0);
         expect(new Set(searches)).toEqual(new Set([DIRECTORY]));

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { useMarkdownLocalAssets, openMarkdownDocumentLink } from './useMarkdownLocalAssets';
 import { MarkdownMediaProvider } from '@/components/chat/markdown/MarkdownMediaContext';
+import { MarkdownMediaOwner } from '@/components/chat/markdown/markdown-media-context';
 import { MarkdownImage } from '@/components/chat/markdown/MarkdownMedia';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 
@@ -59,6 +60,43 @@ describe('document Markdown asset integration', () => {
     };
     expect(click(0)).toBe(true); expect(click(1)).toBe(true); expect(click(2)).toBe(false); expect(click(0, true)).toBe(false);
     expect(opened).toEqual(['/repo/docs/data file.csv']); expect(scrolled).toEqual(['own']);
+  });
+  test('a document names a network server in pictures and links only when it is stored on that server', async () => {
+    const dom = new Window({ url: 'https://app.test' });
+    Object.assign(globalThis, { window: dom, document: dom.document, MouseEvent: dom.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true });
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://runtime.test' });
+    const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+    const originalFetch = globalThis.fetch;
+    const requests: string[] = [];
+    globalThis.fetch = async (input) => { requests.push(String(input)); return new Response('image', { headers: { 'content-type': 'image/png' } }); };
+    Object.assign(URL, { createObjectURL: () => 'blob:owned', revokeObjectURL: () => {} });
+    const read = async (filePath: string, source: string, video = false) => {
+      const owner = new MarkdownMediaOwner({ mode: 'document', directory: '/repo', documentAssets: { filePath, workspaceRoot: '/repo' } });
+      const opened = await owner.resolve(source, video).then(() => true, () => false);
+      owner.dispose();
+      return opened;
+    };
+    const press = async (filePath: string, href: string) => {
+      const opened: string[] = [];
+      const assets = { filePath, workspaceRoot: '/repo', colorScheme: 'light' as const, onOpenFile: (path: string) => opened.push(path) };
+      await act(async () => root?.render(<a href={href} onClick={(event) => { openMarkdownDocumentLink(event, assets); }}>{href}</a>));
+      host.querySelector('a')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      return opened;
+    };
+    try {
+      for (const source of ['\\\\evil.example\\share\\a.png', '%5C%5Cevil.example%5Cshare%5Ca.png', '/%2Fevil.example/share/a.png', '/\\evil.example/share/a.png', '%2F%2F%3F/UNC/evil.example/share/a.png']) {
+        for (const filePath of ['/repo/docs/readme.md', 'C:/repo/readme.md', '//nas/work/readme.md']) {
+          expect(await read(filePath, source)).toBe(false);
+          expect(await read(filePath, source, true)).toBe(false);
+          expect(await press(filePath, source)).toEqual([]);
+        }
+      }
+      expect(requests).toEqual([]);
+      expect(await read('//nas/work/readme.md', 'a.png')).toBe(true);
+      expect(await read('//nas/work/readme.md', '%2F%2FNAS/other/a.png')).toBe(true);
+      expect(await press('//nas/work/readme.md', 'b.md')).toEqual(['//nas/work/b.md']);
+      expect(requests).toHaveLength(2);
+    } finally { globalThis.fetch = originalFetch; }
   });
   test('the Files and personal Plan caller contract resolves media before exposing a browser src', async () => {
     const dom = new Window({ url: 'https://app.test' });

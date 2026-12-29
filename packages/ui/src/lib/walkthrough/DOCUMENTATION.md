@@ -13,7 +13,8 @@ This module owns the walkthrough wire contract, HTTP reads and mutations, and pu
 - A failed authoritative read preserves the existing walkthrough. Non-JSON 2xx or 404 responses identify an unsupported route, while non-JSON 5xx responses retain their own failure. A revision ignored by an older server cannot satisfy a revision-specific read.
 - Leaving the panel does not cancel paid generation. Explicit cancellation owns that action, and progress polling reads server memory instead of rerunning the full Git pipeline.
 - Consecutive hunks of one file share a diff block and one file header so the reader sees continuous code. Phase labels describe only work with meaningful wait time; observations remain facts accepted with the change, separate from findings.
-- Export writes model text as literal text in both formats. Markdown flattens
+- Both exports escape model text. Markdown separates Story and Code when
+  both are present, keeps the Mermaid diagram as a fenced block, flattens
   text blocks to one line, escapes markup, emphasis and code markers, writes URLs
   and emails as code spans so no viewer autolinks them, and uses diff fences
   longer than any backtick run in the patch. A file header covers only
@@ -22,7 +23,9 @@ This module owns the walkthrough wire contract, HTTP reads and mutations, and pu
   before a patch's first hunk; inside a hunk the first character is the diff
   marker, so an added `++count;` is an addition. The standalone HTML escapes
   text, has no scripts or external resources and sets a `default-src 'none'`
-  policy.
+  policy. Its contents and Story citations link to generated local IDs.
+  Patches use native details elements. The diagram uses the same sanitized
+  SVG as chat, falling back to a list of edges if rendering fails.
 
 ## Decisions
 

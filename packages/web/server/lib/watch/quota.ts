@@ -5,6 +5,8 @@ import type { createUsageReadAction } from '../openchamber-control/usage-read.js
 
 export type ProviderReading = Awaited<ReturnType<ReturnType<typeof createUsageReadAction>>>['providers'][number] | undefined;
 
+export const FAILURES_TOLD = 3;
+
 export const sampleSchema = z.object({
   at: z.number(), remaining: z.number().nullable(), resetAt: z.number().nullable(),
 });

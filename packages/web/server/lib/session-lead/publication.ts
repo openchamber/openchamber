@@ -29,22 +29,28 @@ interface Turn extends UnseenTurn {
   inputs: number;
 }
 
-export function publicationTarget(messages: Message[], anchor: string) {
-  const index = messages.findIndex(message => message.id === anchor);
-  if (index < 0) return null;
-  const idle = messages.slice(0, index).findLastIndex(message => message.type === 'idle');
-  if (idle < 0) return undefined;
-  if (messages[idle]?.outcome !== 'succeeded' || messages[index]?.type !== 'assistant') return null;
-  const steps = messages.slice(idle + 1, index).filter(message => !['system', 'skill'].includes(message.type));
-  const answer = steps[0];
-  if (steps.length !== 1 || answer?.type !== 'assistant' || answer.error || answer.finish !== 'stop' || !answer.time?.completed) return null;
+const isStep = (message: Message) => !['idle', 'system', 'skill'].includes(message.type);
+
+function requestedAnswer(anchor: Message, answer: Message | undefined, end: Message | undefined, laterInput: boolean) {
+  if (!end) return undefined;
+  if (anchor.type !== 'assistant' || (!laterInput && end.outcome !== 'succeeded')) return null;
+  if (answer?.type !== 'assistant' || answer.error || answer.finish !== 'stop' || !answer.time?.completed) return null;
   const content = parts.parse(answer.content);
   return content.every(part => part.type !== 'tool') && content.some(part => part.type === 'text' && part.text?.trim()) ? answer.id : null;
 }
 
+export function publicationTarget(messages: Message[], anchor: string) {
+  const index = messages.findIndex(message => message.id === anchor);
+  const request = messages[index];
+  if (!request) return null;
+  const idle = messages.slice(0, index).findLastIndex(message => message.type === 'idle');
+  const steps = messages.slice(idle + 1, index);
+  return requestedAnswer(request, steps.findLast(isStep), messages[idle], steps.some(isTurnInput));
+}
+
 export function createPublications(journal: LeadJournal, client: (directory: string) => SessionClient,
   directoryOf: (id: string) => Promise<string | null>, update: LeadActionDependencies['updateMetadata'],
-  remind: ReturnType<typeof createPublishReminder>) {
+  remind: ReturnType<typeof createPublishReminder>, changedOverview?: (owner: string) => void) {
   const owners = journal.publications;
   const stop = new AbortController();
   const running = new Set<string>();
@@ -62,7 +68,7 @@ export function createPublications(journal: LeadJournal, client: (directory: str
       rows.set(id, [...rows.get(id) ?? [], row]);
     }
     const targets = new Map<string, string | null | undefined>();
-    const recent: Message[] = [];
+    let nextStep: Message | undefined;
     const turns: Turn[] = [];
     let turn: Turn | undefined;
     let reminded = false;
@@ -76,7 +82,7 @@ export function createPublications(journal: LeadJournal, client: (directory: str
         if (message.type === 'idle') {
           turn = undefined;
           if (!rows.size) break;
-          recent.length = 0;
+          nextStep = undefined;
           turn = startTurn(message);
           turns.push(turn);
         }
@@ -88,7 +94,7 @@ export function createPublications(journal: LeadJournal, client: (directory: str
             targets.set(anchor, turn.end ? null : undefined);
           } else {
             turn.publishes.push(anchor);
-            targets.set(anchor, publicationTarget([...recent, message], anchor));
+            targets.set(anchor, requestedAnswer(message, nextStep, turn.end, turn.inputs > 0));
           }
         }
         rows.delete(message.id);
@@ -98,15 +104,18 @@ export function createPublications(journal: LeadJournal, client: (directory: str
           if (isPublishReminder(message)) turn.reminded = reminded = true;
         }
         if (!rows.size && !unseen(turn)) break;
-        if (recent.length < 3 && message.type !== 'system' && message.type !== 'skill') recent.push(message);
+        if (isStep(message)) nextStep = message;
       }
       cursor = page.cursor?.next ?? undefined;
     } while (cursor && (rows.size || (turn && unseen(turn))));
     for (const { anchor, mark } of pending) {
       const id = targets.get(anchor);
       if (stop.signal.aborted) return;
-      if (id) await update(owner, current => readLead(current)?.at === mark
-        ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
+      if (id) {
+        const result = await update(owner, current => readLead(current)?.at === mark
+          ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
+        if (result.changed) changedOverview?.(owner);
+      }
     }
     if (stop.signal.aborted) return;
     const missed = turns.filter(item => item.inputs && unseen(item));

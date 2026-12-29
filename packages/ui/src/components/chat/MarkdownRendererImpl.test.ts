@@ -362,12 +362,31 @@ test('a streaming table is not measured until the reply settles', async () => {
   }
 });
 
+test('cold image export renders different Pele diagrams with resolved colors', async () => {
+  const { renderMarkdownForExport } = await import('./markdown/renderMarkdownForExport');
+  let output: HTMLElement | undefined;
+  await act(async () => {
+    output = await renderMarkdownForExport('```mermaid\npie\n "One" : 1\n "Two" : 2\n```\n\n```mermaid\nflowchart TD\n A --> B\n```', { purpose: 'image' });
+  });
+  expect(output?.querySelectorAll('svg.pele')).toHaveLength(2);
+  expect(output?.querySelector('svg.pele')?.outerHTML).not.toContain('var(--surface-foreground)');
+});
+
+test('legacy round nodes can include square brackets in labels', async () => {
+  await render('```mermaid\nflowchart TD\n A(Your [Account]) --> B\n```');
+  expect(host.querySelector('svg.pele')?.textContent).toContain('Your [Account]');
+});
+
 test('Mermaid preserves the view across themes and restores controls and ASCII copy', async () => {
   const code = 'sequenceDiagram\n  Start->>End: Hello';
   const content = `\`\`\`mermaid\n${code}\n\`\`\``;
   await render(content);
+  const { loadMermaidRenderer } = await import('./markdown/mermaidRenderers');
+  await act(async () => { await loadMermaidRenderer('svg', code); });
   const svg = host.querySelector('[data-streamdown="mermaid"] svg');
   expect(svg).not.toBeNull();
+  expect(svg?.classList.contains('pele-sequence')).toBe(true);
+  expect(svg?.textContent).toContain('End');
   const original = svg?.outerHTML;
   expect(original).toContain('var(--surface-foreground)');
   const toolbar = host.querySelector('[data-streamdown="mermaid-toolbar"]');
@@ -391,6 +410,7 @@ test('Mermaid preserves the view across themes and restores controls and ASCII c
   try {
     await act(() => root.render(null));
     await render(content);
+    await act(async () => { await loadMermaidRenderer('ascii', code); });
     const ascii = host.querySelector('[data-streamdown="mermaid-scroll"] > pre');
     expect(ascii?.textContent).toContain('Start');
     const copy = host.querySelector<HTMLButtonElement>('[data-streamdown="mermaid-toolbar"] button');
