@@ -18,6 +18,7 @@ interface WorkflowRunsState {
   bySession: Record<string, SessionRuns>;
   byDirectory: Record<string, SessionRuns['status']>;
   load: (sessionId: string) => Promise<void>;
+  isReading: (sessionId: string) => boolean;
   loadDirectory: (directories: readonly string[]) => Promise<void>;
   apply: (run: WorkflowRun) => void;
   remove: (sessionId: string, runId: string) => void;
@@ -75,6 +76,8 @@ export const createWorkflowRunsStore = (
       }
     },
 
+    isReading: sessionReads.isReading,
+
     load: async (sessionId) => {
       const startedAt = eventSequence;
       const read = sessionReads.begin(sessionId);
@@ -90,7 +93,7 @@ export const createWorkflowRunsStore = (
         }
         set((state) => ({ bySession: { ...state.bySession, [sessionId]: { status: 'ready', runs } } }));
       } catch {
-        if (!read.isNewest()) return;
+        if (!read.fail()) return;
         set((state) => ({ bySession: { ...state.bySession, [sessionId]: { status: 'error', runs: state.bySession[sessionId]?.runs ?? EMPTY_RUNS } } }));
       }
     },
