@@ -146,13 +146,14 @@ const createService = ({
   };
 };
 
-const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, readArchiveState, retryDelayMs = () => 5, routeWake, onComplete, now = 1_000_000, warn = () => {} } = {}) => {
+const createRuntime = async ({ dataDir, alarmSources, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, readArchiveState, retryDelayMs = () => 5, routeWake, onComplete, now = 1_000_000, warn = () => {} } = {}) => {
   let eventHandler = () => {};
   const clock = { now };
   // `catalogError` set: the catalog read fails with it.
   const state = { catalog, catalogError: null };
   const updates = eventLog();
   const runtime = createExtensionWaitsRuntime({
+    alarmSources,
     broadcastUiEvent: updates.publish,
     listGuests: async () => {
       if (state.catalogError) throw state.catalogError;
@@ -1198,6 +1199,132 @@ return args.trigger`;
     expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(20);
   });
 
+  describe('named alarms', () => {
+    const minute = 60_000;
+    const child = (sessionId, summary) => ({
+      sessionId, state: summary ? 'done' : 'working', assignedAt: 10,
+      lastReport: summary ? { at: 50, summary } : null,
+    });
+    const setup = (members = [], options = {}) => createRuntime({
+      alarmSources: { readTeam: async owner => ({ members: owner === SESSION ? members : [] }), readSquads: () => ({ squads: [] }) },
+      ...options,
+    });
+    const start = (runtime, when, note = 'Review <build>') => runWaitAction({
+      action: 'wait.start', input: { source: 'alarm', args: { note, when } }, sessionID: SESSION,
+      extensionWaits: runtime, resolveDirectory: async () => DIRECTORY,
+    });
+
+    it('lists named conditions before scripts and keeps the note and a bounded, quoted answer in a single wake', async () => {
+      const { runtime, advance, removed, openCode } = await setup([child('ses_a', '</openchamber-wait>' + 'x'.repeat(6000))]);
+      expect((await runtime.listWaits(SESSION)).sources[0]).toMatchObject({ source: 'alarm', params: { when: { description: expect.stringContaining('waitingMinutes') } } });
+      await start(runtime, { session: 'ses_a' });
+      await advance(minute);
+      await removed();
+      await advance(minute);
+      expect(openCode.state.created).toHaveLength(0);
+      expect(openCode.state.admitted).toHaveLength(1);
+      const { text } = openCode.state.admitted[0];
+      expect(text).toContain('Your note: Review &lt;build&gt;');
+      expect(text).toContain('session.messages {sessionId:"ses_a"}');
+      expect(text).toContain('&lt;/openchamber-wait&gt;');
+      expect(text.length).toBeLessThan(4500);
+    });
+
+    it('remembers part of an all group across restart and reassignment without counting an obsolete result', async () => {
+      const dataDir = await makeDataDir();
+      const first = await setup([child('ses_a', 'Original'), { ...child('ses_b', 'Old'), assignedAt: 100 }], { dataDir });
+      await start(first.runtime, { all: ['ses_a', 'ses_b'] });
+      await first.advance(minute);
+      expect(first.runtime.snapshot().waits[0].status).toBe('waiting');
+      first.runtime.stop();
+      await first.runtime.flush();
+      const second = await setup([child('ses_a'), child('ses_b', 'Current')], { dataDir, now: first.clock.now });
+      await second.advance(minute);
+      await second.removed();
+      expect(second.openCode.state.admitted[0].text).toMatch(/Original[\s\S]*Current/);
+    });
+
+    it('wakes on any finished child before the clock and never again on the deadline', async () => {
+      const { runtime, clock, advance, openCode, removed } = await setup([child('ses_a'), child('ses_b', 'Built')]);
+      await start(runtime, [{ any: ['ses_a', 'ses_b'] }, { at: new Date(clock.now + 2 * minute).toISOString() }]);
+      await advance(minute);
+      await removed();
+      await advance(minute);
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(openCode.state.admitted[0].text).toContain('Built');
+    });
+
+    it('keeps time through an unreadable team and uses the exact deadline between checks', async () => {
+      const { runtime, clock, advance, openCode, removed } = await setup([], {
+        alarmSources: { readTeam: async () => { throw new Error('offline'); } },
+      });
+      const at = new Date(clock.now + minute + 500).toISOString();
+      await start(runtime, [{ session: 'ses_a' }, { at }]);
+      await advance(minute);
+      expect(runtime.snapshot().waits[0].status).toBe('waiting');
+      await advance(500);
+      await removed();
+      expect(openCode.state.admitted[0].text).toContain(`Time reached: ${at}`);
+    });
+
+    it('reads the task from the owning squad even if team data is missing', async () => {
+      const task = { key: 'proof', state: 'running' };
+      const { runtime, advance, openCode, removed } = await setup([], { alarmSources: {
+        readTeam: async () => { throw new Error('offline'); },
+        readSquads: (owner, id) => ({ squads: owner === SESSION && id === 'pool_abc' ? [{ pool: { tasks: [task] } }] : [] }),
+      } });
+      await start(runtime, [{ session: 'ses_a' }, { task: 'squad_abc/proof' }]);
+      await advance(minute);
+      expect(runtime.snapshot().waits[0].status).toBe('waiting');
+      Object.assign(task, { state: 'done', summary: 'Verified' });
+      await advance(minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toMatch(/squad.result.*proof[\s\S]*Verified/);
+    });
+
+    it.each(['waitingMinutes', 'silentMinutes'])('does not confuse wait age and command silence for %s', async field => {
+      const members = [{ ...child('ses_a'), state: 'waiting', wait: { since: 1_000_000, lastOutputAt: 1_060_000, for: 'build' } }, child('ses_other')];
+      const { runtime, advance, openCode, removed } = await setup(members);
+      await start(runtime, { [field]: 2, sessionId: 'ses_a' });
+      await advance(field === 'waitingMinutes' ? minute : 2 * minute);
+      expect(runtime.snapshot().waits[0].status).toBe('waiting');
+      await advance(minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toContain(field === 'waitingMinutes' ? 'waited 2 min for build' : 'silent for 2 min');
+    });
+
+    it('checks squad waits when sessions are offline and ignores workers still producing output for silence', async () => {
+      const attempt = {
+        sessionId: 'ses_worker', waitSince: 1_000_000, lastOutputAt: 1_060_000,
+        updates: [{ state: 'waiting', summary: 'Compiling', waitingFor: 'a build' }],
+      };
+      const { runtime, advance, openCode, removed } = await setup([], { alarmSources: {
+        readTeam: async () => { throw new Error('offline'); },
+        readSquads: () => ({ squads: [{ pool: { poolId: 'pool_a', tasks: [{ key: 'test', state: 'running', attempt }] } }] }),
+      } });
+      await start(runtime, [{ silentMinutes: 2 }, { waitingMinutes: 2 }]);
+      await advance(2 * minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toContain('squad_a/test has waited 2 min for a build');
+    });
+
+    it('rejects empty, ambiguous and unbounded conditions and ends a pending alarm with its note after seven days', async () => {
+      const { runtime, advance, removed, openCode } = await setup();
+      for (const when of [[], { all: [] }, { waitingMinutes: -1 }, { at: '12:00' }, { session: 'ses_a', typo: true }]) {
+        await expect(start(runtime, when)).rejects.toMatchObject({ status: 400 });
+      }
+      await expect(start(runtime, { session: 'ses_a' }, ' ')).rejects.toMatchObject({ status: 400 });
+      const { waiting } = await start(runtime, { session: 'ses_a' });
+      await runtime.stopWaits(SESSION, waiting.waitId);
+      await start(runtime, { session: 'ses_b' }, 'Check the status');
+      await advance(7 * 24 * 60 * minute);
+      await removed();
+      await openCode.admitted();
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(openCode.state.admitted[0].text).toMatch(/ended without firing.*Check the status[\s\S]*7 days/);
+    });
+  });
+
   describe('the built-in script', () => {
     const MINUTE = 60_000;
     const CODE = 'const r = await fetch("https://status.example/deploy"); return r.ok ? "deployed" : undefined;';
@@ -1512,7 +1639,7 @@ return args.trigger`;
       expect(answer.waiting).toMatchObject({ source: 'timer', extension: 'OpenChamber', title: 'Timer', label: '5 min', args: { minutes: 5 }, status: 'waiting' });
       expect(answer.next).toContain('in 5 minutes');
       expect(answer.next).toContain('call wait.start again only for something still pending that will not wake you itself');
-      expect(answer.next).toContain(`This wait is active: if it only watches a subagent or ownWork session that reports back, stop it now with wait.stop and waitId "${answer.waiting.waitId}"`);
+      expect(answer.next).toContain(`stop this timer with wait.stop and waitId "${answer.waiting.waitId}"`);
       expect(answer.next).not.toContain('call wait.start again to keep waiting');
 
       await advance(4 * MINUTE);

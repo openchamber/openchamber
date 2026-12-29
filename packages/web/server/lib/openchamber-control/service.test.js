@@ -2572,6 +2572,18 @@ describe('returning a dispatched session result', () => {
     return { ...created, dispatchResults };
   };
 
+  it('registers a lead’s completion request with the dispatch and keeps its note out of the child prompt', async () => {
+    const watchRuntime = { started: vi.fn(), cursor: () => 0 };
+    const poolRuntime = { readCaller: async () => ({ metadata: { openchamber: { lead: { at: 1 } } } }) };
+    const { service, dispatchResults, sessionService } = createReturningService({ watchRuntime, poolRuntime });
+    const result = await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Check the build', wakeOnDone: { note: 'Compare against main' } }, '/repo', { contextSessionId: 'ses_parent' });
+    expect(dispatchResults.register).toHaveBeenCalledOnce();
+    expect(watchRuntime.started).toHaveBeenCalledWith('ses_parent', [{ item: 'ses_child', choice: { note: 'Compare against main' } }]);
+    expect(result.resultDelivery.note).toContain('lead.board');
+    expect(sessionService.send.mock.calls[0][1]).toMatchObject({ prompt: 'Check the build' });
+    expect(sessionService.send.mock.calls[0][1]).not.toHaveProperty('wakeOnDone');
+  });
+
   it('returns at once and registers the delivery to the calling session', async () => {
     const { service, dispatchResults, client } = createReturningService();
     const result = await service.execute('session.create', { prompt: 'Check the build', returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });

@@ -7,9 +7,6 @@ import { resourcesFor } from './queue.js';
 
 const MINUTE = 60_000;
 const QUIET = 15 * MINUTE;
-const COMMAND_LIMIT = 60 * MINUTE;
-const WAIT_LIMIT = 120 * MINUTE;
-const waitDuration = (minutes?: number) => minutes ? 2 * minutes * MINUTE : 60 * MINUTE;
 const quietFor = (stalls = 0) => QUIET * 2 ** Math.min(stalls, 3);
 const progressEvents = new Set([
   'session.usage.updated', 'session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta',
@@ -27,13 +24,16 @@ interface Options {
 export function recordReport(attempt: Attempt, report: Report) {
   attempt.progressAt = Date.now();
   if (report.state === 'waiting') {
+    const previous = attempt.updates?.at(-1)?.waitingOn;
+    if (report.waitOver || (previous?.length && report.waitingOn?.length && !previous.some(id => report.waitingOn?.includes(id)))) {
+      delete attempt.waitSince;
+      delete attempt.lastOutputAt;
+    }
     attempt.waitSince ??= attempt.progressAt;
-    attempt.waitLimit ??= attempt.waitSince + Math.max(WAIT_LIMIT, 2 * waitDuration(report.minutes));
-    attempt.waitUntil = attempt.progressAt + waitDuration(report.minutes);
+    delete attempt.stallAt;
   } else {
     delete attempt.waitSince;
-    delete attempt.waitLimit;
-    delete attempt.waitUntil;
+    delete attempt.lastOutputAt;
   }
 }
 
@@ -47,6 +47,7 @@ interface Watch {
 }
 
 const sessionKey = (id: string, node?: string | null) => node ? `${node}:${id}` : id;
+const waiting = (attempt: Attempt) => !attempt.report && attempt.updates?.at(-1)?.state === 'waiting';
 
 export function createSupervision({ events, update, wake, runsCommand }: Options) {
   const attempts = new Map<string, Watch>();
@@ -59,7 +60,7 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
       if (entry.at + QUIET > Date.now()) return arm(entry, entry.at + QUIET);
       const { local } = entry;
       if (!local || !runsCommand) return alert(entry, false);
-      void runsCommand(local).catch(() => false).then(busy => {
+      void runsCommand(local).catch(() => true).then(busy => {
         if (attempts.get(entry.fence) === entry && !entry.timer) alert(entry, busy);
       });
     }, Math.max(0, due - Date.now()));
@@ -79,9 +80,13 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
           arm(entry, now + QUIET);
           return false;
         }
+        if (waiting(attempt)) return false;
+        if (busy) {
+          arm(entry, now + MINUTE);
+          return false;
+        }
         if (attempt.stallAt !== undefined && entry.at - attempt.stallAt > quietFor(attempt.stalls)) delete attempt.stalls;
-        const wait = attempt.waitUntil ?? (busy ? entry.at + COMMAND_LIMIT : 0);
-        const deadline = Math.max(entry.at + quietFor(attempt.stalls), Math.min(wait, attempt.waitLimit ?? Infinity));
+        const deadline = entry.at + quietFor(attempt.stalls);
         if (deadline > now) {
           arm(entry, deadline);
           return false;
@@ -89,16 +94,12 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
         if (attempt.stallAt !== undefined && attempt.stallAt >= entry.at) return false;
         attempt.stallAt = now;
         attempt.stalls = (attempt.stalls ?? 0) + 1;
-        if (attempt.waitLimit !== undefined && attempt.waitLimit <= now) attempt.waitLimit = Number.MAX_SAFE_INTEGER;
         attempt.progressAt = entry.at;
         const where = attempt.placed?.name ?? (attempt.sessionId ? 'local' : 'pending placement');
         const worker = attempt.sessionId ?? 'awaiting admission';
         const held = resourcesFor(item).join(', ') || 'none';
-        const summary = attempt.updates?.at(-1)?.summary;
-        const waited = attempt.waitSince === undefined ? '' : ` It has reported waiting for ${Math.floor((now - attempt.waitSince) / MINUTE)} minutes in all.`;
-        const reported = attempt.waitUntil && summary ? ` Reported wait: ${summary.slice(0, 240)}.${waited}` : '';
         pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
-          text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - entry.at) / MINUTE)} minutes.${reported} Reserved resources: ${held}. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.${attempt.report
+          text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - entry.at) / MINUTE)} minutes. Reserved resources: ${held}. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.${attempt.report
             ? ` The final report is already accepted, and the claim waits only for the worker and its background commands to end. To end them and keep the report use squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"finish",reason}.`
             : ` If the worker cannot continue, squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"retry" or "cancel",reason} stops it.`}` });
         return true;
@@ -121,11 +122,7 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
       const at = attempt.progressAt ?? attempt.claimedAt ?? Date.now();
       entry = { poolId, fence, at };
       attempts.set(fence, entry);
-      if (attempt.stallAt === undefined || attempt.stallAt < at) {
-        const last = attempt.updates?.at(-1);
-        const legacyWait = last?.state === 'waiting' ? at + waitDuration(last.minutes) : 0;
-        arm(entry, Math.max(at + QUIET, attempt.waitUntil ?? legacyWait));
-      }
+      if (!waiting(attempt) && (attempt.stallAt === undefined || attempt.stallAt < at)) arm(entry, at + QUIET);
     }
     if (!sessionId) return;
     entry.session = sessionKey(sessionId, placed?.nodeId);
@@ -174,7 +171,7 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
     pool.outbox = pool.outbox.filter(note => {
       if (note.kind !== 'stall') return true;
       const attempt = pool.tasks.find(task => task.key === note.key)?.attempt;
-      return attempt && !attempt.delivered && attempt.stallAt !== undefined && attempt.stallAt >= (attempt.progressAt ?? 0);
+      return attempt && !waiting(attempt) && !attempt.delivered && attempt.stallAt !== undefined && attempt.stallAt >= (attempt.progressAt ?? 0);
     });
     return before !== pool.outbox.length;
   }

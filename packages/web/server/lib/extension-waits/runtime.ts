@@ -25,6 +25,7 @@ import { createWakeDelivery, isWakingWait } from './wake-delivery.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
 import type { PreparedWait } from './builtin-waits.js';
+import type { ALARM, AlarmSources } from './alarm.js';
 import type { PublicWait } from './public-wait.js';
 import type { GuestWaitParam, WaitContribution } from '@openchamber/sdk';
 import type { GuestRecord } from '../guests/contracts.js';
@@ -78,7 +79,7 @@ export interface PublicWaitSource {
   extension: string;
   title: string;
   description: string;
-  params: Record<string, GuestWaitParam>;
+  params: Record<string, GuestWaitParam> | typeof ALARM.params;
 }
 
 export interface ExtensionWaitsSnapshot {
@@ -99,6 +100,7 @@ export interface StopWaitInput {
 }
 
 export interface ExtensionWaitsOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> {
+  alarmSources?: AlarmSources;
   listGuests: () => Promise<GuestRecord[]>;
   proxyServiceRequest: (request: ProxyRequest) => ReturnType<typeof proxyGuestServiceRequest>;
   persistPath: string;
@@ -165,6 +167,7 @@ const toPublicSource = (guest: WaitProvider, wait: WaitContribution): PublicWait
 const UNAVAILABLE_CODES = new Set(['NO_SERVICE', 'DISABLED', 'CANCELLED']);
 
 export function createExtensionWaitsRuntime({
+  alarmSources,
   listGuests,
   proxyServiceRequest,
   persistPath,
@@ -388,7 +391,7 @@ export function createExtensionWaitsRuntime({
       for (const sessionID of rung) arm(sessionID, 0);
     }
     try {
-      if (remaining.length > 0) await Promise.all([checkExtensions(remaining.filter((wait) => !isBuiltIn(wait))), builtIns.checkScripts(remaining)]);
+      if (remaining.length > 0) await Promise.all([checkExtensions(remaining.filter((wait) => !isBuiltIn(wait))), builtIns.checkPending(remaining)]);
     } finally {
       for (const wait of due) checking.delete(wait.id);
     }
@@ -428,6 +431,7 @@ export function createExtensionWaitsRuntime({
 
   const scriptRequest: ScriptAutomationRequest = (fetchPath, init) => openCodeRequest(fetchPath, init);
   const builtIns = createBuiltInWaits({
+    alarmSources,
     request: scriptRequest,
     owner: createHash('sha256').update(dataDir).digest('hex').slice(0, 8),
     storedWaits: () => Array.from(waits.values()),
@@ -509,7 +513,7 @@ export function createExtensionWaitsRuntime({
     }
     const sources: PublicWaitSource[] = insideSpace ? [] : await builtIns.sources();
     for (const guest of providers.values()) for (const wait of guest.waits) sources.push(toPublicSource(guest, wait));
-    return { waiting: waitsOf(sessionID).map(toPublicWait), sources };
+    return { sources, waiting: waitsOf(sessionID).map(toPublicWait) };
   };
 
   const startWait = async ({ sessionID: rawSessionID, directory, source, args: rawArgs }: StartWaitInput) => {
@@ -519,7 +523,7 @@ export function createExtensionWaitsRuntime({
     const builtIn = builtIns.prepare(name, { sessionID, directory, rawArgs });
     if (builtIn) return startBuiltIn(sessionID, builtIn);
     const match = /^([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)$/.exec(name);
-    if (!match) throw httpError('source must be "timer", "script", or "<extension>/<wait>" as wait.list names it', 400);
+    if (!match) throw httpError('source must be "alarm", "timer", "script", or "<extension>/<wait>" as wait.list names it', 400);
     const guestId = match[1] ?? '';
     const typeId = match[2] ?? '';
     await load();

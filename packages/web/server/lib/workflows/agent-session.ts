@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { readDispatchOutcome, realIdleId, withOlderRecords } from '../dispatch-results/turns.js';
 import { reportContext } from '../dispatch-results/context.js';
+import { shellOutputTime } from '../dispatch-results/bound-wait-reads.js';
 import type { DispatchOutcome, DispatchResultsOptions } from '../dispatch-results/runtime.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
@@ -35,20 +36,24 @@ const SHELL_CHECK_MS = 60_000;
 const CUT_TURN_GRACE_MS = 2 * RESTART_RESUME_GRACE_MS;
 const MAX_LINEAGE_DEPTH = 8;
 
-const hasFinalReport = (records: unknown[], afterIdleId: string | null) => {
+const latestReport = (records: unknown[], afterIdleId: string | null) => {
+  let reportIdleId: string | null = null;
   for (const record of records) {
     if (!isRecord(record)) continue;
     if (record.id === afterIdleId) break;
+    if (record.type === 'idle') reportIdleId = recordSchema.safeParse(record).data?.id ?? null;
     if (record.type !== 'assistant' || !Array.isArray(record.content)) continue;
-    for (const part of record.content) {
+    for (const part of record.content.toReversed()) {
       if (!isRecord(part) || part.type !== 'tool' || part.name !== REPORT_TOOL || !isRecord(part.state)) continue;
       const { status, metadata, input } = part.state;
       if (status !== 'completed' || !isRecord(metadata) || !isRecord(metadata.openchamber) || metadata.openchamber.ok !== true || !isRecord(input)) continue;
-      const state = isRecord(input.parameters) ? input.parameters.state : input.state;
-      if (state !== 'progress' && state !== 'waiting') return true;
+      const parameters = isRecord(input.parameters) ? input.parameters : input;
+      if (parameters.state === 'progress') return { state: 'progress' as const };
+      if (parameters.state !== 'waiting') return { state: 'final' as const };
+      return { state: 'waiting' as const, idleId: reportIdleId, ids: z.array(z.string()).safeParse(parameters.waitingOn).data ?? [] };
     }
   }
-  return false;
+  return null;
 };
 
 const isUnfinishedTurn = (records: unknown[]) => {
@@ -83,6 +88,8 @@ const usageSessionSchema = z.object({
 });
 
 export interface WorkflowAgentSessionOptions {
+  sharesFilesystem?: () => boolean;
+  recordOutput?: (runId: string, sessionId: string, jobId: string, at: number) => Promise<void>;
   buildOpenCodeUrl: SessionActivityOptions['buildOpenCodeUrl'];
   getOpenCodeAuthHeaders: SessionActivityOptions['getOpenCodeAuthHeaders'];
   knownWalkLink?: SessionActivityOptions['knownWalkLink'];
@@ -180,6 +187,8 @@ const plainSessionRequest = async ({ createId, title, runId, remoteOwner, direct
 };
 
 export const createWorkflowAgentSessions = ({
+  recordOutput,
+  sharesFilesystem = () => false,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   knownWalkLink,
@@ -360,6 +369,8 @@ export const createWorkflowAgentSessions = ({
     const checked = new Map<string, number>();
     const ended = new Set<string>();
     const homes = new Map<string, string>();
+    const outputs = new Map<string, number>();
+    let implicitWait: { idleId: string | null; ids: string[] } | undefined;
 
     const isLost = async (job: RunningSessionJob) => {
       if (lost.has(job.id) || cancelled.has(job.id)) return true;
@@ -375,6 +386,12 @@ export const createWorkflowAgentSessions = ({
         break;
       }
       if (!shell) return false;
+      if (shell !== 'gone' && runId?.startsWith('pool_') && sessionId === job.sessionID && recordOutput && sharesFilesystem()) {
+        const at = await shellOutputTime(shell.file);
+        if (at !== undefined && outputs.get(job.id) !== at) {
+          await recordOutput(runId, sessionId, job.id, at).then(() => outputs.set(job.id, at), () => undefined);
+        }
+      }
       checked.set(job.id, Date.now());
       const over = shell === 'gone' || (shell.status !== 'running' && ended.has(job.id));
       if (shell !== 'gone' && shell.status !== 'running') ended.add(job.id);
@@ -401,12 +418,12 @@ export const createWorkflowAgentSessions = ({
       return Date.now() - quiet.since < grace;
     };
 
-    const tellOnce = async (cause: string, text: string, records: unknown[]) => {
+    const tellOnce = async (cause: string, text: string, records: unknown[], description = 'OpenCode restarted') => {
       const id = `msg_${createHash('sha256').update(JSON.stringify([sessionId, afterIdleId, cause])).digest('hex').slice(0, 40)}`;
       if (told.has(id) || records.some((record) => isRecord(record) && record.id === id)) return false;
       try {
         await postSynthetic(sessionId, {
-          id, text, description: 'OpenCode restarted', metadata: { source: 'openchamber-pool' }, delivery: 'steer', resume: true,
+          id, text, description, metadata: { source: 'openchamber-pool' }, delivery: 'steer', resume: true,
         });
       } catch (error) {
         if (!isRecord(error) || error.status !== 409) return true;
@@ -431,12 +448,28 @@ export const createWorkflowAgentSessions = ({
         if (pool === false) return false;
         const jobs = pool ? await runningJobs() : null;
         if (jobs === undefined) return false;
+        const report = latestReport(records, afterIdleId);
+        const answer = readReport(text);
+        const finished = stopping || reported?.() || report?.state === 'final' ||
+          (answer.success && answer.data.state !== 'waiting' && answer.data.state !== 'progress');
+        if (jobs && !finished && report?.state === 'waiting') {
+          if (implicitWait?.idleId !== report.idleId) implicitWait = { idleId: report.idleId, ids: jobs.map(job => job.id) };
+          const ids = report.ids.length ? report.ids : implicitWait.ids;
+          const ended = ids.filter(id => !jobs.some(job => job.id === id || job.childSessionID === id || job.sessionID === id));
+          if (ended.length || (!ids.length && !jobs.length)) {
+            const cause = `wait:${report.idleId}`;
+            if (inGrace(`${cause}:${jobs.length === 0 ? 'idle' : 'busy'}`)) return true;
+            const what = ended.length ? `The work you waited for ended or disappeared: ${ended.join(', ')}.` : 'Nothing you started is left to wake you.';
+            if (await tellOnce(cause, `${what} Check the result and report where things stand with ${REPORT_TOOL}.`, records, 'Status check')) return true;
+            return jobs.length > 0;
+          }
+        }
         if (!jobs || jobs.length > 0) {
           quiet = null;
           if (stopping) await stopJobs(jobs ?? []);
           return true;
         }
-        if (stopping || reported?.() || hasFinalReport(records, afterIdleId) || readReport(text).success) return false;
+        if (finished) return false;
         if (inGrace(idleId)) return true;
         const baseline = records.map((record) => idleTimeSchema.safeParse(record).data).find((record) => record?.id === afterIdleId);
         const mine = [...lost.values()].filter(({ startedAt }) => startedAt >= (baseline?.time.created ?? 0));
@@ -459,7 +492,7 @@ export const createWorkflowAgentSessions = ({
         const idleId = records.map((record) => recordSchema.safeParse(record).data).find((record) => record?.type === 'idle')?.id;
         const seen = idleId ? { idleId } : {};
         if (stopping) return { state: 'cancelled', text: '', errorMessage: 'The worker was stopped', ...seen };
-        if (reported?.() || hasFinalReport(records, afterIdleId)) return { state: 'completed', text: '', errorMessage: '', ...seen };
+        if (reported?.() || latestReport(records, afterIdleId)?.state === 'final') return { state: 'completed', text: '', errorMessage: '', ...seen };
         if (await tellOnce(key,
           `OpenCode restarted in the middle of your turn. Continue from where you left off without repeating finished work. Background commands you started before the restart may have ended with it. Then send your final report with ${REPORT_TOOL}.`, records)) return null;
         return { state: 'error', text: '', errorMessage: 'OpenCode restarted in the middle of the worker\'s turn, and the worker did not continue. What should it do next?', ...seen };

@@ -6,7 +6,6 @@ import type { SessionMetadata as KnowledgeSessionMetadata } from '../session-kno
 export const DIGEST_LIMITS = Object.freeze({
   questions: 12,
   tracks: 12,
-  news: 30,
   suggestions: 3,
   title: 120,
   aboutMin: 40,
@@ -18,7 +17,6 @@ export const DIGEST_LIMITS = Object.freeze({
   effect: 200,
   trackTitle: 60,
   trackLine: 200,
-  newsLine: 400,
   suggestion: 300,
 });
 
@@ -58,12 +56,12 @@ const newsSchema = z.object({ text: z.string(), at: z.number().finite() });
 
 export type LeadQuestion = z.infer<typeof questionSchema>;
 export type LeadTrack = z.infer<typeof trackSchema>;
-export type LeadNews = z.infer<typeof newsSchema>;
+type LeadNews = z.infer<typeof newsSchema>;
 
 export type LeadDigest = {
   questions: LeadQuestion[];
   tracks: LeadTrack[];
-  news: LeadNews[];
+  news?: LeadNews[];
   suggestions: string[];
   updatedAt: number;
 };
@@ -87,8 +85,8 @@ const digestSchema = z.object({
   news: z.array(z.union([z.string().transform((text) => ({ text, at: undefined })), newsSchema])).catch([]),
   suggestions: z.array(z.string()).catch([]),
   updatedAt: z.number().finite(),
-}).transform(({ questions, tracks, needsYou, now, news, suggestions, updatedAt }): LeadDigest => ({
-  questions: questions ?? needsYou.map(({ question, options, recommended }): LeadQuestion => {
+}).transform(({ questions, tracks, needsYou, now, news, suggestions, updatedAt }): LeadDigest => {
+  const cards = questions ?? needsYou.map(({ question, options, recommended }): LeadQuestion => {
     const card: LeadQuestion = {
       id: `q-${shortHash(question)}`,
       title: question,
@@ -99,12 +97,16 @@ const digestSchema = z.object({
     };
     if (recommended) card.recommended = recommended;
     return card;
-  }),
-  tracks: tracks ?? now.map((line, index) => ({ id: `s-${index + 1}`, title: '', line })),
-  news: news.map(({ text, at }) => ({ text, at: at ?? updatedAt })),
-  suggestions,
-  updatedAt,
-}));
+  });
+  const digest: LeadDigest = {
+    questions: cards,
+    tracks: tracks ?? now.map((line, index) => ({ id: `s-${index + 1}`, title: '', line })),
+    suggestions,
+    updatedAt,
+  };
+  if (news.length) digest.news = news.map(({ text, at }) => ({ text, at: at ?? updatedAt }));
+  return digest;
+});
 
 export const LEAD_BOT_KEYS = Object.freeze([
   'antenna', 'wizard', 'crown', 'halo', 'flag', 'bowler', 'horns', 'cat',
@@ -170,7 +172,7 @@ const jsonListSchema = z.string().transform((text, context) => {
 export const sectionInputSchema = z.union([z.array(z.unknown()), z.string(), z.null()]).optional();
 type SectionInput = z.infer<typeof sectionInputSchema>;
 
-export const DIGEST_SECTIONS = ['questions', 'tracks', 'news', 'suggestions'] as const;
+export const DIGEST_SECTIONS = ['questions', 'tracks', 'suggestions'] as const;
 export type DigestInput = Partial<Record<typeof DIGEST_SECTIONS[number], SectionInput>>;
 
 const listOf = (value: SectionInput): unknown[] | null => {
@@ -190,11 +192,11 @@ const overLimit = (what: string, text: string, limit: number, refusedOver = REFU
   ? `${what} is ${text.length} characters; the limit is ${limit}: "${text.slice(0, 60)}…"`
   : null);
 
-const readLines = (value: SectionInput, name: 'news' | 'suggestions', limit: number): Parsed<string[]> => {
+const readSuggestions = (value: SectionInput): Parsed<string[]> => {
   const list = z.array(z.string()).safeParse(listOf(value));
-  if (!list.success) return { error: `${name} must be a list of strings` };
+  if (!list.success) return { error: 'suggestions must be a list of strings' };
   const items = list.data.map(cleanLine).filter(Boolean);
-  const long = items.map((item) => overLimit(`A line of ${name}`, item, limit)).find(Boolean);
+  const long = items.map((item) => overLimit('A line of suggestions', item, DIGEST_LIMITS.suggestion)).find(Boolean);
   return long ? { error: long } : { value: items };
 };
 
@@ -307,7 +309,6 @@ const readChanges = <Input extends { id: string }, Change extends { id: string }
 export interface DigestChanges {
   questions: QuestionChange[];
   tracks: TrackChange[];
-  news: string[];
   suggestions: string[] | null;
 }
 
@@ -316,13 +317,11 @@ export const parseDigestInput = (input: DigestInput, storedTracks: readonly Lead
   if ('error' in questions) return questions;
   const tracks = readChanges(input.tracks, trackInputSchema, (track) => readTrack(track, storedTracks.find(({ id }) => id === track.id)), 'tracks is a list of { id, title, line, sessionId } or { id, close: true }');
   if ('error' in tracks) return tracks;
-  const news = readLines(input.news, 'news', DIGEST_LIMITS.newsLine);
-  if ('error' in news) return news;
-  const suggestions = readLines(input.suggestions, 'suggestions', DIGEST_LIMITS.suggestion);
+  const suggestions = readSuggestions(input.suggestions);
   if ('error' in suggestions) return suggestions;
   if (suggestions.value.length > DIGEST_LIMITS.suggestions) return { error: `suggestions takes at most ${DIGEST_LIMITS.suggestions} items; keep only what matters most` };
   const givesSuggestions = input.suggestions !== undefined && input.suggestions !== null;
-  return { changes: { questions: questions.value, tracks: tracks.value, news: news.value, suggestions: givesSuggestions ? suggestions.value : null } };
+  return { changes: { questions: questions.value, tracks: tracks.value, suggestions: givesSuggestions ? suggestions.value : null } };
 };
 
 const withChange = <Item extends { id: string }>(items: readonly Item[], next: Item) => (
@@ -372,25 +371,21 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
   }
   if (tracks.length > TRACKS_REFUSED) return { error: `That would leave ${tracks.length} tracks; the digest takes at most ${TRACKS_REFUSED}. Close the finished ones: ${tracks.map(({ id }) => id).join(', ')}` };
 
-  const news = [...(stored?.news ?? [])];
-  const known = new Set(news.map(({ text }) => sameText(text)));
-  for (const text of changes.news) {
-    if (known.has(sameText(text))) continue;
-    known.add(sameText(text));
-    news.push({ text, at });
-  }
-
   const refused = new Set((lead.dismissed ?? []).map(sameText));
   const offered = changes.suggestions ?? stored?.suggestions ?? [];
+  const digest: LeadDigest = {
+    questions, tracks, suggestions: offered.filter((item) => !refused.has(sameText(item))), updatedAt: at,
+  };
+  if (stored?.news) digest.news = stored.news;
   return {
-    digest: { questions, tracks, news: news.slice(-DIGEST_LIMITS.news), suggestions: offered.filter((item) => !refused.has(sameText(item))), updatedAt: at },
+    digest,
     answered: answered.length === (lead.answered ?? []).length ? null : answered,
     answeredRemoved,
     droppedSuggestions: (changes.suggestions ?? []).filter((item) => refused.has(sameText(item))),
   };
 };
 
-export const digestForLead = ({ questions, news, suggestions, updatedAt }: LeadDigest) => ({ questions, news, suggestions, updatedAt });
+export const digestForLead = ({ questions, suggestions, updatedAt }: LeadDigest) => ({ questions, suggestions, updatedAt });
 
 type LeadDigestPatch = { digest: LeadDigest & { needsYou: null; now: null }; answered?: string[] };
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { leadPresentation, retainSummary, summaryDeadline } from './leadPresentation';
+import { retainSummary, summaryDeadline } from './leadPresentation';
 import type { OverviewState } from './useOverview';
 
 const data: NonNullable<OverviewState['data']> = {
@@ -22,16 +22,9 @@ test('background changes leave the last successful text and timestamp in place u
   const failure = retainSummary(running, { ...data, stale: true, summary: '', summaryAt: null,
     refresh: { ...data.refresh, error: 'unavailable', needed: true, nextAllowedAt: 100 } });
   for (const page of [running, failure]) {
-    expect(leadPresentation(page, [{ text: data.summary, at: 35 }]))
-      .toMatchObject({ summary: data.summary, at: 30, fallback: '', updates: [] });
+    expect(page).toMatchObject({ summary: data.summary, summaryAt: 30 });
   }
   const success = retainSummary(failure, { ...data, summary: 'Published', summaryAt: 50 });
-  expect(leadPresentation(retainSummary(success, data), [])).toMatchObject({ summary: 'Published', at: 50 });
+  expect(retainSummary(success, data)).toMatchObject({ summary: 'Published', summaryAt: 50 });
   expect(retainSummary(success, { ...failure, sessionId: 'other', summary: '', summaryAt: null }).summary).toBe('');
-});
-
-test('a current summary wins over news, and the newest news leads only while there is none', () => {
-  const news = [{ text: 'Waiting', at: 10 }, { text: 'Published', at: 40 }];
-  expect(leadPresentation(data, news)).toMatchObject({ summary: 'Waiting for review', at: 30, fallback: '', updates: ['Published', 'Waiting'] });
-  expect(leadPresentation({ ...data, summary: '' }, news)).toMatchObject({ fallback: 'Published', at: 40, updates: ['Waiting'] });
 });

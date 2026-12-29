@@ -57,13 +57,14 @@ describe('a background reply the user has not seen', () => {
     await rm(dataDir, { force: true, recursive: true });
   });
 
+  const changedOverview = vi.fn();
   const open = (list) => {
     const client = () => ({ message: { list }, session: { get: async () => session, synthetic } });
     return createPublications(journal, client, async () => dataDir, async (_, decide) => {
       const patch = decide(metadata);
       if (patch) metadata = mergeMetadataPatch(metadata, patch);
       return { changed: Boolean(patch) };
-    }, createPublishReminder({ client, readSessionMetadata: async () => metadata, readArchiveOverlay: async () => ({}) }));
+    }, createPublishReminder({ client, readSessionMetadata: async () => metadata, readArchiveOverlay: async () => ({}) }), changedOverview);
   };
 
   const settle = async (pages, anchors) => {
@@ -91,7 +92,9 @@ describe('a background reply the user has not seen', () => {
   });
 
   it('stays silent when the reply reached Chat, also after a first cancelled attempt', async () => {
+    changedOverview.mockClear();
     await settle([[idle, answer, tool, extra, report, start]], [tool.id, extra.id, cardAnchor(extra.id, 'junk@5')]);
+    expect(changedOverview).toHaveBeenCalledWith(owner);
     expect(metadata.openchamber.leadPublished).toEqual({ answer: true });
     expect(synthetic).not.toHaveBeenCalled();
   });

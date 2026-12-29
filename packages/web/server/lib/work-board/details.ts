@@ -31,6 +31,7 @@ const taskNext = (pool: Pool, task: Item, { state }: BoardItem) => {
 export const taskDetails = (pool: Pool, task: Item, item: BoardItem): ItemDetails => {
   const more = `Read the rest with squad.result, squadId ${shownId(pool.poolId)} and squad:{key:"${task.key}"}.`;
   const report = task.attempt?.report ?? task;
+  const update = task.attempt?.updates?.at(-1);
   const list = (title: string, lines: string[] = []) => (lines.length ? [cut(`${title}:\n${lines.map((line) => `- ${line}`).join('\n')}`, EVIDENCE_SHOWN, more)] : []);
   const attempts = (task.history ?? []).map((row) => [
     `- attempt ${row.attempt}${row.phase ? `, phase ${row.phase}` : ''}: ${row.outcome ?? 'no verdict'}`,
@@ -38,7 +39,10 @@ export const taskDetails = (pool: Pool, task: Item, item: BoardItem): ItemDetail
     row.reason && `reason: ${oneLine(row.reason, 200)}`,
   ].filter(Boolean).join(', '));
   return {
-    attempts: attempts.length ? [`Attempts so far:\n${latest(attempts)}`] : [],
+    attempts: [
+      ...(update?.state === 'waiting' && update.waitingOn?.length ? [`Waiting on: ${update.waitingOn.join(', ')}`] : []),
+      ...(attempts.length ? [`Attempts so far:\n${latest(attempts)}`] : []),
+    ],
     reports: [
       ...(report.summary ? [`Last report:\n${cut(report.summary, REPORT_SHOWN, more)}`] : []),
       ...list('Evidence', report.evidence), ...list('Findings', report.findings?.map(({ id, title, detail }) => `${id}: ${title}. ${detail}`)),
@@ -56,7 +60,10 @@ export const sessionDetails = (database: () => SqliteConnection, owner: string, 
   const sent = database().all('SELECT sent FROM lead_assignments WHERE owner=? AND (member=? OR member LIKE ?) ORDER BY sent', [owner, item.id, `%:${item.id}`])
     .map((row) => `- ${age(Number(row.sent), team.at)} ago`);
   const more = `Read the rest with session.messages and sessionId ${item.id}.`;
-  const known = team.members.find(({ sessionId }) => sessionId === item.id)?.lastReport;
+  const member = team.members.find(({ sessionId }) => sessionId === item.id);
+  const known = member?.lastReport;
+  const commands = (member?.wait?.on ?? []).map(({ id, label, ended, lastOutputAt }) =>
+    `- ${id}: ${oneLine(label, 160)}${ended ? ' (ended)' : ''}${lastOutputAt == null ? '' : `, last output ${new Date(lastOutputAt).toISOString()}`}`);
   const shown = rows.length ? rows : known ? [{ state: known.state, at: known.at, text: known.summary }] : [];
   const next = {
     submitted: `Next: new work with session.send, or lead.board with judged:["${item.id}"], or session.archive when you need it no more.`,
@@ -64,7 +71,10 @@ export const sessionDetails = (database: () => SqliteConnection, owner: string, 
     stopped: `Next: session.send with what is still owed, or lead.board with judged:["${item.id}"] when nothing is.`,
   };
   return {
-    attempts: sent.length ? [`Messages with work from you:\n${latest(sent)}`] : [],
+    attempts: [
+      ...(commands.length ? [`Waiting on:\n${commands.join('\n')}`] : []),
+      ...(sent.length ? [`Messages with work from you:\n${latest(sent)}`] : []),
+    ],
     reports: shown.map(({ state, at, text }, index) => `${index ? 'Earlier report' : 'Last report'}, ${state}, ${age(at, team.at)} ago:\n${cut(text, index ? 1500 : REPORT_SHOWN, more)}`),
     next: item.state === 'submitted' || item.state === 'needs decision' || item.state === 'stopped' ? next[item.state] : null,
   };

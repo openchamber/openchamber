@@ -10,7 +10,6 @@ import type { SquadQueue } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { OverviewState } from './useOverview';
-import type { leadPresentation } from './leadPresentation';
 import { LeadSources } from './LeadSources';
 import { LeadPool, type SquadPage } from './LeadPool';
 import { openLeadSession } from './openLeadSession';
@@ -55,7 +54,7 @@ export function LeadSettings({ overview }: { overview: OverviewState }) {
   );
 }
 
-export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode; squads?: SquadPage; queue: SquadQueue; replaceSquads: (page: SquadPage) => void; showSquads: (page: SquadPage, from?: string) => void }) {
+export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; onNavigate?: () => void; children: React.ReactNode; squads?: SquadPage; queue: SquadQueue; replaceSquads: (page: SquadPage) => void; showSquads: (page: SquadPage, from?: string) => void }) {
   const { t } = useI18n();
   const date = useLeadDate();
   const { data, busy, failed, reload, run } = props.overview;
@@ -79,7 +78,6 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
   };
   const open = (sessionId: string, messageId?: string, machineId?: string | null) =>
     void openLeadSession({ sessionId, messageId, nodeId: machineId }, props.onNavigate);
-  const { updates } = props.presentation;
   const before = data?.nextBefore;
   const stale = failed || data?.stale;
   return (
@@ -115,7 +113,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
           </Button> : null}
           </>}
         </LeadSection> : null}
-        {data ? <LeadSources data={data} evidence={data.evidence} updates={updates} date={date} status={status} open={open} /> : null}
+        {data ? <LeadSources data={data} evidence={data.evidence} date={date} status={status} open={open} /> : null}
       </div> : null}
     </div>
   );

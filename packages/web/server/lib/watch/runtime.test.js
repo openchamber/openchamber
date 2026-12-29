@@ -6,6 +6,8 @@ import { buildDispatchResultMessage } from '../dispatch-results/message.js';
 import { createResultDelivery } from '../nodes/result-delivery.js';
 import { openOrchestrator } from '../orchestrator/database.js';
 import { createWatchRuntime } from './runtime.js';
+import { prepareWake } from './handoff.js';
+import { routeAssignments } from '../openchamber-control/assignment-routing.js';
 
 const owner = 'ses_parent';
 let directory;
@@ -13,10 +15,10 @@ let now;
 let runtime;
 let sent;
 let leads;
-let summary;
+let work;
 const lead = { known: (id) => leads.has(id), check: async (id) => leads.has(id) };
 const start = (send = async (batch) => sent.push(batch), onDeferred) => createWatchRuntime({
-  onDeferred, lead, readSummary: async () => summary,
+  onDeferred, lead, readWork: async () => work,
   dataDir: directory, now: () => now, send, archiveState: async () => 'active',
   recordReport: async () => {}, readUsage: async () => null,
 });
@@ -25,7 +27,7 @@ beforeEach(async () => {
   now = Date.now();
   sent = [];
   leads = new Set();
-  summary = 'The board';
+  work = { busy: true, completed: [] };
   runtime = start();
 });
 afterEach(async () => {
@@ -150,7 +152,7 @@ it('leaves a session that is not a lead with every report at once until it start
   expect(runtime.subscriptions(owner)).toEqual([]);
   await runtime.execute(owner, 'watch.start', { mode: 'batch', minutes: 5 });
   expect(await runtime.reports.accept(owner, 'b', report(undefined), true)).toBe(true);
-  runtime.reports.flush(owner, { everyoneStopped: true });
+  runtime.reports.check(owner);
   await drained();
   expect(sent).toEqual([]);
 });
@@ -164,25 +166,13 @@ describe('a lead that started no watch', () => {
   };
   beforeEach(() => leads.add(owner));
 
-  it('gets done reports together 2 minutes after the first, on its own timer, and has no timer while nothing pends', async () => {
-    vi.useFakeTimers();
-    runtime.stop();
-    runtime = createWatchRuntime({
-      dataDir: directory, lead, send: async (batch) => { sent.push(batch); }, archiveState: async () => 'active',
-      recordReport: () => {}, readUsage: async () => undefined,
-    });
+  it('keeps finished work and negative results off the lead’s session while other work runs', async () => {
     expect(await accept('a')).toBe(true);
-    await vi.advanceTimersByTimeAsync(MINUTE);
-    expect(await accept('b')).toBe(true);
+    expect(await accept('b', 'failed')).toBe(true);
+    await later(120);
     expect(sent).toEqual([]);
-    await vi.advanceTimersByTimeAsync(MINUTE);
-    expect(sent.map((batch) => batch.metadata)).toEqual([expect.objectContaining({ watchId: 'lead-default', count: 2 })]);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId: 'lead-default', nextDueAt: null })]);
-    await accept('note', 'waiting');
-    await vi.advanceTimersByTimeAsync(0);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(sent).toHaveLength(1);
+    expect(runtime.subscriptions(owner)).toEqual([]);
+    expect(runtime.read(owner, {}).events.map(e => e.state)).toEqual(['done', 'failed']);
   });
 
   const caused = (cause, status, state = 'completed') => {
@@ -191,11 +181,13 @@ describe('a lead that started no watch', () => {
     return message;
   };
 
-  it('hears at once only a decision, a request that waits on the user, and an answer it asked for now', async () => {
+  it('hears a decision immediately, while an older answer or indirect request stays on the board', async () => {
     for (const [id, message] of [report('needs-decision'), caused('asks', 'waiting'), caused('answer', 'done')].entries()) {
-      expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(false);
+      expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(true);
     }
-    expect(runtime.subscriptions(owner)[0].nextDueAt).toBeNull();
+    await drained();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain('needs a decision');
   });
 
   it('never wakes for a child that still works, whatever it reports', async () => {
@@ -209,41 +201,39 @@ describe('a lead that started no watch', () => {
     expect(runtime.read(owner, {}).events.map(({ state }) => state)).toEqual(['waiting', 'waiting', 'waiting']);
   });
 
-  it('gets a routine answer from a child that goes on waiting in the next batch, and word of a wait far past its estimate', async () => {
+  it('records legacy waiting notes without delivering a batch', async () => {
     for (const [id, message] of [caused('reply', 'waiting'), caused(undefined, 'waiting'), caused('hung', 'waiting')].entries()) {
       expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(true);
     }
     await later(2);
-    expect(sent.map(({ metadata }) => metadata.count)).toEqual([3]);
-    expect(sent[0].text.match(/\((answered your message|waiting far past its estimate)\)/g)).toEqual(['(waiting far past its estimate)', '(answered your message)', '(answered your message)']);
+    expect(sent).toEqual([]);
   });
 
-  it('hears at once of an approval reported by a machine on an older version', async () => {
+  it('keeps a waiting note from an older machine out of the lead session', async () => {
     const message = caused(undefined, 'waiting');
     message.text += '\nSomething it runs waits on an answer or an approval right now.';
-    expect(await runtime.reports.accept(owner, 'old', message, true)).toBe(false);
+    expect(await runtime.reports.accept(owner, 'old', message, true)).toBe(true);
   });
 
-  it('gets everything that stopped within 2 minutes as one message, squads included, and says who left no result', async () => {
+  it('distinguishes a failed report from a missing report and a failed turn', async () => {
     const stopped = [report('done'), report('failed'), report(undefined), caused('stopped', 'waiting'), caused(undefined, undefined, 'error')];
     for (const [id, message] of stopped.entries()) expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(true);
     const note = { id: 'squad-note', squad: 'squad_1', kind: 'result', text: 'All 3 tasks are done' };
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
     await later(2);
-    expect(sent.map(({ metadata }) => metadata.count)).toEqual([6]);
-    expect(sent[0].text).toContain('Squad squad_1 (done): All 3 tasks are done');
-    expect(sent[0].text.match(/\(stopped without a result(: error)?\)/g)).toEqual(['(stopped without a result: error)', '(stopped without a result)', '(stopped without a result)']);
+    expect(sent).toHaveLength(2);
+    expect(sent.every(m => m.text.includes('stopped without a result'))).toBe(true);
     expect(runtime.reports.pendingChildren(owner)).toEqual([]);
     await later(30);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
   });
 
-  it('leaves squad notes to their own message for a session that is not a lead, or a lead that wants each result at once', async () => {
+  it('leaves a regular owner’s squad alone and blocks batch and immediate report subscriptions for leads', async () => {
     const note = { id: 'n', squad: 'squad_1', kind: 'stall', text: 'Silent' };
     expect(await runtime.reports.acceptNote('ses_other', note)).toBe(false);
-    await runtime.execute(owner, 'watch.start', { mode: 'immediate' });
-    expect(await runtime.reports.acceptNote(owner, note)).toBe(false);
+    await expect(runtime.execute(owner, 'watch.start', { mode: 'immediate' })).rejects.toMatchObject({ statusCode: 400 });
+    expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
   });
 
   it('holds a report until the server knows whether its owner is a lead', async () => {
@@ -258,35 +248,89 @@ describe('a lead that started no watch', () => {
     expect(await admission).toBe(true);
   });
 
-  it('gets one child at once, its pending report included, while the others stay batched', async () => {
-    await accept('a', 'done', 'ses_one');
-    await accept('b', 'done', 'ses_two');
-    await runtime.execute(owner, 'watch.start', { mode: 'immediate', childIds: ['ses_one'] });
+  const dispatch = execute => routeAssignments({ watchRuntime: runtime }, {
+    assertAllowed: async () => ({ openchamber: { lead: { at: 1 } } }),
+  }, execute);
+  const send = (execute, sessionId, wakeOnDone) => dispatch(execute)('session.send', { sessionId, prompt: 'Build', wakeOnDone }, '/repo', { contextSessionId: owner });
+
+  it('releases a group slot if a member never starts and ignores subsequent unrelated results from it', async () => {
+    const choice = { group: 'retry', total: 2, note: 'Compare targets' };
+    await send(async () => ({ sessionId: 'ses_one', promptDispatched: true }), 'ses_one', choice);
+    await accept('one', 'done', 'ses_one');
+    await expect(send(async () => { throw new Error('No slot'); }, 'ses_rejected', choice)).rejects.toThrow('No slot');
+    await send(async () => ({ sessionId: 'ses_failed', promptDispatched: false }), 'ses_failed', choice);
+    await accept('unrelated', 'done', 'ses_failed');
     await drained();
-    expect(sent).toHaveLength(1);
-    expect(sent[0].text).toContain('ses_one');
-    expect(sent[0].text).not.toContain('ses_two');
-    expect(await accept('c', 'done', 'ses_one')).toBe(false);
-    expect(await accept('d', 'done', 'ses_two')).toBe(true);
-    await later(20);
-    expect(sent.slice(1).map((batch) => batch.metadata.count)).toEqual([2]);
+    expect(sent).toEqual([]);
+    await send(async () => ({ sessionId: 'ses_two', promptDispatched: true }), 'ses_two', choice);
+    await accept('two', 'done', 'ses_two');
+    await drained();
+    expect(sent.map(s => s.text)).toEqual([expect.stringContaining('Compare targets')]);
   });
 
-  it('changes its cadence with minutes alone and returns to the default after watch.stop', async () => {
-    await accept('a');
-    const { watchId } = await runtime.execute(owner, 'watch.start', { minutes: 5 });
-    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId, mode: 'batch', minutes: 5, nextDueAt: null })]);
+  it('reconciles only the new answer when a create receipt first identifies the session', async () => {
+    await accept('old', 'done', 'ses_fast', 'Previous response');
+    const call = prepareWake('session.create', { wakeOnDone: { note: 'Read the new build' } }, owner, true, runtime);
+    await accept('wait', 'waiting', 'ses_fast');
+    await accept('fresh', 'done', 'ses_fast', 'New response');
+    await drained();
+    call.assigned({ sessionId: 'ses_fast', promptDispatched: true });
+    await drained();
+    expect(sent.map(s => s.text)).toEqual([expect.stringContaining('New response')]);
+    expect(sent[0].text).toContain('Read the new build');
+  });
+
+  it('keeps a requested single wake across a restart before the dispatch returns', async () => {
+    work.busy = false;
+    await send(async () => {
+      runtime.stop();
+      runtime = start();
+      await drained();
+      expect(sent).toEqual([]);
+      await accept('early', 'done', 'ses_fast');
+      return { sessionId: 'ses_fast', promptDispatched: true };
+    }, 'ses_fast', { note: 'Compare packages' });
+    await drained();
+    expect(sent.map(s => s.text)).toEqual([expect.stringContaining('Compare packages')]);
+  });
+
+  it.each(['failed', 'cancelled'])('finishes a group even when a %s member beats its dispatch receipt', async state => {
+    const choice = { group: 'fast', total: 2, note: 'Read both' };
+    await send(async () => {
+      if (state === 'failed') await accept('early', state, 'ses_fast');
+      else {
+        const message = report(undefined, 'Cancelled', 'ses_fast');
+        message.metadata.state = 'cancelled';
+        await runtime.reports.accept(owner, 'early', message, true);
+      }
+      return { sessionId: 'ses_fast', promptDispatched: true };
+    }, 'ses_fast', choice);
+    await send(async () => ({ sessionId: 'ses_last', promptDispatched: true }), 'ses_last', choice);
+    await accept('last', 'done', 'ses_last');
+    await drained();
+    expect(sent.filter(s => s.text.includes('Read both'))).toHaveLength(1);
+  });
+
+  it('waits for a whole mixed group even when the first result beats registration of the second and the server restarts', async () => {
+    const wakeOnDone = { group: 'release', total: 2, note: 'Compare both builds' };
+    const call = prepareWake('session.create', { ownWork: true, wakeOnDone }, owner, true, runtime);
+    expect(call.input.returnResult).toBe(true);
+    call.assigned({ sessionId: 'ses_one', promptDispatched: true });
+    expect(() => prepareWake('session.send', { wakeOnDone: { ...wakeOnDone, total: 3 } }, owner, true, runtime)).toThrow(/expects 2/);
+    await accept('a', 'done', 'ses_one');
+    await drained();
+    expect(sent).toEqual([]);
+    runtime.stop();
+    runtime = start();
+    const squad = prepareWake('squad.enqueue', { squad: { tasks: [{ key: 'build', wakeOnDone }] } }, owner, true, runtime);
+    expect(squad.input.squad.tasks).toEqual([{ key: 'build' }]);
+    squad.assigned({ squadId: 'squad_1' });
+    work.completed.push({ item: 'squad_1/build', text: 'Linux passed' });
+    await drained();
     await drained();
     expect(sent).toHaveLength(1);
-    await accept('b');
-    await later(4);
-    expect(sent).toHaveLength(1);
-    await later(1);
-    expect(sent).toHaveLength(2);
-    await runtime.execute(owner, 'watch.stop', {});
-    expect(runtime.subscriptions(owner)).toEqual([]);
-    await accept('c');
-    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId: 'lead-default', minutes: 2 })]);
+    expect(sent[0].text).toContain('Compare both builds');
+    expect(sent[0].text).toContain('Linux passed');
   });
 
   it('keeps its default id for the watch over every session', async () => {
@@ -294,26 +338,57 @@ describe('a lead that started no watch', () => {
       .rejects.toMatchObject({ statusCode: 400 });
   });
 
-  it('reads one long report whole and shares the message between several', async () => {
+  it('bounds the requested answer, preserves the full report and does not send a second alert for the final stop', async () => {
+    work.busy = false;
+    prepareWake('session.send', { wakeOnDone: true }, owner, true, runtime).assigned({ sessionId: 'ses_one', promptDispatched: true });
     await accept('a', 'done', 'ses_one', 'x'.repeat(6000));
     await later(20);
-    expect(sent[0].text).toContain('x'.repeat(6000));
-    for (const child of ['ses_one', 'ses_two', 'ses_three']) await accept(child, 'done', child, child === 'ses_three' ? 'short' : child.repeat(2000));
-    await later(20);
-    expect(sent[1].text.length).toBeLessThanOrEqual(8000);
-    const lines = sent[1].text.split('\n').slice(-3);
-    expect(lines[0]).toBe('ses_three (done): short');
-    expect(lines[1].length).toBeGreaterThan(2800);
-    expect(Math.abs(lines[1].length - lines[2].length)).toBeLessThan(5);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain('lead.board');
+    expect(sent[0].text.length).toBeLessThan(4200);
+    expect(runtime.read(owner, {}).events[0].text).toHaveLength(6000);
   });
 
-  it('gets what pends when every session stopped', async () => {
+  it('wakes again for a background command that finishes after a requested answer', async () => {
+    work.independentWork = true;
+    prepareWake('session.send', { wakeOnDone: true }, owner, true, runtime).assigned({ sessionId: 'ses_child', promptDispatched: true });
     await accept('a');
-    runtime.reports.flush(owner, { everyoneStopped: true });
     await drained();
     expect(sent).toHaveLength(1);
-    expect(sent[0].text).toMatch(/^The board\n/);
-    expect(runtime.subscriptions(owner)[0].nextDueAt).toBeNull();
+    work = { busy: false, completed: [] };
+    await drained();
+    expect(sent.map(s => s.text)).toEqual([expect.stringContaining('Your assignment'), 'The last work you had running stopped.']);
+  });
+
+  it('retires a pending legacy batch without losing the report or sending a prompt', async () => {
+    leads.delete(owner);
+    await runtime.execute(owner, 'watch.start', { mode: 'batch', minutes: 1 });
+    await accept('old');
+    await drained();
+    runtime.stop();
+    leads.add(owner);
+    runtime = start();
+    await later(2);
+    expect(runtime.read(owner, {}).events[0].id).toBe('old');
+    expect(runtime.subscriptions(owner)).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('wakes once when work stops, across restart, and rearms only for new work', async () => {
+    await accept('a');
+    await drained();
+    runtime.stop();
+    runtime = start();
+    work.busy = false;
+    await drained();
+    await accept('a');
+    await accept('w', 'waiting');
+    await drained();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/^The last work/);
+    runtime.started(owner);
+    await drained();
+    expect(sent).toHaveLength(2);
   });
 });
 

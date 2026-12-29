@@ -19,7 +19,7 @@ const role = z.strictObject({
   name: key, model, worker, target, instructions: text.optional(), limit: limit.optional(),
 });
 const task = z.strictObject({
-  key, brief: text, role: key.default('execute'), dependsOn: z.array(key).max(200).default([]),
+  key, brief: text, authority: text.optional(), role: key.default('execute'), dependsOn: z.array(key).max(200).default([]),
   dependencyConditions: z.record(key, z.enum(['result', 'pass', 'accepted'])).optional(),
   title, worker, resources, acceptance: text.optional(), requireAcceptance: z.boolean().optional(),
   phases: z.array(z.strictObject({ name: key, brief: text, resources })).min(1).max(16).optional(),
@@ -54,7 +54,7 @@ export const answerInput = z.union([
   z.strictObject({ key, answer: text }),
   helpDecision.extend({ decision: z.literal('decline') }),
   helpDecision.extend({ decision: z.literal('approve'), helper: task.pick({
-    key: true, title: true, brief: true, role: true, resources: true, acceptance: true,
+    key: true, title: true, brief: true, authority: true, role: true, resources: true, acceptance: true,
   }).optional() }),
 ]);
 export const decisionInput = z.strictObject({ key, reason: text });
@@ -81,7 +81,7 @@ export const workerReport = report.extend({
     context.addIssue({ code: 'custom', message: 'Request help with state needs-decision, summary and help:{task,reason}. Only the owner can assign the helper.' });
   }
   if (value.state === 'progress' || value.state === 'waiting') {
-    const allowed = value.state === 'waiting' ? ['state', 'summary', 'evidence', 'minutes'] : ['state', 'summary', 'evidence'];
+    const allowed = value.state === 'waiting' ? ['state', 'summary', 'evidence', 'waitingFor', 'waitingOn', 'minutes', 'waitOver'] : ['state', 'summary', 'evidence'];
     const extra = Object.keys(value).filter(field => !allowed.includes(field));
     if (extra.length) context.addIssue({ code: 'custom', message: `A ${value.state} update accepts only ${allowed.join(', ')}. Remove ${extra.join(', ')}.` });
   }
@@ -131,7 +131,7 @@ const attempt = z.object({
   admitted: z.boolean().default(false),
   knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
-  claimedAt: time, progressAt: time, waitUntil: time, waitSince: time, waitLimit: time, stallAt: time, stalls: time,
+  claimedAt: time, progressAt: time, waitSince: time, lastOutputAt: time, stallAt: time, stalls: time,
   resolution: savedResolution.optional(),
 });
 export const itemSchema = task.strip().extend({

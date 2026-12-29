@@ -21,11 +21,12 @@ export function createPoolServer(
   indexed: (sessionId: string) => Pick<IndexedSession, 'tokens' | 'cost' | 'updated'> | null | undefined = () => null,
   events?: Pick<GlobalMessageStreamHub, 'subscribeEvent'>,
   collect?: Parameters<typeof createPoolRuntime>[0]['collect'],
+  team?: Parameters<typeof createPoolRuntime>[0]['team'],
 ) {
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;
   const mailbox = createPoolMailbox(local.postSynthetic, enabled);
   const pools = createPoolRuntime({
-    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events, collect,
+    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events, collect, team,
     usageOf: (id, nodeId) => {
       const entry = nodeId ? null : indexed(id);
       return entry ? { tokens: entry.tokens, cost: entry.cost, updatedAt: entry.updated } : null;
@@ -41,6 +42,10 @@ export function createPoolServer(
     ? pools.receiveAgentTurn(turn) : workflows.receiveAgentTurn(turn));
   return {
     ...pools, mailbox,
+    async recordLocalOutput(id: string, session: string, jobId: string, at: number) {
+      if (mailbox.active(session)) return mailbox.recordOutput(id, session, jobId, at);
+      pools.recordOutput(id, session, jobId, at);
+    },
     readCaller: (sessionID: string) => client().session.get({ sessionID }),
     async executeAction(...args: Parameters<typeof pools.executeAction>) {
       const [action, input, session] = args;

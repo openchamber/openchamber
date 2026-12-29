@@ -85,3 +85,9 @@ export const oneLine = (value: string, limit: number) => {
 };
 
 export const minutesBetween = (from: number, to: number) => Math.max(0, Math.floor((to - from) / 60_000));
+
+export const waitingFor = (what: string, since: number | null | undefined, lastOutputAt: number | null | undefined) => {
+  const start = since == null ? '' : ` since ${new Date(since).toISOString()}`;
+  const output = lastOutputAt == null ? '' : `, last output ${new Date(lastOutputAt).toISOString()}`;
+  return `waits for ${oneLine(what, 82)}${start}${output}`;
+};

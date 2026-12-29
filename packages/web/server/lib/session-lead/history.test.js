@@ -6,11 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLeadJournal } from './journal.js';
 import { measureAssignment } from '../dispatch-results/assignment.js';
 import { createLeadOverview } from './overview.js';
+import { summaryFacts } from './summary.js';
 import { createDirections } from './directions.js';
 import { createStrategy } from './strategy.js';
 import { createLeadTeam } from './team.js';
 import { createLeadActions } from './actions.js';
 import { createSessionLeadServer } from './server.js';
+import { createSessionKnowledgeRuntime, KNOWLEDGE_ENTRY_KEYS } from '../session-knowledge/runtime.js';
 import { reviewContext } from './review.js';
 import { reviewWindow } from './review-window.js';
 import { createPoolStore } from '../pools/store.js';
@@ -34,10 +36,39 @@ beforeEach(async () => {
   journal = createLeadJournal(dataDir, createError);
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   journal.close();
   await rm(dataDir, { force: true, recursive: true });
 });
+
+const facts = (...titles) => ({
+  questions: [], published: [],
+  board: {
+    at: HOUR, complete: true, closedTasks: 0, unread: [],
+    spend: { tokens: null, cost: null, missing: 0, own: null },
+    items: titles.map((title, index) => ({
+      id: `squad_a/part-${index}`, kind: 'task', title, state: 'working', since: 0, attempts: 1,
+    })),
+  },
+});
+const localeSources = {
+  readWaits: async () => [], readPoolStatus: () => [], ready: async () => true,
+  buildOpenCodeUrl: (route) => `http://localhost${route}`, getOpenCodeAuthHeaders: () => ({}),
+  listLeads: async () => [{ id: owner, directory: dataDir }], pendingRequests: () => ({}),
+  readInstanceSettings: async () => ({ leadsAutoCompact: false }),
+};
+const startOverview = async (server, replies = {}) => {
+  vi.stubGlobal('fetch', async input => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const id = url.pathname.split('/').pop();
+    if (Object.hasOwn(replies, id)) return Response.json({ data: replies[id] });
+    return Response.json({ data: url.pathname.endsWith('/active') ? {} : [] });
+  });
+  server.onStreamStatus({ type: 'connect' });
+  await vi.advanceTimersByTimeAsync(100);
+  journal.add(owner, { topic: 'Phones', decision: 'Support offline reading', reason: 'Travel' }, HOUR);
+};
 
 const sources = {
   readDirections: () => new Map(),
@@ -48,6 +79,61 @@ const sources = {
 };
 
 describe('lead history', () => {
+  it('refreshes the open panel and current instructions after ordinary edits, replacement and removal without compaction', async () => {
+    const held = new Map();
+    const writes = [];
+    const broadcast = vi.fn();
+    const onTeamRulesChanged = vi.fn();
+    const readSessionMetadata = async id => id === owner ? { openchamber: { lead: { at: 1 } } } : {};
+    const server = createSessionLeadServer({
+      ...localeSources, ...sources, dataDir, readSessionMetadata, createError, broadcast, onTeamRulesChanged,
+      resolveSessionDirectory: async () => dataDir, readOverviewLocale: async () => 'en',
+      syncBriefEntry: (...args) => knowledge.syncLeadBrief(...args),
+    });
+    const knowledge = createSessionKnowledgeRuntime({
+      readSessionMetadata, readLeadBrief: server.readBriefForEntry, resolveProjectId: async () => null,
+      isMemoryToolAvailable: async () => false, isSessionLinkingAvailable: async () => true,
+      instructionEntries: {
+        list: async () => [...held].map(([key, value]) => ({ key, value })),
+        put: async (id, directory, key, value) => { writes.push({ id, directory, key, value }); held.set(key, value); },
+        remove: async (_id, _dir, key) => held.delete(key),
+      },
+    });
+    const { leadBrief, leadDecisions } = KNOWLEDGE_ENTRY_KEYS;
+    try {
+      expect(await knowledge.sync(owner, dataDir)).toBe(true);
+      const { file } = await server.actions.execute('lead.brief', {}, owner);
+      const rules = path.join(dataDir, 'leads', `${owner}.team.md`);
+      expect(held.get(leadBrief)).toContain(file);
+      expect(held.get(leadBrief)).toContain(rules);
+      await knowledge.syncLeadBrief(owner, dataDir, 'Recorded decision');
+      writes.length = 0;
+      await writeFile(file, 'Ship');
+      await vi.waitFor(() => expect(held.get(leadBrief)).toContain('Current brief:\nShip'));
+      expect(broadcast).toHaveBeenCalledWith({ type: 'openchamber:lead-brief-changed', properties: { sessionId: owner } });
+      expect(held.get(leadBrief)).not.toContain('Recorded decision');
+      expect(held.get(leadDecisions)).toBe('Recorded decision');
+      await knowledge.sync(owner, dataDir);
+      await knowledge.syncLeadBrief(owner, dataDir);
+      expect(writes).toEqual([{ id: owner, directory: dataDir, key: leadBrief, value: held.get(leadBrief) }]);
+      await writeFile(`${file}.tmp`, 'Test first');
+      await fsPromises.rename(`${file}.tmp`, file);
+      await vi.waitFor(() => expect(held.get(leadBrief)).toContain('Test first'));
+      expect(held.get(leadBrief)).not.toContain('Ship');
+      expect(await server.actions.execute('lead.readBrief', { sessionId: owner }, null)).toEqual({ sessionId: owner, brief: 'Test first' });
+      await writeFile(rules, 'Team only');
+      await vi.waitFor(() => expect(onTeamRulesChanged).toHaveBeenCalledWith(owner));
+      expect(writes).toHaveLength(2);
+      await rm(file);
+      await vi.waitFor(() => expect(held.get(leadBrief)).toContain('No brief yet'));
+      expect(writes).toHaveLength(3);
+      expect(await knowledge.syncLeadBrief('ses_child', dataDir)).toBe(false);
+      expect(writes).toHaveLength(3);
+    } finally {
+      server.stop();
+    }
+  });
+
   it('shares a large inventory across compact readers, retaining closed history and updating only the active assignment', () => {
     vi.useFakeTimers();
     vi.setSystemTime(100);
@@ -102,6 +188,7 @@ describe('lead history', () => {
     const published = [];
     const runtime = createPublications(journal, () => ({ message: { list } }), async () => dataDir, async (_, decide) => {
       published.push(...Object.keys(decide({ openchamber: { lead: { at: 1 } } }).openchamber.leadPublished));
+      return { changed: true };
     });
     journal.stagePublication(owner, 'step1', 1);
     journal.stagePublication(owner, 'step2', 1);
@@ -280,7 +367,8 @@ describe('lead history', () => {
     const status = (sessionID, type) => ({ type: 'session.status', properties: { sessionID, status: { type } } });
     const change = (track) => server.actions.execute('lead.digest', { tracks: [track] }, owner);
     try {
-      await server.actions.execute('lead.brief', { brief: 'Goal' }, owner);
+      await server.readBriefForEntry(owner);
+      await writeFile((await server.actions.execute('lead.brief', {}, owner)).file, 'Goal');
       await expect(change({ id: 'bad', title: 'Wrong', line: 'No', sessionId: 'foreign' })).rejects.toMatchObject({ status: 409 });
       await change({ id: 'api', title: 'API', line: 'Testing', sessionIds: ['child', 'nested'], goal: 'Ship' });
       server.processPayload(status('child', 'busy'), dataDir);
@@ -551,9 +639,9 @@ describe('lead history', () => {
       return events.slice(cursor, cursor + 40);
     };
     const overview = createLeadOverview({ ...sources, journal, readWatch });
-    expect(overview.overview(owner)).toMatchObject({ stale: true, evidence: expect.arrayContaining([expect.objectContaining({ text: 'Quota 39' })]) });
-    expect(overview.overview(owner).evidence[0].text).toBe('Quota 82');
-    expect(overview.overview(owner).evidence).toHaveLength(40);
+    expect(overview.overview(owner, undefined, facts())).toMatchObject({ stale: true, evidence: expect.arrayContaining([expect.objectContaining({ text: 'Quota 39' })]) });
+    expect(overview.overview(owner, undefined, facts()).evidence[0].text).toBe('Quota 82');
+    expect(overview.overview(owner, undefined, facts()).evidence).toHaveLength(40);
   });
 
   it('restores blocked executions without counting them as working', async () => {
@@ -615,7 +703,7 @@ describe('lead history', () => {
       getSession: async () => ({ id: owner, directory: '/repo', metadata: { openchamber: { lead: { at: 1 } } } }),
     });
     await actions.execute('lead.refreshOverview', { sessionId: owner, locale: 'zh-CN' }, null);
-    expect(refreshOverview).toHaveBeenCalledWith(owner, '/repo', undefined, false, 'zh-CN');
+    expect(refreshOverview).toHaveBeenCalledWith(owner, '/repo', { openchamber: { lead: { at: 1 } } }, false, 'zh-CN');
   });
 
   it('rejects a non-string Overview locale before refreshing', async () => {
@@ -644,31 +732,152 @@ describe('lead history', () => {
     expect(strategy).not.toHaveBeenCalled();
   });
 
-  it('names the requested language in both Overview summary instructions', async () => {
+  it('requests the selected language without suggesting an unrelated product story', async () => {
     const generate = vi.fn(async () => ({ text: '正在等待构建。' }));
     const overview = createLeadOverview({ journal, ...sources, generate });
     overview.recordReport(owner, 'locale-report', message);
-    await overview.refreshOverview(owner, '/repo', undefined, 'zh-CN');
+    await overview.refreshOverview(owner, '/repo', facts('Build'), 'zh-CN');
     const { system } = generate.mock.calls[0][0];
-    expect(system).toContain('plain sentences in Simplified Chinese,');
-    expect(system).toContain('Translate this consequence into Simplified Chinese:');
+    expect(system).toContain('plain sentences in Simplified Chinese');
+    expect(system).not.toContain('stop a task manually');
     expect(system).not.toContain("the user's language");
   });
 
   it('needs a summary for a lead that has only an open squad so far', () => {
-    const squad = { poolId: 'pool_a', title: 'Port', goal: 'Port it', state: 'running', revision: 1, done: 0, total: 2, running: 1, blocked: 0, createdAt: 1, updatedAt: 1 };
-    const needed = (pools) => createLeadOverview({ journal, ...sources, listPools: () => pools }).overview(owner).refresh.needed;
-    expect(needed([])).toBe(false);
-    expect(needed([squad])).toBe(true);
+    const needed = (snapshot) => createLeadOverview({ journal, ...sources }).overview(owner, undefined, snapshot).refresh.needed;
+    expect(needed(facts())).toBe(false);
+    expect(needed(facts('Port it'))).toBe(true);
+  });
+
+  it('uses only published Chat text and open cards, and retries the same delta after a failed generation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(HOUR);
+    const card = (id, at = 1) => ({ id, at, about: 'Background', title: id, question: `Choose ${id} revision ${at}?`, options: [] });
+    const digest = { questions: [card('theme'), card('closed'), card('icons')], news: ['Obsolete news'], updatedAt: 1 };
+    const leadPublished = { first: true, private: false };
+    const metadata = { openchamber: { lead: { at: 1, digest, answered: ['closed@1'] }, leadPublished } };
+    const reply = (id, text) => ({
+      type: 'assistant', id, finish: 'stop', time: { completed: HOUR },
+      content: [{ type: 'reasoning', text: 'Private reasoning' }, { type: 'text', text }],
+    });
+    const generateOverview = vi.fn().mockResolvedValueOnce({ text: 'Offline support' })
+      .mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ text: 'New settings' });
+    const server = createSessionLeadServer({
+      ...localeSources, ...sources, dataDir, createError, generateOverview, readOverviewLocale: async () => 'uk',
+      entries: () => [{ id: owner, leadDirectory: dataDir }], complete: () => true, isQuiet: () => false,
+      indexed: id => id === owner ? { id, leadDirectory: dataDir } : null,
+      resolveSessionDirectory: async () => dataDir, readSessionMetadata: async () => metadata,
+    });
+    const call = action => server.actions.execute(action, { sessionId: owner }, null);
+    try {
+      await startOverview(server, { first: reply('first', 'Public reply one'), second: reply('second', 'Public reply two') });
+      expect((await call('lead.overview')).refresh.needed).toBe(true);
+      expect(generateOverview).not.toHaveBeenCalled();
+      expect((await call('lead.refreshOverview')).summary).toBe('Offline support');
+      const first = generateOverview.mock.calls[0][0];
+      expect(first.selection).toBe('configured-only');
+      expect(first.system).toContain('Ukrainian');
+      expect(first.prompt).toContain('Support offline reading');
+      expect(first.prompt).toContain('Public reply one');
+      expect(first.prompt).toContain('Choose theme revision 1');
+      expect(first.prompt).not.toMatch(/Private reasoning|Obsolete news|Choose closed/);
+      leadPublished.second = true;
+      expect((await call('lead.overview')).refresh.needed).toBe(true);
+      digest.questions[0] = card('theme', 2);
+      journal.add(owner, { topic: 'Settings', decision: 'Keep the switch', reason: 'Compatibility' }, HOUR);
+      vi.setSystemTime(2 * HOUR);
+      expect((await call('lead.refreshOverview')).summary).toBe('Offline support');
+      vi.setSystemTime(3 * HOUR);
+      expect((await call('lead.refreshOverview')).summary).toBe('New settings');
+      for (const [{ prompt }] of generateOverview.mock.calls.slice(1)) {
+        expect(prompt).toContain('Public reply two');
+        expect(prompt).toContain('Choose theme revision 2');
+        expect(prompt).toContain('Keep the switch');
+        expect(prompt).not.toMatch(/Public reply one|Choose theme revision 1|Choose icons|Support offline reading/);
+      }
+      expect((await call('lead.overview')).refresh.needed).toBe(false);
+      metadata.openchamber.lead.answered.push('theme@2');
+      expect((await call('lead.overview')).refresh.needed).toBe(true);
+    } finally {
+      server.stop();
+    }
+  });
+
+  it('keeps an older summary through a failed publication read and saves the new cursors across restarts', async () => {
+    journal.database().run('INSERT INTO lead_summaries(owner,attempted,generated,summary,basis) VALUES(?,?,?,?,?)',
+      [owner, 1, 1, 'Earlier summary', 'f'.repeat(64)]);
+    let at = HOUR;
+    const generate = vi.fn(async () => ({ text: 'Current summary' }));
+    const readReply = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({
+      id: 'new', type: 'assistant', finish: 'stop', time: { completed: 2 }, content: [{ type: 'text', text: 'Published' }],
+    });
+    const snapshot = { ...facts(), published: ['new'] };
+    const refresh = () => createLeadOverview({ journal, ...sources, now: () => at, generate, readReply }).refreshOverview(owner, '/repo', snapshot);
+    expect(await refresh()).toMatchObject({ summary: 'Earlier summary', summaryOutdated: true, refresh: { error: 'failed' } });
+    expect(generate).not.toHaveBeenCalled();
+    at += HOUR;
+    expect(await refresh()).toMatchObject({ summary: 'Current summary', summaryOutdated: false });
+    journal.close();
+    journal = createLeadJournal(dataDir, createError);
+    at += HOUR;
+    expect((await refresh()).refresh.needed).toBe(false);
+    expect(readReply).toHaveBeenCalledTimes(2);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds the entire model input on a large board and leaves incomplete boards pending', async () => {
+    const { board } = facts();
+    for (let index = 0; index < 320; index++) {
+      const task = index < 240;
+      board.items.push({
+        id: task ? `squad_${Math.floor(index / 10)}/migration-${index}` : `ses_mobile_${index}`,
+        kind: task ? 'task' : 'session', title: `Перевірка синхронізації на телефоні ${index}`,
+        state: ['needs decision', 'stopped', 'working', 'submitted'][index % 4],
+        why: 'Після зміни мережі телефон показує попередню версію файлу.', worker: `worker-${index}`,
+        since: 1000 * index, attempts: 2, tokens: 146500, cost: 0.75,
+      });
+    }
+    for (let i = 0; i < 100; i++) journal.add(owner, {
+      topic: `Мобільний клієнт ${i}`, decision: 'Повторити синхронізацію після відновлення мережі. '.repeat(30),
+      reason: 'Повільне зʼєднання. '.repeat(50),
+    }, i);
+    const questions = Array.from({ length: 12 }, (_, i) => ({
+      id: `q-${i}`, title: `Синхронізація ${i}`, at: i, about: 'Оновлення даних',
+      question: 'Чи потрібне окреме попередження про конфлікт, якщо двоє людей редагували той самий файл без мережі?',
+    }));
+    const leadPublished = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`msg_${i}`, true]));
+    const snapshot = summaryFacts({ openchamber: { leadPublished, lead: { at: 1, digest: { questions, updatedAt: 10 } } } }, board);
+    const generate = vi.fn(async () => ({ text: 'Зміни перевіряють.' }));
+    const readReply = vi.fn(async (_, directory, id) => ({
+      id, type: 'assistant', finish: 'stop', time: { completed: 1 },
+      content: [{ type: 'text', text: `${id} ${'Доступ без мережі працює лише для збережених файлів. '.repeat(200)}` }],
+    }));
+    const overview = createLeadOverview({ journal, ...sources, generate, readReply });
+    const refresh = () => overview.refreshOverview(owner, '/repo', snapshot, 'uk');
+    board.unread.push('squads');
+    expect((await refresh()).stale).toBe(true);
+    expect(readReply).not.toHaveBeenCalled();
+    board.unread.length = 0;
+    await refresh();
+    expect(readReply).toHaveBeenCalledTimes(4);
+    const { system, prompt } = generate.mock.calls[0][0];
+    expect(prompt).toContain('squad_0/migration-0');
+    expect(prompt).toContain('msg_199');
+    expect(prompt).toContain('Мобільний клієнт 99');
+    expect(prompt).toContain('Синхронізація 11');
+    expect(system.length + prompt.length).toBeLessThan(12_000);
+    board.at += HOUR;
+    board.spend.tokens = 1e8;
+    expect((await refresh()).refresh.needed).toBe(false);
+    board.items[0].state = 'landed';
+    expect((await refresh()).refresh.needed).toBe(true);
   });
 
   it('marks an Overview summary outdated and needed when the locale changes', async () => {
     let at = HOUR;
     const generate = vi.fn(async () => ({ text: 'Summary' }));
-    const digest = (...news) => ({ questions: [], tracks: [], suggestions: [], updatedAt: news.length, news: news.map((text, index) => ({ text, at: index + 1 })) });
-    let told;
+    const told = facts('Working');
     const overview = createLeadOverview({ journal, ...sources, generate, now: () => at });
-    told = digest('Working');
     const first = await overview.refreshOverview(owner, '/repo', told, 'en');
     expect(first.summaryOutdated).toBe(false);
     expect(overview.overview(owner, undefined, told, 'zh-CN')).toMatchObject({
@@ -686,13 +895,11 @@ describe('lead history', () => {
     const pending = Promise.withResolvers();
     const generate = vi.fn().mockResolvedValueOnce({ text: 'Waiting for a build' })
       .mockReturnValueOnce(pending.promise).mockResolvedValue({ text: '构建已完成' });
-    const digest = (...news) => ({ questions: [], tracks: [], suggestions: [], updatedAt: news.length, news: news.map((text, index) => ({ text, at: index + 1 })) });
-    let told;
+    let told = facts('Waiting for a build');
     const overview = createLeadOverview({ journal, ...sources, generate, now: () => at });
     const refresh = (language) => overview.refreshOverview(owner, '/repo', told, language);
-    told = digest('Waiting for a build');
     await refresh('en');
-    told = digest('Waiting for a build', 'Build is ready');
+    told = facts('Build is ready');
     at += 900_000;
     const clients = Promise.all([refresh('en'), refresh('zh-CN')]);
     expect(overview.overview(owner, undefined, told, 'zh-CN')).toMatchObject({
@@ -722,10 +929,10 @@ describe('lead history', () => {
       indexed: (id) => id === owner ? { id, leadDirectory: dataDir } : null,
       resolveSessionDirectory: async () => dataDir,
       readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
-      readOverviewLocale: async () => 'zh-CN', generateOverview,
+      ...localeSources, readOverviewLocale: async () => 'zh-CN', generateOverview,
     });
     try {
-      server.recordReport(owner, 'locale-report', message);
+      await startOverview(server);
       const result = await server.actions.execute('lead.refreshOverview', { sessionId: owner }, null);
       expect(result.summary).toBe('正在等待构建。');
       expect(generateOverview.mock.calls[0][0].system).toContain('Simplified Chinese');
@@ -767,11 +974,11 @@ describe('lead history', () => {
       indexed: (id) => id === owner ? { id, leadDirectory: dataDir } : null,
       resolveSessionDirectory: async () => dataDir,
       readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
-      readOverviewLocale: () => readPersistedLocale(settingsRuntime),
+      ...localeSources, readOverviewLocale: () => readPersistedLocale(settingsRuntime),
       generateOverview,
     });
     try {
-      server.recordReport(owner, 'locale-report', message);
+      await startOverview(server);
       await server.actions.execute('lead.refreshOverview', { sessionId: owner }, null);
       expect(generateOverview.mock.calls[0][0].system).toContain('Simplified Chinese');
     } finally {
@@ -790,10 +997,10 @@ describe('lead history', () => {
       indexed: (id) => id === owner ? { id, leadDirectory: dataDir } : null,
       resolveSessionDirectory: async () => dataDir,
       readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
-      readOverviewLocale: async () => 'zh-CN', generateOverview,
+      ...localeSources, readOverviewLocale: async () => 'zh-CN', generateOverview,
     });
     try {
-      server.recordReport(owner, 'locale-report', message);
+      await startOverview(server);
       await server.actions.execute('lead.refreshOverview', { sessionId: owner, locale: 'kl' }, null);
       expect(generateOverview.mock.calls[0][0].system).toContain('in English');
       expect(warn).toHaveBeenCalledWith('[session-lead] Unrecognized Overview locale; using English');
@@ -814,10 +1021,10 @@ describe('lead history', () => {
       indexed: (id) => id === owner ? { id, leadDirectory: dataDir } : null,
       resolveSessionDirectory: async () => dataDir,
       readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
-      readOverviewLocale: async () => { throw new Error('Unreadable settings'); }, generateOverview,
+      ...localeSources, readOverviewLocale: async () => { throw new Error('Unreadable settings'); }, generateOverview,
     });
     try {
-      server.recordReport(owner, 'locale-report', message);
+      await startOverview(server);
       await server.actions.execute('lead.refreshOverview', { sessionId: owner }, null);
       expect(generateOverview.mock.calls[0][0].system).toContain('in English');
       expect(warn).toHaveBeenCalledWith('[session-lead] Could not read the saved Overview locale; using English');
@@ -831,8 +1038,7 @@ describe('lead history', () => {
     let at = HOUR;
     let stale = false;
     const pending = Promise.withResolvers();
-    const digest = (...news) => ({ questions: [], tracks: [], suggestions: [], updatedAt: news.length, news: news.map((text, index) => ({ text, at: index + 1 })) });
-    let told;
+    let told = facts('Waiting for a build');
     const generate = vi.fn().mockResolvedValueOnce({ text: 'Waiting for a build' })
       .mockReturnValueOnce(pending.promise).mockImplementationOnce(async () => {
         stale = true;
@@ -843,7 +1049,6 @@ describe('lead history', () => {
     });
     const refresh = () => overview.refreshOverview(owner, '/repo', told);
     const read = () => overview.overview(owner, undefined, told);
-    told = digest('Waiting for a build');
     expect(read().refresh.needed).toBe(true);
     expect(generate).not.toHaveBeenCalled();
     const answer = `Short result\n\n${'Full answer. '.repeat(400)}`;
@@ -851,7 +1056,7 @@ describe('lead history', () => {
     const first = await refresh();
     expect(first.evidence[0].text).toBe(answer);
     expect(first.summaryOutdated).toBe(false);
-    told = digest('Waiting for a build', 'Chat is clear');
+    told = facts('Chat is clear');
     const previous = { summary: first.summary, summaryAt: first.summaryAt, summaryOutdated: true, refresh: { needed: true } };
     at += 899_999;
     expect(await refresh()).toMatchObject(previous);
@@ -888,13 +1093,13 @@ describe('lead history', () => {
     const options = { journal, ...sources, identity: () => identity, now: () => at };
     const first = createLeadOverview({ ...options, generate: () => pending.promise });
     first.recordReport(owner, 'first', message);
-    const late = first.refreshOverview(owner, '/repo');
+    const late = first.refreshOverview(owner, '/repo', facts('Build'));
     if (kind === 'replacement') identity = 'other';
     if (kind === 'deletion') journal.remove(owner);
     if (kind === 'newer attempt') {
       at += 900_000;
       const next = createLeadOverview({ ...options, generate: async () => ({ text: 'Fresh' }) });
-      await next.refreshOverview(owner, '/repo');
+      await next.refreshOverview(owner, '/repo', facts('Build'));
     }
     pending.resolve({ text: 'Late' });
     expect((await late).summary).toBe(kind === 'newer attempt' ? 'Fresh' : '');
@@ -907,20 +1112,20 @@ describe('lead history', () => {
     const overview = open();
     overview.recordReport(owner, 'original', message);
     overview.recordReport(owner, 'original', message);
-    expect(overview.overview(owner).evidence).toHaveLength(1);
+    expect(overview.overview(owner, undefined, facts('Build')).evidence).toHaveLength(1);
     expect(generate).not.toHaveBeenCalled();
-    const refresh = () => overview.refreshOverview(owner, '/repo');
+    const refresh = () => overview.refreshOverview(owner, '/repo', facts('Build'));
     await Promise.all([refresh(), refresh()]);
     at += HOUR;
     await refresh();
     expect(generate).toHaveBeenCalledTimes(1);
     journal.add(owner, { topic: 'Chat', decision: 'Keep manual stop', reason: 'User control' }, at);
-    expect(overview.overview(owner).summaryOutdated).toBe(true);
+    expect(overview.overview(owner, undefined, facts('Build')).summaryOutdated).toBe(true);
     expect(await refresh()).toMatchObject({ summary: 'Working', refresh: { error: 'failed', needed: true } });
     overview.recordReport(owner, 'second', message);
     journal.close();
     journal = createLeadJournal(dataDir, createError);
-    await open().refreshOverview(owner, '/repo');
+    await open().refreshOverview(owner, '/repo', facts('Build'));
     expect(generate).toHaveBeenCalledTimes(2);
   });
 

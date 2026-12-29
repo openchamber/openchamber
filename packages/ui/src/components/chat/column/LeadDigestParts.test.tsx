@@ -116,7 +116,7 @@ test('team messages share the open queue and stay in place through both stages o
       busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, reload: () => {}, run: async () => {},
     };
     return render(<LeadScope directory="/repo" sessionId={sessionId} overview={overview} summaryTab={false}
-      news={[]} needs={{ ...needs, count: 0 }} sent={0} needsYou={null} suggestions={null} send={null} />);
+      needs={{ ...needs, count: 0 }} sent={0} needsYou={null} suggestions={null} send={null} />);
   };
   await show(1);
   while (!host.querySelector('[data-lead-pool]')) await act(() => new Promise<void>((resolve) => { runNextTask(resolve); }));
@@ -344,8 +344,27 @@ test('a waiting session leaves its section at once, and one the panel cannot rea
 const emptyOverview: OverviewState = {
   data: undefined, busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, reload: () => {}, run: async () => {},
 };
+test('a failed update keeps the generated summary first without a manual news section', async () => {
+  const overview: OverviewState = {
+    ...emptyOverview,
+    data: {
+      sessionId: 'ses_lead', stale: true, summary: 'Offline files now open.', summaryAt: 900, summaryOutdated: true,
+      pools: [], decisions: [], evidence: [], nextBefore: null,
+      refresh: { running: false, needed: true, nextAllowedAt: 1000, error: 'failed' },
+      strategy: { enabled: false, running: false, error: null, lastReviewAt: null },
+    },
+  };
+  const { reads, wait } = controlReads();
+  await render(<LeadScope directory="/repo" sessionId="ses_lead" overview={overview} summaryTab={false}
+    needs={{ ...needs, count: 0 }} sent={0} needsYou={null} suggestions={null} send={null} />);
+  await wait(1);
+  await reads[0].answer(board());
+  expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Offline files now open.');
+  expect(host.querySelector('[data-lead-intro] time')?.getAttribute('datetime')).toBe(new Date(900).toISOString());
+  expect(host.querySelector('[data-lead-sources]')).toBeNull();
+});
 const showPage = (waiting: Partial<BoardNeeds> = {}) => render(<LeadScope directory="/repo" sessionId="ses_lead" overview={emptyOverview} summaryTab={false}
-  news={[]} needs={{ ...needs, count: 0, ...waiting }} sent={0} needsYou={<p>Your turn</p>} suggestions={null} send={null} />);
+  needs={{ ...needs, count: 0, ...waiting }} sent={0} needsYou={<p>Your turn</p>} suggestions={null} send={null} />);
 const controlReads = () => {
   const reads: { action: string; answer: (body: Board) => Promise<void> }[] = [];
   let arrived = () => {};

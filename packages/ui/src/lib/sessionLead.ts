@@ -28,8 +28,6 @@ const trackSchema = z.object({
 
 export type LeadTrack = z.infer<typeof trackSchema>;
 
-const newsSchema = z.object({ text: z.string(), at: z.number().finite() });
-
 const questionBeforeCardsSchema = z.union([
   z.string().transform((question) => ({ question, options: new Array<string>(), recommended: undefined })),
   z.object({ question: z.string(), options: z.array(z.string()).catch([]), recommended: z.string().optional().catch(undefined) }),
@@ -53,13 +51,11 @@ const digestSchema = z.object({
   needsYou: z.array(questionBeforeCardsSchema).optional().catch(undefined),
   tracks: z.array(trackSchema).optional().catch(undefined),
   now: z.array(z.string()).optional().catch(undefined),
-  news: z.array(z.union([z.string().transform((text) => ({ text, at: undefined })), newsSchema])).catch([]),
   suggestions: z.array(z.string()).catch([]),
   updatedAt: z.number().finite(),
-}).transform(({ questions, needsYou, tracks, now, news, suggestions, updatedAt }) => ({
+}).transform(({ questions, needsYou, tracks, now, suggestions, updatedAt }) => ({
   questions: questions ?? (needsYou ?? []).map((item) => questionFromBeforeCards(item, updatedAt)),
   tracks: tracks ?? (now ?? []).map((line, index): LeadTrack => ({ id: `s-${index + 1}`, title: '', line, sessionId: undefined })),
-  news: news.map(({ text, at }) => ({ text, at: at ?? updatedAt })),
   suggestions,
   updatedAt,
 }));
@@ -161,7 +157,7 @@ export const getLeadDigest = (session: Pick<Session, 'metadata' | 'parentID'> | 
     questions: digest.questions.filter((item) => !answered.has(answeredQuestionKey(item))),
     suggestions: digest.suggestions.filter((item) => !dismissed.has(sameText(item))),
   };
-  if (visible.questions.length + visible.tracks.length + visible.news.length + visible.suggestions.length === 0) return null;
+  if (visible.questions.length + visible.tracks.length + visible.suggestions.length === 0) return null;
   return visible;
 };
 

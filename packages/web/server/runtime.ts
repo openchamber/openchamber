@@ -145,16 +145,9 @@ import { createNotificationTemplateRuntime } from './lib/notifications/template-
 import { createPermissionAutoAcceptRuntime, withStoredMode } from './lib/permission-auto-accept/runtime.js';
 import { createMessageQueueRuntime } from './lib/message-queue/runtime.js';
 import { createAutoReviewRuntime } from './lib/auto-review/runtime.js';
-import { createDispatchResultsRuntime } from './lib/dispatch-results/runtime.js';
-import { createWatchServer } from './lib/watch/server.js';
-import { createPrWatchRuntime } from './lib/pr-watch/runtime.js';
-import { createExtensionWaitsRuntime } from './lib/extension-waits/runtime.js';
+import { createTeamServices } from './team-services.js';
 import { createLaterPages } from './lib/openchamber-control/later-pages.js';
 import { createMergeFollowRuntime } from './lib/github/merge-follow.js';
-import { createWorkflowAgentSessions } from './lib/workflows/agent-session.js';
-import { createWorkflowServices } from './lib/workflows/services.js';
-import { createPoolServer } from './lib/pools/server.js';
-import { isWorkflowTriggerOwner } from './lib/workflows/triggers/runtime.js';
 import { createWebhookServerOptions } from './lib/workflows/webhooks/server-options.js';
 import { createWaitingPageAnnouncer } from './lib/opencode/waiting-page-announcer.js';
 import { startSharePages } from './lib/share-pages/server.js';
@@ -187,8 +180,7 @@ import { createMemoryProjectResolver } from './lib/agent-memory/project-resoluti
 import { createSpacesHost } from './lib/spaces/host.js';
 import { assertSessionMoveWriteAllowed, createOpenCodeMoveAccess, guardMoveWriteUrl, machineWorkExtension } from './lib/machine-work/extension.js';
 import { createMachineAccess } from './lib/machine-work/machine-access.js';
-import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, hasMachinesForAgents, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, nameMachine, nameMachineProject, openMachineFetch, readServerLabel, refusesClientKindByPolicy, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
-import { machineAgentPort } from './lib/nodes/workflow-agents.js';
+import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, hasMachinesForAgents, identifyHubCaller, machineAwareHostLimit, machineWork, mergeMachineSessions, nameMachine, nameMachineProject, openMachineFetch, readServerLabel, refusesClientKindByPolicy, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
 import { refuseNodeDirectory } from './lib/nodes/paths.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
 import { readIdleStopSetting, startIdleStop } from './lib/spaces/idle-stop.js';
@@ -1194,43 +1186,6 @@ const messageQueueRuntime = createMessageQueueRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
 });
 
-const watchRuntime = createWatchServer({
-  dataDir: OPENCHAMBER_DATA_DIR, client: openCodeSessionClient, readSettings: readSettingsFromDiskMigrated,
-  archiveState: (id) => openChamberSessionService.sessionArchive.archiveState(id),
-  recordReport: sessionLead.recordReport, broadcast: broadcastOpenChamberUiEvent,
-  lead: { known: sessionLead.actions.eligible, check: sessionLead.isLead }, readSummary: sessionLead.boardSummary,
-});
-const dispatchResultsRuntime = createDispatchResultsRuntime({
-  watchReports: watchRuntime.reports, readRemoteTeam: sessionLead.readRemoteTeam,
-  globalEventHub: globalMessageStreamHub,
-  buildOpenCodeUrl, getOpenCodeAuthHeaders,
-  ownWorkSources: () => ({ extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, workflows: workflowRuntime, waitsOnAnswer: (sessionID) => sessionRuntime.getPendingBlockingRequestsSnapshot()[sessionID] !== undefined }),
-  dataDir: OPENCHAMBER_DATA_DIR, outbox: machineOutbox, machineLabel: readServerLabel,
-  isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
-});
-
-const prWatchRuntime = createPrWatchRuntime({
-  buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
-  broadcastUiEvent: broadcastOpenChamberUiEvent,
-  dataDir: OPENCHAMBER_DATA_DIR,
-  readSettings: () => readSettingsFromDiskMigrated(),
-  readArchiveState: async (sessionID) => (isWorkflowTriggerOwner(sessionID) ? 'active' : openChamberSessionService.sessionArchive.archiveState(sessionID)),
-  routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
-  insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
-});
-const extensionWaitsRuntime = createExtensionWaitsRuntime({
-  listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR) }),
-  proxyServiceRequest: proxyGuestServiceRequest,
-  persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR),
-  buildOpenCodeUrl, getOpenCodeAuthHeaders,
-  dataDir: OPENCHAMBER_DATA_DIR,
-  broadcastUiEvent: broadcastOpenChamberUiEvent,
-  readArchiveState: async (sessionID) => (isWorkflowTriggerOwner(sessionID) ? 'active' : openChamberSessionService.sessionArchive.archiveState(sessionID)),
-  routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
-  onComplete: (owner) => workflowRuntime.triggers.receiveCompletion(owner),
-  insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
-});
 const laterPagesRuntime = createLaterPages({
   dataDir: OPENCHAMBER_DATA_DIR,
   buildOpenCodeUrl,
@@ -1247,34 +1202,30 @@ const isLocalOpenCode = () => openCodePluginDelivery({ external: isExternalOpenC
 const getSessionDirectoryCanonicalizer = createSessionDirectoryCanonicalizer({ sharesFilesystem: isLocalOpenCode });
 const readWorkflowSettings = async () => withAgentPolicy(await readSettingsFromDiskMigrated().catch((): SettingsDocument => ({})));
 const isWorkflowToolEnabled = async () => (await readWorkflowSettings())?.agentWorkflowToolEnabled === true;
-const workflowAgentSessions = createWorkflowAgentSessions({
-  updateSessionMetadata: updateSessionMetadataWith,
-  getSessionDirectoryCanonicalizer,
-  buildOpenCodeUrl, getOpenCodeAuthHeaders, knownWalkLink,
-  waitForOpenCodeReady: (...args) => waitForOpenCodeReady(...args),
-  globalEventHub: globalMessageStreamHub,
-});
 const announceWaitingPage = createWaitingPageAnnouncer({
   trackWaitingPage: (change) => { sessionRuntime.trackWaitingPage(change); sessionLead.waitingPage(change); }, broadcast: (event) => broadcastOpenChamberUiEvent(event),
   push: (event) => maybeSendPushForTrigger(event), toExtensions: (event, directory) => extensionSessionEvents.processPayload(event, directory),
 });
-const workflowRuntime = createWorkflowServices({
-  dataDir: OPENCHAMBER_DATA_DIR, fsPromises, path,
-  agentSessions: workflowAgentSessions, machines: machineAgentPort,
-  postSynthetic: workflowAgentSessions.postSynthetic,
-  broadcast: (event, identity) => {
-    if (event.type === 'openchamber:workflow-run') sessionLead.workflow(event.properties.run, identity);
-    broadcastOpenChamberUiEvent(event);
+const { watchRuntime, dispatchResultsRuntime, prWatchRuntime, extensionWaitsRuntime,
+  workflowAgentSessions, workflowRuntime, poolRuntime } = createTeamServices({
+  dataDir: OPENCHAMBER_DATA_DIR, sessionLead, syncTeam: sessionKnowledgeRuntime.syncTeam,
+  client: openCodeSessionClient, readSettings: readSettingsFromDiskMigrated,
+  indexed: (id) => sessionIndexRuntime.index.get(id),
+  archive: () => openChamberSessionService.sessionArchive,
+  waitsOnAnswer: (sessionID) => sessionRuntime.getPendingBlockingRequestsSnapshot()[sessionID] !== undefined,
+  events: globalMessageStreamHub, broadcast: broadcastOpenChamberUiEvent,
+  agents: {
+    sharesFilesystem: isLocalOpenCode, updateSessionMetadata: updateSessionMetadataWith,
+    getSessionDirectoryCanonicalizer, buildOpenCodeUrl, getOpenCodeAuthHeaders, knownWalkLink,
+    waitForOpenCodeReady: (...args) => waitForOpenCodeReady(...args),
   },
-  isEnabled: isWorkflowToolEnabled,
-  startsWithoutApproval: (sessionID) => sessionLead.startsWorkflowWithoutApproval(sessionID),
-  onQuestionChange: announceWaitingPage, onWorkChanged: () => desktopWork.changed(),
-  pushQuestion: (event) => maybeSendPushForTrigger(event),
-  readSettings: readWorkflowSettings,
-  extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, openCodeHub: globalMessageStreamHub,
-  webhooks: createWebhookServerOptions({ crypto, relayKeyStore, readSettings: readSettingsFromDiskMigrated }),
+  workflows: {
+    fsPromises, path, isEnabled: isWorkflowToolEnabled, readSettings: readWorkflowSettings,
+    onQuestionChange: announceWaitingPage, onWorkChanged: () => desktopWork.changed(),
+    pushQuestion: (event) => maybeSendPushForTrigger(event),
+    webhooks: createWebhookServerOptions({ crypto, relayKeyStore, readSettings: readSettingsFromDiskMigrated }),
+  },
 });
-const poolRuntime = createPoolServer(OPENCHAMBER_DATA_DIR, workflowAgentSessions, workflowRuntime, openCodeSessionClient, readSettingsFromDiskMigrated, (id, pool) => { sessionLead.poolChanged(id, pool); }, (id) => sessionIndexRuntime.index.get(id), globalMessageStreamHub, watchRuntime.reports.acceptNote);
 setWorkflowAgentResultHandler(poolRuntime.receive);
 const sharePageServices = startSharePages({
   crypto, fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR, relayKeyStore, readSettings: readSettingsFromDiskMigrated,
@@ -2065,6 +2016,8 @@ const openChamberControlService = createOpenChamberControlService({
   workflowRuntime,
   poolRuntime,
   leadActions: sessionLead.actions,
+  readTeamRules: sessionLead.readTeamRules,
+  syncTeam: sessionKnowledgeRuntime.syncTeam,
   sharePages: sharePagesRuntime,
   archiveStore: openChamberSessionService.archiveStore,
   loadQuota: () => import('./lib/quota/index.js'),
@@ -2384,7 +2337,7 @@ async function main(options: WebUiServerOptions = {}) {
   });
   const machines = createMachinesRuntime({ getRelayIdentity: () => relayServiceInstance?.getRelayIdentity() ?? Promise.reject(new Error('This OpenChamber has no machine identity yet')),
     publishedStatus: (...args) => sessionRuntime.confirmRemoteStatus(...args, sessionLead.needsRemoteStatus),
-    watchReports: watchRuntime.reports, onSessionReport: (id) => { void dispatchResultsRuntime.flushWhenNobodyWorks(id); },
+    watchReports: watchRuntime.reports, onSessionReport: dispatchResultsRuntime.checkTeam,
     pendingWorkflowNodes: poolRuntime.pendingWorkflowNodes, saveMachineIcon: async changes => { await settingsRuntime.persistResolvedSettings(changes); },
     dataDir: OPENCHAMBER_DATA_DIR, version: OPENCHAMBER_VERSION, chatsRoots: () => [OPENCHAMBER_CHATS_DIR, path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), path.join(os.homedir(), '.config', 'openchamber', 'chats')], readSettings: readSettingsFromDiskMigrated, readSessionStates: () => sessionRuntime.getSessionStateSnapshot(true), openCodeClient: () => openCodeSessionClient(), getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)), authenticateClientToken: (token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req), agentsOff: { hubs: remoteClientAuthRuntime.hubsWithAgentsOff, subscribe: remoteClientAuthRuntime.subscribeAgentsOff }, readSessionMetadata: (sessionID) => readStoredSessionMetadata(sessionID), updateSessionMetadata: (sessionID, decide) => updateSessionMetadataWith(sessionID, decide), globalEventHub: globalMessageStreamHub, broadcastUiEvent: broadcastOpenChamberUiEvent, seedPendingRequests: sessionRuntime.replaceRemotePendingRequests, isSpaceSessionId: (sessionID) => spacesHost?.index.claimedBy(sessionID) != null, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID), writeSlotSetting: async (total) => { await persistSettings({ nodeAgentSlots: total }); }, updateSettings: settingsRuntime.updateSettingsFromDisk, subscribeSettingsChanges: settingsRuntime.subscribeSettingsChanges, desktopForward: desktopSshForward, extend: machineWorkExtension({ accountKeys: () => accounts.keys, validateDirectory: async (directory) => { const validated = await validateDirectoryPath(directory); return validated.ok ? validated.directory : null; }, sessions: moveSessions, registerProject: settingsRuntime.registerSessionProject, accountRuntime: () => openChamberAccountRuntime, clientOfToken: async (token, req) => (await remoteClientAuthRuntime.authenticateBearerToken(token, req))?.client ?? null, broadcast: (event) => broadcastOpenChamberUiEvent(event), machineAccess, personDevice: RUNS_IN_DESKTOP_APP, secrets: openChamberControlService }),
   });
@@ -2514,6 +2467,7 @@ async function main(options: WebUiServerOptions = {}) {
   });
   machines.registerRoutes(app, express, tunnelAuthController, {
     sessions: workflowAgentSessions, holdAnswer: workflowRuntime.holdAnswer, schemaEnabled: isWorkflowToolEnabled, poolMailbox: poolRuntime.mailbox,
+    syncTeam: sessionKnowledgeRuntime.syncTeam,
   });
   registerSpaceRoutes(app, {
     getJourney: () => spacesHost?.journey ?? null,

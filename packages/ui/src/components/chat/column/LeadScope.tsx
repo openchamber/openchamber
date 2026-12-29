@@ -23,7 +23,6 @@ import { LeadResults } from './LeadResults';
 import { openLeadLink } from './openLeadSession';
 import { LeadSidebar } from './LeadSidebar';
 import { useLeadDate } from './useLeadDate';
-import { leadPresentation } from './leadPresentation';
 import type { OverviewState } from './useOverview';
 
 type Selection = 'overview' | 'brief' | SquadPage;
@@ -61,10 +60,10 @@ export function LeadScope(props: React.ComponentProps<typeof LeadPages>) {
   return <LeadPages key={JSON.stringify([props.directory, props.sessionId])} {...props} />;
 }
 
-function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt, sent, needsYou, suggestions, send, news, summaryTab }: {
+function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt, sent, needsYou, suggestions, send, summaryTab }: {
   directory: string; sessionId: string; onNavigate?: () => void;
   summaryTab: boolean;
-  overview: OverviewState; news: { text: string; at: number }[];
+  overview: OverviewState;
   needs: BoardNeeds; digestAt?: number; sent: number;
   needsYou: React.ReactNode; suggestions: React.ReactNode; send: React.ReactNode;
 }) {
@@ -89,15 +88,14 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   const waiting = React.useMemo(() => waitingSessionIds(sessionId, needs), [sessionId, needs]);
   const board = useLeadBoard({ sessionId, directory, digestAt, sent, waiting, active: available && overall });
   const scopeKey = brief ? 'brief' : 'overview';
-  const presentation = leadPresentation(data, news);
-  const intro = presentation.summary || presentation.fallback;
+  const intro = data?.summary.trim();
   const refreshing = overview.busy === 'refresh' || (data?.refresh.running && !overview.failed);
   const summary = intro ? <section data-lead-intro="" className="space-y-1.5 px-2">
     <h3 className="flex items-center gap-2 typography-meta font-medium text-[var(--oc-text-intermediate)]">
-      {t(presentation.summary ? 'chat.questionCard.summaryTab' : 'gitView.stashes.latestLabel')}
+      {t('chat.questionCard.summaryTab')}
       {refreshing ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
-      {presentation.at ? <time className="ms-auto shrink-0 typography-micro font-normal tabular-nums text-muted-foreground" dateTime={new Date(presentation.at).toISOString()}>
-        {date(presentation.at)}
+      {data?.summaryAt ? <time className="ms-auto shrink-0 typography-micro font-normal tabular-nums text-muted-foreground" dateTime={new Date(data.summaryAt).toISOString()}>
+        {date(data.summaryAt)}
       </time> : null}
     </h3>
     <Clamped><SimpleMarkdownRenderer content={intro} className="typography-meta text-foreground [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} /></Clamped>
@@ -125,7 +123,7 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
             {overall ? suggestions : null}
             {brief ? <LeadBrief key={sessionId} sessionId={sessionId} directory={directory} /> : null}
             {!brief ? <LeadResults sessionId={sessionId} directory={directory} overview={shown}
-              presentation={presentation} onNavigate={onNavigate} squads={squads} queue={queue} replaceSquads={replace}
+              onNavigate={onNavigate} squads={squads} queue={queue} replaceSquads={replace}
               showSquads={(page, from) => visit(page, from || overviewTitle)}>
               {overall && available && !wide ? <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} /> : null}
             </LeadResults> : null}

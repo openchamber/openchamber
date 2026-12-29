@@ -64,7 +64,7 @@ const stand = ({ pools = [], runs = [], held = [], nodes = [], ...extra } = {}) 
 };
 const ids = ({ items }) => items.map(({ id }) => id);
 
-const member = (sessionId, extra) => ({ sessionId, title: sessionId, state: 'working', stateSince: NOW, assignedAt: NOW, assignments: 1, model: null, tokens: 1, cost: 0, subtree: { tokens: null, cost: null }, wait: null, lastReport: null, machine: null, hung: false, ...extra });
+const member = (sessionId, extra) => ({ sessionId, title: sessionId, state: 'working', stateSince: NOW, assignedAt: NOW, assignments: 1, model: null, tokens: 1, cost: 0, subtree: { tokens: null, cost: null }, wait: null, lastReport: null, machine: null, ...extra });
 const teamOf = (...members) => async () => ({ at: NOW, complete: true, members, squads: [], totals: { tokens: 0, cost: 0, missingTokens: 0, lead: { tokens: 0 } } });
 
 it('lists stuck work of every kind first, counts it per squad, and keeps squad tasks out of the agents and the finished', async () => {
@@ -75,11 +75,11 @@ it('lists stuck work of every kind first, counts it per squad, and keeps squad t
   finish(pool, 'done', { summary: 'All green', outcome: 'pass' });
   const { read } = stand({
     pools: [pool], runs: [run({ id: 'wf_ask', state: 'waiting', questions: [{ question: 'Ship it?', askedAt: NOW }] }), run({ id: 'wf_card', state: 'awaiting-approval' }), run({ id: 'wf_runs', state: 'running', startedAt: NOW - MINUTE })],
-    readTeam: teamOf(member('ses_works'), member('ses_hung', { hung: true, stateSince: NOW - MINUTE }), member('ses_done', { state: 'done', lastReport: { at: NOW, state: 'done', summary: 'Context: long text' } })),
+    readTeam: teamOf(member('ses_works'), member('ses_failed', { state: 'failed', stateSince: NOW - MINUTE }), member('ses_done', { state: 'done', lastReport: { at: NOW, state: 'done', summary: 'Context: long text' } })),
   });
   const { sections, asking, stuckTasks } = await read();
   expect(asking).toBe(2);
-  expect(ids(sections.stuck)).toEqual([idOf(pool, 'asks'), 'ses_hung', idOf(pool, 'crash')]);
+  expect(ids(sections.stuck)).toEqual([idOf(pool, 'asks'), 'ses_failed', idOf(pool, 'crash')]);
   expect(sections.stuck.items[0]).toMatchObject({ state: 'needs decision', cause: { code: 'needsLead' }, task: { poolId: pool.poolId, key: 'asks' } });
   expect(stuckTasks).toEqual({ [pool.poolId]: 2 });
   expect(ids(sections.agents)).toEqual(['ses_works', 'wf_runs']);

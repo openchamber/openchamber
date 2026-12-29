@@ -73,8 +73,8 @@ entries (`../session-knowledge/`), the control service routes the actions
   30 at a time. Pass `nextBefore` as `before` for the next page. A write needs
   `topic`, `decision` and `reason`. A replacement points at a current decision
   from this lead. The original stays readable. The lead cannot supersede a
-  user's choice. The brief entry includes up to 2,000 characters of current
-  decisions at compaction, outside the editable brief and its size limit.
+  user's choice. At compaction `openchamber.lead-decisions` gets up to 2,000
+  characters of current decisions. Editing the brief leaves that entry alone.
 - `lead.answer` stages the card revision, question, pick and note under the
   synthetic message ID. Both inbox admission and the sender's acknowledgement
   confirm the same batch transactionally. After reconnect, pending batches
@@ -93,8 +93,9 @@ entries (`../session-knowledge/`), the control service routes the actions
   New reports and changes to the Squad snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
 - Reading or paging `lead.overview` costs no model call. Only a visible panel
-  requests `lead.refreshOverview`. New facts, news, decisions and
-  UI locale changes permit a refresh after the 15-minute cooldown. Clients send
+  requests `lead.refreshOverview`. Changes to board state, decisions, published
+  Chat replies, open question revisions and the UI locale permit a refresh
+  after the 15-minute cooldown. Clients send
   the active locale on Overview reads and refreshes. Older clients omit it and
   use the saved server setting; an unrecognized tag falls back to English with a
   warning. A durable claim precedes catalog discovery. Clients
@@ -126,15 +127,12 @@ Squads. It writes nothing and calls no model.
   check-ins could not end no longer counts as one.
 - A member the roster has not observed is `unknown`, never `idle`.
   `complete: false` says the index or the roster snapshot is not ready.
-- `stalled` is the dispatch rule (`isOverEstimate`): a wait at least twice its
-  first estimate old. It is null for a wait without an estimate, which a held
-  answer and a note from an older machine are. It overlaps the states.
-- `hung` is the rule that wakes the lead (`isHung`), for a member in state
-  `waiting` only. The board lists these as stuck.
-- `wait` shows the episode as `../dispatch-results/` measures it: the age from
-  its first report and its first estimate, also for a local child whose turn
-  is still open, which stays `working`. A machine's child in an open turn
-  shows its last delivered note.
+- `wait` gives the start time, age, optional estimates and `on`, the work
+  the child named. `lastOutputAt` is the newest known command output time
+  in Unix milliseconds, or null. Each command can have its own time.
+  For a local child this includes an open turn, which stays `working`.
+  For a remote child the hub shows the last delivered facts. A live command
+  can be silent for hours. The lead chooses when to look again.
 - `lastProgressAt` is the last usage update this server saw. It is kept in
   memory, so after a restart it is the last report or idle time.
 - A remote member's `model` is null: the hub holds no record of that session.
@@ -147,13 +145,18 @@ refreshed by the wait poll, so a wait whose work just ended can still read
 
 ### Why an outdated summary stays visible
 
-The summary is written from the lead's news and decisions, with the open squads
-and the latest worker reports as context, not as the current state. A fingerprint of the
-lead's input, including the requested UI locale, and the fact cursor travel with
-the summary.
-`summaryOutdated` marks the last success if either changed, a source is stale or
-an older summary lacks a fingerprint. `refresh.needed` compares the same inputs
-and requires something to summarize. Incomplete sources prevent a start.
+Overview uses the same current board as `lead.board` (6,000 characters).
+The `basis` column stores a fingerprint of work states, the language, decision
+sequence, open card revisions and the latest 4 published assistant IDs. The
+previous hex fingerprint has no cursors, so its first refresh starts with the
+current records. Elapsed time and spend alone cannot trigger a rewrite.
+Only new current decisions (latest 8), newly published replies and new or
+changed open questions contribute excerpts. Together they get 4,800 characters
+so a long transcript cannot make a short update expensive. Only a refresh reads
+the marked assistant messages by ID. Activity and old news stay out. A locale
+change with no new excerpts can use the previous text for translation.
+`summaryOutdated` marks the last success when inputs change or a source is stale.
+`refresh.needed` requires something to summarize. Incomplete sources prevent a start.
 Each success stores the start time, fingerprint and fact cursor of its input.
 Changes during generation stay pending for the next visible Overview refresh,
 at least 15 minutes after the attempt started. Failures keep the previous success.
@@ -186,7 +189,7 @@ from `lead.overview` as directions.
 on Overview, refresh or strategy returns direction previews (including results,
 stats, linked pool IDs and machine-qualified session labels). `directionId` reads one complete
 direction or null. With `compact: true`, `before` returns just the decision
-page. A successful brief write emits `openchamber:lead-brief-changed` for that
+page. A brief file change emits `openchamber:lead-brief-changed` for that
 session independently of statistics.
 
 ### Why activity changes reuse history
@@ -307,7 +310,12 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   its owner engaged after idle without adding a running agent. Subagent turns
   count through session status. Only observed execution advances time.
   Passive watches, estimates, timers and human requests alone add none.
-  Remote jobs are event-only. A failed job read is unknown. The separate
+  Remote jobs are event-only. A disconnect makes the affected owners'
+  activity uncertain for that machine until reconnect, its next job event,
+  or one refresh interval (60 seconds). Each machine clears its own gap
+  and rechecks the affected leads. Without this limit a machine that never
+  returns would prevent all later last-stop alerts, even for local work.
+  A failed local job read is unknown. The separate
   dispatch wait watchdog uses wall time for registered waits even when the
   team clock is stopped. It does not judge whether a live dependency progressed.
 - The journal retains review records. Recommendations must cite known evidence.
@@ -342,28 +350,20 @@ page and lets other clients pay only for the digest they already show.
   `openchamber_report` allow rule it copied (`dropInheritedReportRule`), and the
   UI never counts a session with a parent as a lead. A fork drops the
   mark through `sourceOwnedLinksPatch`.
-- The brief is one markdown file per lead in `<data-dir>/leads/<id>.md`,
-  outside the repository and outside Project knowledge. It has a free part
-  (goal, outcomes, rules) and, below a marker comment, one `### id` section per
-  strand of work (`brief-document.ts`). `brief` replaces the free part whole and
-  `edits` (`{ find, replace }`, each `find` exactly once, in order) changes it;
-  `strands` sets a strand whole or closes it by id. A file without the marker is
-  all free part, so a brief written before strands reads and edits as it did.
-  Agents are told 600 characters per strand and 12,000 per file; a call is
-  refused from 900 and 14,000, because models cannot count characters and exact
-  limits were over half of all failed calls. Digest texts follow the same rule.
-  One call is one write: a failed edit, strand or limit is refused
-  with nothing written. A missing file reads as "no brief yet"; a failed read
-  is never an empty brief: the knowledge sync then leaves the entry the session
-  holds. `session.deleted` removes the file; archiving keeps it, so a restored
-  lead has its brief. Every `lead.brief` answer carries the file's path as
-  `file`, so the transcript card can open it in the Files viewer for the user.
-- A heading the user writes by hand into the strands part, with what is under
-  it, joins the free part, so replacing a strand cannot drop it.
-- Every `lead.brief` answer says how full the brief is and which strands are
-  largest, and from 9,000 characters a write asks the lead to condense.
+- Only the lead edits `<data-dir>/leads/<id>.md` on its own machine, using
+  ordinary file tools. The brief holds the goal, agreed outcomes, rules and
+  corrections to how the lead works. `lead.board` holds work status.
+  `lead.brief` takes no arguments. It returns `file` even before creation,
+  `empty`, `length` in Unicode code points including whitespace, `limit`
+  and `excess`. Above 12,000 characters the action and the instruction entry
+  warn with the actual count and excess. The full text remains available.
+- Older files retain their original work notes on disk. `brief-document.ts`
+  hides generated blocks after the old marker from the panel, instructions
+  and review. A heading outside the generated format ends the hidden section.
+  The lead can read those blocks in the original file. A heading alone
+  in an unmarked file has no special meaning.
 - The agent-tool callback refuses unknown field names in `lead.brief` and
-  `lead.digest`, including inside edits, strands and question cards,
+  `lead.digest`, including inside question cards,
   before the lead action can write. The call's own scope (`sessionId`,
   `directory`, `projectId`) and empty fillers for shared fields pass.
   Top-level refusals retain the hints for old digest fields. The control
@@ -372,25 +372,26 @@ page and lets other clients pay only for the digest they already show.
   (`agent-tool-plugin.ts`); a direct call gets the `ok: false` envelope. OpenCode
   also marks as a script call the one it recovers when a model calls a Code
   Mode tool directly; a refusal there is a failed call with the same message.
-- The `openchamber.lead-brief` entry holds the brief as it stood when the
-  lead's current stretch of conversation began, kept in `<id>.entry.md` (empty
-  when there was no brief yet). A `lead.brief` call does not touch it, and
-  `lead.brief` calls for one lead run one at a time; every compaction (the plugin hook calls
-  `/lead-compaction` on each one) brings it up to the current brief. A
-  compaction of a session that is no lead drops the copy, so marking it again
-  starts from the current brief.
-- The digest is `{ questions, tracks, news, suggestions, updatedAt }` in
+- `brief-store.ts` watches the directory so replacing a file keeps updates
+  working. It groups events for the same file over 40 ms. A change updates
+  `openchamber.lead-brief` and tells the panel to reread. A regular knowledge
+  sync and the compaction hook also read the current file. A missing file
+  clears the text but keeps both paths. A failed read preserves the previous
+  instruction. Archiving keeps the files. Session deletion removes them and
+  any obsolete `<id>.entry.md` snapshot.
+- The digest is `{ questions, tracks, suggestions, updatedAt }` in
   session metadata, so every client gets it through the metadata broadcast. A
   question is `{ id, title, about, question, options: [{ label, effect? }],
-  recommended?, sessionId?, at }`, a track `{ id, title, line, sessionId? }`,
-  a news line `{ text, at }`. The UI reads this shape
+  recommended?, sessionId?, at }`, a track `{ id, title, line, sessionId? }`.
+  The UI reads this shape
   (`packages/ui/src/lib/sessionLead.ts`); the limits are `DIGEST_LIMITS`.
 - `lead.digest` changes parts of the digest and keeps what the call leaves
   out: `questions` sets or replaces one by id or closes it with
-  `{ id, close: true }`, `news` appends lines (a line equal to a stored one,
-  ignoring case and spacing, is skipped; the newest 30 stay), `suggestions`
-  replaces the list. `strands` is refused here; it belongs to `lead.brief`.
-  Without any of the three the call returns the open digest and
+  `{ id, close: true }`, `suggestions` replaces the list. An older lead can
+  still send `news`: the server reports that it ignored the field, saves any
+  other changes and preserves historical news in metadata. Reading the digest
+  omits news so the lead does not resume writing it after compaction.
+  Without parameters the call returns the open digest and
   writes nothing. One call is one write: a question without `about` or with
   one under 40 characters, fewer than 2 options, a recommendation that is no
   option label, a field over its limit, an id named twice, more than 12 open
@@ -401,8 +402,7 @@ page and lets other clients pay only for the digest they already show.
 - The server sets a question's `at` when its id is first stored and keeps it
   when the lead sets the same card again unchanged. A changed card, or one set
   again after the user answered it, gets a new `at`: `id` and `at` together
-  name the revision the user saw. It also stamps each news line and
-  `updatedAt`.
+  name the revision the user saw. Each write stamps `updatedAt`.
 - `lead.answered` names the revisions the user answered as `<id>@<at>`. A
   question is answered only when its own `<id>@<at>` is listed, so an answer
   to an older revision never hides a card the lead asked again. Only the
@@ -528,8 +528,8 @@ carry the results and the proof.
 ### Why the digest is metadata and not part of the brief entry
 
 OpenCode resends an instruction entry's whole value whenever it changes. A
-digest inside the brief entry would resend up to 12,000 characters each time
-the lead updates a line of status. The digest is what the user reads, so it
+digest inside the brief entry would resend the whole brief each time
+the lead changes a question. The digest is what the user reads, so it
 lives where the UI already gets live session state.
 
 ### Why sleep compaction writes its own note and not a model summary
@@ -625,18 +625,6 @@ caught a mistake its worker had reported as clean. The user can still say
 "do it yourself". Refusals are a rule in the text and never a ceiling on
 what a child's agent may do: users give their subagents permissions on
 purpose.
-
-### Why a lead's "keep waiting" carries a deadline
-
-In a live run a worker asked "keep waiting for the slow service, or ship
-without its data?" and the lead answered "keep waiting" with no limit, then
-told the worker to stay idle when the server reported the wait as far past
-its estimate. The goal stood unfinished for over an hour and the user was
-never asked. Whether a result may ship without an awaited part, and how long
-to wait for it, changes what the user gets, so it is theirs; a wait the lead
-does extend has a deadline and a next step. The server's overdue notice
-tells the child to find the cause, and the rules tell the lead not to
-countermand that.
 
 ### Why leads ask about models by default
 
@@ -768,13 +756,10 @@ Activity and it may hold what the user should not have to read.
 ### Why the lead is woken by exception and looks at its own cadence
 
 Every report used to start a lead turn, so the lead's attention followed its
-agents' turn ends. Now an agent wakes it in two cases: it stopped, or it needs a
-decision (`../watch/`). A decision comes at once; agents and squads that stop
-within 2 minutes arrive as one message that says who left no result.
-What reports cannot show (idleness, the age of a wait, spend) the lead reads
-in `lead.board` when woken and at moments it sets with a timer wait. The
-server still checks in with a child whose wait runs long
-(`../dispatch-results/`), so the lead needs no watchdog over single agents.
+agents' turn ends. Blocking questions, missing results and the last work
+stopping now wake it automatically (`../watch/`). A lead can ask to wake
+on completion in the assignment itself, or set an alarm for later. It reads
+`lead.board` when it needs the other results, waiting times and spend.
 A script wait remains for a condition only
 the lead can name. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check
@@ -820,20 +805,14 @@ the full history is one of the lead rules (`leadGuidance`), so it holds after
 any compaction. The history read starts from the last turns, because a lead
 lives for weeks and reading all of it into the context would refill it.
 
-### Why the brief entry changes only at compaction and not on every lead.brief
+### Why a brief edit updates instructions immediately
 
-OpenCode appends a changed entry to the conversation in full, so a lead that
-rewrites its brief each turn would carry a copy of up to 12,000 characters per
-turn until the next compaction. The lead's own `lead.brief` calls (the whole
-text or the edits) are already in its conversation, so the entry only has to
-be right where that history ends: at a compaction. The entry says it is the
-brief as the stretch began and that later calls changed it.
-
-### Why strands are units and not part of the free text
-
-Find/replace makes adding cheap and removing expensive: to drop a paragraph a
-lead has to quote it back, so briefs grew into logs up to the limit. A strand
-is replaced or closed by id, and its size bound leaves no room for a history.
+Waiting for compaction left the lead with outdated user corrections. Before
+the board took over status, 88% of brief writes tracked work. Keeping status
+on the board and decisions in their own entry cuts repeated copies. OpenCode
+adds the whole changed value to history. A 1,000-byte ASCII brief measured
+1,423 bytes with both example paths and the instructions. Path lengths vary.
+Comparing the entry before writing means an unchanged sync adds zero bytes.
 
 ### Why only the lead actions throw inside a script
 

@@ -99,7 +99,6 @@ const sleepThreshold = (window: number | null) => (
   window === null ? SLEEP_COMPACTION_MIN_TOKENS : Math.min(SLEEP_COMPACTION_MIN_TOKENS, window * SLEEP_COMPACTION_WINDOW_SHARE)
 );
 
-const SLEEP_NEWS_LINES = 5;
 
 const formatList = (items: readonly string[]) => items.map((item) => `- ${item}`).join('\n');
 
@@ -113,7 +112,6 @@ export const sleepSummaryText = ({ sessionId, digest, children }: { sessionId: s
     if (digest.questions.length > 0) {
       sections.push(`Question cards waiting on the user, as the digest last had them (lead.digest without arguments returns them in full):\n${formatList(digest.questions.map(({ id, title, recommended }) => `${id}: ${title}${recommended ? ` (you recommended: ${recommended})` : ''}`))}`);
     }
-    if (digest.news.length > 0) sections.push(`The last news you wrote for the user:\n${formatList(digest.news.slice(-SLEEP_NEWS_LINES).map(({ text }) => text))}`);
     if (digest.suggestions.length > 0) sections.push(`Work you offered the user next:\n${formatList(digest.suggestions)}`);
   } else {
     sections.push('The digest was never written.');
@@ -240,7 +238,7 @@ export const createSessionLeadRuntime = ({
     if (isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
     const lead = readLead(await readSessionMetadata(sessionId, { directory }));
     if (!lead) return;
-    const hasBrief = await briefs.read(sessionId).then((brief) => brief !== null, (error: Error) => {
+    const hasBrief = await briefs.read(sessionId).then((brief) => Boolean(brief?.trim()), (error: Error) => {
       warn('[session-lead] could not read the brief before sleeping; the model writes the summary:', error.message);
       return false;
     });

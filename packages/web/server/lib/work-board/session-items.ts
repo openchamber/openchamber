@@ -1,16 +1,16 @@
 import type { createTeamStatus } from '../session-lead/team-status.js';
-import { minutesBetween, oneLine, type BoardItem, type Cause, type Placed } from './contracts.js';
+import { minutesBetween, oneLine, waitingFor, type BoardItem, type Cause, type Placed } from './contracts.js';
 
 export type Team = Awaited<ReturnType<ReturnType<typeof createTeamStatus>>>;
 type Member = Team['members'][number];
 
 const SETTLING_MS = 2 * 60_000;
 
-const waitText = ({ wait }: Member) => {
-  if (!wait) return null;
-  const what = wait.for ?? (wait.running.length ? wait.running.join(', ') : 'its own work');
-  const age = wait.ageMinutes === null ? '' : `, ${wait.ageMinutes} min so far`;
-  return `waits for ${oneLine(what, 160)}${age}, ${wait.firstEstimate === null ? 'no estimate given' : `first estimate ${wait.firstEstimate} min`}`;
+const waitText = ({ state, wait, stateSince, subtree }: Member) => {
+  if (!wait && state !== 'waiting') return null;
+  const what = wait?.for || wait?.running.join(', ') || (subtree.active ? 'child sessions' : 'background work');
+  const since = wait?.since ?? (state === 'waiting' ? stateSince : null);
+  return waitingFor(what, since, wait?.lastOutputAt);
 };
 
 const waitCause = ({ wait }: Member): Cause | undefined => wait && {
@@ -36,7 +36,7 @@ const place = (member: Member, now: number): Placed => {
   switch (state) {
     case 'blocked': return { state: 'needs decision', since, why: 'waits for an answer or an approval in its session', cause: { code: 'asksInSession' } };
     case 'needs-decision': return { state: 'needs decision', since, why: report, cause: { code: 'needsLead' }, said: report };
-    case 'working': case 'waiting': return { state: 'working', since, stuck: member.hung, why: waitText(member), cause: waitCause(member) };
+    case 'working': case 'waiting': return { state: 'working', since, why: waitText(member), cause: waitCause(member) };
     case 'done': return { state: 'submitted', since, why: report, cause: { code: 'toJudge' }, said: report };
     case 'failed': return { state: 'stopped', since, why: `failed: ${report ?? 'no reason given'}`, cause: { code: 'failed' }, said: report };
     case 'unknown': return { state: 'working', since: lastReport?.at ?? null, why: 'state not confirmed yet, its machine has not answered', cause: { code: 'machineSilent' } };

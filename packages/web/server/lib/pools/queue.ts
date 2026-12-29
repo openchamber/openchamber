@@ -263,7 +263,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         }
         pool.tasks[index] = { ...task, worker: undefined, title: undefined, phases: undefined, phaseIndex: undefined,
           verifies: undefined, followUp: undefined, linkedFinding: undefined, maxRework: undefined, requireAcceptance: undefined,
-          dependencyConditions: undefined, acceptance: undefined, ...replacement };
+          dependencyConditions: undefined, acceptance: undefined, authority: undefined, ...replacement };
       }
       if (input.limit) pool.limit = input.limit;
       validate(pool);
@@ -457,9 +457,9 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
   const phase = item.phases?.[item.phaseIndex ?? 0];
   const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
   return [
-    'You are a squad worker. Complete only this assignment. Ask the owner for decisions, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once.',
-    'Submit openchamber_report. While a background job runs, report state waiting with a summary. Include minutes for the expected duration of a background job. Interim reports take only state, summary and optional evidence, plus minutes for waiting.',
-    'After all jobs end, use state done for completed work. Give a short summary and evidence. Findings are observations [{id,title,detail}]. A study can succeed with findings. For a verdict use outcome pass, fail or partial. A negative audit is done with outcome fail. Use state failed without a verdict for a technical failure. For a decision send state needs-decision and question. Plain text never submits a report.',
+    'You are a squad worker, and this assignment is yours to finish. Decide what it leaves open the way its outcome points, and name each choice that matters in your report. Keep a question for a real fork: a choice the owner would judge differently from you, or one the assignment says is not yours; it goes to the owner, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once.',
+    'Submit openchamber_report. While a background job runs, report state waiting with a summary of what you wait for. You may name the jobs in waitingOn; left out, the wait is bound to everything you run. An estimate in minutes is optional and nothing depends on it. A progress report takes only state, summary and optional evidence.',
+    'After all jobs end, use state done for completed work: done is about the whole assignment, not a finished step. Give a short summary and evidence. Findings are observations [{id,title,detail}]. A study can succeed with findings. For a verdict use outcome pass, fail or partial. A negative audit is done with outcome fail. Use state failed without a verdict for a technical failure. For a decision send state needs-decision and question. Plain text never submits a report.',
     `To request another worker, finish your jobs and send openchamber_report with state:"needs-decision". If the tool lists help, include summary and help:{task:"specific subtask and expected result",reason:"why another worker is needed"}. Otherwise use question:"${helpPrefix} specific subtask and expected result" and summary:"why another worker is needed". End the turn. Only the owner assigns help. Continue from Owner answer and Inputs when resumed.`,
     item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
       : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request.',
@@ -472,7 +472,8 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     messagePrompt(pool, item), artifactPrompt(fence),
     `Goal: ${pool.goal}`, `Role: ${profile.name}. ${profile.instructions ?? ''}`,
     `Available roles: ${pool.roles.map(r => r.name).join(', ')}. Existing keys: ${pool.tasks.map(t => t.key).join(', ')}`,
-    `Task ${item.key}: ${item.brief}`, `Acceptance: ${item.acceptance ?? 'Report evidence of your result.'}`,
+    `Task ${item.key}: ${item.brief}`, item.authority ? `You decide: ${item.authority}` : '',
+    `Acceptance: ${item.acceptance ?? 'Report evidence of your result.'}`,
     `Owner answer: ${item.answer ?? ''}`, taskInputs(pool, item),
     `Shared facts: ${JSON.stringify(recent)}`,
     `During this task use openchamber squad.knowledge with squadId "${shownId(pool.poolId)}" and squad:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. Active workers receive batched updates. Write a fact only if it is a rule, path or measured number another task needs. Query for it first and skip it if someone already wrote it. An empty knowledge list is fine.`,
@@ -668,7 +669,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     item.state = 'blocked';
     const help = item.continueAfterQuestion && item.history?.at(-1)?.requestedHelp;
     ask(pool, item, failure, help
-      ? `Decide whether the extra work is justified within the agreed scope and models. Use squad.answer with squadId and squad:{key:"${item.key}",attempt:${item.attempts},decision:"approve" or "decline",reason}. To assign it, include helper:{key,brief,role?,resources?,acceptance?} on approval with a new key. The worker resumes with its result. Otherwise include the result or next steps in reason.`
+      ? `Decide whether the extra work is justified within the agreed scope and models. Use squad.answer with squadId and squad:{key:"${item.key}",attempt:${item.attempts},decision:"approve" or "decline",reason}. To assign it, include helper:{key,outcome,authority,role?,resources?,acceptance?} on approval with a new key. The worker resumes with its result. Otherwise include the result or next steps in reason.`
       : 'Use squad.answer with squadId and squad:{key,answer}.');
     return;
   }

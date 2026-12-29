@@ -70,9 +70,9 @@ const parseReport = (input: ControlInput) => {
     }))];
     throw new OpenChamberControlError(`${fields.map((field) => FIELD_RULES[field]).join('; ') || 'The report could not be read'}. ${AGAIN}`, 400);
   }
-  const { state, waitingFor, minutes, question } = parsed.data;
-  if (state === 'waiting' && (waitingFor === undefined || minutes === undefined)) {
-    throw new OpenChamberControlError(`waiting needs waitingFor, what will wake this session, and minutes, how long that should take. ${AGAIN}`, 400);
+  const { state, waitingFor, question } = parsed.data;
+  if (state === 'waiting' && waitingFor === undefined) {
+    throw new OpenChamberControlError(`waiting needs waitingFor, what will wake this session. ${AGAIN}`, 400);
   }
   if (state === 'needs-decision' && question === undefined) {
     throw new OpenChamberControlError(`needs-decision needs question: the decision you need, in plain text. ${AGAIN}`, 400);
@@ -119,7 +119,8 @@ export const createSessionReport = ({ updateSessionMetadata, readSession, readLa
       },
     } : null), { directory });
     if (!changed) throw refuse();
-    if (bound) return { accepted: true, state, waitingOn: bound.map(describeItem), note: 'Accepted. You are woken when one of these ends or is gone. End your turn now.' };
+    if (bound?.length) return { accepted: true, state, waitingOn: bound.map(describeItem), note: 'Accepted. You are woken when one of these ends or is gone. End your turn now.' };
+    if (bound) return { accepted: true, state, note: 'No running work found. You will get one check-in if nothing wakes you. End your turn now.' };
     return { accepted: true, state, note: 'Accepted. End your turn now.' };
   };
 

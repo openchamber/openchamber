@@ -16,7 +16,7 @@ export const LINK_PARAMETER = {
 
 const project = ['projectId', 'directory'];
 const session = [...project, 'sessionId'];
-const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult', 'answerNow'];
+const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult', 'answerNow', 'wakeOnDone'];
 const checkout = ['worktree', 'branch', 'startRef', 'existingBranch', 'folder'];
 const task = [...project, 'taskId', 'target'];
 const target = ['ref', 'selector'];
@@ -34,7 +34,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],
   'session.track': ['sessionId'],
-  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'lead', 'target'],
+  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'outcome', 'authority', 'lead', 'target'],
   'session.send': [...session, ...dispatch],
   'session.fork': [...session, ...dispatch, 'messageId'],
   'session.status': session,
@@ -50,12 +50,12 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'wait.start': ['source', 'args', 'waitId'],
   'wait.stop': ['waitId', 'url'],
   'work.name': ['sessionId', 'title', 'branch'],
-  'lead.brief': [...session, 'brief', 'edits', 'strands'],
+  'lead.brief': [],
   'lead.publish': [],
   'lead.board': ['item', 'judged'],
   'lead.team': [],
   'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'before'],
-  'lead.digest': [...session, 'questions', 'news', 'suggestions'],
+  'lead.digest': [...session, 'questions', 'suggestions'],
   'file.open': ['path', 'directory'],
   'folder.list': project,
   'folder.create': [...project, 'name', 'parentId'],
@@ -194,6 +194,7 @@ export const unknownParameterError = (
   for (const entry of Object.entries(input)) {
     const [key, value] = entry;
     if (key === 'action' || value === undefined) continue;
+    if (action === 'lead.digest' && key === 'news') continue;
     if (!names.includes(key)) {
       const placeholder = value === null || value === '' || value === false
         || (Array.isArray(value) && value.length === 0)

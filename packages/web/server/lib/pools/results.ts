@@ -113,7 +113,7 @@ export function taskResults(pool: Pool, statuses: TaskStatus[], query: z.infer<t
     const record = evidenceFor(item, attempt);
     const row = item.history?.find(entry => entry.attempt === attempt);
     const selected = row ? {
-      title: task.title, role: task.role, brief: task.brief, acceptance: task.acceptance,
+      title: task.title, role: task.role, brief: task.brief, authority: task.authority, acceptance: task.acceptance,
       attempts: item.attempts, worker: row.worker, model: row.model, machine: row.machine, sessionId: row.sessionId,
       startedAt: row.startedAt, finishedAt: row.finishedAt, spent: row.spent, context: row.context, history: [row], ...record,
       waitingFor: undefined,

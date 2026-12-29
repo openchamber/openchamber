@@ -10,6 +10,8 @@ import { createLeadActions } from '../session-lead/actions.js';
 import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
 import { createFakeOpenCode } from '../workflows/agent-session.test-support.js';
 import { createPoolServer } from './server.js';
+import { createWatchRuntime } from '../watch/runtime.js';
+import { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 
 // Each session has its own transcript. A follow-up keeps the original idle records.
 function workers() {
@@ -39,18 +41,36 @@ function workers() {
   return { local, prompts, sessions, notes: owner.state.notes };
 }
 
-async function runSquad(tasks, scenario, limit = 2) {
+async function runSquad(tasks, scenario, limit = 2, lead = false) {
   const dataDir = mkdtempSync(join(tmpdir(), 'squad-flow-'));
   const { local, prompts, notes, sessions } = workers();
   const owner = 'ses_owner';
   const client = () => ({ session: { get: async ({ sessionID }) => ({
-    id: sessionID, location: { directory: dataDir }, metadata: sessions.get(sessionID)?.state.metadata,
+    id: sessionID, location: { directory: dataDir }, metadata: lead && sessionID === owner
+      ? { openchamber: { lead: { at: 1 } } } : sessions.get(sessionID)?.state.metadata,
   }) } });
-  const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), () => {});
+  const instructions = new Map();
+  const knowledge = createSessionKnowledgeRuntime({
+    readSessionMetadata: async id => sessions.get(id)?.state.metadata,
+    instructionEntries: {
+      put: async (id, _, key, value) => instructions.set(`${id}:${key}`, value),
+      remove: async (id, _, key) => instructions.delete(`${id}:${key}`),
+    },
+  });
+  const watchRuntime = lead ? createWatchRuntime({
+    dataDir, archiveState: async () => 'active', readUsage: async () => null, recordReport: () => {},
+    lead: { known: id => id === owner, check: async id => id === owner },
+    send: async message => notes.push(message), readWork: async (id, requested) => runtime.work(id, requested),
+  }) : undefined;
+  const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), (id, pool) => {
+    if (pool.running) watchRuntime?.started(id);
+    watchRuntime?.reports.check(id);
+  },
+    undefined, undefined, watchRuntime?.reports.acceptNote, lead ? { readTeamRules: async () => 'Use a scratch folder.', syncTeam: knowledge.syncTeam } : undefined);
   let runtime = open();
   const poolRuntime = { executeAction: (...args) => runtime.executeAction(...args), readCaller: (id) => runtime.readCaller(id),
     details: (...args) => runtime.details(...args) };
-  const control = createOpenChamberControlService({ poolRuntime });
+  const control = createOpenChamberControlService({ poolRuntime, watchRuntime });
   const tools = createAgentToolRuntime({ crypto, fsPromises, path, instanceDir: dataDir, executeAction: control.execute });
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const tick = () => vi.advanceTimersByTimeAsync(5000);
@@ -61,9 +81,9 @@ async function runSquad(tasks, scenario, limit = 2) {
     await tick();
   };
   try {
-    const { squadId } = await runtime.executeAction('squad.create', { squad: {
+    const { squadId } = await control.execute('squad.create', { squad: {
       goal: 'Prepare release', approvedModels: ['fixture/approved'], tasks, limit,
-    } }, owner);
+    } }, dataDir, { contextSessionId: owner });
     const act = async (action, squad, worker) => {
       const tool = action === 'report.send' ? 'openchamber_report' : 'openchamber';
       if (worker) expect(isActionDenied(worker.session.state.permissions, tool)).toBe(false);
@@ -82,14 +102,84 @@ async function runSquad(tasks, scenario, limit = 2) {
       await tick();
     };
     await tick();
-    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle });
+    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions });
   } finally {
+    watchRuntime?.stop();
     runtime.shutdown();
     local.stop();
     vi.useRealTimers();
     rmSync(dataDir, { recursive: true, force: true });
   }
 }
+
+it.each([true, false])('tells the lead when a worker gives no report after its one reminder (named job: %s)', explicit => runSquad([
+  { key: 'build', outcome: 'Build', authority: 'Choose tools' },
+  { key: 'review', outcome: 'Review', authority: 'Choose tests' },
+], async ({ prompts, notes, act, tick }) => {
+  const [worker] = prompts;
+  const { session } = worker;
+  const wait = { state: 'waiting', summary: 'Building' };
+  if (explicit) wait.waitingOn = ['job_1'];
+  session.state.jobs = [session.job()];
+  await act('report.send', wait, worker);
+  session.reportTurn('Building', 'waiting');
+  Object.assign(session.state.records[1].content[1].state.input.parameters, wait);
+  await tick();
+  session.state.jobs = [];
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(session.state.notes).toMatchObject([{ description: 'Status check' }]);
+  session.endTurn('I checked the output.');
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(session.state.notes).toHaveLength(1);
+  expect(await act('squad.status')).toMatchObject({ running: 1, tasks: [{ state: 'blocked' }, { state: 'running' }] });
+  expect(notes).toMatchObject([{ text: expect.stringContaining('without submitting a final report') }]);
+}, 2, true));
+
+it('a lead hears the task it chose, a blocking question and the final stop, without a squad completion message', () => runSquad([
+  { key: 'build', outcome: 'Build', authority: 'Choose tools', wakeOnDone: { note: 'Check package' } },
+  { key: 'review', outcome: 'Review', authority: 'Choose tests' },
+], async ({ prompts, notes, act, report, idle, tick }) => {
+  await report(prompts[0], 'Built 5 packages');
+  await idle(prompts[0]);
+  expect(notes.map(n => n.text)).toEqual([expect.stringContaining('Check package')]);
+  expect(notes[0].text).toContain('Built 5 packages');
+  await act('report.send', { state: 'needs-decision', summary: 'Need a target', question: 'Which target?' }, prompts[1]);
+  await idle(prompts[1]);
+  await tick();
+  expect(notes).toHaveLength(2);
+  expect(notes[1].text).toContain('Which target?');
+  await act('squad.answer', { key: 'review', answer: 'Linux' });
+  await tick();
+  await report(prompts[2], 'Reviewed Linux');
+  await idle(prompts[2]);
+  await tick();
+  expect(notes).toHaveLength(3);
+  expect(notes[2].text).toContain('last work');
+}, 2, true));
+
+it('keeps the lead’s delegation across restart and replaces authority when a named worker takes another task', () => runSquad([
+  { key: 'audit', outcome: 'Identify broken imports before release', authority: 'Choose the audit method', worker: 'author' },
+], async ({ prompts, act, report, idle, instructions, tick, restart }) => {
+  const [worker] = prompts;
+  expect(worker.text).toContain('Identify broken imports before release');
+  expect(worker.text).toContain('You decide: Choose the audit method');
+  expect(instructions.get(`${worker.id}:openchamber.team-rules`)).toBe('Use a scratch folder.');
+  expect(instructions.get(`${worker.id}:openchamber.authority`)).toContain('Choose the audit method');
+  await expect(act('squad.enqueue', { tasks: [{ key: 'fix', brief: 'Edit files' }] })).rejects.toThrow(/outcome.*authority/);
+  await act('squad.enqueue', { tasks: [{ key: 'fix', outcome: 'Resolve broken imports', authority: 'Choose a fix', worker: 'author', dependsOn: ['audit'] }] });
+  await act('squad.configure', { tasks: [{ key: 'fix', acceptance: 'Imports work' }] });
+  await report(worker, 'Found a broken import');
+  await idle(worker);
+  await tick();
+  expect(prompts[1].id).toBe(worker.id);
+  expect(instructions.get(`${worker.id}:openchamber.authority`)).toBe('You decide: Choose a fix');
+  await report(prompts[1], 'Imports work');
+  await idle(prompts[1]);
+  await restart();
+  expect((await act('squad.result', { key: 'fix' })).tasks[0]).toMatchObject({
+    brief: 'Resolve broken imports', authority: 'Choose a fix', outcome: 'pass', acceptance: 'Imports work',
+  });
+}, 1, true));
 
 it('lets only the owner assign help and resumes with evidence or a refusal on one shared slot', () => runSquad([
   { key: 'build', brief: 'Build package', resources: ['checkout'] },

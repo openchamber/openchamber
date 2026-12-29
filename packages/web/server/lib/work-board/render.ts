@@ -1,12 +1,9 @@
 import { minutesBetween, oneLine, type Board, type BoardItem, type ItemState, type List } from './contracts.js';
 
 export const BOARD_LIMIT = 6000;
-const SUMMARY_LIMIT = 1500;
 const SECTION_ROOM = 600;
 const MORE_ROOM = 40;
 const WHY_SHOWN = 170;
-const NAMED = 4;
-const NAMED_LIMIT = 260;
 const FINISHED_SHOWN = 5;
 const LIST_LIMIT = 24_000;
 
@@ -71,11 +68,6 @@ const section = (title: string, items: BoardItem[], now: number, room: number, {
   return lines.join('\n');
 };
 
-const counted = (board: Board) => {
-  const { decisions, judge, finished, stopped, working } = groups(board);
-  return `${[`${judge.length} to judge`, ...(finished.length ? [`${finished.length} finished`] : []), `${stopped.length} stopped or stuck`, `${decisions.length} need a decision`, `${working.length} working`].join(', ')}.`;
-};
-
 const gaps = ({ complete, unread }: Board) => [
   ...(complete ? [] : ['The server is still reading sessions, so some states may be missing. Read the board again in a minute.']),
   ...unread.map((what) => `Could not read ${what}. They are missing here, not finished.`),
@@ -124,22 +116,6 @@ export const listText = (board: Board, list: List) => {
   const notes = gaps(board);
   const room = LIST_LIMIT - notes.join('\n\n').length - 2;
   return [text.length > room ? section(title, items, board.at, room, { short: true, rest }) : text, ...notes].join('\n\n');
-};
-
-export const summaryText = (board: Board) => {
-  const { decisions, stopped, judge, finished } = groups(board);
-  const named = (label: string, items: BoardItem[]) => {
-    if (!items.length) return [];
-    const texts = items.slice(0, NAMED).map(({ id, why }) => `${id}${why ? ` (${oneLine(why, 80)})` : ''}`);
-    while (texts.length > 1 && texts.join('; ').length > NAMED_LIMIT) texts.pop();
-    const more = items.length > texts.length ? `; and ${items.length - texts.length} more` : '';
-    return [`${label}: ${texts.join('; ')}${more}.`];
-  };
-  return [
-    counted(board), ...gaps(board), ...named('Need a decision', decisions), ...named('Stopped or stuck', stopped),
-    ...named('Ended unfinished', judge.filter(({ owed }) => owed === 'work')),
-    ...(judge.length || finished.length || decisions.length || stopped.length ? ['Details: lead.board.'] : []),
-  ].join('\n').slice(0, SUMMARY_LIMIT);
 };
 
 export interface ItemDetails {

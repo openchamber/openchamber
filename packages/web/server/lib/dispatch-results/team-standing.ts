@@ -64,18 +64,13 @@ export const createTeamStanding = ({ watchReports, readRemoteTeam, entries, load
     return [...prompted, ...remote];
   };
 
-  const flushWhenNobodyWorks = async (parentSessionId: string) => {
-    try {
-      if (isStopped() || !watchReports?.pendingChildren(parentSessionId).length) return;
-      const standings = await readStandings(parentSessionId);
-      if (!standings || [...standings.local, ...standings.remote].some(isWorking)) return;
-      const team = await withInboxes(standings);
-      if (isStopped() || !team || team.some(isWorking)) return;
-      watchReports.flush(parentSessionId, { everyoneStopped: team.every(({ state, wait }) => state === 'stopped' || wait?.escalated) });
-    } catch (error) {
-      console.warn(`[dispatch-results] could not check whether a session of ${parentSessionId} still works:`, error instanceof Error ? error.message : error);
-    }
-  };
-
-  return { flushWhenNobodyWorks };
+  watchReports?.observeSessions(async (owner) => {
+    const standings = await readStandings(owner);
+    if (!standings || isStopped()) return null;
+    if ([...standings.local, ...standings.remote].some(isWorking)) return true;
+    const team = await withInboxes(standings);
+    if (!team || isStopped()) return null;
+    return team.some(({ state, wait }) => state !== 'stopped' && !wait?.escalated);
+  });
+  return { checkTeam: (owner: string) => watchReports?.check(owner) };
 };

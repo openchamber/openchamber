@@ -14,7 +14,7 @@ const PAGE_MAX = 50;
 const SQUAD_ROUTING = ['action', 'squadId', 'squad', 'directory', 'projectId', 'sessionId'];
 const SQUAD_ACTIONS_WITHOUT_INPUT = ['squad.list', 'squad.status', 'squad.pause', 'squad.resume', 'squad.stop', 'squad.close'];
 const ADDRESSES = ['task', 'tasks', 'agent', 'role', 'group'];
-const TASK_FIELDS = ['key', 'brief', 'title', 'role', 'worker', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp'];
+const TASK_FIELDS = ['key', 'brief', 'outcome', 'authority', 'wakeOnDone', 'title', 'role', 'worker', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp'];
 const WAIT_ARGS = ['minutes', 'hours', 'code', 'note', 'url'];
 const USAGE_PROVIDERS = new Map(Object.entries({ 'claude-agent': 'claude', anthropic: 'claude', openai: 'codex' }));
 
@@ -111,7 +111,6 @@ const questionFields = (question: Fields) => {
 };
 
 const leadFields = (input: Fields) => {
-  if (input.strands !== undefined) input.strands = eachRecord(input.strands, closing);
   delete input.tracks;
   if (input.questions !== undefined) input.questions = eachRecord(input.questions, questionFields);
   return input;
@@ -149,7 +148,7 @@ const waitFields = (input: Fields) => {
   rename(input, 'label', 'note');
   const merged = { ...take(input, input.source === 'pr' ? WAIT_ARGS.filter((name) => name !== 'url') : WAIT_ARGS), ...args };
   rename(merged, 'label', 'note');
-  if (input.source !== 'timer') delete merged.note;
+  if (input.source !== 'timer' && input.source !== 'alarm') delete merged.note;
   if (Object.keys(merged).length > 0) input.args = merged;
   return input;
 };
@@ -201,7 +200,6 @@ const watchFields = (input: Fields) => {
 
 const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
   'lead.board': boardFields,
-  'lead.brief': leadFields,
   'lead.decisions': decisionFields,
   'lead.digest': leadFields,
   'wait.start': waitFields,

@@ -4,20 +4,16 @@ import { OPERATOR_CHILD_NOTE_SOURCE, OPERATOR_CHILD_STATUS_NOTE } from '../openc
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { askedSchema, firstAnswer, owesAnswerNow, placeAsked, wantsAnswerNow } from './asked.js';
 import { ARCHIVED_NOTICE, combinedOutcome, outcomeBody, UNENDED_WAIT_MS } from './result-text.js';
-import { endedLine, endedText, historyNotices, inboxNotices, isLive, watchedItemSchema } from './bound-wait.js';
+import { endedLine, endedText, historyNotices, inboxNotices, isLive, publicWaitItems, watchedItemSchema } from './bound-wait.js';
 import type { ShellState } from './bound-wait.js';
 import type { OwnWork } from './own-work.js';
 import type { SessionReport, WaitNote } from './report.js';
-import { ASKS_LINE, OVER_ESTIMATE_LINE, type ReportCause } from './message.js';
+import { ASKS_LINE, type ReportCause } from './message.js';
 import type { DispatchEntry, DispatchOutcome, DispatchPermissionRule, DispatchResultMessage } from './runtime.js';
 import { cutOffTurn, hasUnendedTurn, realIdleId, turnEndedBy, type FollowedTurn } from './turns.js';
 import { ownerKeyOf } from './remote-owner.js';
 
 export const CHECK_IN_SOURCE = 'openchamber-check-in';
-const CHECK_INS_BEFORE_PARENT = 2;
-const OVER_ESTIMATE_FACTOR = 2;
-const HUNG_FACTOR = 4;
-const HUNG_AFTER_MIN = 120;
 const PASSED_KEPT = 3;
 const MINUTE_MS = 60_000;
 
@@ -26,22 +22,19 @@ const time = z.number().finite().nonnegative();
 const waitingSchema = z.object({
   since: time,
   at: time,
-  minutes: z.number().finite().positive(),
+  minutes: z.number().finite().positive().optional(),
   waitingFor: z.string(),
   summary: z.string(),
   checkIns: z.number().int().nonnegative(),
   first: z.number().finite().positive().optional(),
   reports: z.number().int().positive().optional(),
-  overTold: z.literal(true).optional(),
-  stopAsked: z.literal(true).optional(),
-  asked: z.literal(true).optional(),
   escalated: z.literal(true).optional(),
-  hungTold: z.literal(true).optional(),
   blocked: z.literal(true).optional(),
   on: z.array(watchedItemSchema).optional(),
 });
 
 export const statusEntryFields = {
+  completedAssignment: z.literal(true).optional(),
   reportAt: time.optional(),
   silent: z.literal(true).optional(),
   reminded: z.literal(true).optional(),
@@ -60,7 +53,6 @@ export const statusEntryFields = {
     reason: z.enum(['overdue', 'nothing-runs', 'no-status', 'ended']),
     text: z.string(),
     waitAt: time.optional(),
-    stop: z.literal(true).optional(),
   }).optional(),
 };
 
@@ -138,30 +130,13 @@ const placeReport = (entry: DispatchEntry, report: SessionReport, turns: Followe
   return (entry.afterIdleId ?? null) === null ? 'by-time' : 'passed';
 };
 
-const REMINDER = `You ended your turn without a status. Call ${REPORT_TOOL} with state done, waiting, needs-decision or failed, then end your turn. If you do not have that tool, end your turn again and your answer goes out as it is.`;
+const REMINDER = `You ended your turn without a status. Call ${REPORT_TOOL} with state done, waiting, needs-decision or failed, then end your turn. Without a status your owner will see that you stopped without a result.`;
 
 const minutesSince = (from: number, now: number) => Math.max(0, Math.round((now - from) / MINUTE_MS));
 
-export const overdueAfterMs = (minutes: number) => Math.max(minutes * 1.5, minutes + 10) * MINUTE_MS;
-
 export const firstEstimate = (wait: Pick<Waiting, 'first' | 'minutes'>) => wait.first ?? wait.minutes;
 
-const overEstimateAt = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>) => wait.since + OVER_ESTIMATE_FACTOR * firstEstimate(wait) * MINUTE_MS;
-
-const hungAfter = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>) => wait.since + Math.max(HUNG_AFTER_MIN, HUNG_FACTOR * firstEstimate(wait)) * MINUTE_MS;
-
-export const isHung = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>, now: number) => now >= hungAfter(wait);
-
-export const isOverEstimate = (wait: Pick<Waiting, 'since' | 'first' | 'minutes'>, now: number) => now >= overEstimateAt(wait);
-
-const toldAll = (wait: Waiting) => Boolean(wait.escalated || (wait.overTold && wait.stopAsked));
-
 export const currentWait = ({ episode, waiting }: DispatchEntry): Waiting | undefined => (episode?.openTurn === undefined ? waiting : episode);
-
-export const openTurnDeadline = (entry: DispatchEntry) => {
-  const wait = currentWait(entry);
-  return wait && !toldAll(wait) ? [overEstimateAt(wait)] : [];
-};
 
 const waitFrom = (entry: DispatchEntry, report: SessionReport): Waiting => {
   if (entry.episode?.openTurn === report.at) {
@@ -169,7 +144,7 @@ const waitFrom = (entry: DispatchEntry, report: SessionReport): Waiting => {
     return wait;
   }
   const before = entry.episode ?? entry.waiting;
-  const minutes = report.minutes ?? 30;
+  const minutes = report.minutes;
   const episode = report.episode ?? {
     since: before?.since ?? report.at,
     first: before ? firstEstimate(before) : minutes,
@@ -182,11 +157,10 @@ const waitFrom = (entry: DispatchEntry, report: SessionReport): Waiting => {
     minutes,
     waitingFor: report.waitingFor ?? 'its own work',
     summary: report.summary,
-    checkIns: same?.escalated ? 0 : same?.checkIns ?? 0,
+    checkIns: same?.checkIns ?? 0,
   };
-  if (same?.overTold) wait.overTold = true;
-  if (same?.stopAsked) wait.stopAsked = true;
-  if (same?.hungTold) wait.hungTold = true;
+  if (wait.minutes === undefined) delete wait.minutes;
+  if (wait.first === undefined) delete wait.first;
   if (report.waitingOn) wait.on = report.waitingOn;
   return wait;
 };
@@ -200,20 +174,21 @@ const setWaitAside = (entry: DispatchEntry) => {
 };
 
 const waitNote = (wait: Waiting): WaitNote => {
-  const note: WaitNote = { since: wait.since, at: wait.at, minutes: wait.minutes, first: firstEstimate(wait), reports: wait.reports ?? 1, waitingFor: wait.waitingFor };
+  const note: WaitNote = { since: wait.since, at: wait.at, reports: wait.reports ?? 1, waitingFor: wait.waitingFor };
+  if (wait.minutes !== undefined) note.minutes = wait.minutes;
+  const first = firstEstimate(wait);
+  if (first !== undefined) note.first = first;
   if (wait.escalated) note.escalated = true;
+  if (wait.on) note.on = publicWaitItems(wait.on);
   return note;
 };
 
 const reportCount = ({ reports = 1 }: Waiting) => `${reports} waiting report${reports === 1 ? '' : 's'}`;
 
 const episodeLine = (wait: Waiting, now: number) =>
-  `Waiting ${minutesSince(wait.since, now)} min so far over ${reportCount(wait)}; its first estimate was ${firstEstimate(wait)} min.`;
+  `Waiting ${minutesSince(wait.since, now)} min so far over ${reportCount(wait)}${firstEstimate(wait) ? `; its first estimate was ${firstEstimate(wait)} min` : ''}.`;
 
-const stopText = (wait: Waiting, now: number) =>
-  `You first estimated ${firstEstimate(wait)} minutes for this wait (${wait.waitingFor}); ${minutesSince(wait.since, now)} minutes have passed over ${reportCount(wait)}. Stop polling. Find out why it takes this long, then report needs-decision or failed with the cause and what you need. Report waiting again only when you found the cause and know when it ends; put both in the summary.`;
-
-const waitingLine = ({ waitingFor, minutes }: Pick<Waiting, 'waitingFor' | 'minutes'>) => `Waiting for: ${waitingFor} (about ${minutes} min)`;
+const waitingLine = ({ waitingFor, minutes }: Pick<Waiting, 'waitingFor' | 'minutes'>) => `Waiting for: ${waitingFor}${minutes ? ` (about ${minutes} min)` : ''}`;
 
 const statusHeader = (report: SessionReport) => [
   `Status: ${report.state}`,
@@ -221,13 +196,8 @@ const statusHeader = (report: SessionReport) => [
   ...(report.state === 'needs-decision' && report.question ? [`Question: ${report.question}`] : []),
 ].join('\n');
 
-const checkInText = (reason: 'overdue' | 'nothing-runs', wait: Waiting, now: number) => (reason === 'overdue'
-  ? `You reported waiting for: ${wait.waitingFor}, expected about ${wait.minutes} minutes; ${minutesSince(wait.at, now)} minutes have passed. If that is still how it should be, report waiting again with a new estimate and nothing changes. If the work finished or is no longer needed, stop what you no longer need and report the result.`
-  : `You reported waiting for: ${wait.waitingFor}, but nothing you started is running now that would wake you. Check what happened to it and report where things stand.`);
-
 export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRecheckMs, nothingRunsSince, readInbox, readShell, persist, readOwnWork, createMessageId, buildMessage, postToChild, readChild, writePermissions, isCurrent }: StatusDeliveryOptions) => {
   const endedSince = new Map<string, Map<string, number>>();
-  const shellsChecked = new Set<string>();
   const rotatedCheckIns = new WeakSet<CheckIn>();
   const rotatedStatusNotes = new Set<string>();
 
@@ -268,16 +238,22 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       admitted = false;
     }
     delete entry.checkIn;
+    if (admitted && (checkIn.reason === 'ended' || checkIn.reason === 'nothing-runs')) entry.reminded = true;
     if (admitted && checkIn.waitAt !== undefined && entry.waiting) entry.waiting = { ...entry.waiting, checkIns: entry.waiting.checkIns + 1 };
     await persist([entry.id]);
     console.log(`[dispatch-results] checked in with ${entry.sessionId} (${checkIn.reason})`);
   };
 
-  const sendSavedCheckIn = async (entry: DispatchEntry, child: Pick<WatchedChild, 'report' | 'newestIdleId' | 'records'>) => {
+  const sendSavedCheckIn = async (entry: DispatchEntry, child: Pick<WatchedChild, 'report' | 'newestIdleId' | 'records' | 'active'>) => {
     const { checkIn } = entry;
     if (!checkIn) return;
     const report = unusedReport(entry, child.report);
-    if (checkIn.stop ? !report || report.state === 'waiting' : !report && child.newestIdleId === resolvedCursor(entry, child.records)) return sendCheckIn(entry);
+    if (checkIn.reason !== 'overdue' && !report && child.newestIdleId === resolvedCursor(entry, child.records)) {
+      if (checkIn.reason !== 'nothing-runs') return sendCheckIn(entry);
+      const work = await readOwnWork(entry.sessionId, child.active);
+      if (!work) return;
+      if (!work.running.length && !work.waitsOnAnswer) return sendCheckIn(entry);
+    }
     if (checkIn.waitAt !== undefined && entry.waiting) entry.waiting = { ...entry.waiting, at: checkIn.waitAt };
     delete entry.checkIn;
     await persist([entry.id]);
@@ -414,7 +390,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
   const mintFinalStatus = async (entry: DispatchEntry, child: WatchedChild, turns: FollowedTurn[], notice: string) => {
     const report = unusedReport(entry, child.report);
     const target = turns.at(-1);
-    if (!target || !report || report.state === 'waiting' || !turns.every(({ outcome }) => outcome.state === 'completed')) return false;
+    if (!target || !report || report.state === 'waiting') return false;
     const placement = placeReport(entry, report, turns, child.newestIdleId, child.records);
     if (placement === 'pending' || placement === 'passed' || (placement !== 'by-time' && placement.turn !== turns.length - 1)) return false;
     await deliverReported(entry, child, turns, target, report, notice);
@@ -458,17 +434,18 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
 
   const tellEnded = async (entry: DispatchEntry, child: WatchedChild, wait: Waiting, work: OwnWork) => {
     const on = wait.on ?? [];
+    let changed = false;
     const shells = new Map<string, ShellState>();
-    if (!shellsChecked.has(entry.id)) {
-      let unknown = false;
-      for (const item of on) {
-        if (item.ended || item.kind !== 'shell' || !item.directory || !isLive(item, work.items)) continue;
-        const state = await readShell(item.id, item.directory);
-        if (state === null) unknown = true;
-        else if (state === 'gone' || state.status !== 'running') shells.set(item.id, state);
+    await Promise.all(on.map(async (item) => {
+      if (item.ended || item.kind !== 'shell' || !item.directory) return;
+      const state = await readShell(item.id, item.directory);
+      if (!state) return;
+      if (state === 'gone' || state.status !== 'running') shells.set(item.id, state);
+      if (state !== 'gone' && state.lastOutputAt !== undefined && item.lastOutputAt !== state.lastOutputAt) {
+        item.lastOutputAt = state.lastOutputAt;
+        changed = true;
       }
-      if (!unknown && shells.size === 0) shellsChecked.add(entry.id);
-    }
+    }));
     const since = endedSince.get(entry.id) ?? new Map<string, number>();
     endedSince.set(entry.id, since);
     const ended = on.filter((item) => !item.ended && (shells.has(item.id) || !isLive(item, work.items)));
@@ -476,6 +453,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     for (const item of ended) if (!since.has(item.id)) since.set(item.id, now());
     const due = ended.filter((item) => (since.get(item.id) ?? now()) + waitGraceMs <= now());
     if (due.length === 0) {
+      if (changed) await persist([entry.id]);
       const lefts = ended.map((item) => (since.get(item.id) ?? now()) + waitGraceMs - now());
       return lefts.length > 0 ? { hold: Math.min(waitCheckMs, ...lefts), newTurn: false } : null;
     }
@@ -494,20 +472,13 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
 
   const waitStillRuns = async (wait: Waiting, sessionId: string, active: ReadonlySet<string>) => {
     const work = await readOwnWork(sessionId, active);
-    if (!work) return false;
-    return wait.on ? wait.on.some((item) => !item.ended && isLive(item, work.items)) : work.running.length > 0;
+    if (!work) return null;
+    return wait.on?.length ? wait.on.some((item) => !item.ended && isLive(item, work.items)) : work.running.length > 0;
   };
 
-  const overNote = (wait: Waiting): Parameters<typeof mintForParent>[3] => ({
-    outcome: COMPLETED,
-    body: [`Status: waiting\n${wait.summary}\n${waitingLine(wait)}`, `${episodeLine(wait, now())} ${OVER_ESTIMATE_LINE}`].join('\n\n'),
-    status: 'waiting',
-    wakesLead: true,
-  });
-
-  const stopCheckIn = (wait: Waiting): CheckIn => ({ messageId: createMessageId(now()), reason: 'overdue', text: stopText(wait, now()), stop: true });
-
-  const noteOpenTurn = async (entry: DispatchEntry, report: SessionReport) => {
+  const watchOpenTurn = async (entry: DispatchEntry, child: OpenChild) => {
+    const report = unusedReport(entry, child.report);
+    if (!report) return;
     if (report.state === 'waiting') {
       if (entry.episode?.openTurn === report.at) return;
       entry.episode = { ...waitFrom(entry, report), openTurn: report.at };
@@ -515,40 +486,6 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     else if (report.state === 'needs-decision') delete entry.episode.openTurn;
     else delete entry.episode;
     await persist([entry.id]);
-  };
-
-  const watchOpenTurn = async (entry: DispatchEntry, child: OpenChild, send: () => Promise<'sent' | 'aborted' | { hold: number }>): Promise<number | undefined> => {
-    const report = unusedReport(entry, child.report);
-    if (report) await noteOpenTurn(entry, report);
-    const saysWaiting = !report || report.state === 'waiting';
-    if (entry.checkIn?.stop) {
-      if (saysWaiting) await sendCheckIn(entry);
-      else {
-        delete entry.checkIn;
-        await persist([entry.id]);
-      }
-    }
-    const wait = currentWait(entry);
-    if (!saysWaiting || !wait || toldAll(wait) || entry.messageId) return undefined;
-    const left = overEstimateAt(wait) - now();
-    if (left > 0) return Math.min(left, waitCheckMs);
-    if (!report && !await waitStillRuns(wait, entry.sessionId, child.active)) return waitCheckMs;
-    const change = (next: Partial<Waiting>) => {
-      if (entry.episode?.openTurn !== undefined) entry.episode = { ...entry.episode, ...next };
-      else entry.waiting = { ...wait, ...next };
-    };
-    if (!wait.overTold) {
-      change({ overTold: true });
-      entry.interim = true;
-      mintForParent(entry, child.title, null, overNote(wait), wait);
-      await persist([entry.id]);
-      if (await send() === 'aborted') return undefined;
-    }
-    entry.checkIn = stopCheckIn(wait);
-    change({ overTold: true, at: now(), asked: true, stopAsked: true });
-    await persist([entry.id]);
-    await sendCheckIn(entry);
-    return undefined;
   };
 
   const watchWait = async (entry: DispatchEntry, child: WatchedChild, current: Waiting, reportIsNew: boolean) => {
@@ -566,52 +503,20 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       entry.waiting = wait;
       await persist([entry.id]);
     }
-    if (wait.on && work) {
-      const told = await tellEnded(entry, child, wait, work);
-      if (told) return told;
-    }
-    if (isOverEstimate(wait, now())) {
-      if (!wait.overTold) {
-        entry.waiting = { ...wait, overTold: true };
-        return mintForParent(entry, child.title, entry.afterIdleId, overNote(wait));
-      }
-      if (!wait.stopAsked) {
-        entry.checkIn = stopCheckIn(wait);
-        entry.waiting = { ...wait, at: now(), asked: true, stopAsked: true };
-        await persist([entry.id]);
-        await sendCheckIn(entry);
-        return { hold: waitCheckMs, newTurn: false };
-      }
-    }
-    const overdueAt = wait.at + overdueAfterMs(wait.minutes);
-    let reason: 'overdue' | 'nothing-runs' | null = now() >= overdueAt ? 'overdue' : null;
-    if (!reason) {
-      if (wait.asked || wait.on || work === null || work.running.length > 0) {
-        nothingRunsSince.delete(entry.id);
-        return { hold: Math.min(waitCheckMs, overdueAt - now()), newTurn: false };
-      }
-      const since = nothingRunsSince.get(entry.id) ?? now();
-      nothingRunsSince.set(entry.id, since);
-      const left = since + waitGraceMs - now();
-      if (left > 0) return { hold: left, newTurn: false };
-      reason = 'nothing-runs';
-    }
-    const runs = work === null || work.running.length > 0;
-    if (wait.checkIns >= CHECK_INS_BEFORE_PARENT && runs && (wait.hungTold || !isHung(wait, now()))) {
+    const poll = { hold: waitCheckMs, newTurn: false };
+    if (!work) return poll;
+    if (wait.on?.length) return await tellEnded(entry, child, wait, work) ?? poll;
+    if (wait.checkIns || work.running.length > 0) {
       nothingRunsSince.delete(entry.id);
-      return { hold: waitCheckMs, newTurn: false };
+      return poll;
     }
+    const since = nothingRunsSince.get(entry.id) ?? now();
+    nothingRunsSince.set(entry.id, since);
+    const left = since + waitGraceMs - now();
+    if (left > 0) return { hold: left, newTurn: false };
     nothingRunsSince.delete(entry.id);
-    if (wait.checkIns >= CHECK_INS_BEFORE_PARENT) {
-      entry.waiting = { ...wait, ...(runs ? { hungTold: true } : { escalated: true }) };
-      const body = [
-        `Status: waiting\n${wait.summary}\n${waitingLine(wait)}`,
-        `It has been waiting for ${minutesSince(wait.since, now())} minutes on: ${wait.waitingFor}. ${CHECK_INS_BEFORE_PARENT} check-ins with it did not end the wait, ${runs ? 'and what it started may still be running' : 'and nothing it started is running now'}.`,
-      ].join('\n\n');
-      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true, cause: runs ? 'hung' : 'stopped' });
-    }
-    entry.checkIn = { messageId: createMessageId(now()), reason, text: checkInText(reason, wait, now()), waitAt: wait.at };
-    entry.waiting = { ...wait, at: now(), asked: true };
+    const text = `You reported waiting for: ${wait.waitingFor}, but nothing you started is running now that would wake you. Check what happened and report where things stand.`;
+    entry.checkIn = { messageId: createMessageId(now()), reason: 'nothing-runs', text, waitAt: wait.at };
     await persist([entry.id]);
     await sendCheckIn(entry);
     return { hold: waitCheckMs, newTurn: false };
@@ -671,7 +576,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       const wait = entry.waiting;
       return wait && !wait.escalated && !entry.held && entry.afterIdleId ? watchWait(entry, child, wait, report !== null) : 'legacy';
     }
-    if (!turns.every(({ outcome }) => outcome.state === 'completed')) {
+    if ((!report || report.state === 'waiting' || placement === 'pending') && !turns.every(({ outcome }) => outcome.state === 'completed')) {
       if (report && placement !== 'pending') entry.reportAt = report.at;
       keepPassed(entry);
       setWaitAside(entry);
@@ -689,11 +594,15 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     }
     if (wait && answered) return deliverAnswer(entry, child.title, turns.slice(0, answer + 1), answered, wait);
     if (entry.unreported) return 'legacy';
-    if (entry.waiting && !entry.waiting.escalated && !entry.held && await waitStillRuns(entry.waiting, entry.sessionId, child.active)) {
-      keepForLater(entry, turns);
-      entry.afterIdleId = target.idleId;
-      await persist([entry.id]);
-      return { hold: settleRecheckMs, newTurn: false };
+    if (entry.waiting && !entry.waiting.escalated && !entry.held) {
+      const runs = await waitStillRuns(entry.waiting, entry.sessionId, child.active);
+      if (runs === null) return { hold: waitCheckMs, newTurn: false };
+      if (runs) {
+        keepForLater(entry, turns);
+        entry.afterIdleId = target.idleId;
+        await persist([entry.id]);
+        return { hold: settleRecheckMs, newTurn: false };
+      }
     }
     if (!entry.reminded) return remind(entry, turns, target);
     entry.unreported = true;
@@ -703,5 +612,5 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     return 'legacy';
   };
 
-  return { decide, mintArchived, watchOpenTurn, sendSavedCheckIn, upgradeChild, forgetShellChecks: () => shellsChecked.clear() };
+  return { decide, mintArchived, watchOpenTurn, sendSavedCheckIn, upgradeChild };
 };

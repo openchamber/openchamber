@@ -43,9 +43,13 @@ export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCod
     });
     if (entry.metadata.assignment) message.metadata.assignment = entry.metadata.assignment;
     if (entry.metadata.wait) message.metadata.wait = entry.metadata.wait;
+    if (entry.metadata.leftover) message.metadata.leftover = true;
+    if (entry.metadata.oneShot) message.metadata.oneShot = true;
     const deferred = await watchReports?.accept(parentId, entry.id, message, entry.wake);
     onSessionReport(parentId);
     if (deferred) return 'delivered';
+    delete message.metadata.leftover;
+    delete message.metadata.oneShot;
     const archived = await Promise.resolve(isSessionArchived(parentId)).catch(() => false);
     const resume = entry.wake && archived !== true;
     try {

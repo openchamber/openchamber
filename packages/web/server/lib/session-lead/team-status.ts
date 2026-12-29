@@ -1,7 +1,7 @@
-import { describeItem } from '../dispatch-results/bound-wait.js';
+import { describeItem, publicWaitItems } from '../dispatch-results/bound-wait.js';
 import type { WaitNote } from '../dispatch-results/report.js';
 import type { DispatchEntry } from '../dispatch-results/runtime.js';
-import { currentWait, firstEstimate, isHung, isOverEstimate } from '../dispatch-results/status-delivery.js';
+import { currentWait, firstEstimate } from '../dispatch-results/status-delivery.js';
 import type { poolStatus } from '../pools/status.js';
 import { isString } from '../shared/guards.js';
 import type { createDirections } from './directions.js';
@@ -54,16 +54,19 @@ const sum = (entries: readonly Usage[], field: keyof Usage) => {
 const missing = (entries: readonly Usage[], field: keyof Usage) => entries.filter((entry) => entry[field] === undefined).length;
 
 const standing = ({ waiting, held, watching }: DispatchEntry) => Boolean(held || watching
-  || (waiting && !waiting.escalated && (!waiting.on || waiting.on.some((item) => !item.ended))));
+  || (waiting && !waiting.escalated && (waiting.on?.length ? waiting.on.some((item) => !item.ended) : !waiting.checkIns)));
 
 const waitOf = (wait: Pick<Waiting, 'since' | 'minutes' | 'first' | 'reports' | 'waitingFor' | 'on'>, now: number) => ({
   for: shorten(wait.waitingFor), since: wait.since, ageMinutes: Math.max(0, Math.floor((now - wait.since) / MINUTE_MS)),
-  firstEstimate: firstEstimate(wait), estimate: wait.minutes, reports: wait.reports ?? 1,
+  firstEstimate: firstEstimate(wait) ?? null, estimate: wait.minutes ?? null, reports: wait.reports ?? 1,
+  on: publicWaitItems(wait.on ?? []),
+  lastOutputAt: (wait.on ?? []).reduce<number | null>((latest, item) =>
+    item.lastOutputAt !== undefined && (latest === null || latest < item.lastOutputAt) ? item.lastOutputAt : latest, null),
   running: (wait.on ?? []).filter((item) => !item.ended).map(describeItem),
 });
 const waitWithoutEstimate = (since: number | null, now: number) => ({
   for: null, since, ageMinutes: since === null ? null : Math.max(0, Math.floor((now - since) / MINUTE_MS)),
-  firstEstimate: null, estimate: null, reports: null, running: [],
+  firstEstimate: null, estimate: null, reports: null, running: [], on: [], lastOutputAt: null,
 });
 
 const poolRow = (pool: PoolStatus) => {
@@ -93,7 +96,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
     .map(({ member, id, direction, sent, total }) => [String(member),
       { id: String(id), direction: isString(direction) ? direction : null, sent: Number(sent), total: Number(total) }]));
 
-  return async (owner: string, digest?: LeadDigest, observed?: ObservedTeam) => {
+  return async (owner: string, digest?: LeadDigest, observed?: ObservedTeam, fullReports = false) => {
     const [dispatched] = await Promise.all([readWaits(), directions.loadRemote()]);
     const now = Date.now();
     const { workers, members: direct, lead, descend } = directions.inventory(owner);
@@ -143,9 +146,8 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
         sessionId: worker.sessionId, title: worker.title ?? title, machine: worker.machine, model: worker.model ?? null,
         state, stateSince,
         lastProgressAt: steps.get(key) ?? (Math.max(worker.idle ?? 0, report?.at ?? 0) || null),
-        lastReport: report ? { state: report.state, at: report.at, summary: shorten(report.text) } : null,
-        wait, idle: state === 'idle', stalled: measured ? isOverEstimate(measured, now) : wait ? null : false,
-        hung: state === 'waiting' && measured !== undefined && isHung(measured, now),
+        lastReport: report ? { state: report.state, at: report.at, summary: fullReports ? report.text : shorten(report.text) } : null,
+        wait, idle: state === 'idle',
         assignmentId: assignment?.id ?? null, assignedAt, assignments: assignment?.total ?? (assignedAt === null ? 0 : 1),
         trackId: assignment ? assignment.direction ?? tracks.find(({ assignmentIds }) => assignmentIds?.includes(assignment.id))?.id ?? null : null,
         tokens: worker.tokens ?? null, cost: worker.cost ?? null,
@@ -159,7 +161,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
       at: now, complete: complete() && (observed !== undefined || roster.hasSnapshot()),
       totals: {
         members: members.length, working: count('working'), waiting: count('waiting'), idle: count('idle'),
-        stalled: members.filter(({ stalled }) => stalled).length, needsDecision: count('needs-decision'),
+        needsDecision: count('needs-decision'),
         blocked: count('blocked'), done: count('done'), failed: count('failed'), unknown: count('unknown'),
         tokens: sum(everyone, 'tokens'), cost: sum(everyone, 'cost'),
         missingTokens: missing(everyone, 'tokens'), missingCost: missing(everyone, 'cost'),

@@ -6,6 +6,7 @@ import { openOrchestrator } from '../orchestrator/database.js';
 import { claim, create, mutate, settle } from '../pools/queue.js';
 import { poolStatus } from '../pools/status.js';
 import { createSessionLeadServer } from '../session-lead/server.js';
+import { createAlarmCheck, prepareAlarm } from '../extension-waits/alarm.js';
 import { nodeKeyOf } from '../nodes/paths.js';
 import { observedTeam } from './observe.js';
 import { createWorkBoard } from './board.js';
@@ -80,17 +81,18 @@ it('sorts squad tasks and runs by what the owner has to do with them', async () 
   expect(text.indexOf('Need a decision')).toBeLessThan(text.indexOf('To judge'));
 });
 
-it('says a worker is stuck, or what it waits for and how long against its first estimate', async () => {
+it('distinguishes a silent squad worker from a live build, including a wait without an estimate', async () => {
   const pool = squad([{ key: 'silent' }, { key: 'builds' }]);
   claim(pool, new Map());
   claim(pool, new Map());
   Object.assign(task(pool, 'silent').attempt, { sessionId: 'ses_silent', progressAt: NOW - 50 * MINUTE, stallAt: NOW });
-  Object.assign(task(pool, 'builds').attempt, { sessionId: 'ses_builds', waitSince: NOW - 30 * MINUTE, updates: [
-    { state: 'working', summary: 'Started' }, { state: 'waiting', summary: 'Release build', minutes: 20 }, { state: 'waiting', summary: 'Release build', minutes: 45 },
+  Object.assign(task(pool, 'builds').attempt, { sessionId: 'ses_builds', waitSince: NOW - 30 * MINUTE, lastOutputAt: NOW, updates: [
+    { state: 'working', summary: 'Started' }, { state: 'waiting', summary: 'Still running', waitingFor: 'Release build', waitingOn: ['sh_build'] },
   ] });
   const { 'Stopped or stuck': stuck, Working: working } = sections((await board({ pools: [pool] }).execute(owner, {})).board);
   expect(stuck).toContain('no sign of work for 50 min');
-  expect(working).toContain('waits: Release build, 30 min so far, first estimate 20 min');
+  expect(working).toContain(`waits for Release build since ${new Date(NOW - 30 * MINUTE).toISOString()}, last output ${new Date(NOW).toISOString()}`);
+  expect((await board({ pools: [pool] }).execute(owner, { item: 'builds' })).item).toContain('Waiting on: sh_build');
 });
 
 it('keeps an item judged until it produces a new result', async () => {
@@ -155,7 +157,6 @@ it('keeps unfinished work in front of a long list, shows the rest of it and clea
   expect(parts['To judge']).toMatch(/and \d+ more, all of them: item:"unfinished"$/);
   expect(parts.Finished.match(/^- /gm)).toHaveLength(5);
   expect(parts.Finished).toContain('and 5 more, all of them: item:"finished"');
-  expect(await work.summary(owner)).toMatch(/^62 to judge, 10 finished,.*[\s\S]*Ended unfinished: .*owes \(ended as partial/);
   const { board: list } = await work.execute(owner, { item: 'unfinished' });
   for (const key of keys) expect(list).toContain(idOf(pool, key));
   expect(list.length).toBeLessThanOrEqual(24_000);
@@ -192,14 +193,13 @@ it('keeps a run with failed agents among the unfinished, and names unfinished wo
     claim(pool, new Map());
     finish(pool, key, key.startsWith('asks') ? { summary: 'What now?', state: 'needs-decision', question: 'What now? '.repeat(20) } : { summary: 'It broke. '.repeat(20), state: 'failed' });
   }
-  const summary = await board({ pools: [pool], runs: [run({ agents: [{ key: 'a', state: 'failed' }, { key: 'b', state: 'completed' }] })] }).summary(owner);
-  expect(summary).toContain('Ended unfinished: wf_12345678');
-  expect(summary).toMatch(/Details: lead\.board\.$/);
+  const result = await board({ pools: [pool], runs: [run({ agents: [{ key: 'a', state: 'failed' }, { key: 'b', state: 'completed' }] })] }).execute(owner, {});
+  expect(sections(result.board)['To judge']).toContain('wf_12345678');
 });
 
-it('says in a wake summary what it could not read', async () => {
+it('says on the board what it could not read', async () => {
   const work = board({ readTeam: async () => { throw new Error('offline'); } });
-  expect(await work.summary(owner)).toContain('Could not read sessions');
+  expect((await work.execute(owner, {})).board).toContain('Could not read sessions');
 });
 
 it('takes a returned task off the list without a mark', async () => {
@@ -227,9 +227,6 @@ it('stays within 6,000 characters and still shows the end of every section', asy
   expect(text.length).toBeLessThanOrEqual(6000);
   expect(text.match(/^and \d+ more(, all of them: item:"unfinished")?$/gm)).toHaveLength(3);
   expect(text).toContain('Counts:');
-  const summary = await work.summary(owner);
-  expect(summary.split('\n')[0]).toBe('40 to judge, 0 stopped or stuck, 40 need a decision, 40 working.');
-  expect(summary.length).toBeLessThanOrEqual(1500);
 });
 
 it('gives one item in full and names the parts it could not read', async () => {
@@ -298,29 +295,43 @@ it('takes a session off the list to judge when the lead sends it new work', asyn
   const read = serve({ openchamber: { lead: { at: 1 } } });
   server.onStreamStatus({ type: 'connect' });
   server.recordReport(owner, 'm1', {
-    text: '<openchamber-session sessionID="ses_done">\nStatus: done\nShipped it\n</openchamber-session>',
+    text: `<openchamber-session sessionID="ses_done">\nStatus: done\nShipped it ${'proof '.repeat(70)}final detail\n</openchamber-session>`,
     metadata: { source: 'openchamber-session', sessionID: 'ses_done', state: 'completed', status: 'done' },
   });
   await vi.waitFor(async () => expect((await read()).board).not.toContain('still reading'));
   expect(sections((await read()).board).Finished).toContain('Shipped it');
+  const alarm = () => ({ ...prepareAlarm({ note: 'Review', when: { session: 'ses_done' } }, NOW), sessionID: owner, startedAt: NOW });
+  const first = alarm();
+  await createAlarmCheck(server.alarmSources, Date.now)(first);
+  expect(first.wake.summary).toContain('final detail');
+  expect((await read()).board).not.toContain('final detail');
   vi.setSystemTime(NOW + MINUTE);
   server.actions.assign(owner, 'msg_next', 'ses_done', null, Date.now());
   server.processPayload(status('ses_done', 'busy'), dataDir);
   const { Finished: judge, Working: working } = sections((await read()).board);
   expect(judge).toBeUndefined();
   expect(working).toContain('ses_done');
+  const second = alarm();
+  await createAlarmCheck(server.alarmSources, Date.now)(second);
+  expect(second.wake).toBeUndefined();
 });
 
-it('lists a session past its estimate as working until its wait counts as hung', async () => {
-  const member = (sessionId, hung) => ({
+it('keeps a live wait working, preserves both dates after a long label and shows each command on demand', async () => {
+  const member = (sessionId, extra = {}) => ({
     sessionId, title: sessionId, machine: null, model: 'p/m', state: 'waiting', stateSince: NOW - 110 * MINUTE, lastProgressAt: null, lastReport: null,
-    wait: { for: 'the landing', since: NOW - 110 * MINUTE, ageMinutes: 110, firstEstimate: 45, estimate: 45, reports: 2, running: [] },
-    idle: false, stalled: true, hung, assignmentId: null, assignedAt: null, assignments: 1, trackId: null, tokens: 1, cost: 0,
+    wait: { for: 'the landing', since: NOW - 110 * MINUTE, ageMinutes: 110, firstEstimate: 1, estimate: 1, reports: 2, running: [], ...extra },
+    idle: false, assignmentId: null, assignedAt: null, assignments: 1, trackId: null, tokens: 1, cost: 0,
     subtree: { agents: 0, active: 0, tokens: null, cost: null },
   });
-  const readTeam = async () => ({ at: NOW, complete: true, members: [member('ses_late', false), member('ses_hung', true)], squads: [], totals: { tokens: 1, cost: 0, missingTokens: 0, lead: { tokens: 0 } } });
-  const { 'Stopped or stuck': stuck, Working: working } = sections((await board({ readTeam }).execute(owner, {})).board);
-  expect(stuck).toContain('ses_hung');
-  expect(stuck).not.toContain('ses_late');
-  expect(working).toContain('waits for the landing, 110 min so far, first estimate 45 min');
+  const on = [{ id: 'sh_1', label: 'Build', lastOutputAt: NOW - MINUTE }, { id: 'sh_2', label: 'Tests' }];
+  const readTeam = async () => ({ at: NOW, complete: true, members: [member('ses_late'), member('ses_build', {
+    for: 'Building '.repeat(30), lastOutputAt: NOW - MINUTE, on,
+  })], squads: [], totals: { tokens: 1, cost: 0, missingTokens: 0, lead: { tokens: 0 } } });
+  const work = board({ readTeam });
+  const { 'Stopped or stuck': stuck, Working: working } = sections((await work.execute(owner, {})).board);
+  expect(stuck).toBeUndefined();
+  expect(working).toContain(`waits for the landing since ${new Date(NOW - 110 * MINUTE).toISOString()}`);
+  expect(working).toContain(`last output ${new Date(NOW - MINUTE).toISOString()}`);
+  const { item } = await work.execute(owner, { item: 'ses_build' });
+  expect(item).toContain(`sh_1: Build, last output ${new Date(NOW - MINUTE).toISOString()}\n- sh_2: Tests`);
 });

@@ -75,10 +75,11 @@ const runAction = async ({ action, input, sessionID, extensionWaits, prWatch, re
   if (action === 'wait.list') {
     const listed = await extensionWaits.listWaits(sessionID);
     if (!prSource || !prWatch) return listed;
-    const [timer, ...extensions] = listed.sources;
+    const { sources } = listed;
+    const afterTimer = sources.findIndex(({ source }) => source === 'timer') + 1;
     return {
+      sources: [...sources.slice(0, afterTimer), prSource, ...sources.slice(afterTimer)],
       waiting: [...await prWatch.listWaits(sessionID), ...listed.waiting],
-      sources: [timer, prSource, ...extensions].filter(Boolean),
     };
   }
 

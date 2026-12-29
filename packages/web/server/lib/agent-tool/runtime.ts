@@ -150,6 +150,8 @@ const ALL_PARAMETER_PROPERTIES = {
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },
+  outcome: { type: 'string', description: 'session.create with ownWork: what must be true when the work is done and why it matters. Leads use outcome and authority in place of prompt.' },
+  authority: { type: 'string', description: 'session.create with ownWork: which decisions the worker makes independently. Stays in its session instructions.' },
   model: { type: 'string', description: "provider/model. Leads: keep to the models the user named and any limits they set. session.create without a model uses the agent's bound model or session defaults. On send and fork omit it to keep the session's model" },
   agent: { type: 'string', description: 'session.create without it takes the default agent from the user\'s settings or OpenCode config, which can be plan; pass build for a task that edits files, any other agent only when the user asks. send and fork without it keep the session\'s own' },
   variant: { type: 'string', description: 'Only when the user asks' },
@@ -162,8 +164,9 @@ const ALL_PARAMETER_PROPERTIES = {
   pullRequest: { type: 'integer', minimum: 1, description: "session.create only, when the user asks to work on that pull or merge request: the session starts in a new worktree on its branch. worktree and branch then only rename the folder and local branch" },
   goal: { type: ['boolean', 'string'], description: 'true: Goal Mode, only when the user asks. Text: squad.create, what the squad must reach' },
   goalTokenBudget: { type: 'integer', minimum: 1000, maximum: 100_000_000, description: 'Requires goal' },
-  returnResult: { type: 'boolean', description: 'Return this prompt’s result under your Watch policy. Defaults on for ownWork creation with a prompt. False skips registration, not existing deliveries. Use watch.start to reduce noise.' },
-  answerNow: { type: 'boolean', description: 'session.send, from a lead: wake me with the answer. Without it a routine answer joins the next batch; decisions and failures always wake' },
+  returnResult: { type: 'boolean', description: 'Register the result of this prompt. Defaults on for ownWork creation with a prompt. False skips new registration. Leads read results on lead.board and can request a wake with wakeOnDone. Other owners can defer reports with watch.start.' },
+  answerNow: { type: 'boolean', description: 'session.send: for leads, alias for wakeOnDone:true' },
+  wakeOnDone: { type: ['boolean', 'object'], description: 'Leads only. session.create/send/fork: true or {note?} to wake on completion. Use {group,total,note?} on each assignment to wake once all total members finish. Same field inside squad.tasks[]. Omit for board only.', properties: { group: { type: 'string', maxLength: 100 }, total: { type: 'integer', minimum: 2, maximum: 200 }, note: { type: 'string', maxLength: 500 } }, additionalProperties: false },
   ownWork: { type: 'boolean', description: 'session.create: nest a worker under this session. You handle user questions. Once registered, reports continue across turns. Omit for a session the user will run.' },
   lead: { type: 'boolean', description: 'session.create: start the session as a lead, one that owns a direction of work and hands it to its own sessions. Only when the user asks for a lead; not with ownWork' },
   lastAssistant: { type: 'boolean', description: 'Only the last assistant message' },
@@ -291,8 +294,6 @@ const RENDER_PARAMETER_PROPERTIES = {
 
 const NESTED_PARAMETER_SCHEMAS = {
   link: ALL_PARAMETER_PROPERTIES.link, target: ALL_PARAMETER_PROPERTIES.target,
-  edits: CONTROL_ONLY_PARAMETER_PROPERTIES.edits,
-  strands: CONTROL_ONLY_PARAMETER_PROPERTIES.strands,
   questions: CONTROL_ONLY_PARAMETER_PROPERTIES.questions,
   share: SHARE_TOOL_PARAMETER,
   inputs: SECRET_PARAMETER_PROPERTIES.inputs,
@@ -311,7 +312,7 @@ const TERMINAL_PARAMETER_PROPERTIES = {
 export { managedPermissionRules } from './gated-tools.js';
 
 const CONTROL_TOOL_DESCRIPTION = "OpenChamber projects, sessions and worktrees. One action per call; projectId or directory scope it, default this session's directory. "
-  + "Leave ownWork out for sessions the user will follow. A session you start to get work done and collect its answer takes ownWork on create. Smaller pieces go to the subagent tool. A dispatch returns at once. session.send starts a new prompt. On send or fork, returnResult brings its final answer back here under this session's Watch policy. watch.start can defer routine reports. "
+  + "Leave ownWork out for sessions the user will follow. A session you start to get work done and collect its answer takes ownWork on create. Smaller pieces go to the subagent tool. A dispatch returns at once. session.send starts a new prompt. On send or fork, returnResult registers its answer. Leads read routine reports on lead.board and choose wakeOnDone on the assignment. Other owners can defer reports with watch.start. "
   + "session.moveToWorktree moves this session into a new worktree on a new branch from the default branch, taking the changed files you name in carry. It can help when the checkout looks busy: someone's pull request branch, uncommitted changes, another session here, a branch changed between your messages. Whether that fits depends on how the user works: ask, unless the request already calls for separate work, such as a pull request of its own. Unlike git worktree add, the session moves along and the branch starts from the default branch. "
   + "This tool cannot delete sessions or worktrees.";
 

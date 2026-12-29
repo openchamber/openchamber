@@ -104,8 +104,9 @@ constructor retains its existing `Object.assign` behavior.
   relay through the lead because the plain list hides owned sessions. The same module hands
   `report.send` to `session-report.js`: the `openchamber_report` tool of a
   session another agent runs. It checks the input (`state` with non-empty
-  `summary`; `waiting` needs `waitingFor` and whole `minutes`
-  from 1 to 1440; `needs-decision` needs `question`; text fields have no
+  `summary`; `waiting` needs `waitingFor`. Optional `waitingOn` names the
+  jobs to follow and optional whole `minutes` from 1 to 1440 appear only
+  on the board. `needs-decision` needs `question`; text fields have no
   character cap because models cannot count characters reliably and burn retries
   on a hard limit, while silent truncation risks dropping a question or result;
   brevity is guided in the tool description and the child note), answers a
@@ -116,7 +117,7 @@ constructor retains its existing `Object.assign` behavior.
   child's link and permissions, but reports to that child, not to its parent.
   An accepted report replaces `metadata.openchamber.report` on the calling
   session through the metadata store, keeping only the fields of the state
-  reported plus `episode` (the wait's first report time, first estimate and
+  reported plus `episode` (the wait's first report time, optional estimate and
   count, `../dispatch-results/`, *What a wait episode is*) and `afterIdleId`, the session's newest idle record at the call
   (`''` when it has none, since a `null` deletes a key in a metadata patch;
   absent when the records could not be read), which ties the report to the
@@ -570,6 +571,16 @@ constructor retains its existing `Object.assign` behavior.
   `result-returns.ts` holds this registration. A later `session.send` from the
   parent without `returnResult` is only noted there, so the child's next answer
   still reaches the parent at once.
+- A lead calling `session.create` with `ownWork: true` supplies two nonempty
+  strings: `outcome` describes what must be true and why, and `authority`
+  names decisions the child can make. A missing field or a `prompt` alongside
+  them fails before routing or creating a worktree. The control service turns
+  the pair into the initial prompt before choosing a machine, so prompt
+  delivery and reporting follow the usual path. The child also keeps
+  `authority` in its instructions through compaction. Other callers can use
+  this pair or keep their existing `prompt`. Goal Mode is independent.
+  For squads, `handoff.ts` stores the requested outcome as `brief` because
+  retries and discovery reports use the stored `outcome` for the verdict.
 - `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.
@@ -579,7 +590,7 @@ constructor retains its existing `Object.assign` behavior.
   deliver a session's result to itself. A direct call without a calling
   session gets the plain refusal, because `returnResult` would fail there too.
   The session service creates it with `metadata.openchamber` `{ kind:
-  'operator-child', parentID: <caller> }`, session permission rules that
+  'operator-child', parentID: <caller>, authority? }`, session permission rules that
   deny the `question` and `openchamber_secret` tools (OpenCode drops a wholly
   denied tool from the model's list) and allow `openchamber_report`, which
   the managed config denies by default. Before any prompt, `create-session.ts`
@@ -892,10 +903,13 @@ constructor retains its existing `Object.assign` behavior.
   `by: 'user'` makes the carried title user-owned. Explicit creation titles and
   UI renames still record that marker; no metadata migration runs.
 - `wait.list`, `wait.start` and `wait.stop` are the agent's one way to wait,
-  only for the calling session: on the built-in timer and what an extension's
+  only for the calling session: on alarms, timers, scripts and what an extension's
   service follows (`../extension-waits/DOCUMENTATION.md`), and on a pull
   request (`../pr-watch/DOCUMENTATION.md`). `wait.start` takes `source`
-  (`timer`, `pr` or `<extension>/<wait>`) and `args`; `pr` reads `args.url`,
+  (`alarm`, `timer`, `script`, `pr` or `<extension>/<wait>`) and `args`.
+  `alarm` takes `{note,when}` with one condition or an array for the first
+  match. `waitId` replaces an existing wait only after the new one starts.
+  `pr` reads `args.url`,
   or `url` beside it, and is handed to `prWatch`, which keeps its own store.
   `wait.list` merges both stores, `pr` listed after the timer while `prWatch`
   offers it (never inside a space). A pull request's `waitId` is its address,

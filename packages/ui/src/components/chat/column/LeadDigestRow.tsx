@@ -213,7 +213,6 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
 
   const suggestions = digest?.suggestions ?? [];
   const openSuggestions = suggestions.filter((item) => !sentSuggestions.has(item));
-  const news = digest?.news.filter((item) => replies.lastOwnAt === null || item.at > replies.lastOwnAt) ?? [];
   const replyOf = (next: Draft): LeadReply => ({
     answers: openQuestions.flatMap((item) => {
       const { id, at, title } = item;
@@ -350,6 +349,6 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
   ) : null;
   return (
     <LeadScope sessionId={sessionId} directory={directory} overview={overview} onNavigate={onNavigate} needs={state} digestAt={digest?.updatedAt}
-      sent={current.sentAnswers.size + current.sentSuggestions.size} needsYou={needsYou} suggestions={suggested} send={sendButton} news={news} summaryTab={summaryTab} />
+      sent={current.sentAnswers.size + current.sentSuggestions.size} needsYou={needsYou} suggestions={suggested} send={sendButton} summaryTab={summaryTab} />
   );
 };

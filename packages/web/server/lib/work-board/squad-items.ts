@@ -2,7 +2,7 @@ import type { Item, Pool } from '../pools/contracts.js';
 import type { Blocker } from '../pools/queue.js';
 import type { poolStatus } from '../pools/status.js';
 import { shownId } from '../pools/names.js';
-import { minutesBetween, oneLine, type BoardItem, type Cause, type Placed } from './contracts.js';
+import { minutesBetween, oneLine, waitingFor, type BoardItem, type Cause, type Placed } from './contracts.js';
 
 export interface Squad {
   pool: Pool;
@@ -57,26 +57,25 @@ const queued = (pool: Pool, { waitingFor = [], queuedAt }: TaskStatus): Placed =
   return { state: 'ready', since, cause, why: waitingFor.length ? waitingFor.map(blockerText).join('; ') : 'starts as soon as the scheduler takes it' };
 };
 
-const waitOf = ({ updates = [], waitSince }: NonNullable<Item['attempt']>, now: number) => {
+const waitOf = ({ updates = [], waitSince, lastOutputAt }: NonNullable<Item['attempt']>) => {
   const update = updates.at(-1);
   if (update?.state !== 'waiting') return null;
   const first = updates[updates.findLastIndex(({ state }) => state !== 'waiting') + 1]?.minutes;
-  const summary = oneLine(update.summary, 140);
-  const age = waitSince === undefined ? '' : `, ${minutesBetween(waitSince, now)} min so far`;
+  const summary = oneLine(update.waitingFor ?? update.summary, 140);
   const cause: Cause = { code: 'waits', name: summary, at: waitSince, of: first };
-  return { cause, text: `waits: ${summary}${age}, ${first === undefined ? 'no estimate given' : `first estimate ${first} min`}` };
+  return { cause, text: waitingFor(summary, waitSince, lastOutputAt) };
 };
 
 const running = (attempt: NonNullable<Item['attempt']>, now: number): Placed => {
   const since = attempt.claimedAt ?? null;
   const progress = attempt.progressAt ?? attempt.claimedAt ?? 0;
-  const wait = waitOf(attempt, now);
+  const wait = waitOf(attempt);
   if (attempt.resolution) return { state: 'working', since, why: `being stopped: ${oneLine(attempt.resolution.reason, 140)}`, cause: { code: 'stopping' }, said: oneLine(attempt.resolution.reason, 140) };
+  if (wait) return { state: 'working', since, why: wait.text, cause: wait.cause };
   if (attempt.stallAt !== undefined && attempt.stallAt >= progress) {
-    return { state: 'working', since, stuck: true, cause: { code: 'silent', at: progress }, said: wait?.cause.name, why: `no sign of work for ${minutesBetween(progress, now)} min${wait ? `; it ${wait.text}` : ''}` };
+    return { state: 'working', since, stuck: true, cause: { code: 'silent', at: progress }, why: `no sign of work for ${minutesBetween(progress, now)} min` };
   }
   const update = attempt.updates?.at(-1);
-  if (wait) return { state: 'working', since, why: wait.text, cause: wait.cause };
   const said = update ? oneLine(update.summary, 160) : null;
   return { state: 'working', since, why: said, said };
 };

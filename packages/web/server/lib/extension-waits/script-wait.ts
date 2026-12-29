@@ -33,14 +33,9 @@ export const SCRIPT = {
     'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, or { state }, to keep waiting.',
     'A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script.',
     'Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat.',
-    'Each run has 30 seconds and 32 KiB of output. A squad already reports questions, technical failures, silent workers and completion, and watch.start mode quota already watches a usage window. For anything else you mean to check later, start with one of these, change the ids and numbers, and keep only the condition you need.',
+    'Each run has 30 seconds and 32 KiB of output. Use alarm for child or task completion and watch.start mode quota for a usage window.',
     'Every example begins with this helper:',
     HELPER,
-    'A lead watching its agents: one is past its estimate, stopped without a report, or quiet for an hour:',
-    `const { members, at } = await call("lead.team", {});
-const quiet = members.filter(m => m.stalled || m.state === "idle" || (m.state === "working" && m.lastProgressAt && at - m.lastProgressAt > 3600000));
-const names = quiet.map(m => (m.title ?? m.sessionId) + " (" + m.state + ")").join(", ");
-if (names && names !== state?.names) return { wake: "Look at: " + names, state: { names } };`,
     'A squad task is done and work still waits:',
     `const { tasks, done } = await call("squad.status", { squadId: "SQUAD_ID" });
 if (tasks.some(t => t.key === "proof" && t.state === "done") && tasks.some(t => t.state === "queued")) return { wake: "Proof ready, " + done + " tasks done, work still queued" };`,

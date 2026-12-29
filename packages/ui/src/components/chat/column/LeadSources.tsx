@@ -6,22 +6,18 @@ import { LeadDisclosure, LeadSection } from './LeadSection';
 
 type Data = NonNullable<OverviewState['data']>;
 
-export function LeadSources({ data, evidence, date, status, open, updates }: {
-  updates: string[];
+export function LeadSources({ data, evidence, date, status, open }: {
   data: Data; evidence: Data['evidence']; date: (at: number) => string; status: (state: string) => string;
   open: (id: string, messageId?: string, machineId?: string | null) => void;
 }) {
   const { t } = useI18n();
-  if (!evidence.length && !updates.length) return null;
+  if (!evidence.length) return null;
   return (
     <section data-lead-sources="">
-      <LeadSection kind="sources" count={evidence.length + updates.length}>
+      <LeadSection kind="sources" count={evidence.length}>
         {() => {
           const goals = new Map(data.pools.map((pool) => [pool.poolId, pool.goal]));
           return <>
-        {updates.length ? <LeadDisclosure id="news" title={`${t('chat.leadDigest.news')} · ${updates.length}`}>
-          {updates.map((item) => <SimpleMarkdownRenderer key={item} content={item} className="typography-meta [&_p]:my-1" enableFileReferences={false} />)}
-        </LeadDisclosure> : null}
         {evidence.map((item) => {
           const { sessionId } = item;
           const source = t(item.source === 'session' ? 'lead.report' : item.source === 'quota' ? 'lead.quota' : 'lead.pool');

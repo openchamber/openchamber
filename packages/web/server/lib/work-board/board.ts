@@ -4,7 +4,7 @@ import { shownId, storedId } from '../pools/names.js';
 import { boardInput, inputError, LISTS, type Board, type BoardItem } from './contracts.js';
 import { runDetails, sessionDetails, taskDetails } from './details.js';
 import { applyMark, canJudge, createMarks } from './marks.js';
-import { boardText, itemText, listOf, listText, summaryText } from './render.js';
+import { boardText, itemText, listOf, listText } from './render.js';
 import { runItem, type Run } from './run-items.js';
 import { sessionItems, type Team } from './session-items.js';
 import { squadItems, type Squad } from './squad-items.js';
@@ -138,6 +138,6 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, judged: onJudg
     return { board: boardText(project(owner, sources), notes) };
   };
 
-  return { execute, items: async (owner: string) => project(owner, await gather(owner)), summary: async (owner: string) => summaryText(project(owner, await gather(owner))) };
+  return { execute, items: async (owner: string) => project(owner, await gather(owner)) };
 };
 export type WorkBoard = ReturnType<typeof createWorkBoard>;

@@ -44,7 +44,7 @@ export function publicationTarget(messages: Message[], anchor: string) {
 
 export function createPublications(journal: LeadJournal, client: (directory: string) => SessionClient,
   directoryOf: (id: string) => Promise<string | null>, update: LeadActionDependencies['updateMetadata'],
-  remind: ReturnType<typeof createPublishReminder>) {
+  remind: ReturnType<typeof createPublishReminder>, changedOverview?: (owner: string) => void) {
   const owners = journal.publications;
   const stop = new AbortController();
   const running = new Set<string>();
@@ -105,8 +105,11 @@ export function createPublications(journal: LeadJournal, client: (directory: str
     for (const { anchor, mark } of pending) {
       const id = targets.get(anchor);
       if (stop.signal.aborted) return;
-      if (id) await update(owner, current => readLead(current)?.at === mark
-        ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
+      if (id) {
+        const result = await update(owner, current => readLead(current)?.at === mark
+          ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
+        if (result.changed) changedOverview?.(owner);
+      }
     }
     if (stop.signal.aborted) return;
     const missed = turns.filter(item => item.inputs && unseen(item));

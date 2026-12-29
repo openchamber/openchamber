@@ -26,6 +26,16 @@ type Row = z.infer<typeof rowSchema>;
 
 const rowsOf = (items: unknown[]) => items.flatMap((item) => rowSchema.safeParse(item).data ?? []);
 
+export const hasNewAssignment = (entry: DispatchEntry, records: unknown[]) => {
+  for (const row of rowsOf(records)) {
+    if (row.id === entry.afterIdleId) break;
+    if (row.type !== 'user') continue;
+    const sender = signedByAgentSchema.safeParse(row).data?.metadata.openchamber.promptedBy.sessionID;
+    if (!sender || sender === entry.parentSessionId) return true;
+  }
+  return false;
+};
+
 const findMessage = (asked: Asked, entry: DispatchEntry, newestFirst: Row[]) => {
   if (asked.id !== undefined) return newestFirst.find(({ id }) => id === asked.id);
   const before = newestFirst.findIndex(({ id }) => id === asked.after);

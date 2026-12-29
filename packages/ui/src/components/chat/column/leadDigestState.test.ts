@@ -28,7 +28,7 @@ describe('lead replies', () => {
     expect([...readLeadReplies([user(1), report, answer], 1).answered]).toEqual(['Second?']);
     expect([...readLeadReplies(messages, 1).answered]).toEqual(['First?']);
   });
-  test('answers sent since the digest close their questions by id, older ones by their text, and the last own message dates the news', () => {
+  test('answers sent since the digest close their questions by id, older ones by their text', () => {
     const replies = readLeadReplies([
       user(10),
       reply(20, { answers: [{ id: 'old', question: 'Old', answer: 'Yes' }], suggestions: [] }),

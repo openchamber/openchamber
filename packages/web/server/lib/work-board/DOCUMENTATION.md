@@ -14,9 +14,12 @@ projection over what other modules store. The only thing it owns is the
   lock or a pause), `working` (also while it waits on its own build or timer),
   `submitted`, `needs decision`, `stopped` (ended without a result or failed),
   `landed`, `dropped`. A stuck item is `working` with `stuck: true`, listed
-  with the stopped ones. A session is stuck by the rule that wakes its lead
-  (`isHung`): it waits, and for at least 2 hours and 4 times its first estimate.
-  A session in a turn is never stuck by the age of its wait.
+  with the stopped ones. A session waiting on live work stays `working`
+  regardless of its estimate. The lead chooses when to check a long wait
+  through `wait.start` with `source:"alarm"`. Child and squad worker rows
+  reserve space for the wait start and latest command output time when
+  known. Opening the item shows the individual wait targets and any
+  per-command output times available from the session.
 - Sessions come from `lead.team`'s projection
   (`../session-lead/team-status.ts`). A session that is not a lead has no
   roster or recorded reports, so `observe.ts` feeds the same projection from
@@ -42,8 +45,8 @@ projection over what other modules store. The only thing it owns is the
   squad.
 - Tasks of a closed squad are only counted. `item` still opens one by its ID.
 - The board text stays within 6,000 characters. Each section leaves room for
-  the ones after it and ends with how many it left out. The summary that opens
-  a wake message (`../watch/`) stays within 1,500.
+  the ones after it and ends with how many it left out. A lead reads this
+  text on request. Wakes carry no board summary.
 - `lead.boardView` (`user-board.ts`) is a user action: refused for an agent and
   absent from its tool. It has three lists: `stuck` (work of any kind that
   stopped, went silent or waits for the lead), `agents` (sessions and runs at
