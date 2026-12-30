@@ -57,6 +57,7 @@ const WATCHED_PLAN_POLL_MS = 30_000;
 
 type PlanViewProps = {
   visible?: boolean;
+  projectContextObserved?: boolean;
   savedProjectPlan?: SavedProjectPlanTarget | null;
   onNavigatedToChat?: () => void;
   leading?: React.ReactNode;
@@ -118,16 +119,12 @@ const savePlanDocument = async (target: SavedProjectPlanTarget, text: string): P
   }
 };
 
-const subscribeActiveRuntimeKey = (onStoreChange: () => void): (() => void) => {
-  return subscribeRuntimeEndpointChanged(() => onStoreChange());
-};
-
 type SelectedLineRange = {
   start: number;
   end: number;
 };
 
-export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProjectPlan = null, onNavigatedToChat, leading, onClose }) => {
+export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProjectPlan = null, onNavigatedToChat, leading, onClose, projectContextObserved = false }) => {
   const { t } = useI18n();
   const inPanelHeader = useInContextPanelHeader();
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
@@ -139,7 +136,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const gitDirectories = useGitStore((state) => state.directories);
   const effectiveDirectory = useEffectiveDirectory() ?? '';
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);
-  const activeRuntimeKey = React.useSyncExternalStore(subscribeActiveRuntimeKey, getRuntimeKey, getRuntimeKey);
+  const activeRuntimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const { isMobile } = useDeviceInfo();
   const parallelRunOff = useUIStore((state) => state.isMobile);
   const { currentTheme } = useThemeSystem();
@@ -475,6 +472,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     if (!visible || !savedPlanProjectRef || !savedPlanId || !savedPlanKey || loadedProjectPlanId !== savedPlanId) return;
     const doc = docRef.current;
     if (doc.key !== savedPlanKey) return;
+    const refreshContext = () => useProjectContextStore.getState().load(savedPlanProjectRef, { force: true });
     const poller = createFileContentPoller({
       readContent: async () => {
         await saveQueue.pendingFor(savedPlanKey);
@@ -488,6 +486,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       applyContent: (raw) => {
         doc.content = raw;
         setContent(raw);
+        void refreshContext();
       },
     });
     let polling = false;
@@ -499,17 +498,17 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         return;
       }
       polling = true;
-      try {
-        await poller.poll();
-      } finally {
-        polling = false;
-        if (pollAgain) {
-          pollAgain = false;
-          void poll();
-        }
-      }
+      pollAgain = false;
+      await poller.poll().finally(() => { polling = false; });
+      if (pollAgain) void poll();
     };
-    const release = observeProjectContext(savedPlanProjectRef, poll);
+    let firstRead = true;
+    const release = observeProjectContext(savedPlanProjectRef, () => {
+      const { loading, error } = useProjectContextStore.getState().getEntry(savedPlanProjectRef);
+      if (!projectContextObserved && (firstRead || loading || error)) void refreshContext();
+      firstRead = false;
+      return poll();
+    });
     let interval = window.setInterval(() => { void poll(); }, 2000);
     const watch = loadedProjectPlanPath
       ? watchFileOnScreen(savedPlanProjectRef.path, loadedProjectPlanPath, () => { void poll(); })
@@ -527,7 +526,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       release();
       poller.dispose();
     };
-  }, [loadedProjectPlanId, loadedProjectPlanPath, savedPlanId, savedPlanKey, savedPlanProjectRef, saveQueue, visible]);
+  }, [loadedProjectPlanId, loadedProjectPlanPath, savedPlanId, savedPlanKey, savedPlanProjectRef, saveQueue, visible, projectContextObserved]);
 
   const handleContentChange = React.useCallback((next: string) => {
     if (next === docRef.current.content) return;

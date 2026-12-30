@@ -62,6 +62,7 @@ let serverContext = emptyContext();
 let readFailed = false;
 let readContext = async (): Promise<Response> => Response.json(serverContext);
 let reads = 0;
+let planRaw = '';
 const noteWrites: string[] = [];
 /** How many of the next note saves fail. */
 let noteSaveFailures = 0;
@@ -73,6 +74,12 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime.test');
   if (url.pathname.startsWith('/api/project-context/')) {
+    const planId = url.pathname.match(/\/plans\/([^/]+)$/)?.[1];
+    if (planId && !init?.method) {
+      const plan = serverContext.plans.find((entry) => entry.id === planId);
+      if (!plan) return Response.json({ error: 'not found' }, { status: 404 });
+      return Response.json({ ...plan, raw: planRaw, body: planRaw, path: null });
+    }
     const todoId = url.pathname.match(/\/todos\/([^/]+)$/)?.[1];
     if (todoId && init?.method === 'PATCH') {
       todoWrites.push(`${todoId} ${String(init.body)}`);
@@ -109,6 +116,7 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
 
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { OpenCode } = await import('@opencode/client');
@@ -154,7 +162,7 @@ const render = async (visible = true, projectRef = project) => {
   await act(async () => root?.render(
     <RuntimeAPIContext.Provider value={runtimeApis}>
       <SyncProvider sdk={sdk} directory="">
-        <I18nProvider><ProjectNotesTodoPanel projectRef={projectRef} visible={visible} /></I18nProvider>
+        <I18nProvider><ThemeSystemProvider><ProjectNotesTodoPanel projectRef={projectRef} visible={visible} /></ThemeSystemProvider></I18nProvider>
       </SyncProvider>
     </RuntimeAPIContext.Provider>,
   ));
@@ -222,6 +230,7 @@ beforeEach(() => {
   readFailed = false;
   readContext = async () => Response.json(serverContext);
   reads = 0;
+  planRaw = '';
   noteWrites.length = 0;
   noteSaveFailures = 0;
   noteSaveGate = Promise.resolve();
@@ -440,6 +449,91 @@ test('hidden panels stop refreshing and re-read when they become visible again',
   await render();
   expect(reads).toBe(initialReads + 1);
   expect(host.textContent).toContain('Peer note');
+});
+
+test('showing the plan list again refreshes its server progress before the periodic read', async () => {
+  const plan = {
+    id: 'plan-1', file: 'plan-1.md', title: 'List refresh', createdAt: 1, pinned: false,
+    progress: { done: 1, total: 3 },
+  };
+  serverContext = { ...emptyContext(), plans: [plan] };
+  await mount();
+  await openTab('Plans');
+  await settle();
+  expect(host.textContent).toContain('1/3');
+  await openTab('Notes');
+  const readsBeforeReturn = reads;
+  serverContext = { ...serverContext, plans: [{ ...plan, progress: { done: 2, total: 3 } }] };
+  await openTab('Plans');
+  await settle();
+  expect(reads).toBe(readsBeforeReturn + 1);
+  expect(host.textContent).toContain('2/3');
+});
+
+test('opening a plan from the list shows server progress changed since the list read', async () => {
+  const plan = {
+    id: 'plan-1', file: 'plan-1.md', title: 'List refresh', createdAt: 1, pinned: false,
+    progress: { done: 1, total: 3 },
+  };
+  serverContext = { ...emptyContext(), plans: [plan] };
+  planRaw = '# List refresh\n\n## Steps\n\n- [x] One\n- [ ] Two\n- [ ] Three';
+  await mount();
+  await openTab('Plans');
+  await settle();
+  expect(host.textContent).toContain('1/3');
+
+  const readsBeforeOpen = reads;
+  serverContext = { ...serverContext, plans: [{ ...plan, progress: { done: 2, total: 3 } }] };
+  planRaw = '# List refresh\n\n## Steps\n\n- [x] One\n- [x] Two\n- [ ] Three\n\nUpdated body';
+  const planButton = [...host.querySelectorAll<HTMLButtonElement>('li button')]
+    .find((button) => button.textContent?.includes('List refresh'));
+  if (!planButton) throw new Error('Plan row missing');
+  await act(async () => planButton.click());
+  for (let turn = 0; turn < 50 && !host.textContent?.includes('Updated body'); turn += 1) {
+    await settle();
+  }
+  expect(host.querySelector('.typography-markdown-body')?.textContent).toContain('Updated body');
+  expect(host.textContent).toContain('2/3');
+  expect(reads).toBe(readsBeforeOpen + 1);
+});
+
+test('a hidden plan list reads once when it becomes visible', async () => {
+  serverContext = {
+    ...emptyContext(),
+    plans: [{
+      id: 'plan-1', file: 'plan-1.md', title: 'Hidden list', createdAt: 1, pinned: false,
+      progress: { done: 1, total: 3 },
+    }],
+  };
+  useUIStore.setState({ projectContextTab: 'plans' });
+  root = createRoot(host);
+  await render(false);
+  expect(reads).toBe(0);
+
+  await render(true);
+  expect(reads).toBe(1);
+  expect(host.textContent).toContain('1/3');
+});
+
+test('showing the plan list while hidden or offline does not read', async () => {
+  serverContext = {
+    ...emptyContext(),
+    plans: [{
+      id: 'plan-1', file: 'plan-1.md', title: 'Quiet list', createdAt: 1, pinned: false,
+      progress: { done: 1, total: 3 },
+    }],
+  };
+  await mount();
+  const initialReads = reads;
+  Object.defineProperty(browser.document, 'visibilityState', { value: 'hidden', configurable: true });
+  await openTab('Plans');
+  expect(reads).toBe(initialReads);
+
+  Object.defineProperty(browser.document, 'visibilityState', { value: 'visible', configurable: true });
+  Object.defineProperty(browser.navigator, 'onLine', { value: false, configurable: true });
+  await openTab('Notes');
+  await openTab('Plans');
+  expect(reads).toBe(initialReads);
 });
 
 test('hidden and offline documents catch up on return without background reads', async () => {

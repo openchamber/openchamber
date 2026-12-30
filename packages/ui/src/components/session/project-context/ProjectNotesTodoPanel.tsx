@@ -155,6 +155,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     openEntry?.section === section && activeTab === section ? openEntry.id : null
   );
   const openPlanId = openIdIn('plans');
+  const showingPlans = activeTab === 'plans';
   const listScrollerRef = React.useRef<HTMLDivElement | null>(null);
   const returnPointRef = React.useRef<{ section: ProjectContextTab; id: string; scrollTop: number } | null>(null);
   const openEntryIn = React.useCallback((section: ProjectContextTab, id: string | null) => {
@@ -225,7 +226,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       return;
     }
     return observeProjectContext(projectRef);
-  }, [projectRef, visible]);
+  }, [projectRef, visible, showingPlans, openPlanId]);
 
   const reportedErrorRef = React.useRef<string | null>(null);
   const reportedSharedPlansErrorRef = React.useRef<string | null>(null);
@@ -455,6 +456,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
         <PlanView
           key={planViewGeneration}
           visible={visible}
+          projectContextObserved
           leading={withBack ? (
             <KnowledgeBackButton
               label={t('rightSidebar.contextNotesTodo.plans.actions.back')}
@@ -540,7 +542,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
           />
         ) : null}
 
-        {activeTab === 'plans' ? (
+        {showingPlans ? (
           split ? (
             <KnowledgeSplit
               list={plansList}
