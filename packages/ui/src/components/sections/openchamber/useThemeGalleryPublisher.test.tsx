@@ -50,9 +50,10 @@ test('uploads only after consent, then opens the gallery from a click', async ()
   try {
     await act(async () => root.render(<I18nProvider><Fixture /></I18nProvider>));
     await press('Start');
-    expect(document.body.textContent).toContain('privately to openchamber.dev for 15 minutes');
+    expect(document.body.textContent).toContain('Share My Theme in the gallery?');
+    expect(document.body.textContent).toContain('You can preview it there before submitting it for review.');
     expect(document.body.textContent).toContain('Public nickname');
-    expect(button('Transfer and continue')?.disabled).toBe(true);
+    expect(button('Continue on website')?.disabled).toBe(true);
     await press('Cancel');
     expect(uploads).toEqual([]);
 
@@ -67,12 +68,12 @@ test('uploads only after consent, then opens the gallery from a click', async ()
     await press('Start');
     useSourceControlAuthStore.setState({ entries: before });
     expect(document.querySelector('input')?.value).toBe('ocean');
-    await press('Transfer and continue');
-    await settle('Transfer and continue');
+    await press('Continue on website');
+    await settle('Continue on website');
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not transfer the theme');
 
     uploadStatus = 200;
-    await press('Transfer and continue');
+    await press('Continue on website');
     await settle('Open openchamber.dev');
     expect(uploads).toHaveLength(2);
     expect(opened).toEqual([]);
