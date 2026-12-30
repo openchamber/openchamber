@@ -40,6 +40,16 @@ Writing is serialized with deletes and exports, and the theme JSON is the commit
 
 Installs by link (`openchamber://themes/install?url=`, desktop) are downloaded by the server, only from `openchamber.dev` and its subdomains over https with each redirect checked again: the link comes from any web page, and an open host list would let a page make the server fetch addresses on the user's network. Links that arrive before the UI is up are queued and each gets its own prompt. Nothing in a package reaches the network on use: a theme is values, never code or CSS.
 
+### Publishing to the gallery
+
+The dialog suggests the cached public GitHub username for the current runtime if available.
+The user can change the nickname before transfer and again before submission. It travels
+in the URL fragment. The gallery does not sign the author in or verify the nickname.
+
+**Publish to gallery** hands the exported `.octheme` bytes to openchamber.dev (`galleryHandoff.ts`, `useThemeGalleryPublisher.tsx`). After the user agrees, the renderer encrypts them with a fresh AES-256-GCM key and posts only the ciphertext, tag appended, without credentials. The website keeps it for 15 minutes. The key and IV travel in the fragment of the gallery link, which browsers never send to a server, so that link must stay out of logs, storage and error text. Web Crypto needs a secure page: plain HTTP on a network address gets an explanation.
+
+The transfer reads the enterprise policy again right before it starts and refuses when the mode is on or the policy cannot be read. A server switch before the upload cancels it. Desktop opens the browser right after the upload. Elsewhere the dialog asks for one more click, since a browser silently blocks a window opened long after the click that asked for it.
+
 ### Why theme fonts are files and not `@font-face`
 
 A theme names up to two font files in `fontFiles` (`ui`, `code`). The server serves them from the themes folder the way it serves the background image (`theme-assets.ts`: name pattern, size cap, signature sniffing, `O_NOFOLLOW`), and `themeFonts.ts` registers each as a `FontFace` with a fixed family name and sets `--theme-font-ui` or `--theme-font-code` to it. `useAppFontEffects` puts the variable in front of the default font stacks, so a theme font applies on its own while the user's font setting is the default, and a font the user picked keeps winning. A theme's `config.fonts` never reaches the screen: the font setting writes the same variables inline on the root, which outranks the theme's stylesheet. Fonts are files the server serves and not `@font-face` rules because a theme has no way to load anything else, and a `url()` would reopen a network path. The variable is set before the file arrives so the font stack falls back to the next family meanwhile instead of turning invalid.
