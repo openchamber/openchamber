@@ -386,6 +386,8 @@ const attachForPanel = async (message: Extract<ContextWindowMessage, { kind: 'at
 };
 
 const openSessionForPanel = async (message: Extract<ContextWindowMessage, { kind: 'open-session' }>, detached: boolean): Promise<void> => {
+  if (Date.now() >= message.expiresAt) return;
+  post({ kind: 'session-opening', ownerId: message.ownerId, requestId: message.requestId });
   let error: { code: string; message: string } | null = null;
   try {
     if (!detached) throw new HostRequestError('HOST_UNAVAILABLE', 'The context panel is not in its own window.');
@@ -395,7 +397,9 @@ const openSessionForPanel = async (message: Extract<ContextWindowMessage, { kind
       ? { code: cause.code, message: cause.message }
       : { code: 'HOST_REJECTED', message: cause instanceof Error ? cause.message : 'Could not open the session.' };
   }
-  post({ kind: 'session-opened', ownerId: message.ownerId, requestId: message.requestId, error });
+  const answerChannel = openContextWindowChannel();
+  answerChannel?.postMessage({ kind: 'session-opened', ownerId: message.ownerId, requestId: message.requestId, error } satisfies ContextWindowMessage);
+  answerChannel?.close();
 };
 
 const focusComposerForPanel = (): void => {

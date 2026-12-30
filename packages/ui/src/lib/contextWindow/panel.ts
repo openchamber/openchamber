@@ -19,6 +19,7 @@ import type { RoutedContextAction } from './routing';
 import { useContextWindowStore } from './store';
 
 const OWNER_REPLY_MS = 8000;
+const OWNER_START_MS = OWNER_REPLY_MS - 500;
 const ATTACH_TIMEOUT_MS = 30_000;
 
 let sendReturned: (() => void) | null = null;
@@ -86,19 +87,19 @@ const forwardAttachments = (ownerId: string, channel: BroadcastChannel) => {
 type OpenSessionError = { code: string; message: string };
 
 const forwardSessionOpens = (ownerId: string, channel: BroadcastChannel) => {
-  const waiting = new Map<string, (error: OpenSessionError | null) => void>();
+  const waiting = new Map<string, { started: () => void; finish: (error: OpenSessionError | null) => void }>();
   const unreachable: OpenSessionError = { code: 'HOST_UNAVAILABLE', message: 'The main window did not answer.' };
   const open = async (sessionId: string, messageId?: string): Promise<void> => {
     const requestId = generateUuid();
     let cancelTimeout = () => {};
     const answer = new Promise<OpenSessionError | null>((resolve) => {
-      waiting.set(requestId, resolve);
       cancelTimeout = afterDelay(OWNER_REPLY_MS, () => resolve(unreachable));
+      waiting.set(requestId, { started: cancelTimeout, finish: resolve });
     });
     try {
-      channel.postMessage({ kind: 'open-session', ownerId, requestId, sessionId, messageId } satisfies ContextWindowMessage);
+      channel.postMessage({ kind: 'open-session', ownerId, requestId, expiresAt: Date.now() + OWNER_START_MS, sessionId, messageId } satisfies ContextWindowMessage);
     } catch {
-      waiting.get(requestId)?.(unreachable);
+      waiting.get(requestId)?.finish(unreachable);
     }
     const error = await answer;
     cancelTimeout();
@@ -107,7 +108,9 @@ const forwardSessionOpens = (ownerId: string, channel: BroadcastChannel) => {
   };
   return {
     open,
-    settle: (requestId: string, error: OpenSessionError | null) => waiting.get(requestId)?.(error),
+    started: (requestId: string) => waiting.get(requestId)?.started(),
+    settle: (requestId: string, error: OpenSessionError | null) => waiting.get(requestId)?.finish(error),
+    ownerLeft: () => { for (const { finish } of waiting.values()) finish(unreachable); },
   };
 };
 
@@ -171,10 +174,12 @@ export const startContextWindowPanel = (): (() => void) => {
         return;
       case 'owner-hello':
         ownerBack();
+        if (isElectronShell()) sessionOpens.ownerLeft();
         post({ kind: 'panel-hello', ownerId });
         return;
       case 'owner-gone':
         ownerBack();
+        sessionOpens.ownerLeft();
         cancelClose = afterDelay(OWNER_REPLY_MS, () => window.close());
         return;
       case 'close':
@@ -185,6 +190,9 @@ export const startContextWindowPanel = (): (() => void) => {
         return;
       case 'attached':
         attachments.settle(message.requestId, message.files);
+        return;
+      case 'session-opening':
+        sessionOpens.started(message.requestId);
         return;
       case 'session-opened':
         sessionOpens.settle(message.requestId, message.error);

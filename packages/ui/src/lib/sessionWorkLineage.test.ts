@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
-import { resolveSessionNestingParentId } from './sessionWorkLineage';
+import { canContinueAsOwnSession, resolveSessionNestingParentId } from './sessionWorkLineage';
+import { useSpaceArchivesStore } from './spaces/space-archives';
 
 // SAFETY: lineage reads only ids, folders, parents, forks, archive time and metadata.
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
@@ -54,4 +55,17 @@ describe('resolveSessionNestingParentId', () => {
     expect(resolve(a, all)).toBeNull();
     expect(resolve(b, all)).toBeNull();
   });
+});
+
+test('only a subagent that OpenCode started and nobody archived can continue as its own session', () => {
+  const { byDirectory } = useSpaceArchivesStore.getState();
+  useSpaceArchivesStore.setState({ byDirectory: new Map([['/archive', { spaceId: 'a1b2c3d4e5f6', name: 'gone', directory: '/archive' }]]) });
+  const child = (extra: Partial<Session>) => session('child', { parentID: 'root', ...extra });
+  const startedBy = (kind: string) => child({ metadata: { openchamber: { kind, parentID: 'root', originalSessionID: 'root' } } });
+  const others = [session('root'), startedBy('operator-child'), startedBy('workflow-agent'), startedBy('review'), child({ time: { created: 1, updated: 1, archived: 2 } }), child({ directory: '/archive' })];
+  // VS Code leaves the mark of a kept `/btw` chat on its subagents.
+  const subagents = [child({}), child({ metadata: { openchamber: { btwPromoted: true } } })];
+  const offered = [...subagents, ...others].map(canContinueAsOwnSession);
+  useSpaceArchivesStore.setState({ byDirectory });
+  expect(offered).toEqual([true, true, false, false, false, false, false, false]);
 });

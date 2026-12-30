@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, jest, mock, spyOn, test } from 'bun:test';
 import { HostRequestError } from '@openchamber/sdk';
 import type { ContextWindowMessage } from './protocol';
 
@@ -13,6 +13,7 @@ Object.assign(globalThis, { location: { search: `?contextWindow=${OWNER_ID}`, hr
 
 const { startContextWindowPanel } = await import('./panel');
 const { openContextWindowChannel } = await import('./protocol');
+const { cancelGuestPageLeave, confirmGuestPageLeave, resetGuestPageDirtyForRuntimeSwitch, setGuestPageDirty } = await import('@/lib/guests/page-dirty');
 const { openGuestSessionFromFrame } = await import('@/lib/guests/workspace');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 
@@ -151,5 +152,103 @@ describe('an extension opening a session from a detached panel window', () => {
     const error = await opening.then(() => null, (cause: unknown) => cause);
     expect(error).toBeInstanceOf(HostRequestError);
     expect(error instanceof HostRequestError ? error.code : null).toBe('NO_SESSION');
+  });
+
+  const setupFork = async () => {
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { ChildStoreManager } = await import('@/sync/child-store');
+    const actions = await import('@/sync/session-actions');
+    const copy = { id: 'ses_copy', projectID: 'project', title: 'Audit', directory: '/workspace', cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 } };
+    const stores = new ChildStoreManager();
+    const answered = { id: 'msg_1', sessionID: 'ses_subagent', role: 'assistant', agent: 'build', providerID: 'fixture', modelID: 'repro', time: { created: 1, completed: 2 } } as const;
+    stores.ensureChild('/workspace', { bootstrap: false }).setState({ message: { ses_subagent: [answered] } });
+    actions.setActionRefs(stores, () => '/workspace');
+    const select = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockReturnValue(undefined);
+    const spies = [select, spyOn(opencodeClient, 'forkSession').mockResolvedValue(copy), spyOn(actions, 'updateSessionTitle').mockResolvedValue()];
+    return { forkFromLastCompletedTurn: actions.forkFromLastCompletedTurn, copy, select, restore: () => { for (const spy of spies) spy.mockRestore(); } };
+  };
+
+  test('/fork selects the copy in the panel window', async () => {
+    const { forkFromLastCompletedTurn, select, restore } = await setupFork();
+    try {
+      await forkFromLastCompletedTurn('ses_subagent');
+      expect(select.mock.calls).toEqual([['ses_copy', '/workspace']]);
+    } finally {
+      restore();
+    }
+  });
+
+  const startMainWindow = async () => {
+    const { startContextWindowOwner } = await import('./owner');
+    const role = await import('./role');
+    const { setContextActionForwarder } = await import('./routing');
+    const { getSafeSessionStorage } = await import('@/stores/utils/safeStorage');
+    getSafeSessionStorage().setItem('openchamber.window-id', OWNER_ID);
+    const mainWindow = spyOn(role, 'isContextWindow').mockReturnValue(false);
+    const stop = startContextWindowOwner();
+    mainWindow.mockRestore();
+    setContextActionForwarder(null);
+    return stop;
+  };
+
+  const post = (message: ContextWindowMessage) => owner?.postMessage(message);
+  // Each window answers once it has read every earlier message. The panel window goes second, so it has also read the main window's reply.
+  const caughtUp = async () => {
+    for (const answer of ['owner-taken', 'panel-hello'] as const) {
+      const answered = nextOwnerMessage(answer);
+      post({ kind: 'owner-hello', ownerId: OWNER_ID, instance: 'duplicated-tab' });
+      await answered;
+    }
+  };
+
+  for (const [place, end, inPanel] of [
+    ['in the main window when the user agrees after a minute', confirmGuestPageLeave, false],
+    ['in the panel window when the user stays on the page', cancelGuestPageLeave, true],
+    ['in the panel window when the main window closes while it asks', () => post({ kind: 'owner-gone', ownerId: OWNER_ID }), true],
+    ['in the panel window when the login screen replaces the main window while it asks', (stopMainWindow: () => void) => { stopMainWindow(); resetGuestPageDirtyForRuntimeSwitch(); }, true],
+    ['in the panel window when the desktop main window reloads while it asks', () => { Object.assign(window, { __OPENCHAMBER_ELECTRON__: { runtime: 'electron' } }); post({ kind: 'owner-hello', ownerId: OWNER_ID, instance: 'reloaded' }); }, true],
+  ] as const) test(`a subagent continued as its own session opens ${place}`, async () => {
+    const { useUIStore } = await import('@/stores/useUIStore');
+    const { useContextWindowStore } = await import('./store');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+    const { continueAsOwnSession } = await import('@/components/session/continueAsOwnSession');
+    const { copy, select, restore } = await setupFork();
+    const opened = mock();
+    const { contextPanelByDirectory, contextZoneReturnStack } = useUIStore.getState();
+    const previousWindow = useContextWindowStore.getState();
+    const stopMainWindow = await startMainWindow();
+    useContextWindowStore.setState({ detached: true, followedDirectory: '/workspace' });
+    useUIStore.setState({ openGuestPageId: 'notes' });
+    setGuestPageDirty(Symbol('notes'), { guestId: 'notes', runtimeKey: getRuntimeKey(), dirty: true });
+    jest.useFakeTimers();
+    try {
+      const continuing = continueAsOwnSession({ ...copy, id: 'ses_subagent', parentID: 'ses_parent' }, String, opened);
+      await nextRequest();
+      await caughtUp();
+      useGlobalSessionsStore.getState().upsertSession(copy);
+      jest.advanceTimersByTime(500);
+      const request = await nextRequest();
+      await caughtUp();
+      jest.advanceTimersByTime(60_000);
+      post(request);
+      await caughtUp();
+      expect(opened).not.toHaveBeenCalled();
+      end(stopMainWindow);
+      await continuing;
+      expect(opened).toHaveBeenCalledTimes(1);
+      const tabs = useUIStore.getState().contextPanelByDirectory['/workspace']?.tabs ?? [];
+      expect(tabs.some((tab) => tab.mode === 'chat' && tab.dedupeKey === 'session:ses_copy')).toBe(inPanel);
+      expect(select.mock.calls.filter(([id]) => id === 'ses_copy')).toHaveLength(inPanel ? 0 : 1);
+    } finally {
+      jest.useRealTimers();
+      Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
+      stopMainWindow();
+      resetGuestPageDirtyForRuntimeSwitch();
+      useContextWindowStore.setState(previousWindow);
+      useGlobalSessionsStore.getState().removeSessions([copy.id]);
+      useUIStore.setState({ contextPanelByDirectory, contextZoneReturnStack, openGuestPageId: null });
+      restore();
+    }
   });
 });
