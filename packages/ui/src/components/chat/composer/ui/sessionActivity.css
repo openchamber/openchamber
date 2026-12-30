@@ -205,7 +205,8 @@
   position: relative;
   margin-bottom: .5rem;
   width: 100%;
-  max-height: min(55dvh, 30rem, var(--oc-activity-space, 100dvh));
+  --oc-activity-card-max: min(55dvh, 30rem, var(--oc-activity-space, 100dvh));
+  max-height: var(--oc-activity-card-max);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
@@ -305,6 +306,36 @@
   transition-duration: var(--oc-activity-open-duration);
 }
 .oc-activity-fold > div > .border-b { border: none; }
+/* An open request is a column no taller than the card's inside, or than the
+   room above the composer: its text alone shrinks and scrolls, between the
+   header and the buttons. Where the text's floor no longer fits, the request
+   scrolls, and hands the swipe on to the card. */
+.oc-request { display: flex; flex-direction: column; overflow-y: auto; }
+.oc-request > :first-child { flex-shrink: 0; }
+.oc-activity-card .oc-request { max-height: calc(var(--oc-activity-card-max) - .625rem - 2px); } /* less the card's padding and border */
+.oc-request > .oc-activity-fold {
+  min-height: 7rem; /* the text's floor and the buttons */
+  animation: oc-request-floor var(--oc-activity-open-duration) var(--oc-motion-layout-easing);
+}
+@keyframes oc-request-floor { from { min-height: 0; } }
+.oc-request > .oc-activity-fold > div { display: flex; flex-direction: column; overflow-y: auto; }
+.oc-request-body { display: flex; flex-direction: column; min-height: 0; }
+.oc-request-body > * { flex-shrink: 0; }
+/* !important: mobile.css zeroes the min-height of every .flex.flex-col on phones. */
+.oc-request-body > .overlay-scrollbar-wrapper { flex-shrink: 1; min-height: 4rem !important; max-height: 50vh; }
+/* A command or diff box inside the text hands the swipe on too. */
+.oc-request-body .overlay-scrollbar-container { overscroll-behavior: auto; }
+/* The answer box sizes itself in layout, so the browser keeps its own caret in
+   view; where field-sizing is unknown, AutoGrowTextarea sets its height. */
+@supports (field-sizing: content) {
+  .oc-request-body textarea {
+    field-sizing: content;
+    height: auto !important;
+    min-height: 2.5rem !important;
+    max-height: 12.5rem;
+    overflow-y: auto !important;
+  }
+}
 .oc-activity-fold .oc-composer-row {
   height: auto;
   min-height: 2rem;

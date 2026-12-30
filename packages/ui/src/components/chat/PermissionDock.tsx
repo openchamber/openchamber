@@ -9,7 +9,6 @@ import type { PermissionRequest } from '@/types/permission';
 import { useScopedBlockingPermissions } from '@/sync/sync-context';
 import { blockingRequestKey } from '@/sync/scoped-blocking-requests';
 import { useRequestReveal } from '@/sync/request-reveal';
-import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
 import {
     PermissionActions,
     PermissionRequestContent,
@@ -53,7 +52,6 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
     const [selectedId, setSelectedId] = React.useState<string | null>(null);
     const [collapsed, setCollapsed] = React.useState(false);
     const disclosure = React.useContext(ActivityDisclosure);
-    const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
     const permissionIds = React.useMemo(() => permissions.map((permission) => permission.id), [permissions]);
     useRequestReveal(permissionIds, React.useCallback((id: string) => {
@@ -65,7 +63,6 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
 
     const currentIndex = Math.max(0, permissions.findIndex((permission) => blockingRequestKey(permission.sessionID, permission.id) === selectedId));
     const current = permissions[currentIndex];
-    const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
 
     return (
         <PermissionDockRequest
@@ -76,8 +73,6 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
             collapsed={disclosure ? !disclosure.expanded : collapsed}
             onToggleCollapsed={disclosure?.toggle ?? (() => setCollapsed((value) => !value))}
             onSelect={(id) => setSelectedId(id)}
-            bodyRef={bodyRef}
-            availableMaxHeight={availableMaxHeight}
             t={t}
         />
     );
@@ -90,10 +85,8 @@ const PermissionDockRequest: React.FC<{
     collapsed: boolean;
     onToggleCollapsed: () => void;
     onSelect: (id: string) => void;
-    bodyRef: React.RefObject<HTMLDivElement | null>;
-    availableMaxHeight: number | undefined;
     t: ReturnType<typeof useI18n>['t'];
-}> = ({ permission, permissions, currentIndex, collapsed, onToggleCollapsed, onSelect, bodyRef, availableMaxHeight, t }) => {
+}> = ({ permission, permissions, currentIndex, collapsed, onToggleCollapsed, onSelect, t }) => {
     const { isResponding, responding, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission);
     const isFromSubagent = useIsRequestFromSubagent(permission.sessionID);
     const tool = getPermissionToolPresentation(permission);
@@ -104,7 +97,8 @@ const PermissionDockRequest: React.FC<{
             role="dialog"
             ariaLabel={title}
             compact={collapsed}
-            header={<>
+            request={!collapsed}
+            header={<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
                 <Tooltip>
                 <TooltipTrigger asChild>
                 <button
@@ -112,62 +106,63 @@ const PermissionDockRequest: React.FC<{
                     onClick={onToggleCollapsed}
                     aria-expanded={!collapsed}
                     aria-label={collapsed ? t('chat.permissionDock.expandAria') : t('chat.permissionDock.collapseAria')}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-start text-muted-foreground transition-colors hover:text-foreground"
+                    className="flex min-w-0 flex-auto items-center gap-2 text-start text-muted-foreground transition-colors hover:text-foreground"
                 >
                     <Icon name="shield-check" className="size-3.5 shrink-0 text-[var(--status-warning)]" />
                     <Icon name={collapsed ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" />
-                    <span className="typography-ui-label min-w-0 truncate text-foreground">{title}</span>
-                    {isFromSubagent ? (
-                        <span className="typography-micro shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-muted-foreground">
-                            {t('chat.questionCard.fromSubagent')}
-                        </span>
-                    ) : null}
-                    {permissions.length > 1 ? (
-                        <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
-                            {t('chat.formDock.progress', { current: String(currentIndex + 1), total: String(permissions.length) })}
-                        </span>
-                    ) : null}
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                        <span className="typography-ui-label min-w-0 truncate text-foreground">{title}</span>
+                        {isFromSubagent ? (
+                            <span className="typography-micro shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-muted-foreground">
+                                {t('chat.questionCard.fromSubagent')}
+                            </span>
+                        ) : null}
+                        {permissions.length > 1 ? (
+                            <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
+                                {t('chat.formDock.progress', { current: String(currentIndex + 1), total: String(permissions.length) })}
+                            </span>
+                        ) : null}
+                    </span>
                 </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{collapsed ? t('chat.permissionDock.expandAria') : t('chat.permissionDock.collapseAria')}</TooltipContent>
                 </Tooltip>
-                {!collapsed && permissions.length > 1 ? (
-                    <div className="flex shrink-0 items-center gap-1" role="tablist">
-                        {permissions.map((entry, index) => {
-                            const label = t('chat.permissionDock.stepAria', { index: String(index + 1), tool: getPermissionToolPresentation(entry).name });
-                            return (
-                                <Tooltip key={blockingRequestKey(entry.sessionID, entry.id)}>
-                                    <TooltipTrigger asChild>
-                                        <button
-                                            type="button"
-                                            role="tab"
-                                            aria-selected={index === currentIndex}
-                                            aria-label={label}
-                                            onClick={() => onSelect(blockingRequestKey(entry.sessionID, entry.id))}
-                                            className="flex size-4 items-center justify-center"
-                                        >
-                                            <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-foreground' : 'bg-foreground/15')} />
-                                        </button>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
-                                </Tooltip>
-                            );
-                        })}
-                    </div>
-                ) : null}
-                <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                    {tool.icon}
-                    <span className="typography-meta font-medium">{tool.name}</span>
-                </span>
-            </>}
+                <div className="ms-auto flex flex-wrap items-center justify-end gap-x-2">
+                    {!collapsed && permissions.length > 1 ? (
+                        <div className="flex flex-wrap items-center justify-end gap-1" role="tablist">
+                            {permissions.map((entry, index) => {
+                                const label = t('chat.permissionDock.stepAria', { index: String(index + 1), tool: getPermissionToolPresentation(entry).name });
+                                return (
+                                    <Tooltip key={blockingRequestKey(entry.sessionID, entry.id)}>
+                                        <TooltipTrigger asChild>
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={index === currentIndex}
+                                                aria-label={label}
+                                                onClick={() => onSelect(blockingRequestKey(entry.sessionID, entry.id))}
+                                                className="flex size-4 items-center justify-center"
+                                            >
+                                                <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-foreground' : 'bg-foreground/15')} />
+                                            </button>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
+                                    </Tooltip>
+                                );
+                            })}
+                        </div>
+                    ) : null}
+                    <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                        {tool.icon}
+                        <span className="typography-meta font-medium">{tool.name}</span>
+                    </span>
+                </div>
+            </div>}
         >
             {!collapsed ? (
-                <div>
+                <div className="oc-request-body">
                     <ScrollableOverlay
-                        ref={bodyRef}
-                        outerClassName="max-h-[50vh]"
-                        outerStyle={availableMaxHeight === undefined ? undefined : { maxHeight: Math.max(120, availableMaxHeight - 96) }}
-                        className="overscroll-contain px-1.5"
+                        className="px-1.5"
                         disableHorizontal
                         useScrollShadow
                         scrollShadowSize={16}

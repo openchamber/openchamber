@@ -18,7 +18,7 @@ export const useMobileAutocompleteMaxHeight = (
     enabled: boolean,
     normalMaxHeight = 256,
     minimumHeight = 120,
-    mode: 'default' | 'btw' | 'activity' = 'default',
+    mode: 'default' | 'btw' | 'activity' | 'request' = 'default',
 ): number | undefined => {
     const [maxHeight, setMaxHeight] = React.useState<number | undefined>(undefined);
     const isBtw = mode === 'btw';
@@ -35,7 +35,7 @@ export const useMobileAutocompleteMaxHeight = (
         const measure = () => {
             const el = containerRef.current;
             if (!el) return;
-            const main = el.closest('main');
+            const main = el.closest('main') ?? (mode === 'request' ? el.closest('[data-composer-bound]') : null);
             if (!main && mode !== 'activity') return;
             const visualTop = window.visualViewport?.offsetTop ?? 0;
             const mainTop = main?.getBoundingClientRect().top ?? 0;
