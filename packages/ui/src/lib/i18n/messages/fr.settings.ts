@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["fr"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Enregistrer les pièces jointes comme fichiers',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Ne pas enregistrer',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Images collées uniquement',
@@ -2210,7 +2212,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': 'Automatique',
   'settings.openchamber.visual.field.editorFontSize': 'Taille de la police de l\'éditeur',
   'settings.openchamber.visual.field.codeFont': 'Police de code',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'Le mode entreprise utilise les polices du système : les autres se chargent depuis un CDN public.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Les polices web publiques ne sont pas disponibles en mode Entreprise. Les polices système, locales et du serveur restent disponibles.",
   'settings.openchamber.visual.field.selectCodeFontAria': 'Sélectionnez la police du code',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'Réinitialiser la police du code',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'Réinitialiser la taille de la police du terminal',

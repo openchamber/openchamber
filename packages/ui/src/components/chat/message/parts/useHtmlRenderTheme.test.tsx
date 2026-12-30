@@ -15,7 +15,7 @@ const previousGlobals = new Map(Object.keys(browserGlobals).map((key) => [key, O
 for (const [key, value] of Object.entries(browserGlobals)) Object.defineProperty(globalThis, key, { configurable: true, value });
 
 const { createRoot } = await import('react-dom/client');
-const { useAppFontEffects } = await import('@/apps/useAppFontEffects');
+const { useAppFontEffects } = await import('@/hooks/useAppFontEffects');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useHtmlRenderTheme } = await import('./useHtmlRenderTheme');

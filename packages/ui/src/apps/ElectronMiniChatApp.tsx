@@ -34,7 +34,7 @@ import { SyncProvider, useSessions } from '@/sync/sync-context';
 import { getKnownSession } from '@/sync/known-session';
 import { useSync } from '@/sync/use-sync';
 import { SyncRuntimeEffects } from './AppEffects';
-import { useAppFontEffects } from './useAppFontEffects';
+import { useAppFontEffects } from '@/hooks/useAppFontEffects';
 import { useMiniChatKeyboardShortcuts } from '@/hooks/useMiniChatKeyboardShortcuts';
 import {
   listProjectWorktrees,

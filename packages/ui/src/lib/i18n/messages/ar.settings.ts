@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["ar"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'حفظ المرفقات كملفات',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'عدم الحفظ',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'الصور الملصقة فقط',
@@ -2288,7 +2290,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': 'تلقائي',
   'settings.openchamber.visual.field.editorFontSize': 'حجم خط المحرر',
   'settings.openchamber.visual.field.codeFont': 'خط الشيفرة',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'يستخدم وضع المؤسسات خطوط النظام: أما الخطوط الأخرى فتُحمَّل من CDN عام.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "خطوط الويب العامة غير متاحة في وضع Enterprise. تظل خطوط النظام والخطوط المحلية وخطوط الخادم متاحة.",
   'settings.openchamber.visual.field.selectCodeFontAria': 'اختيار خط الشيفرة',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'إعادة تعيين خط الشيفرة',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'إعادة تعيين حجم خط الطرفية',

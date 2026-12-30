@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["ja"],
   'settings.openchamber.visual.field.attachmentSaveMode': '添付ファイルを保存',
   'settings.openchamber.visual.field.attachmentSaveMode.none': '保存しない',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '貼り付けた画像のみ',
@@ -2300,7 +2302,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': '自動',
   'settings.openchamber.visual.field.editorFontSize': 'エディターフォントサイズ',
   'settings.openchamber.visual.field.codeFont': 'コードフォント',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'エンタープライズモードではシステムフォントを使います。その他のフォントは公開 CDN から読み込まれるためです。',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Enterprise モードでは公開 Web フォントを利用できません。システム、ローカル、サーバーのフォントは引き続き使用できます。",
   'settings.openchamber.visual.field.selectCodeFontAria': 'コードフォントを選択',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'コードフォントをリセット',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'ターミナルフォントサイズをリセット',

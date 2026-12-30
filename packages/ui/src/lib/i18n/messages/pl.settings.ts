@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["pl"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Zapisuj załączniki jako pliki',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Nie zapisuj',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Tylko wklejone obrazy',
@@ -1315,7 +1317,7 @@ export const settingsDict = {
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'Zresetuj rozmiar czcionki terminala',
   'settings.openchamber.visual.actions.resetEditorFontSizeAria': 'Zresetuj rozmiar czcionki edytora',
   'settings.openchamber.visual.field.codeFont': 'Czcionka kodu',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'Tryb enterprise używa czcionek systemowych: pozostałe ładują się z publicznego CDN.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Publiczne czcionki internetowe są niedostępne w trybie Enterprise. Czcionki systemowe, lokalne i serwera nadal działają.",
   'settings.openchamber.visual.field.darkTheme': 'Ciemny motyw',
 
   'settings.openchamber.visual.field.enableSpellcheckInTextInputs': 'Włącz sprawdzanie pisowni w polach tekstowych',

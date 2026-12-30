@@ -26,11 +26,10 @@ import { useDeviceInfo } from '@/lib/device';
 import { usePwaDetection } from '@/hooks/usePwaDetection';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { saveAppearanceLocale } from '@/lib/settings/appearanceLocale';
-import { CODE_FONT_OPTIONS, CUSTOM_FONT_ID, DEFAULT_MONO_FONT, DEFAULT_UI_FONT, fontOptionLabel, UI_FONT_OPTIONS, UI_FONT_WEIGHT_OPTIONS, type MonoFontOption, type UiFontOption, type UiFontWeight } from '@/lib/fontOptions';
+import { UI_FONT_WEIGHT_OPTIONS, type UiFontWeight } from '@/lib/fontOptions';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
-import { useFontPreferences } from '@/hooks/useFontPreferences';
 import { SpacingAndLineHeightFields } from './ChatLineHeightSetting';
+import { TypographyFontSettings } from './TypographyFontSettings';
 import { normalizeMobileKeyboardMode, type MobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import {
     SettingsSection,
@@ -47,7 +46,6 @@ import {
     SETTINGS_NUMBER_INPUT_CLASS,
     SETTINGS_FIELDS_STACK_CLASS,
     SETTINGS_OPTION_STACK_CLASS,
-    SETTINGS_HELPER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 
 interface Option<T extends string> {
@@ -149,16 +147,8 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     const setTerminalFontSize = useUIStore(state => state.setTerminalFontSize);
     const editorFontSize = useUIStore(state => state.editorFontSize);
     const setEditorFontSize = useUIStore(state => state.setEditorFontSize);
-    const { uiFont, monoFont } = useFontPreferences();
-    const setUiFont = useUIStore(state => state.setUiFont);
-    const setMonoFont = useUIStore(state => state.setMonoFont);
-    const customUiFont = useUIStore(state => state.customUiFont);
-    const customMonoFont = useUIStore(state => state.customMonoFont);
-    const setCustomUiFont = useUIStore(state => state.setCustomUiFont);
-    const setCustomMonoFont = useUIStore(state => state.setCustomMonoFont);
     const uiFontWeight = useUIStore(state => state.uiFontWeight);
     const setUiFontWeight = useUIStore(state => state.setUiFontWeight);
-    const webFontsBlocked = useEnterpriseMode();
     const inputBarOffset = useUIStore(state => state.inputBarOffset);
     const setInputBarOffset = useUIStore(state => state.setInputBarOffset);
     const mobileKeyboardMode = useUIStore(state => state.mobileKeyboardMode);
@@ -328,100 +318,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                 {hasLayoutSettings && (
                     <SettingsSection title={t('settings.openchamber.visual.section.densityAndType')} contentClassName={SETTINGS_FIELDS_STACK_CLASS}>
                         {(shouldShow('fontSize') && !isMobile) || shouldShow('terminalFontSize') ? (
-                            <SettingsTwoColumn>
-                                {shouldShow('fontSize') && !isMobile && (
-                                    <SettingsStackedField
-                                        label={t('settings.openchamber.visual.field.interfaceFont')}
-                                        description={uiFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFontHint') : undefined}
-                                        descriptionPlacement="after"
-                                        settingsItem="appearance.interface-font-size"
-                                        controlClassName="w-full flex-wrap"
-                                    >
-                                        <Select value={uiFont} onValueChange={(value) => setUiFont(value as UiFontOption)}>
-                                            <SelectTrigger aria-label={t('settings.openchamber.visual.field.selectInterfaceFontAria')} className={SETTINGS_SELECT_TRIGGER_CLASS}>
-                                                <SelectValue>{uiFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFont') : fontOptionLabel(UI_FONT_OPTIONS.find((option) => option.id === uiFont), t)}</SelectValue>
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {UI_FONT_OPTIONS.map((option) => (
-                                                    <SelectItem key={option.id} value={option.id} disabled={webFontsBlocked && Boolean(option.source)}>
-                                                        <span style={{ fontFamily: option.stack }}>{fontOptionLabel(option, t)}</span>
-                                                    </SelectItem>
-                                                ))}
-                                                <SelectItem value={CUSTOM_FONT_ID}>{t('settings.openchamber.visual.field.customFont')}</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                        <Button size="sm"
-                                            type="button"
-                                            variant="ghost"
-                                            onClick={() => setUiFont(DEFAULT_UI_FONT)}
-                                            disabled={uiFont === DEFAULT_UI_FONT}
-                                            className={SETTINGS_ICON_BUTTON_CLASS}
-                                            aria-label={t('settings.openchamber.visual.actions.resetInterfaceFontAria')}
-                                            title={t('settings.common.actions.reset')}
-                                        >
-                                            <Icon name="restart" className="h-3.5 w-3.5" />
-                                        </Button>
-                                        {uiFont === CUSTOM_FONT_ID ? (
-                                            <Input
-                                                value={customUiFont}
-                                                onChange={(event) => setCustomUiFont(event.target.value)}
-                                                placeholder={t('settings.openchamber.visual.field.customFontPlaceholder')}
-                                                aria-label={t('settings.openchamber.visual.field.customFontAria')}
-                                                spellCheck={false}
-                                                autoComplete="off"
-                                                className="basis-full"
-                                            />
-                                        ) : null}
-                                    </SettingsStackedField>
-                                )}
-                                {shouldShow('terminalFontSize') && (
-                                    <SettingsStackedField
-                                        label={t('settings.openchamber.visual.field.codeFont')}
-                                        description={monoFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFontHint') : undefined}
-                                        descriptionPlacement="after"
-                                        controlClassName="w-full flex-wrap"
-                                    >
-                                        <Select value={monoFont} onValueChange={(value) => setMonoFont(value as MonoFontOption)}>
-                                            <SelectTrigger aria-label={t('settings.openchamber.visual.field.selectCodeFontAria')} className={SETTINGS_SELECT_TRIGGER_CLASS}>
-                                                <SelectValue>{monoFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFont') : fontOptionLabel(CODE_FONT_OPTIONS.find((option) => option.id === monoFont), t)}</SelectValue>
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {CODE_FONT_OPTIONS.map((option) => (
-                                                    <SelectItem key={option.id} value={option.id} disabled={webFontsBlocked && Boolean(option.source)}>
-                                                        <span style={{ fontFamily: option.stack }}>{fontOptionLabel(option, t)}</span>
-                                                    </SelectItem>
-                                                ))}
-                                                <SelectItem value={CUSTOM_FONT_ID}>{t('settings.openchamber.visual.field.customFont')}</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                        <Button size="sm"
-                                            type="button"
-                                            variant="ghost"
-                                            onClick={() => setMonoFont(DEFAULT_MONO_FONT)}
-                                            disabled={monoFont === DEFAULT_MONO_FONT}
-                                            className={SETTINGS_ICON_BUTTON_CLASS}
-                                            aria-label={t('settings.openchamber.visual.actions.resetCodeFontAria')}
-                                            title={t('settings.common.actions.reset')}
-                                        >
-                                            <Icon name="restart" className="h-3.5 w-3.5" />
-                                        </Button>
-                                        {monoFont === CUSTOM_FONT_ID ? (
-                                            <Input
-                                                value={customMonoFont}
-                                                onChange={(event) => setCustomMonoFont(event.target.value)}
-                                                placeholder={t('settings.openchamber.visual.field.customFontPlaceholder')}
-                                                aria-label={t('settings.openchamber.visual.field.customFontAria')}
-                                                spellCheck={false}
-                                                autoComplete="off"
-                                                className="basis-full"
-                                            />
-                                        ) : null}
-                                    </SettingsStackedField>
-                                )}
-                            </SettingsTwoColumn>
-                        ) : null}
-                        {webFontsBlocked && ((shouldShow('fontSize') && !isMobile) || shouldShow('terminalFontSize')) ? (
-                            <p className={SETTINGS_HELPER_CLASS}>{t('settings.openchamber.visual.field.webFontsEnterprise')}</p>
+                            <TypographyFontSettings showInterface={shouldShow('fontSize') && !isMobile} showCode={shouldShow('terminalFontSize')} />
                         ) : null}
 
                         {(shouldShow('fontSize') && !isMobile) || shouldShow('terminalFontSize') || shouldShow('editorFontSize') ? (

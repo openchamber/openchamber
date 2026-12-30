@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["tr"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Ekleri dosya olarak kaydet',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Kaydetme',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Yalnızca yapıştırılan görseller',
@@ -2156,7 +2158,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': 'Otomatik',
   'settings.openchamber.visual.field.editorFontSize': 'Editör Yazı Boyutu',
   'settings.openchamber.visual.field.codeFont': 'Kod Yazı Tipi',
-  'settings.openchamber.visual.field.webFontsEnterprise': 'Kurumsal mod sistem yazı tiplerini kullanır: diğerleri herkese açık bir CDN\'den yüklenir.',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Enterprise modunda herkese açık web yazı tipleri kullanılamaz. Sistem, yerel ve sunucu yazı tipleri çalışmaya devam eder.",
   'settings.openchamber.visual.field.selectCodeFontAria': 'Kod yazı tipi seç',
   'settings.openchamber.visual.actions.resetCodeFontAria': 'Kod yazı tipini sıfırla',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': 'Terminal yazı boyutunu sıfırla',

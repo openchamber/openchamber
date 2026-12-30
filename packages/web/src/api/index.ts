@@ -16,6 +16,7 @@ import { createWebPushAPI } from './push';
 import { createWebTrackerAPI } from './trackers';
 import { createWebClientAuthAPI } from './clientAuth';
 import { createWebSourceControlAPI } from './source-control';
+import { createWebHostedFontsAPI } from './hosted-fonts';
 
 interface WebAPIsOptions {
   urls?: RuntimeUrlResolver;
@@ -40,6 +41,7 @@ export const createWebAPIs = (options: WebAPIsOptions = {}): RuntimeAPIs => {
   return {
     clipboard: createDesktopClipboardAPI(),
     themeFiles: createDesktopThemeFileAPI(),
+    hostedFonts: createWebHostedFontsAPI(),
   runtime: { platform: 'web', isDesktop: false, isVSCode: false, label: 'web' },
   terminal: createWebTerminalAPI(),
   git: createWebGitAPI(),

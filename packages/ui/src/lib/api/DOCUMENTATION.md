@@ -6,6 +6,8 @@
 
 ## Invariants
 
+- `RuntimeAPIs.hostedFonts` is available through the authenticated OpenChamber server in web, desktop, hosted mobile and Capacitor. VS Code implements the same contract with explicit `unsupported` read results because its extension runtime has no OpenChamber server font store. Font bytes cross the shared UI boundary as an `ArrayBuffer`; callers never build a credential-bearing asset URL.
+
 - A runtime without an operation omits the member, and every caller treats absent as unsupported. Optional members are capabilities, not a fallback path: Git diff batches, content search, worktree setup, managed SSH inventory, transport bindings and trackers are each absent on at least one shipped surface.
 - A failed read throws. An authoritative empty answer is the only kind of empty answer, so a fetch failure never becomes an empty list (for example `SourceControlAPI.providers` throws rather than answering `[]`).
 - A batch isolates its items. `getGitDiffs` returns one entry per path and `referencesAcross` reports a folder it could not read in `repositories`; one failed item never removes or blocks the others.

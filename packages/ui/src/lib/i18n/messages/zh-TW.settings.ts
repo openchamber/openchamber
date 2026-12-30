@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["zh-TW"],
   'settings.openchamber.visual.field.attachmentSaveMode': '將附件儲存為檔案',
   'settings.openchamber.visual.field.attachmentSaveMode.none': '不儲存',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '僅儲存貼上的圖片',
@@ -2169,7 +2171,7 @@ export const settingsDict = {
   'settings.openchamber.visual.option.terminalShell.auto': '自動',
   'settings.openchamber.visual.field.editorFontSize': '編輯器字體大小',
   'settings.openchamber.visual.field.codeFont': '程式碼字體',
-  'settings.openchamber.visual.field.webFontsEnterprise': '企業模式使用系統字型：其他字型需從公開 CDN 載入。',
+  'settings.openchamber.visual.field.webFontsEnterprise': "Enterprise 模式下無法使用公開 Web 字體。系統字體、本機字體和伺服器字體仍可使用。",
   'settings.openchamber.visual.field.selectCodeFontAria': '選擇程式碼字體',
   'settings.openchamber.visual.actions.resetCodeFontAria': '重設程式碼字體',
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': '重設終端機字體大小',

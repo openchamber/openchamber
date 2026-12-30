@@ -75,6 +75,7 @@ const LOGIN_TIMEOUT_MS = 30_000;
 const ERROR_TEXT_CHARACTERS = 300;
 
 const HOST_ONLY_ROUTES = Object.freeze([
+  '/api/appearance',
   '/api/provider',
   '/api/providers',
   '/api/integration',

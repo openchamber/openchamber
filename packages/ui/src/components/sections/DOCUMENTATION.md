@@ -1163,6 +1163,8 @@ and the colour field shows them as a selected swatch until the user picks again.
 
 ## Appearance: color mode and theme list
 
+Appearance keeps server-hosted font management beside the interface and code font pickers. The manager lists metadata first and fetches no font bytes. A failed list stays an error rather than becoming an empty list. Switching runtimes clears the old list before loading the new one and drops completions from the previous runtime. Selecting a server font makes the app load that one file through the authenticated runtime API; deleting a selected font resets the affected picker to its system default. On iOS and iPadOS the upload input omits its `accept` filter because `UIDocumentPickerViewController` greys out `.woff2` files when the filter names their types; other platforms keep the filter, and the server keeps validating the uploaded bytes.
+
 `openchamber/ThemeAppearancePicker.tsx` owns the color mode cards and the
 theme list; `openchamber/ThemeSchematic.tsx` draws the app on the cards.
 
@@ -1183,6 +1185,10 @@ theme list; `openchamber/ThemeSchematic.tsx` draws the app on the cards.
   the page.
 - Imported themes show their delete action in the list at rest, so it is
   clear which themes are imported.
+
+### Why iOS omits the font file filter
+
+iOS `UIDocumentPickerViewController` maps `.woff2` and `font/woff2` to no selectable UTType, so a file input's `accept` filter greys those files out in the Capacitor app and Mobile Safari. Omitting `accept` on iOS and iPadOS lets the picker offer every font file while the server keeps validating the uploaded bytes; other platforms keep the filter so unrelated files are hidden up front.
 
 ### Why one variant at a time and not both swatches per row
 

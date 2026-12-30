@@ -1,3 +1,4 @@
+import { hostedFontsI18n } from './hosted-fonts.i18n';
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
@@ -15,6 +16,7 @@ import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
+  ...hostedFontsI18n["it"],
   'settings.openchamber.visual.field.attachmentSaveMode': 'Salva gli allegati come file',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Non salvare',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Solo immagini incollate',
@@ -2227,7 +2229,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.terminalFontSize': "Dimensione carattere del terminale",
   'settings.openchamber.visual.field.editorFontSize': "Dimensione carattere dell'editor",
   'settings.openchamber.visual.field.codeFont': "Carattere per il codice",
-  'settings.openchamber.visual.field.webFontsEnterprise': "La modalità enterprise usa i font di sistema: gli altri vengono caricati da una CDN pubblica.",
+  'settings.openchamber.visual.field.webFontsEnterprise': "I font web pubblici non sono disponibili in modalità Enterprise. I font di sistema, locali e del server continuano a funzionare.",
   'settings.openchamber.visual.field.selectCodeFontAria': "Seleziona il carattere per il codice",
   'settings.openchamber.visual.actions.resetCodeFontAria': "Reimposta il carattere per il codice",
   'settings.openchamber.visual.actions.resetTerminalFontSizeAria': "Reimposta la dimensione carattere del terminale",

@@ -110,7 +110,7 @@ import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEve
 import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
 import { shellColumnClasses } from './mobileWindowTop';
 import { isSameDevice } from './runtimeEndpointReset';
-import { useAppFontEffects } from './useAppFontEffects';
+import { useAppFontEffects } from '@/hooks/useAppFontEffects';
 import { useFontsReady } from './useFontsReady';
 import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
 import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
