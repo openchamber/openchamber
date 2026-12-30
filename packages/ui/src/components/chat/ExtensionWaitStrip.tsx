@@ -9,7 +9,7 @@ import { useI18n } from '@/lib/i18n';
 import { useExtensionWaitsStore, type ExtensionWait } from '@/sync/extension-waits';
 import { stopExtensionWaits } from '@/sync/extension-waits-sync';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
-import { timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
+import { textAroundWaitSubject, timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
 
 const NO_WAITS: readonly ExtensionWait[] = [];
 
@@ -19,11 +19,15 @@ const isRunningTimer = (wait: ExtensionWait | undefined) => wait?.source === 'ti
 
 const WaitText = ({ wait, now, more = 0 }: { wait: ExtensionWait; now: number; more?: number }) => {
   const { t } = useI18n();
+  const inCard = useSessionActivity();
+  const subject = waitSubject(wait, t);
+  const { before, after } = textAroundWaitSubject(t);
+  const quiet = inCard ? 'sr-only' : undefined;
   const origin = waitOrigin(wait);
   const minutesLeft = wait.status === 'waiting' ? timerMinutesLeft(wait, now) : undefined;
   return (
-    <span className="min-w-0 flex-1 truncate text-start typography-meta text-foreground" title={[waitSubject(wait, t), origin].filter(Boolean).join(' · ')}>
-      {t('chat.extensionWait.title', { title: waitSubject(wait, t) })}
+    <span className="min-w-0 flex-1 truncate text-start typography-meta text-foreground" title={[subject, origin].filter(Boolean).join(' · ')}>
+      <span className={quiet}>{before}</span><bdi>{subject}</bdi><span className={quiet}>{after}</span>
       {origin ? <span className="text-muted-foreground"> · {origin}</span> : null}
       {minutesLeft !== undefined ? <span className="text-muted-foreground"> · {t('chat.waits.remaining', { minutes: minutesLeft })}</span> : null}
       {wait.status === 'waking' ? <span className="text-muted-foreground"> · {t('chat.extensionWait.status.waking')}</span> : null}

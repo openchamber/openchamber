@@ -58,6 +58,11 @@ async function createGoalRowFixture() {
       id: 'goal', objective: 'Write a twelve-chapter illustrated guide to sourdough baking in docs/, one markdown file per chapter',
       status: 'paused', tokensUsed: 123418, tokenBudget: 2000000,
     };
+    const run = { originalSessionID: 'ses_fixture', reviewSessionID: 'ses_review', directory: '/repo', status: 'running', step: 'implement' };
+    export const useAutoReviewStore = (select) => select({ run });
+    export const selectAutoReviewRun = () => (state) => state.run;
+    export const useChatSessionSelection = () => shown.session;
+    export const stopExtensionWaits = async () => {};
     export const useSessionGoal = () => ({ goal, enabled: true });
     export const useGoalObjectiveContent = () => goal.objective;
     export const useSessionStatus = () => ({ type: 'idle' });
@@ -73,12 +78,55 @@ async function createGoalRowFixture() {
     import React from 'react';
     import { createRoot } from 'react-dom/client';
     import { flushSync } from 'react-dom';
-    import { SessionGoalRow } from '@/components/chat/SessionGoalRow';
+    import { useExtensionWaitsStore } from '@/sync/extension-waits';
+    import { AutoReviewStrip } from '@/components/chat/AutoReviewStrip';
+    import { ExtensionWaitStrip } from '@/components/chat/ExtensionWaitStrip';
+    import { SessionGoalRow as GoalRow } from '@/components/chat/SessionGoalRow';
     import { SessionActivity } from '@/components/chat/composer/ui/SessionActivity';
     import { I18nContext } from '@/lib/i18n/react-context';
     import { formatTemplate } from '@/lib/i18n/format';
     import '@/index.css';
     ${imports}
+
+    useExtensionWaitsStore.setState({ bySession: new Map([['ses_fixture', [{ waitId: 'w', sessionID: 'ses_fixture', directory: '/repo', source: 'kit/reply', extension: 'Wait Kit', title: 'a colleague who reads the draft of the release announcement before it goes out', label: null, startedAt: 1, status: 'waiting' }]]]) });
+    let longRows = false;
+    const SessionGoalRow = (props) => (longRows ? <><AutoReviewStrip /><ExtensionWaitStrip sessionId={props.sessionId} /></> : <GoalRow {...props} />);
+    window.renderLongRows = (locale, font) => {
+      longRows = true;
+      window.renderGoalRow(locale, font, true);
+      longRows = false;
+    };
+    const visibleText = (element) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const rects = [];
+      while (walker.nextNode()) {
+        if (walker.currentNode.parentElement.closest('.sr-only')) continue;
+        const range = document.createRange();
+        range.selectNodeContents(walker.currentNode);
+        rects.push(...range.getClientRects());
+      }
+      const [left, top] = ['left', 'top'].map((side) => Math.min(...rects.map((rect) => rect[side])));
+      const [right, bottom] = ['right', 'bottom'].map((side) => Math.max(...rects.map((rect) => rect[side])));
+      return { left, right, top, bottom };
+    };
+    const inside = (inner, outer) => inner.left >= outer.left - 0.5 && inner.right <= outer.right + 0.5 && inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5;
+    window.measureLongRows = () => {
+      const card = document.querySelector('.oc-activity-card');
+      return [...card.querySelectorAll('.oc-composer-row')].map((row) => {
+        const text = row.querySelector(':scope > .flex-1');
+        const lines = visibleText(text);
+        const box = row.getBoundingClientRect();
+        const actions = [...row.querySelectorAll('button')];
+        return {
+          section: row.closest('[data-section]').dataset.section,
+          lines: Math.round((lines.bottom - lines.top) / parseFloat(getComputedStyle(text).lineHeight)),
+          textWhole: text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight && inside(lines, box),
+          rowWhole: inside(box, row.closest('.oc-activity-fold').getBoundingClientRect()),
+          actionsInside: actions.length > 0 && actions.every((action) => inside(visibleText(action), box) && inside(action.getBoundingClientRect(), card.getBoundingClientRect())),
+          actionsBelow: actions.every((action) => visibleText(action).top >= lines.bottom - 0.5),
+        };
+      });
+    };
 
     const dicts = { ${LOCALES.map((locale, index) => `'${locale}': d${index}`).join(', ')} };
     const root = createRoot(document.getElementById('root'));
@@ -131,6 +179,9 @@ async function createGoalRowFixture() {
     { find: /^@\/hooks\/useSessionGoal$/, replacement: stub },
     { find: /^@\/sync\/sync-context$/, replacement: stub },
     { find: /^@\/lib\/sessionGoalActions$/, replacement: stub },
+    { find: /^@\/sync\/extension-waits-sync$/, replacement: stub },
+    { find: /^@\/stores\/useAutoReviewStore$/, replacement: stub },
+    { find: /^\.\/chatColumnSession$/, replacement: stub },
     { find: /^@\/sync\/global-session-status$/, replacement: stub },
     { find: /^@\/stores\/useGlobalSessionsStore$/, replacement: stub },
     { find: /^(?:\.\.\/)+column\/useShownSession$/, replacement: stub },
@@ -170,6 +221,19 @@ async function assertHintFits(client, url) {
     for (const font of TEST_FONTS) {
       const loaded = await evaluate(`document.fonts.load('16px "${font.family}"').then((faces) => faces.length)`);
       assert.ok(loaded > 0, `the test font ${font.file} did not load`);
+    }
+    for (const locale of width < 390 ? LOCALES : []) {
+      await evaluate(`window.renderLongRows(${JSON.stringify(locale)}, ${JSON.stringify(TEST_FONTS[0].family)})`);
+      await evaluate('document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))))');
+      const rows = await evaluate('window.measureLongRows()');
+      const where = `${locale} at ${width}px: ${JSON.stringify(rows)}`;
+      assert.deepEqual(rows.map((row) => row.section), ['review', 'wait'], where);
+      assert.ok(rows[1].lines >= 2, `the wait takes several lines, ${where}`);
+      for (const row of rows) {
+        assert.ok(row.textWhole && row.rowWhole, `the ${row.section} row in the card is not cut, ${where}`);
+        assert.ok(row.actionsInside, `the ${row.section} row keeps its actions inside the card, ${where}`);
+        assert.ok(row.lines === 1 || row.actionsBelow, `the actions go below a ${row.section} text of several lines, ${where}`);
+      }
     }
     for (const font of TEST_FONTS) {
       for (const [locale, inCard] of LOCALES.flatMap((name) => [[name, false], [name, true]])) {

@@ -263,12 +263,38 @@
   height: auto;
   min-height: 2rem;
   flex-wrap: wrap;
-  padding-inline: .5rem;
+  row-gap: 0;
+  padding: .125rem .5rem;
+}
+/* mobile.css fixes the height of the rows outside the card with this prefix. */
+:root.mobile-pointer:not(.desktop-runtime) .oc-activity-fold .oc-composer-row {
+  height: auto;
+  min-height: 2.5rem;
+}
+.oc-activity-card [data-section]:not([data-section=queue]) .oc-composer-row {
+  justify-content: flex-end;
 }
 .oc-activity-card :not([data-section=queue]) > .oc-activity-fold .oc-composer-row > span.truncate {
   min-width: min(8rem, calc(100% - 1.5rem));
   white-space: normal;
   overflow-wrap: anywhere;
+}
+/* The text asks for the width of its one line, so an action that does not fit
+   beside it wraps below. The cap keeps the leading icon and its gap on the
+   text's first line. */
+.oc-activity-card :not([data-section=queue]) > .oc-activity-fold .oc-composer-row > .flex-1:nth-child(2):is(span,[data-section=review] button) {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 1.375rem);
+}
+.oc-activity-card [data-section=review] .oc-composer-row > .flex-1 {
+  height: auto;
+}
+.oc-activity-card [data-section=review] .oc-composer-row > .flex-1 > .truncate {
+  white-space: normal;
+}
+.oc-activity-card [data-section=folder] .oc-composer-row button {
+  margin-block: 0;
 }
 .oc-activity-card [data-section=queue] .oc-queue-action-label {
   position: absolute;
@@ -279,12 +305,6 @@
 }
 .oc-activity-card [data-section=queue] button:has(.oc-queue-action-label) {
   padding-inline: .375rem;
-}
-.oc-activity-card :is([data-section=jobs],[data-section=wait]) .oc-composer-row {
-  justify-content: flex-end;
-}
-.oc-activity-card :is([data-section=done],[data-section=offer]) .oc-composer-row {
-  justify-content: flex-end;
 }
 .oc-activity-card :is([data-section=wait],[data-section=watch]) .oc-composer-row > svg:first-child { color: var(--status-info); }
 .oc-activity-card [data-section=done] .oc-composer-row > svg:first-child { color: var(--status-success); }
