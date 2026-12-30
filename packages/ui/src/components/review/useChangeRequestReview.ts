@@ -6,6 +6,7 @@ import { readComposerDraftTarget } from '@/hooks/useComposerAddress';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { normalizePath } from '@/lib/pathNormalization';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { reviewThreadCapability } from '@/lib/source-control/reviewThreads';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
@@ -141,7 +142,7 @@ export function useChangeRequestReview(target: ChangeRequestReviewTarget | null)
         window.addEventListener('focus', onReturn);
         document.addEventListener('visibilitychange', onReturn);
         const releaseEvents = subscribeOpenchamberEvents((event) => {
-            if (event.type === 'source-control-activity' && event.directory === directory) void read();
+            if (event.type === 'source-control-activity' && normalizePath(event.directory) === normalizePath(directory)) void read();
         });
         return () => {
             window.removeEventListener('focus', onReturn);

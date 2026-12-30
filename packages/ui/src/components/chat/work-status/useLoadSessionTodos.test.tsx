@@ -166,6 +166,21 @@ test('a failed read keeps the list and backs off, and hiding Tasks cancels the r
   }
 });
 
+test('a config change reloads Tasks when the server names the folder with backslashes', async () => {
+  registerRuntimeAPIs(runtimeApis(false));
+  useSessionTodosStore.setState({ entries: { ses_1: ready('D:/repo') } });
+  const server = serveTodos();
+  const panel = await mount([{ sessionId: 'ses_1', directory: 'D:/repo', shown: true }]);
+  try {
+    useSessionTodosStore.getState().applyEvent({ revision: 2, sessionId: null, directory: 'D:\\repo', todos: null }, () => true);
+    await settle();
+    expect(server.reads).toEqual(['ses_1']);
+  } finally {
+    await panel.unmount();
+    server.restore();
+  }
+});
+
 test('a revert reads the session again even when no panel shows it', async () => {
   registerRuntimeAPIs(runtimeApis(false));
   useSessionTodosStore.setState({ entries: { ses_idle: ready('/idle') } });

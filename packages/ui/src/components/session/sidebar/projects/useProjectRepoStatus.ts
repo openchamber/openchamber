@@ -7,7 +7,6 @@ import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import type { RuntimeAPIs } from '@/lib/api/types';
 
 type Project = { id: string; path: string; normalizedPath: string; online?: boolean };
-const ROOT_BRANCH_TTL_MS = 5 * 60_000;
 
 type Args = {
   enabled?: boolean;
@@ -102,8 +101,6 @@ export const useProjectRepoStatus = (args: Args): void => {
 
   const resolvedInputKeyByProjectId = React.useRef<Map<string, string>>(new Map());
 
-  const rootBranchCacheRef = React.useRef<Map<string, { branch: string; at: number }>>(new Map());
-
   React.useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -114,16 +111,13 @@ export const useProjectRepoStatus = (args: Args): void => {
         for (const id of resolvedInputKeyByProjectId.current.keys()) {
           if (!validIds.has(id)) {
             resolvedInputKeyByProjectId.current.delete(id);
-            rootBranchCacheRef.current.delete(id);
           }
         }
 
-        const now = Date.now();
         const pending = normalizedProjects.filter((project) => {
           const status = gitRepoStatus.get(project.normalizedPath);
           if (status?.isGitRepo === false) {
             resolvedInputKeyByProjectId.current.delete(project.id);
-            rootBranchCacheRef.current.delete(project.id);
             return false;
           }
           if (status?.isGitRepo !== true || status.branch === null) {
@@ -131,16 +125,7 @@ export const useProjectRepoStatus = (args: Args): void => {
           }
           const currentBranch = status.branch.trim();
           const currentInputKey = `${project.normalizedPath}\0${currentBranch}`;
-          const lastInputKey = resolvedInputKeyByProjectId.current.get(project.id);
-          if (lastInputKey === currentInputKey) {
-            const cached = rootBranchCacheRef.current.get(project.id);
-            if (cached) cached.at = now;
-            return false;
-          }
-          if (lastInputKey !== undefined && now - (rootBranchCacheRef.current.get(project.id)?.at ?? 0) < ROOT_BRANCH_TTL_MS) {
-            return false;
-          }
-          return true;
+          return resolvedInputKeyByProjectId.current.get(project.id) !== currentInputKey;
         });
 
         if (pending.length === 0) {
@@ -167,7 +152,6 @@ export const useProjectRepoStatus = (args: Args): void => {
           return;
         }
 
-        const nowAfter = Date.now();
         setProjectRootBranches((prev) => {
           const next = new Map(prev);
           resolved.forEach(({ id, branch }) => {
@@ -177,11 +161,8 @@ export const useProjectRepoStatus = (args: Args): void => {
           });
           return next;
         });
-        resolved.forEach(({ id, inputKey, branch }) => {
+        resolved.forEach(({ id, inputKey }) => {
           resolvedInputKeyByProjectId.current.set(id, inputKey);
-          if (branch) {
-            rootBranchCacheRef.current.set(id, { branch, at: nowAfter });
-          }
         });
       };
       void run();

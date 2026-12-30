@@ -673,7 +673,7 @@ A child at the group's root or with a worktree gets no group branch. For every
 child `useSessionRowContext` reads the live branch of its own folder, then of
 its checkout root (`checkoutRootOfChild`), and only then a stored label: a
 subfolder rarely has a Git status entry, and the group's branch comes from
-`projectRootBranches`, which can lag behind Git by minutes. A detached `HEAD`
+`projectRootBranches`, which describes the project root. A detached `HEAD`
 therefore hides the stored branch instead of contradicting live Git state. The
 zones follow the same order in `sessionLocation`.
 
@@ -1718,7 +1718,7 @@ rest it is as quiet as the button was.
   (`lib/chatDirectories.ts`). At 4x CPU throttle with 4,000 sessions this took
   the longest task of a turn from 178 to 160 ms.
 - Root-branch resolution keys its cache by project path and input branch and
-  coalesces initial status bursts. The same input stays cached for 5 minutes;
+  coalesces initial status bursts. Only a changed input resolves again, so
   another project's settled branch cannot trigger a quadratic resolution cascade.
 - Row comparators consume precomputed descendant structure and editing lookups.
   Repeated recursive subtree walks per row make a group rebuild quadratic.

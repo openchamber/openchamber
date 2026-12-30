@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { z } from 'zod';
+import { normalizePath } from '@/lib/pathNormalization';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 
@@ -147,7 +148,7 @@ export const useSessionTodosStore = create<SessionTodosState>()((set, get) => {
 
     refresh: (directory, isCurrent) => {
       for (const [sessionId, entry] of Object.entries(get().entries)) {
-        if (directory === null || entry.directory === directory) reload(sessionId, entry, isCurrent);
+        if (directory === null || normalizePath(entry.directory) === normalizePath(directory)) reload(sessionId, entry, isCurrent);
       }
     },
 

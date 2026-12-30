@@ -121,4 +121,10 @@ describe('effective directory of the open session', () => {
     useSessionUIStore.setState({ currentSessionDirectory: MACHINE });
     expect(await readBoth()).toEqual(both(MACHINE));
   });
+
+  test('a Windows session folder uses the normalized path the git store keys by', async () => {
+    const windowsDirectory = 'D:\\dev\\repos\\branch-label-demo';
+    expect(await readBoth(record({ directory: windowsDirectory })))
+      .toEqual(both('D:/dev/repos/branch-label-demo'));
+  });
 });
