@@ -289,6 +289,9 @@
   overflow-wrap: anywhere;
   font-weight: 600;
 }
+.oc-activity-card [data-section=question] .overlay-scrollbar-wrapper {
+  max-height: calc(min(55dvh, 30rem) - 6.5rem);
+}
 .oc-activity-fold {
   display: grid;
   grid-template-rows: 0fr;

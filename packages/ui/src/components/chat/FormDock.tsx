@@ -25,6 +25,8 @@ import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight
 import { FormDockModeContext, formWaitingBlockId } from './formsInChat';
 import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
+import { FormFileSaveError, saveFormAnswer } from './formAnswerFiles';
+import { useFormDictating } from './useFormDictating';
 import { WebSearchConsentDock } from './WebSearchConsent';
 import { FormMarkdown } from './FormMarkdown';
 import { serializeFormAnswerAsMarkdown } from './formSerializers';
@@ -34,7 +36,6 @@ import { noteLocalFormCancelled } from '@/sync/recoverable-questions';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import {
     type FormValues,
-    buildFormAnswer,
     initialFormValues,
     isFieldAnswered,
     missingRequiredKeys,
@@ -236,7 +237,9 @@ const FormDockPanel: React.FC<{
     const answered = React.useMemo(() => shown.map((field) => isFieldAnswered(field, values)), [shown, values]);
     const allAnswered = answered.every(Boolean);
     const offline = useChatActionUnavailable();
-    const submitEnabled = !offline && !isResponding && allAnswered;
+    const draft = { scope: draftScope, fieldsSignature, values };
+    const dictating = useFormDictating(draft);
+    const submitEnabled = !offline && !isResponding && !dictating && allAnswered;
 
     const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
 
@@ -262,7 +265,7 @@ const FormDockPanel: React.FC<{
     }, [currentFieldIsExternal, currentFieldKey]);
 
     const handleSubmit = React.useCallback(async (nextValues = values) => {
-        if (respondingRef.current || isChatActionUnavailable()) return;
+        if (respondingRef.current || dictating || isChatActionUnavailable()) return;
         if (nextValues === values ? !canSubmit : missingRequiredKeys(fields, nextValues).length > 0) {
             setShowErrors(true);
             const firstMissing = shown.findIndex((field) => missing.includes(field.key));
@@ -272,7 +275,7 @@ const FormDockPanel: React.FC<{
         respondingRef.current = true;
         setResponding('submit');
         try {
-            const answer = buildFormAnswer(fields, nextValues);
+            const answer = await saveFormAnswer(fields, nextValues, recovered?.directory ?? directory);
             if (recovered) {
                 await sessionActions.sendRecoveredFormAnswer(recovered, serializeFormAnswerAsMarkdown(form, answer));
             } else {
@@ -280,6 +283,10 @@ const FormDockPanel: React.FC<{
             }
             dropFormDraft(draftScope, fieldsSignature);
         } catch (error) {
+            if (error instanceof FormFileSaveError) {
+                toast.error(t('chat.chatInput.toast.fileSaveFailed', { files: error.filenames.join(', ') }));
+                return;
+            }
             if (!recovered && isFormRequestNotFoundError(error)) {
                 dropFormDraft(draftScope, fieldsSignature);
                 return;
@@ -299,7 +306,7 @@ const FormDockPanel: React.FC<{
             respondingRef.current = false;
             setResponding(null);
         }
-    }, [canSubmit, draftScope, fields, fieldsSignature, form, missing, recovered, shown, t, values]);
+    }, [canSubmit, dictating, directory, draftScope, fields, fieldsSignature, form, missing, recovered, shown, t, values]);
 
     const handleDismiss = React.useCallback(async () => {
         if (respondingRef.current || (!recovered && isChatActionUnavailable())) return;
@@ -362,7 +369,9 @@ const FormDockPanel: React.FC<{
     const singleChoice = disclosure && !recovered && fields.length === 1 && currentField?.type === 'string' && currentField.options?.length;
     const choose = (key: string, patch: Partial<FormValues[string]>) => {
         updateValue(key, patch);
-        if (singleChoice && patch.selected?.length === 1 && !patch.custom) {
+        const own = valueOf(values, key);
+        const ownStarted = own.text.trim() !== '' || Boolean(own.files?.length);
+        if (singleChoice && !ownStarted && patch.selected?.length === 1 && !patch.custom) {
             void handleSubmit({ ...values, [key]: { ...valueOf(values, key), ...patch } });
         }
     };
@@ -476,6 +485,7 @@ const FormDockPanel: React.FC<{
                                     missing={missing}
                                     showErrors={showErrors}
                                     isResponding={isResponding}
+                                    draft={draft}
                                     updateValue={choose}
                                     onTextKeyDown={handleTextKeyDown}
                                 />

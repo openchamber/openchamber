@@ -1,85 +1,16 @@
 import React from 'react';
 import type { FormField } from '@/lib/opencode/model';
-import { useEmojiPicker } from '@/components/emoji/useEmojiPicker';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { dominantTextDirection } from '@/lib/i18n/textDirection';
-import { FORM_CUSTOM_TEXTAREA_MIN_HEIGHT, getFormCustomTextareaHeight } from './formTextareaSizing';
+import { FormAnswerBox } from './FormAnswerBox';
+import type { FormDraftTarget } from './formDrafts';
 import { FormMarkdown } from './FormMarkdown';
 import { isRecommendedOption, stripRecommendedMarker } from './formSerializers';
 import { type FormValues, isAnswerableField, toFiniteNumber, valueOf } from './formCardState';
-
-
-interface AutoGrowTextareaProps {
-    value: string;
-    placeholder: string;
-    disabled: boolean;
-    autoFocus?: boolean;
-    onValueChange: (value: string) => void;
-    onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
-}
-
-const AutoGrowTextarea = React.memo(function AutoGrowTextarea({
-    value,
-    placeholder,
-    disabled,
-    autoFocus,
-    onValueChange,
-    onKeyDown,
-}: AutoGrowTextareaProps) {
-    const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
-    const emojiPicker = useEmojiPicker(textareaRef);
-    const [localValue, setLocalValue] = React.useState(value);
-
-    React.useEffect(() => {
-        setLocalValue(value);
-    }, [value]);
-
-    React.useLayoutEffect(() => {
-        const textarea = textareaRef.current;
-        const wrapper = textarea?.parentElement;
-        if (!textarea || !wrapper) return;
-        const minHeight = wrapper.style.minHeight;
-        wrapper.style.minHeight = `${wrapper.offsetHeight}px`;
-        try {
-            textarea.style.height = '0px';
-            textarea.style.overflowY = 'hidden';
-            const contentHeight = textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight;
-            const nextHeight = getFormCustomTextareaHeight(contentHeight);
-            textarea.style.height = `${nextHeight}px`;
-            textarea.style.overflowY = contentHeight > nextHeight ? 'auto' : 'hidden';
-        } finally {
-            wrapper.style.minHeight = minHeight;
-        }
-    }, [localValue]);
-
-    return (
-        <>
-            <textarea
-                ref={textareaRef}
-                value={localValue}
-                placeholder={placeholder}
-                disabled={disabled}
-                autoFocus={autoFocus}
-                style={{ height: FORM_CUSTOM_TEXTAREA_MIN_HEIGHT }}
-                onChange={(event) => {
-                    setLocalValue(event.target.value);
-                    onValueChange(event.target.value);
-                }}
-                onKeyDown={onKeyDown}
-                className={cn(
-                    'oc-surface-elevated oc-raised oc-field w-full resize-none rounded-md bg-[var(--surface-elevated)] px-2 py-1',
-                    'typography-meta text-foreground outline-none placeholder:text-muted-foreground caret-[var(--primary-base)]',
-                    disabled ? 'opacity-60' : null,
-                )}
-            />
-            {emojiPicker}
-        </>
-    );
-});
 
 export interface FormFieldControlProps {
     field: FormField;
@@ -87,11 +18,12 @@ export interface FormFieldControlProps {
     missing: string[];
     showErrors: boolean;
     isResponding: boolean;
+    draft?: FormDraftTarget | null;
     updateValue: (key: string, patch: Partial<FormValues[string]>) => void;
     onTextKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
-export function FormFieldControl({ field, values, missing, showErrors, isResponding, updateValue, onTextKeyDown }: FormFieldControlProps) {
+export function FormFieldControl({ field, values, missing, showErrors, isResponding, draft, updateValue, onTextKeyDown }: FormFieldControlProps) {
 const { t } = useI18n();
 const value = valueOf(values, field.key);
 const isMissing = showErrors && missing.includes(field.key);
@@ -245,7 +177,10 @@ return (
                             </button>
                             {value.custom ? (
                                 <div className="ps-6 pe-1 pt-0.5">
-                                    <AutoGrowTextarea
+                                    <FormAnswerBox
+                                        fieldKey={field.key}
+                                        draft={draft}
+                                        files={value.files}
                                         value={value.text}
                                         placeholder={t('chat.formCard.yourAnswer')}
                                         disabled={isResponding}
@@ -261,7 +196,10 @@ return (
             ) : null}
 
             {field.type === 'string' && (field.options?.length ?? 0) === 0 ? (
-                <AutoGrowTextarea
+                <FormAnswerBox
+                    fieldKey={field.key}
+                    draft={draft}
+                    files={value.files}
                     value={value.text}
                     placeholder={field.placeholder ?? t('chat.formCard.yourAnswer')}
                     disabled={isResponding}

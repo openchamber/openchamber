@@ -18,11 +18,12 @@ import { serializeFormAnswerAsMarkdown } from './formSerializers';
 import { dropFormDraft, formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, subscribeFormDraft } from './formDrafts';
 import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
+import { FormFileSaveError, saveFormAnswer } from './formAnswerFiles';
+import { useFormDictating } from './useFormDictating';
 import { WebSearchConsentCard } from './WebSearchConsent';
 import {
     type FormValues,
     acknowledgeLinks,
-    buildFormAnswer,
     initialFormValues,
     isFieldAnswered,
     missingRequiredKeys,
@@ -112,6 +113,9 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
     const offline = useChatActionUnavailable();
     const allAnswered = React.useMemo(() => shown.every((field) => isFieldAnswered(field, values)), [shown, values]);
 
+    const draft = draftScope && { scope: draftScope, fieldsSignature, values };
+    const dictating = useFormDictating(draft);
+
     const updateValue = React.useCallback((key: string, patch: Partial<FormValues[string]>) => {
         setValues((previous) => ({ ...previous, [key]: { ...valueOf(previous, key), ...patch } }));
     }, []);
@@ -122,7 +126,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
     }, [draftScope, fieldsSignature, form.id]);
 
     const handleSubmit = React.useCallback(async () => {
-        if (respondingRef.current || isChatActionUnavailable()) return;
+        if (respondingRef.current || dictating || isChatActionUnavailable()) return;
         if (!canSubmit) {
             setShowErrors(true);
             return;
@@ -131,7 +135,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
         respondingRef.current = true;
         setResponding('submit');
         try {
-            const answer = buildFormAnswer(fields, values);
+            const answer = await saveFormAnswer(fields, values, recoveryDirectory ?? directory);
             if (recovered) {
                 await sessionActions.sendRecoveredFormAnswer(recovered, serializeFormAnswerAsMarkdown(form, answer));
             } else {
@@ -139,6 +143,10 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             }
             finish();
         } catch (error) {
+            if (error instanceof FormFileSaveError) {
+                toast.error(t('chat.chatInput.toast.fileSaveFailed', { files: error.filenames.join(', ') }));
+                return;
+            }
             if (!recovered && isFormRequestNotFoundError(error)) {
                 finish();
                 return;
@@ -158,7 +166,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             respondingRef.current = false;
             setResponding(null);
         }
-    }, [allAnswered, canSubmit, fields, finish, form, inChat, recovered, t, values]);
+    }, [allAnswered, canSubmit, dictating, directory, fields, finish, form, inChat, recovered, recoveryDirectory, t, values]);
 
     const handleCancel = React.useCallback(async () => {
         if (respondingRef.current || (!recovered && isChatActionUnavailable())) return;
@@ -207,6 +215,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             missing={missing}
             showErrors={showErrors}
             isResponding={isResponding}
+            draft={draft}
             updateValue={updateValue}
             onTextKeyDown={handleKeyDown}
         />
@@ -245,7 +254,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
                         <Button
                             size="sm"
                             onClick={() => void handleSubmit()}
-                            disabled={offline || isResponding || (inChat && !allAnswered)}
+                            disabled={offline || isResponding || dictating || (inChat && !allAnswered)}
                             aria-busy={responding === 'submit'}
                         >
                             <ButtonFeedback state={responding === 'submit' ? 'pending' : null}>{t('chat.formCard.submit')}</ButtonFeedback>

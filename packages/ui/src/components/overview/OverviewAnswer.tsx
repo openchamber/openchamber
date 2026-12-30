@@ -1,7 +1,8 @@
 import React from 'react';
 import { FormFieldControl } from '@/components/chat/FormFieldControl';
+import { FormFileSaveError, saveFormAnswer } from '@/components/chat/formAnswerFiles';
+import { useFormDictating } from '@/components/chat/useFormDictating';
 import {
-  buildFormAnswer,
   initialFormValues,
   isFieldAnswered,
   valueOf,
@@ -58,7 +59,9 @@ export const OverviewAnswer: React.FC<{
   const machine = useNodeMark(nodeIdOfLocation(directory));
   const machineOffline = isNodeUnreachable(machine);
   const answered = gone && !sending;
-  const canSubmit = !gone && !offline && !machineOffline && !sending && fields.every((field) => isFieldAnswered(field, values));
+  const target = { scope, fieldsSignature: signature, values };
+  const dictating = useFormDictating(target);
+  const canSubmit = !gone && !offline && !machineOffline && !sending && !dictating && fields.every((field) => isFieldAnswered(field, values));
 
   const focusArea = React.useCallback((area: HTMLDivElement | null) => {
     if (!area) return;
@@ -80,10 +83,14 @@ export const OverviewAnswer: React.FC<{
     sendingRef.current = true;
     setSending(true);
     try {
-      await replyToForm(form.sessionID, form.id, buildFormAnswer(fields, values));
+      await replyToForm(form.sessionID, form.id, await saveFormAnswer(fields, values, directory));
       onClose();
       dropFormDraft(scope, signature);
     } catch (error) {
+      if (error instanceof FormFileSaveError) {
+        toast.error(t('chat.chatInput.toast.fileSaveFailed', { files: error.filenames.join(', ') }));
+        return;
+      }
       const failure = error instanceof Error ? error : null;
       const area = document.getElementById(id);
       area?.focus();
@@ -117,6 +124,7 @@ export const OverviewAnswer: React.FC<{
       missing={[]}
       showErrors={false}
       isResponding={sending || gone}
+      draft={target}
       updateValue={updateValue}
       onTextKeyDown={onTextKeyDown}
     />

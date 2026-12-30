@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
-import { dropFormDraft, formDraftScope, loadFormDraft, resetFormDrafts, saveFormDraft, subscribeFormDraft, type FormDraftScope } from './formDrafts';
+import { dropFormDraft, formDraftScope, loadFormDraft, patchFormDraft, resetFormDrafts, saveFormDraft, subscribeFormDraft, type FormDraftScope } from './formDrafts';
 
 const scope = (overrides: Partial<FormDraftScope> = {}): FormDraftScope => ({
   runtimeKey: 'runtime-a',
@@ -66,6 +66,19 @@ describe('form drafts', () => {
     expect(built.formID).toBe('frm_1');
     expect(built.runtimeKey.length).toBeGreaterThan(0);
   });
+});
+
+test('a late change joins what was typed meanwhile, and never the answers of another form under the same id', () => {
+  const target = { scope: scope(), fieldsSignature: draft.fieldsSignature, values: draft.values };
+  const speak = () => patchFormDraft(target, 'q0', ({ text }) => ({ text: `${text} spoken` }));
+  speak();
+  expect(loadFormDraft(scope())?.values.q0.text).toBe('half filled spoken');
+  saveFormDraft(scope(), { ...draft, values: { q0: { ...draft.values.q0, text: 'typed later' } } });
+  speak();
+  expect(loadFormDraft(scope())).toEqual({ ...draft, values: { q0: { ...draft.values.q0, text: 'typed later spoken' } } });
+  saveFormDraft(scope(), { ...draft, fieldsSignature: 'another form' });
+  speak();
+  expect(loadFormDraft(scope())).toMatchObject({ fieldsSignature: 'q0:string', step: 0 });
 });
 
 test('a subscriber hears changed answers of its own scope only, not a step change or the same answers again', () => {

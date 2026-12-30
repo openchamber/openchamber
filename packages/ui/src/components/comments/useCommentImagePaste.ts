@@ -13,7 +13,7 @@ import { readComposerAttachmentTarget } from '@/hooks/useComposerAddress';
 import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { attachCommentImages, reportCommentImageFailure } from './openCommentEdits';
 
-const clipboardImages = (data: DataTransfer): File[] => {
+export const clipboardImages = (data: DataTransfer): File[] => {
   const images = new Map<string, File>();
   const collect = (file: File | null) => {
     if (file?.type.startsWith('image/')) images.set(`${file.name}-${file.size}`, file);

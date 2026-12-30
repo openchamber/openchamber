@@ -1,18 +1,27 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-const browser = new Window();
+const browser = new Window({ url: 'http://localhost' });
 Object.assign(globalThis, {
     window: browser,
     document: browser.document,
     navigator: browser.navigator,
+    location: browser.location,
+    localStorage: browser.localStorage,
+    Element: browser.Element,
+    Node: browser.Node,
     HTMLElement: browser.HTMLElement,
     HTMLTextAreaElement: browser.HTMLTextAreaElement,
     Event: browser.Event,
+    CustomEvent: browser.CustomEvent,
+    MutationObserver: browser.MutationObserver,
+    getComputedStyle: browser.getComputedStyle.bind(browser),
     requestAnimationFrame: browser.requestAnimationFrame,
     cancelAnimationFrame: browser.cancelAnimationFrame,
     IS_REACT_ACT_ENVIRONMENT: true,
 });
+
+globalThis.fetch = Object.assign(async () => Response.json({}), globalThis.fetch);
 
 const React = await import('react');
 const { act } = React;
@@ -20,6 +29,9 @@ const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { FormFieldControl } = await import('./FormFieldControl');
 const { fieldAnswer, initialFormValues, valueOf } = await import('./formCardState');
+const { formDraftScope, loadFormDraft, resetFormDrafts, subscribeFormDraft } = await import('./formDrafts');
+const { useFieldDictationStore } = await import('@/lib/dictation/fieldDictation');
+const { answerDictationKey } = await import('./useFormDictating');
 import type { AnswerableField } from './formCardState';
 import type { FormField } from '@opencode/client';
 
@@ -128,6 +140,71 @@ describe('question options', () => {
         await act(() => row('Types')?.click());
         await act(() => row('Lint')?.click());
         expect(answer()).toBe('["types"]');
+    });
+});
+
+describe('pictures in a typed answer', () => {
+    const field = { key: 'answer', type: 'string', title: 'Answer' } satisfies FormField;
+    const scope = formDraftScope({ id: 'frm_paste', sessionID: 'ses_paste' }, '/repo');
+    const paste = (textarea: HTMLTextAreaElement, files: File[]) => {
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.assign(event, { clipboardData: { files, items: [] } });
+        textarea.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+
+    test('a pasted picture is kept in the draft and can be removed; pasted text stays with the browser', async () => {
+        resetFormDrafts();
+        function Form() {
+            const [values, setValues] = React.useState(() => initialFormValues([field]));
+            React.useEffect(() => subscribeFormDraft(scope, () => setValues(loadFormDraft(scope)?.values ?? {})), []);
+            return <I18nProvider><FormFieldControl
+                field={field} values={values} missing={[]} showErrors={false} isResponding={false}
+                draft={{ scope, fieldsSignature: 'signature', values }} updateValue={() => {}} onTextKeyDown={() => {}}
+            /></I18nProvider>;
+        }
+        await act(() => root.render(<Form />));
+        const textarea = container.querySelector('textarea');
+        if (!textarea) throw new Error('Answer textarea missing');
+        expect(paste(textarea, [])).toBe(false);
+
+        const kept = new Promise<void>((resolve) => { const stop = subscribeFormDraft(scope, () => { stop(); resolve(); }); });
+        await act(async () => {
+            expect(paste(textarea, [new File(['png'], 'sketch.png', { type: 'image/png' })])).toBe(true);
+            await kept;
+        });
+        const picture = container.querySelector('img');
+        expect(picture?.alt).toBe(valueOf(loadFormDraft(scope)?.values ?? {}, 'answer').files?.[0]?.name);
+        await act(() => picture?.parentElement?.querySelector('button')?.click());
+        expect(container.querySelector('img')).toBeNull();
+        expect(valueOf(loadFormDraft(scope)?.values ?? {}, 'answer').files).toEqual([]);
+    });
+
+    test('a recording is finished when its field gives way to an option or to another question', async () => {
+        const finished: string[] = [];
+        const draft = { scope, fieldsSignature: 'signature', values: {} };
+        const record = (key: string) => useFieldDictationStore.setState({ recordings: [{
+            id: 1, fieldKey: answerDictationKey(draft, key), panelKey: answerDictationKey(draft, key), insert: () => {},
+            view: { status: 'recording', duration: 1, error: null, errorReason: null, partialTranscript: '' },
+            actions: {
+                startDictation: async () => {}, confirmDictation: async () => { finished.push(key); return null; }, cancelDictation: async () => {},
+                retryFailedDictation: async () => null, acceptPartialTranscript: () => '', discardFailedDictation: () => {}, subscribeLevel: () => () => {},
+            },
+        }] });
+        const show = (key: string, custom: boolean) => act(async () => root.render(<I18nProvider><FormFieldControl
+            field={{ ...field, key, custom: true, options: [{ label: 'Preset', value: 'preset' }] }}
+            values={{ [key]: { ...valueOf({}, key), custom } }} missing={[]} showErrors={false} isResponding={false}
+            draft={draft} updateValue={() => {}} onTextKeyDown={() => {}}
+        /></I18nProvider>));
+        await show('first', true);
+        await act(async () => record('first'));
+        expect(finished).toEqual([]);
+        await show('second', true);
+        expect(finished).toEqual(['first']);
+        await act(async () => record('second'));
+        await show('second', false);
+        expect(finished).toEqual(['first', 'second']);
+        useFieldDictationStore.setState({ recordings: [] });
     });
 });
 

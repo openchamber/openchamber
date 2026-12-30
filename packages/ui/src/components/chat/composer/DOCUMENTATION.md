@@ -335,9 +335,25 @@ column already holds (`readFloatingPanelTailReserve`) instead of its own
 header height. Panels that do not hold room (a permission, BTW) publish their
 own height as before.
 
+### Voice and files in a typed answer
+
+A form reply is text, so `FormAnswerBox` keeps attached files in the answer's draft and
+`formAnswerFiles.ts` saves them where OpenCode runs when the answer is sent; the answer
+then names each saved path. A file that could not be saved stops the send and the draft
+keeps everything. The mic is `InlineDictationButton`, so it shows only where the
+composer's does, and its transcript and picked files go to the draft, not to the mounted
+field: the dock may have moved to another question by then. A field that goes away while
+it records (another option, another question) finishes the recording. Submit waits for a
+recording of the same form. In the dock `useAnswerBoxFit` keeps the whole box in view:
+long text scrolls inside it, so the paperclip and mic stay on screen with the keyboard
+open. The dock's body is measured from the activity card's bottom, not from its own,
+which moves as the card scrolls. With the keyboard closed, the body leaves the card room
+for its header and Submit. An option tapped after an own answer was started is only
+selected: sending it at once would drop that answer.
+
 ### Why answer textareas measure content in one layout pass
 
-`FormFieldControl` resets the textarea height before measuring its content,
+`useAnswerBoxFit` resets the textarea height before measuring its content,
 adds the border height and applies the capped height directly. A height-driven
 React effect feeds the border-excluding `scrollHeight` back into a border-box
 height; deleting a long answer then causes repeated shrinking updates and a
