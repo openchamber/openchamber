@@ -177,6 +177,14 @@
   transition: opacity 120ms, clip-path var(--oc-activity-open-duration) var(--oc-motion-layout-easing);
   clip-path: inset(0 round var(--radius-xl));
 }
+@media (max-width: 1024px) {
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card {
+    font-size: var(--text-meta);
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card :is(input, textarea) {
+    font-size: 16px !important; /* iOS zooms in on smaller fields */
+  }
+}
 .oc-activity-card[data-no-space] {
   visibility: hidden;
   padding-block: 0;
@@ -306,7 +314,19 @@
 .oc-activity-card [data-section=queue] button:has(.oc-queue-action-label) {
   padding-inline: .375rem;
 }
-.oc-activity-card :is([data-section=wait],[data-section=watch]) .oc-composer-row > svg:first-child { color: var(--status-info); }
+.oc-activity-card [data-section=watch] .oc-composer-row {
+  --oc-watch-line: 1.75rem;
+  align-items: flex-start;
+}
+:root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=watch] .oc-composer-row {
+  --oc-watch-line: 36px;
+}
+.oc-activity-card [data-section=watch] .oc-composer-row > .flex-1 {
+  height: auto;
+  align-items: flex-start;
+  padding-block: calc((var(--oc-watch-line) - 1lh) / 2);
+}
+.oc-activity-card [data-section=wait] .oc-composer-row > svg:first-child { color: var(--status-info); }
 .oc-activity-card [data-section=done] .oc-composer-row > svg:first-child { color: var(--status-success); }
 @media (prefers-reduced-motion: reduce) {
   .oc-activity-anchor { --oc-activity-open-duration: 0ms; --oc-motion-layout-duration: 0ms; }

@@ -63,6 +63,7 @@ async function createGoalRowFixture() {
     export const selectAutoReviewRun = () => (state) => state.run;
     export const useChatSessionSelection = () => shown.session;
     export const stopExtensionWaits = async () => {};
+    export const stopPrWatch = async () => {};
     export const useSessionGoal = () => ({ goal, enabled: true });
     export const useGoalObjectiveContent = () => goal.objective;
     export const useSessionStatus = () => ({ type: 'idle' });
@@ -72,6 +73,7 @@ async function createGoalRowFixture() {
     export const useGlobalSessionsStore = (select) => select({ entityById: new Map() });
     const shown = { session: { sessionId: 'ses_fixture', directory: '/repo' }, early: false };
     export const useShownSession = () => shown;
+    export const FormMarkdown = () => null;
   `);
   const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
@@ -79,9 +81,12 @@ async function createGoalRowFixture() {
     import { createRoot } from 'react-dom/client';
     import { flushSync } from 'react-dom';
     import { useExtensionWaitsStore } from '@/sync/extension-waits';
+    import { usePrWatchStore } from '@/sync/pr-watch';
+    import { PullRequestWatchStrip } from '@/components/chat/PullRequestWatchStrip';
     import { AutoReviewStrip } from '@/components/chat/AutoReviewStrip';
     import { ExtensionWaitStrip } from '@/components/chat/ExtensionWaitStrip';
     import { SessionGoalRow as GoalRow } from '@/components/chat/SessionGoalRow';
+    import { FormFieldControl } from '@/components/chat/FormFieldControl';
     import { SessionActivity } from '@/components/chat/composer/ui/SessionActivity';
     import { I18nContext } from '@/lib/i18n/react-context';
     import { formatTemplate } from '@/lib/i18n/format';
@@ -90,7 +95,76 @@ async function createGoalRowFixture() {
 
     useExtensionWaitsStore.setState({ bySession: new Map([['ses_fixture', [{ waitId: 'w', sessionID: 'ses_fixture', directory: '/repo', source: 'kit/reply', extension: 'Wait Kit', title: 'a colleague who reads the draft of the release announcement before it goes out', label: null, startedAt: 1, status: 'waiting' }]]]) });
     let longRows = false;
-    const SessionGoalRow = (props) => (longRows ? <><AutoReviewStrip /><ExtensionWaitStrip sessionId={props.sessionId} /></> : <GoalRow {...props} />);
+    let watchRows = false;
+    let i18n;
+    const fields = [{ key: 'answer', type: 'string' }, { key: 'count', type: 'number' }];
+    const SessionGoalRow = (props) => (watchRows ? <><AutoReviewStrip /><PullRequestWatchStrip sessionId={props.sessionId} /></>
+      : longRows ? <><AutoReviewStrip /><ExtensionWaitStrip sessionId={props.sessionId} /></> : <GoalRow {...props} />);
+    window.measureFormFields = async (font) => {
+      window.renderGoalRow('en', font, true);
+      await window.activitySettled();
+      const host = document.querySelector('.oc-activity-card').appendChild(document.createElement('div'));
+      const form = createRoot(host);
+      flushSync(() => form.render(<I18nContext.Provider value={i18n}>{fields.map((field) => <FormFieldControl key={field.key} field={field} values={{}} missing={[]} showErrors={false} isResponding={false} updateValue={() => {}} onTextKeyDown={() => {}} />)}</I18nContext.Provider>));
+      const sizes = [...host.querySelectorAll('input, textarea')].map((field) => [field.type, getComputedStyle(field).fontSize]);
+      form.unmount();
+      host.remove();
+      return sizes;
+    };
+    window.renderWatchRows = (font, titles) => {
+      usePrWatchStore.setState({ bySession: new Map([['ses_fixture', titles.map((title, index) => ({ sessionID: 'ses_fixture', directory: '/repo', url: 'https://github.com/o/r/pull/' + (1000 + index), number: 1000 + index, title, status: 'pending', startedAt: index }))]]) });
+      watchRows = true;
+      window.renderGoalRow('en', font, true);
+      watchRows = false;
+      document.querySelector('[data-activity-part=watch]').click();
+    };
+    window.activitySettled = async () => {
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      await frame();
+      await Promise.allSettled(document.getAnimations().filter((animation) => animation instanceof CSSTransition).map((animation) => animation.finished));
+      await frame();
+      await frame();
+      return true;
+    };
+    window.measureWatchCard = () => {
+      const card = document.querySelector('.oc-activity-card');
+      const section = card.querySelector('[data-section=watch]');
+      return { scrollTop: card.scrollTop, height: card.clientHeight, sectionHeight: section.offsetHeight,
+        overflow: Math.max(card.scrollWidth - card.clientWidth, document.documentElement.scrollWidth - innerWidth) };
+    };
+    window.scrollWatchCard = (index) => {
+      const card = document.querySelector('.oc-activity-card');
+      const row = card.querySelectorAll('[data-section=watch] .oc-composer-row')[index];
+      card.scrollTop += row.getBoundingClientRect().top - card.getBoundingClientRect().top - 100;
+    };
+    window.measureWatchRows = () => [...document.querySelectorAll('[data-section=watch] .oc-composer-row')].map((row) => {
+      const toggle = row.querySelector('button[aria-expanded]');
+      const stop = row.querySelector('button[aria-label]').getBoundingClientRect();
+      const card = row.closest('.oc-activity-card').getBoundingClientRect();
+      const title = toggle.querySelector('[dir=auto]');
+      const status = title.nextElementSibling;
+      const text = visibleText(toggle);
+      const titleText = visibleText(title);
+      const box = row.getBoundingClientRect();
+      const number = visibleText(toggle.querySelector('[dir=ltr]'));
+      const firstLine = (number.top + number.bottom) / 2;
+      return {
+        open: toggle.getAttribute('aria-expanded') === 'true',
+        top: box.top,
+        x: titleText.left + 20,
+        y: firstLine,
+        inView: box.top >= card.top && firstLine <= card.bottom,
+        lines: Math.round((text.bottom - text.top) / parseFloat(getComputedStyle(toggle).lineHeight)),
+        spare: box.height - stop.height,
+        stopBeside: Math.abs((stop.top + stop.bottom) / 2 - firstLine) <= 2,
+        stopInside: inside(stop, box) && box.left >= card.left && box.right <= card.right,
+        titleWhole: title.scrollWidth <= title.clientWidth && title.scrollHeight <= title.clientHeight && inside(titleText, title.getBoundingClientRect()) && inside(titleText, box),
+        whole: box.top >= card.top && box.bottom <= card.bottom,
+        height: box.height,
+        cardBottom: card.bottom,
+        statusShown: status.getBoundingClientRect().width > 1 && inside(status.getBoundingClientRect(), box),
+      };
+    });
     window.renderLongRows = (locale, font) => {
       longRows = true;
       window.renderGoalRow(locale, font, true);
@@ -136,7 +210,7 @@ async function createGoalRowFixture() {
       const direction = locale === 'ar' || locale === 'he' ? 'rtl' : 'ltr';
       document.documentElement.dir = direction;
       document.documentElement.lang = locale;
-      const i18n = { locale, direction, locales: [locale], setLocale() {}, label: (value) => value, t: (key, params) => formatTemplate(dicts[locale][key], params) };
+      i18n = { locale, direction, locales: [locale], setLocale() {}, label: (value) => value, t: (key, params) => formatTemplate(dicts[locale][key], params) };
       flushSync(() => root.render(<I18nContext.Provider key={++revision} value={i18n}><div style={{ position: 'relative', marginTop: 400 }}><SessionActivity enabled={inCard}><SessionGoalRow sessionId="ses_fixture" directory="/repo" /></SessionActivity></div></I18nContext.Provider>));
     };
     window.measureGoalRow = () => {
@@ -171,6 +245,7 @@ async function createGoalRowFixture() {
         resumeLabelWhole: labelBox.width > 0 && labelBox.left >= buttonBox.left - 0.5 && labelBox.right <= buttonBox.right + 0.5 && button.scrollWidth <= button.clientWidth,
         resumeInside: buttonBox.left >= rowBox.left - 0.5 && buttonBox.right <= rowBox.right + 0.5,
         overflow: row.scrollWidth - row.clientWidth,
+        textSizes: [...new Set([hint, button].map((element) => getComputedStyle(element).fontSize))],
       };
     };
   `);
@@ -180,12 +255,74 @@ async function createGoalRowFixture() {
     { find: /^@\/sync\/sync-context$/, replacement: stub },
     { find: /^@\/lib\/sessionGoalActions$/, replacement: stub },
     { find: /^@\/sync\/extension-waits-sync$/, replacement: stub },
+    { find: /^@\/sync\/pr-watch-sync$/, replacement: stub },
     { find: /^@\/stores\/useAutoReviewStore$/, replacement: stub },
     { find: /^\.\/chatColumnSession$/, replacement: stub },
+    { find: /^\.\/FormMarkdown$/, replacement: stub },
     { find: /^@\/sync\/global-session-status$/, replacement: stub },
     { find: /^@\/stores\/useGlobalSessionsStore$/, replacement: stub },
     { find: /^(?:\.\.\/)+column\/useShownSession$/, replacement: stub },
   ] }) };
+}
+
+async function assertWatchRows(client, evaluate) {
+  const long = `Keep the retry budget of a reconnecting stream ${'across every restart of the server '.repeat(2)}in ${'packages/web/server/lib/'.repeat(3)}index.js`;
+  const settled = () => evaluate('window.activitySettled()');
+  const rows = () => evaluate('window.measureWatchRows()');
+  const tap = async ({ x, y }) => {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const click = async ({ x, y }) => {
+    for (const type of ['mousePressed', 'mouseReleased']) await client.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  };
+  const toggleInPlace = async (index, press, open) => {
+    const before = (await rows())[index];
+    assert.ok(before.inView, `row ${index} is on screen before the press: ${JSON.stringify(before)}`);
+    await press(before);
+    await settled();
+    const after = (await rows())[index];
+    const where = `row ${index}: ${JSON.stringify({ before, after })}`;
+    assert.equal(after.open, open, `the press ${open ? 'opens' : 'closes'} the row, ${where}`);
+    const fits = !open || before.top + after.height <= after.cardBottom;
+    if (fits) assert.ok(Math.abs(after.top - before.top) <= 1, `the pressed line stays in place, ${where}`);
+    else assert.ok(after.whole, `a row that opens past the card's edge scrolls into view, ${where}`);
+    return after;
+  };
+  const assertClosed = (row, where) => {
+    assert.ok(!row.open && row.lines === 1 && row.spare <= 8, `a closed row is one line high, ${where}`);
+    assert.ok(row.stopBeside && row.stopInside, `the stop button sits on that line, inside the card, ${where}`);
+    assert.ok(!row.statusShown, `a closed row leaves its state to the icon, ${where}`);
+  };
+  const show = async (titles) => {
+    await evaluate(`window.renderWatchRows(${JSON.stringify(TEST_FONTS[0].family)}, ${JSON.stringify(titles)})`);
+    await settled();
+  };
+
+  await show(Array.from({ length: 30 }, (_, index) => (index % 2 ? 'Short' : long)));
+  const closed = await rows();
+  assert.equal(closed.length, 30);
+  closed.forEach((row, index) => assertClosed(row, `row ${index}: ${JSON.stringify(row)}`));
+  await evaluate('window.scrollWatchCard(14)');
+  for (const index of [14, 13]) {
+    const row = await toggleInPlace(index, tap, true);
+    assert.ok(row.titleWhole && row.statusShown && row.stopInside, `an open row shows its whole title and its state: ${JSON.stringify(row)}`);
+  }
+  const opened = await rows();
+  assert.ok(opened[14].lines > 3 && opened[14].titleWhole, `the long title takes the lines it needs: ${JSON.stringify(opened[14])}`);
+  assertClosed(opened[15], `beside open rows: ${JSON.stringify(opened[15])}`);
+  assert.equal((await evaluate('window.measureWatchCard()')).overflow, 0, 'nothing overflows sideways');
+  await toggleInPlace(14, tap, false);
+
+  await show(Array.from({ length: 30 }, () => 'A title that takes a few lines once its row is open on a phone'));
+  const lowest = await toggleInPlace((await rows()).findLastIndex((row) => row.inView), tap, true);
+  assert.ok(lowest.lines > 2 && lowest.whole && lowest.statusShown, `the lowest row on screen opens into view: ${JSON.stringify(lowest)}`);
+  await toggleInPlace((await rows()).findIndex((row) => row.whole), tap, true);
+
+  await show(Array.from({ length: 6 }, () => long));
+  const card = await evaluate('window.measureWatchCard()');
+  assert.ok(card.scrollTop > 0 && card.sectionHeight < card.height, `opening scrolled down to a section that fits: ${JSON.stringify(card)}`);
+  await toggleInPlace(4, click, true);
 }
 
 async function assertHintFits(client, url) {
@@ -222,6 +359,11 @@ async function assertHintFits(client, url) {
       const loaded = await evaluate(`document.fonts.load('16px "${font.family}"').then((faces) => faces.length)`);
       assert.ok(loaded > 0, `the test font ${font.file} did not load`);
     }
+    if (width === 375) {
+      await assertWatchRows(client, evaluate);
+      const fields = await evaluate(`window.measureFormFields(${JSON.stringify(TEST_FONTS[0].family)})`);
+      assert.deepEqual(fields, [['textarea', '16px'], ['number', '16px']], 'fields in the card keep the size below which iOS zooms in');
+    }
     for (const locale of width < 390 ? LOCALES : []) {
       await evaluate(`window.renderLongRows(${JSON.stringify(locale)}, ${JSON.stringify(TEST_FONTS[0].family)})`);
       await evaluate('document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))))');
@@ -252,6 +394,7 @@ async function assertHintFits(client, url) {
         if (!inCard) assert.ok(row.hintBesideResume, `the hint sits beside Resume, ${where}`);
         assert.ok(row.resumeInside, `Resume stays inside the row, ${where}`);
         assert.equal(row.overflow, 0, `the row does not overflow, ${where}`);
+        if (inCard) assert.deepEqual(row.textSizes, ['14px'], `the card's rows have the size of its headings, ${where}`);
         if (width === WIDE_WIDTH) {
           assert.ok(row.usageShown && row.usageWhole, `a wide row shows the whole token count, ${where}`);
         } else {
@@ -268,7 +411,7 @@ try {
 } catch (error) {
   if (process.env.OPENCHAMBER_TEST_CHROME) throw error;
 }
-test('a paused goal row shows the whole hint and Resume on a 360-390 px phone, and its token count on a wide row, in every locale and a wide font', {
+test('a paused goal row shows the whole hint and Resume on a 360-390 px phone, and its token count on a wide row, in every locale and a wide font, and watched pull requests take one line and open in place', {
   skip: !chrome && 'Set OPENCHAMBER_TEST_CHROME to run the browser regression', timeout: 480_000,
 }, async () => {
   const fixture = await createGoalRowFixture();

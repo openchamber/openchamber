@@ -51,10 +51,19 @@ button. Collapsing a list also hides its group action. When Looks done
 is the only entry and Mark done fits, the pill has no disclosure. Narrow
 columns can still reach Mark done in the card.
 Rows in the card grow with their text and show it whole; only queued
-messages and commands stay on one line. An action stays beside a text that
+messages, commands and watched pull requests stay on one line. An action stays beside a text that
 fits on one line with it, otherwise it goes below, at the end. There a wait
 hides "Waiting on" from view and keeps it for screen readers. The same rows
 outside the card keep one fixed height.
+On touch, up to 1024px wide, the card sets the meta text size itself, because
+`mobile.css` lets the typography classes inherit there. Text and number fields
+in the card stay at 16px, since iOS zooms in on smaller ones.
+A watched pull request takes one line: an icon in the color of its state,
+the number, the title cut at its end and a button that stops watching. A tap
+on the text opens the row in place, with the full title and the state in
+words. The tapped line keeps its place on screen, unless the open row would
+end below the card's edge. Then the card scrolls just far enough to show it. Closed, the state's words stay in the row's accessible name. A watch
+without a title shows its state in words and doesn't open.
 Each segment reveals its row or section and scrolls it into view without
 closing the others. Clicking the current segment again, clicking outside, pressing
 Escape or using the arrow closes the card. The open sections and draft
@@ -677,6 +686,8 @@ send then switches to the model shown (`shownModelFallback` in
 the one recorded on the session without a pick. Auto picks an agent per message,
 so there only a pick counts. A ready reply sends from the collapsed composer with
 one tap, so an agent or model that nobody used yet has to be in view there.
+The line sets the meta text size on its container for the same reason as the
+activity card, so its labels match the pill above.
 
 ### Why the collapsed composer hides the model line
 
