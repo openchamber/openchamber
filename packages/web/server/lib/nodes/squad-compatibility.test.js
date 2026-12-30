@@ -6,6 +6,8 @@ import { NODE_CAPABILITIES } from '../node-self/status.js';
 import { createWorkflowAgentRouter, machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { createPoolRuntime } from '../pools/runtime.js';
 import { createPoolStore } from '../pools/store.js';
+import { createWorkerAccess } from '../pools/worker-access.js';
+import { shownId } from '../pools/names.js';
 import { claim, create } from '../pools/queue.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { createMachineAgentPort } from './workflow-agents.js';
@@ -23,7 +25,7 @@ function paired({ downgrade = false, v1 = false, oldCoordinator = false } = {}) 
   const placed = [];
   const nodes = [old, current, { ...current, id: 'c1b2c3d4e5f6', agents: false }];
   const supported = new Set([current.id]);
-  const legacy = oldCoordinator ? ['node.hub.v1', 'node.squad.v1', 'node.squad.coordinator.v1'] : v1 ? ['node.hub.v1', 'node.squad.v1'] : ['node.hub.v1'];
+  const legacy = oldCoordinator ? ['node.hub.v1', 'node.squad.v1', 'node.squad.coordinator.v1', 'node.squad.coordinator.v2'] : v1 ? ['node.hub.v1', 'node.squad.v1'] : ['node.hub.v1'];
   const status = id => ({ slots: { busy: id === current.id ? 4 : 0, free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : legacy });
   const host = { known: async () => nodes, isBlocked: () => false, liveOf: id => ({
     reach: 'online', route: 'direct', projects: [project], status: status(id), checkedAt: Date.now(),
@@ -73,7 +75,55 @@ it('refuses a new automatic role and blocks a saved one before dispatch', async 
   }
 });
 
-it('keeps members on machines with coordinator reports but no squad waiting contract', async () => {
+it.each(['receiver', 'sender', 'downgrade', 'supported'])('checks the running coordinator before a peer delivery: %s', async side => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-peer-version-'));
+  const store = createPoolStore(dir);
+  const { port, sent, supported } = paired({ oldCoordinator: true });
+  const access = createWorkerAccess({ store, machines: () => port, enabled: async () => true, changed() {}, wake() {} });
+  const make = title => create('lead', dir, { title, goal: title, authority: 'Build', approvedModels: ['provider/model'] });
+  const a = make('A');
+  const b = make('B');
+  const remote = { nodeId: current.id, name: current.name, directory };
+  const sender = claim(a, new Map());
+  const receiver = claim(b, new Map());
+  Object.assign(sender.attempt, { sessionId: 'ses_a', admitted: true, placed: side === 'sender' ? remote : undefined });
+  Object.assign(receiver.attempt, { sessionId: 'ses_b', admitted: true, placed: side !== 'sender' ? remote : undefined });
+  store.transaction(save => { save(a); save(b); });
+  const name = side === 'sender' ? 'A' : 'B';
+  try {
+    if (side === 'downgrade' || side === 'supported') {
+      await access.workerAction('ses_a', a.poolId, 'squad.message', { peer: 'B', text: 'Need build' }, undefined, sender.attempt.fence);
+      if (side === 'downgrade') supported.clear();
+      access.flush(store.get(b.poolId));
+      await vi.waitFor(() => expect(store.get(b.poolId).messages[0].pending).toEqual([]));
+      expect(store.get(a.poolId).outbox).toHaveLength(side === 'downgrade' ? 1 : 0);
+      expect(sent).toHaveLength(side === 'downgrade' ? 0 : 1);
+      return;
+    }
+    supported.clear();
+    for (let i = 0; i < 2; i++) {
+      const result = await access.workerAction('ses_a', a.poolId, 'squad.message', { peer: 'B', text: 'Need build' },
+        side === 'sender' ? { nodeId: current.id, key: sender.key, fence: sender.attempt.fence } : undefined, sender.attempt.fence);
+      expect(result).toBe(`The coordinator of "${name}" runs on Updated, which needs an OpenChamber update; your request went to the lead.`);
+    }
+    const notes = store.get(a.poolId).outbox;
+    expect(notes).toHaveLength(1);
+    if (side === 'receiver') expect(notes[0].text).toContain(`Squad "A" needs something from "B", whose coordinator runs on Updated, which needs an OpenChamber update before squads can message it: Need build. Pass it on with squad.message {squadId:"${shownId(b.poolId)}", text}, or answer "A" with squad.answer.`);
+    expect(store.get(b.poolId).messages).toEqual([]);
+    expect(sent).toEqual([]);
+    await access.workerAction('lead', b.poolId, 'squad.message', { text: 'Need build' });
+    if (side === 'receiver') {
+      access.flush(store.get(b.poolId));
+      await vi.waitFor(() => expect(sent[0]?.body.action).toBe('workflow-agent.pool-notice'));
+    }
+  } finally {
+    access.shutdown();
+    store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('keeps members on machines with coordinator waiting but no peer messaging', async () => {
   const { start, sent } = paired({ oldCoordinator: true });
   const target = { kind: 'node', node: old.name };
   await start(target);
@@ -87,7 +137,7 @@ it('keeps v1 members but requires coordinator reports for planning and resuming'
   expect(sent[0].id).toBe(old.id);
   await start({ kind: 'node', node: current.name }, { agentKey: 'coordinator', coordinator: true });
   expect(sent[1].id).toBe(current.id);
-  expect(sent[1].body.action).toBe('node.squad.coordinator.v2');
+  expect(sent[1].body.action).toBe('node.squad.coordinator.v3');
   supported.clear();
   await expect(router.followUp({ ...input, directory, sessionId: 'ses_worker', agentKey: 'coordinator', coordinator: true })).rejects.toThrow(/Update OpenChamber on Updated/);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-compat-'));

@@ -17,7 +17,7 @@ it('names every reason a queued task waits, and calls claimable exactly what the
       { key: 'free', brief: 'Free' },
     ],
   });
-  claim(pool, new Map());
+  claim(pool, new Map()).attempt.admitted = true;
   const plans = [{ id: 'pool_other', workers: [{ key: 'migrate', resources: ['db'] }] }];
   const read = () => poolStatus(pool, plans, none, Date.now());
   const scheduled = () => [...eligibleTasks(pool, heldResources(plans))].map(({ item }) => item.key);

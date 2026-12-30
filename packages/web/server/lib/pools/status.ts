@@ -5,6 +5,7 @@ import type { PoolPlan } from './store.js';
 import { delta } from './workers.js';
 import { coordinatorTask } from './coordinator.js';
 import { occupiedNames, queueReason, queueText } from './queue-reasons.js';
+import { needs, working } from './member-wait.js';
 
 export interface LiveUsage { tokens?: number | undefined; cost?: number | undefined; updatedAt?: number | undefined }
 export type UsageOf = (sessionId: string, nodeId: string | null) => LiveUsage | null;
@@ -56,7 +57,8 @@ export function poolStatus(pool: Pool, plans: PoolPlan[], usageOf: UsageOf, now:
   const tasks = pool.tasks.map(item => {
     const task = taskStatus(pool, item, held, usageOf, now);
     const reasons = task.waitingFor?.map(b => b.reason === 'resource' ? names.get(b.name) ?? queueReason(pool, b) : queueReason(pool, b));
-    return { ...task, reasons, why: reasons && queueText(reasons) };
+    const parked = needs(item.attempt, now);
+    return { ...task, reasons, parked, working: Boolean(working(item)), why: parked ?? (reasons && queueText(reasons)) };
   });
   const manager = coordinatorTask(pool)?.key;
   const queued = tasks.filter(task => task.state === 'queued' && !task.replyTo && task.key !== manager);
@@ -64,8 +66,6 @@ export function poolStatus(pool: Pool, plans: PoolPlan[], usageOf: UsageOf, now:
   const summary = shown(projection(pool));
   return {
     ...summary, now, limit: pool.limit,
-    running: tasks.filter(t => t.state === 'running' && !t.replyTo && t.key !== manager).length,
-    queued: queued.length,
     claimable: queued.filter(task => !task.waitingFor?.length).length,
     oldestQueuedAt: times.length ? Math.min(...times) : undefined,
     tokens: tasks.reduce((sum, task) => sum + task.spent.tokens, 0),

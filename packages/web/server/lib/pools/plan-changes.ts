@@ -1,9 +1,27 @@
 import { isDeepStrictEqual } from 'node:util';
 import { taskDefinition, type Item, type Pool, type Task } from './contracts.js';
-import { coordinator, protectCoordinator, reservedForLead } from './coordinator.js';
+import { coordinator, coordinatorTask, members, protectCoordinator, reservedForLead } from './coordinator.js';
 import { taskTitle } from './titles.js';
 
 const started = (task: Item) => task.attempts > 0 || task.attempt || task.startedAt !== undefined || task.state === 'done';
+
+export function validateAssignments(pool: Pool, byKey: Map<string, Item>) {
+  const count = members(pool).length;
+  if (count > 200 || pool.roles.length > 32) throw new Error(`A squad holds 200 tasks in all, finished ones included, and 32 roles; this would make ${count} and ${pool.roles.length}. Put new work in a new squad with squad.create.`);
+  for (const role of pool.roles) {
+    if (!pool.approvedModels.includes(role.model)) throw new Error(`Model not approved: ${role.model}`);
+  }
+  for (const item of pool.tasks) {
+    if (!pool.roles.some(r => r.name === item.role)) throw new Error(`Unknown role: ${item.role}. Roles here: ${pool.roles.map(r => r.name).join(', ')}. Add one with squad.configure roles:[{name,model}].`);
+    if (item !== coordinatorTask(pool)) protectCoordinator(pool, item);
+    if (item.verifies && item.state !== 'cancelled') {
+      const other = pool.tasks.find(t => t !== item && t.state !== 'cancelled' && t.verifies === item.verifies);
+      if (other) throw new Error(`"${byKey.get(item.verifies)?.title}" (${item.verifies}) has two checks: "${item.title}" (${item.key}) and "${other.title}" (${other.key}). Repeat ${pool.requests ? 'openchamber_report' : 'squad.enqueue'} with only one verifies entry for this task.`);
+    }
+    if (item.verifies && byKey.get(item.verifies)?.verifies) throw new Error('Verify the original work directly');
+    if (item.phases && new Set(item.phases.map(p => p.name)).size !== item.phases.length) throw new Error('Phase names must be unique');
+  }
+}
 
 function editableFields({ title, brief, role, dependsOn, dependencyConditions, verifies }: Task) {
   return { title, brief, role, dependsOn, dependencyConditions, verifies };

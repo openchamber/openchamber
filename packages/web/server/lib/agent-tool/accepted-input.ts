@@ -89,6 +89,10 @@ const nestSquad = (action: string, given: Fields): AcceptedInput => {
   delete input.directionId;
   const flat = take(input, Object.keys(input).filter((name) => !SQUAD_ROUTING.includes(name)));
   const nested = squadFields(action, { ...flat, ...squad });
+  if (action === 'squad.message' && input.squadId === undefined && isString(nested.squadId)) {
+    input.squadId = nested.squadId;
+    delete nested.squadId;
+  }
   if (Object.keys(nested).length > 0) input.squad = nested;
   else if ((action === 'squad.status' || action === 'squad.result') &&
     isString(input.squadId) && input.squadId.startsWith('squad_')) input.squad = { view: 'unit' };

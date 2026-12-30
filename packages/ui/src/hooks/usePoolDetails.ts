@@ -59,6 +59,7 @@ export const taskSchema = base.extend({
 export const messagesSchema = base.extend({
   messages: z.array(z.object({
     id: z.number(), at: z.number(), from: text, text, recipients: z.array(text),
+    peer: z.object({ title: text, incoming: z.boolean() }).optional(),
     to: z.object({ agent: text.optional(), task: text.optional(), tasks: z.array(text).optional(), role: text.optional(), group: text.optional() }),
   })),
 });

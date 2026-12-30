@@ -190,7 +190,7 @@ it('keeps a committed reservation and model across reload and rolls back a rejec
     expect(second.latest(pool.poolId).facts).toEqual([]);
     expect(restored.tasks[0].attempt.fence).toBe(attempt.fence);
     expect(claim(restored, new Map([["checkout", { poolId: pool.poolId, key: "a" }]]))).toBeUndefined();
-    expect(projection(restored).running).toBe(1);
+    expect(projection(restored).running).toBe(0);
     expect(() => mutate(restored, 'squad.configure', { roles: [{ name: 'execute', model: 'other/model' }] })).toThrow(/not approved/);
   } finally {
     first.close();
@@ -304,13 +304,13 @@ it('holds the claim and its resources while the worker waits for its command, un
   opencode.state.jobs = [opencode.job()];
   opencode.endTurn('Waiting for the tests');
   await opencode.turnHeld();
-  expect(await act('squad.status')).toMatchObject({ running: 1, limit: 8, tasks: [{ state: 'running', resources: ['checkout'] }] });
-  expect(open('ses_owner')).toMatchObject([{ running: 1, limit: 8 }]);
+  expect(await act('squad.status')).toMatchObject({ running: 0, limit: 8, tasks: [{ state: 'running', resources: ['checkout'] }] });
+  expect(open('ses_owner')).toMatchObject([{ running: 0, limit: 8 }]);
   expect(open('ses_other')).toEqual([]);
   Object.assign(opencode.state, { cancelFails: true, removeFails: true });
   await act('squad.stop');
   await vi.waitFor(() => expect(opencode.state.removed.length).toBeGreaterThan(1));
-  expect(await act('squad.status')).toMatchObject({ state: 'stopping', running: 1 });
+  expect(await act('squad.status')).toMatchObject({ state: 'stopping', running: 0 });
   opencode.state.cancelFails = false;
   await vi.waitFor(async () => expect(await act('squad.status')).toMatchObject({ state: 'stopped', tasks: [{ state: 'cancelled' }] }));
   expect(open('ses_owner')).toEqual([]);

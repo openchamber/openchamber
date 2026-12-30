@@ -161,18 +161,18 @@ it('keeps pass behind the verifier and both required approvals at zero correctio
   expect(await act('status', id)).toMatchObject({ state: 'done', accepted: 3 });
 }));
 
-it('saves a direct message for the next attempt without creating a worker', () => exercise(async ({ start, next, done, act, turns }) => {
+it('returns a direct message for a finished task without creating a worker', () => exercise(async ({ start, next, done, act, turns }) => {
   const id = await start([{ key: 'a', brief: 'Inspect' }, { key: 'other', brief: 'Independent' }]);
   const first = await next('a');
   await done(first);
-  await act('message', id, { to: { task: 'a' }, text: 'Clarify' });
+  await expect(act('message', id, { to: { task: 'a' }, text: 'Clarify' })).rejects.toThrow(/Nothing was delivered/);
   expect((await act('status', id)).tasks).toHaveLength(2);
   await act('rework', id, { key: 'a', reason: 'Improve' });
   const retry = await next('a', 1);
-  expect(retry.text).toContain('Clarify');
+  expect(retry.text).not.toContain('Clarify');
   expect(retry.sessionId).toBe(first.sessionId);
   await done(retry);
-  await act('message', id, { to: { task: 'a' }, text: 'Clarify the correction' });
+  await expect(act('message', id, { to: { task: 'a' }, text: 'Clarify the correction' })).rejects.toThrow(/Nothing was delivered/);
   expect(turns).toHaveLength(3);
   await done(await next('other'));
 }));

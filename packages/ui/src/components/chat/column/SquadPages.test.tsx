@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -64,6 +64,23 @@ const unfold = async (text: string) => {
 const base = { sessionId: 'ses', poolId: 'pool', revision: 1 };
 const tasksOf = (...tasks: Partial<SquadRow>[]) => queueSchema.parse({ ...base, tasks: tasks.map((task) => ({ role: 'execute', waiting: [], ...task })) });
 const nothing = () => {};
+
+test('names the other squad on both sides of a coordinator exchange', async () => {
+  const peer = { title: 'Library', squadId: 'squad_peer' };
+  const request = spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).includes('openchamber/control') ? { ...base, messages: [
+    { id: 1, at: 1, from: 'coordinator', to: { agent: peer.squadId }, recipients: [peer.squadId], text: 'Need function', peer: { ...peer, incoming: false } },
+    { id: 2, at: 2, from: peer.squadId, to: { task: 'coordinator' }, recipients: ['coordinator'], text: 'Implemented', peer: { ...peer, incoming: true } },
+  ] } : {}));
+  try {
+    await render(<LeadPool sessionId="ses" directory="/repo" status={state => state} open={nothing} navigate={nothing} replace={nothing}
+      pools={[{ poolId: 'pool', revision: 1, goal: 'Consumer', state: 'running', total: 1, done: 0, running: 1, blocked: 0 }]}
+      page={{ squads: true, entry: { poolId: 'pool', view: 'messages' } }} queue={{ data: tasksOf(), failed: false, reload: nothing }} />);
+    expect(/Library.*Need function.*Library.*Implemented/s.test(host.textContent ?? '')).toBe(true);
+    expect(host.textContent).not.toContain(peer.squadId);
+  } finally {
+    request.mockRestore();
+  }
+});
 
 test('shows the squad conclusion and handoff before the task list', async () => {
   const data = queueSchema.parse({ ...tasksOf({ key: 'build', state: 'done', title: 'Package' }),

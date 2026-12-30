@@ -3,6 +3,7 @@ import type { poolStatus } from '../pools/status.js';
 import { shownId } from '../pools/names.js';
 import { composeResult, unitStatus } from '../pools/unit-result.js';
 import { members, resultText } from '../pools/coordinator.js';
+import { needs } from '../pools/member-wait.js';
 import { minutesBetween, oneLine, waitingFor, type BoardItem, type Cause, type Placed } from './contracts.js';
 
 export interface Squad {
@@ -80,6 +81,8 @@ const running = (attempt: NonNullable<Item['attempt']>, now: number): Placed => 
   const since = attempt.claimedAt ?? null;
   const progress = attempt.progressAt ?? attempt.claimedAt ?? 0;
   const wait = waitOf(attempt);
+  const need = needs(attempt, now);
+  if (need) return { state: 'planned', since: attempt.waitSince ?? since, why: need, cause: wait?.cause };
   if (attempt.resolution) return { state: 'working', since, why: `being stopped: ${oneLine(attempt.resolution.reason, 140)}`, cause: { code: 'stopping' }, said: oneLine(attempt.resolution.reason, 140) };
   if (attempt.providerStall) return { state: 'stopped', stuck: true, since: attempt.providerStall.since, why: 'stalled-on-provider', cause: { code: 'silent', at: attempt.providerStall.since } };
   if (wait) return { state: 'working', since, why: wait.text, cause: wait.cause };

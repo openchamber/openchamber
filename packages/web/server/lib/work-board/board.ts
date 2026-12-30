@@ -148,12 +148,18 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
     const board = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
     if (wakes) board.squadWakes = showWakes(owner, board.items, wakes, sources.squads);
     if (list) return { board: listText(board, list) };
-    const queue = queueSummary(sources.squads);
-    if (!judged) return { board: boardText(board, [], queue) };
+    const { header, footer } = queueSummary(sources.squads);
+    const at = now();
+    const late = sources.squads.flatMap(({ pool }) => pool.messages.flatMap(({ at: sent, peer, text }) =>
+      peer?.incoming && !peer.seen && !peer.answered && at - sent > 600000 ? [{
+        sent, line: `Unanswered between squads: "${peer.title}" asked "${pool.title}" ${Math.floor((at - sent) / 60000)} min ago: ${Array.from(text.replace(/\s+/g, ' ')).slice(0, 80).join('')}`,
+      }] : []));
+    const end = [...late.sort((a, b) => a.sent - b.sent).slice(0, 3).map(m => m.line), footer].filter(Boolean).join('\n');
+    if (!judged) return { board: boardText(board, [], header, end) };
     const notes = judge(owner, board, judged);
     const updated = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
     if (wakes) updated.squadWakes = showWakes(owner, updated.items, wakes, sources.squads);
-    return { board: boardText(updated, notes, queue) };
+    return { board: boardText(updated, notes, header, end) };
   };
 
   return {

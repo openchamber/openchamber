@@ -31,7 +31,7 @@ it('collects exceptional endings during a turn, keeps passes quiet and never exe
   expect(prompts[7].text).toContain('Missing test');
   expect(prompts[7].text).toContain('Build suggestion');
   expect(saved().tasks).toHaveLength(6);
-  expect(saved().requests[0].emptyPasses).toBe(1);
+  expect(saved().requests[0].emptyPasses).toBe(0);
 }));
 
 it('resumes for a negative verdict without dependencies while another member works', () => coordinated(async run => {

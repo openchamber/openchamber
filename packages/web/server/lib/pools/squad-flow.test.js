@@ -90,7 +90,7 @@ it('keeps working through forty productive passes with 25 parts and member quest
   expect(notes.some(n => /coordinator produced no result/i.test(n.text))).toBe(false);
 }), 30000);
 
-it('alerts on the sixth consecutive empty pass across restart and resumes after a lead answer', () => coordinated(async ({ act, prompts, idle, notes, tick, restart, saved }) => {
+it('does not charge event-driven waits across restart', () => coordinated(async ({ act, prompts, idle, notes, tick, restart, saved }) => {
   await act('report.send', plan([build]), prompts[0]);
   await idle(prompts[0]);
   for (let i = 0; i < 6; i++) {
@@ -101,14 +101,11 @@ it('alerts on the sixth consecutive empty pass across restart and resumes after 
     await act('report.send', { state: 'waiting', summary: 'Still waiting' }, turn);
     await idle(turn);
     if (i === 2) await restart();
-    expect(saved().tasks[0].state).toBe(i === 5 ? 'blocked' : 'done');
+    expect(saved().tasks[0].state).toBe('done');
   }
   await tick();
-  expect(notes.at(-1).text).toMatch(/coordinator produced no result/i);
-  await act('squad.answer', { key: 'coordinator', answer: 'Continue' });
-  await tick();
-  expect(saved().tasks[0].state).toBe('running');
-  expect(prompts.at(-1).text).toContain('Lead answer: Continue');
+  expect(notes).toHaveLength(0);
+  expect(saved().requests[0].emptyPasses).toBe(0);
 }));
 
 it('keeps manual batch results separate after enqueue and restart', () => runSquad([build], async ({ act, report, idle, restart, prompts, call, squadId, tick }) => {
@@ -357,14 +354,14 @@ it('inherits only recorded models and lets the coordinator finish with no other 
   expect(prompts[2].text).toContain('Audit release');
 }));
 
-it.each([true, false])('tells the lead when a worker gives no report after its one reminder (named job: %s)', explicit => runSquad([
+it('tells the lead when a worker gives no report after its named job reminder', () => runSquad([
   { key: 'build', outcome: 'Build', authority: 'Choose tools' },
   { key: 'review', outcome: 'Review', authority: 'Choose tests' },
 ], async ({ prompts, notes, act, tick, squads }) => {
   const [worker] = prompts;
   const { session } = worker;
   const wait = { state: 'waiting', summary: 'Building' };
-  if (explicit) wait.waitingOn = ['job_1'];
+  wait.waitingOn = ['job_1'];
   session.state.jobs = [session.job()];
   await act('report.send', wait, worker);
   session.reportTurn('Building', 'waiting');
@@ -716,11 +713,11 @@ it('settles a report accepted before a restart when the background command died 
     const [worker] = prompts;
     leaveCommand(worker, 'running');
     await report(worker, 'Package ready');
-    await idle(worker);
     expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'running', reported: true });
     await expect(report(worker, 'Package ready')).rejects.toThrow(/already accepted/);
     await expect(act('squad.status', undefined, worker)).rejects.toThrow(/already accepted/);
     worker.session.state.shells.job_1 = 'gone';
+    worker.session.reportTurn();
     await restart();
     await tick();
     expect((await act('squad.status')).tasks).toMatchObject([{ state: 'done' }, { state: 'running' }]);
@@ -750,14 +747,20 @@ it.each([
   async ({ prompts, act, report, idle, restart, tick }) => {
     const [worker] = prompts;
     leaveCommand(worker, 'running');
-    if (reported) await report(worker, 'Package ready');
-    await idle(worker);
+    if (reported) {
+      worker.session.state.active = true;
+      await report(worker, 'Package ready');
+    } else {
+      worker.session.endTurn('Still working');
+      await tick();
+    }
     await restart();
     const resolve = (squad) => act('squad.resolve', { key: 'build', attempt: 1, decision, reason: 'Stuck', ...squad });
     await expect(resolve({ attempt: 2 })).rejects.toThrow(/attempt 1/);
     if (!reported) await expect(resolve({ decision: 'finish' })).rejects.toThrow(/not sent a final report/);
     await expect(act('squad.accept', { key: 'build', reason: 'Fine' })).rejects.toThrow(/squad\.resolve/);
     await resolve();
+    if (reported) worker.session.reportTurn();
     for (let i = 0; i < 20; i++) await tick();
     expect(worker.session.state.removed).toEqual(['job_1']);
     expect((await act('squad.status')).tasks).toMatchObject(tasks);
@@ -786,7 +789,6 @@ it('keeps the accepted report when the owner finishes a task whose worker sessio
     const [worker] = prompts;
     leaveCommand(worker, 'running');
     await report(worker, 'Package ready');
-    await idle(worker);
     await act('squad.resolve', { key: 'build', attempt: 1, decision: 'finish', reason: 'Stuck' });
     worker.session.state.deleted = true;
     for (let i = 0; i < 20; i++) await tick();

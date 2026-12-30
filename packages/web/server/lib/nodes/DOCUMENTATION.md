@@ -8,8 +8,9 @@ agent access like a new prompt.
 Squad selection reads the current status before assigning work. A machine
 without `node.squad.v1` cannot run a member. Saved placements and repeat prompts can
 outlive a version change, so admission checks the capability again.
-`node.squad.coordinator.v2` is required only for coordinator starts and
-follow-ups so a waiting coordinator can yield to member events.
+`node.squad.coordinator.v3` is required for coordinator starts, follow-ups
+and direct messages between squads. Owner messages still reach coordinators
+already running on older machines.
 
 ## Ownership
 

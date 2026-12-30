@@ -27,24 +27,27 @@ it.each(['reserved', 'running', 'finished'])('keeps the check of a %s author', m
   expect(saved().tasks[3].verifies).toBe('build');
 }));
 
-it('counts an unchanged assignment as an empty pass', () => start([build, next], async ({ act, prompts, tick, idle, saved }) => {
+it('keeps an assignment unchanged on a message turn', () => start([build, next], async ({ act, prompts, tick, idle, saved }) => {
   await act('squad.message', { text: 'Check plan' });
   await tick();
   const before = saved().tasks[2];
   await act('report.send', plan([next]), prompts[2]);
   await idle(prompts[2]);
   expect(saved().tasks[2]).toEqual(before);
-  expect(saved().requests[0].emptyPasses).toBe(1);
+  expect(saved().requests[0].emptyPasses).toBe(0);
 }));
 
 it('refuses other work while a member awaits an answer and charges the empty turn', () => start([build, next], async ({ act, prompts, tick, saved }) => {
   await act('report.send', question, prompts[1]);
   await tick();
   for (const task of [next, { key: 'extra', brief: 'Extra' }]) {
-    await expect(act('report.send', plan([task]), prompts[2])).rejects.toThrow('Answer the pending question of build first');
+    await expect(act('report.send', plan([task]), prompts[2])).rejects.toThrow(/Build.*build.*Which compiler\?.*decisions/s);
   }
   expect(saved().tasks).toHaveLength(3);
   prompts[2].session.endTurn('No change');
+  await vi.advanceTimersByTimeAsync(75000);
+  expect(saved().requests[0].emptyPasses).toBe(0);
+  prompts.at(-1).session.endTurn('No change');
   await vi.advanceTimersByTimeAsync(75000);
   expect(saved().requests[0].emptyPasses).toBe(1);
 }));

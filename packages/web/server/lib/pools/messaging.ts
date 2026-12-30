@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import type { messageInput, Item, Pool } from './contracts.js';
 import { dependenciesFor, resourcesFor } from './queue.js';
-import { workerFor } from './workers.js';
-import { coordinatorTask } from './coordinator.js';
+import { resumeWorker, workerFor } from './workers.js';
+import { parseNodeKey } from '../nodes/paths.js';
+import { alertLead, coordinatorTask } from './coordinator.js';
+import { shownId, storedId } from './names.js';
+import type { createPoolStore } from './store.js';
 
 type Message = Pool['messages'][number];
 export const pageInput = z.strictObject({
@@ -10,8 +13,103 @@ export const pageInput = z.strictObject({
   limit: z.number().int().min(1).max(50).default(20),
 });
 
-export function publicMessage({ id, at, from, to, text, recipients }: Message) {
-  return { id, at, from, to, text, recipients };
+export function publicMessage({ id, at, from, to, text, recipients, peer }: Message) {
+  return { id, at, from, to, text, recipients, ...(peer && { peer: { squadId: peer.squadId, title: peer.title, incoming: peer.incoming } }) };
+}
+
+type Store = ReturnType<typeof createPoolStore>;
+
+export function appendTeamContext(store: Store, pool: Pool, item: Item) {
+  const attempt = item.attempt;
+  if (!attempt) return;
+  if (item === coordinatorTask(pool)) {
+    const roster = store.owned(pool.owner).filter(p => p.poolId !== pool.poolId && !['stopping', 'stopped'].includes(p.state))
+      .map(p => `${p.title} (${shownId(p.poolId)}): ${Array.from(p.goal.replace(/\s+/g, ' ')).slice(0, 120).join('')} · ${p.state === 'done' ? 'finished' : 'working'}`).join('\n');
+    if (!attempt.sessionId || pool.roster !== roster) attempt.prompt += `\nOther squads of this team:\n${roster}`;
+    pool.roster = roster;
+  }
+  const facts = store.teamFacts(pool.owner);
+  if (facts.length) attempt.prompt += `\nTeam facts:\n${facts.join('\n')}`;
+}
+
+export function peerPrompt({ peer, text }: Message) {
+  return peer?.incoming ? `From the coordinator of "${peer.title}" (${peer.squadId}), a peer squad of your team:\n${text}\nReply with squad.message {squadId:"${peer.squadId}", text}.` : '';
+}
+
+export class PeerCheck {
+  readonly node: string;
+  constructor(node: string) { this.node = node; }
+}
+
+function coordinatorMachine(pool: Pool, task: Item) {
+  const profile = task.attempt?.profile ?? pool.roles.find(role => role.name === task.role);
+  const placed = task.attempt ? task.attempt.placed : profile && resumeWorker(pool, task, profile).placed;
+  if (placed) return placed;
+  const nodeId = parseNodeKey(pool.directory)?.nodeId ?? (profile?.target?.kind === 'node' ? profile.target.node : undefined);
+  return nodeId ? { nodeId, name: nodeId } : undefined;
+}
+
+function askLead(pool: Pool, sender: Item, question: string, save: (pool: Pool) => void, stoppingSquad?: string) {
+  if (sender.question === question) return;
+  sender.question = question;
+  alertLead(pool, question, stoppingSquad);
+  save(pool);
+}
+
+export function updateQuestion(pool: Pool, target: Pool, text: string, machine: string, sending = false) {
+  const name = pool.title ?? pool.goal;
+  const title = target.title ?? target.goal;
+  const reason = sending ? `The coordinator of "${name}" runs on ${machine}, which needs an OpenChamber update before it can message other squads. Squad "${name}" needs something from "${title}"`
+    : `Squad "${name}" needs something from "${title}", whose coordinator runs on ${machine}, which needs an OpenChamber update before squads can message it`;
+  return `${reason}: ${text}. Pass it on with squad.message {squadId:"${shownId(target.poolId)}", text}, or answer "${name}" with squad.answer.`;
+}
+
+export function peerMessage(store: Store, pool: Pool, sender: Item | undefined, ref: string, text: string, save: (pool: Pool) => void, checked: ReadonlyMap<string, boolean>) {
+  if (!sender || sender !== coordinatorTask(pool)) throw new Error('Members do not message other squads. Tell your coordinator what you need from that squad; if you cannot go on without it, report state:"waiting" with that in the summary.');
+  const team = store.owned(pool.owner);
+  const id = team.find(p => p.poolId === storedId(ref));
+  const matches = id ? [id] : team.filter(p => p.title === ref);
+  const target = matches.length === 1 && matches[0] ? store.get(matches[0].poolId) : null;
+  if (!target || target.owner !== pool.owner || target.poolId === pool.poolId) throw new Error(matches.length > 1 ? `${matches.length} squads of your team are titled "${ref}". Use the ID from "Other squads of this team" in your instructions.`
+    : `No other squad of your team is "${ref}". Use an ID or exact title from "Other squads of this team" in your instructions.`);
+  const squadId = shownId(target.poolId);
+  const title = target.title ?? target.goal;
+  const name = pool.title ?? pool.goal;
+  const receiver = coordinatorTask(target);
+  if (!receiver) throw new Error(`"${title}" has no coordinator to message. Ask the lead with openchamber_report {state:"needs-decision",summary,question}.`);
+  const duplicate = pool.messages.find(m => m.peer?.squadId === squadId && !m.peer.incoming && m.senderAttempt === sender.attempts && m.text === text);
+  if (duplicate) return publicMessage(duplicate);
+  if (['done', 'stopping', 'stopped'].includes(target.state)) {
+    const reason = target.closedAt !== undefined ? `is permanently closed: ${text}. Answer "${name}" with squad.answer.`
+      : target.state === 'done' ? `has finished: ${text}. Reopen it with squad.enqueue {squadId:"${squadId}", outcome}, or answer "${name}" with squad.answer.`
+        : `is stopped: ${text}. Resume it with squad.resume {squadId:"${squadId}"} and pass this on, or answer "${name}" with squad.answer.`;
+    askLead(pool, sender, `Squad "${name}" needs something from "${title}", which ${reason}`, save, target.state === 'stopping' ? target.poolId : undefined);
+    return `"${title}" ${target.closedAt !== undefined ? 'is closed for good' : target.state === 'done' ? 'has finished' : 'is stopped'}, so your request went to the lead, who will ${target.closedAt !== undefined ? '' : 'reopen it or '}answer you. Go on with what does not depend on it.`;
+  }
+  for (const [subject, task] of [[target, receiver], [pool, sender]] as const) {
+    const machine = coordinatorMachine(subject, task);
+    if (!machine) continue;
+    const supported = checked.get(machine.nodeId);
+    if (supported === undefined) return new PeerCheck(machine.nodeId);
+    if (!supported) {
+      askLead(pool, sender, updateQuestion(pool, target, text, machine.name, subject === pool), save);
+      return `The coordinator of "${subject.title ?? subject.goal}" runs on ${machine.name}, which needs an OpenChamber update; your request went to the lead.`;
+    }
+  }
+  if (pool.messages.length >= 1000 || target.messages.length >= 1000) throw new Error('This squad has reached its message limit');
+  const at = Date.now();
+  const source = shownId(pool.poolId);
+  const answer = pool.messages.some(m => m.peer?.incoming && m.peer.squadId === squadId && !m.peer.answered);
+  for (const m of pool.messages) if (m.peer?.incoming && m.peer.squadId === squadId) m.peer.answered = true;
+  for (const m of target.messages) if (m.peer?.squadId === source && !m.peer.incoming) m.peer.answered = true;
+  const outgoing = { id: pool.messages.length + 1, at, text, from: sender.key, to: { agent: squadId }, recipients: [squadId],
+    senderTask: sender.key, senderAttempt: sender.attempts, pending: [], peer: { squadId, title, incoming: false, answered: answer } };
+  pool.messages.push(outgoing);
+  target.messages.push({ id: target.messages.length + 1, at, text, from: source, to: { task: receiver.key }, recipients: [receiver.key],
+    pending: [receiver.key], peer: { squadId: source, title: name, incoming: true, answered: answer } });
+  save(pool);
+  save(target);
+  return publicMessage(outgoing);
 }
 
 export function messagePage(pool: Pick<Pool, 'messages'>, { after, limit }: z.infer<typeof pageInput>) {
@@ -61,7 +159,7 @@ export function sendMessage(pool: Pool, { to, text }: z.infer<typeof messageInpu
   }
   const name = sender && nameOf(pool, sender);
   const from = sender?.replyTo ?? name ?? sender?.key ?? 'owner';
-  const duplicate = pool.messages.find(m => m.senderTask === sender?.key && m.senderAttempt === sender?.attempts &&
+  const duplicate = pool.messages.find(m => !m.peer && m.senderTask === sender?.key && m.senderAttempt === sender?.attempts &&
     m.text === text && JSON.stringify(m.to) === JSON.stringify(to));
   if (duplicate && (sender || !('task' in to) || to.task !== coordinatorTask(pool)?.key || duplicate.pending.length)) return publicMessage(duplicate);
   if (sender?.replyTo && !('task' in to || 'agent' in to)) throw new Error('Send a direct reply to an active teammate');
@@ -98,15 +196,17 @@ export function sendMessage(pool: Pool, { to, text }: z.infer<typeof messageInpu
 }
 
 export function messagePrompt(pool: Pool, item: Item) {
-  const incoming = pool.messages.filter(message => message.pending.includes(item.key));
+  const pending = pool.messages.filter(message => message.pending.includes(item.key));
+  const incoming = pending.filter(message => !message.peer);
   const source = item.replyTo && pool.tasks.find(t => t.key === item.replyTo);
   const agreements = source ? pool.messages.filter(m => !incoming.includes(m) && (
     (m.senderTask === source.key && m.senderAttempt === item.replyAttempt) ||
     m.addressed?.some(address => address.key === source.key && address.attempt === item.replyAttempt) ||
     (!m.addressed && 'task' in m.to && m.to.task === source.key)
   )) : [];
-  for (const message of incoming) message.pending = message.pending.filter(key => key !== item.key);
+  for (const message of pending) message.pending = message.pending.filter(key => key !== item.key);
   return [
+    ...pending.filter(m => m.peer).map(peerPrompt),
     ...(agreements.length ? [`Saved agreements for ${item.replyTo} (${agreements.length}, last 4 shown): ${JSON.stringify(agreements.slice(-4).map(publicMessage))}`] : []),
     ...(incoming.length ? [`${item === coordinatorTask(pool) ? 'Latest' : 'Incoming'} messages (${incoming.length}, read earlier ones with squad.messages): ${JSON.stringify(incoming.slice(-4).map(publicMessage))}`] : []),
   ].join('\n');

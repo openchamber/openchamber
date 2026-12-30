@@ -1,6 +1,25 @@
 import type { Item, Pool, Report } from './contracts.js';
 import { members, NoCoordinatorProgress, requireAnswers, reservedForLead as reserved } from './coordinator.js';
 import { mutate } from './queue.js';
+import { dependenciesFor, dependencyMet, verifierOf } from './dependencies.js';
+
+function checkVerdict(pool: Pool, task: Item, decision: string, dependents?: string) {
+  const name = `"${task.title ?? task.brief}" (${task.key})`;
+  const call = (key: string, action: string) => `openchamber_report {state:"done",summary,decisions:[{key:"${key}",decision:"${action}",reason}]}`;
+  if (decision === 'accept' && task.state === 'done') {
+    if (task.outcome !== 'pass') throw new Error(`${name} ended as ${task.outcome}. Request a correction with ${call(task.key, 'rework')}.`);
+    const check = verifierOf(pool, task.key);
+    if (check && !check.accepted) {
+      const next = check.attempt || check.state === 'queued' ? 'openchamber_report {state:"waiting",summary}'
+        : call(check.key, check.outcome === 'pass' ? 'accept' : 'rework');
+      throw new Error(`${name} awaits "${check.title ?? check.brief}" (${check.key}), ${check.state}. Call ${next}.`);
+    }
+  }
+  if (decision !== 'close' || dependents || task.outcome === 'pass') return;
+  const held = pool.tasks.filter(t => (t.state === 'queued' || t.state === 'blocked') && t !== task
+    && dependenciesFor(pool, t).includes(task.key) && !dependencyMet(pool, t, task.key));
+  if (held.length) throw new Error(`${name} holds up ${held.map(t => `"${t.title}" (${t.key})`).join(', ')}. Repeat openchamber_report with dependents:"start" to use this result or "cancel" to drop dependent work.`);
+}
 
 function grantCorrection(pool: Pool, target: Item) {
   const author = pool.tasks.find(t => t.key === target.verifies) ?? target;
@@ -21,14 +40,17 @@ export function decideForSquad(pool: Pool, manager: Item, report: Report, sessio
     const target = pool.tasks.find(t => t.key === choice.key);
     const answering = 'answer' in choice || choice.decision === 'approve' || choice.decision === 'decline';
     if (!target || target === manager || (target.attempt && !(answering && target.question && target.attempt.report?.state === 'needs-decision')) || seen.has(target.key)) {
-      throw new Error('Choose one decision per inactive member of this squad.');
+      throw new Error(`Cannot decide "${target?.title ?? choice.key}" (${choice.key}) in this squad: ${seen.has(choice.key) ? 'duplicate decision' : target?.state ?? 'unknown task'}. Check openchamber squad.status {all:true}.`);
     }
     seen.add(target.key);
     if (reserved(pool, target)) throw new Error(`The lead decides ${target.key} and its checks. Ask the lead.`);
     if (target.state === 'cancelled' || ('decision' in choice && target.accepted && choice.decision !== 'rework')) {
       const state = target.state === 'cancelled' ? 'cancelled' : target.closed ? 'closed' : 'accepted';
-      throw new NoCoordinatorProgress(`${target.key} is already ${state}. Submit the result or add missing work.`);
+      requireAnswers(pool);
+      const next = finished ? 'openchamber_report {state:"done",summary,evidence,result:{conclusion,remaining}}' : 'openchamber_report {state:"waiting",summary}';
+      throw new NoCoordinatorProgress(`"${target.title}" (${target.key}) is already ${state}. Call ${next}.`);
     }
+    if ('decision' in choice) checkVerdict(pool, target, choice.decision, 'dependents' in choice ? choice.dependents : undefined);
     const action = 'answer' in choice ? 'answer' : choice.decision;
     const reason = 'answer' in choice ? choice.answer : choice.reason;
     const count = target.decisions?.length ?? 0;

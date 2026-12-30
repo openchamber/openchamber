@@ -11,7 +11,8 @@ administrator blocks file sharing. See `../pools/DOCUMENTATION.md`.
 `node.squad.v1` advertises support for worker reports and permission
 restrictions. It also names the envelope around Squad starts and follow-ups.
 `node.squad.coordinator.v2` adds member-aware waiting to v1 decisions and results.
-New hubs require v2 for coordinator turns. New machines still accept v1 from
+`node.squad.coordinator.v3` adds peer messaging and team facts.
+New hubs require v3 for coordinator turns. New machines still accept v1 and v2 from
 older hubs. Members retain `node.squad.v1`.
 An older server rejects this action if the machine changes version between
 the status read and admission. Existing turns still attach by their saved

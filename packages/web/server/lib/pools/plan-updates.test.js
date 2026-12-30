@@ -23,8 +23,11 @@ it('returns to conclude if the last member finishes between progress and idle', 
   expect(notes).toEqual([]);
   prompts[3].session.endTurn('No report');
   await vi.advanceTimersByTimeAsync(75000);
-  expect(saved().requests[0].emptyPasses).toBe(1);
+  expect(saved().requests[0].emptyPasses).toBe(0);
   expect(prompts[4].text).toContain('result:{conclusion');
+  prompts[4].session.endTurn('Still no report');
+  await vi.advanceTimersByTimeAsync(75000);
+  expect(saved().requests[0].emptyPasses).toBe(1);
 }));
 
 it('keeps an entire cancelled branch dropped if stop precedes idle', () => coordinated(async ({ act, prompts, idle, tick, saved, restart }) => {

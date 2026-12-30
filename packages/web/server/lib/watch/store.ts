@@ -247,7 +247,9 @@ export const openWatchStore = (directory: string, now: () => number) => {
       const parts = batch.parts.filter(({ pending }) => !pending || db.get(`
         SELECT 1 FROM pools p, json_each(p.body,'$.tasks') t WHERE p.id=? AND p.owner=?
         AND json_extract(p.body,'$.state') NOT IN ('stopping','stopped')
-        AND json_extract(t.value,'$.key')=? AND json_extract(t.value,'$.attempts')=?
+        AND json_extract(t.value,'$.key')=? AND CASE WHEN json_extract(t.value,'$.key')='coordinator'
+          THEN coalesce(json_extract(p.body,'$.questionAttempt'),json_extract(t.value,'$.attempts'))
+          ELSE json_extract(t.value,'$.attempts') END=?
         AND json_extract(t.value,'$.question')=?`,
       [pending.poolId, batch.sessionID, pending.key, pending.attempt, pending.question]));
       if (!parts.length) return;

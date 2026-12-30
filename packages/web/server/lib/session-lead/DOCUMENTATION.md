@@ -7,8 +7,9 @@ one squad result. Overview reads the result before the existing task list via
 out of the member task count. Manual queues keep their task controls.
 
 The lead gives each squad a checkable result and uses `squad.enqueue` for
-follow-up work that needs the squad's prior knowledge. The lead coordinates
-dependencies across squads and delegates proof that the pieces work together.
+follow-up work that needs the squad's prior knowledge. Coordinators handle
+dependencies directly. The lead resolves disagreements, changes outcomes or
+authority and delegates proof that the pieces work together.
 The lead starts independent directions together and monitors disk and memory.
 After starting several squads it sets one alarm to check their initial plans
 on the board. A one-time correction goes to the coordinator with `squad.message`.
@@ -216,9 +217,12 @@ remaining work. The tool's hints, counters and identifiers stay out.
 The `basis` column stores a fingerprint of those work facts, the language, decision
 sequence, open card revisions and the latest 4 published assistant IDs. The
 previous hex fingerprint has no cursors, so its first refresh starts with the
-current records. Elapsed time and spend alone cannot trigger a rewrite.
-Only new current decisions (latest 8), newly published replies and new or
-changed open questions contribute excerpts. Together they get 4,800 characters
+current records. Crossing the 30-minute progress window changes the facts;
+spend and clock ticks within the same window do not. Counts of finished
+directions, unfinished work and blockers precede recent successes. When work
+remains, a result on a finished direction cannot mask inactivity on the rest.
+New current decisions (latest 8), newly published replies and all open
+questions contribute excerpts. Together they get 4,800 characters
 so a long transcript cannot make a short update expensive. Only a refresh reads
 the marked assistant messages by ID. Activity and old news stay out. A valid
 previous summary accompanies the changes. If the response contains an internal
@@ -239,10 +243,10 @@ Writing a summary does not change its own inputs.
 
 ### Why the summary fingerprint includes the UI locale
 
-The summary is prose for the person reading Overview. The same facts can need a
-new summary after that person changes language, so locale is part of the input
-identity. Keeping it in the fingerprint makes the previous summary visibly
-outdated and lets the normal cooldown govern the replacement.
+During generation, the newest identifiable human prose in the lead chat
+sets the language. Published lead replies are the next source. The UI locale
+is the fallback and remains part of the fingerprint so reads do not need
+to load chat messages. Tool output and cross-session reports have no vote.
 
 ### Why Overview keeps one summary across client locales
 

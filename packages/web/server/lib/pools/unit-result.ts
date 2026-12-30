@@ -35,12 +35,12 @@ export function unitStatus(pool: Pool, status: ReturnType<typeof poolStatus>) {
   const why = reasons.filter(Boolean).join('\n') || undefined;
   return {
     squadId: shownId(pool.poolId), title: pool.title, goal: pool.goal, state: pool.state, revision: pool.revision,
-    running: status.running, blocked: status.blocked,
-    limit: pool.limit, queue: status.tasks.flatMap(t => t.state === 'queued' && !t.replyTo && t.key !== manager?.key
+    running: status.running, queued: status.queued, blocked: status.blocked,
+    limit: pool.limit, queue: status.tasks.flatMap(t => (t.state === 'queued' || t.parked) && !t.replyTo && t.key !== manager?.key
       ? [{ key: t.key, title: t.title, why: t.why }] : []),
     stalled: pool.tasks.flatMap(t => t.attempt?.providerStall ? [{ key: t.key, state: 'stalled-on-provider', ...t.attempt.providerStall }] : []),
     pace: { planned: tasks.length, ended: tasks.filter(t => t.state === 'done' || t.state === 'cancelled' || (t.state === 'blocked' && !t.continueAfterQuestion)).length,
-      working: tasks.filter(t => t.attempt && !t.attempt.providerStall).length, waiting: tasks.filter(t => t.state === 'blocked' || t.state === 'queued').length },
+      working: status.running, waiting: status.queued },
     tokens: status.tokens, cost: status.cost, spendMissing: status.spendMissing, needsLead: Boolean(why), why,
   };
 }

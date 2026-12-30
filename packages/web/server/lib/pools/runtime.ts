@@ -6,17 +6,20 @@ import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import type { JsonValue } from '../shared/json-values.js';
+import { isString } from '../shared/guards.js';
 import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
 import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions, WorkflowTurnOutcome } from '../workflows/contracts.js';
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
 import { createInput, enqueueInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
+import { allParked, checkWait, observeMember } from './member-wait.js';
 import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, remember, resourcesFor, settle, validateReport } from './queue.js';
 import { parseSquadInput } from './input.js';
 import { batchId, batchResult, rememberEndings, taskEnding } from './task-ending.js';
-import { checkPlan, coordinatorTask, currentRequest, missingConclusion, NoCoordinatorProgress, reservedForLead, resultText, startRequest } from './coordinator.js';
+import { checkPlan, coordinatorTask, currentRequest, members, missingConclusion, NoCoordinatorProgress, reservedForLead, resultText, startRequest } from './coordinator.js';
 import { decideForSquad } from './coordinator-decisions.js';
 import { assignment } from './contracts.js';
 import { createWorkerAccess } from './worker-access.js';
+import { appendTeamContext } from './messaging.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import type { SquadNote } from '../watch/contracts.js';
 import type { WorkSnapshot } from '../watch/attention.js';
@@ -102,6 +105,10 @@ export function createPoolRuntime(options: Options) {
     unanswered: options.unanswered, interrupt: agents.interrupt });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
+    if (note.stoppingSquad && store.get(note.stoppingSquad)?.state === 'stopping') {
+      later();
+      return;
+    }
     let currentId = note.id;
     if (delivering.has(currentId)) return;
     const reserved = [currentId];
@@ -117,7 +124,8 @@ export function createPoolRuntime(options: Options) {
         const collected = await options.collect?.(pool.owner, {
           id: note.id, squad: shownId(pool.poolId), kind: category, key: pool.requests ? undefined : note.key, text: shownNote(note.text),
           ...(stall !== undefined && { silence: { poolId: pool.poolId, at: stall } }),
-          ...(task?.question && { pending: { poolId: pool.poolId, key: task.key, attempt: task.attempts, question: task.question } }),
+          ...(task?.question && { pending: { poolId: pool.poolId, key: task.key,
+            attempt: task === coordinatorTask(pool) ? pool.questionAttempt ?? task.attempts : task.attempts, question: task.question } }),
         });
         const current = () => !closed && Boolean(store.get(pool.poolId)?.outbox.some(n => n.id === currentId));
         const outcome = collected ? 'sent' : await sendSyntheticWithConflictRecovery(currentId, {
@@ -185,12 +193,16 @@ export function createPoolRuntime(options: Options) {
       Object.assign(attempt, patch);
       supervision.watch(poolId, attempt);
     };
-    const complete = (text: string, error?: string, idleId?: string, context?: string) => update(poolId, state => {
+    const complete = (text: string, error?: string, idleId?: string, context?: string, leftRunning?: string[]) => update(poolId, state => {
       const task = current(state);
       if (!task) return false;
       const delivered = task.attempt?.delivered;
+      if (task.attempt?.report && leftRunning?.length) task.attempt.report.leftRunning = leftRunning;
       state.outbox = state.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
       settle(state, task, text, error, delivered ? delivered.usage : usage, idleId, context);
+      if (!error && task === coordinatorTask(state)) for (const message of state.messages) {
+        if (message.peer?.incoming && !message.pending.length) message.peer.seen = true;
+      }
       if (!error) checkLinks(state);
       return true;
     });
@@ -211,7 +223,26 @@ export function createPoolRuntime(options: Options) {
         throw new Error(`${automaticTargetError} Change target for role ${profile.name} with squad.configure.`);
       }
       if ((pool.state === 'stopping' || attempt.resolution) && !attempt.sessionId && !attempt.placed) throw new Error('Stopped before dispatch');
+      let activity = attempt.jobRunning ? 'job' : attempt.idleSince !== undefined ? 'idle' : 'active';
       const common = {
+        parked(ids: string[]) {
+          const state = store.get(poolId);
+          const claim = state && current(state)?.attempt;
+          return ids.length ? Boolean(claim?.parked) : claim?.parked !== undefined;
+        },
+        reported() {
+          const state = store.get(poolId);
+          const claim = state && current(state)?.attempt;
+          return Boolean(claim?.report || (item === coordinatorTask(pool) && claim?.updates?.at(-1)?.state === 'waiting'));
+        },
+        observe(next: 'active' | 'idle' | 'job') {
+          if (next === activity || closed) return;
+          activity = next;
+          if (update(poolId, state => {
+            const claim = current(state)?.attempt;
+            return !!claim && observeMember(claim, next);
+          })) wake();
+        },
         coordinator: item === coordinatorTask(pool),
         runId: poolId, agentKey: item.key, requestId: fence, signal,
         readDelivered(sessionId: string, idle: string | null) {
@@ -240,11 +271,7 @@ export function createPoolRuntime(options: Options) {
         const request = { ...common, directory: attempt.placed?.directory ?? directory, sessionId: attempt.sessionId };
         if (await agents.sessionGone(request)) throw new Error('Worker session was deleted');
         if (attempt.admitted) {
-          const reported = () => {
-            const state = store.get(poolId);
-            return Boolean(state && current(state)?.attempt?.report);
-          };
-          return agents.attach({ ...request, afterIdleId, reported });
+          return agents.attach({ ...request, afterIdleId });
         }
         return agents.followUp({ ...request, admission, onPrompt, text: prompt });
       }
@@ -266,7 +293,7 @@ export function createPoolRuntime(options: Options) {
       if (closed) return;
       const state = store.get(poolId);
       const finishing = state && current(state)?.attempt?.resolution?.decision === 'finish';
-      complete(result.text, finishing || result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId, result.context);
+      complete(result.text, finishing || result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId, result.context, result.leftRunning);
     }).catch(error => {
       if (!closed) complete('', reason(error) || 'Worker failed');
     }).catch(() => later()).finally(() => {
@@ -325,6 +352,7 @@ export function createPoolRuntime(options: Options) {
             continue;
           }
           if (!claim(pool, held, () => store.latest(pool.poolId), item)) continue;
+          appendTeamContext(store, pool, item);
           if (item.attempt) item.attempt.reportRequired = true;
           changed.add(pool);
           for (const id of resourcesFor(item)) held.set(id, { poolId: pool.poolId, key: item.key });
@@ -400,7 +428,12 @@ export function createPoolRuntime(options: Options) {
       if (attempt.delivered || attempt.resolution) return false;
       attempt.sessionId = session;
       if (reportId) (attempt.reportIds ??= []).push(reportId);
-      const report: Report = { ...body, knowledge: body.knowledge ?? [], tasks: body.tasks ?? [] };
+      const knowledge: string[] = [];
+      for (const entry of body.knowledge ?? []) {
+        if (isString(entry)) knowledge.push(entry);
+        else store.publishTeam(pool, task, entry.key, entry.text);
+      }
+      const report: Report = { ...body, knowledge, tasks: body.tasks ?? [] };
       if (help) {
         attempt.requestedHelp = true;
         report.requestedTask = help.task;
@@ -415,8 +448,24 @@ export function createPoolRuntime(options: Options) {
       validateReport(task, report);
       decideForSquad(pool, task, report, session);
       const request = currentRequest(pool);
-      if (request && task === coordinatorTask(pool) && report.state === 'done') request.rejected = 0;
+      if (request && task === coordinatorTask(pool)) {
+        if (report.state === 'done') request.rejected = 0;
+        if (report.state === 'needs-decision') {
+          request.emptyPasses = 0;
+          delete request.passPending;
+        }
+      }
       recordReport(attempt, report);
+      delete attempt.parked;
+      delete attempt.jobRunning;
+      if (report.state === 'waiting' && task !== coordinatorTask(pool)) {
+        const ids = report.waitingOn ?? [];
+        attempt.parked = !ids.length || ids.every(key => pool.tasks.some(t => t !== task && t !== coordinatorTask(pool) && t.key === key));
+        if (attempt.parked) {
+          checkWait(pool, task, ids);
+          if (pool.requests && !allParked(members(pool)).length) pool.changedInstructions = true;
+        }
+      }
       pool.outbox = pool.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
       if (report.state === 'progress' || report.state === 'waiting') {
         (attempt.updates ??= []).push(report);
@@ -443,7 +492,7 @@ export function createPoolRuntime(options: Options) {
     if (duplicate) return { accepted: true };
     if (!accepted) throw new OpenChamberControlError('Only the active worker may report for this attempt', 403);
     supervision.reported(fence);
-    if (body.state === 'needs-decision') wake();
+    if (body.state === 'needs-decision' || body.state === 'waiting') wake();
     if (!remote && artifacts?.length) discardStagedArtifacts(fence, artifacts);
     return { accepted: true };
   }
@@ -514,7 +563,7 @@ export function createPoolRuntime(options: Options) {
       if (stopped.state === 'stopped' && pending) bindWake(batchId(stopped.poolId, pending.batch));
     }
     const request = previous?.requests && !z.object({ tasks: z.array(z.unknown()) }).safeParse(raw).success
-      ? parseSquadInput(action, assignment, raw) : undefined;
+      ? parseSquadInput(action, assignment, { authority: previous.authority, ...z.record(z.string(), z.unknown()).parse(raw) }) : undefined;
     const existing = previous?.tasks.map(task => task.key) ?? [];
     if (request && previous?.requests) bindWake?.(batchId(previous.poolId, previous.requests.length + 1));
     const added = created?.tasks.map(task => task.key) ?? (action === 'squad.enqueue' && !request
@@ -625,9 +674,16 @@ export function createPoolRuntime(options: Options) {
       return true;
     });
   }
+  function observeRemote(id: string, session: string, next: 'active' | 'idle' | 'job', remote: Remote) {
+    if (update(id, pool => {
+      const attempt = pool.tasks.find(t => t.key === remote.key)?.attempt;
+      return !!attempt && attempt.sessionId === session && attempt.fence === remote.fence &&
+        attempt.placed?.nodeId === remote.nodeId && observeMember(attempt, next);
+    })) wake();
+  }
   function coordinating(id: string, session: string) {
     const pool = store.get(id);
     return pool && coordinatorTask(pool)?.attempt?.sessionId === session;
   }
-  return { list, work, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, recordOutput, coordinating, details: store.details };
+  return { list, work, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, recordOutput, observeRemote, coordinating, details: store.details };
 }

@@ -94,7 +94,7 @@ export async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnD
     getSession: async id => ({ id, metadata: { openchamber: { lead: { at: 1 } } } }),
     createError: message => new Error(message),
     board: createWorkBoard({
-      database: () => db, createError: message => new Error(message),
+      database: () => db, createError: message => new Error(message), now: () => Date.now(),
       readTeam: async () => ({ complete: true, members: [], totals: { lead: {} } }),
       readRuns: async () => [], readSquads: (id, pool) => runtime.squads(id, pool),
     }),
@@ -144,7 +144,7 @@ export async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnD
       if (!result.ok) throw new Error(result.error.message);
       return result.data;
     };
-    await scenario({ emit, runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions, squads: () => runtime.squads(owner), call, squadId,
+    await scenario({ db, emit, runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions, squads: () => runtime.squads(owner), call, squadId,
       hold: value => { deliveryHeld = value; }, flush: () => watchRuntime.reconcile(),
       saved: () => JSON.parse(db.get('SELECT body FROM pools WHERE id=?', [prompts[0].poolId]).body) });
   } finally {

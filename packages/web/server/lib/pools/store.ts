@@ -5,8 +5,9 @@ import { intervalSchema, itemSchema, outcome, poolMessages, poolSchema, poolStat
 import { blockers, dependenciesFor, dependencyMet, eligibleTasks, projection, resourcesFor, taskTotals } from './queue.js';
 import { occupiedNames, queueReason, reasonSchema } from './queue-reasons.js';
 import { hasMessages, publicMessage } from './messaging.js';
+import { memberResult } from './member-wait.js';
 import { readArtifact, saveArtifacts } from './artifacts.js';
-import { latest, page, publish } from './knowledge.js';
+import { latest, page, publish, publishTeam, teamFacts } from './knowledge.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isString } from '../shared/guards.js';
 import { reconcileCoordinator } from './coordinator.js';
@@ -46,7 +47,8 @@ export type PoolPlan = z.infer<typeof planSchema> & { id: string };
 function planFor(pool: Pool) {
   return {
     owner: pool.owner, title: pool.title,
-    pid: pool.pid, stopping: pool.state === 'stopping' || pool.tasks.some(item => item.attempt?.resolution), delivery: pool.outbox.length > 0 || hasMessages(pool),
+    pid: pool.pid, stopping: pool.state === 'stopping' || pool.tasks.some(item => item.attempt?.resolution),
+    delivery: pool.outbox.length > 0 || hasMessages(pool) || pool.tasks.some(t => t.attempt && memberResult(pool, t.attempt)),
     ready: !eligibleTasks(pool, new Map()).next().done,
     workers: pool.tasks.flatMap(item => item.attempt ? [{
       key: item.key, title: item.title, fence: item.attempt.fence, admitted: item.attempt.admitted, sessionId: item.attempt.sessionId,
@@ -105,8 +107,8 @@ function indexPool(db: SqliteConnection, pool: Pool) {
     [pool.poolId, pool.revision, JSON.stringify({ version: scheduleVersion, messageCount: pool.messages.length, ...planFor(pool) }), JSON.stringify(queueFor(pool))]);
 }
 
-function publicReport({ state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver }: Report) {
-  return { state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver };
+function publicReport({ state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver, leftRunning }: Report) {
+  return { state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver, leftRunning };
 }
 
 function taskDetails(task: Item) {
@@ -261,6 +263,8 @@ export function createPoolStore(dataDir: string) {
     saveArtifacts: (poolId: string, key: string, inputs: Parameters<typeof saveArtifacts>[3], captured: Parameters<typeof saveArtifacts>[4]) =>
       saveArtifacts(open(), poolId, key, inputs, captured),
     latest: (id: string) => latest(open(), id),
+    teamFacts: (owner: string) => teamFacts(open(), owner),
+    publishTeam: (pool: Pool, task: Item | undefined, key: string, text: string) => publishTeam(open(), pool, task, key, text),
     page: (id: string, input: Parameters<typeof page>[2]) => page(open(), id, input),
     exists, close() { connection?.close(); connection = undefined; checkedBodies.clear(); legacyTotals.clear(); } };
 }

@@ -1,5 +1,6 @@
 import type { Item, Pool } from './contracts.js';
 import { coordinatorTask, members, reservedForLead } from './coordinator.js';
+import { parked, working } from './member-wait.js';
 
 export function taskTotals({ tasks }: Pool) {
   return {
@@ -20,6 +21,7 @@ export function projection(pool: Pool) {
   const last = issue ?? tasks.filter(t => t.summary).sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
   return { poolId, goal, state, revision, title: pool.title, closedAt: pool.closedAt, outcome, summary: (pool.requests && pool.result?.summary || last?.question || last?.summary)?.slice(0, 240),
     followUps: tasks.flatMap(({ key, title, followUp }) => followUp ? [{ key, title, followUp }] : []),
-    ...taskTotals(pool), accepted: tasks.filter(t => t.accepted).length, total: tasks.length, done: count('done'), running: count('running'), queued: count('queued'),
+    ...taskTotals(pool), accepted: tasks.filter(t => t.accepted).length, total: tasks.length, done: count('done'),
+    running: tasks.filter(working).length, queued: count('queued') + tasks.filter(t => parked(t.attempt)).length,
     blocked: count('blocked'), questions: pool.tasks.flatMap(t => t.question && (!pool.requests || t === coordinatorTask(pool) || reservedForLead(pool, t)) ? [{ key: t.key, question: t.question }] : []) };
 }

@@ -60,6 +60,28 @@ that owner one question with `needs-decision`; `squad.answer {squadId,answer}`
 resumes it. `squad.configure` patches only supplied fields and sends changed
 outcome and authority to active attempts.
 
+An ordinary message leaves the coordinator's question open until the lead
+answers or the coordinator replaces it. Coordinators address a peer under
+the same owner by squad ID or exact, unique title. The hub checks the
+sender's claim and saves both message rows together. The recipient gets
+an event and can decline it. An unanswered outgoing message never holds
+the sender's work open or changes which member events resume it.
+For a finished squad the lead can enqueue another outcome. For a stopped
+squad the lead can resume it and relay the request. The hub waits for
+shutdown to finish before suggesting resume. A permanently closed squad
+cannot reopen. The lead can answer the sender in each case.
+
+The hub checks `node.squad.coordinator.v3` on both remote endpoints before
+accepting a peer message and again before notifying an active remote
+recipient. If a coordinator needs an update, the lead gets the request
+and can relay it as an owner message.
+
+Coordinator prompts include the other squads on first use and when that
+list changes. Only coordinators publish team facts with `{team:true,key,text}`
+in report knowledge or `squad.knowledge`. A key replaces its previous value
+for this owner. The next worker prompt includes the twelve newest facts.
+Publishing a fact does not resume anyone.
+
 `requireAcceptance` reserves the decision for the lead, including changes
 through a verifier or cancellation of an upstream task. The lead gets the
 acceptance question with the task key. The coordinator can still answer
@@ -67,11 +89,13 @@ independent questions during that review. Other coordinator decisions record
 the coordinator session as the actor. The coordinator must address pending
 member questions in its next plan. Repeated acceptance and unchanged task
 definitions make no progress.
-Three rejected reports without progress or six consecutive empty coordinator
-passes pause the coordinator and send the lead a summary of recorded verdicts.
+Three rejected reports without progress escalate recorded verdicts. Six
+consecutive turns for the same unresolved decision pause the coordinator
+with its last words and the reason for resuming it, without producing a result.
+Event turns and messages sent by the coordinator reset the counter. A message
+delivered during a turn has been read and does not prevent a conclusion.
 Planning a new task, starting a member attempt, finishing, cancelling or
 accepting member work, or answering a question resets the empty pass count.
-An exceptional result that prompts a review counts only when acted on.
 The count persists across restarts. A lead answer resumes the coordinator.
 
 `squad.enqueue {squadId,outcome,authority}` queues another assignment on that
@@ -145,7 +169,8 @@ machine and task. Only knowledge calls from older single-use sessions can
 omit the plugin's fence. The worker loses access on its final report or
 turn result. Only the owner can read a finished squad or change settings.
 Workers can inspect every task's brief, criteria, summaries and evidence
-without reading session transcripts. Workers cannot read another squad's identity.
+without reading session transcripts. Coordinators see the team roster.
+Workers can read their squad's exchanges and the team facts in their prompts.
 
 The user-only `lead.poolDetails` action verifies the lead and reads one squad
 by owner and ID. The queue response omits prompts, fences and knowledge.
@@ -165,11 +190,12 @@ dispatch, recovery, stopping, ownership or delivery need a full record.
 Older squads use their authoritative body until their first write or detail
 read builds the projection.
 
-A claim outlives the worker's turn while its own background command runs. A
+A claim without a final report can outlive the worker's turn. A
 completed turn without a valid report settles only once the session has had no
 running job for 30 seconds, counted again for each turn. A final report skips
-the grace period once the worker is idle and its jobs have ended. A failed job read
-keeps the claim. An OpenCode without the job list (before 2.2.6)
+the grace period once the worker is idle. The closed report lists commands
+left running and the scheduler can start dependents immediately. A failed
+job read keeps an unfinished claim. An OpenCode without the job list (before 2.2.6)
 settles on the first turn, since its jobs can be neither seen nor stopped.
 
 Stopping a squad, a failed turn and a turn stopped in the worker's chat all
@@ -250,8 +276,8 @@ as `squad_<uuid>`, and either form is accepted. So data written before the
 rename needs no migration, and an earlier version can still read what this one
 writes. `squad-names.test.js` runs a store written before the rename.
 
-Coordinators additionally require `node.squad.coordinator.v2` for decisions,
-conclusions and waiting on members. The hub checks compatibility at creation and admission.
+Coordinators additionally require `node.squad.coordinator.v3` for decisions,
+conclusions, waiting on members, peer messages and team facts. The hub checks compatibility at creation and admission.
 New remote Squad turns require `node.squad.v1` for fenced reports, worker
 permissions and read-only replies. Change an unsupported stored role target with `squad.configure`. A named
 machine must be updated before the task can start there. The hub checks
@@ -296,14 +322,26 @@ restart settles without a wake.
 
 ### Worker waits and silence
 
+Without `waitingOn`, a member parks until a direct message arrives. A
+teammate key also wakes the member on that task's result. Parked members
+keep their session and claim, release their place in the limit, and resume
+directly. Accepting the report records the wait even if no activity poll
+sees the turn. A delivery clears only the wait it observed. Old claims
+without a parking flag retain the implicit wait for jobs seen on attach.
+The server rejects cycles through task dependencies and teammate waits.
+When all open members park, the coordinator receives their needs and the
+six-pass rule applies to unchanged needs regardless of elapsed time.
+The board flags waits over ten minutes. Board and status count queued and parked members as waiting,
+and active turns and members waiting on live jobs as working.
+
 `waiting` suspends silence alerts until a progress or final report. Of 549
 measured alerts, 69% arrived inside an estimate the worker had renewed.
 The worker's machine already watches its jobs to hold the claim. It gives
 the normal result 30 seconds to start a turn, then sends the worker one
-check-in if the named job ended or nothing is left to wake it. `minutes`
+check-in if the named job ended. `minutes`
 never triggers a wake. `waitingFor`, `waitingOn`, `waitSince` and the newest
-known `lastOutputAt` describe the wait. The machine sends only the command ID
-and output timestamp through the claim's outbox. The hub checks the machine,
+known `lastOutputAt` describe the wait. The machine sends activity changes,
+command IDs and output timestamps through the claim's outbox. The hub checks the machine,
 session, task and fence before updating the board.
 
 For local claims, after ten minutes without output the server checks the
@@ -528,12 +566,15 @@ task, named worker, role or `related` group at send time.
 requiring a dependency. Unknown keys reject the send. The message
 and its pending deliveries commit together. Active recipients get a steer
 with a repeatable ID. A queued recipient gets the message in its prompt.
-An idle worker reads pending messages on its next attempt. Sending a message
-never creates a worker. In a coordinated squad an unaddressed owner message
+An idle worker with an open claim resumes on delivery. A finished task
+returns its outcome and summary to the sender without saving the message.
+Sending a message never creates a worker. In a coordinated squad an unaddressed owner message
 goes to the coordinator once. The coordinator can forward instructions to
 individual running or queued tasks with `squad.message {squadId,to:{task:"key"},text}`.
-The prompt supplies the public squad ID. A coordinator's claim cannot address
-another squad, even when the same lead owns both. Earlier unaddressed
+The prompt supplies the public squad ID. With a peer's ID or exact title
+and no `to`, the message goes to that squad's coordinator. Both squads
+list the exchange in `squad.status`. After ten minutes without a reply
+or a receiver pass, `lead.board` shows up to three such messages. Earlier unaddressed
 instructions remain visible only to the coordinator. Manual squads still
 apply unaddressed instructions to current and future attempts. A sender cannot wake
 itself, and repeating a message to the same address in one attempt returns
@@ -543,7 +584,7 @@ The queue includes their count from the same revision of the schedule so a
 delivery or task update can leave an open message list alone. Older schedules
 omit the count and clients refresh on every queue revision.
 
-Each attempt starts at the knowledge cursor in its prompt. New publications
+Each attempt starts at the knowledge cursor in its prompt. New squad-local publications
 trigger a batched notice after two seconds, skipping the worker's own facts.
 The cursor advances after delivery. These notices never resume an idle
 session. The next assignment includes recent facts and a cursor for more.

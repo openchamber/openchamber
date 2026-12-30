@@ -69,6 +69,7 @@ export const turnFieldsSchema = z.object({
   turn: z.string().min(1),
   idleId: idSchema.optional(),
   context: contextLine,
+  leftRunning: z.array(z.string()).optional(),
   requestId: idSchema.optional(),
   errorMessage: z.string(),
   answer: z.object({ value: z.unknown() }).optional(),

@@ -258,12 +258,12 @@ it('targets only the selected parallel tasks and answers for a finished unnamed 
   finish(state, state.tasks[0]);
   finish(state, state.tasks[1]);
   save(state);
-  call(sender, 'squad.message', { to: { task: 'pin' }, text: 'Which label did you choose?' });
+  expect(() => call(sender, 'squad.message', { to: { task: 'pin' }, text: 'Which label did you choose?' })).toThrow(/pin complete/);
   const answered = read();
   expect(answered.tasks).toHaveLength(4);
   mutate(answered, 'squad.rework', { key: 'pin', reason: 'Update the label' });
   const retry = start(answered);
-  expect(retry.attempt.prompt).toContain('Which label did you choose?');
+  expect(retry.attempt.prompt).not.toContain('Which label did you choose?');
   expect(retry.attempt.sessionId).toBe('ses_pin');
   settle(answered, retry, JSON.stringify({ summary: 'Corrected', outcome: 'pass', evidence: ['Pill tested'] }));
   save(answered);

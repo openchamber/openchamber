@@ -51,6 +51,7 @@ const workerControl = {
       type: 'object',
       properties: {
         squadId: { type: 'string' },
+        text: { type: 'string' }, team: { type: 'boolean' }, key: { type: 'string' },
         squad: { type: 'object', description: 'result:{key,attempt?}, message:{to:{task|tasks|agent|role|group},text}, knowledge:{knowledge?,query?}. Page with after,limit.' },
       },
     },
@@ -64,11 +65,11 @@ export const SQUAD_REPORT_HOOK = `
       if (link?.kind === "workflow-agent" && link.poolId && link.poolFence) {
         delete draft.tools.opencode_worktree_remove
         const control = draft.tools.openchamber
-        if (control) draft.tools.openchamber = { ...control, description: "Only for missing squad data or a direct message. Your claim supplies squadId.", input: ${JSON.stringify(workerControl)} }
+        if (control) draft.tools.openchamber = { ...control, description: "Only for missing squad data or a direct message. Your claim supplies squadId. Coordinator: squad.message {squadId,text} with another squad's ID or exact title reaches its coordinator. Publish a team fact with squad.knowledge {team:true,key,text} or knowledge:[{team:true,key,text}] in your report.", input: ${JSON.stringify(workerControl)} }
         if (!report) return
         draft.tools.openchamber_report = {
           ...report,
-          description: "Send state and summary. For waiting, coordinators can omit waitingOn or give open member task keys. Members can wait for their own running background jobs by ID. Use waitingFor to describe the wait, minutes for display, waitOver to replace a wait. Share durable facts in knowledge. After acceptance end with one visible sentence.",
+          description: "Send state and summary. For waiting, coordinators can omit waitingOn or give open member task keys. Members can name a running background job or a teammate's task in waitingOn, or omit it to wait for a message. Use waitingFor to describe the wait, minutes for display, waitOver to replace a wait. Share durable facts in knowledge. After acceptance end with one visible sentence.",
           input: { type: "object", properties: { parameters: ${JSON.stringify(squadParameters)} }, required: ["parameters"] },
         }
       } else if (report?.input?.properties?.parameters) {

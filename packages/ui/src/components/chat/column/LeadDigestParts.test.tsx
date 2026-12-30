@@ -355,14 +355,14 @@ test('a session of the lead that waits for a permission or an answer is one row 
 
 const asksIn = (sessionId: string): SessionAsk => ({ sessionId, nodeId: null, ask: { kind: 'permission', request: { id: 'per_1', sessionID: sessionId, action: 'bash', resources: [], save: [] } } });
 
-test('a held worker counts once on its squad; issue counts put older affected squads above clean ones', async () => {
+test('keeps the server working count when another member needs an answer and sorts affected squads first', async () => {
   const finished = { state: 'done', done: 7, running: 0 };
   await showBoard(boardState(board({ waitingTasks: [{ poolId: 'active', sessionId: 'worker', running: true }] })), {
     asks: [asksIn('worker')], sidebar: true, squads: [squad('active'), squad('clean', { ...finished, closedAt: 9 }),
       squad('issues', { ...finished, closedAt: 1, issues: 3 })],
   });
   expect(list('progress')?.textContent).toContain('1 waits for your answer');
-  expect(list('progress')?.textContent).not.toContain('1 working');
+  expect(list('progress')?.textContent).toContain('1 working');
   expect(list('stuck')).toBeNull();
   expect(list('finished')?.textContent).toContain('2 squads · 14 of 14 tasks');
   await click(buttonNamed('Done'));

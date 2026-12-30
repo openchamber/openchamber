@@ -96,7 +96,7 @@ it.each(['implicit', 'key', 'session', 'qualified', 'progress', 'no report'])('p
 
 it('rejects unrelated waits before saving them', () => runSquad(null, async ({ act, prompts, idle, saved }) => {
   const wait = { state: 'waiting', summary: 'Building', waitingOn: ['ses_missing'] };
-  await expect(act('report.send', wait, prompts[0])).rejects.toThrow(/member task key/);
+  await expect(act('report.send', wait, prompts[0])).rejects.toThrow(/ses_missing.*conclusion/);
   await act('report.send', plan([task]), prompts[0]);
   await idle(prompts[0]);
   await expect(act('report.send', wait, prompts[1])).rejects.toThrow(/background job/);
@@ -105,7 +105,8 @@ it('rejects unrelated waits before saving them', () => runSquad(null, async ({ a
 const naming = 'title is three to six words the user will read, in the language of the outcome, naming what the task delivers: "Project transfer between machines", not "Task 2" and not the key.';
 
 it('names work in a coordinated squad and counts members only', () => runSquad(null, async ({ act, idle, prompts, saved, call, squadId, squads }) => {
-  expect(prompts[0].text).toContain(`tasks:[{key,title,brief}]. A task that has not started can be sent again under its key to change it. To tell a member something while it works or waits, call openchamber squad.message {squadId:"${squadId}",to:{task:"key"},text}. ${naming}`);
+  expect(prompts[0].text).toContain(`tasks:[{key,title,brief}]. A task that has not started can be sent again under its key to change it. To tell a member something while it works or waits, call openchamber squad.message {squadId:"${squadId}",to:{task:"key"},text}.`);
+  expect(prompts[0].text).toContain(naming);
   expect(prompts[0].text).toContain('Up to 2 members work at once; tasks that are planned or waiting do not count. Roles, set as role');
   expect(await act('squad.status')).toMatchObject({ total: 0, running: 0, done: 0 });
   await act('report.send', plan([
