@@ -2,6 +2,8 @@ import type { UIStoreSlice } from './types';
 
 export const createNotificationActions: UIStoreSlice<
   | 'setNativeNotificationsEnabled'
+  | 'setNotificationSoundEnabled'
+  | 'setNotificationInboxEnabled'
   | 'setNotificationMode'
   | 'setSuppressMobilePushWhileDesktopActive'
   | 'setNotifyOnSubtasks'
@@ -13,6 +15,7 @@ export const createNotificationActions: UIStoreSlice<
   | 'setNotifyOnError'
   | 'setNotifyOnSubagentErrors'
   | 'setNotifyOnQuestion'
+  | 'setNotificationInboxFilter'
   | 'setNotificationTemplates'
   | 'setSummarizeLastMessage'
   | 'setSummaryThreshold'
@@ -21,6 +24,14 @@ export const createNotificationActions: UIStoreSlice<
 > = (set) => ({
   setNativeNotificationsEnabled: (value) => {
     set({ nativeNotificationsEnabled: value });
+  },
+
+  setNotificationSoundEnabled: (value) => {
+    set({ notificationSoundEnabled: value });
+  },
+
+  setNotificationInboxEnabled: (value) => {
+    set({ notificationInboxEnabled: value });
   },
 
   setNotificationMode: (mode) => {
@@ -50,6 +61,12 @@ export const createNotificationActions: UIStoreSlice<
   setNotifyOnSubagentErrors: (value) => { set({ notifyOnSubagentErrors: value }); },
 
   setNotifyOnQuestion: (value) => { set({ notifyOnQuestion: value }); },
+
+  setNotificationInboxFilter: (value) => {
+    set((state) => ({
+      notificationInboxFilter: { ...state.notificationInboxFilter, ...value },
+    }));
+  },
 
   setNotificationTemplates: (templates) => {
     set((state) => ({

@@ -1002,6 +1002,12 @@
     "nativeNotificationsEnabled": {
       "scope": "profile"
     },
+    "notificationSoundEnabled": {
+      "scope": "profile"
+    },
+    "notificationInboxEnabled": {
+      "scope": "profile"
+    },
     "notificationMode": {
       "scope": "profile"
     },
@@ -1048,6 +1054,9 @@
       "scope": "profile"
     },
     "notificationTemplates": {
+      "scope": "profile"
+    },
+    "notificationInboxFilter": {
       "scope": "profile"
     },
     "showOpenCodeUpdateNotifications": {

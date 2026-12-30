@@ -14,7 +14,7 @@ import {
   type SettingsSurface,
 } from './settings-files.js';
 import { SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
-import { DEFAULT_NOTIFICATION_SWITCHES, hasOnlyDefaultNotificationTemplates } from './notification-defaults.js';
+import { DEFAULT_NOTIFICATION_INBOX_FILTER, DEFAULT_NOTIFICATION_SWITCHES, hasOnlyDefaultNotificationTemplates } from './notification-defaults.js';
 
 const registry: { fields: Record<string, { perSurface?: boolean; derived?: boolean; computed?: boolean; secret?: boolean; owner?: string }> } =
   createRequire(import.meta.url)('./settings-registry.json');
@@ -71,6 +71,9 @@ export const profileRevisionOf = (units: ProfileUnits): string =>
 const startupProfileDefaults = {
   lightThemeId: 'openchamber-light',
   darkThemeId: 'openchamber-dark',
+  notificationSoundEnabled: true,
+  notificationInboxEnabled: true,
+  notificationInboxFilter: DEFAULT_NOTIFICATION_INBOX_FILTER,
   ...DEFAULT_NOTIFICATION_SWITCHES,
 } satisfies ProfileUnits;
 

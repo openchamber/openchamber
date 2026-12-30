@@ -72,7 +72,7 @@ import {
 import { resolveCheckedSendSelection } from "./session-selection"
 
 export { resolveSendSelection } from "./session-selection"
-import { markSessionViewed } from "./notification-store"
+import { markSessionViewed } from "./notification-reads"
 import { releaseKeptUnreadMarks } from "./session-unread"
 import { setActiveSession } from "./sync-context"
 import {
@@ -2050,7 +2050,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const { filesUnchanged } = await get().revertToMessage(sessionId, targetMessage.id)
     if (filesUnchanged) return
 
-    const { toast } = await import("sonner")
+    const { toast } = await import("@/components/ui/toast")
     const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
     const { dictionary } = useI18nStore.getState()
     toast.success(formatMessage(dictionary, "chat.revert.toast.undo", { preview }))
@@ -2070,7 +2070,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
     if (targetMessage) {
       await revertToMessageAction(sessionId, targetMessage.id, { refresh: true, redoFrom: revertToId })
-      const { toast } = await import("sonner")
+      const { toast } = await import("@/components/ui/toast")
       const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
       const { dictionary } = useI18nStore.getState()
       toast.success(formatMessage(dictionary, "chat.revert.toast.redo"))
@@ -2084,11 +2084,11 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     try {
       await forkFromMessageAction(sessionId, messageId)
 
-      const { toast } = await import("sonner")
+      const { toast } = await import("@/components/ui/toast")
       toast.success(`Forked from ${existingSession.title}`)
     } catch (error) {
       console.error("Failed to fork session:", error)
-      const { toast } = await import("sonner")
+      const { toast } = await import("@/components/ui/toast")
       toast.error("Failed to fork session")
     }
   },
@@ -2100,11 +2100,11 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     try {
       await forkAfterMessageAction(sessionId, messageId)
 
-      const { toast } = await import("sonner")
+      const { toast } = await import("@/components/ui/toast")
       toast.success(`Forked from ${existingSession.title}`)
     } catch (error) {
       console.error("Failed to fork session:", error)
-      const { toast } = await import("sonner")
+      const { toast } = await import("@/components/ui/toast")
       toast.error("Failed to fork session")
     }
   },

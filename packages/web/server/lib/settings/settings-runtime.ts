@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 import { createSettingsFileState, SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
 import { changeOfSave, createProfileSync } from './settings-profile-sync.js';
-import { DEFAULT_NOTIFICATION_SWITCHES, EMPTY_NOTIFICATION_TEMPLATES } from './notification-defaults.js';
+import { EMPTY_NOTIFICATION_TEMPLATES, migrateNotificationInboxDefaults } from './notification-defaults.js';
 import { createSessionProjectRegistrar } from './settings-session-project.js';
 import { createExclusiveSettingsSave } from './settings-exclusive-save.js';
 import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
@@ -21,7 +21,7 @@ import { projectMembershipPaths, readProjectMembershipChanges } from './settings
 import { markChangesViewPick } from './settings-changes-view.js';
 import { migrateSettingsDocument, migrateSettingsRemoveApprovedDirectories } from './settings-document-migrations.js';
 import { createMigratedSettingsReader } from './settings-migrated-reader.js';
-import { isBoolean, isString } from '../shared/object-guards.js';
+import { isString } from '../shared/object-guards.js';
 import type fsModule from 'node:fs/promises';
 import type pathModule from 'node:path';
 import type cryptoModule from 'node:crypto';
@@ -830,11 +830,7 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
     let changed = false;
     const next = { ...settings };
 
-    for (const [key, enabled] of Object.entries(DEFAULT_NOTIFICATION_SWITCHES)) {
-      if (isBoolean(settings[key])) continue;
-      next[key] = enabled;
-      changed = true;
-    }
+    if (migrateNotificationInboxDefaults(settings, next)) changed = true;
 
     const { templates, changed: templatesChanged } = normalizeNotificationTemplates(settings.notificationTemplates);
     const wasSeeded = isLegacySeededNotificationTemplates(templates);

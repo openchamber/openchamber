@@ -49,3 +49,4 @@ export const connectMobileSettingsNavigation = (
   openRequestedSettings();
   return unsubscribe;
 };
+

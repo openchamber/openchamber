@@ -57,6 +57,7 @@ import { resetSessionLiveWork } from '@/sync/session-live-work';
 import { useMultiRunStore } from '@/stores/useMultiRunStore';
 import { resetSessionOrdering } from '@/sync/session-ordering';
 import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
+import { activateNotificationRuntime } from '@/sync/notification-store';
 import { syncDesktopSettings } from '@/lib/persistence';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
@@ -114,6 +115,7 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   resetSessionLiveWork();
   resetSessionOrdering();
   resetSessionActivityTiming();
+  activateNotificationRuntime(detail.runtimeKey);
   usePermissionStore.getState().reset();
   useMessageQueueStore.getState().resetForRuntimeSwitch(detail.previousRuntimeKey);
   useFileSearchStore.getState().resetForRuntimeSwitch();

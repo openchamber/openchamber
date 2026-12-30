@@ -19,7 +19,7 @@ import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useFirstSessionWithOpenTurn } from '@/sync/global-session-status';
 import { useHighlightedSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { markSessionRead } from '@/sync/notification-store';
+import { markSessionRead } from '@/sync/notification-reads';
 import { canSessionBeUnread, isSessionUnread, markSessionUnread } from '@/sync/session-unread';
 import { useCollapsedSessionActivityState } from '../sessions/collapsedActivityState';
 import { machineProjectLabelAt } from '../list/machineProjects';

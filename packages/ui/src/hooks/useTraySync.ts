@@ -18,7 +18,7 @@ import {
 } from '@/sync/global-blocking-requests';
 import { compareSessionsByLifecycleOrder, useSessionOrderingStore } from '@/sync/session-ordering';
 import { isSessionUnread, isSessionUnreadWithError } from '@/sync/session-unread';
-import { markAllSessionsViewed } from '@/sync/notification-store';
+import { markAllSessionsViewed } from '@/sync/notification-reads';
 import { respondToPermission } from '@/sync/session-actions';
 import { canSavePermission } from '@/components/chat/permissionSummary';
 import {

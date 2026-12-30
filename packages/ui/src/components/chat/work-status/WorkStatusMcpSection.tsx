@@ -6,7 +6,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { McpIcon } from '@/components/icons/McpIcon';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusRowFold } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { WorkStatusTouchContext } from './touchContext';

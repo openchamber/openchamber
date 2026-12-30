@@ -11,7 +11,7 @@ import { useMergedWorktreeCleanup } from '@/hooks/useMergedWorktreeCleanup';
 import { useWindowControlsOverlayLayout } from '@/hooks/useWindowControlsOverlayLayout';
 import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { setOptimisticRefs } from '@/sync/session-actions';
-import { markSessionViewed } from '@/sync/notification-store';
+import { markSessionViewed } from '@/sync/notification-reads';
 import { setExternallyViewedSession } from '@/sync/sync-context';
 import { useSync } from '@/sync/use-sync';
 import { isServerOwnedMessageQueue } from '@/stores/messageQueueStore';

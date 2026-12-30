@@ -7,6 +7,7 @@ import { markAmbiguousTransportFailure, markUndeliveredTransportFailure } from '
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { createComposerText } from '../state/composerText';
 import { normalizeOpencodeError } from '@/lib/opencode/client';
+import { emptyNotificationIndex, useNotificationStore } from '@/sync/notification-store';
 
 const draft = createChatDraftIdentity('local', '/repo', 'ses_1');
 const attachment: AttachedFile = {
@@ -38,6 +39,12 @@ const fail = (error: Error) => {
 
 beforeEach(() => {
   sonnerToast.dismiss();
+  useNotificationStore.setState({
+    list: [],
+    listsByRuntime: {},
+    index: emptyNotificationIndex(),
+    errors: [],
+  });
 });
 
 describe('handleComposerSendFailure after a prompt lost to the network', () => {

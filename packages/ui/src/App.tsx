@@ -57,7 +57,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { openSession, openSessionForNotice, openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { parseRoute } from '@/lib/router';
 import { beginLastSessionRestore, type LastSessionRestoreResult } from '@/sync/last-session-restore';
-import { markSessionViewed } from '@/sync/notification-store';
+import { markSessionViewed } from '@/sync/notification-reads';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { opencodeClient } from '@/lib/opencode/client';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';

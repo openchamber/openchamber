@@ -159,7 +159,12 @@ mock.module('@/components/ui/sortable-tabs-strip', () => ({
     )),
   ),
 }));
-mock.module('@/lib/i18n', () => ({ useI18n: () => i18n, isRightToLeft: () => false }));
+mock.module('@/lib/i18n', () => ({
+  useI18n: () => i18n,
+  isRightToLeft: () => false,
+  formatMessage: (_dictionary: unknown, key: string) => key,
+  useI18nStore: { getState: () => ({ dictionary: {} }) },
+}));
 
 const { TerminalView } = await import('./TerminalView');
 

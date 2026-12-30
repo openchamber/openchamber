@@ -5,6 +5,7 @@ import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import { formatMessage, useI18nStore } from "@/lib/i18n"
 import { trimmedOrUndefined, showPluginNotificationToast } from "./sync-request-notifications"
+import { resolveOsNotificationSilent } from "@/lib/notificationSound"
 
 export const isUiFocused = (): boolean => (
   typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus()
@@ -48,6 +49,10 @@ export const handleUiNotificationEvent = (notification: OpenchamberNotification,
     if (sessionId && directory) {
       toast.info(title, {
         ...options,
+        session: sessionId,
+        directory,
+        actionRecord: { type: 'open-session', sessionId, directory },
+        dedupeKey: 'opencode-restart-interrupted',
         action: {
           label: formatMessage(dictionary, "chat.toast.opencodeRestartInterrupted.openSession"),
           onClick: () => openSessionFromToast(sessionId, directory),
@@ -81,6 +86,11 @@ export const handleUiNotificationEvent = (notification: OpenchamberNotification,
     guestId: trimmedOrUndefined(notification.guestId),
     runtimeKey: getRuntimeKey(),
     requireHidden: notification.kind === "plugin" ? true : notification.requireHidden === true,
+    silent: resolveOsNotificationSilent(
+      notification.silent === true || notification.silent === false
+        ? { silent: notification.silent }
+        : undefined,
+    ),
   }).catch((error) => {
     console.warn("[notifications] failed to dispatch UI notification", error)
   })

@@ -16,6 +16,7 @@ import { useSessionSelector } from '@/sync/sync-context';
 import { MobileSessionMetadataButton } from './MobileSessionMetadata';
 import { MobileSessionSwitcher } from './MobileSessionSwitcher';
 import { MOBILE_HEADER_BUTTON_CLASS } from '@/components/ui/mobileHeader';
+import { NotificationCenter } from '@/components/notifications/NotificationCenter';
 
 const selectSessionTitle = (session: Session | undefined) => session?.title?.trim() || null;
 const selectLiveSessionTitle = (session: Session | undefined) => (session ? session.title?.trim() ?? '' : null);
@@ -23,8 +24,9 @@ const selectLiveSessionTitle = (session: Session | undefined) => (session ? sess
 export const MobileHeader: React.FC<{
   onOpenSessions: () => void;
   onOpenWorkspace: () => void;
+  onOpenSettings?: () => void;
   compactTitle?: boolean;
-}> = ({ onOpenSessions, onOpenWorkspace, compactTitle = false }) => {
+}> = ({ onOpenSessions, onOpenWorkspace, onOpenSettings, compactTitle = false }) => {
   const { t } = useI18n();
   const [metadataOpen, setMetadataOpen] = React.useState(false);
   const [switcherOpen, setSwitcherOpen] = React.useState(false);
@@ -137,6 +139,17 @@ export const MobileHeader: React.FC<{
               isNewSessionDraftOpen={isNewSessionDraftOpen}
             />
           )}
+
+          <NotificationCenter
+            variant="dialog"
+            triggerClassName={MOBILE_HEADER_BUTTON_CLASS}
+            iconClassName="size-5"
+            onOpenSettings={onOpenSettings ?? (() => {
+              const ui = useUIStore.getState();
+              ui.setSettingsPage('notifications');
+              ui.setSettingsDialogOpen(true);
+            })}
+          />
 
           <button
             type="button"

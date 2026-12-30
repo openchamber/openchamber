@@ -1,6 +1,6 @@
 import { toast } from '@/components/ui';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
-import { markSessionRead } from '@/sync/notification-store';
+import { markSessionRead } from '@/sync/notification-reads';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { canSessionBeUnread, markSessionUnread } from '@/sync/session-unread';
 

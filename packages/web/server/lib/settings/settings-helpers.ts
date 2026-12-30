@@ -27,6 +27,7 @@ import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings, type Sessi
 import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
 import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode, type AttachmentSettings } from './attachment-save-mode.js';
 import { sanitizeTypographySettings } from './settings-typography.js';
+import { sanitizeNotificationInboxSettings, type NotificationInboxSanitizedSettings } from './notification-defaults.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -120,7 +121,7 @@ type BooleanSettingsKey =
   | 'snippetPickerEnabled' | 'keepModelOnAgentSwitch' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
   | 'terminalCloseOnExit' | 'terminalOpenOnProjectAction' | 'sessionRecapEnabled' | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled' | 'sessionWorkIncludesPinned' | 'sessionDoneHintEnabled' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled' | 'sessionCostAlertsEnabled'
-  | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled'
+  | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled' | 'notificationSoundEnabled' | 'notificationInboxEnabled'
   | 'suppressMobilePushWhileDesktopActive'
   | 'notifyOnSubtasks' | 'notifyOnCompletion' | 'notifyOnWorkDone' | 'notifyOnWaitingOnYou' | 'notifyOnPullRequests' | 'notifyOnError' | 'notifyOnSubagentErrors' | 'notifyOnQuestion'
   | 'summarizeLastMessage' | 'autoDeleteEnabled' | 'sessionRetentionOnlyArchived' | 'sessionRetentionIncludeInWork'
@@ -182,7 +183,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
   & Partial<Record<StringArraySettingsKey, string[]>>
   & UsageDisplaySettings & AttachmentSettings
   & ChatEnumSettings & ChangesViewSettings
-  & SessionGoalLimitSettings
+  & SessionGoalLimitSettings & NotificationInboxSanitizedSettings
   & {
     themeVariant?: 'light' | 'dark';
     inputHistoryScope?: 'session' | 'global';
@@ -725,9 +726,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.showDeletionDialog)) {
       result.showDeletionDialog = candidate.showDeletionDialog;
     }
-    if (isBoolean(candidate.nativeNotificationsEnabled)) {
-      result.nativeNotificationsEnabled = candidate.nativeNotificationsEnabled;
-    }
+    Object.assign(result, sanitizeNotificationInboxSettings(candidate));
     if (isString(candidate.notificationMode)) {
       const mode = candidate.notificationMode.trim();
       if (mode === 'always' || mode === 'hidden-only') {

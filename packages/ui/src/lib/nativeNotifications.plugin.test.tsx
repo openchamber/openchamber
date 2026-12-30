@@ -89,7 +89,7 @@ storage.set('openchamber.mobile.connections.v1', JSON.stringify([
 const { initializeRuntimeEndpoint } = await import('@/lib/runtime-switch');
 initializeRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv_a' });
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
-const { markAllSessionsViewed, markSessionViewed } = await import('@/sync/notification-store');
+const { markAllSessionsViewed, markSessionViewed } = await import('@/sync/notification-reads');
 const { hasNativeSessionNotifications } = await import('./nativeNotifications');
 const { getKnownSessionIds } = await import('@/sync/session-unread');
 const { useHasNativeSessionBanners } = await import('@/hooks/useHasNativeSessionBanners');

@@ -70,6 +70,7 @@ import {
   type UsageModelGroups,
 } from './parsers';
 import { CHANGES_VIEW_FIELDS } from './changesViewFields';
+import { NOTIFICATION_INBOX_FILTER_FIELDS, NOTIFICATION_INBOX_TOGGLE_FIELDS } from './notificationInboxFields';
 import { REFERENCE_PREVIEW_DISPLAY_FIELDS } from './referencePreviewDisplayFields';
 import { SESSION_COST_FIELDS } from './sessionCostFields';
 import { createSidebarFields } from './sidebarFields';
@@ -564,6 +565,7 @@ export const SETTINGS_REGISTRY = {
   showDeletionDialog: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('showDeletionDialog', (v) => useUIStore.getState().setShowDeletionDialog(v)) }),
 
   nativeNotificationsEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('nativeNotificationsEnabled', (v) => useUIStore.getState().setNativeNotificationsEnabled(v)) }),
+  ...NOTIFICATION_INBOX_TOGGLE_FIELDS,
   notificationMode: field({ scope: 'profile', parse: parseOneOf(['always', 'hidden-only']), ui: uiStore('notificationMode', (v) => useUIStore.getState().setNotificationMode(v)) }),
   suppressMobilePushWhileDesktopActive: field({ scope: 'instance', surfaces: ['web', 'desktop', 'mobile'], parse: parseBoolean, ui: uiStore('suppressMobilePushWhileDesktopActive', (v) => useUIStore.getState().setSuppressMobilePushWhileDesktopActive(v)) }),
   notifyOnSubtasks: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('notifyOnSubtasks', (v) => useUIStore.getState().setNotifyOnSubtasks(v)) }),
@@ -579,6 +581,7 @@ export const SETTINGS_REGISTRY = {
     parse: parseNotificationTemplates,
     ui: uiStore('notificationTemplates', (v) => useUIStore.getState().setNotificationTemplates(v)),
   }),
+  ...NOTIFICATION_INBOX_FILTER_FIELDS,
   showOpenCodeUpdateNotifications: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('showOpenCodeUpdateNotifications', (v) => useUIStore.getState().setShowOpenCodeUpdateNotifications(v)) }),
   reportUsage: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('reportUsage', (v) => useUIStore.getState().setReportUsage(v)) }),
 

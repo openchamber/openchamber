@@ -7,6 +7,9 @@ export const createVSCodeNotificationsAPI = (): NotificationsAPI => ({
       const result = await sendBridgeMessage<{ shown?: boolean }>('api:notifications:show', {
         title: payload?.title,
         body: payload?.body,
+        sessionId: payload?.sessionId,
+        messageId: payload?.messageId,
+        requireHidden: payload?.requireHidden,
       });
       return result?.shown === true;
     } catch {

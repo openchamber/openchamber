@@ -26,7 +26,7 @@ import { updateDesktopSettings } from '@/lib/persistence';
 import { useHasPairedMachines } from '@/hooks/useMachines';
 import { toggleSidebarMachines } from '../list/useMachineProjects';
 import { SessionSearchInput } from '@/components/session/SessionSearchInput';
-import { markAllSessionsViewed } from '@/sync/notification-store';
+import { markAllSessionsViewed } from '@/sync/notification-reads';
 import { useHasUnreadSession } from '@/sync/session-unread';
 import type { SearchScope } from '@/lib/search/omniQuery';
 import { SearchInMenu } from '@/components/search/SearchInMenu';
