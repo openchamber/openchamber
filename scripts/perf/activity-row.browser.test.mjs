@@ -161,6 +161,17 @@ async function createActivityRowFixture() {
         sections: [...document.querySelectorAll('.oc-activity-card > [data-section]')].map((section) => section.dataset.section),
       };
     };
+    window.smallestGapDuring = async (scene) => {
+      let gap = Infinity;
+      window.setScene(scene);
+      const until = performance.now() + 350;
+      while (performance.now() < until) {
+        const { chip, pill } = window.measureRow(false);
+        gap = Math.min(gap, pill.left - chip.right);
+        await new Promise(requestAnimationFrame);
+      }
+      return gap;
+    };
     window.focusableInStatus = () => [...document.querySelectorAll('.oc-status-chip button')].map((button) => {
       button.focus();
       return document.activeElement === button;
@@ -289,6 +300,19 @@ async function assertActivityRow(client, url) {
   assert.deepEqual([started.words, started.phrase, started.phraseWhole, started.sections], [false, 'Claude Sonnet 4 is running a command', true, ['wait']], `a turn starts with icons beside the model: ${JSON.stringify(started)}`);
   const compacting = await show({ model: null }, 'Running a command');
   assert.deepEqual([compacting.pill, compacting.words, compacting.sections], [started.pill, false, ['wait']], 'the pill stays while a compaction reports no model');
+
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  let modelReturns = 0;
+  for (let width = 640; width <= 800; width += 10) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true });
+    const before = await draw({ ...oneWait, scene: { phone: false, phrase: 'chat.agentStatus.secretRun' } });
+    const leaving = await evaluate('window.smallestGapDuring({ review: false })');
+    const after = await evaluate('window.measureRow(false)');
+    if (before.words && after.words && before.phrase !== after.phrase) modelReturns++;
+    const arriving = await evaluate('window.smallestGapDuring({ review: true })');
+    assert.ok(leaving >= 0 && arriving >= 0, `the chips stay apart in every frame as an entry leaves (${leaving}) and arrives (${arriving}), at ${width}px`);
+  }
+  assert.ok(modelReturns > 0, 'the model returned beside a pill that kept its words');
 }
 
 let chrome;

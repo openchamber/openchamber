@@ -104,8 +104,8 @@
 :root.mobile-pointer:not(.desktop-runtime) .oc-activity-pill {
   height: max(1.75rem, 38px); /* 36px touch target plus the border */
 }
-/* The status arrives at its full width, so the pill makes room at once. */
-.oc-activity-pill[data-icons] { transition: none; }
+/* The status takes its new width at once, so the pill beside it does too. */
+.oc-activity-rail[data-beside-status] .oc-activity-pill { transition: none; }
 
 .oc-activity-pill > button,
 .oc-activity-quick {

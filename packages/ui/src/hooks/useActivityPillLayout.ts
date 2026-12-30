@@ -61,7 +61,6 @@ export function useActivityPillLayout({ rail, layoutKey, onFit }: ActivityPillLa
                 const { entries, quick, arrow, more, onlyDone } = partsOf(pill);
                 const focused = pill.contains(document.activeElement) ? document.activeElement : null;
                 const folded = entries.length - plan.kept;
-                pill.toggleAttribute('data-icons', !plan.words);
                 pill.removeAttribute('data-compact');
                 entries.forEach((entry, index) => {
                     entry.hidden = index >= plan.kept;

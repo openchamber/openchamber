@@ -112,8 +112,9 @@ not move the pill. `StatusRuler` in the riders lays out the two widths the
 status needs, so a change of model, language or font reaches the plan through
 the same `ResizeObserver` as the column's width. While the agent works the pill
 is measured on a copy that is gone before the next paint: hiding a label in
-the live pill and showing it again would replay its entrance. It takes its icon
-width without a transition, because the status arrives at full width beside it.
+the live pill and showing it again would replay its entrance. Beside a status
+the pill changes its width without a transition, because the status takes the
+room it leaves at once.
 
 The mobile composer's status never names the model (`useStatusModelName`).
 Subagents can work with other models, the model line shows the one the next

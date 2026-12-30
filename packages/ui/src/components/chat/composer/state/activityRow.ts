@@ -48,6 +48,7 @@ export const createActivityRow = () => {
         const plan = working ? planActivityRow({ width, gap, status: { phrase, model }, pill: pill?.measure() ?? null }) : IDLE_PLAN;
         const roundReturnButtonWidth = pill?.node.clientHeight ?? 0;
         const left = working ? (plan.words ? model : 0) : (returnShown ? roundReturnButtonWidth : 0);
+        pill?.node.toggleAttribute('data-beside-status', working);
         const taken = pill ? pill.draw(plan, left ? width - gap - left : width).widthPx + gap : 0;
         const statusRoomPx = width - taken;
         ruler?.closest<HTMLElement>('[data-composer-riders]')?.style.setProperty('--oc-status-room', `${statusRoomPx}px`);
