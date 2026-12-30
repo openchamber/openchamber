@@ -44,14 +44,17 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
 - A waiting row says what is asked, a subagent's request included: the first
   permission, else the first form, else the first page. A form shows its first
   question's description, else its title, else the form's title, led by the
-  number of questions when there are several. A permission shows the chat's
+  number of questions when there are several. Hook consent shows only the
+  short action on the row. Answer opens the full prompt with the same scope
+  and command disclosure as chat. If the approval format is unknown, the row
+  shows only the approval label and offers Open to answer in chat.
+  A permission shows the chat's
   summary with its target and, on a safety-net hold, the chat's note. A page
   shows its title.
-- Nothing on a resting row sends. "Answer" shows only for a form the blocking
-  index kept `fields` for and that is not the web-search consent form
-  (`metadata.kind`); everything else keeps "Open", permissions included: the
-  index holds too little of a permission to approve it safely (no diff, working
-  folder or full command).
+- Nothing on a resting row sends. "Answer" requires `fields` in the blocking
+  index. Web-search consent, unknown hook approvals and permissions keep
+  "Open". The index holds too little of a permission to approve it safely
+  (no diff, working folder or full command).
 - The answer area shows every question with the chat's own field control and
   one Submit, off until every field has an answer (a boolean starts answered),
   while the connection is lost, or while the machine holding the session is

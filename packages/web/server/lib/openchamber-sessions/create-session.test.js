@@ -72,6 +72,16 @@ describe('createSession', () => {
     expect(client.session.synthetic).not.toHaveBeenCalled();
   });
 
+  it('marks a plain session as OpenChamber-owned from creation', async () => {
+    const client = fakeClient();
+    await createSession({ client, directory: '/repo' });
+
+    expect(client.session.create).toHaveBeenCalledWith({
+      location: { directory: '/repo' },
+      metadata: { openchamber: {} },
+    });
+  });
+
   it('creates a lead with its mark in the create call, and the lead actions read it as a lead', async () => {
     const client = fakeClient();
     await createSession({ client, directory: '/repo', title: 'Relay', lead: true });

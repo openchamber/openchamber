@@ -79,6 +79,17 @@ export const killCommandTree = (child: ChildProcess, spawn: typeof nodeSpawn, {
   return Promise.resolve();
 };
 
+export const shellLaunch = (command: string, platform: NodeJS.Platform, shell: string | undefined, comSpec: string | undefined) => (platform === 'win32'
+  ? { shell: comSpec || 'cmd.exe', shellFlag: '/d /s /c', command: `"${command}"`, windowsVerbatimArguments: true }
+  : { shell: shell || '/bin/sh', shellFlag: '-c', command, windowsVerbatimArguments: false });
+
+export const startTrackedCommand = (spawn: typeof nodeSpawn, start: () => ChildProcess) => {
+  if (admissionClosed) throw new Error('Server is shutting down');
+  const child = start();
+  activeCommands.set(child, spawn);
+  return { child, release: () => activeCommands.delete(child) };
+};
+
 export const stopActiveCommands = async () => {
   admissionClosed = true;
   const kills = [...activeCommands].map(([child, spawn]) => killCommandTree(child, spawn));
@@ -103,25 +114,24 @@ export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, 
     let settled = false;
     let timeout: ReturnType<typeof setTimeout> | null = null;
 
-    const child = spawn(shell, [shellFlag, command], {
+    const { child, release } = startTrackedCommand(spawn, () => spawn(shell, [shellFlag, command], {
       cwd: resolvedCwd,
       env: execEnv,
       windowsHide: true,
       windowsVerbatimArguments,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    activeCommands.set(child, spawn);
+    }));
 
     const finish = (result: Omit<CapturedCommandResult, keyof ReturnType<typeof output.finish>>) => {
       if (settled) return;
       settled = true;
+      release();
       if (timeout) clearTimeout(timeout);
       resolve({ ...result, ...output.finish() });
     };
 
     timeout = setTimeout(() => {
-      activeCommands.delete(child);
       void killCommandTree(child, spawn);
       child.stdout?.destroy();
       child.stderr?.destroy();
@@ -137,7 +147,6 @@ export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, 
     child.stderr?.on('data', output.stderr);
 
     child.on('error', (error) => {
-      activeCommands.delete(child);
       finish({
         command,
         success: false,
@@ -147,7 +156,6 @@ export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, 
     });
 
     child.on('close', (code) => {
-      activeCommands.delete(child);
       const exitCode = code === null ? undefined : code;
       finish({
         command,

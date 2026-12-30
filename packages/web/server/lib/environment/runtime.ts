@@ -276,6 +276,15 @@ export const createEnvironmentRuntime = ({
     return Object.keys(variables).length > 0 ? variables : null;
   };
 
+  const agentShellVariableNames = async (directory: string): Promise<string[] | null> => {
+    if (isEnterpriseMode() || !store.hasProjectEntries()) return [];
+    const target = await targetFor(path.resolve(directory));
+    if (!target) return [];
+    const entry = store.describeProject(target.projectId);
+    if (!entry.agents) return [];
+    return entry.command ? null : entry.names;
+  };
+
   const forAgentShell = async (directory: string) => {
     if (isEnterpriseMode()) return null;
     try {
@@ -346,5 +355,5 @@ export const createEnvironmentRuntime = ({
     return variables ? overlayEnvironment(env, variables) : env;
   };
 
-  return { forDirectory, applyToDirectory, forAgentShell, forOpenCode, forClaudeQuota, projectIdFor, projectStatus, invalidateProject, reloadProject };
+  return { forDirectory, applyToDirectory, forAgentShell, agentShellVariableNames, forOpenCode, forClaudeQuota, projectIdFor, projectStatus, invalidateProject, reloadProject };
 };

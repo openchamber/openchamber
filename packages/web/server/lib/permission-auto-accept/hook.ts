@@ -17,6 +17,8 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   exports: { '.': './index.js' },
 }, null, 2)}\n`;
 
+export const PERMISSION_RULE_ASKS = '(globalThis[Symbol.for("openchamber.permission.ruleAsks")] ??= new WeakMap())';
+
 export const createPermissionHookPluginHelpers = (limitFiles: readonly string[] = policyFilePaths()) => `import { readFileSync as readPermissionLimitFile } from "node:fs"
 
 const PERMISSION_EVALUATE_ROUTE = ${JSON.stringify(ROUTE)}
@@ -56,10 +58,9 @@ const allowedPermissionModes = () => {
   return allowed
 }
 
-const limitPermissionMode = (mode) => {
-  if (!mode) return mode
+const permissionRequiresAsk = (mode) => {
   const allowed = allowedPermissionModes()
-  return !allowed || allowed.includes(mode) ? mode : "ask"
+  return allowed !== null && (allowed.length === 1 || (mode !== null && !allowed.includes(mode)))
 }
 
 // The session's own mode, else the nearest ancestor's; null when no session in the chain has one.
@@ -102,7 +103,11 @@ export const createPermissionHookSetupCode = ({ callbackExpr, isActiveExpr = 'tr
       if (event.effect !== "ask") return
       if (!(${isActiveExpr})) return
       // A chain that cannot be read leaves the request to the rules: it asks.
-      const mode = await permissionModeOf(ctx, event.sessionID).then(limitPermissionMode, () => null)
+      const mode = await permissionModeOf(ctx, event.sessionID).catch(() => null)
+      const requiresAsk = () => permissionRequiresAsk(mode)
+      const ruleAsks = ${PERMISSION_RULE_ASKS}
+      ruleAsks.set(event, requiresAsk)
+      if (requiresAsk()) return
       if (mode === "auto") {
         event.effect = "allow"
         return
@@ -113,7 +118,7 @@ export const createPermissionHookSetupCode = ({ callbackExpr, isActiveExpr = 'tr
         const target = (${callbackExpr})
         if (target) answer = await askSafetyNet(target, event)
       } catch {}
-      if (answer?.effect === "allow") {
+      if (answer?.effect === "allow" && !requiresAsk()) {
         event.effect = "allow"
         return
       }
@@ -161,12 +166,15 @@ export interface PermissionHookPluginDependencies {
   readPolicy?: () => Pick<EnterprisePolicy, 'policyError'>;
 }
 
+export const brokenPolicyLimit = (readPolicy: () => Pick<EnterprisePolicy, 'policyError'> = readEnterprisePolicy) =>
+  `${JSON.stringify(readPolicy().policyError ? { permissionModes: ['ask'] } : {})}\n`;
+
 export const materializePermissionHookPlugin = async ({ fsPromises, path, instanceDir, limitFiles = policyFilePaths(), readPolicy = readEnterprisePolicy }: PermissionHookPluginDependencies) => {
   const pluginDirectory = path.join(instanceDir, 'permission-hook', PLUGIN_ID);
   const brokenPolicyFile = path.join(pluginDirectory, 'broken-policy.json');
   await fsPromises.mkdir(pluginDirectory, { recursive: true });
   await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-  await fsPromises.writeFile(brokenPolicyFile, `${JSON.stringify(readPolicy().policyError ? { permissionModes: ['ask'] } : {})}\n`, { mode: 0o600 });
+  await fsPromises.writeFile(brokenPolicyFile, brokenPolicyLimit(readPolicy), { mode: 0o600 });
   await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), pluginSource([...limitFiles, brokenPolicyFile]), { mode: 0o600 });
   return pluginDirectory;
 };

@@ -396,7 +396,7 @@ OpenCode 2 loads the user config, then `OPENCODE_CONFIG`, then project `opencode
 - `packages/web/server/lib/opencode/upgrade-capability.js`: authoritative upgrade ownership policy for the active OpenCode runtime. Bundled, external, and unresolved runtimes fail closed; only managed non-bundled runtimes delegate upgrades to OpenCode.
 - `packages/web/server/lib/agent-tool/runtime.js`: managed OpenCode custom-tool materialization, environment injection, same-machine authentication (loopback, or the bound address for a concrete bind), and fixed CLI action dispatch.
 - `packages/web/server/lib/opencode/managed-plugin-config.js`: the `OPENCODE_CONFIG_CONTENT` merge used only on the fallback path, when the user's own environment owns `OPENCODE_CONFIG`; it appends managed plugin directories, plugin-switch policies and permission rules.
-- `packages/web/server/lib/opencode/managed-config-file.js`: the managed OpenCode config layer — materializes the enabled OpenChamber plugins (agent tools, the limit failover reporter from `../limit-failover/` while a fallback model or an account switch is set, the permission hook from `../permission-auto-accept/hook.ts`, always, and the session title prompt, always), writes the plugin-switch denials into `policies`, and publishes them in a file OpenCode watches. When the user's own environment sets `OPENCODE_CONFIG` there is no such file and the lists travel in `OPENCODE_CONFIG_CONTENT`, fixed until OpenCode restarts; a refresh still rewrites the plugins, because OpenCode watches a local plugin's own files and reloads it, so a tool switch applies without a restart there too.
+- `packages/web/server/lib/opencode/managed-config-file.js`: the managed OpenCode config layer — materializes the enabled OpenChamber plugins (agent tools, the limit failover reporter from `../limit-failover/` while a fallback model or an account switch is set, the permission hook from `../permission-auto-accept/hook.ts`, always, the hooks plugin from `../hooks/plugin.ts`, always, and the session title prompt, always), writes the plugin-switch denials into `policies`, and publishes them in a file OpenCode watches. When the user's own environment sets `OPENCODE_CONFIG` there is no such file and the lists travel in `OPENCODE_CONFIG_CONTENT`, fixed until OpenCode restarts; a refresh still rewrites the plugins, because OpenCode watches a local plugin's own files and reloads it, so a tool switch applies without a restart there too.
 - `packages/web/server/lib/opencode/plugin-switches.js`: OpenChamber's own record of the plugins switched off in its UI, stored under `<data-dir>/plugin-switches.json` and applied only to the managed OpenCode child.
 - `packages/web/server/lib/opencode/session-title-plugin.ts`: the plugin that gives OpenCode's hidden `title` agent OpenChamber's title style and names a session started with attached context alone from that context. See "Session title prompt" below.
 - `packages/web/server/lib/opencode/directory-canonicalization.ts`: the session-directory canonicalizer for the write paths (proxy create/move bodies, control-tool creates, worktree moves, workflow agent starts), active only while OpenCode shares this filesystem, and the proxy's `directory=` read rewrite. See "Why session-directory writes resolve and reads keep their spelling" above.
@@ -2010,9 +2010,10 @@ own lifecycle and does not call the web server's service replacement code.
 ### Shell descriptions (`shell-description-plugin.ts`)
 
 OpenCode's shell tool has no field for what a command does, so this always-on
-plugin adds an optional `description` to its input and asks the model for it in
-the user's language. The text travels in the saved tool call; the UI shows it on
-shell rows and in the background commands strip.
+plugin adds an optional `description` to its input. It asks the model to explain
+the action and its purpose in one short sentence in the user's language. The
+saved call supplies this text to shell rows, the background commands strip and
+hook approval forms. The description cannot establish the scope of a read.
 
 - The plugin extends the tool's own Effect schema through `mapFields`, reusing
   the optional string of `workdir`: a plugin folder has no dependencies to build
@@ -2050,7 +2051,7 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
 - **Ownership:** `external-plugin-bridge.ts` materializes one stable plugin
   folder at `<dataDir>/plugins/openchamber/` combining OpenChamber's agent tools,
   limit-failover `retry` hook, `prompt`/compaction hooks, the
-  `permission.evaluate` hook, `session-title` transforms and the shell `description` input, plus an atomic `<dataDir>/runtime-bridge.json` file (mode `0600`)
+  `permission.evaluate` hook, the user-defined hooks callbacks from `../hooks/plugin.ts`, `session-title` transforms and the shell `description` input, plus an atomic `<dataDir>/runtime-bridge.json` file (mode `0600`)
   holding `{ version, pid, instance, url, token, failoverEnabled, tools }`.
   `instance` is the start identity of `pid` (`readProcessInstance` in
   `../scheduled-tasks/process-instance.ts`).
@@ -2181,6 +2182,10 @@ OpenChamber prompt before moving the style to the input; other requests retain
 the transform's system prompt.
 
 #### Why the attached context goes to the title model and not into `result`
+
+The title hook excludes hook notices when collecting attached context, including
+diagnostics left before the first accepted user message. Only a `SessionStart`
+context message without a notice can supply text from the hooks plugin.
 
 The hook could set `result` and skip the model, for example by naming the
 session after the comment's file. The model names the topic in the user's

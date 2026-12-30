@@ -11,7 +11,7 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   exports: { '.': './index.js' },
 }, null, 2)}\n`;
 
-const INPUT_DESCRIPTION = 'What this command does, in 5-10 plain words and in the language the user writes in. Set it on every call: the user reads it next to the command. Example: "Run the web package tests".';
+const INPUT_DESCRIPTION = 'Explain what you will do and why in one short sentence in the language the user writes in. Set it on every call. The user sees it before approving. Omit commands, code and secrets. Example: "Check PR reviews for comments that still need a reply."';
 
 // external: https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/tool/plugin/shell.ts The shell tool reads its inputs by name, so one more optional field reaches the transcript and never the command.
 export const SHELL_DESCRIPTION_PLUGIN_HELPERS = `const SHELL_INPUT_DESCRIPTION = ${JSON.stringify(INPUT_DESCRIPTION)}

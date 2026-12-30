@@ -261,6 +261,69 @@ describe('questions in the chat', () => {
     expect(dom.container.querySelector('[data-waiting-page]')).toBeNull();
   });
 
+  test('a legacy shell approval keeps command boundaries and the working directory in the closed disclosure', async () => {
+    const command = '  printf first\n\tprintf second\n';
+    for (const [input, expectedDirectory] of [
+      [{ command }, '/project'],
+      [{ command, cwd: '/project/subdir' }, '/project/subdir'],
+      [{ command, workdir: '/project/linked checkout' }, '/project/linked checkout'],
+    ] as const) {
+      const scope = JSON.stringify({ directory: '/project', tool: 'shell', input, reason: 'Verify both lines' });
+      const form: FormRequest = {
+        id: 'legacy', sessionID: 'session-1', title: 'Approval required',
+        metadata: { kind: 'openchamber.hook-consent', tool: 'shell' },
+        fields: [{ key: 'approval', type: 'string', required: true, description: `~~~json\n${scope}\n~~~`, options: [
+          { value: 'no', label: 'Reject' }, { value: 'onaylıyorum', label: 'Allow once' },
+        ] }],
+      };
+      await render(<FormCard form={form} directory="/project" />);
+      expect(dom.container.querySelector('details')?.open).toBe(false);
+      expect(dom.container.querySelector('pre')?.textContent).toBe(`${command} · ${expectedDirectory}`);
+      expect(dom.container.textContent).toContain('Verify both lines');
+      expect(dom.container.textContent).not.toContain(en['chat.hookConsent.session']);
+    }
+    await click(button(dom.container, en['chat.hookConsent.once']));
+    await click(button(dom.container, en['chat.formCard.submit']));
+    expect(calls).toEqual([{ kind: 'reply', sessionID: 'session-1', formID: 'legacy', answer: { approval: 'onaylıyorum' } }]);
+  });
+
+  test('a verified read has the same collapsed command and explicit answer in the dock and transcript', async () => {
+    const target = `gh api graphql -f query='query {repository(owner:"team",name:"my_app") {pullRequest(number:42) {state}}}' · /project`;
+    pendingForms = [{
+      id: 'pr', sessionID: 'session-1', title: 'Approval required',
+      metadata: { kind: 'openchamber.hook-consent', tool: 'shell', target, purpose: 'Check new reviews',
+        readScope: { kind: 'pull-request', target: 'team/my_app', number: 42 } },
+      fields: [{ key: 'approval', type: 'string', required: true, description: `~~~text\n${target}\n~~~`, options: [
+        { value: 'no', label: 'Reject' }, { value: 'onaylıyorum', label: 'Allow once' },
+        { value: 'session-read', label: 'Read' },
+      ] }],
+    }];
+    for (const view of [<FormDock key="dock" sessionId="session-1" directory="/project" hidden={false} />,
+      <TranscriptForms key="chat" sessionId="session-1" directory="/project" />]) {
+      calls = [];
+      await render(view);
+      const detail = dom.container.querySelector('details');
+      expect(detail?.open).toBe(false);
+      expect(detail?.querySelector('pre')?.textContent).toBe(target);
+      expect(dom.container.textContent?.split(target)).toHaveLength(2);
+      expect(dom.container.textContent).toContain('Check new reviews');
+      for (const label of [en['chat.questionCard.copyMarkdown'], en['chat.questionCard.copyJson']]) {
+        const copy = buttons(dom.container).find(item => item.getAttribute('aria-label') === label);
+        if (!copy) throw new Error(`Missing copy action: ${label}`);
+        await click(copy);
+        const contents = await navigator.clipboard.readText();
+        if (label === en['chat.questionCard.copyJson']) {
+          expect(JSON.parse(contents)).toMatchObject({ fields: [{ description: `~~~text\n${target}\n~~~` }] });
+        } else expect(contents).toContain(target);
+      }
+      const choice = buttons(dom.container).find(item => item.textContent?.includes(en['chat.hookConsent.session']));
+      if (!choice) throw new Error('Missing scoped read option');
+      await click(choice);
+      await click(button(dom.container, en['chat.formCard.submit']));
+      expect(calls).toEqual([{ kind: 'reply', sessionID: 'session-1', formID: 'pr', answer: { approval: 'session-read' } }]);
+    }
+  });
+
   test('the card in the chat waits for every answer and sends the same reply as the dock', async () => {
     await render(<FormDock sessionId="session-1" directory="/project" hidden={false} />);
     await click(button(dom.container, 'Red'));

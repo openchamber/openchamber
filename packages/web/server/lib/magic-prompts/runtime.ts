@@ -143,7 +143,11 @@ const isInside = (pathModule: PlatformPath, root: string, directory: string) => 
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${pathModule.sep}`) && !pathModule.isAbsolute(relative));
 };
 
-export const createMagicPromptOwnerResolver = ({ path: pathModule, realpath, listProjects, resolvePrimaryWorktreeRoot, resolveWorktreeTopLevel }: MagicPromptOwnerDependencies) => async (directory: string) => {
+export type ResolveProjectRoots = (directory: string) => Promise<{ checkoutRoot: string; primaryRoot: string; prefix?: string }>;
+
+type ProjectLocationDependencies = Pick<MagicPromptOwnerDependencies, 'path' | 'realpath' | 'listProjects'> & { resolveRoots: ResolveProjectRoots };
+
+export const createProjectLocationResolver = ({ path: pathModule, realpath, listProjects, resolveRoots }: ProjectLocationDependencies) => async (directory: string) => {
   const canonical = async (value: string) => {
     const resolved = pathModule.resolve(value);
     let existing = resolved;
@@ -162,13 +166,26 @@ export const createMagicPromptOwnerResolver = ({ path: pathModule, realpath, lis
     .reduce<MagicPromptProject | null>((best, project) => (!best || project.path.length > best.path.length ? project : best), null);
 
   const direct = deepestHolding(target);
-  const [checkout, primary] = await Promise.all([resolveWorktreeTopLevel(target), resolvePrimaryWorktreeRoot(target)]);
-  const checkoutRoot = pathModule.resolve(checkout.root);
-  const primaryRoot = pathModule.resolve(primary.root);
-  if (checkoutRoot === primaryRoot) return direct;
-  if (direct && isInside(pathModule, checkoutRoot, direct.path)) return direct;
-  const inCheckout = checkout.prefix ?? pathModule.relative(checkoutRoot, target);
-  return deepestHolding(pathModule.resolve(primaryRoot, inCheckout)) ?? direct;
+  const { checkoutRoot, primaryRoot, prefix } = await resolveRoots(target);
+  if (checkoutRoot === primaryRoot || (direct && isInside(pathModule, checkoutRoot, direct.path))) {
+    return { owner: direct, checkoutRoot, primaryRoot };
+  }
+  const inCheckout = prefix ?? pathModule.relative(checkoutRoot, target);
+  const owner = deepestHolding(pathModule.resolve(primaryRoot, inCheckout)) ?? direct;
+  return { owner, checkoutRoot, primaryRoot };
+};
+
+export const createMagicPromptOwnerResolver = (dependencies: MagicPromptOwnerDependencies) => {
+  const { path, resolveWorktreeTopLevel, resolvePrimaryWorktreeRoot } = dependencies;
+  const locate = createProjectLocationResolver({
+    ...dependencies,
+    resolveRoots: async target => {
+      const [checkout, primary] = await Promise.all([resolveWorktreeTopLevel(target), resolvePrimaryWorktreeRoot(target)]);
+      const checkoutRoot = path.resolve(checkout.root);
+      return { checkoutRoot, primaryRoot: path.resolve(primary.root), prefix: checkout.prefix ?? path.relative(checkoutRoot, target) };
+    },
+  });
+  return async (directory: string) => (await locate(directory)).owner;
 };
 
 const parseProjectOverrides = (value: JsonValue | undefined) => {

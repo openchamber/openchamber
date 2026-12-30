@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { spawn as nodeSpawn } from 'node:child_process';
-import { runCommandInDirectory, type CapturedCommandResult } from '../fs/exec-command.js';
+import { runCommandInDirectory, shellLaunch, type CapturedCommandResult } from '../fs/exec-command.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import type { ScheduledTask, ScheduledTaskStatePatch } from '../projects/contracts.js';
 
@@ -12,10 +12,6 @@ const NOTHING_TO_DO = 'The check found nothing to do';
 const SAME_AS_LAST_SENT = 'The check found the same as the last time the prompt was sent';
 
 export type RunCheckCommand = (command: string, directory: string) => Promise<CapturedCommandResult>;
-
-const shellLaunch = (command: string, platform: NodeJS.Platform, shell: string | undefined, comSpec: string | undefined) => (platform === 'win32'
-  ? { shell: comSpec || 'cmd.exe', shellFlag: '/d /s /c', command: `"${command}"`, windowsVerbatimArguments: true }
-  : { shell: shell || '/bin/sh', shellFlag: '-c', command, windowsVerbatimArguments: false });
 
 export const createRunCheckCommand = ({ spawn, buildEnv, platform = process.platform, shell = process.env.SHELL, comSpec = process.env.ComSpec }: {
   spawn: typeof nodeSpawn;

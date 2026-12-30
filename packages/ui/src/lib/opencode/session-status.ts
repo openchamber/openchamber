@@ -44,7 +44,21 @@ const formFieldSchema: z.ZodType<FormField> = z.discriminatedUnion("type", [
   }),
   z.object({ ...shownField, type: z.literal("boolean"), default: z.boolean().optional() }),
 ])
-const formMetadataSchema: z.ZodType<NonNullable<FormRequest["metadata"]>> = z.object({ kind: z.string() })
+export const hookConsentMetadataSchema = z.object({
+  kind: z.literal("openchamber.hook-consent"),
+  tool: z.string(),
+  target: z.string().optional(),
+  reason: z.string().optional(),
+  purpose: z.string().optional(),
+  readScope: z.discriminatedUnion("kind", [
+    z.object({ kind: z.enum(["pull-request", "workflow"]), target: z.string().min(1), number: z.number().int().positive() }),
+    z.object({ kind: z.enum(["source", "git-status", "git-diff", "git-log"]), target: z.string().min(1) }),
+  ]).optional(),
+})
+const formMetadataSchema: z.ZodType<NonNullable<FormRequest["metadata"]>> = z.union([
+  hookConsentMetadataSchema,
+  z.object({ kind: z.string() }),
+])
 const formAnswerableProperties = {
   fields: z.array(formFieldSchema).min(1).optional().catch(undefined),
   metadata: formMetadataSchema.optional().catch(undefined),

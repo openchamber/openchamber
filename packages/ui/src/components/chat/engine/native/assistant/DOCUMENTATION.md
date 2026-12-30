@@ -106,8 +106,9 @@ links follow provider terminology and the same effective-directory routing as
 the React notice. Opening details mounts the shared measured scroller and its
 Markdown body. The body stays mounted through the closing animation, then the
 row drops the island. The header stays in place, including keyboard focus.
-`SessionNoticeBlock` remains the parity oracle and the timeline notice caller
-continues to use it until that caller is ported.
+`SessionNoticeBlock` remains the parity oracle. Both renderers use the hook
+title as the accessible name and expose the disclosure state with
+`aria-expanded`. The model never receives the diagnostic text.
 
 ### Why error scrollbars mount only for expanded content
 

@@ -213,6 +213,44 @@ test('one question: shown at rest, answered by choice, and nothing is sent befor
   expect(container.textContent).not.toContain('Alpha');
 });
 
+test('an unknown hook scope shows only an approval prompt in Overview and stays answerable in chat', async () => {
+  const request = form('a', 'new-scope', [{
+    key: 'approval', type: 'string', required: true, title: 'Private title', description: '~~~text\nPrivate command\n~~~\nPrivate reason',
+    options: [{ value: 'no', label: 'Reject' }, { value: 'onaylıyorum', label: 'Allow once' }, { value: 'session-read', label: 'Private scope' }],
+  }], { title: 'Private request', metadata: { kind: 'openchamber.hook-consent', tool: 'shell', readScope: { kind: 'future', target: 'Private target' } } });
+  await ask(request);
+  await mount('mobile');
+  expect(row('Alpha').textContent).toContain('Approval required');
+  expect(container.textContent).not.toContain('Private');
+  expect(buttons('Answer')).toHaveLength(0);
+  expect(buttons('Open')).toHaveLength(1);
+  expect(replies).toEqual([]);
+
+  await inApp(<FormCard form={request} directory="/repo" />);
+  await click(button('Reject'));
+  await click(button('Submit'));
+  expect(replies).toEqual([{ sessionID: 'a', formID: 'new-scope', answer: { approval: 'no' } }]);
+});
+
+test('a mobile hook request shows the scope only in its expanded answer and submits the scoped decision', async () => {
+  const target = 'gh pr view 42 -R team/app · /repo';
+  await ask(form('a', 'pr-request', [{
+    key: 'approval', type: 'string', required: true, description: target, custom: false,
+    options: [{ value: 'no', label: 'Reject' }, { value: 'onaylıyorum', label: 'Allow once' }, { value: 'session-read', label: 'Read' }],
+  }], { metadata: { kind: 'openchamber.hook-consent', tool: 'shell', target,
+    purpose: 'Find new reviews', readScope: { kind: 'pull-request', target: 'team/app', number: 42 } } }));
+  await mount('mobile');
+  expect(row('Alpha').textContent).not.toContain('team/app');
+  await click(button('Answer'));
+  expect(area()?.textContent).toContain('team/app #42');
+  expect(area()?.textContent).toContain('Find new reviews');
+  expect(area()?.querySelector('details')?.open).toBe(false);
+  expect(area()?.querySelector('pre')?.textContent).toBe(target);
+  await click(option('Allow for this session'));
+  await click(button('Submit'));
+  expect(replies).toEqual([{ sessionID: 'a', formID: 'pr-request', answer: { approval: 'session-read' } }]);
+});
+
 test('one question answered by free text', async () => {
   await ask(form('a', 'f1'));
   await mount('mobile');

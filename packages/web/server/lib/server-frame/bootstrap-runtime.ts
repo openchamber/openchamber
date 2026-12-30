@@ -46,6 +46,17 @@ interface BootstrapDependencies {
   express: ExpressFactory;
 }
 
+type AgentToolCallbacks = {
+  registerRoutes: (app: Application, express: ExpressFactory, authorizeRequest: AgentTool['authorizeRequest']) => void;
+};
+
+export function agentToolRoutes(...callbacks: AgentToolCallbacks[]): NonNullable<BootstrapDependencies['registerAgentToolRoutes']> {
+  return (app, { express, agentToolRuntime }) => {
+    agentToolRuntime.registerRoutes(app, express);
+    for (const callback of callbacks) callback.registerRoutes(app, express, agentToolRuntime.authorizeRequest);
+  };
+}
+
 type BaseRoutesOptions =
   & Required<Omit<ServerStatusDependencies, 'express' | 'uiAuthController' | 'tunnelAuthController'>>
   & Required<Omit<AuthAndAccessDependencies, 'express' | 'uiAuthController' | 'clientRevoker' | 'verifyAccountGrant'>>

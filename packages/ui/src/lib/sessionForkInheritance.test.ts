@@ -56,7 +56,7 @@ describe('a fork of an agent\'s worker session', () => {
     const { deps, patches, permissions } = harness(fork);
     await applyForkInheritance('ses_worker', fork, deps);
     expect(permissions).toEqual([['ses_fork', []]]);
-    expect(patches).toEqual([{}]);
+    expect(patches).toEqual([{ openchamber: {} }]);
   });
 });
 
@@ -104,6 +104,12 @@ describe('withoutSourceOwnedLinks', () => {
 });
 
 describe('applyForkInheritance', () => {
+  test('marks a fork of a session created outside OpenChamber with the OpenChamber namespace', async () => {
+    const fork = forkWith({});
+    const h = harness(fork);
+    await applyForkInheritance('ses_source', fork, h.deps);
+    expect(h.patches).toEqual([{ openchamber: {} }]);
+  });
   test('does nothing for a fork with an inline goal and no source links', async () => {
     const h = harness(forkWith({ openchamber: { goal: goal(false) } }));
     await applyForkInheritance('ses_source', forkWith({ openchamber: { goal: goal(false) } }), h.deps);

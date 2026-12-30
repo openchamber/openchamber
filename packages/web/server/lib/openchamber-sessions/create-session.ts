@@ -87,7 +87,7 @@ export const createSession = async ({ client, directory, title, titleByUser = fa
   if (chosenByAuto) openchamberMetadata.chosenByAuto = true;
   if (ownerId && authority) openchamberMetadata.authority = authority;
   if (lead) openchamberMetadata.lead = { at: Date.now() };
-  if (Object.keys(openchamberMetadata).length > 0) input.metadata = { openchamber: openchamberMetadata };
+  input.metadata = { openchamber: openchamberMetadata };
   if (ownerId) input.permissions = OPERATOR_CHILD_RULES;
   const session = await client.session.create(input);
   const sessionID = asNonEmptyString(session?.id);

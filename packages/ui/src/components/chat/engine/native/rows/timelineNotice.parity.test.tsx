@@ -88,6 +88,30 @@ const cases: [string, Message][] = [
     ['page answer', synthetic('page', { source: 'openchamber-page-answer', title: 'Review', outcome: 'answered' }, '{"summary":"Approved"}')],
     ['lead answer', synthetic('lead', { openchamberLeadAnswer: { question: 'Which license?', answer: 'MIT' } })],
     ['lead handover', synthetic('lead', { source: 'openchamber-lead-handover', title: 'Review' })],
+    ['hook completed', synthetic('hook-completed', {
+        source: 'openchamber-hooks',
+        hookNotice: {
+            event: 'UserPromptSubmit',
+            status: 'ok',
+            outcomes: [{ hookId: 'h1', hookName: 'Prompt guard', scope: 'user', status: 'ok', exitCode: 0 }],
+        },
+    }, 'Ran 1 hook for UserPromptSubmit.\n\n- Event: UserPromptSubmit\n- Status: ok\n- Prompt guard (user) [h1]: ok; exit code 0')],
+    ['hook blocked', synthetic('hook-blocked', {
+        source: 'openchamber-hooks',
+        hookNotice: {
+            event: 'PreToolUse',
+            status: 'blocked',
+            outcomes: [{ hookId: 'h2', hookName: 'Tool guard', scope: 'project', status: 'blocked', exitCode: 2, reason: 'denied by policy' }],
+        },
+    }, 'Tool guard: blocked — denied by policy\n\n- Event: PreToolUse\n- Status: blocked\n- Tool guard (project) [h2]: blocked — denied by policy; exit code 2')],
+    ['hook failed', synthetic('hook-failed', {
+        source: 'openchamber-hooks',
+        hookNotice: {
+            event: 'Stop',
+            status: 'error',
+            outcomes: [{ hookId: 'h3', hookName: 'Slow hook', scope: 'user', status: 'error', timedOut: true, reason: 'Hook timed out after 500ms' }],
+        },
+    }, 'Slow hook: error — Hook timed out after 500ms\n\n- Event: Stop\n- Status: error\n- Slow hook (user) [h3]: error — Hook timed out after 500ms; timed out')],
     ['hidden record', { ...synthetic('hidden'), description: 'ACP embedded context' }],
 ];
 
@@ -167,6 +191,36 @@ for (const [name, info] of cases) {
         });
     }
 }
+
+test('a warning-only hook notice appears with warning styling in the native timeline', async () => {
+    const info = synthetic('hook-warning', { source: 'openchamber-hooks', hookNotice: { event: 'UserPromptSubmit', status: 'error', warning: true,
+        outcomes: [{ hookId: 'h1', hookName: 'Optional memory', scope: 'user', status: 'error', warning: true, exitCode: 0, reason: 'dependency failed' }] } },
+        'Optional memory: warning — dependency failed');
+    await draw(firstRow(info, true));
+    const row = harness.native.querySelector<HTMLElement>('[role="button"]');
+    expect(harness.native.textContent).toContain('Hook warning');
+    expect(row?.getAttribute('aria-label')).toBe('Hook warning. Show hook results');
+    expect(row?.className).toContain('bg-[var(--status-warning-background)]');
+    expect(row?.className).not.toContain('status-error');
+});
+
+test('the native Stop notice opens the per-hook results before its technical details', async () => {
+    const info = synthetic('hook-usage', { source: 'openchamber-hooks', hookNotice: { event: 'Stop', status: 'ok',
+        outcomes: [{ hookId: 'h1', hookName: 'Hindsight', scope: 'global', status: 'ok', exitCode: 0,
+            notice: { version: 1, component: 'hindsight', code: 'usage', recall: 'start', docs: 'current', memory: 'already_recorded' } }] } },
+        'private markdown');
+    await draw(firstRow(info, true));
+    const row = harness.native.querySelector<HTMLElement>('[role="button"]');
+    expect(row?.textContent).toContain('Already saved to memory');
+    expect(row?.getAttribute('aria-label')).toBe('Already saved to memory. Show hook results');
+    expect(row?.textContent).not.toContain('Exit code');
+    await harness.commit(() => row?.click());
+    expect(row?.getAttribute('aria-label')).toBe('Already saved to memory. Hide hook results');
+    expect(harness.native.querySelector('li')?.textContent).toContain('Hindsight');
+    expect(harness.native.querySelector('details')?.open).toBe(false);
+    expect(harness.native.querySelector('details')?.textContent).toContain('Exit code 0');
+    expect(harness.native.textContent).not.toContain('private');
+});
 
 async function drawCalled(info: Message) {
     const row = turnHead({ info, parts: [] }, false);

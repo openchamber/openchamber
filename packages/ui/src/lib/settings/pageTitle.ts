@@ -14,6 +14,7 @@ const SETTINGS_PAGE_TITLE_KEYS = {
   commands: 'settings.page.commands.title',
   mcp: 'settings.page.mcp.title',
   plugins: 'settings.page.plugins.title',
+  hooks: 'settings.page.hooks.title',
   'skills.installed': 'settings.page.skills.title',
   'skills.catalog': 'settings.page.skillsCatalog.title',
   git: 'settings.page.git.title',

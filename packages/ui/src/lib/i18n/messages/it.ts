@@ -32,6 +32,7 @@ import { secretRequestI18n } from './secret-request.i18n';
 import { folderGoneI18n } from './folder-gone.i18n';
 import { windowTransparencyFailureI18n } from './window-transparency-failure.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
+import { hookConsentI18n } from './hook-consent.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
@@ -45,6 +46,7 @@ import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { hooksSettingsI18n } from './hooks-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -290,6 +292,7 @@ export const dict = {
   ...folderGoneI18n.it,
   ...windowTransparencyFailureI18n.it,
   ...questionsInChatI18n.it,
+  ...hookConsentI18n.it,
   ...sessionNoticesI18n.it,
   ...settingsHintsI18n.it,
   ...usageStatsI18n.it,
@@ -303,6 +306,7 @@ export const dict = {
   ...workStatusAccountsI18n.it,
   ...workStatusLayoutI18n.it,
   ...compactionSettingsI18n.it,
+  ...hooksSettingsI18n.it,
   ...usageAccountSourceI18n.it,
   ...heapSnapshotI18n.it,
   ...consoleBudgetsI18n.it,

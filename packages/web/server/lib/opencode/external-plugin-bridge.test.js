@@ -13,6 +13,7 @@ import {
   registerExternalPluginBridgeRoutes,
 } from './external-plugin-bridge.js';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
+import { materializeHooksPlugin } from '../hooks/plugin.js';
 import { CONFIG_READ_ONLY } from './config-files.js';
 import { canonicalPluginPath } from './plugin-paths.js';
 
@@ -51,7 +52,8 @@ const createMockPluginContext = (initialTools = []) => {
   let sessionPermissions = [];
   let sessionParentID;
   let sessionMetadata;
-  let permissionHook = null;
+  let sessionContextMessages = [];
+  let permissionHooks = [];
 
   const runToolTransform = () => {
     const added = {};
@@ -104,10 +106,10 @@ const createMockPluginContext = (initialTools = []) => {
         if (sessionParentID) session.parentID = sessionParentID;
         return session;
       },
-      context: async () => [],
+      context: async () => sessionContextMessages,
     },
     permission: {
-      hook: async (name, fn) => { if (name === 'evaluate') permissionHook = fn; },
+      hook: async (name, fn) => { if (name === 'evaluate') permissionHooks.push(fn); },
     },
     event: {
       subscribe: () => (async function* () {})(),
@@ -146,7 +148,10 @@ const createMockPluginContext = (initialTools = []) => {
     setSessionPermissions: (rules) => { sessionPermissions = rules; },
     setSessionParentID: (id) => { sessionParentID = id; },
     setSessionMetadata: (metadata) => { sessionMetadata = metadata; },
-    getPermissionHook: () => permissionHook,
+    setSessionContextMessages: (messages) => { sessionContextMessages = messages; },
+    getPermissionHook: () => async (event) => {
+      for (const hook of permissionHooks) await hook(event);
+    },
     getReloadCounts: () => ({ toolReloads, agentReloads }),
   };
 };
@@ -272,6 +277,54 @@ describe('external-plugin-bridge', () => {
       expect(closedDraft.messages.at(-1).content).toHaveLength(1);
     } finally {
       await cleanup?.();
+    }
+  });
+
+  it('never releases an external tool on a form reply after its bridge disconnects', async () => {
+    const dataDir = await createTempDir('oc-ext-consent-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'fixture' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    await runtime.syncBridge();
+    const mod = await import(path.join(pluginDir, 'index.js'));
+    const { ctx } = createMockPluginContext();
+    ctx.location = { directory: dataDir };
+    const before = [];
+    ctx.tool.hook = async (name, handler) => { if (name === 'execute.before') before.push(handler); };
+    const execute = async (event) => { for (const handler of before) await handler(event); };
+    const cancel = vi.fn();
+    let count = 0;
+    ctx.session.form = {
+      create: async ({ sessionID }) => ({ sessionID, id: 'form-' + ++count }),
+      get: async ({ sessionID, formID }) => {
+        if (count === 2) await runtime.cleanupBridge();
+        return { sessionID, id: formID, state: { status: 'answered', answer: { approval: 'onaylıyorum' } } };
+      },
+      cancel,
+    };
+    const cleanup = await mod.default.setup(ctx);
+    const callback = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (!String(url).endsWith('/api/openchamber/hooks/event')) return new Response(null, { status: 404 });
+      return Response.json({ blocked: { requiresApproval: true, reason: 'needs approval' }, updatedInput: { pattern: 'reviewed' } });
+    });
+    try {
+      const first = { sessionID: 's', id: 't1', tool: 'glob', input: { pattern: 'original' } };
+      await execute(first);
+      expect(first.input.pattern).toBe('reviewed');
+      const second = { ...first, id: 't2', input: { pattern: 'original' } };
+      await expect(execute(second)).rejects.toThrow('needs approval');
+      expect(second.input.pattern).toBe('original');
+      expect(cancel).toHaveBeenCalledWith({ sessionID: 's', formID: 'form-2' });
+    } finally {
+      callback.mockRestore();
+      await cleanup?.();
+      await runtime.cleanupBridge();
     }
   });
 
@@ -852,7 +905,7 @@ describe('external-plugin-bridge', () => {
     const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
     const mock = createMockPluginContext();
     const cleanup = await mod.default.setup(mock.ctx);
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ effect: 'ask', message: 'Held by safety net' })));
+    const fetchMock = vi.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/permission-evaluate') ? { effect: 'ask', message: 'Held by safety net' } : {})));
     vi.stubGlobal('fetch', fetchMock);
     try {
       const evaluate = mock.getPermissionHook();
@@ -880,8 +933,10 @@ describe('external-plugin-bridge', () => {
       const safety = event('ask');
       await evaluate(safety);
       expect(safety).toMatchObject({ effect: 'ask', message: 'Held by safety net' });
-      expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:41234/api/openchamber/permission-evaluate');
-      expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok');
+      const permissionCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/permission-evaluate'));
+      expect(permissionCall?.[0]).toBe('http://127.0.0.1:41234/api/openchamber/permission-evaluate');
+      expect(permissionCall?.[1].headers.authorization).toBe('Bearer tok');
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/openchamber/hooks/event'))).toBe(true);
 
       // In an OpenCode OpenChamber started, the managed plugin applies the mode and this one stays out.
       process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:1/api/openchamber/agent-tool';
@@ -889,6 +944,204 @@ describe('external-plugin-bridge', () => {
       const managed = event('ask');
       await evaluate(managed);
       expect(managed.effect).toBe('ask');
+    } finally {
+      vi.unstubAllGlobals();
+      await cleanup?.();
+      await runtime.cleanupBridge();
+    }
+  });
+
+  it('rechecks live and broken administrator limits after external permission commands', async () => {
+    const dataDir = await createTempDir('oc-ext-permission-limits-');
+    const file = path.join(dataDir, 'policy.json');
+    let policyError = null;
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs, path, dataDir, readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true, permissionLimitFiles: [file], readPolicy: () => ({ policyError }),
+    });
+    const dir = await runtime.materializePlugin();
+    await runtime.syncBridge();
+    const mock = createMockPluginContext();
+    mock.setSessionMetadata({ permissions: { mode: 'auto' } });
+    const cleanup = await (await import(path.join(dir, 'index.js'))).default.setup(mock.ctx);
+    let tighten = false;
+    const restrict = () => fs.writeFile(file, '{"permissionModes":["ask"]}');
+    vi.stubGlobal('fetch', async () => {
+      if (tighten) await restrict();
+      return Response.json({ effect: 'allow' });
+    });
+    const evaluate = async (effect = 'ask') => {
+      const event = { sessionID: 's', action: 'shell', resources: ['ls'], effect };
+      await mock.getPermissionHook()(event);
+      return event.effect;
+    };
+    try {
+      await restrict();
+      expect(await evaluate()).toBe('ask');
+      expect(await evaluate('allow')).toBe('allow');
+      await fs.writeFile(file, '{');
+      expect(await evaluate()).toBe('ask');
+      await fs.writeFile(file, '{}');
+      policyError = 'invalid policy';
+      await runtime.syncBridge();
+      expect(await evaluate()).toBe('ask');
+      policyError = null;
+      await runtime.syncBridge();
+      expect(await evaluate()).toBe('allow');
+      tighten = true;
+      expect(await evaluate()).toBe('ask');
+    } finally {
+      vi.unstubAllGlobals();
+      await cleanup?.();
+      await runtime.cleanupBridge();
+    }
+  });
+
+  it('leaves managed child context untouched when the external plugin also sees the first step', async () => {
+    const dataDir = await createTempDir('oc-dual-child-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs, path, dataDir, readSettings: () => ({}), ensureCredentials: () => null, isExternalLocal: () => true,
+    });
+    const managed = await materializeHooksPlugin({ fsPromises: fs, path, instanceDir: dataDir });
+    const external = await runtime.materializePlugin();
+    const sessionID = 'dual_child';
+    const mock = createMockPluginContext();
+    mock.ctx.location = { directory: '/work/repo' };
+    mock.ctx.event.subscribe = async function* ({ types } = {}) {
+      if (types?.includes('session.created')) yield {
+        type: 'session.created', id: 'evt_dual_child', data: { sessionID, parentID: 'parent', location: mock.ctx.location },
+      };
+    };
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', 'http://127.0.0.1:41234/api/openchamber/agent-tool');
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', 'tok');
+    vi.stubGlobal('fetch', async (_url, init) => Response.json(JSON.parse(init.body).event === 'SubagentStart'
+      ? { additionalContext: 'child instructions' } : {}));
+    let cleanup;
+    try {
+      await (await import(path.join(managed, 'index.js'))).default.setup(mock.ctx);
+      cleanup = await (await import(path.join(external, 'index.js'))).default.setup(mock.ctx);
+      await mock.getRequestHook('experimental.step')({ sessionID, first: true, messages: [] });
+      const draft = { sessionID, messages: [{ role: 'user', content: [] }] };
+      await mock.getRequestHook('context')(draft);
+      expect(draft.messages[0].content).toEqual([{ type: 'text', text: 'child instructions' }]);
+    } finally {
+      await cleanup?.();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('delivers child hook context and non-resuming Stop warnings through the external bridge', async () => {
+    const dataDir = await createTempDir('oc-ext-child-hooks-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs, path, dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    await runtime.syncBridge();
+    const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+    const mock = createMockPluginContext();
+    const sessionID = 'ses_external_child';
+    mock.ctx.location = { directory: '/work/repo' };
+    mock.ctx.session.synthetic = vi.fn();
+    mock.ctx.event.subscribe = async function* ({ types } = {}) {
+      if (types?.includes('session.created')) {
+        yield { type: 'session.created', id: 'evt_external_child', data: { sessionID, parentID: 'ses_parent', location: mock.ctx.location } };
+      }
+    };
+    const requests = [];
+    vi.stubGlobal('fetch', async (url, init) => {
+      if (!String(url).endsWith('/api/openchamber/hooks/event')) return Response.json({});
+      const { event } = JSON.parse(init.body);
+      requests.push(event);
+      if (event === 'SubagentStart') return Response.json({ additionalContext: 'child policy' });
+      if (event === 'Stop') return Response.json({ outcomes: [{ status: 'error', warning: true, reason: 'Stop cannot block the turn.' }] });
+      return Response.json({ ran: 0 });
+    });
+    let cleanup;
+    try {
+      cleanup = await mod.default.setup(mock.ctx);
+      await vi.waitFor(() => expect(requests).toEqual(['SessionStart', 'SubagentStart']));
+      const step = { first: true, sessionID, messages: [] };
+      await mock.getRequestHook('experimental.step')(step);
+      expect(step.messages).toEqual([]);
+      const context = { sessionID, messages: [{ role: 'user', content: [] }] };
+      await mock.getRequestHook('context')(context);
+      expect(context.messages[0].content).toEqual([{ type: 'text', text: 'child policy' }]);
+      await mock.getRequestHook('experimental.idle')({ sessionID, background: [] });
+      await vi.waitFor(() => expect(requests).toEqual(['SessionStart', 'SubagentStart', 'Stop']));
+      expect(mock.ctx.session.synthetic).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      await cleanup?.();
+      await runtime.cleanupBridge();
+    }
+  });
+
+  it('sends hook events through the external bridge and stays out of a managed server', async () => {
+    const dataDir = await createTempDir('oc-ext-hooks-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    await runtime.syncBridge();
+    const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+    const mock = createMockPluginContext();
+    mock.ctx.location = { directory: '/work/repo' };
+    const cleanup = await mod.default.setup(mock.ctx);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ additionalContext: 'ctx' })));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const prompt = { sessionID: 'ses_1', messageID: 'msg_1', prompt: { text: 'hi' }, delivery: 'steer' };
+      await mock.getRequestHook('prompt')(prompt);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:41234/api/openchamber/hooks/event');
+      expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok');
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        event: 'UserPromptSubmit',
+        directory: '/work/repo',
+        sessionID: 'ses_1',
+        data: { message_id: 'msg_1', prompt: 'hi', delivery: 'steer' },
+      });
+      expect(prompt.prompt.text).toBe('hi');
+      mock.setSessionContextMessages([{ id: 'msg_1', type: 'user', text: 'hi' }]);
+      const contextDraft = { sessionID: 'ses_1', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
+      await mock.getRequestHook('context')(contextDraft);
+      expect(contextDraft.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'text', text: 'ctx' }] }]);
+      const retryDraft = { sessionID: 'ses_1', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
+      await mock.getRequestHook('context')(retryDraft);
+      expect(retryDraft.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'text', text: 'ctx' }] }]);
+
+      const notice = { version: 1, component: 'hindsight', code: 'usage', recall: 'start', docs: 'current', memory: 'no_change' };
+      const synthetic = vi.fn();
+      mock.ctx.session.synthetic = synthetic;
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ran: 1, outcomes: [
+        { hookId: 'stop', hookName: 'Memory', scope: 'global', status: 'ok', exitCode: 0, notice: { ...notice, stdout: 'private' } },
+      ] })));
+      await mock.getRequestHook('experimental.idle')({ sessionID: 'ses_1', background: [] });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+        event: 'Stop', sessionID: 'ses_1', data: { message_id: 'msg_1' },
+      });
+      const step = { sessionID: 'ses_1', first: true, messages: [] };
+      await mock.getRequestHook('experimental.step')(step);
+      expect(step.messages[0].metadata.hookNotice.outcomes[0].notice).toEqual(notice);
+      expect(synthetic).not.toHaveBeenCalled();
+
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:1/api/openchamber/agent-tool';
+      fetchMock.mockClear();
+      const managed = { sessionID: 'ses_2', messageID: 'msg_2', prompt: { text: 'native' }, delivery: 'steer' };
+      await mock.getRequestHook('prompt')(managed);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(managed.prompt.text).toBe('native');
     } finally {
       vi.unstubAllGlobals();
       await cleanup?.();

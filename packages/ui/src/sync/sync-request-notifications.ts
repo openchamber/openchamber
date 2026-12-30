@@ -1,3 +1,5 @@
+import { formatMessage, useI18nStore } from "@/lib/i18n/store"
+import { presentHookConsent } from "@/lib/opencode/hook-consent"
 import { type SyncEvent } from "@/lib/opencode/events"
 import type { FormRequest, PermissionRequest } from "@/lib/opencode/model"
 import { isVSCodeRuntime } from "@/lib/desktop"
@@ -37,17 +39,17 @@ export const getFormToastKey = (sessionID?: string, requestID?: string) => {
   return `${sessionID}:${requestID}`
 }
 
-export const FORM_TOAST_DESCRIPTION = "Agent is waiting for your input"
+const FORM_TOAST_DESCRIPTION = "Agent is waiting for your input"
 
 export const openRequestFromToast = (sessionID: string, directory: string, requestID: string) => {
   openSessionFromToast(sessionID, directory)
   revealRequest(requestID)
 }
 
-export const formToastAction = (sessionID: string, directory: string, formID: string) => (
+const formToastAction = (sessionID: string, directory: string, formID: string, label: string) => (
   sessionID === LOCATION_SCOPED_FORM_SESSION_ID
     ? undefined
-    : { label: "Open session", onClick: () => openRequestFromToast(sessionID, directory, formID) }
+    : { label, onClick: () => openRequestFromToast(sessionID, directory, formID) }
 )
 
 export const trimmedOrUndefined = (value: string | undefined): string | undefined => {
@@ -98,10 +100,12 @@ export const notifyFormCreated = (form: FormRequest, directory: string): void =>
   const toastKey = getFormToastKey(sessionID, form.id)
   if (isViewedInCurrentSession(directory, sessionID) || !toastKey || pendingFormToastIds.has(toastKey)) return
   pendingFormToastIds.add(toastKey)
-  toast.info(form.title, {
+  const { dictionary } = useI18nStore.getState()
+  const consent = presentHookConsent(form, (key, params) => formatMessage(dictionary, key, params))
+  toast.info(consent?.title ?? form.title, {
     id: `form-${toastKey}`,
-    description: FORM_TOAST_DESCRIPTION,
-    action: formToastAction(sessionID, directory, form.id),
+    description: consent?.fields[0].title ?? FORM_TOAST_DESCRIPTION,
+    action: formToastAction(sessionID, directory, form.id, consent ? dictionary["chat.toast.shareAnswer.openSession"] : "Open session"),
   })
 }
 

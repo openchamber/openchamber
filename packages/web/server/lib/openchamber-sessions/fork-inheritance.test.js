@@ -120,6 +120,11 @@ describe('a fork of an agent\'s worker session', () => {
 });
 
 describe('applyForkInheritance', () => {
+  it('marks a fork of a session created outside OpenChamber with the OpenChamber namespace', async () => {
+    const h = harness(undefined);
+    await h.run();
+    expect(h.deps.writeMetadata).toHaveBeenCalledExactlyOnceWith('ses_fork', { openchamber: {} });
+  });
   it('repairs inherited pins in the current metadata while preserving a new pin', async () => {
     const inherited = { id: 'old', createdAt: 9, role: 'user', sessionID: 'ses_source' };
     const later = { id: 'later', createdAt: 20, role: 'assistant', sessionID: 'ses_source' };

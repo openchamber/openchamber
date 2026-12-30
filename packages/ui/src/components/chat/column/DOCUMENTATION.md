@@ -1,5 +1,15 @@
 # Chat column
 
+The footer and the side conversation read the latest `Stop` hook summary from
+session metadata. It belongs only to the session that produced it and disappears
+when a newer message replaces the completed answer. A staged rewind hides the
+summary until the user restores the answer. The timestamp alone cannot tie it
+to an earlier visible reply. The live card validates the same public outcomes
+as the transcript. Older or oversized summaries retain
+the count and any unsupported-decision warning. The next real turn can
+bring the detailed notice into the transcript. Sending the summary through the
+model inbox could start another step while a later turn is running.
+
 The strip and panel share the digest by metadata identity and the reply history
 by immutable message array. A usage update can replace all metadata. Reuse the
 previous digest only when the visible cards still match: answers and dismissals

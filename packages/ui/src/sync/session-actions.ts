@@ -33,7 +33,7 @@ import { blockingRequestKey, computeSendDismissableSubtreeIds, computeSubtreeIds
 import { findLiveSession as findLiveSessionInStates } from "./live-aggregate"
 import { isSessionAdmitted } from "./session-admission"
 import type { State } from "./types"
-import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
+import { withOpenChamberNamespace, withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { toJsonRecord } from "@/lib/opencode/json"
@@ -852,7 +852,7 @@ export async function createSession(
     const effectiveDirectory = directoryOverride ?? dir()
     const cleanupSession = await opencodeClient.captureSessionCleanup(effectiveDirectory, runtimeKey)
     if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== runtimeClient) return null
-    const sessionMetadata = title ? withUserWorkTitle(metadata ?? {}, title) : metadata
+    const sessionMetadata = withOpenChamberNamespace(title ? withUserWorkTitle(metadata ?? {}, title) : metadata)
     const session = await opencodeClient.createSession(
       { id, title, metadata: sessionMetadata, model: selection?.model, agent: selection?.agent },
       effectiveDirectory,

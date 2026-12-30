@@ -83,6 +83,24 @@ describe('session assist context', () => {
     expect(context.turns[0].user.authored).toContain('Виправ саме це');
   });
 
+  it('keeps hook diagnostics out of recaps and suggestions while retaining startup context', async () => {
+    const source = 'openchamber-hooks';
+    const context = await load(async () => page([
+      synthetic('notice', 'Hook completed: SessionStart', { metadata: { source, hookNotice: { event: 'SessionStart' } } }),
+      synthetic('start', 'SESSION_NOTE', { metadata: { source, hook_event: 'SessionStart' } }),
+      ...pair(1),
+      synthetic('stop', 'Hook warning: Stop', { metadata: { source, hookNotice: { event: 'Stop' } } }),
+      synthetic('bad', 'private diagnostic', { metadata: { source } }),
+      synthetic('note', 'Attached note'),
+      ...pair(2),
+    ]));
+    const prompt = buildAssistPrompt(context.turns, { recap: true, suggestion: true }, 32_000);
+    expect(prompt.text).not.toMatch(/Hook completed|Hook warning|private diagnostic/);
+    expect(prompt.text).toContain('SESSION_NOTE\n\nrequest 1');
+    expect(prompt.text).toContain('Attached note\n\nrequest 2');
+    expect(prompt.language).toBe('request 1\nrequest 2');
+  });
+
   it('reads a linked item as context, never as the user\'s own words, for the current link kinds and the legacy ones', async () => {
     for (const kind of ['repository-issue', 'change-request', 'tracker-item', 'github-issue', 'linear-issue']) {
       const link = user('u', `Linked ${kind}: ENG-12 Search`, { metadata: { openchamberContext: { kind } } });

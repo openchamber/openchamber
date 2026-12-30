@@ -94,7 +94,8 @@ import { createSettingsRuntime, readPersistedLocale } from './lib/settings/setti
 import { createOpenCodeResolutionRuntime } from './lib/opencode/opencode-resolution-runtime.js';
 import { runOpenCodeCliUpgrade } from './lib/opencode/cli-upgrade.js';
 import { resolveOpenCodeUpgradeCapability } from './lib/opencode/upgrade-capability.js';
-import { configureHttpServer, createBootstrapRuntime } from './lib/server-frame/bootstrap-runtime.js';
+import { createServerHooks } from './lib/hooks/server.js';
+import { configureHttpServer, createBootstrapRuntime, agentToolRoutes } from './lib/server-frame/bootstrap-runtime.js';
 import { createSessionRuntime } from './lib/opencode/session-runtime.js';
 import { configureOpenCodeRuntimeProviders, resetOpenCodeRuntimeProviders } from './lib/small-model/client.js';
 import { configureOpenCodeCredentials, openCodeCredentialSource } from './lib/opencode/auth.js';
@@ -1465,7 +1466,7 @@ const buildManagedOpenCodePath: typeof serverUtilsRuntime.buildManagedOpenCodePa
 
 const savesSecrets = !process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE;
 const environmentStore = createEnvironmentStore({ filePath: path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'environment.json'), savesSecrets, storageIdOf });
-const listConfiguredProjects = async () => sanitizeProjects((await readSettingsFromDiskMigrated())?.projects || []) ?? [];
+const listConfiguredProjects = async (requireInstance = false) => sanitizeProjects((await readSettingsFromDiskMigrated({ requireInstance })).projects) ?? [];
 const environmentRuntime = composeEnvironmentRuntime({
   store: environmentStore,
   listProjects: listConfiguredProjects,
@@ -1478,6 +1479,7 @@ const environmentRuntime = composeEnvironmentRuntime({
   isBundledDesktop: () => process.env.OPENCHAMBER_RUNTIME === 'desktop' && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START && lastOpenCodeLaunchDiagnostics?.wrapperType === 'bundled-server',
   readConfig: (directory, signal) => openCodeSessionClient(directory).config.get(undefined, { signal }),
 });
+const hooks = createServerHooks({ dataDir: OPENCHAMBER_DATA_DIR, projectConfigRuntime, listProjects: () => listConfiguredProjects(true), updateSessionMetadata: updateSessionMetadataWith }, environmentRuntime);
 const staticRoutesRuntime = createStaticRoutesRuntime({
   fs,
   path,
@@ -1534,10 +1536,7 @@ const bootstrapRuntime = createBootstrapRuntime({
   registerTtsRoutes,
   registerNotificationRoutes,
   registerOpenChamberRoutes,
-  registerAgentToolRoutes: (app, options) => {
-    options.agentToolRuntime.registerRoutes(app, options.express);
-    for (const callbacks of [sessionLead, routingRuntime, environmentRuntime, subagentContext]) callbacks.registerRoutes(app, options.express, options.agentToolRuntime.authorizeRequest);
-  },
+  registerAgentToolRoutes: agentToolRoutes(sessionLead, routingRuntime, environmentRuntime, subagentContext, hooks),
   express,
 });
 const tunnelWiringRuntime = createTunnelWiringRuntime({
@@ -2564,6 +2563,7 @@ async function main(options: WebUiServerOptions = {}) {
     },
   });
   registerMcpUpdateTrustGate(app, { resolveOptionalProjectDirectory, openCodeTrust });
+  hooks.registerSettings(app);
   await featureRoutesRuntime.registerRoutes(app, {
     settingsRuntime, magicPromptRuntime,
     environmentStore, environmentRuntime,

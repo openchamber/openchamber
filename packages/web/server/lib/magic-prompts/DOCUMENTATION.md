@@ -28,7 +28,7 @@ server needs none.
 
 ### Why the server resolves the owner and not the client
 
-The client knows projects and worktrees only as far as its stores have loaded them, so a cold start or an undiscovered worktree gave a wrong owner. The server reads the project list and git at read time, so every client gets one answer.
+The client knows projects and worktrees only as far as its stores have loaded them, so a cold start or an undiscovered worktree gave a wrong owner. The server reads the project list and git at read time, so every client gets one answer. `createProjectLocationResolver` returns the owner and both roots from that lookup. Magic prompts use the owner. Hooks also use the roots to select the working directory.
 
 ### Why one request service for Express and VS Code
 

@@ -6,6 +6,7 @@ import { readContextPart } from "@/lib/messages/contextParts"
 import { unwrapBackgroundResult } from "./background-result"
 import { readShellCancellation, readShellCompletion } from "./background-shell"
 import { readDispatchedSessionResult } from "./dispatched-session"
+import { hookNoticeSchema, readHookNotice, type HookNotice } from "./hook-notice"
 import { readWorkflowReport } from "@/lib/workflows/report"
 import { readShareAnswer } from "@/lib/share-pages/answer"
 import type { Message, Metadata, Part, ToolPart } from "./model"
@@ -96,6 +97,21 @@ const videoNoticeSchema = videoWakeSchema.omit({ source: true }).extend({
 
 export type VideoNotice = z.infer<typeof videoNoticeSchema>
 
+export type { HookNotice }
+
+const stopSummarySchema = z.object({
+  sessionID: z.string(), at: z.number(), count: z.number().int().positive(),
+  status: z.enum(["ok", "warning", "error"]), unsupported: z.boolean(),
+  outcomes: z.array(z.unknown()).optional(),
+})
+
+export function readStopSummary(value: Metadata[string] | undefined, sessionID: string, answeredAt: number | undefined) {
+  if (!value || !answeredAt) return undefined
+  const parsed = stopSummarySchema.safeParse(value)
+  if (!parsed.success || parsed.data.sessionID !== sessionID || parsed.data.at < answeredAt) return undefined
+  return parsed.data
+}
+
 export function savedVideoPaths(notice: VideoNotice): string[] {
   const saved = /Saved (?:video|(\d+) videos): (.+)\.$/m.exec(notice.text)
   if (!saved) return notice.path ? [notice.path] : []
@@ -115,6 +131,7 @@ export type SessionNotice =
   | LeadNotice
   | CodemodeNotice
   | VideoNotice
+  | HookNotice
 
 const HIDDEN_DESCRIPTIONS = new Set(["ACP embedded context"])
 
@@ -358,6 +375,8 @@ export function readSessionNotice(message: Message): SessionNotice | undefined {
   }
   const lead = readLeadNotice(message.text, message.metadata ?? {})
   if (lead) return lead
+  const hook = readHookNotice(message.metadata ?? {})
+  if (hook) return hook
   const description = message.description?.trim()
   if (!description) return undefined
   const metadata = message.metadata ?? {}
@@ -394,6 +413,7 @@ const noticeSchema = z.discriminatedUnion("kind", [
   leadHandoverNoticeSchema,
   codemodeNoticeSchema,
   videoNoticeSchema,
+  hookNoticeSchema,
 ])
 
 const noticePartMetadataSchema = z.object({ [NOTICE_METADATA_KEY]: noticeSchema })

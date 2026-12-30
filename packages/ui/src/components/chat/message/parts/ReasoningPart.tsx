@@ -16,6 +16,7 @@ import { afterDelay } from '@/lib/timing/afterDelay';
 import { REASONING_BODY_EXIT_MS } from '@/hooks/useReasoningBody';
 import { ReasoningBody } from './ReasoningBody';
 import { getReasoningText, getReasoningSummary, REASONING_TITLE_CLASS, REASONING_DESCRIPTION_CLASS } from './reasoningPresentation';
+import { SESSION_NOTICE_ERROR_ROW_CLASS, SESSION_NOTICE_WARNING_ROW_CLASS } from '../sessionNoticePresentation';
 
 type PartWithText = Part & { text?: string; content?: string; time?: { start?: number; end?: number } };
 
@@ -35,6 +36,7 @@ type ReasoningTimelineBlockProps = {
         iconClassName?: string;
         title: React.ReactNode;
         truncateTitle?: boolean;
+        tone?: 'error' | 'warning';
         expandLabel: string;
         collapseLabel: string;
         markdownVariant: MarkdownVariant;
@@ -86,6 +88,9 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
         ? presentation?.collapseLabel ?? t('chat.reasoningTrace.collapseAria')
         : presentation?.expandLabel ?? t('chat.reasoningTrace.expandAria');
     const title = presentation?.title ?? t('chat.reasoningTrace.thinking');
+    const errorTone = presentation?.tone === 'error';
+    const warningTone = presentation?.tone === 'warning';
+    const textColor = errorTone ? 'var(--status-error-text)' : warningTone ? 'var(--status-warning-text)' : 'var(--tools-description)';
 
     const rowRef = React.useRef<HTMLDivElement>(null);
     const handleToggle = React.useCallback(() => {
@@ -145,6 +150,8 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                 aria-label={toggleAriaLabel}
                 className={cn(
                     'group/tool flex gap-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl cursor-pointer items-center',
+                    errorTone && SESSION_NOTICE_ERROR_ROW_CLASS,
+                    warningTone && SESSION_NOTICE_WARNING_ROW_CLASS,
                 )}
                 onClick={handleToggle}
                 onKeyDown={handleKeyDown}
@@ -180,8 +187,8 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                         </span>
                     ) : (
                         <span
-                            className={cn(REASONING_TITLE_CLASS, presentation?.truncateTitle && !isExpanded && 'min-w-0 truncate')}
-                            style={{ color: 'var(--tools-description)' }}
+                            className={cn(REASONING_TITLE_CLASS, (errorTone || warningTone) && 'font-semibold', presentation?.truncateTitle && !isExpanded && 'min-w-0 truncate')}
+                            style={{ color: textColor }}
                             title={presentation?.truncateTitle && typeof title === 'string' ? title : undefined}
                         >
                             {title}
@@ -189,11 +196,11 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                     )}
                 </div>
 
-                <div className={cn('flex items-center gap-1 flex-1 min-w-0', REASONING_DESCRIPTION_CLASS)} style={{ color: 'var(--tools-description)' }}>
+                <div className={cn('flex items-center gap-1 flex-1 min-w-0', REASONING_DESCRIPTION_CLASS)} style={{ color: textColor }}>
                     {!isStreaming && !isExpanded && summary ? (
                         <span
                             className={cn('min-w-0 truncate', REASONING_DESCRIPTION_CLASS)}
-                            style={{ color: 'var(--tools-description)' }}
+                            style={{ color: textColor }}
                             title={summary}
                         >
                             {summary}

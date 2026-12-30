@@ -10,12 +10,13 @@ import { el, iconElement, islandHost, syncAttribute, syncChildren, syncClass, sy
 import type { I18nValue, NativeContext } from '../types';
 import { mountSessionNoticeDetails } from './sessionNoticeDetails';
 import { getReasoningSummary, REASONING_TITLE_CLASS } from '../../../message/parts/reasoningPresentation';
-import { SESSION_NOTICE_ROW_TEXT_CLASS, sessionNoticeLine, type SessionNoticeLine } from '../../../message/sessionNoticePresentation';
+import { SESSION_NOTICE_ERROR_ROW_CLASS, SESSION_NOTICE_WARNING_ROW_CLASS, SESSION_NOTICE_ROW_TEXT_CLASS, sessionNoticeLine, type SessionNoticeLine } from '../../../message/sessionNoticePresentation';
 
 const rowText = SESSION_NOTICE_ROW_TEXT_CLASS;
 const descriptionText = 'min-w-0 truncate';
 const iconSize = 'h-3.5 w-3.5';
 const durationMs = 200;
+type FoldedNotice = Extract<SessionNoticeLine, { mode: 'folded' }>;
 let nextDetailId = 0;
 
 function description(className: string, attrs?: Record<string, string>) {
@@ -80,7 +81,8 @@ function createNoticeLine(mode: 'plain' | 'link', openLink?: (url: string) => vo
     };
 }
 
-function createDisclosure(blockId: string, truncateTitle: boolean) {
+function createDisclosure(blockId: string, group: Extract<SessionNoticeLine, { mode: 'folded' }>['group']) {
+    const truncateTitle = group === 'page' || group === 'hook';
     const element = el('div', undefined, { 'data-reasoning-block-id': blockId, 'data-message-text-export-root': 'true' });
     const id = `oc-notice-detail-${++nextDetailId}`;
     const button = el('div', 'group/tool flex gap-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl cursor-pointer items-center', { role: 'button', tabindex: '0', 'aria-controls': id });
@@ -100,23 +102,32 @@ function createDisclosure(blockId: string, truncateTitle: boolean) {
     element.append(button);
 
     let expanded = false;
-    let text: string | undefined;
-    let video: Extract<SessionNoticeLine, { mode: 'folded' }>['video'];
+    let tone: 'error' | 'warning' | undefined;
+    let content: FoldedNotice | undefined;
     let summary = '';
     let context: NativeContext;
     let body: ReturnType<typeof buildBody> | undefined;
 
     function paintDisclosure() {
-        if (truncateTitle) syncClass(title, cn(REASONING_TITLE_CLASS, !expanded && descriptionText));
+        syncClass(button, cn('group/tool flex gap-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl cursor-pointer items-center',
+            tone === 'error' && SESSION_NOTICE_ERROR_ROW_CLASS, tone === 'warning' && SESSION_NOTICE_WARNING_ROW_CLASS));
+        syncClass(title, cn(REASONING_TITLE_CLASS, tone && 'font-semibold', truncateTitle && !expanded && descriptionText));
+        const textColor = tone === 'error' ? 'var(--status-error-text)' : tone === 'warning' ? 'var(--status-warning-text)' : 'var(--tools-description)';
+        title.style.color = textColor;
+        summaryBox.style.color = textColor;
+        excerpt.style.color = textColor;
         syncAttribute(button, 'aria-expanded', String(expanded));
-        syncAttribute(button, 'aria-label', context.i18n.t(expanded ? 'chat.sessionNotice.hideDetails' : 'chat.sessionNotice.showDetails'));
+        const label = expanded
+            ? content?.hook?.collapseLabel ?? context.i18n.t('chat.sessionNotice.hideDetails')
+            : content?.hook?.expandLabel ?? context.i18n.t('chat.sessionNotice.showDetails');
+        syncAttribute(button, 'aria-label', label);
         syncClass(icon, cn('absolute inset-0 transition-opacity', expanded ? 'opacity-0' : 'group-hover/tool:opacity-0'));
         syncClass(arrow, cn('absolute inset-0 transition-opacity flex items-center justify-center', expanded ? 'opacity-100' : 'opacity-0 group-hover/tool:opacity-100'));
         syncIcon(arrow, expanded ? 'arrow-down-s' : 'arrow-right-s');
         syncChildren(summaryBox, [!expanded && summary ? excerpt : empty]);
     }
 
-    function buildBody(value: string) {
+    function buildBody(value: FoldedNotice) {
         const region = el('div', undefined, { id });
         region.style.height = '0px';
         region.style.overflow = 'hidden';
@@ -153,7 +164,7 @@ function createDisclosure(blockId: string, truncateTitle: boolean) {
             }).catch(() => undefined);
         }
 
-        const details = mountSessionNoticeDetails(host, context.islands, value, blockId, video, context.directory, () => {
+        const details = mountSessionNoticeDetails(host, context.islands, value, blockId, context.directory, () => {
             mounted = true;
             if (expanded) move();
         });
@@ -194,11 +205,11 @@ function createDisclosure(blockId: string, truncateTitle: boolean) {
     }
 
     function toggle() {
-        if (text === undefined) return;
+        if (!content) return;
         if (!expanded) dispatchRowExpand(element);
         expanded = !expanded;
         paintDisclosure();
-        body ??= buildBody(text);
+        body ??= buildBody(content);
         body.paint();
         context.islands.requestCommit?.();
     }
@@ -213,32 +224,33 @@ function createDisclosure(blockId: string, truncateTitle: boolean) {
     button.addEventListener('keydown', keyDown);
     return {
         element,
-        update(line: Extract<SessionNoticeLine, { mode: 'folded' }>, nextContext: NativeContext) {
+        update(line: FoldedNotice, nextContext: NativeContext) {
             context = nextContext;
             if (isInvisibleText(line.text)) {
                 clearBody();
-                text = undefined;
+                content = undefined;
                 element.remove();
                 return;
             }
-            if (text !== line.text || video?.path !== line.video?.path || video?.jobID !== line.video?.jobID) {
-                text = line.text;
-                video = line.video;
-                summary = getReasoningSummary(text);
+            if (content?.text !== line.text || content.hook !== line.hook
+                || content.video?.path !== line.video?.path || content.video?.jobID !== line.video?.jobID) {
+                content = line;
+                summary = getReasoningSummary(line.text);
                 syncText(excerpt, summary);
                 syncAttribute(excerpt, 'title', summary);
-                body?.update(text, video, context.directory);
+                body?.update(line, context.directory);
                 if (expanded && !body) {
-                    body = buildBody(text);
+                    body = buildBody(line);
                     body.paint();
                 }
             }
             syncText(title, line.title);
             if (truncateTitle) syncAttribute(title, 'title', line.title);
+            tone = line.tone;
             syncIcon(icon, line.icon, cn(iconSize, line.iconClass));
             paintDisclosure();
         },
-        get visible() { return text !== undefined; },
+        get visible() { return content !== undefined; },
         dispose() {
             button.removeEventListener('click', toggle);
             button.removeEventListener('keydown', keyDown);
@@ -275,7 +287,7 @@ export function createSessionNotice(blockId: string) {
                 kind = nextKind;
             }
             if (line.mode === 'folded') {
-                folded ??= createDisclosure(blockId, line.group === 'page');
+                folded ??= createDisclosure(blockId, line.group);
                 folded.update(line, context);
             } else {
                 row ??= createNoticeLine(line.mode, (url) => context?.assistant?.openNoticeLink(url));

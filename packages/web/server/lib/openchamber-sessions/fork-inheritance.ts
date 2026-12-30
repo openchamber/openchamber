@@ -240,7 +240,7 @@ export const applyForkInheritance = async <ObjectiveResult, MetadataResult, Perm
   if (inlineObjective !== null) {
     namespacePatch.goal = { ...namespacePatch.goal, objective: inlineObjective, objectiveFile: false };
   }
-  if (Object.keys(namespacePatch).length === 0) return;
+  if (Object.keys(namespacePatch).length === 0 && openChamberNamespace(fork?.metadata) !== null) return;
   try {
     await writeMetadata(fork.id, { openchamber: namespacePatch });
   } catch (error) {

@@ -38,7 +38,7 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
 ## Public exports
 - `registerFsRoutes(app, dependencies)` from `routes.js`
   - `runCommandInDirectory({ shell, shellFlag, command, resolvedCwd, maxOutputBytes, spawn, execEnv, commandTimeoutMs })` from `exec-command.js` runs one command and always settles, with at most `maxOutputBytes` of captured output.
-  - `stopActiveCommands()` from `exec-command.js` refuses every later command, kills every running command as the timeout does and resolves when the kills finish; graceful shutdown calls it.
+  - `stopActiveCommands()` from `exec-command.js` covers both exec and hook commands registered through `startTrackedCommand`. It refuses every later command, kills every running command as the timeout does and resolves when the kills finish; graceful shutdown calls it.
   - `killCommandTree(child, spawn, options)` from `exec-command.js` signals the command's POSIX process group, or on Windows runs `taskkill /T /F` with a shell-only fallback, and resolves when that is done. `platform`, `kill` and `systemRoot` are injectable for tests; the async `killProcessTree` in the spaces runner is a separate implementation with its own wait.
   - Registers all filesystem routes:
     - `GET /api/fs/home`

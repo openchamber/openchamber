@@ -23,7 +23,7 @@ import { CLASSIFICATION_SEARCH_ITEMS } from './search-classification';
 import { VOICE_SEARCH_ITEMS } from './search-voice';
 import { PROJECT_DATA_SEARCH_ITEMS } from './search-project-data';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
-import { MCP_SEARCH_ITEMS } from './search-mcp';
+import { MCP_SEARCH_ITEMS } from './search-mcp'; import { HOOKS_SEARCH_ITEMS } from './search-hooks';
 import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
@@ -977,7 +977,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.commands.page.section.template',
     keywords: ['prompt', 'template', 'arguments', 'shell', 'file'],
   },
-  ...MCP_SEARCH_ITEMS,
+  ...MCP_SEARCH_ITEMS, ...HOOKS_SEARCH_ITEMS,
   {
     id: 'plugins.create',
     page: 'plugins',

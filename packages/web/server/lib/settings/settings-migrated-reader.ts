@@ -5,7 +5,7 @@ import type { createExclusiveSettingsSave } from './settings-exclusive-save.js';
 import type { SettingsDocument } from './settings-helpers.js';
 import { createSettingsWriteQueue } from './settings-write-queue.js';
 
-type ReadOptions = { surface?: SettingsSurface | null };
+type ReadOptions = { surface?: SettingsSurface | null; requireInstance?: boolean };
 
 export const createMigratedSettingsReader = ({ cleanupTempFiles, readSettings, readMigratedSettings, writeSettings, exclusive }: {
   exclusive: Pick<ReturnType<typeof createExclusiveSettingsSave>, 'withLock' | 'exclusiveSave'>;
@@ -27,17 +27,17 @@ export const createMigratedSettingsReader = ({ cleanupTempFiles, readSettings, r
     return migrationWrite;
   };
 
-  const readSettingsFromDiskMigrated = async ({ surface = null }: ReadOptions = {}): Promise<SettingsDocument> => {
+  const readSettingsFromDiskMigrated = async ({ surface = null, requireInstance = false }: ReadOptions = {}): Promise<SettingsDocument> => {
     if (!cleaned) {
       cleaned = true;
       await cleanupTempFiles();
     }
-    const { settings, writable } = await readMigratedSettings();
+    const { settings, writable } = await readMigratedSettings({ requireInstance });
     const write = writable ? writeMigration() : null;
     await write;
     if (!normalizeSettingsSurface(surface)) return settings;
     const deferred = writable && !write;
-    return deferred ? (await readMigratedSettings({ surface })).settings : readSettings({ surface });
+    return deferred ? (await readMigratedSettings({ surface, requireInstance })).settings : readSettings({ surface, requireInstance });
   };
 
   const queue = createSettingsWriteQueue(readSettingsFromDiskMigrated, writeSettings, exclusive.exclusiveSave);

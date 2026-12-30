@@ -2197,11 +2197,11 @@ const probeFailureMessage = (result: GitCommandResult) => {
   return result.stderr.trim() || result.message || 'Git could not read this directory.';
 };
 
-const probeRepository = async (
+export const probeRepository = async (
   directoryPath: string,
   { strict = false, failOnGitError = strict, withStatusLayout = false }: { strict?: boolean; failOnGitError?: boolean; withStatusLayout?: boolean } = {},
 ) => {
-  const notRepository = { isRepository: false, repoRoot: null, statusLayout: null };
+  const notRepository = { isRepository: false, repoRoot: null, statusLayout: null, gitDirectory: null };
   if (!directoryPath || !await directoryExists(directoryPath)) {
     if (directoryPath) await assertPathReachable(path.resolve(directoryPath));
     if (strict) throw new Error('Project directory does not exist or is inaccessible');
@@ -2232,12 +2232,12 @@ const probeRepository = async (
   }
   if (!gitDir && result.timedOut) throw Object.assign(new Error(probeFailureMessage(result)), { code: 'GIT_REPOSITORY_UNREADABLE' });
   if (!gitDir) return notRepository;
-  if (!result.success) return { isRepository: true, repoRoot: null, statusLayout: null };
+  if (!result.success) return { ...notRepository, isRepository: true };
 
   const reason = unsupportedRepositoryRootReason(topLevel);
   if (!reason) {
     const repoRoot = topLevel ? toRepositoryRoot(directoryPath, topLevel) : null;
-    return { isRepository: true, repoRoot, statusLayout: repoRoot ? statusLayout : null };
+    return { isRepository: true, repoRoot, gitDirectory: toRepositoryRoot(directoryPath, gitDir), statusLayout: repoRoot ? statusLayout : null };
   }
   if (!warnedUnsupportedRoots.has(topLevel)) {
     warnedUnsupportedRoots.add(topLevel);
