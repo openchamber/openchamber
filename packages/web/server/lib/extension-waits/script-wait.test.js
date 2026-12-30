@@ -16,6 +16,43 @@ describe('wrapScript', () => {
     expect(await run('return "   "', { s: 7 })).toEqual({ state: { s: 7 } });
   });
 
+  it('keeps waiting for every way a script says "not yet"', async () => {
+    const waiting = [
+      'const merged = false; return merged && "merged"',
+      'const failed = []; return failed.length && { wake: "failed" }',
+      'const ready = false; return { wake: ready && "ready" }',
+      'const ready = false; return { wake: ready ? "ready" : "" }',
+      'return { wake: undefined }',
+      'return { wake: null }',
+      'return null',
+      'return ""',
+    ];
+    for (const code of waiting) expect(await run(code, { s: 'kept' }), code).toEqual({ state: { s: 'kept' } });
+    expect(await run('return { state: 2, done: true }')).toEqual({ state: { s: 2 } });
+    expect(await run('return { state: 2, wake: false }')).toEqual({ state: { s: 2 } });
+  });
+
+  it('ends on a return shape it does not accept, naming the accepted shapes and the value it got', async () => {
+    const cases = [
+      ['return { done: true }', '{"done":true}'],
+      ['return true', 'true'],
+      ['return 42', '42'],
+      ['return [1, 2]', '[1,2]'],
+      ['return {}', '{}'],
+      ['return { wake: 123 }', '{"wake":123}'],
+      ['return { wakeup: "ready" }', '{"wakeup":"ready"}'],
+      ['return 10n', 'bigint'],
+      ['return "x".repeat(200).split("")', JSON.stringify(Array(200).fill('x')).slice(0, 120)],
+    ];
+    for (const [code, shown] of cases) {
+      expect(await run(code, { s: 'kept' }), code).toEqual({
+        done: true,
+        state: { s: 'kept', error: `A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got ${shown}` },
+      });
+    }
+    expect(await run('return { state: 2, wake: true }')).toMatchObject({ done: true, state: { s: 2, error: expect.stringMatching(/; got \{"wake":true\}$/) } });
+  });
+
   it('ends on a throw and keeps its error, so a failure OpenCode retries is not missed', async () => {
     expect(await run('throw new Error("boom")', { s: 4 })).toMatchObject({ done: true, state: { s: 4, error: expect.stringContaining('boom') } });
     expect(await run('throw ""')).toMatchObject({ done: true, state: { error: 'it threw an empty value' } });

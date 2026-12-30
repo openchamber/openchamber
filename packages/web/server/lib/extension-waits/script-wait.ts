@@ -30,7 +30,7 @@ export const SCRIPT = {
   description: [
     'Runs a Code Mode script every few minutes without a model and wakes the session when it says so.',
     'The script may call tools.<ns>.<tool>(...) and fetch, and reads `state`: what it returned as { state } last time, null at first.',
-    'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, or { state }, to keep waiting.',
+    'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, { state }, or a falsy or blank value or wake, to keep waiting. Anything else ends the wait with an error.',
     'A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script.',
     'Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat.',
     'Each run has 30 seconds and 32 KiB of output. Use alarm for child or task completion and watch.start mode quota for a usage window.',
@@ -84,10 +84,15 @@ export const wrapScript = (code: string) => [
   '} catch (__openchamberError) {',
   '  return { done: true, state: { s: state?.s ?? null, error: String(__openchamberError?.stack ?? __openchamberError).slice(0, 2000) || "it threw an empty value" } };',
   '}',
-  'const __openchamberState = __openchamberResult !== null && typeof __openchamberResult === "object" && "state" in __openchamberResult ? __openchamberResult.state : (state?.s ?? null);',
-  'const __openchamberWake = typeof __openchamberResult === "string" ? __openchamberResult : __openchamberResult?.wake;',
+  'const __openchamberObject = __openchamberResult !== null && typeof __openchamberResult === "object";',
+  'const __openchamberHasState = __openchamberObject && "state" in __openchamberResult;',
+  'const __openchamberState = __openchamberHasState ? __openchamberResult.state : (state?.s ?? null);',
+  'const __openchamberWake = __openchamberObject && "wake" in __openchamberResult ? __openchamberResult.wake : __openchamberHasState ? undefined : __openchamberResult;',
   'if (typeof __openchamberWake === "string" && __openchamberWake.trim()) return { done: true, state: { s: __openchamberState, wake: __openchamberWake.trim() } };',
-  'return { state: { s: __openchamberState } };',
+  'if (!__openchamberWake || typeof __openchamberWake === "string") return { state: { s: __openchamberState } };',
+  'let __openchamberShown = typeof __openchamberWake;',
+  'try { __openchamberShown = JSON.stringify(__openchamberWake === __openchamberResult ? __openchamberResult : { wake: __openchamberWake }) ?? __openchamberShown; } catch {}',
+  'return { done: true, state: { s: __openchamberState, error: `A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got ${__openchamberShown.slice(0, 120)}` } };',
 ].join('\n');
 
 export type ScriptAutomationRequest = (fetchPath: string, init: { method: 'GET' | 'POST' | 'DELETE'; body?: object }) => Promise<JsonValue | undefined>;

@@ -351,7 +351,10 @@ ends a run, a non-empty string or `{ wake }` becomes OpenCode's `done` with
 the wake text in `state.wake`, and `{ state }` is kept under `state.s`. A
 throw ends the automation with the error in `state.error`, because OpenCode
 retries a failed run after a minute and the next run could cover the
-failure before the host reads it. The
+failure before the host reads it. A falsy return or a falsy or blank `wake`
+means "not yet", as in `return ready && "ready"`. Any other return, such as
+`{ done: true }`, ends the automation with `state.error` too, because a wrong
+shape would otherwise poll in silence until expiry. The
 automation never sends to the session itself: OpenCode's `send` steers the
 session directly, past this module's delivery rules, so the host reads
 `state.wake` when the automation is done and wakes the session the usual
