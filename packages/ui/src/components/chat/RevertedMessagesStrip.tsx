@@ -95,6 +95,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
                         size="sm"
                         disabled={restoring}
                         aria-busy={restoring}
+                        data-reverted-restore=""
                         onClick={() => { void restore(); }}
                         onMouseDown={(event) => event.preventDefault()}
                         className="typography-meta shrink-0 text-foreground"
