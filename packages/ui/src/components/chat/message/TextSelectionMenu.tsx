@@ -93,7 +93,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const [selectedMessageId, setSelectedMessageId] = React.useState<string | null>(null);
   const { isPlaying: isReading, play: playReading, stop: stopReading } = useMessageTTS(answerSelection ? selectedMessageId ?? readingKey : readingKey);
   const [selectedAnchor, setSelectedAnchor] = React.useState<ChatQuoteAnchor | null>(null);
-  const { commentMode, commentModeRef, commentText, setCommentMode, setCommentText, resetComment, isCommentProtected } = useSelectionCommentState();
+  const { commentMode, commentModeRef, commentText, commentTurnId, setCommentMode, setCommentText, resetComment, isCommentProtected } = useSelectionCommentState();
   const pendingSelectionRef = React.useRef<SelectionPayload | null>(null);
   const { dictationKey: commentDictationKey, adoptDictation, startDictationScope, closeDictation } = useSelectionCommentDictation(containerRef);
   const { commentRects, setCommentRects, updateCommentRects } = useCommentQuoteRects(pendingSelectionRef, commentMode);
@@ -546,7 +546,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       setSelectedAnchor(draft.anchor);
       adoptDictation(draft.dictationKey);
       setCommentText(draft.commentText);
-      setCommentMode(true);
+      setCommentMode(true, range.startContainer);
       updateCommentRects();
     },
   });
@@ -843,7 +843,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   return createPortal(
     <div
       ref={setDesktopMenu}
-      className="app-region-no-drag fixed z-50"
+      className="app-region-no-drag fixed z-50" data-comment-turn={commentMode ? commentTurnId ?? undefined : undefined}
       style={{
         left: position.x,
         ...(position.placement === 'above' ? { bottom: `calc(100% - ${position.y}px)` } : { top: position.y }),

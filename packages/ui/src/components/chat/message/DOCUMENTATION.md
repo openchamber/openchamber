@@ -94,6 +94,9 @@ turn projection and scroll-follow policy.
   React attaches that ref after the menu's layout effects. A menu hidden with
   its session and shown again does not take back its own draft, so hiding
   still closes the comment.
+- An open desktop comment holds the turn it quotes: its portal carries
+  `data-comment-turn`, and `useSupersededTurns` reads it, so a turn that ends
+  while the draft is open does not fold the quoted step away.
 - A desktop selection comment owns its recording for the lifetime of the
   comment, not of its popover. When the message moves to the row that
   replaces it, the recording, its processing and failed audio move with the
