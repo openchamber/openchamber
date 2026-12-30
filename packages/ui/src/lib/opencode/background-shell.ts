@@ -55,9 +55,9 @@ const completionMetadataSchema = z.object({
   source: z.literal("shell"),
   shellID: z.string().min(1),
   state: z.enum(["completed", "cancelled", "error"]),
-  exit: z.number().optional(),
-  signal: z.string().optional(),
-  timeout: z.boolean().optional(),
+  exit: z.number().nullish(),
+  signal: z.string().nullish(),
+  timeout: z.boolean().nullish(),
 })
 
 export function readShellCompletion(message: Message): ShellCompletion | undefined {
@@ -67,9 +67,9 @@ export function readShellCompletion(message: Message): ShellCompletion | undefin
   return {
     shellID: parsed.data.shellID,
     state: parsed.data.state,
-    exit: parsed.data.exit,
-    signal: parsed.data.signal,
-    timeout: parsed.data.timeout,
+    exit: parsed.data.exit ?? undefined,
+    signal: parsed.data.signal ?? undefined,
+    timeout: parsed.data.timeout ?? undefined,
     output: unwrapBackgroundResult(message.text, "shell") ?? message.text,
     endedAt: message.time.created,
   }

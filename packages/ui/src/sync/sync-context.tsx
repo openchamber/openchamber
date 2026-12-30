@@ -9,7 +9,6 @@ import { useGlobalSyncStore } from "./global-sync-store"
 import { type DirectoryBootstrapContext, type DirectoryStore } from "./child-store"
 import { bootstrapGlobal, bootstrapDirectory } from "./bootstrap"
 import { updateChangedStreamingSessions, updateStreamingState } from "./streaming"
-import { runBackgroundNetworkTask } from "@/lib/background-network"
 import { noteDeferredAnswersLoaded } from "./recoverable-questions"
 import { setActionRefs } from "./session-actions"
 import { subscribeSessionAdmission } from "./session-admission"
@@ -47,7 +46,6 @@ import { applyGlobalSessionStatusSnapshot, getDirectoryOwnedSessionIds, useGloba
 import { settledPageKeys, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { requestHostTurnStarts } from "./host-session-status-seed"
 import { setHostTurnStartRequester } from "./session-activity-timing"
-import { refreshBackgroundImages } from "./background-images"
 import { CHAT_LOCATION_RELEASE_DELAY_MS, PROJECT_LOCATION_RELEASE_DELAY_MS, WORKTREE_LOCATION_RELEASE_DELAY_MS, createRealLocationRelease, directoryUse, isWorktreeDirectory, type LocationRelease } from "./location-release"
 import { subscribeSessionAssistSettled } from "./pending-session-assists"
 import { useWorkflowRunsStore } from "@/lib/workflows/store"
@@ -68,7 +66,7 @@ import { listSessionPage } from "./session-page-listing"
 import { enqueueSessionMaterialization } from "./session-materialization-recovery"
 import { statusPollingDirectories, resyncDirectorySessionStatuses, needsSnapshotAfterStatusPoll, getActiveSessionCandidateIds, getLiveSessionCandidateIds, pollMachineStatuses, retireStatusPolls } from "./session-status-recovery"
 import { isDirectoryExternallyViewed, isSessionCacheViewed, isSessionTextShown } from "./viewed-sessions"
-import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, createUpstreamStreamHandler } from "./session-reconnect-recovery"
+import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, createUpstreamStreamHandler, refreshBackgroundWork } from "./session-reconnect-recovery"
 import { resyncBlockingRequestsForActiveDirectory, resyncDetachedChildRequests } from "./blocking-request-recovery"
 import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
 import { isUiFocused } from "./surface-notifications"
@@ -574,8 +572,7 @@ export function SyncProvider(props: {
         }
         void useMessageQueueStore.getState().resync().catch(() => undefined)
         renewWatchedFiles()
-        void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs()))
-          .catch(() => undefined)
+        refreshBackgroundWork()
         useConfigStore.setState({
           isConnected: true,
           hasEverConnected: true,

@@ -92,9 +92,8 @@ import { cn } from '@/lib/utils';
 import { closeGuestTabsEverywhere } from '@/lib/guests/tabs';
 import { pluginIdFromMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
 import { useInputStore } from '@/sync/input-store';
-import { useBackgroundShellsStore } from '@/sync/background-shells';
+import { stopTrackedBackgroundShells, useBackgroundShellsStore } from '@/sync/background-shells';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { opencodeClient } from '@/lib/opencode/client';
 import { usePluginPaneActionBinding } from '@/hooks/usePluginPaneActionBinding';
 import { useGuestPaneSession } from '@/hooks/useGuestPaneSession';
 import { useGuestStatusSummary } from '@/hooks/useGuestStatusSummary';
@@ -594,7 +593,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!shell) throw new HostRequestError('NOT_FOUND', 'That shell is not running.');
           if (isForegroundShellStopping(shellId)) throw new HostRequestError('HOST_REJECTED', 'That shell is already being stopped.');
           const session = useGlobalSessionsStore.getState().entityById.get(shell.sessionID);
-          await opencodeClient.stopBackgroundShells({
+          await stopTrackedBackgroundShells({
             sessionID: shell.sessionID,
             sessionDirectory: session?.directory ?? shell.directory,
             shells: [{ shellID: shell.id, shellDirectory: shell.directory, command: shell.command }],

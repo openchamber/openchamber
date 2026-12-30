@@ -66,7 +66,8 @@ import {
 } from "./model"
 import { ascendingId } from "./ids"
 import { matchSkillMentions, type SkillAttachmentRef, type SkillMentions } from "./skill-mentions"
-import { runningShellFromWire, shellCancellationNote, type RunningShell, type ShellToStop } from "./background-shell"
+import { runningShellFromWire } from "./background-shell"
+import { stopShells, type ShellList, type ShellListRequest, type ShellStopParams } from "./background-shell-stop"
 import { runningMediaJobs, type RunningMediaJob } from "./background-image"
 import { uploadTempFiles, type TempFileResult, type TempFileSource, type TempFileOptions } from "./temp-files"
 import { subagentCancellationNote } from "./subagent-run"
@@ -94,7 +95,6 @@ const CONFIG_CACHE_TTL_MS = 10_000
 const OPENCODE_HEALTH_TIMEOUT_MS = 4_000
 const DEFAULT_SESSION_PAGE_LIMIT = 100
 const SHELL_OUTPUT_TAIL_BYTES = 64 * 1024
-
 
 // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/client The generated client throws declared tagged error bodies without their HTTP status.
 const STATUS_BY_TAG = new Map<string, number>([
@@ -524,6 +524,8 @@ class OpencodeService {
   private scopedClients: Map<string, OpenCodeClient> = new Map()
   private currentDirectory: string | undefined = undefined
   private listDirectoryInFlight: Map<string, Promise<FilesystemEntry[]>> = new Map()
+  private shellListsInFlight = new Map<string, ShellListRequest>()
+  private shellStopListsInFlight = new Map<string, ShellListRequest>()
   private providerCatalogInFlight: Map<string, Promise<ProviderCatalog>> = new Map()
   private listAgentsInFlight: Map<string, Promise<Agent[]>> = new Map()
   private configInFlight: Map<string, Promise<Config>> = new Map()
@@ -556,6 +558,8 @@ class OpencodeService {
     this.client = createRuntimeOpencodeClient({ baseUrl: this.baseUrl })
     this.scopedClients.clear()
     this.listDirectoryInFlight.clear()
+    this.shellListsInFlight.clear()
+    this.shellStopListsInFlight.clear()
     this.providerCatalogInFlight.clear()
     this.clearAgentListRequests()
     this.clearConfigCache()
@@ -1517,12 +1521,28 @@ class OpencodeService {
       .then(runningMediaJobs, error => isOpencodeNotFound(error) ? null : Promise.reject(error))
   }
 
-  async listRunningShells(directory: string): Promise<{ directory: string; shells: RunningShell[] }> {
-    const response = await call("shell.list", () => this.clientFor(directory).shell.list())
-    return {
+  private listShells(directory: string, requests: Map<string, ShellListRequest>): Promise<ShellList> {
+    const key = normalizePath(directory) ?? directory
+    const existing = requests.get(key)
+    if (existing?.ownsRuntime()) return existing.promise
+    const ownsRuntime = captureRuntimeInstance()
+    const request = call("shell.list", () => this.clientFor(directory).shell.list()).then((response) => ({
       directory: response.location.directory ?? directory,
       shells: response.data.flatMap((info) => runningShellFromWire(info) ?? []),
-    }
+    }))
+    const promise = request.finally(() => {
+      if (requests.get(key)?.promise === promise) requests.delete(key)
+    })
+    requests.set(key, { promise, ownsRuntime })
+    return promise
+  }
+
+  listRunningShells(directory: string): Promise<ShellList> {
+    return this.listShells(directory, this.shellListsInFlight)
+  }
+
+  invalidateShellStopList(directory: string): void {
+    this.shellStopListsInFlight.delete(normalizePath(directory) ?? directory)
   }
 
   async readShellOutput(
@@ -1541,34 +1561,14 @@ class OpencodeService {
     return { output: page.output, cursor: page.cursor, skipped: cursor === undefined && start > 0 }
   }
 
-  async stopBackgroundShells(params: {
-    sessionID: string
-    sessionDirectory?: string | null
-    shells: readonly [ShellToStop, ...ShellToStop[]]
-  }): Promise<void> {
-    const ownsRuntime = captureRuntimeInstance()
-    const note = shellCancellationNote(params.shells)
-    // external: https://github.com/anomalyco/opencode/blob/v2.4.1/packages/protocol/src/groups/job.ts job.cancel (2.4.0) reports an agent's command as cancelled; a command the user ran is no job, and a server without job.list (before 2.3) or job.cancel (before 2.4) gets its shells removed.
-    const jobs = await this.clientFor(params.sessionDirectory).experimental.job.list({ status: "running" })
-      .then((running) => new Set(running.map((job) => job.id)), () => new Set<string>())
-    const ensureRuntime = () => { if (!ownsRuntime()) throw new Error("Commands were not stopped because the runtime changed.") }
-    ensureRuntime()
-    await call("session.synthetic", () =>
-      this.clientFor(params.sessionDirectory).session.synthetic({
-        sessionID: params.sessionID,
-        text: note.text,
-        description: note.description,
-        metadata: note.metadata,
-        resume: false,
-      }),
-    )
-    ensureRuntime()
-    const remove = async (shell: ShellToStop) => { ensureRuntime(); return call("shell.remove", () => this.clientFor(shell.shellDirectory).shell.remove({ id: shell.shellID })) }
-    const removals = await Promise.allSettled(params.shells.map((shell) => (jobs.has(shell.shellID)
-      ? this.clientFor(shell.shellDirectory).experimental.job.cancel({ id: shell.shellID, quiet: true }).catch(() => remove(shell))
-      : remove(shell))))
-    const failure = removals.find((result) => result.status === "rejected")
-    if (failure) throw failure.reason
+  stopBackgroundShells(params: ShellStopParams): Promise<readonly string[]> {
+    return stopShells(params, {
+      clientFor: (directory) => this.clientFor(directory),
+      list: (directory) => this.listShells(directory, this.shellStopListsInFlight),
+      call,
+      isNotFound: isOpencodeNotFound,
+      isListUnavailable: (error) => error instanceof OpencodeApiError && error.tag === "NotFoundError",
+    })
   }
 
   async stopSubagent(params: {

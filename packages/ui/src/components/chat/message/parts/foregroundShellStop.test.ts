@@ -34,6 +34,7 @@ beforeEach(() => {
   });
   stop = spyOn(opencodeClient, 'stopBackgroundShells').mockImplementation(async () => {
     calls.push('stop');
+    return [];
   });
 });
 

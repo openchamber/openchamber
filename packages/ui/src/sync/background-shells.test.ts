@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { RunningShell, ShellEnd } from '@/lib/opencode/background-shell';
 import type { SyncEvent } from '@/lib/opencode/events';
 import type { ToolPart } from '@/lib/opencode/model';
+import { opencodeClient } from '@/lib/opencode/client';
 import {
   ENDED_SHELLS_MAX,
   adoptBackgroundShellTitlesFromParts,
@@ -11,6 +12,7 @@ import {
   refreshBackgroundShells,
   replaceDirectoryShells,
   resetBackgroundShells,
+  retireMissingBackgroundShells,
   sessionsInTree,
   backgroundShellsOfSessions,
   useBackgroundShellsStore,
@@ -29,6 +31,16 @@ const started = (value: RunningShell): SyncEvent => ({ type: 'shell.started', pr
 const ended = (shellID: string, end: ShellEnd = { kind: 'exited', status: 'exited', exit: 0 }, endedAt = 5000): SyncEvent => (
   { type: 'shell.ended', properties: { shellID, end, endedAt } }
 );
+const completion = (shellID: string, metadata: { state?: 'completed' | 'cancelled' | 'error'; exit?: number | null; signal?: string; timeout?: boolean } = {}, sessionID = 'ses_1'): SyncEvent => ({
+  type: 'message.updated',
+  properties: {
+    info: {
+      id: `msg_${shellID}`, sessionID, role: 'synthetic', text: 'done',
+      metadata: { source: 'shell', shellID, state: 'completed', exit: 0, ...metadata },
+      time: { created: 6000 },
+    },
+  },
+});
 const endedIds = () => [...useBackgroundShellsStore.getState().ended.keys()];
 // The call that started a command settles while it runs: it went to the background.
 const settledInBackground = (shellID: string): SyncEvent => ({
@@ -85,6 +97,20 @@ describe('background shell index', () => {
     expect(useBackgroundShellsStore.getState()).toBe(before);
   });
 
+  test('a newly seen shell invalidates a pending stop preflight from a start or a list', () => {
+    const invalidate = spyOn(opencodeClient, 'invalidateShellStopList');
+    try {
+      applyBackgroundShellEvents('/repo/', [started(shell('sh_1'))]);
+      applyBackgroundShellEvents('/repo', [started(shell('sh_1'))]);
+      replaceDirectoryShells('/repo/', [shell('sh_1'), shell('sh_2')], backgroundShellRevision());
+      replaceDirectoryShells('/repo', [shell('sh_2')], backgroundShellRevision());
+      applyBackgroundShellEvents('/repo', [ended('sh_late'), started(shell('sh_late'))]);
+      expect(invalidate.mock.calls).toEqual([['/repo'], ['/repo']]);
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
   test('a list replaces its own directory only', () => {
     applyBackgroundShellEvents('/repo', [started(shell('sh_1'))]);
     applyBackgroundShellEvents('/other', [started(shell('sh_2', 'ses_2'))]);
@@ -109,6 +135,21 @@ describe('background shell index', () => {
     expect(ids()).toEqual(['sh_1']);
   });
 
+  test('simultaneous recovery reads for a directory share one request', async () => {
+    const reads: string[] = [];
+    let resolve: (listed: { directory: string; shells: RunningShell[] }) => void = () => undefined;
+    const list = (directory: string) => {
+      reads.push(directory);
+      return new Promise<{ directory: string; shells: RunningShell[] }>((done) => { resolve = done; });
+    };
+    const first = refreshBackgroundShells('/repo', list);
+    const second = refreshBackgroundShells('/repo/', list);
+    expect(reads).toEqual(['/repo']);
+    resolve({ directory: '/repo', shells: [] });
+    await Promise.all([first, second]);
+    expect(reads).toEqual(['/repo']);
+  });
+
   test('a read that started before a runtime switch does not commit', async () => {
     let resolve: (listed: { directory: string; shells: RunningShell[] }) => void = () => undefined;
     const pending = refreshBackgroundShells('/repo', () => new Promise((done) => { resolve = done; }));
@@ -122,6 +163,35 @@ describe('background shell index', () => {
     applyBackgroundShellEvents('/private/tmp/repo', [started(shell('sh_exited'))]);
     await refreshBackgroundShells('/tmp/repo', async () => ({ directory: '/private/tmp/repo', shells: [] }));
     expect(ids()).toEqual([]);
+  });
+
+  test('an end before tracking cannot be resurrected by a late start or list', () => {
+    applyBackgroundShellEvents('/repo', [ended('sh_late', { kind: 'exited', status: 'exited', exit: 2 }, 7000)]);
+    expect(ids()).toEqual([]);
+    expect(endedIds()).toEqual([]);
+    applyBackgroundShellEvents('/repo', [started(shell('sh_late'))]);
+    replaceDirectoryShells('/repo', [shell('sh_late')], 0);
+    expect(ids()).toEqual([]);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_late')).toMatchObject({ status: 'exited', exit: 2, endedAt: 7000 });
+  });
+
+  test('a completion before tracking cannot be resurrected by a late start or list', () => {
+    applyBackgroundShellEvents('/repo', [completion('sh_late', { state: 'cancelled', exit: null })]);
+    expect(ids()).toEqual([]);
+    applyBackgroundShellEvents('/repo', [started(shell('sh_late'))]);
+    replaceDirectoryShells('/repo', [shell('sh_late')], 0);
+    expect(ids()).toEqual([]);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_late')).toMatchObject({ status: 'stopped', endedAt: 6000 });
+  });
+
+  test('an explicit completion upgrades an absent command and stays gone after a stale list', () => {
+    applyBackgroundShellEvents('/repo', [started(shell('sh_missing'))]);
+    retireMissingBackgroundShells(['sh_missing']);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_missing')).toMatchObject({ status: 'unknown' });
+    applyBackgroundShellEvents('/repo', [completion('sh_missing', { exit: 7 })]);
+    replaceDirectoryShells('/repo', [shell('sh_missing')], 0);
+    expect(ids()).toEqual([]);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_missing')).toMatchObject({ status: 'exited', exit: 7, endedAt: 6000 });
   });
 });
 
@@ -247,6 +317,29 @@ describe('ended commands', () => {
   test('an end the index never saw running records nothing', () => {
     applyBackgroundShellEvents('/repo', [ended('sh_unknown')]);
     expect(endedIds()).toEqual([]);
+  });
+
+  test('the synthetic shell completion clears its running command and keeps its exit and time', () => {
+    applyBackgroundShellEvents('/repo', [started(shell('sh_1')), started(shell('sh_2'))]);
+    applyBackgroundShellEvents('/repo', [completion('sh_1', { exit: 2 })]);
+    expect(ids()).toEqual(['sh_2']);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_1')).toMatchObject({ status: 'exited', exit: 2, endedAt: 6000 });
+    applyBackgroundShellEvents('/repo', [ended('sh_1', { kind: 'removed' }, 7000)]);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_1')).toMatchObject({ status: 'exited', exit: 2, endedAt: 6000 });
+  });
+
+  test('shell completion statuses survive a missed shell event and ignore another command', () => {
+    applyBackgroundShellEvents('/repo', [started(shell('sh_killed')), started(shell('sh_timeout')), started(shell('sh_error')), started(shell('sh_foreign'))]);
+    applyBackgroundShellEvents('/repo', [
+      completion('sh_killed', { signal: 'SIGTERM', exit: null }),
+      completion('sh_timeout', { timeout: true, exit: null }),
+      completion('sh_error', { state: 'error', exit: null }),
+      completion('sh_other', {}, 'ses_other'),
+    ]);
+    expect(ids()).toEqual(['sh_foreign']);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_killed')?.status).toBe('killed');
+    expect(useBackgroundShellsStore.getState().ended.get('sh_timeout')?.status).toBe('timeout');
+    expect(useBackgroundShellsStore.getState().ended.get('sh_error')?.status).toBe('exited');
   });
 
   test('only the latest ends are kept, and a runtime switch forgets them', () => {

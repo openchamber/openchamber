@@ -2317,23 +2317,142 @@ describe("stopBackgroundShells", () => {
   ] as const
 
   const runningJobs = (...ids: string[]) => json({ data: ids.map((id) => ({ kind: "shell", id, sessionID: "ses_1", status: "running", title: id, shellID: id, command: id, time: { started: 1 } })) })
+  const runningShells = (...ids: string[]) => json({ location: { directory: "/repo/app" }, data: ids.map((id) => ({
+    id, status: "running", command: id, file: `/tmp/${id}.out`, metadata: { sessionID: "ses_1" }, time: { started: 1 },
+  })) })
+
+  test("an already-finished command is reported absent without a note, job read or removal", async () => {
+    responses.push(runningShells())
+    expect(await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })).toEqual(["sh_1"])
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual(["GET /api/shell"])
+  })
+
+  test("a mixed stop names only live shells in its note and returns only the absent ones", async () => {
+    responses.push(runningShells("sh_1"), runningJobs("sh_1"), json({ id: "syn_1" }), noContent())
+    expect(await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells })).toEqual(["sh_2"])
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/shell", "GET /api/experimental/job", "POST /api/session/ses_1/synthetic", "POST /api/experimental/job/sh_1/cancel",
+    ])
+    expect(requests[2].body).toMatchObject({ metadata: { openchamberShellCancellation: { shellIDs: ["sh_1"] } } })
+  })
+
+  test("a pending refresh cannot make a newly started command absent to Stop", async () => {
+    let finishRefresh: (response: Response) => void = () => undefined
+    responses.push(() => new Promise<Response>((resolve) => { finishRefresh = resolve }), runningShells("sh_1"), runningJobs("sh_1"), json({ id: "syn_1" }), noContent())
+    const refresh = opencodeClient.listRunningShells("/repo/app")
+    await settle()
+    const stop = opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
+    await settle()
+    const shellReads = requests.filter((request) => request.url.pathname === "/api/shell").length
+    finishRefresh(runningShells())
+    expect((await refresh).shells).toEqual([])
+    const stopped = await stop
+    expect(shellReads).toBe(2)
+    expect(stopped).toEqual([])
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/shell", "GET /api/shell", "GET /api/experimental/job", "POST /api/session/ses_1/synthetic", "POST /api/experimental/job/sh_1/cancel",
+    ])
+    expect(requests[3].body).toMatchObject({ metadata: { openchamberShellCancellation: { shellIDs: ["sh_1"] } } })
+  })
+
+  test("concurrent stops for different commands share a directory preflight", async () => {
+    let finishList: (response: Response) => void = () => undefined
+    responses.push(() => new Promise<Response>((resolve) => { finishList = resolve }), runningJobs("sh_1", "sh_2"), runningJobs("sh_1", "sh_2"), json({ id: "syn_1" }), json({ id: "syn_2" }), noContent(), noContent())
+    const first = opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
+    const second = opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[1]] })
+    await settle()
+    expect(requests.filter((request) => request.url.pathname === "/api/shell")).toHaveLength(1)
+    finishList(runningShells("sh_1", "sh_2"))
+    expect(await Promise.all([first, second])).toEqual([[], []])
+    expect(requests.filter((request) => request.url.pathname === "/api/session/ses_1/synthetic")).toHaveLength(2)
+    expect(requests.filter((request) => request.url.pathname === "/api/experimental/job/sh_1/cancel")).toHaveLength(1)
+    expect(requests.filter((request) => request.url.pathname === "/api/experimental/job/sh_2/cancel")).toHaveLength(1)
+  })
+
+  test("a newly seen command invalidates an older stop preflight", async () => {
+    let finishOlderStop: (response: Response) => void = () => undefined
+    responses.push(() => new Promise<Response>((resolve) => { finishOlderStop = resolve }), runningShells("sh_2"), runningJobs("sh_2"), json({ id: "syn_2" }), noContent(), runningJobs("sh_1"), json({ id: "syn_1" }), noContent())
+    const older = opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
+    await settle()
+    expect(requests.filter((request) => request.url.pathname === "/api/shell")).toHaveLength(1)
+    opencodeClient.invalidateShellStopList("/repo/app/")
+    const newer = opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[1]] })
+    await settle()
+    expect(requests.filter((request) => request.url.pathname === "/api/shell")).toHaveLength(2)
+    expect(await newer).toEqual([])
+    finishOlderStop(runningShells("sh_1"))
+    expect(await older).toEqual([])
+    expect(requests.filter((request) => request.url.pathname === "/api/shell")).toHaveLength(2)
+    expect(requests.filter((request) => request.url.pathname === "/api/session/ses_1/synthetic")).toHaveLength(2)
+  })
+
+  test("a failed shell preflight keeps the command unknown and posts nothing", async () => {
+    responses.push(json({}, 500))
+    const error = await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells }).catch((failure: Error) => failure)
+    expect(error).toMatchObject({ operation: "shell.list", status: 500 })
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual(["GET /api/shell"])
+  })
+
+  test("a failed directory does not block a live command in another directory", async () => {
+    const list = (request: CapturedRequest) => request.headers.get("x-opencode-directory") === encodeURIComponent("/repo/app")
+      ? json({}, 500) : runningShells("sh_2")
+    responses.push(list, list, runningJobs("sh_2"), json({ id: "syn_1" }), noContent())
+    const error = await opencodeClient.stopBackgroundShells({
+      sessionID: "ses_1",
+      sessionDirectory: "/repo/app",
+      shells: [shells[0], { ...shells[1], shellDirectory: "/repo/other" }],
+    }).catch((failure: Error) => failure)
+    expect(error).toMatchObject({ operation: "shell.list", status: 500 })
+    expect(requests.filter((request) => request.url.pathname === "/api/shell").map((request) => request.headers.get("x-opencode-directory")))
+      .toEqual([encodeURIComponent("/repo/app"), encodeURIComponent("/repo/other")])
+    const notes = requests.filter((request) => request.url.pathname === "/api/session/ses_1/synthetic")
+    expect(notes).toHaveLength(1)
+    expect(notes[0].body).toMatchObject({ metadata: { openchamberShellCancellation: { shellIDs: ["sh_2"] } } })
+    expect(requests.filter((request) => request.url.pathname === "/api/experimental/job/sh_2/cancel")).toHaveLength(1)
+    expect(requests.some((request) => request.url.pathname === "/api/shell/sh_1")).toBe(false)
+  })
+
+  test("a missing location is not an unsupported shell list and posts nothing", async () => {
+    responses.push(json({ _tag: "LocationNotFoundError", message: "missing directory" }, 404))
+    const error = await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells }).catch((failure: Error) => failure)
+    expect(error).toMatchObject({ operation: "shell.list", tag: "LocationNotFoundError" })
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual(["GET /api/shell"])
+  })
+
+  test("a server without a shell list keeps the existing live stop path", async () => {
+    responses.push(json({ _tag: "NotFoundError", message: "no route" }, 404), runningJobs(), json({ id: "syn_1" }), noContent())
+    expect(await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })).toEqual([])
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/shell", "GET /api/experimental/job", "POST /api/session/ses_1/synthetic", "DELETE /api/shell/sh_1",
+    ])
+  })
+
+  test("a shell disappearing after preflight is absent even when removal reports 404", async () => {
+    responses.push(runningShells("sh_1"), runningJobs(), json({ id: "syn_1" }), json({ _tag: "ShellNotFoundError", message: "gone" }, 404))
+    expect(await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })).toEqual(["sh_1"])
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/shell", "GET /api/experimental/job", "POST /api/session/ses_1/synthetic", "DELETE /api/shell/sh_1",
+    ])
+  })
 
   test("tells the agent first, then cancels an agent's command and removes one the user ran", async () => {
-    responses.push(runningJobs("sh_1"), json({ id: "syn_1" }), noContent(), noContent())
+    responses.push(runningShells("sh_1", "sh_2"), runningJobs("sh_1"), json({ id: "syn_1" }), noContent(), noContent())
     await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells })
     expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/shell",
       "GET /api/experimental/job",
       "POST /api/session/ses_1/synthetic",
       "POST /api/experimental/job/sh_1/cancel",
       "DELETE /api/shell/sh_2",
     ])
-    expect(requests[2].url.searchParams.get("quiet")).toBe("true")
+    expect(requests[3].url.searchParams.get("quiet")).toBe("true")
   })
 
   test("removes every command on an OpenCode without a job list", async () => {
-    responses.push(new Response(null, { status: 404 }), json({ id: "syn_1" }), noContent())
+    responses.push(runningShells("sh_1"), new Response(null, { status: 404 }), json({ id: "syn_1" }), noContent())
     await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
     expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/shell",
       "GET /api/experimental/job",
       "POST /api/session/ses_1/synthetic",
       "DELETE /api/shell/sh_1",
@@ -2341,9 +2460,10 @@ describe("stopBackgroundShells", () => {
   })
 
   test("removes an agent's command on an OpenCode without job cancel", async () => {
-    responses.push(runningJobs("sh_1"), json({ id: "syn_1" }), new Response(null, { status: 404 }), noContent())
+    responses.push(runningShells("sh_1"), runningJobs("sh_1"), json({ id: "syn_1" }), new Response(null, { status: 404 }), noContent())
     await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
     expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/shell",
       "GET /api/experimental/job",
       "POST /api/session/ses_1/synthetic",
       "POST /api/experimental/job/sh_1/cancel",
@@ -2352,25 +2472,25 @@ describe("stopBackgroundShells", () => {
   })
 
   test("sends no note when the runtime changes while the job list is read", async () => {
-    responses.push(() => {
+    responses.push(runningShells("sh_1", "sh_2"), () => {
       runtimeKey = "other"
       return runningJobs("sh_1")
     })
     await expect(
       opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells }),
     ).rejects.toThrow("runtime changed")
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/experimental/job"])
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/shell", "/api/experimental/job"])
   })
 
   // The kills would reach the new server: the note stays on the old one.
   test("removes nothing when the runtime changes while the note is on its way", async () => {
-    responses.push(runningJobs("sh_1"), () => {
+    responses.push(runningShells("sh_1", "sh_2"), runningJobs("sh_1"), () => {
       runtimeKey = "other"
       return json({ id: "syn_1" })
     })
     await expect(
       opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells }),
     ).rejects.toThrow("runtime changed")
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/experimental/job", "/api/session/ses_1/synthetic"])
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/shell", "/api/experimental/job", "/api/session/ses_1/synthetic"])
   })
 })

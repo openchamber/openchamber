@@ -173,7 +173,7 @@ const clickStop = async (container: HTMLElement) => {
 test('a shell call the turn waits for stops through the background, also when a list read marked its command as background', async () => {
   const { call, settledInBackground, backgroundPart } = stoppable('sh_stop');
   const background = spyOn(opencodeClient, 'backgroundSessionWork').mockResolvedValue(undefined);
-  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
   const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue({ output: '', cursor: 0, skipped: false });
   try {
     await withHarness(async (render, container) => {
@@ -228,7 +228,7 @@ test('a failed stop says so and the background row offers its own Stop again', a
 test('a failed move to the background stops nothing and brings the Stop back', async () => {
   const { call } = stoppable('sh_move_fails');
   const background = spyOn(opencodeClient, 'backgroundSessionWork').mockRejectedValue(new Error('offline'));
-  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+  const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue([]);
   const error = spyOn(toast, 'error');
   try {
     await withHarness(async (render, container) => {

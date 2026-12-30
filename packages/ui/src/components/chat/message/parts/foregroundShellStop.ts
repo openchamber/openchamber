@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import type { ShellToStop } from '@/lib/opencode/background-shell';
 import { opencodeClient } from '@/lib/opencode/client';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
-import { useBackgroundShellsStore, waitForShellSettle } from '@/sync/background-shells';
+import { hasEndedBackgroundShell, stopTrackedBackgroundShells, useBackgroundShellsStore, waitForShellSettle } from '@/sync/background-shells';
 
 
 const SETTLE_TIMEOUT_MS = 10_000;
@@ -43,6 +43,7 @@ export const stopForegroundShell = async (
   settleTimeoutMs = SETTLE_TIMEOUT_MS,
 ): Promise<void> => {
   const { shellID } = params.shell;
+  if (hasEndedBackgroundShell(shellID)) return;
   const ownsRuntime = captureRuntimeInstance();
   markStopping(shellID);
   try {
@@ -66,11 +67,12 @@ export const stopForegroundShell = async (
       unmarkStopping(shellID);
       return;
     }
-    await opencodeClient.stopBackgroundShells({
+    const missing = await stopTrackedBackgroundShells({
       sessionID: params.sessionID,
       sessionDirectory: params.sessionDirectory,
       shells: [params.shell],
     });
+    if (missing.includes(shellID)) unmarkStopping(shellID);
   } catch (error) {
     unmarkStopping(shellID);
     throw error;
